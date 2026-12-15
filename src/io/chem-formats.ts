@@ -1308,8 +1308,7 @@ export function readCmlFile(text: string): FScene | null {
       const own = (mol.leftOut ?? 0) - parts.reduce((t, p) => t + (p.leftOut ?? 0), 0);
       if (own > 0) scene.leftOut = (scene.leftOut ?? 0) + own;
       kids(m, 'molecule').forEach((part, i) => yDownOf.set(parts[i], c4wAt(part)));
-      // (one at a time: a spread of 100,000 parts would pass the engine's argument limit)
-      for (const p of parts) scene.mols.push(p);
+      scene.mols.push(...parts);
       continue;
     }
     yDownOf.set(mol, c4wAt(m));

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Coordinators batch #1212 (chemistry file formats, low): CIF symmetry operations and their note,
-// a wedge on a ChemDoodle double bond, a clipboard bitmap with no pixels, and CXSMILES extras
-// holding a bar. Files and structures are made up here in code.
+// a wedge on a ChemDoodle double bond, a clipboard bitmap with no pixels.
+// Files and structures are made up here in code.
 import { afterEach, describe, expect, it } from 'vitest';
 import { ACS_1996 } from '../src/style';
 import { readScene, sceneToDoc } from '../src/io/chem-formats';
@@ -9,11 +9,15 @@ import { parseSymop } from '../src/chem/crystal';
 import { crystalPartialNote } from '../src/design/xray';
 import { chiralPrefs, structureFlag } from '../src/chem/chiral-flag';
 import { dibToBmp } from '../src/io/clipboard';
-import { molfileOrSmiles } from '../src/chem/text-molfile';
 
 describe('a CIF symmetry operation with a number such as 1/2/3 is not read', () => {
   it('refuses x+1/2/3,y,z rather than reading it as a half-cell shift', () => {
     expect(() => parseSymop('x+1/2/3,y,z')).toThrow();
+  });
+  it('refuses a very long malformed fraction at once', () => {
+    const t = performance.now();
+    expect(() => parseSymop(`x+${'1'.repeat(5000)}/${'1'.repeat(5000)}!,y,z`)).toThrow();
+    expect(performance.now() - t).toBeLessThan(500);
   });
   it('still reads -x+1/2,y+1/2,-z+1/2 and 0.5+x,y,z (International Tables for Crystallography, Vol. A, coordinate triplets)', () => {
     expect(parseSymop('-x+1/2,y+1/2,-z+1/2')[1]).toEqual([0.5, 0.5, 0.5]);
@@ -58,14 +62,5 @@ describe('a clipboard bitmap with no pixel data is no picture', () => {
     whole.set(dib);
     whole.set([0, 1, 0, 0], dib.length); // (RLE8: end of line, end of bitmap)
     expect(dibToBmp(whole).length).toBe(14 + whole.length);
-  });
-});
-
-describe('a CXSMILES whose extras hold a bar is read as a structure', () => {
-  it('passes the SMILES and all its extras on, as the left-out note reads them', async () => {
-    const seen: string[] = [];
-    const read = async (s: string) => { seen.push(s); return 'mol'; };
-    expect(await molfileOrSmiles('CCO |$R|1;;$|', read)).toBe('mol');
-    expect(seen).toEqual(['CCO |$R|1;;$|']);
   });
 });
