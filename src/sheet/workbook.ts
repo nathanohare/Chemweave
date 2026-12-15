@@ -3488,20 +3488,22 @@ export class Workbook {
       // An array that spills into more or fewer cells in the trial changes cells the plan, made from
       // where arrays spilled before, doesn't know about: the formulas that read those cells (worked
       // out before the array, or not in the plan) are worked out again, with those that read them.
+      // INDIRECT and OFFSET in the trial read cells their text doesn't name, which may have been
+      // worked out after them: they are worked out again until nothing changes, as in a recalc
+      // (the plan holds them and every formula that reads them, so nothing outside it changes),
+      // before the spills are looked at, since one can grow when they are
+      const held = new Set(inputs.map((i) => `${i.s.uid}|${i.key}`));
       for (let pass = 0; pass < TRIAL_SPILL_PASSES; pass++) {
         this.spillMoves = [];
         for (const i of plan) this.evaluateNode(g.nodes[i]);
+        const inPlan = new Set(plan);
+        const dynamic = g.dynamic.filter((i) => inPlan.has(i));
+        if (dynamic.length) this.settleVolatile(g, dynamic, held);
         const moves = this.spillMoves;
         if (!moves.length || pass === TRIAL_SPILL_PASSES - 1) break;
         plan = this.widenTrialPlan(g, plan, moves, inputs);
         for (const i of plan) keep(g.nodes[i].s);
       }
-      // INDIRECT and OFFSET in the trial read cells their text doesn't name, which may have been
-      // worked out after them: they are worked out again until nothing changes, as in a recalc
-      // (the plan holds them and every formula that reads them, so nothing outside it changes)
-      const inPlan = new Set(plan);
-      const dynamic = g.dynamic.filter((i) => inPlan.has(i));
-      if (dynamic.length) this.settleVolatile(g, dynamic, new Set(inputs.map((i) => `${i.s.uid}|${i.key}`)));
       this.spillMoves = movesBefore;
       return read();
     } finally {
