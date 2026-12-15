@@ -24,6 +24,10 @@ describe('Energy diagram ▸ a ‡ set as a superscript inside a name', () => {
     expect(isTsLabel(label)).toBe(false);
     // (a mark at the end is still one)
     expect(isTsLabel('TS‡')).toBe(true);
+    // (and one followed by a lowered or raised letter, or a digit)
+    expect(isTsLabel(labelFromParts([{ text: 'TS' }, { text: '‡', sup: true }, { text: 'a', sub: true }]).label)).toBe(true);
+    expect(isTsLabel('TS‡_{rds}')).toBe(true);
+    expect(isTsLabel('TS‡2')).toBe(true);
   });
 });
 
