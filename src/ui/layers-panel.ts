@@ -210,8 +210,9 @@ export class LayersPanel {
     }
     // structures, top to bottom as they sit on the slide
     // (not a hidden figure's, an energy diagram's or a Newman projection's, which isn't drawn: figureHeld)
-    const held = fig.atoms;
-    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length && !f.every((id) => held.has(id)))
+    // (nor a locked figure's, whose row would pick it for Delete: it goes with the figure's row too)
+    const held = fig.atoms, locked = figureHeld(doc).locked.atoms;
+    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length && !f.every((id) => held.has(id) || locked.has(id)))
       .map((f) => ({ ids: f, y: Math.min(...f.map((id) => doc.atoms.get(id)!.y)) })).sort((a, b) => a.y - b.y);
     frags.forEach((f, i) => {
       // a ChemDraw object from PowerPoint can be hidden there, so it has the same Show and Hide here (every part of it, in one step)

@@ -11,7 +11,8 @@ export type V3 = [number, number, number];
 
 /** A molecule as the 3-D builder gives it (Model3d without its conformers). */
 export interface NewmanMol {
-  atoms: { z: number; charge: number }[];
+  /** `mass`: its mass number when it is labeled with an isotope (¹⁵N), kept in a charged group's SMILES. */
+  atoms: { z: number; charge: number; mass?: number }[];
   bonds: { a: number; b: number; order: number; aromatic?: boolean }[];
 }
 
@@ -344,7 +345,8 @@ export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb =
   const one = (x: number) => {
     const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb), el = elementSymbol(mol.atoms[x].z);
     if (!/^[A-Z][a-z]?$/.test(el)) return null;
-    return '[' + el + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
+    const m = mol.atoms[x].mass;
+    return '[' + (m && m > 0 ? String(m) : '') + el + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
   };
   const walk = (x: number, prev: number): string | null => {
     const me = one(x);

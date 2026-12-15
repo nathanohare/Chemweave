@@ -2118,7 +2118,9 @@ export class Editor {
     // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
     if (!h && !this.structuresLocked) {
       const ring = ringAround(this.doc, p);
-      if (ring) {
+      // (nor a ring of a hidden or locked figure, whose atoms can't be picked)
+      const held = figureHeld(this.doc);
+      if (ring && !ring.some((id) => held.hidden.atoms.has(id) || held.locked.atoms.has(id))) {
         this.contextRing = ring;
         const atoms = new Set(ring), bonds = new Set<number>();
         for (const b of this.doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
@@ -3166,8 +3168,10 @@ export class Editor {
     // one; nor is an atom of a hidden ChemDraw object, not shown)
     const self = doc.atoms.get(id);
     if (!self || self.multi || self.attach) return null;
+    // (nor an atom of a hidden or locked figure: not shown, or not to be changed)
+    const held = figureHeld(doc);
     for (const a of doc.atoms.values()) {
-      if (a.id === id || a.multi || a.attach || oleHidden(a) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
+      if (a.id === id || a.multi || a.attach || oleHidden(a) || held.hidden.atoms.has(a.id) || held.locked.atoms.has(a.id) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
       const k = dist(a, at);
       if (k < bestD) { best = a; bestD = k; }
     }
