@@ -93,6 +93,7 @@ describe('Find Structure in Files', () => {
     q.value = 'Compound 5:CCO';
     q.dispatchEvent(new Event('input', { bubbles: true }));
     await w.search();
-    expect(asked[asked.length - 1]).toBe('CCO');
+    // (read once, without the name: the name itself is never looked up)
+    expect(asked).toEqual(['CCO']);
   });
 });

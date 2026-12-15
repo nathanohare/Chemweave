@@ -218,15 +218,15 @@ export class FindInFilesWindow {
       const named = this.label ? `${this.label}: ` : '';
       const cut = named && !typed.startsWith(named) ? typed.lastIndexOf(': ') : -1;
       const tail = cut > 0 ? await this.host.toSmiles(typed.slice(cut + 2).trim()) : null;
-      let got = typeof tail === 'string' ? tail
-        : await this.host.toSmiles(named && typed.startsWith(named) ? typed.slice(named.length).trim() : typed.replace(/^[^:\s]{1,12}:\s+/, ''));
-      // (the name with the space after it taken out, "c1:CCO": read whole first, as a SMILES can start
-      // that way, then without the name)
+      // (the name with only the space after it taken out: "Compound 5:CCO" loses the name, as a name
+      // with a space can't start a SMILES; "c1:ccccc1" is read whole, as it can; nothing after the name
+      // is nothing typed)
       const bare = this.label ? `${this.label}:` : '';
-      if (typeof got !== 'string' && bare && typed.startsWith(bare) && !typed.startsWith(named) && typed.length > bare.length) {
-        const again = await this.host.toSmiles(typed.slice(bare.length).trim());
-        if (typeof again === 'string') got = again;
-      }
+      const rest = bare && typed.startsWith(bare) && !typed.startsWith(named) ? typed.slice(bare.length).trim() : null;
+      const text = named && typed.startsWith(named) ? typed.slice(named.length).trim()
+        : rest !== null ? (!rest ? '' : /\s/.test(this.label!) ? rest : typed)
+        : typed.replace(/^[^:\s]{1,12}:\s+/, '');
+      const got = typeof tail === 'string' ? tail : await this.host.toSmiles(text);
       if (typeof got !== 'string') { this.host.flash(got.error, 8000); this.status.textContent = was; return; }
       if (this.stop) { this.status.textContent = 'Stopped.'; return; }
       smiles = got;
