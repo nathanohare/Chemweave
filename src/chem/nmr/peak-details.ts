@@ -53,7 +53,7 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   // (the nuclei a coupling is between, J(13C,19F) or J(1H,1H), name no count of atoms)
   // (nor do mass numbers in a J's label, J1H-1H, J13C–19F or JF-1H)
   const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J')
-    .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t]{0,3}[-–—−‐‑,][ \t]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J');
+    .replace(/J[ \t\u00a0]{0,3}_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t]{0,3}[-–—−‐‑,][ \t]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J');
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
   // (a count written as a product, "128.5 (2 × C)")
