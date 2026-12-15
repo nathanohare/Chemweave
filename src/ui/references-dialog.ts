@@ -754,7 +754,8 @@ export class ReferencesDialog {
     let p = this.panels.get(h.key);
     if (!p && h.panel) {
       p = h.panel({
-        picked: () => this.pickedRefs().filter((r) => this.selected.has(rowKey(h.key, r.id))),
+        // (only its own: the same reference picked in another group, as in a file and in My Library, isn't counted again)
+        picked: () => h.refs().filter((r) => this.selected.has(rowKey(h.key, r.id))),
         select: (ids) => { this.group = h.key; this.selected = new Set(ids.map((id) => rowKey(h.key, id))); this.anchor = [...this.selected][0] ?? null; this.fill(); },
         refresh: () => this.fill(),
         flash: (msg, ms) => this.host.flash(msg, ms),
@@ -1016,7 +1017,7 @@ export class ReferencesDialog {
   private async edit(): Promise<void> {
     const cur = this.current();
     if (!cur) { this.host.flash('Click a reference in the list first.'); return; }
-    const r = await editReference(cur.r, 'Edit Reference', this.format(), this.lookup);
+    const r = await editReference(cur.r, 'Edit Reference', this.format(cur.h.key), this.lookup);
     if (!r) return;
     this.setRefs(cur.h, `Edit Reference ${shortLabel(r)}`, cur.h.refs().map((x) => (x.id === cur.r.id ? { ...r, id: cur.r.id } : x)));
   }
