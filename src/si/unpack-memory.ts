@@ -37,7 +37,10 @@ function fitName(s: string): string {
   const room = Math.max(0, MOST - ext.length);
   let cut = Math.min(stem.length, room);
   if (cut > 0 && cut < stem.length && stem.charCodeAt(cut - 1) >= 0xd800 && stem.charCodeAt(cut - 1) <= 0xdbff) cut--;
-  return stem.slice(0, cut) + ext;
+  const out = stem.slice(0, cut) + ext;
+  // (a name cut to end in a space or a dot again, which Windows drops, ends in "_" instead, as
+  // windowsSafeName's own)
+  return /[. ]$/.test(out) ? out.slice(0, -1) + '_' : out;
 }
 
 /** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
@@ -101,7 +104,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (resolve folders one level at a time against mapped paths using Windows-safe, case-insensitive
   // keys so web-saved project files open cleanly on Windows too, and nested renamed folders such as
   // "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge)
-  interface PlannedEntry { parts: string[]; bytes: Uint8Array; mappedDirs: string[]; mappedKey: string; skipped: boolean }
+  interface PlannedEntry { parts: string[]; bytes: Uint8Array; mappedDirs: string[]; mappedKey: string; skipped: boolean; /** Written as it is kept (no "./" or "//" in it). */ plain: boolean }
   const joinKey = (parent: string, seg: string): string => {
     const k = seg.toLowerCase();
     return parent ? `${parent}/${k}` : k;
@@ -125,10 +128,14 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
     // would hold every one of its folder paths, as the desktop app does)
     if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${name} could not be opened: a file in it is nested ${MAX_NAME_PARTS} or more folders deep; SI projects are never nested that deep.`);
-    planned.push({ parts, bytes: v, mappedDirs: [], mappedKey: '', skipped: false });
+    planned.push({ parts, bytes: v, mappedDirs: [], mappedKey: '', skipped: false, plain: parts.join('/') === k.replace(/\\/g, '/') });
   }
-  // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed)
-  planned.sort((a, b) => Number(b.parts[b.parts.length - 1] === PROJECT_FILE) - Number(a.parts[a.parts.length - 1] === PROJECT_FILE));
+  // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed;
+  // and of two such, the one written plainly, so "project.json" is kept and "./project.json" is the
+  // one renamed)
+  // (other files keep the zip's order)
+  const rank = (e: PlannedEntry): number => (e.parts[e.parts.length - 1] === PROJECT_FILE ? (e.plain ? 2 : 1) : 0);
+  planned.sort((a, b) => rank(b) - rank(a));
   const reserved = new Set<string>();
   const mappedDirs = new Set<string>();
   const dirMap = new Map<string, string>();
