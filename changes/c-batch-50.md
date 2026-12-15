@@ -1,0 +1,3 @@
+Fixed: Opening an SI project file whose file or folder name is too long for Windows now shortens that name to fit, keeping its extension, and lists it with the other renamed names, in the web version and the desktop app on Windows; before, the desktop app could not open the file at all.
+Fixed: Opening an SI project file with a folder named like a Windows device in two spellings ("NUL" and "nul") now puts both into one renamed folder, as other folders whose names differ only in case are merged, instead of two folders with different names.
+Fixed: An object opened in its own program from a document is now saved under a name Windows can make (shortened to fit and without a dot at its end), and is opened as the kind of file that name says.
