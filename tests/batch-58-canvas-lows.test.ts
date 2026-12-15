@@ -29,6 +29,9 @@ describe('Animate ▸ a turn measured in 3-D', () => {
     // (two bonds of 0.00001 pt and one of 14.4 pt: the scale is the one real bond)
     const sc = scene([['1', 0, 0], ['2', 0.00001, 0], ['3', 0.00002, 0], ['4', 14.40002, 0]], [['1', '2'], ['2', '3'], ['3', '4']]);
     expect(rotate.medianBond(sc)).toBeCloseTo(14.4, 3);
+    // (four collapsed bonds to one real one)
+    const four = scene([['1', 0, 0], ['2', 0.00001, 0], ['3', 0.00002, 0], ['4', 0.00003, 0], ['5', 0.00004, 0], ['6', 14.40004, 0]], [['1', '2'], ['2', '3'], ['3', '4'], ['4', '5'], ['5', '6']]);
+    expect(rotate.medianBond(four)).toBeCloseTo(14.4, 3);
   });
 
   it('is not reported as measured from a single pair of atoms', () => {

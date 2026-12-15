@@ -204,11 +204,11 @@ export function medianBond(sc: MScene): number {
     if (p && q) L.push(Math.hypot(q.x - p.x, q.y - p.y));
   }
   // (a bond whose atoms are on top of each other, or all but, says nothing of the scale: one
-  // under TINY_BOND of the median of the longer half is left out, so a pose whose bonds are mostly
-  // collapsed still takes its scale from the real ones; the cutoff is worked out once)
-  const some = L.filter((l) => l > 0).sort((a, b) => a - b);
+  // under TINY_BOND of the longest is left out, so a pose whose bonds are mostly collapsed still
+  // takes its scale from the real ones)
+  const some = L.filter((l) => l > 0);
   if (!some.length) return 1;
-  const cut = TINY_BOND * median(some.slice(Math.floor(some.length / 2)));
+  const cut = TINY_BOND * Math.max(...some);
   const kept = some.filter((l) => l > cut);
   return kept.length ? median(kept) : 1;
 }
