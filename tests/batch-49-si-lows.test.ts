@@ -38,6 +38,8 @@ describe('Import SI: a dash after an adduct', () => {
     expect(v.adduct).toBe('[M+H]+');
     const [w] = parseHrms('HRMS (ESI) m/z: [M+2H]2+ found 123.0623');
     expect(w.adduct).toBe('[M+2H]2+');
+    // (a radical cation's dot after a space is still its own)
+    for (const [a, want] of [['[M]+ •', '[M]+•'], ['[M]• +', '[M]•+'], ['[M]+•', '[M]+•']]) expect(parseHrms(`HRMS (EI) m/z: ${a} found 285.1234`)[0].adduct, a).toBe(want);
   });
 });
 
