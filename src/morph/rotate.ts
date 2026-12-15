@@ -208,7 +208,7 @@ export function medianBond(sc: MScene): number {
   // takes its scale from the real ones)
   const some = L.filter((l) => l > 0);
   if (!some.length) return 1;
-  const cut = TINY_BOND * Math.max(...some);
+  const cut = TINY_BOND * some.reduce((m, l) => (l > m ? l : m), 0);
   const kept = some.filter((l) => l > cut);
   return kept.length ? median(kept) : 1;
 }
