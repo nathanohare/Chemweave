@@ -444,7 +444,8 @@ export function molfileProblems(text: string): string[] {
   // (V2000 writes one as an M  ALS line, or in the old atom list block its counts line counts: lll, the
   // third field, BIOVIA CTfile Formats 2020, the V2000 counts line)
   // (only the connection table counts: an SD file's data after M  END may hold any text)
-  const end = lines.findIndex((l) => l.startsWith('M  END'));
+  // (looked for after the three header lines and the counts line: a title may start "M  END" too)
+  const end = lines.findIndex((l, i) => i >= 4 && l.startsWith('M  END'));
   const table = lines.slice(4, end < 0 ? lines.length : end);
   const listed2000 = !v3000 && (table.some((l) => l.startsWith('M  ALS')) || Number(counts.slice(6, 9).trim() || 0) > 0);
   // (a V3000 list may be quoted, "[C,N]", as the reader takes it)
