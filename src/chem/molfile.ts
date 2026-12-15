@@ -1080,8 +1080,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sense = order === 1 ? stereoSense(drawn) : null;
       const from = sense ? stereoAnchor(doc, drawn)! : drawn.a1;
       // (a crossed double bond, E or Z not known, is "cis or trans", 3: BIOVIA CTfile Formats, V2000
-      // bond block; V3000 CFG=2. With 0 the coordinates would give it a geometry it hasn't got.)
-      const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4 : order === 2 && b.order === 2 && b.display === 'wavy' ? 3 : 0;
+      // bond block; V3000 CFG=2. With 0 the coordinates would give it a geometry it hasn't got. One in
+      // a ring of up to seven atoms is cis, with no E or Z to leave open (from eight, (E)-cyclooctene):
+      // written plain.)
+      const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
+        : order === 2 && b.order === 2 && b.display === 'wavy'
+          && !doc.ringThroughBond(b.id, 7, (e) => inSet.has(e.a1) && inSet.has(e.a2)) ? 3 : 0;
       const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
       // (each end on the label atom it meets: b's own ends, BeginAttach on its a1)
       bonds.push({ a: endOf(from, b), b: endOf(to, b), order, stereo });
