@@ -50,10 +50,14 @@ const NOT_A_CHANGE_NAME = /^(cancel|close|×|✕|help)$/i;
 // Whether a pop-up was open when the press began. Pop-ups close themselves from a capturing
 // listener on the page, before the window hears of the press, so it is read here, on the window
 // object, which hears every press first.
-let popupAtPress = false;
+// (each one kept, so a window counts only those it could be behind: a card left open in another
+// window under it, such as the Knowledge Base's Sources card opened by keyboard, is not in its way)
+let popupsAtPress: Element[] = [];
 if (typeof window !== 'undefined') {
-  window.addEventListener('pointerdown', () => { popupAtPress = !!document.querySelector(POPUP); }, true);
+  window.addEventListener('pointerdown', () => { popupsAtPress = [...document.querySelectorAll(POPUP)]; }, true);
 }
+/** Whether a pop-up open when the press began belongs to window `d` or to the page, not to another window. */
+const popupFor = (d: HTMLDialogElement): boolean => popupsAtPress.some((p) => d.contains(p) || !p.closest('dialog'));
 
 /** A field that counts: not a search box, nor one in a part marked as changing nothing (the keyboard picture's Shortcut context). */
 function fieldOf(el: Element | null): Element | null {
@@ -180,7 +184,7 @@ export function watchOutsideClick(d: HTMLDialogElement, fresh = true): void {
   d.addEventListener('drop', (e) => { if (e.isTrusted) cur().changed = true; }, true);
   // the click outside: pressed and let go on the backdrop (a click there has the window as its target)
   d.addEventListener('pointerdown', (e) => {
-    cur().downOutside = e.button === 0 && e.target === d && outside(d, e) && !popupAtPress && !d.querySelector(POPUP);
+    cur().downOutside = e.button === 0 && e.target === d && outside(d, e) && !popupFor(d) && !d.querySelector(POPUP);
   });
   d.addEventListener('click', (e) => {
     const w = cur();

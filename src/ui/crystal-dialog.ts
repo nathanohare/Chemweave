@@ -602,18 +602,20 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   // atoms equally there, is taken for that many overlapping orientations of the molecule, not one part of it)
   if (!placed && top > 0 && top < 1 && !partTop.size && plain.length) {
     const c = new Map<string, number>();
-    for (const a of plain) { const e = a.el === 'D' ? 'H' : a.el; c.set(e, (c.get(e) ?? 0) + 1); }
+    for (const a of plain) c.set(a.el, (c.get(a.el) ?? 0) + 1);
     const copies = Math.round(1 / top);
     if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
   }
   for (const a of atoms) {
     let w = weight(a);
     if (top > 0 && top < 1) w /= top;
-    const e = a.el === 'D' ? 'H' : a.el;
-    n.set(e, (n.get(e) ?? 0) + w);
+    // (deuterium keeps its own symbol, D, as in D₂O: IUPAC Red Book 2005, IR-3.3.2)
+    n.set(a.el, (n.get(a.el) ?? 0) + w);
   }
   // (rounded at the end, so 0.6 + 0.4 is one atom; an element whose sites add up to less than half an atom is left out)
   for (const [e, c] of n) { const k = Math.round(c + 1e-6); if (k > 0) n.set(e, k); else n.delete(e); }
-  const order = [...n.keys()].sort((a, b) => (n.has('C') ? (a === 'C' ? -1 : b === 'C' ? 1 : a === 'H' ? -1 : b === 'H' ? 1 : 0) : 0) || a.localeCompare(b));
+  // (with carbon: C, then H, then D next to it, as in CDCl₃, then the rest by symbol)
+  const rank = (e: string) => (n.has('C') ? ['C', 'H', 'D'].indexOf(e) + 1 || 4 : 0);
+  const order = [...n.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   return order.map((e) => e + (n.get(e)! > 1 ? n.get(e) : '')).join('');
 }
