@@ -850,10 +850,20 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
     const x = groups.length ? expandNumbered(doc, ids, groups) : null;
     // (with any ion written as text and grouped with it, BF4- beside a cation, as the Analysis panel's analysisExport has it)
-    // (asked for any structure holding an ion, even when the drawn ions merged here sum to none: a
-    // dication and a drawn anion grouped with a typed one still take the typed one, as in the
-    // Analysis panel. A neutral structure in the group, a methane, takes none)
-    const charged = [...ids].some((id) => { const a = doc.atoms.get(id); return !!a && ionCharge(a) !== 0; });
+    // (asked for any structure made of a charged fragment, even when the drawn ions merged here sum
+    // to none: a drawn cation and anion grouped with typed K+ and Cl- still take them. A neutral
+    // structure in the group takes none, a methane or nitromethane drawn CH3-N+(=O)-O-, whose
+    // charges are in one fragment)
+    const charged = (() => {
+      const seen = new Set<number>();
+      for (const id of ids) {
+        if (seen.has(id)) continue;
+        let q = 0;
+        for (const x of doc.fragmentOf(id)) { seen.add(x); const a = doc.atoms.get(x); if (a && ids.has(x)) q += ionCharge(a); }
+        if (q) return true;
+      }
+      return false;
+    })();
     const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
