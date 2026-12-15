@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { unpackToMemory } from '../src/si/unpack-memory';
+import { renamedNote } from '../src/si/packed';
 import * as wof from '../src/ui/watch-object-file';
 
 const zipOf = (names: string[]): Uint8Array => zipSync(Object.fromEntries(names.map((n) => [n, strToU8(n)])));
@@ -13,6 +14,12 @@ describe('web unpack of an SI project file', () => {
     const cut = `${'a'.repeat(251)}.txt`;
     expect([...folder.files.keys()].sort()).toEqual([cut, 'project.json']);
     expect(folder.renamed).toEqual([`${long} → ${cut}`]);
+    expect(renamedNote(folder.renamed)).toMatch(/^A file in this project has a name Windows can't use/);
+    // (a cut that ends in a space, or leaves a device name, "aux    .x", is made safe again)
+    const spaced = `${'a'.repeat(254)} ${'b'.repeat(10)}`;
+    const dev = `aux${' '.repeat(300)}z.x`;
+    const again = unpackToMemory(zipOf(['project.json', spaced, dev]), 'p.chemsi');
+    expect([...again.files.keys()].sort()).toEqual(['project.json', `_aux${' '.repeat(249)}.x`, 'a'.repeat(254)].sort());
   });
 
   it('puts "NUL/" and "nul/" in one renamed folder, as "A/" and "a/" are one folder', () => {
@@ -30,5 +37,6 @@ describe('an object opened in its own program', () => {
     const long = objectFile!(`${'b'.repeat(300)}.xlsx`);
     expect(long).toEqual({ name: `${'b'.repeat(250)}.xlsx`, extension: 'xlsx' });
     expect(objectFile!('README')).toEqual({ name: 'README', extension: 'bin' });
+    expect(objectFile!(`con${' '.repeat(300)}x`).name).toBe('con_');
   });
 });

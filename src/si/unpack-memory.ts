@@ -7,7 +7,7 @@
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
-import { fitName, windowsSafeName } from './ids';
+import { fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 export { windowsSafeName };
 
@@ -28,7 +28,13 @@ export class SiUnpackError extends Error {}
 
 /** One folder or file name as the web version keeps it: made safe for Windows, and cut to its 255 UTF-16 units (a long name Windows could not make either, as the desktop app). */
 function safeSegment(s: string): string {
-  return fitName(windowsSafeName(s));
+  const safe = windowsSafeName(s);
+  const cut = fitName(safe);
+  if (cut === safe) return safe;
+  // (a cut can end in a space or dot, which Windows drops, or leave a device name, "aux    .x": made safe again)
+  const tidy = (t: string): string => t.replace(/[ .]+$/, '') || '_';
+  const t = tidy(cut);
+  return isDeviceName(t) ? tidy(fitName('_' + t)) : t;
 }
 
 /** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */

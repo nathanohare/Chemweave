@@ -8384,7 +8384,8 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
 async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null> {
   // (the watch for its saves ends with the tab the object is in: a closed tab has nobody to hand the changes to)
   const tab = ws.mainOf(ws.active);
-  const ext = /\.([^.\\/]+)$/.exec(file.name)?.[1] ?? 'bin';
+  // (the extension of the name as it is saved: "notes.txt." is a .txt file)
+  const ext = /\.([^.\\/]+)$/.exec(file.name.replace(/[ .]+$/, ''))?.[1] ?? 'bin';
   if (!isTauri()) {
     await writeFile({ kind: 'none' }, file.name, file.bytes, { description: file.name, extension: ext, mime: 'application/octet-stream' });
     return `${file.name} was downloaded: in a browser it can't open in its program or bring changes back here (the desktop app does both).`;

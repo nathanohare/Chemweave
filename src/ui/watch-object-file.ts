@@ -1,7 +1,7 @@
 // An embedded object opened in its own program (a document's Excel sheet, say): which files open
 // without asking, and the watch that brings each save there back into the document.
 
-import { fitName } from '../si/ids';
+import { avoidDeviceName, fitName } from '../si/ids';
 
 /**
  * The name an object's file is written under, from its name made safe (`safe`): cut to Windows'
@@ -9,7 +9,9 @@ import { fitName } from '../si/ids';
  * extension is the written name's ("notes.txt." made safe is "notes.txt"), "bin" when it has none.
  */
 export function objectFile(safe: string): { name: string; extension: string } {
-  const name = fitName(safe).replace(/[ .]+$/, '') || 'file';
+  const tidy = (t: string): string => t.replace(/[ .]+$/, '') || 'file';
+  // (a cut can leave a device name, "con      x" as "con": made safe again)
+  const name = tidy(fitName(avoidDeviceName(tidy(fitName(safe)))));
   return { name, extension: /\.([^.\\/]+)$/.exec(name)?.[1] ?? 'bin' };
 }
 

@@ -126,6 +126,8 @@ const MAX_PLAN_CHARS: usize = 64_000_000;
 /// Whether `dir` treats upper- and lower-case names as the same file (Windows, and most macOS volumes).
 /// Read from the nearest folder name with letters in `dir`'s path, its case turned round, so
 /// nothing is written: a probe file made in `dir` and not removed would be unpacked into the project.
+/// (Unix only, where folders are told apart by device and inode; on Windows `unpack` takes every
+/// folder as case-insensitive without asking.)
 fn dir_is_case_insensitive(dir: &Path) -> bool {
     for d in dir.ancestors() {
         let Some(name) = d.file_name().and_then(|n| n.to_str()) else { continue };
@@ -178,7 +180,8 @@ fn fit_name(s: String) -> String {
         return s;
     }
     let (stem, ext) = match s.rfind('.') {
-        Some(i) if i > 0 && s.len() - i <= 16 => (&s[..i], &s[i..]),
+        // (16 UTF-16 units at most, as unpack-memory.ts counts them)
+        Some(i) if i > 0 && s[i..].encode_utf16().count() <= 16 => (&s[..i], &s[i..]),
         _ => (s.as_str(), ""),
     };
     let room = MOST.saturating_sub(ext.encode_utf16().count());
@@ -199,7 +202,18 @@ fn fit_name(s: String) -> String {
 /// Windows' 255 characters (fit_name), as a name too long for Windows can't be made there either
 /// (as unpack-memory.ts safeSegment).
 fn seg_name(n: &str) -> String {
-    fit_name(windows_safe_name(n))
+    let safe = windows_safe_name(n);
+    let cut = fit_name(safe.clone());
+    if cut == safe {
+        return safe;
+    }
+    // (a cut can end in a space or dot, which Windows drops, or leave a device name, "aux    .x": made safe again)
+    let tidy = |t: &str| -> String {
+        let t = t.trim_end_matches([' ', '.']);
+        if t.is_empty() { "_".to_string() } else { t.to_string() }
+    };
+    let t = tidy(&cut);
+    if crate::windows_device_path(&t) { tidy(&fit_name(format!("_{t}"))) } else { t }
 }
 
 /// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
@@ -1514,6 +1528,10 @@ mod tests {
         let cut = format!("{}.txt", "a".repeat(251));
         assert!(root.join(&cut).is_file());
         assert!(renamed.contains(&format!("{long} → {cut}")), "{renamed:?}");
+        // (a cut that ends in a space, or leaves a device name, is made safe again)
+        assert_eq!(seg_name(&format!("{} {}", "a".repeat(254), "b".repeat(10))), "a".repeat(254));
+        let dev = seg_name(&format!("aux{}z.x", " ".repeat(300)));
+        assert!(!crate::windows_device_path(&dev) && dev.starts_with("_aux") && dev.ends_with(".x"), "{dev}");
         // (on Windows "NUL/" and "nul/" are one folder, as "A/" and "a/" are)
         assert!(root.join("_NUL/a.txt").is_file());
         assert!(root.join("_NUL/b.txt").is_file());
@@ -1529,8 +1547,12 @@ mod tests {
         let base = tmp("batch-50-case");
         let dir = base.join("Project Folder");
         std::fs::create_dir_all(&dir).unwrap();
-        let _ = dir_is_case_insensitive(&dir);
+        let insensitive = dir_is_case_insensitive(&dir);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        // (where "project folder" can be made beside it, the two are different folders: case-sensitive)
+        if std::fs::create_dir(base.join("project folder")).is_ok() {
+            assert!(!insensitive);
+        }
         std::fs::remove_dir_all(&base).unwrap();
     }
 
