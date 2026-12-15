@@ -197,7 +197,9 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       d.close();
-      finish({ views, dur: Math.max(0.2, Math.min(20, Number($<HTMLInputElement>('input[name=dur]').value) || o.dur)), real });
+      // (a time typed as 0 is the shortest, 0.2 s; one left empty or not a number keeps the last)
+      const typed = $<HTMLInputElement>('input[name=dur]').value.trim(), n = Number(typed);
+      finish({ views, dur: Math.max(0.2, Math.min(20, typed !== '' && Number.isFinite(n) ? n : o.dur)), real });
     });
     d.showModal();
     requestAnimationFrame(() => { show(); drawStrip(); canvas.focus(); });
