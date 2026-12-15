@@ -478,7 +478,7 @@ export function setupTurn(A: MScene, Bdrawn: MScene, SA: MScene | null, SB: MSce
   const [solid, how] = given && !guided ? [given, 'your pairing'] : pairSolid(sa, sb);
   const fit = fitFrom(sa, sb, solid);
   // (a turn can't be measured from one or two atoms: say so rather than report a measured 0°)
-  if (given && !guided && fit.n < 3) throw new TurnError('fewer than three of the paired atoms have 3-D positions in both poses');
+  if (fit.n < 3) throw new TurnError('fewer than three of the paired atoms have 3-D positions in both poses');
   let pairs: NodeMap, toPose: NodeMap;
   if (guided) {
     const d = pairDrawn(A, Bdrawn, sa, sb, solid);
