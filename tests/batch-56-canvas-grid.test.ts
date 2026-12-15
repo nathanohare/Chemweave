@@ -21,8 +21,7 @@ function editor(doc: Doc) {
   return ed;
 }
 
-describe('Arrange in a Grid with nothing selected', () => {
-  it('leaves a locked figure\'s structure where it is', () => {
+function withHeldRing() {
     const doc = new Doc();
     const ring: number[] = [];
     doc.edit('Draw', () => {
@@ -33,9 +32,24 @@ describe('Arrange in a Grid with nothing selected', () => {
       for (let i = 0; i < 6; i++) doc.addBond(ring[i], ring[(i + 1) % 6], i % 2 ? 1 : 2);
       doc.addShape({ kind: 'rect', x1: 150, y1: 350, x2: 250, y2: 450, energy: {} as never, locked: true, frame: { atoms: ring, captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
     });
-    const ed = editor(doc);
-    const before = ring.map((id) => ({ ...doc.atoms.get(id)! }));
-    ed.arrangeGrid({ kind: 'row', gap: 20 });
+    return { doc, ring, before: ring.map((id) => ({ ...doc.atoms.get(id)! })) };
+}
+
+describe('Arrange in a Grid with nothing selected', () => {
+  it('leaves a locked figure\'s structure where it is', () => {
+    const { doc, ring, before } = withHeldRing();
+    editor(doc).arrangeGrid({ kind: 'row', gap: 20 });
     ring.forEach((id, i) => expect([doc.atoms.get(id)!.x, doc.atoms.get(id)!.y]).toEqual([before[i].x, before[i].y]));
+  });
+});
+
+describe('Clean Up Structure with nothing selected', () => {
+  it('leaves a locked figure\'s structure as it is', () => {
+    const { doc, ring, before } = withHeldRing();
+    // (the ring drawn a little out of shape, so a clean up would redraw it)
+    doc.edit('Move', () => doc.updateAtom(ring[0], { x: before[0].x + 6 }));
+    const was = ring.map((id) => ({ ...doc.atoms.get(id)! }));
+    editor(doc).cleanUp();
+    ring.forEach((id, i) => expect([doc.atoms.get(id)!.x, doc.atoms.get(id)!.y]).toEqual([was[i].x, was[i].y]));
   });
 });

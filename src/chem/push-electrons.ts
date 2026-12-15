@@ -667,11 +667,13 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
   // a moved atom too near an atom of the other structure runs into it (but for the mover by the
   // anchors it bonds to), as fitAlongside has it: then the other side, when that is clear
   const fixed = [...doc.fragmentOf(anchors[0])].filter((id) => !moving.has(id)).map((id) => doc.atoms.get(id)!);
-  const clashes = (pts: { id: number; q: Vec }[]) => pts.some(({ id, q }) => fixed.some((o) => !(id === mover && anchors.includes(o.id)) && dist(q, o) < 0.9 * L));
+  const clashes = (pts: { id: number; q: Vec }[], reach = 0.9) => pts.some(({ id, q }) => fixed.some((o) => !(id === mover && anchors.includes(o.id)) && dist(q, o) < (id === mover ? reach : 0.9) * L));
   let put = place(n);
   if (clashes(put.pts)) {
+    // (the other side is the side of the anchors' own structure: taken only where the mover is
+    // well clear of it, so not in the middle of a ring, whose atoms are all about a bond away)
     const other = place(mul(n, -1));
-    if (!clashes(other.pts)) put = other;
+    if (!clashes(other.pts, 1.15)) put = other;
   }
   for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y });
   return turnLin(put.ang);

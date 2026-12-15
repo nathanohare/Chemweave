@@ -6716,7 +6716,10 @@ export class Editor {
   /** The structures Clean Up works on: the selected ones, or all of them when no atom is selected. */
   cleanUpTargets(): Set<number>[] {
     const doc = this.doc;
-    const frags = this.sel.atoms.size ? doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : doc.fragments();
+    // (nothing picked: every structure that can be picked, as Select All has it, so a hidden or
+    // locked figure's structure and a hidden ChemDraw object's stay as they are)
+    const held = this.sel.atoms.size ? null : figureHeld(doc).locked.atoms;
+    const frags = held ? doc.fragments().filter((f) => ![...f].some((id) => held.has(id) || oleHidden(doc.atoms.get(id)!))) : doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id)));
     return frags.filter((f) => f.size > 1);
   }
 
