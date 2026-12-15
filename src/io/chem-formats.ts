@@ -223,8 +223,12 @@ function inSmallRing(m: FMol, i: number, byAtom: Map<number, number[]>): boolean
     for (const x of front) {
       for (const j of byAtom.get(x) ?? []) {
         const e = m.bonds[j];
-        if (j === i || e.hbond || e.order < 1) continue;
+        if (j === i || e.hbond || e.dative || e.order < 1) continue;
         const o = e.a === x ? e.b : e.a;
+        // (not through a metal, as an η² alkene drawn with a bond from each carbon, nor a label for a group)
+        const at = m.atoms[o];
+        const z = at && !at.label ? elementNumber(at.sym) : undefined;
+        if (z === undefined || isMetal(z)) continue;
         if (o === a) return true;
         if (seen.has(o)) continue;
         seen.add(o);
@@ -2730,7 +2734,8 @@ export function writeChemDoodleJson(doc: Doc): WrittenChem & { leftOut: number }
     m: scene.mols.map((m) => ({
       // (h: hydrogens the drawing states, ChemDoodle's implicit hydrogen count override)
       a: m.atoms.map((a) => ({ x: +fx(a.x, 3), y: +fx(a.y, 3), ...(a.sym !== 'C' ? { l: a.sym } : {}), ...(a.charge ? { c: a.charge } : {}), ...(a.iso ? { m: a.iso } : {}), ...(a.rad === 2 ? { r: 1 } : a.rad ? { r: 2 } : {}), ...(a.hCount !== undefined ? { h: a.hCount } : {}) })),
-      b: m.bonds.map((b) => ({ b: b.a, e: b.b, ...(b.dative ? { o: 0 } : b.order !== 1 ? { o: b.order } : {}), ...(b.stereo ? { s: b.stereo === 'wedge' ? 'protruding' : b.stereo === 'hash' ? 'recessed' : 'ambiguous' } : {}) })),
+      // (a crossed double bond in a ring of up to seven atoms is cis: written plain, as in ctabOf)
+      b: m.bonds.map((b, k) => ({ b: b.a, e: b.b, ...(b.dative ? { o: 0 } : b.order !== 1 ? { o: b.order } : {}), ...(b.stereo && !(b.stereo === 'wavy' && b.order === 2 && inSmallRing(m, k, bondsByAtom(m.bonds))) ? { s: b.stereo === 'wedge' ? 'protruding' : b.stereo === 'hash' ? 'recessed' : 'ambiguous' } : {}) })),
     })),
     ...(scene.arrows.length ? { s: scene.arrows.map((r) => ({ t: 'Line', x1: +fx(r.x1, 3), y1: +fx(r.y1, 3), x2: +fx(r.x2, 3), y2: +fx(r.y2, 3), a: r.kind === 'retro' ? 'retrosynthetic' : r.kind === 'equilibrium' ? 'equilibrium' : r.kind === 'resonance' ? 'resonance' : 'synthetic' })) } : {}),
   };

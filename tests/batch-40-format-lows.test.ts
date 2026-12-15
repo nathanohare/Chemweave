@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
-import { writeKetFile, writeMolFile } from '../src/io/chem-formats';
+import { writeChemDoodleJson, writeKetFile, writeMolFile, writeSdfFile } from '../src/io/chem-formats';
 import { bondHapto } from '../src/chem/hapto';
 import { formulaFromJson } from '../src/chem/formula';
 import { buildVariant, genericSites } from '../src/chem/markush';
@@ -34,8 +34,12 @@ function ringWithCrossed(n: number): Doc {
   });
   return d;
 }
-/** The V2000 bond-stereo field of each double bond in a molblock. */
-const doubleStereo = (mb: string) => mb.split('\n').filter((l) => /^\s*\d+\s+\d+\s+2\s+\d+/.test(l) && l.length < 40).map((l) => +l.trim().split(/\s+/)[3]);
+/** The bond stereo of each double bond in a molblock: V2000's field, or V3000's CFG=2 as 3 (BIOVIA CTfile Formats). */
+const doubleStereo = (mb: string) => mb.split('\n').flatMap((l) => {
+  if (/^\s*\d+\s+\d+\s+2\s+\d+/.test(l) && l.length < 40) return [+l.trim().split(/\s+/)[3]];
+  if (/^M {2}V30 \d+ 2 \d+ \d+/.test(l)) return [/ CFG=2\b/.test(l) ? 3 : 0];
+  return [];
+});
 /** The KET stereo of each double bond (undefined for none). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const ketStereo = (text: string) => (JSON.parse(text).mol0.bonds as any[]).filter((b) => b.type === 2).map((b) => b.stereo);
@@ -46,6 +50,9 @@ describe('a crossed double bond in a ring of up to seven atoms is saved plain, n
       const d = ringWithCrossed(n);
       expect([n, doubleStereo(toMolfile(d, d.atoms.keys()).molblock), doubleStereo(writeMolFile(d).text), ketStereo(writeKetFile(d).text)])
         .toEqual([n, [0], [0], [undefined]]);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const cd = (JSON.parse(writeChemDoodleJson(d).text).m[0].b as any[]).filter((b) => b.o === 2).map((b) => b.s);
+      expect([n, doubleStereo(writeSdfFile(d).text), cd]).toEqual([n, [0], [undefined]]);
     }
   });
   it('still writes cyclooctene and an open chain drawn crossed as "either" (3)', () => {
@@ -57,6 +64,39 @@ describe('a crossed double bond in a ring of up to seven atoms is saved plain, n
       chain.addBond(a[0], a[1]); chain.addBond(a[1], a[2], 2, 'wavy'); chain.addBond(a[2], a[3]);
     });
     expect([doubleStereo(toMolfile(chain, chain.atoms.keys()).molblock), doubleStereo(writeMolFile(chain).text), ketStereo(writeKetFile(chain).text)]).toEqual([[3], [3], [3]]);
+  });
+  it('counts no ring closed by a metal, a dative or hydrogen bond, or through a label for a group', () => {
+    const all = (d: Doc) => [doubleStereo(toMolfile(d, d.atoms.keys()).molblock), doubleStereo(writeMolFile(d).text), doubleStereo(writeSdfFile(d).text), ketStereo(writeKetFile(d).text)];
+    // an η² but-2-ene on Pt drawn with a bond from each carbon (plain or dative): still an open chain
+    for (const display of ['solid', 'dative'] as const) {
+      const d = new Doc();
+      d.edit('pt', () => {
+        const c = [0, 1, 2, 3].map((i) => d.addAtom(i * 14, i % 2 ? 8 : 0).id);
+        d.addBond(c[0], c[1]); d.addBond(c[1], c[2], 2, 'wavy'); d.addBond(c[2], c[3]);
+        const pt = d.addAtom(21, 30, 78).id;
+        d.addBond(c[1], pt, 1, display); d.addBond(c[2], pt, 1, display);
+      });
+      expect([display, ...all(d)]).toEqual([display, [3], [3], [3], [3]]);
+    }
+    // a crossed C=C between an OH and a C=O joined by a hydrogen bond: no ring
+    const hb = new Doc();
+    hb.edit('hb', () => {
+      const o1 = hb.addAtom(0, 0, 8).id, c3 = hb.addAtom(14, 8).id, c4 = hb.addAtom(28, 0).id, c5 = hb.addAtom(42, 8).id, o6 = hb.addAtom(42, 22, 8).id;
+      const h2 = hb.addAtom(14, 30, 1).id;
+      hb.addBond(o1, c3); hb.addBond(c3, c4, 2, 'wavy'); hb.addBond(c4, c5); hb.addBond(c5, o6, 2); hb.addBond(o1, h2);
+      hb.addBond(h2, o6, 1, 'hydrogen');
+      hb.addBond(c3, hb.addAtom(14, -8).id); hb.addBond(c4, hb.addAtom(28, -8).id);
+    });
+    expect([doubleStereo(toMolfile(hb, hb.atoms.keys()).molblock), doubleStereo(writeMolFile(hb).text).slice(0, 1)]).toEqual([[3, 0], [3]]);
+    // seven places, one a CH2CH2 label: the ring written out is cyclooctene, E or Z open
+    const lab = new Doc();
+    const L = lab.style.bondLength;
+    lab.edit('l', () => {
+      const r = Array.from({ length: 7 }, (_, i) => { const t = (2 * Math.PI * i) / 7; return lab.addAtom(Math.cos(t) * L * 1.2, Math.sin(t) * L * 1.2).id; });
+      lab.updateAtom(r[4], { label: 'CH2CH2' });
+      for (let i = 0; i < 7; i++) lab.addBond(r[i], r[(i + 1) % 7], i === 0 ? 2 : 1, i === 0 ? 'wavy' : 'solid', i === 3 ? { endAttach: 1 } : i === 4 ? { beginAttach: 4 } : {});
+    });
+    expect([doubleStereo(toMolfile(lab, lab.atoms.keys()).molblock), doubleStereo(writeMolFile(lab).text)]).toEqual([[3], [3]]);
   });
   it('looks only at the atoms saved: a ring cut open by the selection is an open chain', () => {
     const d = ringWithCrossed(6);
