@@ -47,7 +47,7 @@ describe('Lock Structures: a letter written near a locked structure but clear of
     expect(doc.atoms.size).toBe(3);
   });
 
-  it('still refuses a letter written on a locked atom, and a charge a bond length from one', () => {
+  it('still refuses a letter written on a locked atom', () => {
     const { doc, L, sk, said } = locked();
     const s = L * 0.45;
     // an O half a bond from the atom at (L, 0): it would relabel it
