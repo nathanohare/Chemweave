@@ -6543,9 +6543,15 @@ export class Editor {
   private gridUnits(): ReturnType<typeof units> {
     const doc = this.doc, m = this.measure();
     const none = !this.hasSelection();
-    // (nothing picked: everything that can be picked, so hidden and locked things stay where they are)
+    // (nothing picked: everything that can be picked, as Select All picks it, so hidden and locked
+    // things stay where they are: a hidden ChemDraw object's structure, or a hidden or locked figure's)
+    const held = none ? figureHeld(doc).locked.atoms : new Set<number>();
     const sel = none
-      ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
+      ? {
+        atoms: new Set(this.structuresLocked ? [] : [...doc.atoms.values()].filter((a) => !oleHidden(a) && !held.has(a.id)).map((a) => a.id)),
+        bonds: new Set(this.structuresLocked ? [] : [...doc.bonds.values()].filter((b) => !bondOleHidden(doc, b) && !held.has(b.a1) && !held.has(b.a2)).map((b) => b.id)),
+        captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)),
+      }
       : this.sel;
     const chosen = joinGroups(doc, units(doc, sel, m));
     // numbers under the chosen structures come along, picked or not
