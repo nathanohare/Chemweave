@@ -67,6 +67,8 @@ export class ShowInk {
   private highlightColour = HIGHLIGHT_COLOURS[0];
   private ink = new Map<number, Stroke[]>();
   private drawing: Stroke | null = null;
+  /** The eraser is pressed on the slide (from its own press: a press that began as the pen erases nothing). */
+  private erasing = false;
   /** The slide the stroke being drawn began on (a slide that comes by itself meanwhile doesn't take it). */
   private drawingOn = -1;
   /** Ends the listeners put on the show's own elements. */
@@ -145,6 +147,8 @@ export class ShowInk {
 
   /** Erase All Ink on Slide (E). */
   eraseSlide(): void {
+    // (not the ink hidden behind a black or white screen: unseen, as the eraser leaves it)
+    if (this.covered) return;
     const i = this.hooks.slide();
     if (!this.ink.get(i)?.length) return;
     this.ink.set(i, []);
@@ -249,7 +253,7 @@ export class ShowInk {
     e.stopPropagation();
     this.overlay.setPointerCapture?.(e.pointerId);
     const p = this.toSlide(e);
-    if (this.tool === 'eraser') { this.erase(p); return; }
+    if (this.tool === 'eraser') { this.erasing = true; this.erase(p); return; }
     if (this.tool !== 'pen' && this.tool !== 'highlighter') return;
     const hl = this.tool === 'highlighter';
     this.drawing = { tool: this.tool, color: hl ? this.highlightColour : this.penColour, width: hl ? HIGHLIGHT_WIDTH : PEN_WIDTH, pts: [p] };
@@ -260,7 +264,7 @@ export class ShowInk {
   private move(e: PointerEvent): void {
     // (the pointer can stay captured after the screen is covered: its hidden ink isn't erased or drawn on)
     if (this.covered) return;
-    if (this.tool === 'eraser' && e.buttons & 1) { this.erase(this.toSlide(e)); return; }
+    if (this.tool === 'eraser' && this.erasing && e.buttons & 1) { this.erase(this.toSlide(e)); return; }
     const d = this.drawing;
     if (!d) return;
     const p = this.toSlide(e), last = d.pts[d.pts.length - 1];
@@ -274,8 +278,9 @@ export class ShowInk {
     this.commit();
   }
 
-  /** Keep the stroke being drawn on its slide, and stop drawing. */
+  /** Keep the stroke being drawn on its slide, and stop drawing or erasing. */
   private commit(): void {
+    this.erasing = false;
     const d = this.drawing;
     this.drawing = null;
     if (!d) return;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// [C] batch 52: Presentation and Design lows (coordinators #1226). Each test fails before its fix.
+// [C] batch 52: slide show and Slide Sorter lows from the Presentation and Design batch (coordinators #1226). Each test fails before its fix.
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/deck/slide-view', async (orig) => ({
@@ -46,7 +46,7 @@ function deckOf(n: number): Deck {
 }
 
 describe('Slide show ▸ a link under a picture', () => {
-  it('opens through a picture made wholly see-through with Format Picture\'s Transparency', () => {
+  it('opens through a picture made wholly see-through with Picture Format\'s Transparency', () => {
     const d = deckOf(1);
     const doc = d.docOf(0);
     doc.edit('s', () => {
@@ -70,13 +70,21 @@ describe('Slide show ▸ ink and a black or white screen', () => {
     return { i, overlay, at };
   }
 
-  it('keeps the stroke being drawn when the screen is blanked', () => {
+  it('keeps the stroke being drawn when the screen is blanked or another tool selected', () => {
     const t = ink();
     t.i.use('pen');
     t.overlay.dispatchEvent(t.at('pointerdown', 5));
     t.overlay.dispatchEvent(t.at('pointermove', 40));
     t.i.cover(true);
     expect(t.i.all().get(0)?.length).toBe(1);
+    // (switched to the eraser with the button still held: the press that drew erases nothing)
+    t.i.cover(false);
+    t.i.use('pen');
+    t.overlay.dispatchEvent(t.at('pointerdown', 5, 50));
+    t.overlay.dispatchEvent(t.at('pointermove', 40, 50));
+    t.i.use('eraser');
+    t.overlay.dispatchEvent(t.at('pointermove', 41, 50));
+    expect(t.i.all().get(0)?.length).toBe(2);
   });
 
   it('erases no hidden ink while the screen is blanked', () => {
@@ -90,6 +98,9 @@ describe('Slide show ▸ ink and a black or white screen', () => {
     // (the eraser dragged over it: the pointer can stay captured after the screen is covered)
     t.overlay.dispatchEvent(t.at('pointerdown', 20));
     t.overlay.dispatchEvent(t.at('pointermove', 30));
+    expect(t.i.all().get(0)?.length).toBe(1);
+    // (nor Erase All Ink on Slide)
+    t.i.eraseSlide();
     expect(t.i.all().get(0)?.length).toBe(1);
   });
 });
