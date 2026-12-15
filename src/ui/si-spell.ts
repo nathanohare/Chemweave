@@ -328,7 +328,7 @@ async function addToProject(word: string): Promise<void> {
   if (!project || project.readOnly) return;
   if (await project.add(word)) {
     projectWords.add(word.toLowerCase());
-    personalSeen = '';
+    personalSeen = null;
   }
   recheckAll();
 }
@@ -359,7 +359,7 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
     if (!sugg.length) items.push(['No Suggestions', () => {}, false]);
     items.push(null);
     items.push([`Add “${word}” to This Project’s Dictionary`, () => void addToProject(word), !!project && !project.readOnly]);
-    items.push([`Add “${word}” to My Dictionary (All Projects)`, () => { setTypingPrefs({ dictionary: [...typingPrefs.dictionary, word] }); personalSeen = ''; recheckAll(); }]);
+    items.push([`Add “${word}” to My Dictionary (All Projects)`, () => { setTypingPrefs({ dictionary: [...typingPrefs.dictionary, word] }); personalSeen = null; recheckAll(); }]);
     items.push([`Ignore “${word}” Until Chemweave Closes`, () => { ignored.add(word.toLowerCase()); speller?.ignore(word); recheckAll(); }]);
   }
   e.preventDefault();

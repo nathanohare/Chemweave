@@ -51,7 +51,7 @@ describe('SI Project Undo: a change taken back after it failed part way', () => 
     expect(j.history(true)).toBe('Edit Name');
     j.begin('Assistant Change');
     const mine = j.openStep!;
-    (j as unknown as { mayTakeBack?: (s: unknown) => void }).mayTakeBack?.(mine);
+    j.mayTakeBack(mine);
     await j.writeText('b.txt', 'two');
     j.end();
     expect(j.history(true)).toBeNull();
