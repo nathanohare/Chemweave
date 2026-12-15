@@ -331,7 +331,7 @@ export function siText(rows: NmrRow[], solvent: string, mhz = 400): string {
   const cs = rows.filter((r) => r.c13).map((r) => r.c13!.value).sort((a, b) => b - a);
   const c = Math.round(mhz / 3.97);
   const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => e.v.toFixed(1)).join(', ')}`).join('');
-  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${h.v.toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
+  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${(Math.abs(h.v) < 0.005 ? 0 : h.v).toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
 }
 
 interface Item { molblock: string; map: number[]; notes?: string[] }

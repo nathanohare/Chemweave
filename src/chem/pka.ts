@@ -343,7 +343,8 @@ export function estimatePka(json: string): PkaSite[] {
         // (B itself with no H and no charge: [BH-](O)(O)O, a hydroxyborohydride, is not boric acid)
         if (deg(c) === 3 && !hs[c] && !chg[c] && heavy(c).every((b) => z[b] === 8 && hs[b] && deg(b) === 1)) { add(a, 'acid', 9.27, 'boric acid'); continue; }
         // a boronic acid has one B–C bond; borate esters have none, and a borinic acid, R2B–OH,
-        // two: the rules have no value for them
+        // two: the rules have no value for them (nor for a boronate or B–H, [BH-](c1ccccc1)(O)O: as for boric acid)
+        if (hs[c] || chg[c]) continue;
         if (heavy(c).filter((b) => z[b] === 6).length !== 1) continue;
         const ar = attachedAryl(c);
         const h = ar !== undefined ? hammett(ar, c, { ortho: 'max' }) : null;

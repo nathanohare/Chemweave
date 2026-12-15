@@ -5,11 +5,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { checkData, parsePeakLists } from '../src/chem/nmr/check';
-import { nmrReportHtml } from '../src/ui/nmr-panel';
+import { nmrReportHtml, siText } from '../src/ui/nmr-panel';
 import { readQmOutput } from '../src/chem/qm-output';
 import { estimatePka } from '../src/chem/pka';
 import { DEUTERATED, DEUTERATED_PREFIX, allMatches } from '../src/si/chemtext';
 import * as siFormat from '../src/si/format';
+import { prettyChem } from '../src/kb/pretty';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -52,6 +53,9 @@ describe('the 1H report: two signals that both print 0.00', () => {
     const text = nmrReportHtml(rows as Parameters<typeof nmrReportHtml>[0], 'CDCl3').replace(/<[^>]+>/g, '');
     expect(text.match(/[−-]?0\.00/g)).toHaveLength(1);
     expect(text).toMatch(/9H/);
+    // (and Copy as SI text the same, -0.001 and -0.003 as one 0.00, not "-0.00")
+    const si = siText([{ ...rows[0], h1: hit(-0.001) }, { ...rows[1], h1: hit(-0.003) }] as Parameters<typeof siText>[0], 'CDCl3');
+    expect(si).toMatch(/δ 0\.00 \(s, 9H\)/);
   });
 });
 
@@ -83,6 +87,10 @@ describe('Analysis panel: the boric acid rule', () => {
     expect(acid('[BH-](O)(O)O')).toBeUndefined();
     // (boric acid itself, 9.27: CRC Handbook of Chemistry and Physics, 84th ed., Dissociation Constants of Inorganic Acids and Bases, 20 °C)
     expect(acid('OB(O)O')?.pka).toBeCloseTo(9.3, 2);
+    // (nor a phenylhydroxyborate with a B–H, [BH-](c1ccccc1)(O)O, for a boronic acid; phenylboronic acid itself is one)
+    const boronic = (smiles: string) => { const m = RDKit.get_mol(smiles); try { return estimatePka(m.get_json()).find((x) => x.group === 'boronic acid'); } finally { m.delete(); } };
+    expect(boronic('[BH-](c1ccccc1)(O)O')).toBeUndefined();
+    expect(boronic('OB(O)c1ccccc1')).toBeDefined();
   });
 });
 
@@ -93,6 +101,8 @@ describe('SI text: a deuterated solvent written with a Unicode hyphen', () => {
       expect(allMatches(DEUTERATED_PREFIX, `in d6${h}DMSO at 25 °C`).map((m) => m.groups[1])).toEqual(['6']);
       // (formatted with the hyphen as written: a non-breaking one stays non-breaking)
       for (const text of [`in DMSO${h}d6 at`, `in d6${h}DMSO at`]) expect(siFormat.plain(siFormat.formatChemistry([{ text }]))).toBe(text);
+      // (and the Knowledge Base's names the same: DMSO‑d₆)
+      expect(prettyChem(`DMSO${h}d6`)).toBe(`DMSO${h}d₆`);
     }
   });
 });
