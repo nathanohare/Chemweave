@@ -417,7 +417,9 @@ export class Sketcher {
     const b = boxOf(strokes.flat()), c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
     // (Lock Structures: a letter or charge written at a structure's atom doesn't change it; a charge
     // reaches an atom within 1.2 bonds, a letter only within 0.75, farther off it makes a new atom)
-    if (this.h.locked?.() && nearestAtom(doc, c, (sym === '+' || sym === '-' ? 1.2 : 0.75) * L)) { this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.'); return; }
+    // (nor on a locked bond: a letter's middle within a third of a bond of its line, as other ink)
+    const onBond = () => doc.bondsNear(c, 0.3 * L).some((bd) => { const p1 = doc.atoms.get(bd.a1), p2 = doc.atoms.get(bd.a2); return !!p1 && !!p2 && distToSegment(c, p1, p2) <= 0.3 * L; });
+    if (this.h.locked?.() && (nearestAtom(doc, c, (sym === '+' || sym === '-' ? 1.2 : 0.75) * L) || onBond())) { this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.'); return; }
     if (sym === '+' || sym === '-') {
       const a = nearestAtom(doc, c, 1.2 * L);
       if (!a) { this.h.say('Write + or − beside an atom to charge it.'); return; }

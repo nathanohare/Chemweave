@@ -327,7 +327,9 @@ export function focalReference(doc: Doc, frags: readonly Set<number>[]): Set<num
   const top = Math.min(...spots.map((s) => s.y));
   const row = spots.filter((s) => s.y <= top + doc.style.bondLength * 2);
   // (two starting at the same x, as after Align Left: the higher one, then the lowest atom number)
-  return row.reduce((p, q) => (q.x < p.x || (q.x === p.x && (q.y < p.y || (q.y === p.y && q.low < p.low))) ? q : p)).f;
+  // (x within a thousandth of a bond counts as the same: Align Left's move can leave a rounding error)
+  const near = doc.style.bondLength * 1e-3;
+  return row.reduce((p, q) => (q.x < p.x - near || (Math.abs(q.x - p.x) <= near && (q.y < p.y || (q.y === p.y && q.low < p.low))) ? q : p)).f;
 }
 
 /** One atom, two bonded atoms, or exactly the atoms of one ring. */

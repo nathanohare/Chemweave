@@ -45,6 +45,27 @@ describe('Lock Structures: a letter written near a locked structure but clear of
     expect([...doc.atoms.values()].filter((a) => a.z === 8)).toHaveLength(1);
     expect(doc.atoms.size).toBe(3);
   });
+
+  it('still refuses a letter written on a locked atom, and a charge a bond length from one', () => {
+    const { doc, L, sk, said } = locked();
+    const s = L * 0.45;
+    // an O half a bond from the atom at (L, 0): it would relabel it
+    sk.stroke(arc(0.5, 0.5, 0.42, 0.5, -100, 260).map((p) => ({ x: 1.5 * L - s / 2 + p.x * s, y: -s / 2 + p.y * s })));
+    sk.flush();
+    expect(said.filter((m) => m.startsWith('Structures are locked'))).toHaveLength(1);
+    expect([...doc.atoms.values()].map((a) => a.z)).toEqual([6, 6]);
+  });
+
+  it('refuses a letter written on the middle of a long locked bond', () => {
+    const { doc, L, sk, said } = locked();
+    // (a second bond, 1.6 bond lengths long, from (0, 3L): its middle is 0.8 L from both ends)
+    doc.edit('long', () => { const a = doc.addAtom(0, 3 * L), b = doc.addAtom(1.6 * L, 3 * L); doc.addBond(a.id, b.id); });
+    const s = L * 0.45;
+    sk.stroke(arc(0.5, 0.5, 0.42, 0.5, -100, 260).map((p) => ({ x: 0.8 * L - s / 2 + p.x * s, y: 3 * L - s / 2 + p.y * s })));
+    sk.flush();
+    expect(said.filter((m) => m.startsWith('Structures are locked'))).toHaveLength(1);
+    expect(doc.atoms.size).toBe(4);
+  });
 });
 
 describe('focal reference: two structures at the same x after Align Left', () => {
@@ -58,6 +79,9 @@ describe('focal reference: two structures at the same x after Align Left', () =>
     });
     expect(focalReference(doc, [low, high])).toBe(high);
     expect(focalReference(doc, [high, low])).toBe(high);
+    // (and with Align Left's rounding: the higher one starting a hair to the right)
+    doc.edit('nudge', () => { for (const id of high) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: a.x + 1e-12 }); } });
+    expect(focalReference(doc, [low, high])).toBe(high);
   });
 });
 
@@ -69,6 +93,8 @@ describe('SI Structure: a molfile whose title line starts with M  END', () => {
       '    1.5000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
       '  1  2  1  0', 'M  ALS   1  2 F C   N   ', 'M  END'].join('\n');
     expect(molfileProblems(mol).join(' ')).toMatch(/atom list/);
+    // (and one with no M  END of its own after that title is said to have none)
+    expect(molfileProblems(mol.replace(/\nM {2}END$/, '').replace(/\nM {2}ALS[^\n]*/, '')).join(' ')).toMatch(/no "M {2}END" line/);
   });
 });
 
