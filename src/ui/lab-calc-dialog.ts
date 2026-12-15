@@ -758,7 +758,8 @@ export class LabCalculatorPane {
         equivTyped = false;
         solveAmounts();
       });
-      b.unit?.addEventListener('change', solveAmounts);
+      // (the known amount in another unit is another amount: the equivalents follow it, typed or not)
+      b.unit?.addEventListener('change', () => { if (g === given) equivTyped = false; solveAmounts(); });
     }
     for (const b of [mw, density, molarity, purity]) {
       b.input.addEventListener('input', () => {

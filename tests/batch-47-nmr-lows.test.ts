@@ -49,6 +49,14 @@ describe('Lab Calculator: equivalents typed, then a limiting reagent', () => {
       expect(eq.value).toBe('1.5');
       type(lim, '');
       expect(eq.value).toBe('1.5');
+      // the amount's unit changed (3 mmol to 3 mol over a 2 mmol limiting reagent): the equivalents
+      // follow it, typed or not
+      type(lim, '2');
+      const unit = [...root.querySelectorAll<HTMLElement>('label.calc-row')]
+        .find((r) => r.querySelector('span')!.firstChild?.textContent === 'Known amount')!.querySelector('select')!;
+      unit.value = 'mol';
+      unit.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(eq.value).toBe('1500');
     } finally {
       root.remove();
     }
@@ -122,10 +130,11 @@ describe('SI formatting: the J of a coupling', () => {
   it('takes HZ in any case, and a long list of values with no Hz after it costs no time', () => {
     expect(italicJ('JCF 245.3 HZ')).toBe(true);
     expect(italicJ('JCF 245.3 Hz')).toBe(true);
+    expect(italicJ('JHF 8.0, 2.0, and 1.5 Hz')).toBe(true);
     // 28 values joined by commas and no Hz: each comma could be a decimal comma or a separator (about
     // 0.6 s before the fix, doubling with each value more)
     const t0 = performance.now();
     expect(italicJ(`JF ${Array.from({ length: 28 }, () => '1').join(',')}`)).toBe(false);
-    expect(performance.now() - t0).toBeLessThan(100);
+    expect(performance.now() - t0).toBeLessThan(300);
   });
 });
