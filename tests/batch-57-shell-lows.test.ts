@@ -11,6 +11,11 @@ describe('Search Commands', () => {
     expect(matchScore({ label: 'Insert O²⁻ Ion', place: '', more: '' }, 'O²−')).not.toBeNull();
     expect(matchScore({ label: 'Insert O²⁺ Ion', place: '', more: '' }, 'O²−')).toBeNull();
   });
+  it('still reads a minus sign elsewhere as a break between words', () => {
+    expect(matchScore({ label: 'Insert Cl⁻ Ion', place: '', more: '' }, 'Cl−')).not.toBeNull();
+    expect(matchScore({ label: 'Insert O²⁻ Ion', place: '', more: '' }, 'O2−')).not.toBeNull();
+    expect(matchScore({ label: 'Zoom Out', place: '', more: '' }, 'zoom−out')).not.toBeNull();
+  });
 });
 
 describe('Floating panes (Font, Styles, Lab Calculator and the others)', () => {

@@ -36,8 +36,13 @@ const normDashes = (s: string) => s
   .replace(/[…'’]/g, '');
 /** The words of a name or a search, with subscripts as plain digits (ch3 finds CH₃). */
 const words = (s: string) => normDashes(plainScripts(s.toLowerCase())).split(/[^a-z0-9α-ω+#]+/).filter(Boolean);
-/** Words keeping subscript/superscript digits and signs so a script search doesn't fold ² into ₂ (and a minus sign, −, typed for a raised ⁻: O²− keeps its sign). */
-const rawWords = (s: string) => normDashes(s.toLowerCase()).split(/[^a-z0-9α-ω+#₀-₉⁰¹²³⁴-⁹⁺₊⁻₋−]+/).filter(Boolean);
+/**
+ * Words keeping subscript/superscript digits and signs so a script search doesn't fold ² into ₂.
+ * A minus sign (−) typed straight after a raised digit or sign is read as a raised ⁻, so O²−
+ * keeps its charge; a minus anywhere else still separates words (Cl−, zoom−out).
+ */
+const rawWords = (s: string) => normDashes(s.toLowerCase()).replace(/([⁰¹²³⁴-⁹⁺⁻])−/g, '$1⁻')
+  .split(/[^a-z0-9α-ω+#₀-₉⁰¹²³⁴-⁹⁺₊⁻₋]+/).filter(Boolean);
 const stickyStarts = (re: RegExp, s: string) => { re.lastIndex = 0; return re.test(s); };
 const stickyEquals = (re: RegExp, s: string) => { re.lastIndex = 0; return re.test(s) && re.lastIndex === s.length; };
 /** British spellings typed into the search find the commands, which are spelt the American way. */
