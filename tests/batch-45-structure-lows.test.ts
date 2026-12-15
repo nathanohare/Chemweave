@@ -8,6 +8,7 @@ import { Sketcher, type SketchHost } from '../src/editor/sketch';
 import { focalReference } from '../src/chem/focal';
 import { molfileProblems } from '../src/si/live-si';
 import { isCellBlock } from '../src/ui/paste-cells';
+import { readSdRecords } from '../src/io/sheet-files';
 
 const segs = (corners: Vec[], per = 10): Vec[] => {
   const out: Vec[] = [];
@@ -87,7 +88,8 @@ describe('focal reference: two structures at the same x after Align Left', () =>
 
 describe('SI Structure: a molfile whose title line starts with M  END', () => {
   it('still refuses an atom list, as a query (BIOVIA CTfile Formats 2020, M  ALS)', () => {
-    // two atoms, the first an atom list [C,N] written as an M  ALS line
+    // two atoms, the first an atom list [C,N] written as an M  ALS line (BIOVIA CTfile Formats 2020:
+    // the header block is three lines, the counts line the fourth, and M  ALS an atom list property)
     const mol = ['M  END title', '  Example', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
       '    0.0000    0.0000    0.0000 L   0  0  0  0  0  0  0  0  0  0  0  0',
       '    1.5000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
@@ -106,5 +108,18 @@ describe('pasted text: a cell block test on a long run of spaces', () => {
     expect(isCellBlock(`a\t${' '.repeat(100000)}\n`)).toBe(true);
     // (the end-anchored pattern took about n²/2 steps: seconds for this many)
     expect(performance.now() - t).toBeLessThan(500);
+  });
+});
+
+describe('SD files: a record whose title line starts with M  END', () => {
+  it('keeps the whole structure, not only its title (BIOVIA CTfile Formats 2020: a three-line header, then the counts line)', () => {
+    const rec = ['M  END title', '  Example', '', '  2  1  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    1.5000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+      '  1  2  1  0', 'M  END', '> <ID>', 'X-1', '', '$$$$', ''].join('\n');
+    const { records, truncated } = readSdRecords(rec);
+    expect(truncated).toBe(0);
+    expect(records[0].molblock.split('\n')).toHaveLength(8);
+    expect(records[0].data).toEqual([['ID', 'X-1']]);
   });
 });
