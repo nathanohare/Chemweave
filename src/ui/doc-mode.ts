@@ -867,15 +867,15 @@ export class DocumentMode {
     switch (cmd) {
       case 'table-row-above': this.setTable(id, insertRow(t, r), 'Insert Row', { r, c }); break;
       case 'table-row-below': this.setTable(id, insertRow(t, r + rowSpanOf(t, r, c)), 'Insert Row', { r: r + rowSpanOf(t, r, c), c }); break;
-      case 'table-col-left': this.setTable(id, insertColumn(t, c), 'Insert Column', { r, c }); break;
-      case 'table-col-right': this.setTable(id, insertColumn(t, c + span), 'Insert Column', { r, c: c + span }); break;
+      case 'table-col-left': this.setTable(id, insertColumn(t, c, undefined, 'left'), 'Insert Column', { r, c }); break;
+      case 'table-col-right': this.setTable(id, insertColumn(t, c + span, undefined, 'left'), 'Insert Column', { r, c: c + span }); break;
       case 'table-del-row':
         if (t.rows.length <= 1) { this.tableCommand('table-delete'); return; }
         this.setTable(id, deleteRow(t, r), 'Delete Row', { r: Math.min(r, t.rows.length - 2), c });
         break;
       case 'table-del-col':
         if (t.cols.length <= 1) { this.tableCommand('table-delete'); return; }
-        this.setTable(id, deleteColumn(t, c), 'Delete Column', { r, c: Math.min(c, t.cols.length - 2) });
+        this.setTable(id, deleteColumn(t, c, 'left'), 'Delete Column', { r, c: Math.min(c, t.cols.length - 2) });
         break;
       case 'table-delete': {
         // a table inside a cell: out of the cell's text
@@ -1111,8 +1111,8 @@ export class DocumentMode {
     const tg = this.tableTarget();
     if (!tg) return;
     let t = tg.t;
-    if (this.file?.box?.cell) t = setColumnAlign(t, tg.c, a);
-    else for (let c = 0; c < t.cols.length; c++) t = setColumnAlign(t, c, a);
+    if (this.file?.box?.cell) t = setColumnAlign(t, tg.c, a, 'left');
+    else for (let c = 0; c < t.cols.length; c++) t = setColumnAlign(t, c, a, 'left');
     this.setTable(tg.id, t, 'Column Alignment');
   }
 
@@ -2345,7 +2345,7 @@ export class DocumentMode {
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
-    e.clipboardData.setData('text/html', table ? tableHtml(table) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t) : null; } }));
+    e.clipboardData.setData('text/html', table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } }));
     const objects: Record<number, DocObject> = {};
     // with the structures in any table's cells
     const add = (id: number) => {

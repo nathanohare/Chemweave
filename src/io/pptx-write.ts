@@ -44,9 +44,10 @@ import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, type KeptPar
 import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type KeptPicture } from './ole-kept';
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
+import { picturePart } from './picture-parts';
 import { patternClear, patternInk, shadowLook } from '../render/fills';
 import { FADE, tint } from '../colours';
-import { transitionXml, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type MediaTiming } from '../deck/animation';
+import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
 import { effectsXml } from './pptx-effects';
 import { applyColorMods } from './dml-color';
@@ -59,7 +60,7 @@ import {
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
 import type { ArtIds, MasterPrint } from './pptx-read';
-import { bgXml, type BlipIds } from './pptx-background';
+import { bgXml, shapeIdsInXml, slideSettingsPrint, type BlipIds } from './pptx-background';
 import { addChart, keptCopy, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
 import { isChartEx } from '../sheet/chart';
@@ -412,6 +413,16 @@ export const MIME_EXT: Record<string, string> = Object.assign(Object.create(null
   'image/webp': 'webp',
 });
 
+/**
+ * The extension a picture (a data URL's type and bytes, and the extension it came with) is saved
+ * with: PowerPoint's usual one, else (a picture of another kind the file came with, such as HEIC or
+ * an icon) its own, so it is saved back as it was rather than left out (coordinators #701; the one
+ * table: picture-parts.ts). Undefined for what isn't a picture.
+ */
+export function mediaExt(pic: { mime: string; bytes?: Uint8Array; ext?: string }): string | undefined {
+  return picturePart(pic.mime, pic.ext, pic.bytes)?.ext;
+}
+
 // ---------------------------------------------------------------- what goes where
 
 import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/split-slide';
@@ -517,11 +528,11 @@ export function swapBox(b: Rect): Rect {
 const WINGDINGS_BULLETS: Record<string, string> = { '➢': 'Ø', '✓': 'ü', '☑': 'þ', '➔': 'è', '❑': 'q', '❖': 'v', '◆': 'u' };
 
 /** A Summary Zoom part's still picture as it goes in the zoom frame (null when it can't: unreadable, or SVG). */
-function summaryStill(p: Shape): { mime: string; bytes: Uint8Array } | null {
-  let still: { mime: string; bytes: Uint8Array };
+function summaryStill(p: Shape): { mime: string; bytes: Uint8Array; ext: string } | null {
+  let still: { mime: string; bytes: Uint8Array; ext?: string };
   try { still = fromDataUrl(p.src!); } catch { return null; }
-  const ext = MIME_EXT[still.mime];
-  return ext && ext !== 'svg' ? still : null;
+  const ext = mediaExt(still);
+  return ext && ext !== 'svg' ? { ...still, ext } : null;
 }
 
 /** A bullet's PowerPoint markup: in Arial, or in Wingdings for those Arial lacks. */
@@ -647,6 +658,12 @@ export function sectionsXml(sections: SectionCount[] | undefined, n: number, mor
 /** A part in ppt/ as seen from another part in ppt/ or a folder in it. */
 const fromPpt = (from: string, path: string) => (from.split('/').length > 2 ? '../' : '') + path.slice(4);
 
+/**
+ * Kept XML with its relationships given again: each `__REL_n__` (pptx-read.ts) is a whole value of an
+ * attribute, inside a tag, so only those are replaced, never the same letters typed in a text box.
+ */
+const fillRels = (xml: string, rid: (n: number) => string) => xml.replace(/<[^<>]*>/g, (tag) => tag.replace(/="__REL_(\d+)__"/g, (_m, n: string) => `="${rid(Number(n))}"`));
+
 /** A turn as PowerPoint's xfrm keeps it (60000ths of a degree, clockwise), or nothing. */
 export const rotAttr = (deg: number | undefined): string => (deg ? ` rot="${Math.round((((deg % 360) + 360) % 360) * 60000)}"` : '');
 /** A design shape's or picture's flips, as a:xfrm's flipH and flipV. */
@@ -762,15 +779,26 @@ class Writer {
     for (const [mime, ext] of Object.entries(MIME_EXT)) this.pkg.defaultType(ext, mime);
   }
 
-  /** A picture file in ppt/media; returns its relationship id from `from`. */
-  private addMedia(from: string, bytes: Uint8Array, ext: string): string {
-    let path = this.mediaFiles.find(bytes, ext);
+  /** The pictures of the backgrounds written, by their relationship ids (for a keyframe slide's settings print). */
+  private bgPictures = new Map<string, Uint8Array>();
+
+  /**
+   * A picture file in ppt/media (`ext` the extension it came with, `mime` its type when known);
+   * returns its relationship id from `from`, by `type` (an image's, unless given).
+   */
+  private addMedia(from: string, bytes: Uint8Array, ext: string, mime?: string, type: string = REL.image): string {
+    // (placed by the one table, picture-parts.ts: a kind PowerPoint's usual list lacks (#701) keeps its
+    // own extension, typed by an override of its own, so it can't retype the file's other parts)
+    const place = picturePart(mime, ext, bytes) ?? { ext: 'img', type: 'application/octet-stream', byDefault: false };
+    // (the same bytes typed differently are two parts, each with its own type)
+    const key = `${place.ext}|${place.type}`;
+    let path = this.mediaFiles.find(bytes, key);
     if (!path) {
-      path = `ppt/media/image${++this.media}.${ext}`;
-      this.pkg.add(path, bytes);
-      this.mediaFiles.note(bytes, ext, path);
+      path = `ppt/media/image${++this.media}.${place.ext}`;
+      this.pkg.addPicture(path, bytes, place);
+      this.mediaFiles.note(bytes, key, path);
     }
-    return this.pkg.relate(from, REL.image, fromPpt(from, path));
+    return this.pkg.relate(from, type, fromPpt(from, path));
   }
 
   /** A background as PowerPoint's own (p:bg), its picture (if any) in the package. */
@@ -778,14 +806,19 @@ class Writer {
     let blip: BlipIds | null = null;
     if (bg.kind === 'picture') {
       try {
-        const { mime, bytes } = fromDataUrl(bg.src);
-        const ext = MIME_EXT[mime];
+        const pic = fromDataUrl(bg.src);
+        const { mime, bytes } = pic;
+        const ext = mediaExt(pic);
         if (ext === 'svg') {
           // PowerPoint shows the SVG; older programs the PNG beside it
           const k = Math.min(4, 3000 / Math.max(1, bg.px.w, bg.px.h));
           const png = await this.opts.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(bg.px.w * k)), Math.max(1, Math.round(bg.px.h * k)));
           blip = { id: this.addMedia(from, png, 'png'), svg: this.addMedia(from, bytes, 'svg') };
-        } else if (ext) blip = { id: this.addMedia(from, bytes, ext), svg: null };
+          this.bgPictures.set(blip.id, png);
+        } else if (ext) {
+          blip = { id: this.addMedia(from, bytes, ext, mime), svg: null };
+          this.bgPictures.set(blip.id, bytes);
+        }
       } catch { /* a picture that can't be read: a white background */ }
     }
     return bgXml(bg, this.deck.size.w, this.deck.size.h, blip);
@@ -1067,7 +1100,7 @@ class Writer {
     const renumber = new Map<string, number>();
     const pieces = layer.xml.map((x) => {
       let first = -1;
-      const out = x.replace(/__REL_(\d+)__/g, (_all, n: string) => rid[Number(n)] ?? '')
+      const out = fillRels(x, (n) => rid[n] ?? '')
         .replace(/(<(?:[\w-]+:)?cNvPr\b[^>]*?\sid=")(\d+)(")/g, (_all, a: string, old: string, b: string) => {
           const id = this.artId++;
           renumber.set(old, id);
@@ -1104,23 +1137,15 @@ class Writer {
     }
     const from = 'ppt/theme/theme1.xml';
     const rid = t.rels.map((r) => this.keptRel(from, r));
-    return HEAD + new XMLSerializer().serializeToString(doc.documentElement).replace(/__REL_(\d+)__/g, (_all, n: string) => rid[Number(n)] ?? '');
+    return HEAD + fillRels(new XMLSerializer().serializeToString(doc.documentElement), (n) => rid[n] ?? '');
   }
 
   /** A kept part's relationship made again from `from`: its picture in ppt/media, or its link. */
   private keptRel(from: string, rel: KeptRel): string {
     if (rel.external) return this.pkg.relate(from, rel.type, rel.target ?? '', true);
     try {
-      const { mime, bytes } = fromDataUrl(rel.data ?? '');
-      const ext = (rel.ext ?? MIME_EXT[mime] ?? 'bin').toLowerCase();
-      if (!Object.values(MIME_EXT).includes(ext)) this.pkg.defaultType(ext, mime);
-      let path = this.mediaFiles.find(bytes, ext);
-      if (!path) {
-        path = `ppt/media/image${++this.media}.${ext}`;
-        this.pkg.add(path, bytes);
-        this.mediaFiles.note(bytes, ext, path);
-      }
-      return this.pkg.relate(from, rel.type, fromPpt(from, path));
+      const { mime, bytes, ext } = fromDataUrl(rel.data ?? '');
+      return this.addMedia(from, bytes, rel.ext ?? ext ?? '', mime, rel.type);
     } catch {
       return '';
     }
@@ -1293,6 +1318,11 @@ class Writer {
     const refs = slideRefBlock(this.deck.settings?.refs, this.deck.slides, index);
     const placed = refs && placeRefs({ size: this.deck.size, master: m, layout: s.layout, hf: s.hf, refs }, (t, size, italic, bold) => this.measure(t, size, m.bodyFont, `${italic ? 'italic ' : ''}${bold ? 'bold' : ''}`.trim()));
     if (placed) out.push(refLinesShape(id++, refs!.list ? 'References' : 'Reference Lines', placed, refs!.list ? slideColours(m, s.layout).textColor : slideColours(m, s.layout).footerColor, this.addTags(path, { [TAG.refLines]: '1' })));
+    const bg = s.background ? await this.background(path, s.background) : '';
+    const showAttrs = `${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}`;
+    // the slide's animations (once all its things have their ids)
+    let timingMade: string | undefined;
+    const timing = () => (timingMade ??= timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0]));
     // a keyframe's slide: things named the same on each of the canvas's slides, so Morph glides
     // them from one to the next, and a print of what it holds
     let part: Record<string, string> = {};
@@ -1305,7 +1335,10 @@ class Writer {
         return k && !/^(Title|Slide Number|Footer|Date)\b/.test(name) ? `<p:cNvPr id="${sp}" name="!!${xmlAttr(k)}"` : all;
       });
       const { keep, ...where } = s.part;
-      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`) }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
+      // (and a print of its background, transition and Hide Slide, as written: a change to those in
+      // PowerPoint is a change to the slide too, coordinators #710)
+      const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));
+      part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
     }
     // the animations that are written: their object and trigger were saved
     const saved = (a: Anim) => !!spids.get(targetKey(a.target))?.length && (!a.trigger || spids.get(targetKey(a.trigger))?.[0] !== undefined);
@@ -1313,9 +1346,8 @@ class Writer {
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
     const linksTag = slideLinks(doc);
     const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
-    const bg = s.background ? await this.background(path, s.background) : '';
-    return `${HEAD}<p:sld ${XMLNS}${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
-      `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0])}` +
+    return `${HEAD}<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
+      `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timing()}` +
       // the slide's creation number, which zooms name it by
       `<p:extLst><p:ext uri="{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}"><p14:creationId xmlns:p14="${NS_P14}" val="${creationId(index)}"/></p:ext></p:extLst></p:sld>`;
   }
@@ -1463,13 +1495,13 @@ class Writer {
    * opened (ECMA-376 Part 1, 19.3.2, oleObj). Empty when its picture can't be written.
    */
   private embeddedObject(path: string, p: Shape, box: Rect, id: number): string {
-    let pic: { mime: string; bytes: Uint8Array };
+    let pic: { mime: string; bytes: Uint8Array; ext?: string };
     try {
       pic = fromDataUrl(p.src ?? '');
     } catch {
       return '';
     }
-    const ext = MIME_EXT[pic.mime];
+    const ext = mediaExt(pic);
     if (!ext || !p.embed) return '';
     const e = embeddedPart(p.embed);
     let part: string;
@@ -1478,7 +1510,7 @@ class Writer {
     this.oleParts.set(part.toLowerCase(), e.bytes);
     this.pkg.add(part, e.bytes, e.type);
     const rid = this.pkg.relate(path, e.rel, fromPpt(path, part));
-    const blip = this.addMedia(path, pic.bytes, ext);
+    const blip = this.addMedia(path, pic.bytes, ext, pic.mime);
     const w = emu(box.x2 - box.x1), h = emu(box.y2 - box.y1);
     const descr = p.alt?.trim();
     const name = p.name?.trim() || `Object ${id - 1}`;
@@ -1586,11 +1618,11 @@ class Writer {
     const target = slideOfLink(p.link ?? '');
     const i = target === null ? -1 : this.deck.slides.findIndex((s) => s.id === target);
     if (i < 0 || !p.src) return '';
-    let still: { mime: string; bytes: Uint8Array };
+    let still: { mime: string; bytes: Uint8Array; ext?: string };
     try { still = fromDataUrl(p.src); } catch { return ''; }
-    const ext = MIME_EXT[still.mime];
+    const ext = mediaExt(still);
     if (!ext || ext === 'svg') return '';
-    const blip = this.addMedia(from, still.bytes, ext);
+    const blip = this.addMedia(from, still.bytes, ext, still.mime);
     const rel = this.pkg.relate(from, REL.slide, relativeTarget(from, `ppt/slides/slide${i + 1}.xml`));
     const tags = this.addTags(from, { [TAG.zoom]: JSON.stringify({ v: 1, zoom: p.zoom, link: p.link }) });
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
@@ -1649,9 +1681,8 @@ class Writer {
     for (const [k, z] of zs.entries()) {
       const still = summaryStill(z.p);
       if (!still) return '';
-      const ext = MIME_EXT[still.mime];
       items.push({
-        box: boxOf(z.p), blip: this.addMedia(from, still.bytes, ext), rel: this.pkg.relate(from, REL.slide, relativeTarget(from, `ppt/slides/slide${z.i + 1}.xml`)),
+        box: boxOf(z.p), blip: this.addMedia(from, still.bytes, still.ext, still.mime), rel: this.pkg.relate(from, REL.slide, relativeTarget(from, `ppt/slides/slide${z.i + 1}.xml`)),
         tags: this.addTags(from, { [TAG.zoom]: JSON.stringify({ v: 1, zoom: z.p.zoom, link: z.p.link }) }), back: !!z.p.zoom?.back, section: z.section, k,
       });
     }
@@ -1687,14 +1718,14 @@ class Writer {
    * media link, with its trim and fades, and the older video or audio link).
    */
   private video(from: string, m: Media, poster: string, box: Rect, id: number, s?: Shape): string {
-    let file: { mime: string; bytes: Uint8Array }, still: { mime: string; bytes: Uint8Array };
+    let file: { mime: string; bytes: Uint8Array }, still: { mime: string; bytes: Uint8Array; ext?: string };
     try {
       file = fromDataUrl(m.src);
       still = fromDataUrl(poster);
     } catch {
       return '';
     }
-    const ext = Object.hasOwn(MIME_EXT, still.mime) ? MIME_EXT[still.mime] : undefined;
+    const ext = mediaExt(still);
     const mext = Object.hasOwn(MEDIA_EXT, file.mime) ? MEDIA_EXT[file.mime] : undefined;
     if (!ext || ext === 'svg' || !mext) return '';
     const path = `ppt/media/media${++this.media}.${mext}`;
@@ -1702,7 +1733,7 @@ class Writer {
     this.pkg.defaultType(mext, file.mime);
     const media = this.pkg.relate(from, REL_MEDIA, fromPpt(from, path));
     const link = this.pkg.relate(from, m.audio ? REL_AUDIO : REL_VIDEO, fromPpt(from, path));
-    const blip = this.addMedia(from, still.bytes, ext);
+    const blip = this.addMedia(from, still.bytes, ext, still.mime);
     const ms = (v: number | undefined) => String(Math.round(Math.max(0, v ?? 0) * 1000 * 10) / 10);
     const trim = m.trimStart || m.trimEnd ? `<p14:trim${m.trimStart ? ` st="${ms(m.trimStart)}"` : ''}${m.trimEnd ? ` end="${ms(m.trimEnd)}"` : ''}/>` : '';
     // (MS-PPTX CT_MediaFade: in and out, milliseconds when no unit is given)
@@ -1776,7 +1807,7 @@ class Writer {
 
   /** A shape's picture fill as PowerPoint's blipFill, the picture added to the file (null when it can't be read). */
   private picFillXml(path: string, f: NonNullable<Shape['picFill']>): string | null {
-    let pic: { mime: string; bytes: Uint8Array };
+    let pic: { mime: string; bytes: Uint8Array; ext?: string };
     try {
       pic = fromDataUrl(f.src);
     } catch {
@@ -1784,15 +1815,15 @@ class Writer {
     }
     // (any picture PowerPoint shows as a fill: a BMP, TIFF, EMF or WMF too; an SVG as PowerPoint
     // writes one: a PNG of it, with the SVG in the blip's extension list)
-    const ext = pic.mime === 'image/jpg' ? 'jpeg' : MIME_EXT[pic.mime];
-    if (!ext || !pic.mime.startsWith('image/')) return null;
+    const ext = mediaExt(pic);
+    if (!ext) return null;
     let id: string, svg = '';
     if (ext === 'svg') {
       const png = this.svgFills.get(f.src);
       if (!png) return null;
       id = this.addMedia(path, png, 'png');
       svg = `<a:extLst><a:ext uri="${SVG_EXT}"><asvg:svgBlip xmlns:asvg="${NS_SVG}" r:embed="${this.addMedia(path, pic.bytes, 'svg')}"/></a:ext></a:extLst>`;
-    } else id = this.addMedia(path, pic.bytes, ext);
+    } else id = this.addMedia(path, pic.bytes, ext, pic.mime);
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const alpha = clear ? `<a:alphaModFix amt="${Math.round((1 - clear) * 100000)}"/>` : '';
     return `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${id}">${alpha}${svg}</a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>`;
@@ -1834,13 +1865,13 @@ class Writer {
 
   /** A picture from image data, cropped as given, with its Picture Format settings (`pic`) as PowerPoint's, and its alt text. */
   private async picture(from: string, src: string, box: Rect, name: string, id: number, crop: Shape['crop'] | null, look?: PictureLook, pic?: Shape, alt = pic?.alt): Promise<string> {
-    let mime: string, bytes: Uint8Array;
+    let mime: string, bytes: Uint8Array, came: string | undefined;
     try {
-      ({ mime, bytes } = fromDataUrl(src));
+      ({ mime, bytes, ext: came } = fromDataUrl(src));
     } catch {
       return '';
     }
-    const ext = MIME_EXT[mime];
+    const ext = mediaExt({ mime, bytes, ext: came });
     if (!ext) return '';
     const fx = tidyFx(pic?.fx);
     // (and its link, as a shape's: a web page, a file, a slide or a show jump)
@@ -1894,7 +1925,7 @@ class Writer {
       const blip = this.addMedia(from, baked, 'png');
       return picXml(id, name, blip, null, box, crop, tagFor({ bytes, mime }), look, descr, fx, more);
     }
-    const own = this.addMedia(from, bytes, ext);
+    const own = this.addMedia(from, bytes, ext, mime);
     return picXml(id, name, own, null, box, crop, tagFor(undefined, bytes), look, descr, fx, more);
   }
 
@@ -2096,7 +2127,7 @@ class Writer {
   private notesSlide(text: string, path: string, kept?: NotesKept, look?: NotesLook): string {
     // (PowerPoint's own, with its formatting, while neither the text nor its bold, italic and
     // underlined words were changed here: coordinators #231)
-    const body = kept && kept.text === text && kept.xml && (kept.look === undefined || kept.look === notesLookKey(text, look)) ? kept.xml.replace(/__REL_(\d+)__/g, (_m, n: string) => (kept.rels[Number(n)] ? this.keptRel(path, kept.rels[Number(n)]) : '')) : null;
+    const body = kept && kept.text === text && kept.xml && (kept.look === undefined || kept.look === notesLookKey(text, look)) ? fillRels(kept.xml, (n) => (kept.rels[n] ? this.keptRel(path, kept.rels[n]) : '')) : null;
     const paras = notesParagraphs(text, look).map((p) => {
       const pPr = p.bullet ? '<a:pPr marL="171450" indent="-171450"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>' : '';
       const runs = p.runs.map((r) => {
@@ -2105,10 +2136,25 @@ class Writer {
       }).join('');
       return `<a:p>${pPr}${runs || `<a:endParaRPr ${lang} dirty="0"/>`}</a:p>`;
     }).join('');
+    // the notes page's other things, as PowerPoint had them, with ids after the two placeholders' (coordinators #712)
+    // (each old id to its new one, so a connector between two of them still joins them: its stCxn
+    // and endCxn name them by id; one to anything else, such as a placeholder, comes off)
+    let nextId = 4;
+    const ids = new Map<string, number>();
+    const renumbered = (kept?.shapes ?? []).map((k) => fillRels(k.xml, (n) => (k.rels[n] ? this.keptRel(path, k.rels[n]) : ''))
+      .replace(/(<(?:[\w.-]+:)?cNvPr\b[^>]*?\sid=")(\d+)"/g, (_m, head: string, was: string) => {
+        const now = nextId++;
+        if (!ids.has(was)) ids.set(was, now);
+        return `${head}${now}"`;
+      }));
+    const shapes = renumbered.map((x) => x.replace(/<((?:[\w.-]+:)?(?:stCxn|endCxn))\b([^>]*?)\sid="(\d+)"([^>]*?)\/>/g, (_m, tag: string, a: string, was: string, b: string) => {
+      const now = ids.get(was);
+      return now === undefined ? '' : `<${tag}${a} id="${now}"${b}/>`;
+    })).join('');
     return `${HEAD}<p:notes ${XMLNS}><p:cSld><p:spTree>${GROUP}` +
       `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>` +
       `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>` +
-      `${body ?? `<p:txBody><a:bodyPr/><a:lstStyle/>${paras}</p:txBody>`}</p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
+      `${body ?? `<p:txBody><a:bodyPr/><a:lstStyle/>${paras}</p:txBody>`}</p:sp>${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
   }
 }
 
@@ -2117,7 +2163,8 @@ class Writer {
  * the file read (as PowerPoint makes when its notes pane is clicked) and still has none.
  */
 function hasNotesPage(s: { notes: string; notesKept?: NotesKept }): boolean {
-  return !!s.notes.trim() || (!!s.notesKept && !s.notesKept.text && !s.notes);
+  // (or things of its own besides the notes: pictures, text boxes, shapes; coordinators #712)
+  return !!s.notes.trim() || (!!s.notesKept && !s.notesKept.text && !s.notes) || !!s.notesKept?.shapes?.length;
 }
 
 /** One of a design template's shapes, as a plain PowerPoint shape in a slide layout. */

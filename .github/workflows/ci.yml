@@ -125,6 +125,61 @@ jobs:
       - if: github.event_name != 'pull_request' || github.base_ref == 'main'
         run: npm run undo-audit -- ci
 
+  # standing rule R8: an expected SMILES or mass a pull request adds to the tests names its source
+  # (scripts/smiles-citation-check.mjs). Only added lines are read, so older tests stay as they are
+  # until someone changes them. The runner's own Node: the check needs no packages.
+  test-sources:
+    name: test sources (R8)
+    # (not on the staging-to-main pull request: its tests' lines were each checked when they came into
+    # staging; a hotfix straight into main from any other branch is still checked)
+    if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # the pull request merged into its base, and the base (HEAD^1)
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - run: node scripts/smiles-citation-check.mjs HEAD^1
+
+  # the essentials sweep of the smoke test (scripts/smoke-essentials.mjs: the controls nobody can do
+  # without, at every window size, with Touch Mode, and on a screen at 250%), on pull requests into
+  # staging that change a style sheet, index.html, src/ui/, src/main.ts (where the toolboxes are laid
+  # out), src/settings.ts or a layout file. The whole smoke test runs only on the
+  # pull request into main, so #1091's Touch Mode break showed 88 pull requests later. About 10 min (a tab of each kind at every size).
+  essentials:
+    if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: See whether the pull request changes the layout
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > files.txt
+          if grep -qE '(\.css$|^index\.html$|^src/ui/|^src/main\.ts$|^src/settings\.ts$|layout[A-Za-z0-9_-]*\.ts$|^scripts/(essentials-check|smoke-essentials)\.mjs$)' files.txt; then
+            echo "layout=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No style sheet, index.html, src/ui/, src/main.ts, src/settings.ts or layout file changed: nothing to sweep."
+          fi
+      - if: steps.changed.outputs.layout == 'true'
+        uses: actions/checkout@v7
+      - if: steps.changed.outputs.layout == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - if: steps.changed.outputs.layout == 'true'
+        run: npm ci
+      - if: steps.changed.outputs.layout == 'true'
+        run: npx vite build
+      - if: steps.changed.outputs.layout == 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+      - if: steps.changed.outputs.layout == 'true'
+        run: npm run smoke:essentials
+
   # the work behind each mode (bench/core.bench.ts), timed for this pull request and for the branch
   # it merges into on the same machine: fails when a measure gets more than 40% slower. Skipped
   # when the pull request changes only the guide, tests or other text that can't change the timings.

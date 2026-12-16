@@ -13,8 +13,11 @@ import { dragPress } from './drag-press';
 export interface SlideCommentsHooks {
   /** The deck showing in Slides mode (null in other modes). */
   deck(): Deck | null;
-  /** Where a new comment goes: beside what is selected, or null for the slide's corner. */
-  anchor(): { x: number; y: number } | null;
+  /**
+   * Where a new comment goes: beside what is selected, or null for the slide's corner (`fit`: the
+   * slide's width and a marker's, in points, so it goes on the left where the right has no room).
+   */
+  anchor(fit?: CommentFit): { x: number; y: number } | null;
   /** The drawing's view (for placing the markers over it). */
   view(): View;
   /** Make sure there is a name to put on comments (asks the first time). */
@@ -26,6 +29,25 @@ export interface SlideCommentsHooks {
   reveal(): void;
 }
 
+
+/** The slide's width and a comment marker's, in points. */
+export interface CommentFit { slideW: number; markerW: number }
+
+/**
+ * Where a new comment goes when something is selected: just right of the selection's box, level with
+ * its top (null with nothing selected that has a box, so the comment goes in the slide's corner).
+ * `box` is the selection's box as drawn (the editor's, with text and labels measured as the
+ * renderer lays them out), asked for only when something is selected. With `fit`, a selection at the
+ * slide's right edge gets its comment just left of it instead, as a marker kept on the slide would
+ * otherwise sit over it (outside review); with no room either side it stays on the right.
+ */
+export function commentAnchor(sel: { atoms: Set<number>; captions: Set<number>; arrows: Set<number>; shapes: Set<number> }, box: () => { x1: number; y1: number; x2: number; y2: number } | null, fit?: CommentFit): { x: number; y: number } | null {
+  if (!(sel.atoms.size + sel.captions.size + sel.arrows.size + sel.shapes.size)) return null;
+  const b = box();
+  if (!b) return null;
+  if (fit && b.x2 + 4 + fit.markerW > fit.slideW && b.x1 - 4 - fit.markerW >= 0) return { x: b.x1 - 4 - fit.markerW, y: b.y1 };
+  return { x: b.x2 + 4, y: b.y1 };
+}
 
 /** A marker's size on screen, in pixels (with room for its initials and number). */
 const MARKER_W = 40, MARKER_H = 24;
@@ -266,7 +288,8 @@ export class SlideComments {
     if (!deck?.current) return;
     if (!reviewAuthor() && !(await this.hooks.askName())) return;
     const list = this.comments();
-    const at = freeSpot(this.hooks.anchor() ?? { x: 8, y: 8 }, list, deck.size, this.hooks.view().scale);
+    const scale = this.hooks.view().scale;
+    const at = freeSpot(this.hooks.anchor({ slideW: deck.size.w, markerW: MARKER_W / scale }) ?? { x: 8, y: 8 }, list, deck.size, scale);
     const id = list.reduce((n, c) => Math.max(n, c.id + 1), 0);
     const c: PinnedComment = { id, x: at.x, y: at.y, author: reviewAuthor() || 'Author', date: revisionDate(), text: '' };
     this.draft = { slide: deck.current.id, c };

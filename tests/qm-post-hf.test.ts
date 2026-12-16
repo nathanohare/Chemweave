@@ -212,10 +212,10 @@ describe('Gaussian energies beyond SCF', () => {
     const r = readQmOutput(text, 'h2o.log')!;
     expect(r.scf).toBeCloseTo(-76.332141577, 9);
     expect(r.energyFrom).toBe('CCSD(T)');
-    expect(r.free).toBeCloseTo(-76.39, 6);
-    expect(r.enthalpy).toBeCloseTo(-76.385, 6);
+    expect(r.free).toBeCloseTo(-76.332141577 + (-76.39 - -76.0107465), 9); // E(CCSD(T)) + (G − E) of the B3LYP job
+    expect(r.enthalpy).toBeCloseTo(-76.332141577 + (-76.385 - -76.0107465), 9);
     expect(r.theory).toBe(`${readQmOutput(log('#p ccsd(t)/cc-pvtz', []), 'x.log')!.theory}//${readQmOutput(log('#p opt freq b3lyp/6-31g(d)', []), 'x.log')!.theory}`);
-    expect(r.note).toMatch(/^The CCSD\(T\) energy is from job 2 of the log \(.+\); the enthalpy and free energy are from job 1 \(.+\)\.$/);
+    expect(r.note).toMatch(/^The CCSD\(T\) energy is from job 2 of the log \(.+\); the enthalpy and free energy add job 1's thermal corrections \(.+\) to it\.$/);
   });
   it('the steps Gaussian runs itself inside one job (GenChk) stay one job', () => {
     const text = [
@@ -247,20 +247,20 @@ describe('Gaussian energies beyond SCF', () => {
     const r = readQmOutput([optFreq, ccsdt, job('#p b3lyp/6-31g(d) pop=nbo geom=check', [' SCF Done:  E(RB3LYP) =  -76.4089533     A.U. after    1 cycles'])].join('\n'), 'h2o.log')!;
     expect(r.scf).toBeCloseTo(-76.332141577, 9);
     expect(r.energyFrom).toBe('CCSD(T)');
-    expect(r.free).toBeCloseTo(-76.39, 6);
+    expect(r.free).toBeCloseTo(-76.332141577 + (-76.39 - -76.0107465), 9);
     expect(r.theory).toBe('CCSD(T)/cc-pVTZ//B3LYP/6-31G(d)');
-    expect(r.note).toBe('The CCSD(T) energy is from job 2 of the log (CCSD(T)/cc-pVTZ); the enthalpy and free energy are from job 1 (B3LYP/6-31G(d)).');
+    expect(r.note).toBe('The CCSD(T) energy is from job 2 of the log (CCSD(T)/cc-pVTZ); the enthalpy and free energy add job 1\'s thermal corrections (B3LYP/6-31G(d)) to it.');
   });
   it('CCSD(T) first, then B3LYP opt and freq: still the CCSD(T) energy', () => {
     const r = readQmOutput([log('#p ccsd(t)/cc-pvtz', [' CCSD(T)= -0.76332141577D+02']), job('#p opt freq b3lyp/6-31g(d)', [' SCF Done:  E(RB3LYP) =  -76.4089533     A.U. after    1 cycles', ' Sum of electronic and thermal Free Energies=        -76.390000'])].join('\n'), 'h2o.log')!;
     expect(r.scf).toBeCloseTo(-76.332141577, 9);
-    expect(r.note).toBe('The CCSD(T) energy is from job 1 of the log (CCSD(T)/cc-pVTZ); the enthalpy and free energy are from job 2 (B3LYP/6-31G(d)).');
+    expect(r.note).toBe('The CCSD(T) energy is from job 1 of the log (CCSD(T)/cc-pVTZ); the enthalpy and free energy add job 2\'s thermal corrections (B3LYP/6-31G(d)) to it.');
   });
   it('CCSD(T) then MP2 last: the MP2 energy, and the note says the CCSD(T) one was not used', () => {
     const r = readQmOutput([optFreq, ccsdt, job('#p mp2/aug-cc-pvtz geom=check', [' SCF Done:  E(RHF) =  -76.0600000     A.U. after    9 cycles', ' E2 =    -0.2645323017D+00 EUMP2 =    -0.76275278793D+02'])].join('\n'), 'h2o.log')!;
     expect(r.scf).toBeCloseTo(-76.275278793, 9);
     expect(r.energyFrom).toBe('MP2');
-    expect(r.note).toBe('The MP2 energy is from job 3 of the log (MP2/aug-cc-pVTZ); the enthalpy and free energy are from job 1 (B3LYP/6-31G(d)). The log also has a CCSD(T) energy (CCSD(T)/cc-pVTZ) in job 2: not used; the energy is job 3\'s.');
+    expect(r.note).toBe('The MP2 energy is from job 3 of the log (MP2/aug-cc-pVTZ); the enthalpy and free energy add job 1\'s thermal corrections (B3LYP/6-31G(d)) to it. The log also has a CCSD(T) energy (CCSD(T)/cc-pVTZ) in job 2: not used; the energy is job 3\'s.');
   });
   it('a CCSD(T) single point, then an SCF job at the same level for its orbitals: the CCSD(T) energy, said not the last job\'s', () => {
     const r = readQmOutput([log('#p ccsd(t)/cc-pvtz', [' CCSD(T)= -0.76332141577D+02']), job('#p hf/cc-pvtz pop=full geom=check', [' SCF Done:  E(RHF) =  -76.0570000     A.U. after    1 cycles'])].join('\n'), 'h2o.log')!;

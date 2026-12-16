@@ -581,7 +581,7 @@ describe('outside review of #844', () => {
     // (a table met after the budget is spent still keeps its first row)
     expect(tables.every((t) => t.table.rows.length === 1 && t.table.rows[0].some((c) => c.runs.some((r) => r.obj !== undefined)))).toBe(true);
     expect(warnings.join(' ')).toMatch(/too much text/);
-  });
+  }, 30_000); // (about 3 s here; a slow CI runner went past the 5 s default)
 
   // ---- low (incomplete fix): white fill on a nested table's cell inside a shaded cell
   it('keeps a white fill on a nested table cell inside a shaded outer cell', async () => {

@@ -138,7 +138,7 @@ const background = { tol: 0, keep: [[0]], drop: [[0]] } satisfies Record<keyof B
 const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '' } satisfies Record<keyof PictureFx, Spec>;
 const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
   hide: true, across: true, narration: true, full: true, length: 0 } satisfies Record<keyof Media, Spec>;
-const orb = { kind: '', look: '', flip: true, colours: [''], part: 0 } satisfies Record<keyof OrbitalTag, Spec>;
+const orb = { kind: '', look: '', flip: true, colours: [''], part: 0, id: 0 } satisfies Record<keyof OrbitalTag, Spec>;
 const glow = { color: '', size: 0, transparency: 0 } satisfies Record<keyof ShapeGlow, Spec>;
 const bevel = { kind: '', w: 0, h: 0 } satisfies Record<keyof ShapeBevel, Spec>;
 const reflection = { size: 0, opacity: 0, dist: 0, blur: 0 } satisfies Record<keyof ShapeReflection, Spec>;
@@ -161,7 +161,7 @@ const bond = {
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
   circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,
-  spokes: true, faceGuessed: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
+  spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
   ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,

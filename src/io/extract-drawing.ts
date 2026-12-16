@@ -6,6 +6,8 @@ import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
+import { orbitalParts } from '../chem/orbitals';
+import { minOf } from './min-max';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
@@ -52,6 +54,11 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
     }
     // (in the drawing's order, not the order they were picked in: a paste numbers them in this
     // order, and an orbital's parts are told apart by their order, coordinators #796)
+    // (an orbital part from a file written before orbitals were numbered is numbered here, by the parts it
+    // sits with in the whole drawing: once only some of them are copied the order no longer tells, coordinators #1164)
+    let topOrb = 0;
+    for (const x of doc.shapes.values()) if (x.orb?.id !== undefined && x.orb.id > topOrb) topOrb = x.orb.id;
+    const numbered = new Map<number, number>();
     for (const id of [...ids.shapes].sort((a, b) => a - b)) {
       const s = doc.shapes.get(id);
       // a placeholder for a picture from ChemDraw has no picture in it to copy
@@ -62,6 +69,13 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
         copy.poly = copy.ring.every((a) => doc.atoms.has(a)) ? copy.ring.map((a) => { const at = doc.atoms.get(a)!; return { x: at.x, y: at.y }; }) : copy.poly;
         delete copy.ring;
       }
+      if (copy.orb && copy.orb.id === undefined) {
+        const parts = orbitalParts(doc, id);
+        const first = minOf([id, ...parts.map((x) => x.id)]);
+        let n = numbered.get(first);
+        if (n === undefined) numbered.set(first, (n = ++topOrb));
+        copy.orb = { ...copy.orb, id: n };
+      }
       out.addShape(copy);
       seen(id);
     }
@@ -70,19 +84,24 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
   // they name: the CDXML writer points them at what is copied. A copy of part of the drawing takes
   // only those naming something copied (ids stay the same in the copy)
-  const copied = (key: string) => {
-    const bare = key.startsWith('frag:') ? key.slice(5) : key;
-    const id = Number(bare.slice(1));
-    const m = ({ a: out.atoms, b: out.bonds, c: out.captions, r: out.arrows, s: out.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
-    return !!m?.has(id);
-  };
-  out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some(copied)) : doc.kept);
+  out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some((r) => holdsRef(out, r))) : doc.kept);
   // (the R/S and E/Z labels the chemistry engine worked out for what is copied, as they are now, and
   // whether only highlights are drawn: a picture made from the copy shows what the drawing shows.
   // Ids are the same in the copy)
   out.stereo = frozenStereo(doc.stereo, out.atoms.keys(), out.bonds.keys());
   out.onlyHighlights = doc.onlyHighlights;
   return out;
+}
+
+/**
+ * Whether a drawing has the thing a kept ChemDraw object's reference names (Doc.kept): "a12" an atom,
+ * "b3" a bond, "c3" a caption, "r2" an arrow, "s4" a shape, "frag:a12" the structure named by its atom.
+ */
+export function holdsRef(d: Doc, ref: string): boolean {
+  const bare = ref.startsWith('frag:') ? ref.slice(5) : ref;
+  const id = Number(bare.slice(1));
+  const m = ({ a: d.atoms, b: d.bonds, c: d.captions, r: d.arrows, s: d.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
+  return !!m?.has(id);
 }
 
 /**

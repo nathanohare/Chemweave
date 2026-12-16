@@ -156,9 +156,11 @@ function plainRuns(runs: TextRun[]): TextRun[] {
  * A table as HTML, for Word and Excel: its title above, the cells, and its footnotes below. Runs
  * go through the same writer as other copied text (text/html.ts runsHtml: every look, and formula
  * runs with their digits lowered and charges raised); cells keep their fill, merges across and down,
- * alignment (each paragraph's own) and the table's text size.
+ * alignment (each paragraph's own) and the table's text size. A column with no alignment of its own
+ * is centered after the first in a drawing's table, and left in a Document's (`document`: as the Word,
+ * RTF and OpenDocument writers have it, docCellAlign).
  */
-export function tableHtml(t: TableData): string {
+export function tableHtml(t: TableData, opts: { document?: boolean } = {}): string {
   const rule = '0.75pt solid #000';
   // (every value put in a style attribute is one CSS can only read as that value: an alignment
   // from a file, a fill or a size with a quote or a ';' in it would end the attribute or add a rule;
@@ -181,7 +183,10 @@ export function tableHtml(t: TableData): string {
       if (below.has(`${r},${c}`)) return;
       const down = Math.max(1, Math.min(cell.rowSpan ?? 1, t.rows.length - r));
       for (let d = 1; d < down; d++) for (let k = 0; k < span; k++) below.add(`${r + d},${c + k}`);
-      const align = okAlign(cell.align) ?? okAlign(t.align?.[c]) ?? (c === 0 ? 'left' : 'center');
+      // a cell's own alignment, else its only paragraph's (a table opened from RTF or OpenDocument has it there), else its column's, else the default
+      const lines = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
+      const groups = lineGroups(fitParas(cell.paras, lines.length));
+      const align = okAlign(cell.align) ?? (groups.length <= 1 ? okAlign(cell.paras?.[groups[0]?.[0] ?? 0]?.align) : null) ?? okAlign(t.align?.[c]) ?? (opts.document || c === 0 ? 'left' : 'center');
       const css: string[] = [`text-align:${align}`];
       if (t.lines === 'grid') css.push(`border:${rule}`);
       else if (t.lines === 'acs') {
@@ -194,8 +199,6 @@ export function tableHtml(t: TableData): string {
       if (size) css.push(`font-size:${size}pt`);
       // a cell of several paragraphs: one <p> each, with its own alignment, and the lines after a
       // line break (Shift+Enter, `soft`) in the paragraph above, after a <br>
-      const lines = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
-      const groups = lineGroups(fitParas(cell.paras, lines.length));
       const lineHtml = (k: number) => runsHtml(lines[k], look) || '&nbsp;';
       const body = groups.length > 1
         ? groups.map((g) => {

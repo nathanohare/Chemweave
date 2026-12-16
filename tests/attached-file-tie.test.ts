@@ -66,4 +66,22 @@ describe('a tied label saved in CDXML', () => {
     expect(old).not.toContain('&quot;on&quot;');
     expect(new Set(label(readCdxml(old).doc).attach!.atoms)).toEqual(new Set(top));
   });
+
+  it('without its box or atom in the file is tied by its whole text as laid out, not by where it starts', () => {
+    // two short chains 140 pt apart; a long left-aligned label starting below the left one runs on
+    // under the right one, the one it was written for: its text, not its start, is nearest that one
+    const doc = new Doc();
+    let right: number[] = [];
+    doc.edit('Draw', () => {
+      const chain = (x: number) => { const p = doc.addAtom(x, 0), q = doc.addAtom(x + 20, 0); doc.addBond(p.id, q.id); return [p.id, q.id]; };
+      chain(0);
+      right = chain(160);
+      doc.addCaption({ x: 40, y: 40, runs: [{ text: 'A long label for the right one' }], justify: 'left', attach: { atoms: right, side: 'below', gap: 14, shift: 0, role: 'label' } });
+    });
+    // (a file that names no atom and gives the text no box)
+    const bare = writeCdxml(doc).replace(/,&quot;on&quot;:&quot;[^&]*&quot;/, '').replace(/(<t [^>]*?) BoundingBox="[^"]*"/, '$1');
+    expect(bare).not.toContain('&quot;on&quot;');
+    expect(bare).not.toMatch(/<t [^>]*BoundingBox/);
+    expect(new Set(label(readCdxml(bare).doc).attach!.atoms)).toEqual(new Set(right));
+  });
 });

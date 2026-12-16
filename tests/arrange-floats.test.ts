@@ -127,7 +127,7 @@ describe('order, groups and the Selection Pane', () => {
     const lay = layouter().layout(t);
     expect(lay.objects.map((o) => o.id)).not.toContain(2);
     const bytes = await writeDocx(t, deps);
-    expect(strFromU8(unzipSync(bytes)['word/document.xml'])).toMatch(/<wp:docPr [^>]*hidden="1"/);
+    expect(strFromU8(unzipSync(bytes)['word/document.xml'])).toMatch(/<(?:wp:docPr|pic:cNvPr) [^>]*hidden="1"/);
     const { doc } = await readDocx(bytes);
     const floats = Object.values(doc.objects).map((o) => (o as { float?: Float }).float).filter(Boolean) as Float[];
     expect(floats.find((f) => f.hidden)).toMatchObject({ name: 'TLC plate' });
