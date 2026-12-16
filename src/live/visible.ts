@@ -72,10 +72,11 @@ function framePatch(part: Doc, s: Shape, hiddenCaptions: { id: number; x: number
     // (a frame that follows its members forgets the ones that are gone)
     patch.frame = { ...f, atoms: f.atoms.filter((id) => part.atoms.has(id)), captions: f.captions.filter((id) => part.captions.has(id)), arrows: f.arrows.filter((id) => part.arrows.has(id)), shapes: f.shapes.filter((id) => part.shapes.has(id)) };
   }
-  // (a label the frame drew from its data, hidden by hand: its words are in the frame's labels and data too; a frame
-  // with no list of members is told by the label's place)
-  if (s.madeLabels?.some((m) => words.has(m.text))) touched = true;
-  if (data && !touched) {
+  // (a label the frame drew from its data, hidden by hand: its words are in the frame's labels and data too. A frame
+  // with a list of members is told by it alone: another frame's shown label may have the same words. One with no list is
+  // told by the label's words or its place)
+  if (!f && s.madeLabels?.some((m) => words.has(m.text))) touched = true;
+  if (!f && data && !touched) {
     const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
     touched = hiddenCaptions.some((c) => c.x >= x1 && c.x <= x2 && c.y >= y1 && c.y <= y2);
   }

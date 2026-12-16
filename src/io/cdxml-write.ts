@@ -174,10 +174,10 @@ export function keptWritten(doc: Doc, text: string): (string | null | undefined)
 }
 const lastKept = new WeakMap<Doc, { text: string; els: (string | null | undefined)[]; kept: Doc['kept'] }>();
 
-/** Whether `e` is where the CDXML reader keeps a ChemDraw object it doesn't show (Doc.kept): on the page, or in a group on it. */
-function keptPlace(e: Element, page: Element): boolean {
+/** Whether `e` is where the CDXML reader keeps a ChemDraw object it doesn't show (Doc.kept): on a page (any of the file's), or in a group on one. */
+function keptPlace(e: Element, root: Element): boolean {
   for (let p = e.parentElement; p; p = p.parentElement) {
-    if (p === page) return true;
+    if (p.nodeName === 'page' && p.parentElement === root) return true;
     if (p.nodeName !== 'group' && p.nodeName !== 'altgroup') return false;
   }
   return false;
@@ -3173,7 +3173,8 @@ class CdxmlWriter {
     return (id, names) => {
       if (!byId) {
         byId = new Map();
-        for (const e of descendants(this.page)) { const k = e.getAttribute('id'); if (k && !byId.has(`${e.nodeName}:${k}`)) byId.set(`${e.nodeName}:${k}`, e); }
+        // (on every page: the reader reads them all, so a kept object can be on the second)
+      for (const e of descendants(this.root)) { const k = e.getAttribute('id'); if (k && !byId.has(`${e.nodeName}:${k}`)) byId.set(`${e.nodeName}:${k}`, e); }
       }
       for (const n of names) { const e = byId.get(`${n}:${id}`); if (e) return e; }
       return null;
@@ -3275,12 +3276,13 @@ class CdxmlWriter {
     const tags = new Set([...bare.keys()].map((x) => /^<([^\s/>]+)/.exec(x)?.[1]));
     if (gone.size || bare.size) {
       const ser = bare.size ? new XMLSerializer() : null;
-      for (const e of descendants(this.page)) {
+      // (on every page: the reader reads them all, so a kept object can be on the second)
+      for (const e of descendants(this.root)) {
         if (!e.parentNode) continue;
         const id = e.getAttribute('id');
         if (id && gone.has(id)) {
           gone.delete(id);
-        } else if (ser && !id && tags.has(e.nodeName) && keptPlace(e, this.page)) {
+        } else if (ser && !id && tags.has(e.nodeName) && keptPlace(e, this.root)) {
           const xml = ser.serializeToString(e);
           const n = bare.get(xml);
           if (!n) continue;

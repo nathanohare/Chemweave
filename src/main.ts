@@ -11349,8 +11349,11 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'copy-cdxml': () => {
     const d = activeStructureDoc();
     if (!d) { flash('Select a cell with a structure in it.'); return; }
-    // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out)
-    return copyText(writeCdxml(withoutHidden(d), { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
+    // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out, and nothing is copied
+    // when nothing is shown)
+    const shown = withoutHidden(d);
+    if (isEmpty(shown)) { flash(WHY.copy); return; }
+    return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {
     const d = activeStructureDoc();
@@ -13239,8 +13242,11 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'copy-cdxml': () => {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first, then Copy as CDXML Text.'); return; }
-    // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out)
-    return copyText(writeCdxml(withoutHidden(d), { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
+    // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out, and nothing is copied
+    // when nothing is shown)
+    const shown = withoutHidden(d);
+    if (isEmpty(shown)) { flash(WHY.copy); return; }
+    return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {
     const d = pickedFigureDoc();

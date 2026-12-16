@@ -103,6 +103,25 @@ describe('right-to-left text in an EMF picture: fonts, advances and long text', 
     const got = visualText(long, [...long].map(() => 1), true);
     expect([...got.text].length).toBe([...long].length);
   });
+
+  it('orders a long run of spaces or punctuation in right-to-left text quickly', () => {
+    // (each neutral character takes its sides' direction (N1, N2): found once for the run, not again for each one)
+    for (const run of [' '.repeat(200000), '-'.repeat(200000), '%'.repeat(200000)]) {
+      const long = `${WORD}${run}${WORD} 12`;
+      const t0 = performance.now();
+      const got = visualText(long, [...long].map(() => 1), true);
+      expect(performance.now() - t0).toBeLessThan(1500);
+      expect([...got.text].length).toBe([...long].length);
+    }
+  });
+
+  it('keeps an Arabic decimal or thousands separator inside its number', () => {
+    // U+066B ARABIC DECIMAL SEPARATOR and U+066C ARABIC THOUSANDS SEPARATOR are number separators (Bidi_Class AN in
+    // UnicodeData.txt, not AL; rule W4 joins one between two digits into the number): "12.5" and "1,200" written with
+    // Arabic-Indic digits (U+0660 to U+0669) keep their order
+    expect(visualText('١٢٫٥', [1, 1, 1, 1], true).text).toBe('١٢٫٥');
+    expect(visualText('١٬٢٠٠', [1, 1, 1, 1, 1], true).text).toBe('١٬٢٠٠');
+  });
 });
 
 describe('right-to-left text in an EPS picture', () => {
