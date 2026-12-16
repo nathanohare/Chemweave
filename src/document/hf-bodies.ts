@@ -7,6 +7,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
+import { maxOf } from '../io/min-max';
 import { fieldText, type FieldObj } from './fields';
 import { parseRev } from './revisions';
 import { styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from './document';
@@ -78,9 +79,21 @@ export function hfObjectIds(hfs: (HeaderFooter | undefined)[], objects: Record<n
  * PAGEREF); `cache` holds what is worked out from the whole text, for every page of one layout;
  * `para` is the first paragraph of the page's text.
  */
+/**
+ * How many pages a document has as laid out: `pageCount` when given, else counted from where `pages` (each
+ * paragraph's page label) changes, or a plain number's own value where a paragraph spans pages and so skips some,
+ * whichever is more. Undefined when nothing says (not laid out). The page numbers are labels ("iii", "S-3"), so a
+ * label that is no number counts only where it changes.
+ */
+export function pageTotalOf(pages: string[] | undefined, pageCount: number | undefined): number | undefined {
+  if (pageCount !== undefined && Number.isFinite(pageCount)) return Math.max(1, pageCount);
+  if (!pages) return undefined;
+  return Math.max(1, pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0);
+}
+
 export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'>, num: string, pages: number, pageOf?: (para: number) => string, cache?: { marks?: Map<string, number>; texts?: string[] }, para = 0): string {
   if (o.code === 'page') return num;
-  if (o.code === 'numpages') return String(pages);
+  if (o.code === 'numpages') return String(Number.isFinite(pages) ? Math.max(1, pages) : 1);
   // (`para`: the first paragraph on the page, which the header stands above, for "above" or "below")
   return fieldText(o, { runs: t.runs, paras: t.paras, props: t.props }, para, pageOf ?? (() => num), pages, cache);
 }

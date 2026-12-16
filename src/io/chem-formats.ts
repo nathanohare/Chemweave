@@ -2360,7 +2360,7 @@ function bondNotes(mols: FMol[], dativeKept: boolean): string[] {
   return [
     // (plain CML's own bondStereo has W, H, C and T only (CML schema 2.4): a crossed double bond is
     // written in Marvin's MDL form, which other CML readers can take as a plain double bond)
-    ...(!dativeKept && bonds.some((b) => b.order === 2 && b.stereo === 'wavy') ? ['crossed (either) double bonds written as Marvin writes them, which other programs reading CML may show as plain double bonds'] : []),
+    ...(!dativeKept && bonds.some((b) => b.order === 2 && b.stereo === 'wavy') ? ['Double (Either) bonds written as Marvin writes them, which other programs reading CML may show as plain double bonds'] : []),
     ...(bonds.some((b) => b.hbond) ? ['hydrogen bonds written as single bonds (the format has no hydrogen bond)'] : []),
     ...(!dativeKept && bonds.some((b) => b.dative) ? ['dative bonds written as single bonds (plain CML has no dative bond)'] : []),
   ];

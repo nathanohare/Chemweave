@@ -18,7 +18,8 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { frequencyWritten, withoutFrequencies } from '../chem/nmr/frequency';
+import { HEADER, frequencyWritten, withoutFrequencies } from '../chem/nmr/frequency';
+import { headerSolventOf } from '../chem/nmr/known-peaks';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
@@ -113,8 +114,22 @@ export function frequency(text: string): number | null {
   return f === null ? null : Number(f);
 }
 
-/** The usual name of the first NMR solvent a report names, or ''. */
-export const solventOf = (text: string): string => findSolvent(text)?.name ?? '';
+/** The usual name of the solvent a report names, or '': the header's ("(400 MHz, acetone)", read as
+ *  Check NMR Data reads it, plain names too) first, else the first one named anywhere in the text. */
+export const solventOf = (text: string): string => headerSolvent(text)?.name ?? findSolvent(text)?.name ?? '';
+
+/** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", with the note
+ *  for a name that leaves out the deuteration of acetone or gives methanol one D (the maintainer's
+ *  decision, 2026-12); null when the header names none. The plain names (chloroform, benzene) read
+ *  as their deuterated solvent only here, where the header names the solvent: elsewhere in a report
+ *  acetone or benzene is more likely an impurity. */
+export function headerSolvent(text: string): { name: string; note: string | null } | null {
+  const head = HEADER.exec(plainChars(text));
+  const found = head ? headerSolventOf(head[1], head[3]) : null;
+  return found ? { name: found.solvent, note: found.note } : null;
+}
+/** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
+export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;
 
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
 export function dataPart(text: string): string {
