@@ -882,8 +882,9 @@ export class SheetMode {
       case 'paste': void this.paste(null); break;
       case 'clear-contents': v.clearSelection(); break;
       // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
-      case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); if (this.clip?.cut) { this.clip = null; v.copied = null; v.render(); } break;
-      case 'clear-formats': this.edit('Clear Formats', (s) => s.clear(v.sel.range, 'formats')); break;
+      // (as in Excel, an edit ends a pending Cut)
+      case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); this.endCut(); break;
+      case 'clear-formats': this.edit('Clear Formats', (s) => s.clear(v.sel.range, 'formats')); this.endCut(); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
       case 'edit-note': this.notes.edit(); break;
@@ -1401,6 +1402,15 @@ export class SheetMode {
     ]);
   }
 
+  /** Ends a pending Cut (its marching ants go). */
+  private endCut(): void {
+    if (!this.clip?.cut) return;
+    this.clip = null; this.view.copied = null; this.view.render();
+  }
+
+  /** A column delete waits for substructure matches: a second one meanwhile is not made. */
+  private deleteWaiting = false;
+
   private wholeRows(R: Range): boolean { return R.c1 === 0 && R.c2 >= MAX_COLS - 1; }
   private wholeCols(R: Range): boolean { return R.r1 === 0 && R.r2 >= MAX_ROWS - 1; }
 
@@ -1426,18 +1436,30 @@ export class SheetMode {
     const s = v.sheet!;
     const n = deleteCount(R, kind, kind === 'row' ? s.lastRow : s.lastCol);
     const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
-    // a filtered column going shows the rows the other conditions let through: a substructure
-    // condition's matches are found first, so a row that fails it is not shown as unknown
-    const subs = kind === 'col' && s.filter ? Object.entries(s.filter.conditions).filter(([, c]) => c.kind === 'substructure') : [];
+    // a filtered column going shows the rows the other conditions let through: when a condition's
+    // column is among those deleted, the matches of the substructure conditions left are found
+    // first, so a row that fails one is not shown as unknown
+    const inR = (c: number) => c >= R.c1 && c < R.c1 + n;
+    const conds = kind === 'col' && s.filter ? Object.entries(s.filter.conditions) : [];
+    const subs = conds.some(([c]) => inR(Number(c))) ? conds.filter(([c, cond]) => cond.kind === 'substructure' && !inR(Number(c))) : [];
     if (!subs.length) { run(); return; }
+    if (this.deleteWaiting) return;
+    const rows = s.filterRows();
+    this.book?.recalc();
+    if (rows) for (const [c, cond] of subs) for (let r = rows.r1; r <= rows.r2; r++) s.passes(r, Number(c), cond);
+    if (!this.chem.busy) { run(); return; }
+    const wb = this.book!;
+    const mark = wb.historyMark;
+    this.deleteWaiting = true;
+    this.host.flash('Finding which rows match…', 60000);
     void (async () => {
-      const rows = s.filterRows();
-      this.book?.recalc();
-      if (rows) for (const [c, cond] of subs) for (let r = rows.r1; r <= rows.r2; r++) s.passes(r, Number(c), cond);
-      if (this.chem.busy) this.host.flash('Finding which rows match…', 2000);
-      await this.chem.settled();
-      if (this.view.sheet !== s || !this.book) return;
-      this.book.recalc();
+      try { await this.chem.settled(); } finally { this.deleteWaiting = false; }
+      this.host.flash('', 0);
+      // anything changed meanwhile (an edit, Undo, another sheet or selection): the delete is not made
+      const now = wb.historyMark, sel = this.view.sel.range;
+      if (this.book !== wb || this.view.sheet !== s || now[0] !== mark[0] || now[1] !== mark[1]
+        || sel.r1 !== R.r1 || sel.c1 !== R.c1 || sel.r2 !== R.r2 || sel.c2 !== R.c2) return;
+      wb.recalc();
       run();
     })();
   }

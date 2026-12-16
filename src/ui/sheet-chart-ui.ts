@@ -407,13 +407,18 @@ export class SheetCharts {
               : null;
     const no = blocked();
     if (no) { this.host.flash(no, 6000); return; }
-    let occupied = false;
-    for (let r = range.r1; r <= range.r2 && !occupied; r++) {
-      for (let col = range.c1; col <= range.c2; col++) {
-        if (cellHoldsContent(sheet.cell(r, col)) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) { occupied = true; break; }
+    // which cells hold something, so a question answered while more cells filled (as by a background refresh) is asked again
+    const filled = (): string => {
+      const out: string[] = [];
+      for (let r = range.r1; r <= range.r2; r++) {
+        for (let col = range.c1; col <= range.c2; col++) {
+          if (cellHoldsContent(sheet.cell(r, col)) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col}`);
+        }
       }
-    }
-    if (occupied) {
+      return out.join(' ');
+    };
+    for (let agreed = ''; filled() && filled() !== agreed;) {
+      agreed = filled();
       const ok = await ask('Replace the cells?', [], {
         ok: 'Replace',
         note: `The fitted line cells (${rangeName(range)}) would overwrite existing cell data. Replace it?`,

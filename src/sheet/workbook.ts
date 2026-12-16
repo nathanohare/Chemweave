@@ -2746,6 +2746,8 @@ export class Workbook {
   get openEdit(): object | null { return this.tx; }
   private undoList: Entry[] = [];
   private redoList: Entry[] = [];
+  /** The last change in the undo history and how many can be redone: differs once anything was edited, undone or redone. */
+  get historyMark(): [object | undefined, number] { return [this.undoList[this.undoList.length - 1], this.redoList.length]; }
   private parsed = new Map<string, Node | CellError>();
   /** The references in each formula's text (for the order formulas are worked out in). */
   private refsByText = new Map<string, RefToken[]>();

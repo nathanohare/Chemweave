@@ -7,7 +7,7 @@ Fixed: Spreadsheet: Advanced Filter copying to another location now copies spill
 Fixed: Spreadsheet: Paste Special ▸ Validation now adjusts relative formula references to match the pasted cells.
 Fixed: Spreadsheet: Deleting a column that has a filter condition now shows the hidden rows the remaining conditions let through (all of them when it was the only condition), instead of leaving them hidden.
 Fixed: Spreadsheet: Refreshing a query whose columns were reordered no longer leaves a previous Date, Date/Time, or Percent format on a numeric column that moved into its place.
-Fixed: Spreadsheet: Pressing Escape (or typing in or clearing cells) now cancels a pending Cut, so a later Paste no longer moves or clears the original cells; a pending Copy is kept.
+Fixed: Spreadsheet: Pressing Escape (or typing in cells, or clearing their contents or formats) now cancels a pending Cut, so a later Paste no longer moves or clears the original cells; a pending Copy is kept.
 Fixed: Spreadsheet: In a browser, pasting the same plain text copied in another program no longer completes a pending Cut (the cut cells move only when the clipboard holds that Cut's own copy).
 Fixed: Spreadsheet: Sorting a formatted table with Filter off no longer sorts its Total Row into the data.
 Fixed: Spreadsheet: Removing a table's Total Row no longer deletes unrelated notes or comments on empty cells beside the table.

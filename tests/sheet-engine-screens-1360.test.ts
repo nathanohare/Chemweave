@@ -461,6 +461,57 @@ describe('8b. Deleting one of two filtered columns', () => {
     expect([1, 2, 3].map((r) => s.hiddenRows.has(r))).toEqual([false, false, true]);
   });
 
+  it('deletes a column with no condition at once, and makes a second delete or a stale one not at all', async () => {
+    const { mode, wb, priv: p } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    const q = drawing('query'), hit = drawing('hit');
+    const chem = new SheetChem(
+      { ready: true, props: async () => [], substructure: async (_q: string, mols: string[]) => ({ results: mols.map((m) => m === 'HIT') }) } as never,
+      ((c: Contents) => ({ molblock: c === hit ? 'HIT' : 'Q' })) as never,
+    );
+    p.chem = chem; wb.chem = chem;
+    wb.edit('Fill', () => {
+      s.setInput(0, 0, 'Group'); s.setInput(0, 1, 'Structure'); s.setInput(0, 2, 'Note');
+      s.setInput(1, 0, 'x'); s.setStructure(1, 1, hit); s.setInput(1, 2, 'a');
+      s.setInput(2, 0, 'x'); s.setStructure(2, 1, hit); s.setInput(2, 2, 'b');
+    });
+    wb.edit('Open', () => s.restoreFilter({ range: R(0, 0, 2, 2), conditions: { 0: { kind: 'values', allowed: ['x'] }, 1: { kind: 'substructure', query: q } } }));
+    // the Note column holds no condition: it goes at once, with no wait
+    mode.view.selectCell(0, 2);
+    p.deleteCells('col');
+    expect(s.cell(0, 2)).toBeFalsy();
+    // the Group column holds one: two clicks while the matches are found delete one column
+    mode.view.selectCell(0, 0);
+    p.deleteCells('col');
+    p.deleteCells('col');
+    await chem.settled();
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(s.cell(0, 0)?.input).toBe('Structure');
+    expect(s.cell(0, 1)).toBeFalsy();
+  });
+
+  it('does not make a column delete that waited when the sheet was edited meanwhile', async () => {
+    const { mode, wb, priv: p } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    const q = drawing('query'), hit = drawing('hit');
+    const chem = new SheetChem(
+      { ready: true, props: async () => [], substructure: async (_q: string, mols: string[]) => ({ results: mols.map((m) => m === 'HIT') }) } as never,
+      ((c: Contents) => ({ molblock: c === hit ? 'HIT' : 'Q' })) as never,
+    );
+    p.chem = chem; wb.chem = chem;
+    wb.edit('Fill', () => {
+      s.setInput(0, 0, 'Group'); s.setInput(0, 1, 'Structure');
+      s.setInput(1, 0, 'x'); s.setStructure(1, 1, hit);
+    });
+    wb.edit('Open', () => s.restoreFilter({ range: R(0, 0, 1, 1), conditions: { 0: { kind: 'values', allowed: ['x'] }, 1: { kind: 'substructure', query: q } } }));
+    mode.view.selectCell(0, 0);
+    p.deleteCells('col');
+    wb.edit('Type', () => s.setInput(5, 5, 'typed'));
+    await chem.settled();
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(s.cell(0, 0)?.input).toBe('Group');
+  });
+
   it('shows a hidden row whose only entry was in the deleted column, and none past the filter', () => {
     const wb = new Workbook(['Sheet1']);
     const s = wb.sheet;
@@ -527,6 +578,24 @@ describe('10. Escape cancels a pending Cut', () => {
     mode.view.selectCell(0, 2);
     await mode.paste(null);
     expect(s.cell(0, 0)?.input).toBe('new');
+  });
+
+  it('Clear Formats cancels a pending Cut too', async () => {
+    const clip: { own?: string; text?: string } = {};
+    const { mode, wb } = rig(['Sheet1'], {
+      writeCells: async (own: string, text: string) => { clip.own = own; clip.text = text; },
+      readCells: async () => ({ own: clip.own, text: clip.text }),
+    });
+    const s = wb.sheets[0];
+    wb.edit('Fill', () => { s.setInput(0, 0, 'keep'); s.setInput(0, 2, 'target'); });
+    mode.view.selectCell(0, 0);
+    await mode.copy(true);
+    mode.view.selectCell(1, 1);
+    mode.run('clear-formats');
+    mode.view.selectCell(0, 2);
+    await mode.paste(null);
+    // pasted as a copy: the cut cell keeps its entry
+    expect(s.cell(0, 0)?.input).toBe('keep');
   });
 });
 
