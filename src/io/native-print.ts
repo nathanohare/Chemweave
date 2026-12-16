@@ -195,7 +195,22 @@ const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationship
  * the prints stored before links were counted are compared without them.
  */
 export function wordTablePrint(tbl: Element | null, inserts = true, linkOf?: (id: string) => string | undefined): string {
+  return wordTableScan(tbl, inserts, linkOf).print;
+}
+
+/**
+ * The print of each cell of a Word table, by row and grid column (a cell spanning columns has its print at each of them,
+ * a row's cells before its first (w:gridBefore) have an empty one), in the form of the table's own print (`inserts`, `linkOf`).
+ * Taken beside the table's print, to tell which cells Word changed and which it left as they were written.
+ */
+export function wordCellPrints(tbl: Element | null, inserts = true, linkOf?: (id: string) => string | undefined): string[][] {
+  return wordTableScan(tbl, inserts, linkOf).cells;
+}
+
+/** A Word table's print and each cell's print (wordTablePrint, wordCellPrints) from one pass over the table. */
+export function wordTableScan(tbl: Element | null, inserts: boolean, linkOf?: (id: string) => string | undefined): { print: string; cells: string[][] } {
   const bits: string[] = [];
+  const cells: string[][] = [];
   const val = (el: Element | null) => el?.getAttributeNS(W, 'val') ?? el?.getAttribute('w:val') ?? null;
   const attr = (el: Element | null, a: string) => el?.getAttributeNS(W, a) ?? el?.getAttribute(`w:${a}`) ?? null;
   // a toggle (w:b, w:i): on unless its value says off
@@ -205,9 +220,14 @@ export function wordTablePrint(tbl: Element | null, inserts = true, linkOf?: (id
   const tblPr = kid(tbl, 'tblPr');
   bits.push(`t${val(kid(tblPr, 'tblStyle')) ?? ''}|${lines(kid(tblPr, 'tblBorders'))}`);
   for (const tr of kids(tbl, 'tr')) {
+    const row: string[] = [];
+    cells.push(row);
+    const before = Number(val(kid(kid(tr, 'trPr'), 'gridBefore')));
+    for (let i = 0; i < (Number.isInteger(before) && before > 0 ? Math.min(before, 1000) : 0); i++) row.push('');
     for (const tc of kids(tr).filter((k) => k.localName === 'tc' || k.localName === 'sdt')) {
       const cell = tc.localName === 'sdt' ? kid(tc, 'sdtContent', 'tc') : tc;
       const tcPr = kid(cell, 'tcPr');
+      const from = bits.length;
       bits.push(`c${val(kid(tcPr, 'gridSpan')) ?? ''}|${kid(tcPr, 'vMerge') ? val(kid(tcPr, 'vMerge')) ?? 'continue' : ''}|${lines(kid(tcPr, 'tcBorders'))}|${color(attr(kid(tcPr, 'shd'), 'fill'))}`);
       for (const p of kids(cell, 'p')) {
         bits.push(`p${val(kid(p, 'pPr', 'jc')) ?? ''}`);
@@ -241,10 +261,24 @@ export function wordTablePrint(tbl: Element | null, inserts = true, linkOf?: (id
         }
         flush();
       }
+      const own = printOf(bits.slice(from));
+      const span = Number(val(kid(tcPr, 'gridSpan')));
+      // (a row holds at most 1000 grid columns: a crafted span past that costs no more)
+      for (let i = 0; i < (Number.isInteger(span) && span > 1 ? Math.min(span, 1000) : 1) && row.length < 1000; i++) row.push(own);
     }
     bits.push('|');
   }
-  return `${linkOf ? 'L' : ''}${inserts ? 'i' : ''}${printOf(bits)}`;
+  return { print: `${linkOf ? 'L' : ''}${inserts ? 'i' : ''}${printOf(bits)}`, cells };
+}
+
+/** The cells whose own print is not the stored one (by row and grid column); null when the table's shape is not the stored one's, so every cell is. */
+export function wordChangedCells(stored: string, was: string[][] | undefined, tbl: Element | null, linkOf?: (id: string) => string | undefined): boolean[][] | null {
+  // (the cell prints come from the file's own part, which anyone can write: anything but rows of strings is not a print to compare with)
+  if (!Array.isArray(was) || !was.every((r) => Array.isArray(r) && r.every((c) => typeof c === 'string'))) return null;
+  const links = stored.startsWith('L');
+  const now = wordCellPrints(tbl, stored.slice(links ? 1 : 0).startsWith('i'), links ? linkOf ?? (() => undefined) : undefined);
+  if (now.length !== was.length || now.some((r, i) => r.length !== was[i].length)) return null;
+  return now.map((r, i) => r.map((c, j) => c !== was[i][j]));
 }
 
 /** Is a print stored with a kept Word table the print of this table as read (in the stored print's own form, as chartPrintMatches)? */
