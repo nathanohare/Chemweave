@@ -10,6 +10,7 @@ import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbon
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
+import { cisTrans3d, type V3 } from './perspective';
 import { readSpecies } from './species';
 import { givenPairs } from './given-pairs';
 import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
@@ -1125,6 +1126,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
     pick.stereo = a.hDot === 'dot' ? 6 : 1;
   }
+  // a double bond drawn in perspective (turned in 3-D, or beside a chair or boat) has its E or Z
+  // read from its atoms' depths, where the picture seen edge-on can't tell it (coordinators #795)
+  keepDepthDoubles(doc, inSet, atoms, bonds, attach);
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
@@ -1290,6 +1294,114 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
  * molfile's. A simple hydrogen is OpenChemLib's: plain H (no charge or isotope) with at most one
  * single bond, not to a metal other than aluminum; any other H keeps its place.
  */
+/**
+ * Double bonds whose atoms have depth (a drawing in perspective: turned in 3-D, or a chain beside a
+ * ring drawn as a chair or boat) say E or Z by where their atoms are in 3-D, which a turn keeps.
+ * Their 2-D picture doesn't always: seen edge-on its four atoms fall almost in a line, and a chain
+ * whose atoms stand at other depths than the ring it hangs from can project the other way round.
+ * Where the written picture can't tell, or tells the other, a branch on one end is turned about
+ * that end (a rigid turn in the page, which changes no configuration in it) to the side its depths
+ * give. Only the molfile's coordinates move; the drawing is as it was.
+ */
+function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: MBond[], attach: Map<number, number>): void {
+  const at3 = (id: number): V3 | null => { const a = doc.atoms.get(id); return a && a.depth !== undefined ? [a.x, a.y, a.depth] : null; };
+  let adj: number[][] | null = null;
+  const nbrsOf = (k: number) => {
+    if (!adj) {
+      adj = atoms.map(() => []);
+      for (const b of bonds) if (b.a < atoms.length && b.b < atoms.length) { adj[b.a].push(b.b); adj[b.b].push(b.a); }
+    }
+    return adj[k];
+  };
+  // the atoms on n's side of the bond e–n, or null when they reach e another way (a ring)
+  const branch = (e: number, n: number): number[] | null => {
+    const seen = new Set([n]);
+    const todo = [n];
+    while (todo.length) {
+      const k = todo.pop()!;
+      for (const o of nbrsOf(k)) {
+        if (o === e) { if (k === n) continue; return null; }
+        if (!seen.has(o)) { seen.add(o); todo.push(o); }
+      }
+    }
+    return [...seen];
+  };
+  // which side of the line P→Q the atom x (bonded to the end e) is on in the picture: + or −, 0 too near the line
+  const side = (P: number, Q: number, e: number, x: number) => {
+    const dx = atoms[Q].x - atoms[P].x, dy = atoms[Q].y - atoms[P].y, ex = atoms[x].x - atoms[e].x, ey = atoms[x].y - atoms[e].y;
+    const l = Math.hypot(dx, dy) * Math.hypot(ex, ey);
+    if (!l) return 0;
+    const s = (dx * ey - dy * ex) / l;
+    return Math.abs(s) < 0.26 ? 0 : Math.sign(s);
+  };
+  // turn n's branch about the end e so the bond e–n is 120° from e's partner, on side `want`
+  const place = (P: number, Q: number, e: number, partner: number, n: number, want: number): boolean => {
+    if (side(P, Q, e, n) === want) return true;
+    const part = branch(e, n);
+    if (!part) return false;
+    const base = Math.atan2(atoms[partner].y - atoms[e].y, atoms[partner].x - atoms[e].x);
+    const now = Math.atan2(atoms[n].y - atoms[e].y, atoms[n].x - atoms[e].x);
+    const len = Math.hypot(atoms[n].x - atoms[e].x, atoms[n].y - atoms[e].y);
+    for (const turn of [2 * Math.PI / 3, -2 * Math.PI / 3]) {
+      const t = base + turn;
+      const dx = atoms[Q].x - atoms[P].x, dy = atoms[Q].y - atoms[P].y;
+      if (Math.sign(dx * Math.sin(t) - dy * Math.cos(t)) !== want) continue;
+      const ox = atoms[e].x, oy = atoms[e].y;
+      if (len < 0.3) {
+        // (a bond seen end-on, its atoms one over the other: the branch is moved out to a bond
+        // length from e, unturned)
+        const mx = ox + Math.cos(t) - atoms[n].x, my = oy + Math.sin(t) - atoms[n].y;
+        for (const k of part) atoms[k] = { ...atoms[k], x: atoms[k].x + mx, y: atoms[k].y + my };
+        return true;
+      }
+      const c = Math.cos(t - now), s = Math.sin(t - now);
+      for (const k of part) {
+        const x = atoms[k].x - ox, y = atoms[k].y - oy;
+        atoms[k] = { ...atoms[k], x: ox + x * c - y * s, y: oy + x * s + y * c };
+      }
+      return true;
+    }
+    return false;
+  };
+  for (const b of doc.bonds.values()) {
+    if (b.order !== 2 || b.display === 'wavy' || outsideValence(b) || !inSet.has(b.a1) || !inSet.has(b.a2)) continue;
+    const P = attach.get(b.a1), Q = attach.get(b.a2);
+    if (P === undefined || Q === undefined || !bonds.some((w) => w.order === 2 && w.stereo === 0 && ((w.a === P && w.b === Q) || (w.a === Q && w.b === P)))) continue;
+    // each end's other neighbours, as drawn (the first, by id, the one read in 3-D)
+    const others = (end: number, partner: number) => (doc.adj.get(end) ?? []).map((bid) => doc.bonds.get(bid)!)
+      .filter((x) => !outsideValence(x)).map((x) => (x.a1 === end ? x.a2 : x.a1)).filter((o) => o !== partner && inSet.has(o) && attach.has(o)).sort((x, y) => x - y);
+    const o1 = others(b.a1, b.a2), o2 = others(b.a2, b.a1);
+    if (!o1.length || !o2.length || o1.length > 2 || o2.length > 2) continue;
+    const pts = [b.a1, b.a2, o1[0], o2[0]].map(at3);
+    if (pts.some((v) => !v)) continue;
+    // (a drawing all at one depth is flat: its picture says what its depths do)
+    if (pts.every((v) => Math.abs(v![2] - pts[0]![2]) < 1e-6)) continue;
+    const want = cisTrans3d(pts[0]!, pts[1]!, pts[2]!, pts[3]!, 0.3);
+    if (!want) continue;
+    // (the bond itself seen end-on: its far end's side moved out to a bond length, unturned)
+    if (Math.hypot(atoms[Q].x - atoms[P].x, atoms[Q].y - atoms[P].y) < 0.3) {
+      const part = branch(P, Q);
+      if (!part) continue;
+      const mx = atoms[P].x + 1 - atoms[Q].x, my = atoms[P].y - atoms[Q].y;
+      for (const k of part) atoms[k] = { ...atoms[k], x: atoms[k].x + mx, y: atoms[k].y + my };
+    }
+    // one end's first neighbour kept on its side (or given one, when it lies in line with the
+    // bond), its second one across from it, and the other end's put to match: from either end,
+    // all or nothing
+    const from = (e: number, partner: number, mine: number[], theirs: number[]): boolean => {
+      const E = attach.get(e)!, R = attach.get(partner)!;
+      const s = side(P, Q, E, attach.get(mine[0])!) || 1;
+      const t = want === 'c' ? s : -s;
+      return place(P, Q, E, R, attach.get(mine[0])!, s) && (mine.length < 2 || place(P, Q, E, R, attach.get(mine[1])!, -s))
+        && place(P, Q, R, E, attach.get(theirs[0])!, t) && (theirs.length < 2 || place(P, Q, R, E, attach.get(theirs[1])!, -t));
+    };
+    const was = atoms.slice();
+    if (from(b.a1, b.a2, o1, o2)) continue;
+    atoms.splice(0, atoms.length, ...was);
+    if (!from(b.a2, b.a1, o2, o1)) atoms.splice(0, atoms.length, ...was);
+  }
+}
+
 function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[] = []): void {
   const n = atoms.length;
   const simple = atoms.map((a) => a.sym === 'H' && !a.charge && !a.iso && !a.alias);

@@ -258,3 +258,26 @@ export function choosePose(conformers: V3[][], bonds: [number, number][], cues: 
   if (b.hints && b.score <= 0.1) return { problem: 'hints' };
   return b;
 }
+
+/**
+ * Which side of a double bond p=q two of its neighbours are on, read in 3-D (x, y and depth): r
+ * bonded to p, t to q. 'c' together, 't' across, '' when it can't be told (a neighbour in line
+ * with the bond, or the two at about right angles round it, as a twisted bond would be). A turn
+ * doesn't change it, as it does the drawing's 2-D picture of a bond seen edge-on.
+ */
+export function cisTrans3d(p: V3, q: V3, r: V3, t: V3, clear = 0.2): 'c' | 't' | '' {
+  const axis: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+  const ll = axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2;
+  if (!ll) return '';
+  // each neighbour's reach square to the bond
+  const off = (v: V3, from: V3): V3 => {
+    const d: V3 = [v[0] - from[0], v[1] - from[1], v[2] - from[2]];
+    const k = (d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]) / ll;
+    return [d[0] - k * axis[0], d[1] - k * axis[1], d[2] - k * axis[2]];
+  };
+  const u = off(r, p), w = off(t, q);
+  const lu = Math.hypot(...u), lw = Math.hypot(...w);
+  if (!lu || !lw) return '';
+  const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (lu * lw);
+  return cos > clear ? 'c' : cos < -clear ? 't' : '';
+}

@@ -553,6 +553,12 @@ export interface Bond {
    * on one of its ring bonds.
    */
   faceGuessed?: boolean;
+  /**
+   * A wavy bond a chair or boat drew for a group whose face was not given: drawn flat again, it is
+   * a plain bond again (a wavy bond drawn by hand stays wavy). Kept on the bond, so undo, copy and
+   * a save keep it; dropped when the bond is given another look.
+   */
+  shapeWavy?: boolean;
   /** Show this double bond's E/Z label when it has one. */
   showStereo?: boolean;
   /** Where the E/Z label sits, relative to the middle of the bond. */
@@ -2813,6 +2819,8 @@ export class Doc {
     const next: Bond = { ...b, ...patch, id };
     // (a ChemDraw order kept from the file goes once the bond is given another order)
     if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
+    // (a chair's wavy bond given another look by hand is no longer the chair's)
+    if (next.display !== b.display && !('shapeWavy' in patch)) delete next.shapeWavy;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);
