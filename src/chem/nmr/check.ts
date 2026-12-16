@@ -249,9 +249,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   }
   // (a header after the shifts, "δ 7.26 (s, 1H) (400 MHz, CDCl3)", is taken out of the text; the shifts stay)
   let body = head && !head.late ? text.slice(head.index + head.length) : head ? text.slice(0, head.index) + ' ' + text.slice(head.index + head.length) : text;
-  // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
+  // (a frequency outside the header, "13C NMR, 100.6 MHz, δ 170.5" or a later "(cf. lit. 100.6 MHz, CDCl3)", is no shift)
   // (every one, and only a whole number: "128.45,100 MHz" is a shift and a 100 MHz)
-  if (!head || head.late) body = withoutFrequencies(body);
+  body = withoutFrequencies(body);
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.
   // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")

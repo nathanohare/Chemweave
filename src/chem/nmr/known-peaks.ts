@@ -5,7 +5,7 @@
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
 import { preambleEnd, reportHeaders } from './frequency';
-import { columnNames, headerOnlyNames, impurityPlainNames } from './solvents';
+import { columnNames, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
 
@@ -79,19 +79,29 @@ export const ACETONE_NOTE = 'The solvent is given as acetone, with no deuteratio
 /** The note for a header that gives the solvent as methanol-d (one deuterium, CH3OD). */
 export const ACETONE_D_NOTE = 'The solvent is given as acetone-d (one deuterium), which is read as acetone-d₆ ((CD₃)₂CO). Check whether acetone-d₆ was meant.';
 export const METHANOL_D_NOTE = 'The solvent is given as methanol-d (one deuterium, CH₃OD), which is read as methanol-d₄ (CD₃OD). Check whether methanol-d₄ was meant.';
+/** The note for a header that gives the solvent as DMSO-d (the maintainer's decision, 2026-12-16: read as DMSO-d6, as acetone-d is read as acetone-d6). */
+export const DMSO_D_NOTE = 'The solvent is given as DMSO-d (one deuterium), which is read as DMSO-d₆ ((CD₃)₂SO). Check whether DMSO-d₆ was meant.';
+/** The note for a bracketed header that gives the solvent as CHCl3, the formula of the protiated solvent (the
+ *  maintainer's decision, 2026-12-16: read as CDCl3, the deuterated formula, IUPAC Section H, Pure Appl. Chem. 1979, 51, 353). */
+export const CHCL3_NOTE = 'The solvent is given as CHCl₃, the formula of chloroform that is not deuterated: CDCl₃ was assumed. Check that this is what was meant.';
 
 /** A solvent name that leaves the deuteration out or gives it wrong, which is read as the fully
  *  deuterated solvent all the same (the maintainer's decision, 2026-12): plain "acetone" and "acetone-d" are read as
- *  acetone-d6, and "methanol-d" (one D, CH3OD) as methanol-d4 (CD3OD). `note` says so, for the person
+ *  acetone-d6, "DMSO-d" as DMSO-d6, "methanol-d" (one D, CH3OD) as methanol-d4 (CD3OD), and, in a bracketed header
+ *  only (`bracketed`), "CHCl3" (the protiated formula) as CDCl3. `note` says so, for the person
  *  to check; null for any other name (the word itself only, case and outer spaces aside: "acet-one" and
  *  "acetone." are no acetone, and `headerSolventOf` reads neither as a solvent). Every other plain name
  *  (chloroform, DMSO, benzene) is read as its deuterated solvent without a note. Only the header
  *  readers use this: a table or column never reads methanol-d. */
-export function assumedDeuteration(name: string): { solvent: string; note: string } | null {
+export function assumedDeuteration(name: string, bracketed = false): { solvent: string; note: string } | null {
   const s = norm(name).trim();
   if (s === 'acetone') return { solvent: 'acetone-d6', note: ACETONE_NOTE };
   if (s === 'acetone-d') return { solvent: 'acetone-d6', note: ACETONE_D_NOTE };
+  if (s === 'dmso-d') return { solvent: 'DMSO-d6', note: DMSO_D_NOTE };
   if (s === 'methanol-d') return { solvent: 'CD3OD', note: METHANOL_D_NOTE };
+  // (CHCl3 only in a bracketed spectrometer header, "(400 MHz, CHCl3)": in a preamble it is more likely an
+  // eluent, and a table or column never reads it, as MeOH and DCM; the maintainer's decision, 2026-12-16)
+  if (bracketed && s === 'chcl3') return { solvent: 'CDCl3', note: CHCL3_NOTE };
   return null;
 }
 /** What a report's header names as its solvent. `solvent`: SOLVENT_NAMES's key (the deuterated solvent);
@@ -103,7 +113,18 @@ function tidy(part: string): string {
   let t = part.trim().replace(/\s+/g, ' ').replace(/^[\s,;:.=]+|[\s,;:.=]+$/g, '');
   if (t.startsWith('(') && !t.includes(')')) t = t.slice(1).trim();
   if (t.endsWith(')') && !t.includes('(')) t = t.slice(0, -1).trim();
+  // (a pair of brackets around the whole, "((CD3)2SO)", is no part of the name; a formula's own, "(CD3)2SO", stays)
+  while (t.startsWith('(') && t.endsWith(')') && closes(t) === t.length - 1) t = t.slice(1, -1).trim();
   return t;
+}
+/** Where the bracket that opens a text closes, or -1. */
+function closes(t: string): number {
+  let depth = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '(') depth++;
+    else if (t[i] === ')' && --depth === 0) return i;
+  }
+  return -1;
 }
 /** The solvent a report header names, from the text before and after its frequency (`bracketed`: they are the contents of a bracketed spectrometer header, where MeOH and DCM name a solvent too), "(acetone, 400 MHz)"
  *  or "(400 MHz, acetone)": the first part (split at commas and semicolons) that is a deuterated solvent
@@ -114,13 +135,19 @@ export function headerSolventOf(before: string, after: string, bracketed = false
   for (const deuterated of [true, false]) {
     for (const part of parts) {
       const written = tidy(part);
-      const a = assumedDeuteration(part);
+      const a = assumedDeuteration(part, bracketed);
       if (a) { if (!deuterated) return { solvent: a.solvent, written, plain: true, note: a.note }; continue; }
       // (MeOH and DCM name a solvent only inside a bracketed spectrometer header, "(400 MHz, MeOH)", not in a preamble, where they are an eluent)
       const k = solventKey(part.trim(), true, bracketed);
       // (acetone spelled any other way, "acet-one", is no solvent here: its deuteration is only assumed for the word itself)
       if (k === 'acetone-d6' && squash(part) === 'acetone') continue;
       if (k && looksDeuterated(written) === deuterated) return { solvent: k, written, plain: !deuterated, note: null };
+      // (a mixture that holds a deuterated solvent, "CDCl3 + D2O", "10% CD3OD in CDCl3": the one preferredSolvent picks,
+      // so a plain name in another part, "(400 MHz, acetone, CDCl3 + D2O)", never beats it)
+      if (deuterated && !k) {
+        const mixed = preferredSolvent(written);
+        if (mixed && looksDeuterated(mixed.written)) return { solvent: mixed.name, written, plain: false, note: null };
+      }
     }
   }
   return null;
@@ -144,6 +171,9 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   const parts = pre.slice(start).replace(/\(([^()]*)\)(?![A-Za-z0-9])/g, ',$1,');
   const fromParts = headerSolventOf(parts, '');
   if (fromParts) return fromParts;
+  // (else a solvent's usual name anywhere in the early header, "(400 MHz, DMSO/acetone)": a later bracket never overrides it)
+  const named = early ? preferredSolvent(`${early.before} ${early.after}`) : null;
+  if (named) return { solvent: named.name, written: named.written, plain: !looksDeuterated(named.written), note: null };
   const late = heads.find((h) => h.late);
   return late ? headerSolventOf(late.before, late.after, true) : null;
 }

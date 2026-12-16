@@ -18,7 +18,7 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { reportFrequency, reportHeader, withoutFrequencies } from '../chem/nmr/frequency';
+import { preambleEnd, reportFrequency, reportHeader, withoutFrequencies } from '../chem/nmr/frequency';
 import { reportSolvent } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -79,13 +79,23 @@ export function headerSolvent(text: string): { name: string; written: string; pl
   const found = reportSolvent(plainChars(text));
   return found ? { name: found.solvent, written: found.written, plain: found.plain, note: found.note } : null;
 }
-/** The first part of the report's header that is none of its frequency, shift unit or temperature, as written
- *  ("CHCl3" in "(61 MHz, CHCl3)"), whether it is a known solvent or not; '' when there is none. For a report
- *  of a nucleus run in a protiated solvent, whose solvent is not read as a deuterated one. */
+/** The first part of the report's header that names no frequency, shift unit, temperature, concentration, time or
+ *  reference, as written ("CHCl3" in "(61 MHz, CHCl3)", "(61 MHz, 0.1 M, in CHCl3, ref. CDCl3)" and "2H NMR (CHCl3) δ
+ *  7.26"), whether it is a known solvent or not; '' when there is none. For a report of a nucleus run in a protiated
+ *  solvent, whose solvent is not read as a deuterated one: the first named, never a deuterated reference after it. */
 export function headerWritten(text: string): string {
-  const head = reportHeader(plainChars(text));
-  if (!head) return '';
-  const part = `${head.before},${head.after}`.split(/[,;]/).map((x) => x.trim().replace(/^[\s:.=]+|[\s:.=]+$/g, '')).find((x) => x && !/^(?:δ|𝛿|ppm|δ\s*\/?\s*ppm|[-+]?\d+(?:[.,]\d+)?\s*(?:°\s*[CK]|K))$/i.test(x) && !/NMR/i.test(x));
+  const t = plainChars(text);
+  const head = reportHeader(t);
+  let inside: string | null = head ? `${head.before},${head.after}` : null;
+  if (inside === null) {
+    // (a bracket with no frequency in the preamble, "2H NMR (CHCl3) δ 7.26": its contents)
+    const end = preambleEnd(t), label = t.search(/NMR/i);
+    const b = /\(([^()]{1,80})\)/.exec(t.slice(label >= 0 ? label : 0, end));
+    inside = b ? b[1] : null;
+  }
+  if (inside === null) return '';
+  const part = inside.split(/[,;]/).map((x) => x.trim().replace(/^(?:in|using|with)\s+/i, '').replace(/^[\s:.=]+|[\s:.=]+$/g, ''))
+    .find((x) => x && !/^(?:δ|𝛿|ppm|[-+−]?\d|\.\d)/i.test(x) && !/NMR/i.test(x) && !/^(?:ref(?:erence[ds]?|erenced)?|internal|standard|std|TMS|r\.?t\.?|room\s+temp)(?![a-z])/i.test(x));
   return part ?? '';
 }
 /** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
@@ -95,8 +105,11 @@ export const solventAssumption = (text: string): string | null => headerSolvent(
 export function dataPart(text: string): string {
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   text = text.replace(/\[[^\]]*\]/g, ' ');
-  const d = text.indexOf('δ');
+  // (the header is no peak list, also with a δ in it: "13C NMR (δ, ppm, 101 MHz, DMSO, 25 °C): 170.5")
+  const head = reportHeader(text);
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
+  if (head) text = text.slice(0, head.index) + ' '.repeat(head.length) + text.slice(head.index + head.length);
+  const d = text.indexOf('δ');
   const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
   return unlabelled(withoutFrequencies(data), d >= 0);

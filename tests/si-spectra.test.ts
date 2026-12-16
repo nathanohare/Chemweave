@@ -82,10 +82,10 @@ describe('a compound’s spectra', () => {
     expect(spectrumItems(c).map(([, i]) => i.file)).toEqual(['2a_13C.pdf', '2a_1H.pdf']);
     delete c.data.spectra_order;
     const [, h1] = spectrumItems(c)[0];
-    expect(headerParts(c, h1, '2a', 1)).toEqual(['2a — 1H NMR', ' (500 MHz, CDCl3)']);
-    expect(headerParts(c, h1, '2a', 2)).toEqual(['2a — 1H NMR', ' (500 MHz, CDCl3)', ' (continued)']);
+    expect(headerParts(c, h1, '2a', 1)).toEqual(['2a — 1H NMR', ' (500 MHz, CDCl₃)']);
+    expect(headerParts(c, h1, '2a', 2)).toEqual(['2a — 1H NMR', ' (500 MHz, CDCl₃)', ' (continued)']);
     expect(headerParts(c, { ...h1, title: 'Crude ¹H NMR' }, '2a', 1)).toEqual(['Crude ¹H NMR']);
-    expect(captionText(c, h1)).toBe('1H NMR (CDCl3, 500 MHz)');
+    expect(captionText(c, h1)).toBe('1H NMR (CDCl₃, 500 MHz)');
     expect(captionText(c, { type: 'HPLC/SFC', file: 'x.pdf' })).toBe('');
   });
 });

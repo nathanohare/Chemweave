@@ -72,7 +72,7 @@ import { pageTotals, paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, NOTHING_TO_COPY, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -4628,8 +4628,10 @@ async function checkStepBalance(): Promise<void> {
   await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread, unreadReagents });
 }
 
-/** Edit > Copy As > Reaction SMILES or RXN: the step of the selected arrow (or the only one). */
+/** Edit > Copy As > Reaction SMILES or RXN: the step of the selected arrow (or, with something else selected, the
+ *  only one); nothing when nothing is selected (the maintainer's decision, 2026-12-16). */
 async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
@@ -5695,8 +5697,9 @@ async function smilesForCopy(molblock: string, o: { problem: () => string[] | nu
   return got.smiles;
 }
 
-/** Copy the selected structures (or everything) as SMILES text. */
+/** Copy the selected structures as SMILES text (nothing when nothing is selected: the maintainer's decision, 2026-12-16). */
 async function copySmiles(): Promise<void> {
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   if (!chem.ready) { flash(engineDownText('')); return; }
   const { atoms, species } = chemistryInSelection();
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
@@ -5713,7 +5716,7 @@ async function copySmiles(): Promise<void> {
       return bad.text;
     },
     left: () => here.left(),
-    whyNot: WHY.copySmiles,
+    whyNot: NO_STRUCTURE_TO_COPY,
     shown: 'the atom with the problem is now selected',
   });
   if (smiles === null) return;
@@ -5769,9 +5772,11 @@ function copiedText(text: string, done: string): Promise<boolean> {
   return copyTextSaying(text, done, (m) => flash(m));
 }
 
-/** Copy the selected structures (or all of them) as molfile text. */
+/** Copy the selected structures as molfile text (nothing when nothing is selected: the maintainer's decision, 2026-12-16). */
 function copyMolfile(): Promise<void> {
-  // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds, as chemistryInSelection)
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
+  // (with no atom picked, only an arrow or a caption say, every structure but a hidden figure's, which isn't drawn:
+  // drawnAtomIds, as chemistryInSelection)
   const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : drawnAtomIds(doc)))];
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }

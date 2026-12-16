@@ -1380,7 +1380,7 @@ class Compiler {
       const id = displayId(this.report, c.id);
       let headH = 0;
       if (eff.header_line) {
-        let runs = this.helpers ? formatNmr(headerParts(c, item, id, pageNo).map((t) => R(t)), this.leave) : headerParts(c, item, id, pageNo).map((t) => R(t));
+        let runs = this.nmrRuns(headerParts(c, item, id, pageNo), !String(item.title ?? '').trim());
         // the header line goes back to the compound's data (SPEC §13l.7)
         if (this.linkBack) runs = runs.map((r) => ({ ...r, link: `#${compoundBookmark(c.id)}` }));
         headH = HEADER_PT * 1.25 + 2 * 3.6 + 3;
@@ -1440,7 +1440,15 @@ class Compiler {
     const contents = mol ? this.host.contentsOf(mol) : null;
     const own = contents ? this.host.sizeOf(contents) : null;
     const caption = eff.caption ? captionText(c, item) : '';
-    return { mol, contents, own, id: displayId(this.report, c.id), caption };
+    return { mol, contents, own, id: displayId(this.report, c.id), caption, made: !String(item.struct_caption ?? '').trim() };
+  }
+
+  /** A spectrum's header or caption as runs. One made from the peak report (`made`) writes its solvent with real
+   *  subscripts (CDCl₃, nmrConditions): with the chemistry formatting on, it is formatted from plain digits, as typed
+   *  text is (DMSO-d6 then gets its italic d too); either way the subscript digits print as subscript runs, in any font. */
+  private nmrRuns(parts: string[], made: boolean): Run[] {
+    const plain = (t: string) => (made ? t.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)) : t);
+    return scriptCharacters(this.helpers ? formatNmr(parts.map((t) => R(plain(t))), this.leave) : parts.map((t) => R(t)));
   }
 
   /** The box's size with the structure at `eff`'s size. */
@@ -1451,10 +1459,10 @@ class Compiler {
 
   /** The compound's structure, ID and caption on a box over a spectrum (in its corner, where it was dragged or placed), or at `place` (above or beside it). */
   private async structureBox(b: BoxParts, eff: SpectrumLayout, spec: { x: number; y: number; w: number; h: number }, z: () => number, place?: { x: number; y: number }): Promise<DocObject[]> {
-    const { mol, contents, own, id, caption } = b;
+    const { mol, contents, own, id, caption, made } = b;
     const size = contents ? structureSize(own, eff.struct_scale) : { w: 0, h: 0 };
     const idSize = idSizeOf(eff);
-    const capRuns = caption ? (this.helpers ? formatNmr([R(caption)], this.leave) : [R(caption)]) : [];
+    const capRuns = caption ? this.nmrRuns([caption], !!made) : [];
     const { w, h } = structureBoxSize(size, id, idSize, caption, eff.caption_size);
     const { x: bx, y: by } = place ?? structureBoxAt(eff, spec, { w, h });
     // the box (its background and frame), the structure on it, and the ID and caption under the
@@ -1766,7 +1774,7 @@ export { coverSpacing } from './front-layout';
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
 /** What a spectrum's structure box holds (see Compiler.boxParts). */
-interface BoxParts { mol: string; contents: Contents | null; own: { w: number; h: number } | null; id: string; caption: string }
+interface BoxParts { mol: string; contents: Contents | null; own: { w: number; h: number } | null; id: string; caption: string; /** the caption was made from the peak report, not typed */ made?: boolean }
 
 /** The room the Spectra section's heading takes at the top of its first page (points). */
 const HEADING_ROOM = 34;

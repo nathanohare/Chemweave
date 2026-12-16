@@ -12,6 +12,7 @@ import { fieldKeys, valuesOf, type Json, type SiCompound, type SiSection } from 
 import { parseMarkup } from './markup';
 import { findSolvent, headerSolvent, headerWritten } from './nmr';
 import { reportFrequency } from '../chem/nmr/frequency';
+import { plainDigits } from '../chem/nmr/peak-details';
 import { fieldDef } from './fields';
 import { markFloat } from './pyjson';
 
@@ -325,32 +326,49 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
 
 /** Nuclei whose spectra are normally run in a protiated solvent: the header's solvent is not read as deuterated. */
 export const PROTIATED_NUCLEI: ReadonlySet<string> = new Set(['2H']);
+/** The leading isotope of a nucleus field ("2H", "2H{1H}", "²H"), else, when that is none ("", "Other NMR"), of the
+ *  report's own NMR label ("2H NMR", "²H{¹H} NMR"); null when neither gives one. */
+function reportIsotope(nucleus: string, text: string): string | null {
+  const own = /^\s*(\d{1,3}[A-Z][a-z]?)(?![a-z])/.exec(plainDigits(nucleus)) ?? /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^}]{0,20}\})?\s{0,3}NMR/.exec(plainDigits(text));
+  return own ? own[1] : null;
+}
 /** Whether a report is of a nucleus run in a protiated solvent: by the leading isotope of its nucleus field
- *  ("2H", "2H{1H}"), else, when that is none ("", "Other NMR"), by the report's own "2H NMR" label. */
+ *  ("2H", "2H{1H}", "²H"), else, when that is none ("", "Other NMR"), by the report's own "2H NMR" (or "²H NMR") label. */
 export function isProtiatedReport(nucleus: string, text: string): boolean {
-  const own = /^\s*(\d{1,3}[A-Z][a-z]?)(?![A-Za-z])/.exec(nucleus) ?? /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)\s*(?:\{[^}]*\})?\s*NMR/.exec(text);
-  return !!own && PROTIATED_NUCLEI.has(own[1]);
+  const own = reportIsotope(nucleus, text);
+  return !!own && PROTIATED_NUCLEI.has(own);
 }
 
-/** [frequency "400 MHz", solvent as the report writes it] from the compound's NMR report for this nucleus. */
+/** Digits of a formula as real subscripts: after a letter or a closing bracket ("CDCl3" → "CDCl₃", "(CD3)2SO" →
+ *  "(CD₃)₂SO", "DMSO-d6" → "DMSO-d₆"; S27 in docs/ui-style.md). */
+const subscripted = (t: string): string => t.replace(/([A-Za-z)\]])(\d+)/g, (_w, pre: string, d: string) => pre + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
+
+/** [frequency "400 MHz", solvent as the report writes it, with real subscripts, "CDCl₃"] from the compound's NMR report
+ *  for this nucleus: one whose nucleus field is the nucleus, else one whose leading isotope is ("2H{1H}", or "" with a
+ *  "2H NMR" label). */
 export function nmrConditions(c: SiCompound, nucleus: string): [string, string] {
   // (not from reports of an NMR field taken off the page: they aren't printed)
-  for (const r of fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []) {
-    if (!r || typeof r !== 'object' || (r as Json).nucleus !== nucleus) continue;
-    const text = parseMarkup(String((r as Json).text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
-    const freq = reportFrequency(text);
-    // (the header's solvent first, plain names too: "(400 MHz, acetone)" is acetone-d6. As the author wrote it
-    // when written deuterated, "(CD3)2SO" and methanol-d4 as they are; the deuterated solvent only for a plain
-    // name, whose deuteration the maintainer decided to assume. A nucleus that is normally run in a protiated
-    // solvent, 2H, never has one assumed: it keeps the name as written, "chloroform")
-    const head = headerSolvent(text);
-    // (the header's first part as written, even when it is no known solvent, "CHCl3")
-    const protiated = isProtiatedReport(nucleus, text);
-    const solvent = head ? { written: head.plain && !protiated ? head.name : head.written }
-      : protiated && headerWritten(text) ? { written: headerWritten(text) } : findSolvent(text);
-    // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
-    if (!freq && !solvent) continue;
-    return [freq ? `${freq} MHz` : '', solvent ? solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)) : ''];
+  const reports = (fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).filter((r): r is Json => !!r && typeof r === 'object');
+  const textOf = (r: Json) => parseMarkup(String(r.text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
+  const want = reportIsotope(nucleus, '');
+  for (const exact of [true, false]) {
+    for (const r of reports) {
+      const text = textOf(r);
+      if (exact ? r.nucleus !== nucleus : r.nucleus === nucleus || !want || reportIsotope(String(r.nucleus ?? ''), text) !== want) continue;
+      const freq = reportFrequency(text);
+      // (the header's solvent first, plain names too: "(400 MHz, acetone)" is acetone-d6. As the author wrote it
+      // when written deuterated, "(CD3)2SO" and methanol-d4 as they are; the deuterated solvent only for a plain
+      // name, whose deuteration the maintainer decided to assume. A nucleus that is normally run in a protiated
+      // solvent, 2H, never has one assumed: it keeps the header's first solvent as written, "chloroform", "CHCl3",
+      // never a deuterated reference after it)
+      const protiated = isProtiatedReport(nucleus, text);
+      const head = headerSolvent(text);
+      const solvent = protiated && headerWritten(text) ? { written: headerWritten(text) }
+        : head ? { written: head.plain && !protiated ? head.name : head.written } : findSolvent(text);
+      // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
+      if (!freq && !solvent) continue;
+      return [freq ? `${freq} MHz` : '', solvent ? subscripted(solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))) : ''];
+    }
   }
   return ['', ''];
 }

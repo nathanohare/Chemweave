@@ -2,7 +2,8 @@
 // name, with the deuteration left out ("(101 MHz, acetone)", "(400 MHz, DMSO)", "(100 MHz, toluene)",
 // "(400 MHz, chloroform)"), is read as the fully deuterated solvent (acetone-d6, DMSO-d6, toluene-d8, CDCl3),
 // and plain acetone says so in a note for the person to check. MeOH and DCM count only inside a
-// bracketed spectrometer header; CHCl3 (the protiated formula) is no plain name and is not read.
+// bracketed spectrometer header. CHCl3 (the protiated formula) was not read at first; the maintainer decided on
+// 2026-12-16 to read it in a bracketed header as CDCl3 with a note (tests/decisions/1254-chcl3-dmso-d-copy.test.ts).
 import { describe, expect, it } from 'vitest';
 import { parsePeakLists } from '../../src/chem/nmr/check';
 import { headerSolvent } from '../../src/si/nmr';
@@ -19,8 +20,7 @@ describe('decision: a plain solvent name in an NMR header is read as the deutera
   it('says so in a note for plain acetone', () => {
     expect(headerSolvent(list('101 MHz, acetone'))?.note).toMatch(/acetone-d₆ was assumed/);
   });
-  it('does not read CHCl3, or MeOH and DCM outside a header', () => {
-    expect(parsePeakLists(list('400 MHz, CHCl3'))[0].solvent).toBeUndefined();
+  it('does not read MeOH and DCM outside a header', () => {
     expect(headerSolvent('Purified (DCM). 1H NMR δ 7.26 (s, 1H), 2.10 (s, 3H)')).toBeNull();
   });
 });
