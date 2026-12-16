@@ -360,10 +360,12 @@ describe('A PowerPoint orbital tag is read only when it is sound', () => {
   }
   it('does not throw when a tag\'s part is not a number and the orbital is then edited', async () => {
     const p = await deckOf((host) => { putOrbital(host, { kind: 'sp3', look: 'shaded', angle: 300, size: 20 }, { x: 300, y: 300 }, undefined, 3); });
-    const xml = strFromU8(p[SLIDE2]);
-    expect(xml).toContain('&quot;part&quot;:0');
-    const bad = xml.replace(/&quot;part&quot;:\d+/g, '&quot;part&quot;:{&quot;toString&quot;:null}');
-    const shapes = [...readPptx(zipSync({ ...p, [SLIDE2]: new Uint8Array(strToU8(bad)) })).slides[1].contents.shapes.values()];
+    // (the orbital's tag is kept in the slide's tag parts)
+    const tags = Object.keys(p).filter((k) => /^ppt\/tags\/.*\.xml$/.test(k));
+    expect(tags.some((k) => strFromU8(p[k]).includes('&quot;part&quot;:0'))).toBe(true);
+    const bad = { ...p };
+    for (const k of tags) bad[k] = new Uint8Array(strToU8(strFromU8(p[k]).replace(/&quot;part&quot;:\d+/g, '&quot;part&quot;:{&quot;toString&quot;:null}')));
+    const shapes = [...readPptx(zipSync(bad)).slides[1].contents.shapes.values()];
     const read = new Doc();
     read.edit('Read', () => { for (const sh of shapes) { const { id: _id, ...rest } = sh; read.addShape(rest); } });
     for (const sh of read.shapes.values()) expect(() => orbitalParts(read, sh.id)).not.toThrow();
