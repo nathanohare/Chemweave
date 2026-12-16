@@ -10,3 +10,9 @@ export function fixedText(n: number, digits: number): string {
   const t = n.toFixed(digits);
   return Number(t) === 0 ? t.replace(/^-/, '') : minusText(t);
 }
+
+/** A number to `digits` decimals with a plain hyphen for a minus (text that is copied or drawn as typed); a value that rounds to zero has none ("0.0", not "-0.0"). */
+export function plainFixed(n: number, digits: number): string {
+  const t = n.toFixed(digits);
+  return Number(t) === 0 ? t.replace(/^-/, '') : t;
+}

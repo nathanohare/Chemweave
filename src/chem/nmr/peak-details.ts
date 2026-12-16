@@ -41,6 +41,19 @@ export function multParts(w: string): string[] {
   return (w.toLowerCase().match(/sext|sept|oct|non|quint|quin|pent|hept|sex|[a-z]/g) ?? []).map((x) => same[x] ?? x);
 }
 
+/**
+ * Whether one comma part of a peak's brackets is its multiplicity (Check NMR Data and the SI Project
+ * checks read it the same way): a letter before a hyphen or dash is a name, so "t-Bu" (or "t‑Bu"
+ * with a non-breaking hyphen) is no triplet; nor one before a number and a letter other than a
+ * count, so "D2O exchangeable" is no doublet, while "s2H" is a singlet of two H.
+ */
+export function isMultiplicityPart(x: string): boolean {
+  const m = MULT_WORD.exec(x);
+  if (!m) return /^br\b/i.test(x);
+  const after = x.slice(m[0].length);
+  return !/^[-–—‐‑]/.test(after) && !(/^\d+[-–—‐‑A-IK-Za-z]/.test(after) && !/^\d+(?:\.\d+)?\s*[HC]\b/.test(after));
+}
+
 /** A leading multiplicity glued to an atom count, as in "s3H" or "S3H". */
 export function compactMultiplicity(details: string): string {
   const token = MULT_WORD.exec(details)?.[0] ?? '';
@@ -53,10 +66,10 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   // (the nuclei a coupling is between, J(13C,19F) or J(1H,1H), name no count of atoms)
   // (nor do mass numbers in a J's label, J1H-1H, J13C–19F or JF-1H)
   const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J')
-    .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t]{0,3}[-–—−‐‑,][ \t]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J')
+    .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑,][ \t\u00a0]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J')
     // (and a label written after a space, "J 1H–19F = 47.4 Hz", when both nuclei have their mass
     // numbers and a dash between them: "J 7Hz, 2H" and "J 2H" keep their counts)
-    .replace(/J[ \t\u00a0]{1,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?[ \t]{0,3}[-–—−‐‑][ \t]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?(?![a-z])/g, 'J');
+    .replace(/J[ \t\u00a0]{1,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?(?![a-z])/g, 'J');
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
   // (a count written as a product, "128.5 (2 × C)")

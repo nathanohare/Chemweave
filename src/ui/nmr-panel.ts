@@ -21,7 +21,7 @@ import { knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
-import { fixedText } from './minus-text';
+import { fixedText, plainFixed } from './minus-text';
 import { upgradeInfoIcons } from './info-tip';
 
 export const NMR_SOLVENTS = ['CDCl3', 'DMSO-d6', 'CD3OD', 'C6D6', 'acetone-d6', 'CD2Cl2', 'CD3CN', 'D2O'] as const;
@@ -330,8 +330,8 @@ export function siText(rows: NmrRow[], solvent: string, mhz = 400): string {
   const merged = mergedH(rows);
   const cs = rows.filter((r) => r.c13).map((r) => r.c13!.value).sort((a, b) => b - a);
   const c = Math.round(mhz / 3.97);
-  const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => e.v.toFixed(1)).join(', ')}`).join('');
-  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${(Math.abs(h.v) < 0.005 ? 0 : h.v).toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
+  const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => plainFixed(e.v, 1)).join(', ')}`).join('');
+  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${plainFixed(h.v, 2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => plainFixed(v, 1)).join(', ')}${x}.`;
 }
 
 interface Item { molblock: string; map: number[]; notes?: string[] }
@@ -1145,9 +1145,9 @@ export class NmrPanel {
           }
           // shifts: δC by the atom, δH beyond it (stacked under δC when the label points sideways)
           const labels: { text: string; colour: string; bold: boolean }[] = [];
-          if (c13) labels.push({ text: c13.value.toFixed(1), colour: '#555555', bold: false });
-          if (row.x) labels.push({ text: row.x.value.toFixed(1), colour: '#555555', bold: false });
-          if (row.h1 && row.hCount && !row.exch) labels.push({ text: row.h1.value.toFixed(2) + (row.pair === 'hi' && row.lo !== undefined ? `/${row.lo.toFixed(2)}` : ''), colour: accent, bold: true });
+          if (c13) labels.push({ text: plainFixed(c13.value, 1), colour: '#555555', bold: false });
+          if (row.x) labels.push({ text: plainFixed(row.x.value, 1), colour: '#555555', bold: false });
+          if (row.h1 && row.hCount && !row.exch) labels.push({ text: plainFixed(row.h1.value, 2) + (row.pair === 'hi' && row.lo !== undefined ? `/${plainFixed(row.lo, 2)}` : ''), colour: accent, bold: true });
           if (!labels.length) return;
           const side = Math.abs(ux) > 0.6;
           const at = labels.map((_, j) => side

@@ -4,7 +4,7 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { MULT_WORD, multParts, peakCount } from './peak-details';
+import { MULT_WORD, isMultiplicityPart, multParts, peakCount } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
 import { nmrSolventOf } from './known-peaks';
 
@@ -304,13 +304,7 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // non-breaking hyphen) is no triplet; nor one before a number and a letter other than a count,
   // so "D2O exchangeable" is no doublet, while "s2H" is a singlet of two H. With no part a
   // multiplicity, none is read: "(t-Bu, 9H)" has none)
-  const isMult = (x: string) => {
-    const m = MULT_WORD.exec(x);
-    if (!m) return /^br\b/i.test(x);
-    const after = x.slice(m[0].length);
-    return !/^[-–—‐‑]/.test(after) && !(/^\d+[-–—‐‑A-IK-Za-z]/.test(after) && !/^\d+(?:\.\d+)?\s*[HC]\b/.test(after));
-  };
-  const first = parts.find(isMult) ?? '';
+  const first = parts.find(isMultiplicityPart) ?? '';
   const mm = MULT_WORD.exec(first);
   if (mm) {
     const br = mm[1] && /^br|broad/i.test(mm[1]) ? 'br ' : mm[1] ? 'app ' : '';
@@ -466,7 +460,7 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     const solvent = e.maybe && (e.maybe === 'Water' || e.maybe.startsWith('Residual'));
     if (solvent) out.push({ severity: 'info', peak: e.peak, text: `${peakName(p, nuc)}: ${e.maybe === 'Water' ? 'water' : e.maybe!.replace('Residual', 'residual')}.` });
     // (part of a peak counted for more than one, one carbon of a "128.5 (2C)", says how much: the rest matched)
-    else if (p.n !== undefined && e.n > 0 && e.n < p.n) out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)}: ${+e.n.toFixed(2)}${unit} of its ${+p.n.toFixed(2)}${unit} ${e.n === 1 ? 'has' : 'have'} no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
+    else if (p.n !== undefined && e.n > 0 && e.n < p.n) out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)}: ${+e.n.toFixed(2)}${unit} of its ${+p.n.toFixed(2)}${unit} ${e.n <= 1 ? 'has' : 'have'} no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
     else out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)} has no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
   }
   m.forEach((x, k) => {

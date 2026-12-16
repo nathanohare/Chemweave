@@ -30,17 +30,18 @@ const SOLVENT_PEAKS: Record<string, { h: string; c: string | null; water: string
  *  deuterated name, its formula, and a plain name that is rarely an impurity's); matched as whole
  *  words, case aside. */
 const SOLVENT_NAMES: Record<string, string[]> = {
-  CDCl3: ['CDCl3', 'chloroform-d', 'deuterochloroform'],
-  'acetone-d6': ['acetone-d6', 'acetone', '(CD3)2CO', '[D6]acetone'],
-  'DMSO-d6': ['DMSO-d6', 'DMSO', '(CD3)2SO', '[D6]DMSO', 'dimethyl sulfoxide-d6'],
-  C6D6: ['C6D6', 'benzene-d6', '[D6]benzene'],
-  CD3CN: ['CD3CN', 'acetonitrile-d3', '[D3]acetonitrile'],
-  CD3OD: ['CD3OD', 'methanol-d4', 'MeOD', 'MeOD-d4', '[D4]methanol'],
+  CDCl3: ['CDCl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'CDCl3-d'],
+  'acetone-d6': ['acetone-d6', 'acetone', 'd6-acetone', '(CD3)2CO', 'CD3COCD3', '[D6]acetone'],
+  'DMSO-d6': ['DMSO-d6', 'DMSO', 'd6-DMSO', '(CD3)2SO', 'CD3SOCD3', '[D6]DMSO', 'dimethyl sulfoxide-d6', 'dimethyl sulphoxide-d6'],
+  C6D6: ['C6D6', 'benzene-d6', 'd6-benzene', '[D6]benzene'],
+  CD3CN: ['CD3CN', 'acetonitrile-d3', 'd3-acetonitrile', 'MeCN-d3', 'd3-MeCN', '[D3]acetonitrile'],
+  CD3OD: ['CD3OD', 'methanol-d4', 'methanol-d', 'd4-methanol', 'MeOD', 'MeOD-d4', 'd4-MeOH', 'MeOH-d4', 'd4-MeOD', 'CD3OD-d4', '[D4]methanol'],
   D2O: ['D2O', 'deuterium oxide'],
-  CD2Cl2: ['CD2Cl2', 'dichloromethane-d2', 'methylene chloride-d2', '[D2]dichloromethane'],
-  'THF-d8': ['THF-d8', 'THF', 'tetrahydrofuran-d8', 'C4D8O', '[D8]THF'],
-  'toluene-d8': ['toluene-d8', 'toluene', 'C6D5CD3', 'C7D8', '[D8]toluene'],
-  'pyridine-d5': ['pyridine-d5', 'pyridine', 'C5D5N', '[D5]pyridine'],
+  CD2Cl2: ['CD2Cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylene chloride-d2', 'DCM-d2', 'd2-DCM', '[D2]dichloromethane'],
+  'THF-d8': ['THF-d8', 'THF', 'd8-THF', 'tetrahydrofuran-d8', 'C4D8O', '[D8]THF'],
+  'toluene-d8': ['toluene-d8', 'toluene', 'd8-toluene', 'C6D5CD3', 'C7D8', '[D8]toluene'],
+  'pyridine-d5': ['pyridine-d5', 'pyridine', 'd5-pyridine', 'C5D5N', '[D5]pyridine'],
+  CD3NO2: ['CD3NO2', 'nitromethane-d3'],
 };
 /** Plain names that are also common impurities (chloroform, benzene, methanol, acetonitrile,
  *  dichloromethane): a solvent only in a cell of a column headed Solvent, never in a shift
@@ -113,7 +114,7 @@ export function isSolventHeading(label: unknown): boolean {
 export const isNmrSolventName = (v: unknown): boolean => typeof v === 'string' && solventKey(v) !== null && looksDeuterated(v);
 /** A name that says it is deuterated (CDCl3, DMSO-d6, C6D6, [D8]THF, MeOD, D2O, Chloroform-d), not a
  *  plain name that also names an impurity (acetone, toluene, THF). */
-export const looksDeuterated = (v: string) => /cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(norm(v));
+export const looksDeuterated = (v: string) => /^d\d*-|cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(norm(v));
 
 /**
  * The best column headed Solvent or Medium among `ok` ones: one whose cells name NMR solvents

@@ -61,7 +61,7 @@ function split(runs: readonly Run[], find: (text: string) => Found[], make: (m: 
 
 // (the J of a coupling, labeled as Check NMR Data reads one, J_ITALIC)
 const J = notAfter(J_ITALIC, /[A-Za-z]/);
-const HZ = after(/(Hz|MHz)\b/g, /\d/);
+const HZ = after(/(Hz|MHz)\b/gi, /\d/);
 
 /** Words to print as written (the project's dictionary.txt): formulas among them are not subscripted. */
 export interface Leave { words: ReadonlySet<string> }
