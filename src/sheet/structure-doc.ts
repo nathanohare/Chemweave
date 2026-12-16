@@ -3,7 +3,7 @@
 
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
-import { toMolfile } from '../chem/molfile';
+import { drawnOutMolfile } from '../chem/molfile';
 
 /** A document holding a cell's drawing (new things drawn in it get ids of their own). */
 export function structureDoc(contents: Contents, style: DocStyle): Doc {
@@ -41,10 +41,13 @@ export function isBlankDrawing(c: Contents): boolean {
 }
 
 /** A cell's drawing as one molfile (all its molecules together), or why it can't be. */
-export function structureMolfile(contents: Contents, style: DocStyle, opts: { attachKinds?: boolean } = {}): { molblock: string | null; problem?: string } {
+export function structureMolfile(contents: Contents, style: DocStyle, opts: { attachKinds?: boolean } = {}): { molblock: string | null; problem?: string; repeatLeft?: boolean } {
   if (!contents.atoms.length) return { molblock: null, problem: 'There is no structure in this cell' };
   const d = structureDoc(contents, style);
-  const m = toMolfile(d, d.atoms.keys(), '', opts.attachKinds ? { attachKinds: true } : {});
+  // (numbered repeat groups drawn out, as the Analysis panel weighs them: CH3–[CH2]4–CH3 is hexane,
+  // never the propane its drawn atoms alone are; one too large to draw out gives no answer, not one unit's)
+  const m = drawnOutMolfile(d, d.atoms.keys(), opts.attachKinds ? { attachKinds: true } : {});
   if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}` };
+  if (m.repeatLeft) return { molblock: null, problem: 'The structure has a numbered repeat group too large to draw out', repeatLeft: true };
   return { molblock: m.molblock };
 }

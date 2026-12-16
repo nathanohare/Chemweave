@@ -2543,7 +2543,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
 export const HIGHLIGHT_TAG = 'Chem Illustrator highlight';
 /** A hapto bond drawn as a line to each of its atoms rather than to their middle. */
 export const SPOKES_TAG = 'Chem Illustrator spokes';
-/** A ring S=O's =O that a chair or boat placed with no face given (Bond.faceGuessed). */
+/** A bond to a group that a chair or boat placed with no face given: a ring S=O's =O, or a vinyl, acyl or carboxyl group's single bond (Bond.faceGuessed). */
 export const FACE_GUESSED_TAG = 'Chem Illustrator face guessed';
 /** A wavy bond a chair or boat drew for a group of no given face (Bond.shapeWavy). */
 export const SHAPE_WAVY_TAG = 'Chem Illustrator shape wavy';

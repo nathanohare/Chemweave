@@ -1,6 +1,8 @@
-// Compare Drawings (and describe_objects' structures): a drawing with counterions grouped with a
-// charged structure (Format ▸ Group) gives each structure its own formula and SMILES. The salt is
-// listed once, on the structure that starts it; a structure after it never gets the next one's.
+// Compare Drawings, and describe_objects, which lists the same objects (drawnObjects): a drawing
+// with counterions grouped with a charged structure (Format ▸ Group) gives each structure its own
+// formula and SMILES. The salt is listed once, on the structure that starts it; a structure after
+// it never gets the next one's. (The command line's structure list, `info`, lists a grouped salt as
+// one structure, and is not what this tests.)
 //
 // Sources: sodium chloride, NaCl, Hill formula ClNa (PubChem CID 5234); ethanol, SMILES CCO,
 // formula C2H6O (PubChem CID 702).

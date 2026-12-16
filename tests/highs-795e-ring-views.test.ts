@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // Changing a ring's view (flat, chair, boat) never invents a configuration for a ring centre whose
 // face was not given, also when its group starts with a double bond (a vinyl, an acetyl, a
 // carboxyl group). Such a group can't be drawn wavy on the chair (a wavy bond beside a double
@@ -15,6 +17,8 @@ import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -82,5 +86,97 @@ describe('a ring view gives no face to a group on a double bond whose face was n
       step(doc, ring, 'flat');
       expect(smilesOf(doc), `${v} then flat`).toBe(given);
     }
+  });
+});
+
+// The "face guessed" note on a single bond means only "this group's face was never given": a face
+// given later by any means is kept through the next chair or boat (review of the first repair).
+describe('a face given after the chair noted a group as no face given is kept', () => {
+  /** The ring bond from ring atom `at` to the next ring atom (not to `not`). */
+  const ringBondFrom = (doc: Doc, ring: number[], at: number) => {
+    const i = ring.indexOf(at);
+    const next = ring[(i + 1) % ring.length];
+    return [...doc.bonds.values()].find((b) => (b.a1 === at && b.a2 === next) || (b.a2 === at && b.a1 === next))!;
+  };
+  const subsOf = (doc: Doc, ring: number[]) => {
+    const vr = viewRingOf(doc, ring);
+    if (!('ring' in vr)) throw new Error(vr.why);
+    return vr.ring.subs;
+  };
+  /** The bond to the group that starts with a double bond, and the other group's bond. */
+  const groups = (doc: Doc, ring: number[]) => {
+    const subs = subsOf(doc, ring);
+    const db = (id: number) => [...(doc.adj.get(id) ?? [])].some((bid) => doc.bonds.get(bid)!.order === 2);
+    // (the group's first atom bonded by a double bond: vinyl CH, carboxyl C)
+    const pi = subs.find((x) => db(x.first))!;
+    const other = subs.find((x) => x !== pi && !db(x.first) && doc.atoms.get(x.first)!.z === 6)!;
+    return { pi, other };
+  };
+
+  for (const smi of ['C=CC1CCC(C)CC1', 'OC(=O)C1CCCCC1C']) {
+    it(`${smi}: a wedge on a ring bond at the group's carbon, given after a chair, is kept through the next chair`, () => {
+      const doc = drawn(smi);
+      const ring = ringOf(doc);
+      step(doc, ring, 'chair');
+      step(doc, ring, 'flat');
+      const { pi, other } = groups(doc, ring);
+      // the methyl's face by a wedge on its own bond, the other centre's by a wedge on one of its ring bonds
+      const rb = ringBondFrom(doc, ring, pi.at);
+      doc.edit('Wedge', () => {
+        doc.updateBond(other.bond, { a1: other.at, a2: other.first, display: 'wedge' });
+        doc.updateBond(rb.id, { a1: pi.at, a2: rb.a1 === pi.at ? rb.a2 : rb.a1, display: 'hashWedge' });
+      });
+      const given = smilesOf(doc);
+      // (both centres given: two @ marks)
+      expect(given.match(/@+/g)?.length, given).toBe(2);
+      for (const v of ['chair', 'boat'] as const) {
+        step(doc, ring, v);
+        expect(smilesOf(doc), v).toBe(given);
+        step(doc, ring, 'flat');
+        expect(smilesOf(doc), `${v} then flat`).toBe(given);
+      }
+    });
+  }
+
+  it('a plain bold look given to the group\'s bond on the chair gives no face: flat again shows none', () => {
+    for (const smi of ['C=CC1CCC(C=C)CC1', 'C=CC1CCCCC1C']) {
+      const doc = drawn(smi);
+      const ring = ringOf(doc);
+      const want = canonical(smi);
+      step(doc, ring, 'chair');
+      const noted = [...doc.bonds.values()].filter((b) => b.faceGuessed);
+      expect(noted.length, smi).toBeGreaterThan(0);
+      doc.edit('Bold', () => { for (const b of noted) doc.updateBond(b.id, { display: 'bold' }); });
+      // (the note stays: a plain bold look is no face for the chair to keep)
+      expect(noted.every((b) => doc.bonds.get(b.id)!.faceGuessed), smi).toBe(true);
+      step(doc, ring, 'flat');
+      expect(smilesOf(doc), `${smi}: flat`).toBe(want);
+    }
+  });
+
+  it('a wedge drawn on the noted bond on the chair gives its face (the note goes)', () => {
+    const doc = drawn('C=CC1CCC(C)CC1');
+    const ring = ringOf(doc);
+    step(doc, ring, 'chair');
+    const b = [...doc.bonds.values()].find((x) => x.faceGuessed)!;
+    expect(b).toBeTruthy();
+    doc.edit('Wedge', () => doc.updateBond(b.id, { display: 'wedge' }));
+    expect(doc.bonds.get(b.id)!.faceGuessed).toBeUndefined();
+  });
+});
+
+describe('the note on a single bond is saved', () => {
+  it('a chair saved as CDXML and opened again keeps its vinyl bond noted, and reads with no configuration', () => {
+    const smi = 'C=CC1CCC(C)CC1';
+    const doc = drawn(smi);
+    step(doc, ringOf(doc), 'chair');
+    const noted = [...doc.bonds.values()].filter((b) => b.faceGuessed && b.order === 1);
+    expect(noted.length).toBe(1);
+    const back = readCdxml(writeCdxml(doc)).doc;
+    const again = [...back.bonds.values()].filter((b) => b.faceGuessed && b.order === 1);
+    expect(again.length).toBe(1);
+    expect(smilesOf(back)).toBe(canonical(smi));
+    step(back, ringOf(back), 'flat');
+    expect(smilesOf(back)).toBe(canonical(smi));
   });
 });

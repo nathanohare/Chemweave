@@ -399,8 +399,18 @@ export interface RingLayout {
   moves: Map<number, { x: number; y: number; depth?: number }>;
   /** Bonds whose look changes (wedges on a flat ring, plain on a chair), with their ends. */
   bonds: Map<number, { display: BondDisplay; a1: number; a2: number; wavyFromShape?: boolean }>;
-  /** Double bonds to a group (a ring S=O) that the chair or boat placed with no face given. */
+  /**
+   * Bonds to a group that the chair or boat placed with no face given (a ring S=O's =O, or a
+   * single bond to a vinyl, acyl or carboxyl group, which can't be drawn wavy): noted faceGuessed.
+   */
   guessed?: Set<number>;
+  /**
+   * Single bonds whose faceGuessed note goes: the group's face is given now (read from a wedge on
+   * the flat ring, its own or one on a ring bond at its centre), or the ring is drawn flat, where
+   * the note says nothing (the flat ring is read by its wedges; the next chair notes it again
+   * when its face is still not given). A stale note would throw a face given later away.
+   */
+  given?: Set<number>;
 }
 
 const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
@@ -413,6 +423,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   const moves: RingLayout['moves'] = new Map();
   const bonds: RingLayout['bonds'] = new Map();
   let guessed: Set<number> | undefined;
+  let given: Set<number> | undefined;
   const ringAt: Vec[] = [];
   // where each substituent's first atom goes: direction from its ring atom, length (bond lengths), depth
   const subTo = new Map<number, { dir: Vec; len: number; depth?: number }>();
@@ -459,6 +470,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // (as long as it was, but never shorter than nine tenths of a bond)
         subTo.set(x.first, { dir: rot(radial, here.length === 2 ? (k === 0 ? -spread : spread) : 0), len: Math.max(0.9, Math.hypot(first.x - ring.x, first.y - ring.y) / L) });
         const b = doc.bonds.get(x.bond)!;
+        if (b.faceGuessed && b.order === 1) (given ??= new Set()).add(x.bond);
         // (only a plain single bond can show a face as a wedge: a C=O, a dative or an ionic bond
         // keeps its look)
         const f = b.order === 1 && !outsideValence(b) && real.has(id) ? faces.get(x.first) ?? 0 : 0;
@@ -531,6 +543,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         const l = Math.hypot(st.d.x, st.d.y) || 1;
         subTo.set(x.first, { dir: { x: st.d.x / l, y: st.d.y / l }, len: l, depth: (shape.z[pos[i]] + st.z) * L });
         const b = doc.bonds.get(x.bond)!;
+        // (a face given to a group the last chair noted as not given: the note goes, so the shape
+        // now shows that face and is read so)
+        if (b.faceGuessed && b.order === 1 && want[k] !== 0) (given ??= new Set()).add(x.bond);
         // the shape shows the face now: a wedge from the ring atom becomes a plain bond
         if (wedgeFrom(doc, b, id)) bonds.set(x.bond, { display: 'solid', a1: b.a1, a2: b.a2 });
         // a group whose face was not given, on a ring stereocenter with another one in the ring
@@ -571,7 +586,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     }
   }
   for (const w of ownWedges) moveOwnWedge(doc, w.x.first, w.x.bond, w.ring, w.display, moves, bonds);
-  return { moves, bonds, ...(guessed ? { guessed } : {}) };
+  return { moves, bonds, ...(guessed ? { guessed } : {}), ...(given ? { given } : {}) };
 }
 
 /**
@@ -694,6 +709,7 @@ export function applyLayout(doc: Doc, lay: RingLayout): void {
   for (const [id, { wavyFromShape: fromShape, ...b }] of lay.bonds) doc.updateBond(id, fromShape ? { ...b, shapeWavy: true } : b);
   // (kept on the bond, so a recolor, undo, copy or save keeps it; review of PR #1083)
   for (const id of lay.guessed ?? []) if (doc.bonds.get(id) && !doc.bonds.get(id)!.faceGuessed) doc.updateBond(id, { faceGuessed: true });
+  for (const id of lay.given ?? []) if (doc.bonds.get(id)?.faceGuessed && !lay.guessed?.has(id)) doc.updateBond(id, { faceGuessed: undefined });
 }
 
 // ------------------------------------------------------------------ the steps

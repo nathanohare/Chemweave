@@ -198,6 +198,29 @@ export interface RepeatExpansion {
    * it joined in the drawing. By the drawing's bond id, the two atoms it now joins.
    */
   moved: Map<number, [number, number]>;
+  /**
+   * Each group drawn out, with its units: unit 0 is the drawn atoms (and the copies of any group
+   * drawn out inside it), each later unit the same atoms' copies, by the unit-0 atom they copy.
+   * A group that holds or is held by another drawn out is `nested`.
+   */
+  drawn: { group: RepeatGroup; units: Map<number, number>[]; nested: boolean }[];
+}
+
+/** Said when a structure with a numbered repeat group too large to draw out is asked for its SMILES. */
+export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group too large to draw out, so it has no one SMILES (one unit\'s would be another compound).';
+
+/**
+ * Whether a structure has a numbered repeat group that can't be drawn out (a count too big, or a
+ * group with no one way to repeat): its molfile is then one unit of it, so no formula or weight
+ * is given for it rather than a wrong one. (A polymer's n is a repeat unit, kept as it is.)
+ */
+export function numberedLeft(doc: Doc, atoms: number[]): boolean {
+  const groups = repeatGroups(doc);
+  if (!groups.length) return false;
+  const x = expandNumbered(doc, atoms, groups);
+  const ids = new Set(atoms);
+  const left = x ? x.left : groups.filter((g) => g.inner.some((id) => ids.has(id)));
+  return left.some((g) => g.count !== null && g.count !== 1);
 }
 
 /**
@@ -251,6 +274,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   tmp.style = doc.style;
   const copies = new Set<number>();
   const moved = new Map<number, [number, number]>();
+  const drawn: RepeatExpansion['drawn'] = [];
   // what ties an atom to one place in the drawing is not carried to a copy of it
   const OWN = ['mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
   tmp.edit('expand', () => {
@@ -270,6 +294,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     }
     // the copies each group drawn out made, for an outer group to copy with its own atoms
     const madeBy = new Map<RepeatGroup, number[]>();
+    const nestedIn = (g: RepeatGroup) => todo.some((h) => within(h, g) || within(g, h));
     for (const g of todo) {
       // (the unit as it is now: its atoms, with the copies of the groups inside it drawn out, and
       // the bonds among them)
@@ -325,9 +350,10 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         for (let k = 1; k < unit.length; k++) join(g.crossing[0], unit[k].get(g.crossing[0].inner)!, outer(g.crossing[0]));
       }
       madeBy.set(g, [...members.filter((id) => !g.inner.includes(id)), ...made]);
+      drawn.push({ group: g, units: unit, nested: nestedIn(g) });
     }
   });
-  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved };
+  return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved, drawn };
 }
 
 /** A repeat group's unit as the chemistry engine weighed it (cut out at its crossing bonds). */

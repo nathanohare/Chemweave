@@ -88,7 +88,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, lipDirection, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -97,7 +97,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
-import { smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
+import { drawnOutMolfile, smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
@@ -360,7 +360,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToSave, molNoteSentences, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -421,10 +421,10 @@ import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntr
 import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
-import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
+import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
-import { numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
+import { libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
 import { parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
@@ -4404,7 +4404,8 @@ const liveHost: LiveHost = {
     // (what the person hid in the Selection Pane or Layers panel is not sent)
     const cdxml = writeCdxml(withoutHidden(d), { name: t.name, textMeasure: measureText });
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
-    const mols = d === doc && t === focusTab() && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
+    // (numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
+    const mols = d === doc && t === focusTab() && editor.sel.atoms.size ? chosenStructures().map((f) => drawnOutMolfile(doc, f)).filter((ex) => !ex.generic.length && !ex.repeatLeft).map((ex) => ex.molblock) : [];
     const selected: string[] = [];
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
@@ -5636,8 +5637,10 @@ async function smilesForCopy(molblock: string, o: { problem: () => string[] | nu
 async function copySmiles(): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const { atoms, species } = chemistryInSelection();
-  // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
-  const { molblock } = smilesMolfile(doc, atoms, species);
+  // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
+  // repeat groups drawn out)
+  const { molblock, repeatLeft } = smilesMolfile(doc, atoms, species);
+  if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
   const here = sameDrawing('The SMILES', 'copied');
   const smiles = await smilesForCopy(molblock, {
     problem: () => {
@@ -8430,8 +8433,11 @@ let libraryReady: Promise<Library> | null = null;
 function useLibrary(): Promise<Library> {
   return (libraryReady ??= (async () => {
     // this computer may keep it in a folder of its own choosing (OneDrive, a lab drive)
-    const choice = isTauri() ? await readPlaceChoice(keepStore()).catch(() => ({ folder: null })) : { folder: null };
-    if (choice.folder) library.place = folderPlace(choice.folder);
+    // (a choice that can't be read: read again at each read and save, nothing written to the app's
+    // own folder meanwhile, as if the library were kept there)
+    const choice = isTauri() ? await readPlaceChoice(keepStore()).catch(() => null) : { folder: null };
+    if (!choice) library.place = placeOnceChosen(keepStore());
+    else if (choice.folder) library.place = folderPlace(choice.folder);
     await library.load();
     return library;
   })());
@@ -8482,7 +8488,8 @@ async function libraryLocation(): Promise<void> {
     return;
   }
   const where = await lib.place.where().catch(() => '');
-  const choice = await readPlaceChoice(keepStore());
+  let choice: { folder: string | null };
+  try { choice = await readPlaceChoice(keepStore()); } catch (e) { await showError(`Where your library is kept could not be read, so it can't be changed now: ${e instanceof Error ? e.message : String(e)}`); return; }
   const got = await ask('Library Location', [{
     name: 'place', label: 'Keep it', value: choice.folder ? 'folder' : 'here',
     options: [{ value: 'here', label: 'On this computer (the app\'s own folder)' }, { value: 'folder', label: 'In a folder I choose (OneDrive, a lab drive)…' }],
@@ -8548,13 +8555,8 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   const owners = flagOwners(d);
   const kept = parts.map((p) => { const ms: MolNoteSource[] = []; const mb = saltMolfile(d, p, true, owners, ms); return { mb, src: ms[0] }; });
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
-  const drawn = parts.map((p) => {
-    const atoms = new Set(p.atoms);
-    const bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-    // (with its chiral flag, which its molfile has, so the structure put back from the library has it too)
-    const flags = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
-    return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: flags }).contents();
-  });
+  // (with its chiral flag and its repeat groups' brackets: put back from the library as drawn)
+  const drawn = parts.map((p) => extractDrawing(d, libraryPart(d, p, owners)).contents());
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
@@ -11496,6 +11498,14 @@ const siStyleNow = (): DocStyle => siStyleOf(ws.active.si);
  * checks are the drawing's.
  */
 const siEngineMols = (mols: string[], style = siStyleNow()): string[] => mols.map((m) => engineMolfileOf(m, style));
+/**
+ * SI facts for kept molfiles, with no formula or masses for one whose numbered repeat group is too
+ * large to draw out (its engine molfile is one unit of it), as the Compound Library gives none.
+ */
+const siFactsOf = async (mols: string[], style = siStyleNow()): ReturnType<typeof chem.siFacts> => {
+  const got = await chem.siFacts(siEngineMols(mols, style));
+  return got.map((f, i) => (f && keptNumberedLeft(mols[i], style) ? { ...f, info: null, error: NUMBERED_LEFT_NOTE } : f));
+};
 
 function loadSiMode(): Promise<SiMode> {
   siModeLoading ??= import('./ui/si-mode').then(({ SiMode: Mode }) => {
@@ -11509,7 +11519,8 @@ function loadSiMode(): Promise<SiMode> {
       // labels as superatom groups, enhanced stereo and the chiral flag, which the engine's leaves out)
       molfileOf: (c) => {
         const m = structureMolfile(c, siStyleNow());
-        if (!m.molblock) return m;
+        // (a numbered repeat group too large to draw out is kept, as drawn, and given no formula or weight)
+        if (!m.molblock && !m.repeatLeft) return m;
         const d = structureDoc(c, siStyleNow());
         const notes: string[] = [];
         // (its text boxes too: a counterion typed as text, BF4−, is part of the compound)
@@ -11523,6 +11534,8 @@ function loadSiMode(): Promise<SiMode> {
         const got = await chem.analyze([{ molblock: engineMolfileOf(mol, siStyleNow()), map: [] }]);
         const f = got.results[0];
         if (!f || f.error) return null;
+        // (a numbered repeat group too large to draw out: one unit's formula would be wrong)
+        if (keptNumberedLeft(mol, siStyleNow())) return { formula: '', mw: 0, exact: 0, labeled: false, note: NUMBERED_LEFT_NOTE };
         // (a wildcard atom, *, stands for any atom: no one formula or mass)
         return hasWildcard(f) ? { formula: '', mw: 0, exact: 0, labeled: false, wildcard: true } : { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled };
       },
@@ -11577,7 +11590,7 @@ function loadSiMode(): Promise<SiMode> {
       newSiProject: () => openSiProject(true),
       noSnapshotWhy: (p) => (siWebStates.has(p) ? SI_WEB_NO_SNAPSHOT : null),
       reloadFile: (p) => reloadSiFile(p),
-      siFacts: (mols) => chem.siFacts(siEngineMols(mols)),
+      siFacts: (mols) => siFactsOf(mols),
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
       openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: () => notedDocx(t.document!.t, t.name) })),
@@ -11625,7 +11638,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
     compileHost: (p) => ({
       contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
       sizeOf: (c) => figures.size(c, siStyleOf(p)),
-      facts: (mols) => chem.siFacts(siEngineMols(mols, siStyleOf(p))),
+      facts: (mols) => siFactsOf(mols, siStyleOf(p)),
       pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPages(b, most)),
       contentBox: (src) => import('./render/pdf-page').then((m) => m.pictureContentBox(src)),
       inkMap: (src) => import('./render/pdf-page').then((m) => m.pictureInkMap(src)),
@@ -12938,7 +12951,7 @@ async function compileForLink(link: SiLink): Promise<SiView | null> {
   const got = await compileSi(p, {
     contentsOf: (mol) => keptMolfileDoc(mol, siStyleOf(p))?.contents() ?? null,
     sizeOf: (c) => figures.size(c, siStyleOf(p)),
-    facts: (mols) => chem.siFacts(siEngineMols(mols, siStyleOf(p))),
+    facts: (mols) => siFactsOf(mols, siStyleOf(p)),
     pdfPages: (b, most) => import('./render/pdf-page').then((m) => m.pdfPageStandIns(b, most)),
     editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
     cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
@@ -13197,7 +13210,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first (it gets a blue frame), then Copy as SMILES.'); return; }
     if (!chem.ready) { flash(engineDownText('')); return; }
-    const { molblock } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
+    const { molblock, repeatLeft } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
+    if (repeatLeft) { flash(REPEAT_LEFT_SMILES, 8000); return; }
     // (the same tab and the same structure picked after every wait: not another one's SMILES)
     const tab = ws.active, picked = docMode?.pickedObject();
     let told = false;

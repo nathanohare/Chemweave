@@ -135,12 +135,27 @@ async function readList(store: KeepStore): Promise<RestartList | null> {
 }
 
 /**
+ * The list, read to write a new one over it: null only when there is none (or it isn't a list),
+ * a throw when it is there but can't be read (locked, a disk error), so the copies it names are
+ * never taken for none and deleted.
+ */
+async function readListToWrite(store: KeepStore): Promise<RestartList | null> {
+  const b = await getChecked(store, `${FOLDER}/${LIST}`);
+  return b ? parseRestart(new TextDecoder().decode(b)) : null;
+}
+
+/**
  * Write down the open tabs and copy the unsaved ones, for the start after the update. Returns
  * the names of tabs with unsaved changes that couldn't be kept (an empty list when all were).
  * Copies left from an earlier restart that couldn't be opened then are kept, at the end.
  */
 export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: RestartHooks, now = Date.now()): Promise<string[]> {
-  const earlier = await readList(store);
+  // (an earlier restart's list that is there but can't be read: nothing is written or deleted, so
+  // the unsaved copies it names, which couldn't be opened then, are kept for when it can be read)
+  let earlier: RestartList | null;
+  try { earlier = await readListToWrite(store); } catch (e) {
+    throw new Error(`the tabs kept from an earlier restart couldn’t be read (${e instanceof Error ? e.message : String(e)}), so nothing was written over them. Try installing again later`);
+  }
   ws.noteChange(); // (the tab showing: its unsaved mark as it is now)
   const lost: string[] = [];
   const tabs: RestartTab[] = [];

@@ -15,7 +15,6 @@ import { captionReading } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { patternIds } from '../src/si/compound-ids';
 import { INDEX_VERSION, indexText, parseIndex } from '../src/library/file-index';
-import { extractDrawing } from '../src/io/clipboard';
 import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
 import { StepCache } from '../src/chem/step-cache';
 import { Library, type LibraryPlace } from '../src/library/library-store';
@@ -24,7 +23,8 @@ import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
 import { addChiralFlag, flagOwners, isChiralFlag } from '../src/chem/chiral-flag';
 import { genericNamesOf } from '../src/chem/markush';
 import { readSdRecords } from '../src/io/sheet-files';
-import { foundInContents, numberedLeft, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
+import { extractDrawing } from '../src/io/clipboard';
+import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
@@ -262,7 +262,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, extractDrawing, flagOwners, genericNamesOf, numberedLeft,
+    withSalts, saltMolfile, extractDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');

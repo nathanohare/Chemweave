@@ -833,10 +833,17 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
 let cdxmlMol: ((cdxml: string) => string | null) | null = null;
 export async function loadCdxmlReader(): Promise<void> {
   if (cdxmlMol) return;
-  const [{ readCdxml: read }, { toMolfile }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile')]);
+  const [{ readCdxml: read }, { toMolfile }, { repeatGroups }, { drawingMolfileToKeep }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile'), import('../chem/polymer'), import('../io/chem-formats')]);
   cdxmlMol = (cdxml) => {
     const { doc } = read(cdxml);
     if (!doc.atoms.size) return null;
+    // (a structure with repeat brackets is kept as an SI compound drawn here is: the whole molecule,
+    // its numbered groups drawn out as multiple groups, read back as drawn, CH3–[CH2]4–CH3 as hexane
+    // and never the propane its drawn atoms alone are)
+    if (repeatGroups(doc).length) {
+      const kept = drawingMolfileToKeep(doc);
+      return toMolfile(doc, doc.atoms.keys()).unknownLabels.length ? null : kept;
+    }
     const m = toMolfile(doc, doc.atoms.keys());
     return m.unknownLabels.length ? null : m.molblock;
   };

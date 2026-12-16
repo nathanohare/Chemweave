@@ -199,6 +199,8 @@ describe('a library entry takes its drawing together with its molfile', () => {
     const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ drawing: unknown; smiles: string }[]>>(src, 'structuresFor', {
       weighMolfiles: async (mbs: string[]) => { bonds.clear(); bonds.set(9, { id: 9, a1: 7, a2: 8 }); return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
       extractDrawing: (_d: unknown, sel: { atoms: Set<number>; bonds: Set<number> }) => ({ contents: () => ({ atoms: [...sel.atoms], bonds: [...sel.bonds] }) }),
+      // (the structure's atoms and the bonds between them, as libraryPart picks them)
+      libraryPart: (dd: typeof d, p: { atoms: number[] }) => ({ atoms: new Set(p.atoms), bonds: new Set([...dd.bonds.values()].filter((b) => p.atoms.includes(b.a1) && p.atoms.includes(b.a2)).map((b) => b.id)) }),
       // (no ions grouped with these structures)
       withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
       saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
@@ -309,6 +311,7 @@ describe('a library entry is called generic by the drawing as it was taken (outs
     const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ formula: string; mw: number }[]>>(src, 'structuresFor', {
       weighMolfiles: async (mbs: string[]) => { d.hasR = false; return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
       extractDrawing: () => ({ contents: () => ({}) }),
+      libraryPart: () => ({}),
       withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
       saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
       flagOwners: () => new Map(),

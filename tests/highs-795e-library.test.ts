@@ -64,9 +64,32 @@ describe('a library that is there but can\'t be read is never written over', () 
     await lib.load();
     lib.change((l) => ({ ...l, references: [...l.references, ref('r-2', 'Added here')] }));
     // another computer adds one; this save's first read sees it, and every read after that fails
-    await mem.put(KEY, new TextEncoder().encode(libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Kept on disk'), ref('r-3', 'From another computer')] })));
+    const there = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Kept on disk'), ref('r-3', 'From another computer')] });
+    await mem.put(KEY, new TextEncoder().encode(there));
     s.after = 1;
     await lib.saveNow();
+    // the save stops (the second read failed) and says why; nothing is written
+    expect(text()).toBe(there);
+    expect(lib.problem).toMatch(/could not be saved/);
+    s.after = -1;
+    await lib.saveNow();
     expect(parseLibrary(text()).references.map((r) => r.id).sort()).toEqual(['r-1', 'r-2', 'r-3']);
+  });
+
+  it('a library file that appears after a first read of "none" and can\'t be read is not written over', async () => {
+    const { mem, store, s, text } = lockedStore();
+    const lib = new Library(storePlace(store), 0, 1e9);
+    libs.push(lib);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: [...l.references, ref('r-2', 'Added here')] }));
+    // the first read finds no file; one appears from another computer, and can't be read
+    const real = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'From another computer')] });
+    let reads = 0;
+    const place = storePlace(store);
+    const racing = { ...place, read: async () => { if (reads++ === 0) { const none = await place.read(); await mem.put(KEY, new TextEncoder().encode(real)); s.unreadable = 100; return none; } return place.read(); } };
+    lib.place = racing;
+    await lib.saveNow();
+    expect(text()).toBe(real);
+    expect(lib.problem).toMatch(/could not be saved/);
   });
 });
