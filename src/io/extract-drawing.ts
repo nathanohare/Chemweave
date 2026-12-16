@@ -7,6 +7,7 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { orbitalParts } from '../chem/orbitals';
+import { minOf } from './min-max';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
@@ -70,7 +71,7 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
       }
       if (copy.orb && copy.orb.id === undefined) {
         const parts = orbitalParts(doc, id);
-        const first = Math.min(id, ...parts.map((x) => x.id));
+        const first = minOf([id, ...parts.map((x) => x.id)]);
         let n = numbered.get(first);
         if (n === undefined) numbered.set(first, (n = ++topOrb));
         copy.orb = { ...copy.orb, id: n };
