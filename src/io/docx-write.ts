@@ -29,6 +29,7 @@ import { contentsAlt } from '../accessibility';
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
+import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { fromDataUrl } from '../render/images';
 import { pngLookHash } from './png-hash';
@@ -3139,7 +3140,9 @@ export function diagramShapePrints(c: Contents, style: DocStyle): string[] | nul
   const shapes = diagramShapesXml(c, style);
   if (shapes === null) return null;
   try {
-    const doc = new DOMParser().parseFromString(`<x ${PART_NS}>${shapes}</x>`, 'application/xml');
+    // (our own writer's text, which has no DOCTYPE; taken out anyway, like every XML we parse, so no
+    // entity declared in text that came from a file could swell here)
+    const doc = new DOMParser().parseFromString(withoutDoctype(`<x ${PART_NS}>${shapes}</x>`), 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) return null;
     return Array.from(doc.documentElement.children).filter((k) => k.localName === 'wsp').map(wspPrint);
   } catch {
