@@ -98,4 +98,17 @@ describe('Selected words in the status bar', () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(status()).toContain('5,000 of 6,000 words');
   }, 60000);
+
+  it('Review ▸ Word Count counts a selection in a text box, run from the ribbon or a shortcut', async () => {
+    const { dm, f } = await docMode({
+      runs: [{ text: 'Body text here ' }, objectRun(1, {})],
+      paras: [{}],
+      objects: { 1: { kind: 'textbox', runs: [{ text: 'Box words go here' }], w: 200 } } as never,
+    });
+    f.editBox(1)!.select(0, 9);
+    dm.run('word-count');
+    const box = document.querySelector('.word-count')!;
+    expect(box.textContent).toContain('Word Count (selection)');
+    expect(box.querySelector('.wc-table')!.textContent).toMatch(/Words\s*2/);
+  }, 60000);
 });

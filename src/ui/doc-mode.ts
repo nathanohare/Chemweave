@@ -238,7 +238,7 @@ const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$)/;
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -6822,7 +6822,7 @@ export class DocumentMode {
   private wordTimer = 0;
 
   /** The words of the selection last counted, so a caret or view change that keeps it isn't counted again. */
-  private pickedCount: { t: unknown; start: number; end: number; view: ReviewView; n: number } | null = null;
+  private pickedCount: { t: unknown; start: number; end: number; view: ReviewView; n: number | null } | null = null;
   private pickedTimer = 0;
 
   /**
@@ -6841,7 +6841,8 @@ export class DocumentMode {
       const text = rangeText({ runs: t.runs, objects: f.t.objects }, [start, end], view);
       // a figure picked (a selection of the figure alone) is not a selection of words
       const n = text.split(OBJECT_CHAR).join('') ? countText(text).words : null;
-      this.pickedCount = n === null ? null : { t, start, end, view, n };
+      // (kept when null too: a long selection of only figures or hidden text is not counted over and over)
+      this.pickedCount = { t, start, end, view, n };
       return n;
     };
     clearTimeout(this.pickedTimer);
