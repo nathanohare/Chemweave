@@ -3317,6 +3317,34 @@ export class Workbook {
   }
 
   /**
+   * A formula worked out again came out differently: the molecules (DUPLICATE) kept for blocks
+   * holding its cell, or the cells it spills into now or did before (`spilledBefore`), may be the
+   * old ones. (Running totals are only kept for columns without formulas or arrays, and an array
+   * forgets them when it spills, so they stay.)
+   */
+  private forgetChangedIdentities(n: Graph['nodes'][number], spilledBefore: Range | undefined): void {
+    this.forgetIdentities(n.s, { r1: rowOf(n.key), c1: colOf(n.key), r2: rowOf(n.key), c2: colOf(n.key) });
+    this.forgetIdentities(n.s, spilledBefore);
+    this.forgetIdentities(n.s, n.s.spills.get(n.key));
+  }
+
+  /** Work out these formulas once more: whether any of them came out differently (its value, chemistry failure or spill). */
+  private reworkChanged(g: Graph, ids: number[]): boolean {
+    let changed = false;
+    for (const i of ids) {
+      const n = g.nodes[i];
+      const before = n.s.values.get(n.key), beforeFailure = n.s.chemistryFailures.get(n.key), spillBefore = spilledValues(n.s, n.key);
+      const spilledBefore = n.s.spills.get(n.key);
+      this.evaluateNode(n);
+      if (sameShown(before, n.s.values.get(n.key)) && beforeFailure === n.s.chemistryFailures.get(n.key) && sameSpill(spillBefore, spilledValues(n.s, n.key))) continue;
+      changed = true;
+      // (settleVolatile then finds this one unchanged, so it forgets the kept molecules here)
+      this.forgetChangedIdentities(n, spilledBefore);
+    }
+    return changed;
+  }
+
+  /**
    * INDIRECT and OFFSET read cells their formula's text doesn't name, so they may have been
    * worked out before those cells were. Work them out again, with the formulas that read them, in
    * the same order, until nothing changes.
@@ -3347,12 +3375,7 @@ export class Workbook {
         if (sameShown(before, after) && beforeFailure === n.s.chemistryFailures.get(n.key)
           && sameSpill(spillBefore, spilledValues(n.s, n.key))) continue;
         changed = true;
-        // the molecules (DUPLICATE) kept for blocks holding this cell, or the cells it spills into,
-        // may be the old ones. (Running totals are only kept for columns without formulas or arrays,
-        // and an array forgets them when it spills, so they stay.)
-        this.forgetIdentities(n.s, { r1: rowOf(n.key), c1: colOf(n.key), r2: rowOf(n.key), c2: colOf(n.key) });
-        this.forgetIdentities(n.s, spilledBefore);
-        this.forgetIdentities(n.s, n.s.spills.get(n.key));
+        this.forgetChangedIdentities(n, spilledBefore);
       }
       if (!changed) break;
     }
