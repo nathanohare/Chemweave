@@ -1857,16 +1857,19 @@ class Reader {
         return true;
       }
     } else {
-      let text: string, src: Doc;
+      let text: string, src: Doc, notes: string[] | undefined;
       try {
         text = isCdx(cdx) ? cdxToCdxml(cdx) : new TextDecoder().decode(cdx);
-        src = readCdxml(text).doc;
+        ({ doc: src, stats: { notes } } = readCdxml(text));
       } catch {
         return false;
       }
       const placed = placeChemdraw(src, text, box, { w: fromEmu(ole.getAttribute('imgW')), h: fromEmu(ole.getAttribute('imgH')) }, doc.style);
       if (!placed) return false;
       const made = this.mergeIndependentDrawing(doc, src, placed);
+      // what reading the object's drawing has to say (an abbreviation whose stereochemistry isn't
+      // kept, an element list kept as a label...), said on opening as for a ChemDraw file (coordinators #1332)
+      for (const n of notes ?? []) this.warnings.add(n);
       // (kept as the file had it when saved here: its things get the ids they had)
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
@@ -2486,7 +2489,10 @@ class Reader {
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
       // are read as what they are below: #702)
             const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
-      if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
+      // (a box or oval made in PowerPoint with an action on a click, used as a button: a design
+      // shape, which keeps its action and has Action Settings here; a plain box has no action)
+      const clicked = !ownTags[TAG.shape] && !!this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
+      if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || clicked || this.textInShape(sp, spPr)))) {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }
     }
@@ -2767,6 +2773,10 @@ class Reader {
           delete sh.textAlign;
           delete sh.textValign;
           if (t) Object.assign(sh, theirAlign());
+        } else if (sh.text && Array.isArray(sh.text.runs)) {
+          // (its words and their look unchanged: links added, changed or taken away in PowerPoint
+          // still come from PowerPoint, as a caption's do; a link alone isn't in the text's print)
+          sh.text = { ...sh.text, runs: this.relink(sh.text.runs, sp, now) };
         }
         // its link taken away or changed in PowerPoint (or to a slide deleted there), unless PowerPoint has no place for it
         const was = this.asSaved(sh.link);
@@ -3030,7 +3040,15 @@ class Reader {
         (typeof saved.pt !== 'string' || saved.pt === printNow.text);
       // columns PowerPoint has resized keep their new widths
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
-      const own = same ? saved.table.rows : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));
+      // (cells whose words and look are unchanged still take links added, changed or taken away in
+      // PowerPoint: a link alone isn't in the text's print)
+      const tcs = kids(tbl, 'tr').map((tr) => kids(tr, 'tc'));
+      const own = same ? saved.table.rows.map((row, r) => row.map((c, k) => {
+        const tc = tcs[r]?.[k];
+        if (!tc || !Array.isArray(c?.runs)) return c;
+        const runs = this.relink(c.runs, tc, this.plain(tc));
+        return runs === c.runs ? c : { ...c, runs };
+      })) : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));
       const { title: _t, notes: _n, ...rest } = saved.table;
       const table = { ...rest, cols: widths, rows: own };
       // text changed in PowerPoint carries the style's colours written out on it
@@ -3210,9 +3228,10 @@ class Reader {
   private linksIn(sp: Element): { from: number; to: number; link: string; click: Element }[] {
     const out: { from: number; to: number; link: string; click: Element }[] = [];
     let at = 0;
-    kids(kid(sp, 'txBody'), 'p').forEach((p, pi) => {
+    // (paragraphs and runs as plain() counts them, those inside mc:AlternateContent too)
+    paragraphsOf(kid(sp, 'txBody')).forEach((p, pi) => {
       if (pi > 0) at++;
-      for (const k of kids(p)) {
+      for (const k of unwrapAlt(kids(p))) {
         if (k.localName === 'br') { at++; continue; }
         if (k.localName !== 'r' && k.localName !== 'fld') continue;
         const n = (kid(k, 't')?.textContent ?? '').length;
