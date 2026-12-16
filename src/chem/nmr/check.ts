@@ -300,12 +300,17 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   const parts = s.split(/[,;]/).map((x) => x.trim());
   // (the multiplicity is the first part that is one, wherever it comes: "(d, J = 8.0 Hz, 2H)",
   // "(2H, d, J = 8.0 Hz)", "(2H, ArH, d, J = 8.0 Hz)", "(H-3, d, J = 7 Hz, 1H)", "(2H, J = 7.0 Hz,
-  // t)", "(3F, s)"; a letter before a hyphen is a name, so "t-Bu" is no triplet)
+  // t)", "(3F, s)"; a letter before a hyphen or dash is a name, so "t-Bu" (or "t‑Bu" with a
+  // non-breaking hyphen) is no triplet; nor one before a number and a letter other than a count,
+  // so "D2O exchangeable" is no doublet, while "s2H" is a singlet of two H. With no part a
+  // multiplicity, none is read: "(t-Bu, 9H)" has none)
   const isMult = (x: string) => {
     const m = MULT_WORD.exec(x);
-    return m ? !/^[-–]/.test(x.slice(m[0].length)) : /^br\b/i.test(x);
+    if (!m) return /^br\b/i.test(x);
+    const after = x.slice(m[0].length);
+    return !/^[-–—‐‑]/.test(after) && !(/^\d+[-–—‐‑A-IK-Za-z]/.test(after) && !/^\d+(?:\.\d+)?\s*[HC]\b/.test(after));
   };
-  const first = parts.find(isMult) ?? parts[0] ?? '';
+  const first = parts.find(isMult) ?? '';
   const mm = MULT_WORD.exec(first);
   if (mm) {
     const br = mm[1] && /^br|broad/i.test(mm[1]) ? 'br ' : mm[1] ? 'app ' : '';
