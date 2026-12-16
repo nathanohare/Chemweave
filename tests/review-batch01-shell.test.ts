@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
+import { stereoGroupName } from '../src/chem/namer';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -206,7 +207,7 @@ describe('F310: two asks for one structure\'s name run the namer once', () => {
     let finish!: () => void;
     const confirmedName = () => { runs++; return new Promise((res) => { finish = () => res({ ok: true, name: 'ethanol' }); }); };
     const nameStates = new Map(), namesRunning = new Map();
-    const nameOf = runnable<(s: string, m: string) => Promise<{ kind: string; name?: string }>>(body('nameOf'), 'nameOf', { nameStates, namesRunning, namer: { ready: true }, confirmedName, nameTools: {} });
+    const nameOf = runnable<(s: string, m: string) => Promise<{ kind: string; name?: string }>>(body('nameOf'), 'nameOf', { nameStates, namesRunning, namer: { ready: true }, confirmedName, nameTools: {}, stereoGroupName });
     const a = nameOf('CCO', 'mol'), b = nameOf('CCO', 'mol');
     await Promise.resolve();
     finish();

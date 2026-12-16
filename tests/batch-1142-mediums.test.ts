@@ -143,10 +143,11 @@ describe('Expand Label on a text box with a metal salt and neutral ligands in br
     // (the CH2Cl2 of crystallization stays apart; the complex is one molecule)
     expect(speciesSmiles(readSpecies('PdCl2(MeCN)2·CH2Cl2')!).split('.')).toHaveLength(2);
   });
-  it('leaves a π ligand (cod) and dppf, whose iron is written apart, as before rather than bonding them wrongly', () => {
-    // (a dative bond from one alkene carbon would misstate η2,η2-cod; dppf's Fe would be left as a lone ion)
+  it('leaves a π ligand (cod) free rather than bonding it wrongly, and bonds dppf by both P', () => {
+    // (a dative bond from one alkene carbon would misstate η2,η2-cod)
     expect(speciesSmiles(readSpecies('Ni(cod)2')!)).not.toContain('<-');
-    expect(speciesSmiles(readSpecies('PdCl2(dppf)')!)).not.toContain('<-');
+    // (dppf, whose iron is written apart, chelates by both P: coordinators batch #1181; Hartwig, as above, ch. 2)
+    expect(speciesSmiles(readSpecies('PdCl2(dppf)')!).match(/<-/g)).toHaveLength(2);
     // (a π ligand left free does not take the carbonyls' bonds with it: Mo(CO)4(nbd))
     expect(speciesSmiles(readSpecies('Mo(CO)4(nbd)')!).match(/<-|->/g)).toHaveLength(4);
   });

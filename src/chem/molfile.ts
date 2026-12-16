@@ -64,7 +64,7 @@ export interface MolfileOptions {
    * Text boxes read as chemistry (BF4−, DMAP) counted with the atoms: each one's molecules
    * placed round its point, as separate molecules (map −1).
    */
-  species?: { graph: MiniGraph; x: number; y: number; text?: string }[];
+  species?: { graph: MiniGraph; x: number; y: number; text?: string; drawn?: MiniGraph }[];
   /** Write atom-atom map numbers (Atom.mapNo) in the mmm column, for mapped reaction SMILES and RXN files. */
   maps?: boolean;
   /**
@@ -1137,8 +1137,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     atoms.push({ sym: '*', x: (c.x - first.x) / L, y: -(c.y - first.y) / L, charge: 0, iso: 0 });
     map.push(cid);
   }
-  // (a text box naming a metal with neutral ligands, Fe(CO)5, keeps them joined in a file, as a label does)
-  for (const sp of opts.species ?? []) pushWritten((files && sp.text && ligandsAsFiled(sp.text, sp.graph)) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+  // (a text box naming a metal with neutral ligands, Fe(CO)5, keeps them joined in a file, as Expand
+  // Label draws it (Species.drawn): a side-on ligand (cod, nbd) and dppf, which it draws free, are
+  // free in the file too. The engine gets them free, as it gets a drawn dative bond)
+  // (species given with only their text read as a label's are)
+  for (const sp of opts.species ?? []) pushWritten((files && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
   const seen = new Set<number>();
   for (const id of ids) {
     for (const bid of doc.adj.get(id) ?? []) {

@@ -1938,11 +1938,31 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   const ids = [...doc.atoms.keys()];
   const plainMols: MolNoteSource[] = [];
   if (!ids.length) return molfileToKeep(doc, ids, [], undefined, notes ? plainMols : undefined);
+  const plain = molfileToKeep(doc, ids, [], undefined, notes ? plainMols : undefined);
+  const ions = balancingIons(doc, plain);
+  if (ions.length) {
+    const ionMols: MolNoteSource[] = [];
+    const out = molfileToKeep(doc, ids, ions, undefined, notes ? ionMols : undefined);
+    if (notes) notes.push(...molNoteSentences(ionMols, { v3000: false }));
+    return out;
+  }
+  if (notes) notes.push(...molNoteSentences(plainMols, { v3000: false }));
+  return plain;
+}
+
+/**
+ * The counterions typed as text that are part of a whole drawing taken as one compound (an SI
+ * compound's structure, a spreadsheet cell's structure): only ions that balance the drawn
+ * structures' charge, nearest first, and none for a neutral drawing (drawingMolfileToKeep says
+ * why). `plain`: the drawing's kept molfile without them, when it is already written.
+ */
+export function balancingIons(doc: Doc, plain?: string): ReturnType<typeof allSpecies> {
+  const ids = [...doc.atoms.keys()];
+  if (!ids.length) return [];
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
   // ions taken balance what is written, not a count of our own that could differ from it)
-  const plain = molfileToKeep(doc, ids, [], undefined, notes ? plainMols : undefined);
-  const left = (readMolfile(plain, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
-  if (!left) { if (notes) notes.push(...molNoteSentences(plainMols, { v3000: false })); return plain; }
+  const left = (readMolfile(plain ?? molfileToKeep(doc, ids), { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
+  if (!left) return [];
   // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
   // large structure; any atom of a drawing whose charge is in a contracted group only)
   const own = ids.map((id) => doc.atoms.get(id)!);
@@ -1971,14 +1991,7 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
     for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.sp); q += x.q; } if (!q) break; }
     if (!q) ions.push(...took);
   }
-  if (ions.length) {
-    const ionMols: MolNoteSource[] = [];
-    const out = molfileToKeep(doc, ids, ions, undefined, notes ? ionMols : undefined);
-    if (notes) notes.push(...molNoteSentences(ionMols, { v3000: false }));
-    return out;
-  }
-  if (notes) notes.push(...molNoteSentences(plainMols, { v3000: false }));
-  return plain;
+  return ions;
 }
 
 /** What sceneToDoc says about the file it drew. */

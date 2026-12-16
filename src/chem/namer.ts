@@ -132,8 +132,52 @@ export function iupacEnclosures(name: string): string {
 }
 
 /**
+ * The and/or stereo groups a CXSMILES names (|&1:1,3,o2:5|: Daylight / ChemAxon CXSMILES, enhanced
+ * stereo): each group's kind (a for absolute, & for and, o for or) and its atoms.
+ */
+export function cxStereoGroups(smiles: string): { kind: 'a' | '&' | 'o'; atoms: number[] }[] {
+  const bar = smiles.indexOf('|');
+  if (bar < 0) return [];
+  const end = smiles.indexOf('|', bar + 1);
+  const out: { kind: 'a' | '&' | 'o'; atoms: number[] }[] = [];
+  let cur: { kind: 'a' | '&' | 'o'; atoms: number[] } | null = null;
+  for (const part of smiles.slice(bar + 1, end < 0 ? undefined : end).split(',')) {
+    const head = /^([a&o])\d*:(\d+)$/.exec(part);
+    if (head) { cur = { kind: head[1] as 'a' | '&' | 'o', atoms: [Number(head[2])] }; out.push(cur); continue; }
+    if (cur && /^\d+$/.test(part)) cur.atoms.push(Number(part));
+    else cur = null;
+  }
+  return out;
+}
+
+/**
+ * A checked name for a structure whose SMILES (a CXSMILES) puts its stereocentres in one and group
+ * (a racemate, Rac) or one or group (relative configuration, Rel): the namer names the enantiomer
+ * drawn, so the name gets rac- or rel- (IUPAC 2013 Recommendations, P-93.1.3), its descriptors
+ * given so the first is R, as P-93.1.3 cites them. The name as it is when the SMILES has no such
+ * group; null when its groups can't be said so (an absolute centre beside a racemic one, two
+ * groups, or a group that isn't every centre the name describes).
+ */
+export function stereoGroupName(name: string, smiles: string): string | null {
+  const groups = cxStereoGroups(smiles);
+  if (!groups.some((g) => g.kind !== 'a')) return name;
+  if (groups.length !== 1) return null;
+  const sets = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs](?:,(?:\d+[a-z]?[′″']*)?[RSEZrs])*)\)/g;
+  const letters: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = sets.exec(name))) {
+    const start = m.index + 1;
+    for (const i of descriptorLetters(m[1], true)) if (name[start + i] === 'R' || name[start + i] === 'S') letters.push(start + i);
+  }
+  if (!letters.length || letters.length !== groups[0].atoms.length) return null;
+  const out = [...name];
+  if (out[letters[0]] === 'S') for (const i of letters) out[i] = out[i] === 'R' ? 'S' : 'R';
+  return `${groups[0].kind === '&' ? 'rac' : 'rel'}-${out.join('')}`;
+}
+
+/**
  * A name as caption text, with the italics IUPAC uses (P-16.6, P-93): stereodescriptors (R, S,
- * E, Z, r, s, cis, trans, rel), element-symbol locants (N, O, S, …), indicated hydrogen (1H),
+ * E, Z, r, s, cis, trans, rac, rel), element-symbol locants (N, O, S, …), indicated hydrogen (1H),
  * tert and sec, and the letters of fusion locants ([b], [2,3-c]).
  */
 export function nameRuns(name: string): TextRun[] {
@@ -147,7 +191,7 @@ export function nameRuns(name: string): TextRun[] {
     // (the last letter of each item, r and s too: descriptorLetters)
     for (const i of descriptorLetters(m[1], true)) mark(start + i, start + i + 1);
   }
-  const words = notAfter(/(cis|trans|rel|tert|sec)(?=-)/g, /[A-Za-z]/);
+  const words = notAfter(/(cis|trans|rac|rel|tert|sec)(?=-)/g, /[A-Za-z]/);
   while ((m = words.exec(name))) mark(m.index, m.index + m[1].length);
   // element-symbol locants: N-methyl, N,N-diethyl, N′-, O-acetyl, S-benzyl, N1-
   const atomLocants = notAfter(/(N|O|S|P|Se|Te|B|Si|As)(?=\d*[′″']*[,\-])/g, /[A-Za-z]/);

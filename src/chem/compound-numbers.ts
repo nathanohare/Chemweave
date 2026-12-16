@@ -218,7 +218,9 @@ export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promi
 export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols, genericKeys = new Map<string, number>()): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const list = [...frags].filter((f) => f.size);
-  const mols = list.map((f) => { const ex = toMolfile(doc, f, '', { genericKeys }); return { molblock: ex.molblock, map: ex.map }; });
+  // (with the drawn and/or stereo groups and the Rac or Rel flag, so a racemate's key is not its
+  // enantiomer's: the engine's SMILES of it is a CXSMILES naming its group, &1)
+  const mols = list.map((f) => { const ex = toMolfile(doc, f, '', { genericKeys, enhanced: true }); return { molblock: ex.molblock, map: ex.map }; });
   if (!mols.length) return out;
   const res = await analyze(mols).catch(() => null);
   list.forEach((f, i) => {
