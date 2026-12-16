@@ -1,6 +1,6 @@
 // The bonds a label's atom makes at a later atom of its label, as the molfile writer joins them.
 import { joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
-import { labelAtomAt } from './labels';
+import { labelJoinAt } from './labels';
 
 /**
  * The valence that bonds drawn to a later atom of a label take (the =O at the P of C(O)P(CH3)2,
@@ -16,7 +16,7 @@ export function laterJoinValence(doc: Doc, id: number, label: string, own: numbe
     if (!b || !keep(b) || outsideValence(b) || otherIsMetal(doc, b, id)) continue;
     const at = b.a1 === id ? b.beginAttach : b.a2 === id ? b.endAttach : undefined;
     if (!at) continue;
-    if (labelAtomAt(label, own, at, joinValence(b), false)) later += joinValence(b);
+    if (labelJoinAt(label, own, at, joinValence(b), false).k) later += joinValence(b);
   }
   return Math.min(later, own);
 }
