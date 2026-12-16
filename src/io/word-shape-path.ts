@@ -100,12 +100,19 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
     const sx = pw > 0 ? w / pw : 0, sy = ph > 0 ? h / ph : 0;
     const filled = path.getAttribute('fill') !== 'none';
     let cur: WordPath | null = null;
+    const steps = kids(path);
+    let at = 0;
+    // (whether the sub-path being read goes on to a close step before the next one begins)
+    const closesLater = (): boolean => {
+      for (let i = at; i < steps.length; i++) { if (steps[i].localName === 'close') return true; if (i > at && steps[i].localName === 'moveTo') return false; }
+      return false;
+    };
     const pt = (el: Element | undefined): Vec | null => {
       const x = num(el?.getAttribute('x') ?? null), y = num(el?.getAttribute('y') ?? null);
       return x === null || y === null ? null : { x: x * sx, y: y * sy };
     };
-    // (a path past the limit is cut at the end of the last whole segment that fits and left open, rather than left out)
-    const done = () => {
+    // (a path past the limit is cut at the end of the last whole segment that fits, closed if it was to be closed, rather than left out)
+    const done = (mid = false) => {
       if (cur && cur.pts.length >= 4) {
         if (out.length >= MAX_PATHS) cutOff = true;
         else {
@@ -114,14 +121,16 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
             cutOff = true;
             // (a start and three points to each segment)
             cur.pts.length = room >= 4 ? 1 + 3 * Math.floor((room - 1) / 3) : 0;
-            cur.closed = false;
+            // (one that was to be closed stays closed, the end of what is kept joined to its start by a straight edge, so a fill-only shape still shows; the cut can come before its close step is read)
+            cur.closed = cur.closed || (mid && closesLater());
           }
           if (cur.pts.length >= 4) { out.push(cur); total += cur.pts.length; }
         }
       }
       cur = null;
     };
-    for (const step of kids(path)) {
+    for (const [i, step] of steps.entries()) {
+      at = i;
       if (cutOff) break;
       const ps = kids(step, 'pt').map(pt);
       if (ps.some((p) => !p)) return null;
@@ -173,7 +182,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         done();
       }
       // (a path that is itself past the limit: cut there, and no more is read of it)
-      if (total + ((cur as WordPath | null)?.pts.length ?? 0) > MAX_PATH_POINTS) done();
+      if (total + ((cur as WordPath | null)?.pts.length ?? 0) > MAX_PATH_POINTS) done(true);
     }
     done();
     if (cutOff) break;

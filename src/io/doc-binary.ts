@@ -702,6 +702,7 @@ class DocReader {
   private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[]): Map<number, DocObject> {
     const out = new Map<number, DocObject>();
     if (!ref.lcb || !txt.lcb || !ccpFtn) return out;
+    const storyEnd = Math.min(chars.length, ccpText + ccpFtn);
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
     const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
@@ -713,7 +714,8 @@ class DocReader {
       const breaks: boolean[] = [];
       // fields as in the text: their codes left out, what they show kept (a link's text links)
       const fields = new FieldStack();
-      for (let cp = a; cp < b && cp < chars.length; cp++) {
+      // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
+      for (let cp = a; cp < b && cp < storyEnd; cp++) {
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }

@@ -200,6 +200,9 @@ const XLWS = new Set(['FILTER', 'SORT']);
 /** Excel's newer functions, for telling a LET name from a call of one (fileFormula). */
 const EXCEL_FUNCTIONS: ReadonlySet<string> = new Set([...XLFN, ...XLWS]);
 
+/** Said when a chart's labels were not brought up to date on saving: past what a very large chart is given, or unreadable (refreshChartCaches). */
+const CHART_STALE_NOTE = 'Some chart labels were not brought up to date (the chart is very large, or a label cell holds an error), so they may still show their earlier text.';
+
 /**
  * The errors a cell's value can be in the file. Excel keeps the newer ones (#SPILL!, #CALC!,
  * #FIELD!…) as rich values with #VALUE! in the cell (MS-XLSX 2.3.6.1.3), so they are written as
@@ -417,6 +420,11 @@ function withExcelEdits(mine: Chart, excel: Chart): Chart {
       const { title: _t, titleRuns: _r, ...rest } = mine[k] ?? {};
       out[k] = { ...rest, ...(theirs?.title !== undefined ? { title: theirs.title } : {}), ...(theirs?.titleRuns ? { titleRuns: theirs.titleRuns } : {}) };
     }
+  }
+  // labels in one level or in all (Multi-level Category Labels): as Excel's file has it now, where Excel changed what it was given
+  // (c:noMultiLvlLbl is written when the chart is set to one level; the file says it back only while its categories still have levels)
+  if (excel.series.some((x) => x.xLevels && x.xLevels !== x.x) && !!mine.oneLevel !== !!excel.oneLevel) {
+    if (excel.oneLevel) out.oneLevel = true; else delete out.oneLevel;
   }
   // the axes' settings (minimum, maximum, unit, log scale, order, gridlines, number format): each as
   // Excel's file has it now where that is not what Excel was given, our copy as written and read
@@ -1155,7 +1163,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         const style = s.styleAt(r, c);
         const ref = cellName(r, c);
         const own = cell?.style;
-        const chem = showsChem(style?.chem, v, book.autoChem);
+        const chem = showsChem(style?.chem, v, book.autoChem, typeof v === 'string' && !cell?.structure ? runsOf(cell) : undefined);
         let formula: string | null = null;
         /** The block a dynamic array formula fills (its own cell when it doesn't spill). */
         let arrayRef: string | null = null;
@@ -1472,7 +1480,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const ex = isChartEx(ch.kind);
       const cname = `${ex ? 'chartEx' : 'chart'}${chartNo}.xml`;
       // the chart's part as the Excel file had it, while nothing about the chart changed here
-      if (!ex && !standIn && ch.file && ch.file.print === keptChartPrint(ch)) writeKeptChart(pkg, ch.file, `xl/charts/${cname}`, chartNo, (f, text) => cacheValues(book, s, f, text, saved));
+      if (!ex && !standIn && ch.file && ch.file.print === keptChartPrint(ch)) writeKeptChart(pkg, ch.file, `xl/charts/${cname}`, chartNo, (f, text, work) => cacheValues(book, s, f, text, saved, work), () => { if (opts.notes && !opts.notes.includes(CHART_STALE_NOTE)) opts.notes.push(CHART_STALE_NOTE); });
       else {
         pkg.add(`xl/charts/${cname}`, HEAD + chartXml(ch, standIn?.data.get(ch.id) ?? chartData(book, s, ch)), ex ? CT_CHARTEX : CT_CHART);
         if (ex) addChartExStyle(pkg, `xl/charts/${cname}`, chartNo);
@@ -1979,6 +1987,8 @@ function stringItem(si: Element, theme: string[] = []): { text: string; chem: bo
   const t = kid(si, 't');
   if (t) return { text: excelUnescape(t.textContent ?? ''), chem: false };
   let text = '', chem = false;
+  // (each character's place in the file: the runs must say what chemistry formatting would, or the cell is not one)
+  const placed: ('base' | 'sub' | 'sup')[] = [];
   const runs: FileRun[] = [];
   const on = (el: Element | null) => !!el && !['0', 'false', 'none'].includes(el.getAttribute('val') ?? '');
   for (const r of kids(si, 'r')) {
@@ -1987,6 +1997,7 @@ function stringItem(si: Element, theme: string[] = []): { text: string; chem: bo
     const pr = kid(r, 'rPr');
     const va = kid(r, 'rPr', 'vertAlign')?.getAttribute('val');
     if (va === 'subscript' || va === 'superscript') chem = true;
+    for (let i = 0; i < part.length; i++) placed.push(va === 'subscript' ? 'sub' : va === 'superscript' ? 'sup' : 'base');
     if (!part) continue;
     if (!pr) { runs.push({ text: part }); continue; }
     const sz = kid(pr, 'sz')?.getAttribute('val');
@@ -2003,6 +2014,16 @@ function stringItem(si: Element, theme: string[] = []): { text: string; chem: bo
         minor: kid(pr, 'scheme')?.getAttribute('val') === 'minor',
       },
     });
+  }
+  // Chemistry formatting is turned on for the cell only where it would lower and raise just what
+  // the file has lowered and raised (H2O with its 2 lowered). A cell with its own raised or lowered
+  // run (x²) next to plain text such as CO2 keeps the file's runs as they are, with the formatting left unset:
+  // on, it would restyle the plain text on screen and on save, and the cell's own raised run keeps automatic
+  // chemistry off while it stands (showsChem), so typing new text in the cell is formatted again (the maintainer).
+  if (chem) {
+    const want: string[] = [];
+    for (const p of chemPieces(text)) for (let i = 0; i < p.text.length; i++) want.push(p.pos);
+    if (want.length !== placed.length || want.some((w, i) => w !== placed[i])) chem = false;
   }
   return { text, chem, ...(runs.some((x) => x.look) ? { runs } : {}) };
 }
@@ -2234,6 +2255,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     else if (usesUnknownFunction(text, nameSet)) unknownFormulas++;
   };
   let foreignPictures = 0;
+  // pictures cut to a shape this program doesn't draw (shown as rectangles)
+  let reshapedPictures = 0;
   // the values formulas had in the file, for those this program can't work out
   const formulaValues = new Map<Sheet, Map<number, FileValue>>();
   /** Formulas the file saved no value for. */
@@ -2696,6 +2719,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           return !!m && ownPictures.has(m[1]);
         });
         foreignPictures += got.skipped;
+        reshapedPictures += got.reshaped;
         if (got.objects.length) { for (const o of got.objects) seenObjectId(o.id); s.setObjects(got.objects); }
         // charts: Excel's, or ours (our own copy where the data it charts is unchanged)
         const charts: Chart[] = [];
@@ -2993,6 +3017,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       `shown as #VALUE! here, and kept for Excel unless ${richCells > 1 ? 'the cells are' : 'the cell is'} changed.`);
   } else if (richCells) notKept.add(`${richCells} ${what(richCells > 1).replace(/^a /, '')} placed in cells`);
   for (const item of leftOut.items()) notKept.add(item);
+  if (reshapedPictures) notKept.add(`the Crop to Shape of ${reshapedPictures} picture${reshapedPictures > 1 ? 's' : ''} (shown as ${reshapedPictures > 1 ? 'rectangles' : 'a rectangle'})`);
   if (foreignPictures) notKept.add(`${foreignPictures} picture${foreignPictures > 1 ? 's' : ''} or chart${foreignPictures > 1 ? 's' : ''}`);
   if (unknownFormulas) warnings.push(`${unknownFormulas} formula${unknownFormulas > 1 ? 's use' : ' uses'} Excel functions Chemweave can't calculate yet.`);
   if (linkedFormulas) {
@@ -3033,7 +3058,7 @@ function keptChartPrint(c: Chart): string {
  * errors. Null when it can't be read here (more than one block of cells, another workbook's, a
  * name) or holds an error: the file's cache is the better guess.
  */
-function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, saved: (s: Sheet, k: number) => Value | undefined): (number | string | null)[] | null {
+function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, saved: (s: Sheet, k: number) => Value | undefined, work?: { cells: number }): (number | string | null)[] | null {
   if (/[,(]/.test(ref)) return null;
   const got = readRef(book, `=${ref}`, home);
   if (!got) return null;
@@ -3045,7 +3070,7 @@ function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, sa
     const k = keyOf(r, c);
     const had = saved(sheet, k);
     const v = had ?? sheet.values.get(k) ?? null;
-    if (isError(v)) return null;
+    if (isError(v)) { if (work) work.cells = out.length + 1; return null; }
     out.push(v === null ? null : !text ? (typeof v === 'number' ? v : null) : had !== undefined ? String(v) : sheet.shownText(r, c));
   }
   return out;
@@ -3056,7 +3081,7 @@ function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, sa
  * leads to: its style and colours beside it numbered as it is (style2.xml for chart2.xml), any
  * other part under a name of its own, and its caches brought up to date.
  */
-function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: string, n: number, valuesOf: (ref: string, text: boolean) => (number | string | null)[] | null): void {
+function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: string, n: number, valuesOf: (ref: string, text: boolean, work?: { cells: number }) => (number | string | null)[] | null, stale?: () => void): void {
   const dir = path.slice(0, path.lastIndexOf('/') + 1);
   const at = new Map<string, string>([[file.path, path]]);
   const byKey = new Map(file.parts.map((p) => [partKey(p.path), p.path]));
@@ -3072,7 +3097,7 @@ function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: st
     at.set(p.path, to);
   }
   for (const p of file.parts) {
-    const text = p.path === file.path && p.xml !== undefined ? refreshChartCaches(p.xml, valuesOf) : p.xml;
+    const text = p.path === file.path && p.xml !== undefined ? refreshChartCaches(p.xml, valuesOf, stale) : p.xml;
     pkg.add(at.get(p.path)!, text ?? fromDataUrl(p.data ?? 'data:application/octet-stream,').bytes, p.type);
   }
   for (const r of file.rels) {
