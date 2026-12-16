@@ -377,6 +377,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       $<HTMLElement>('[data-q=barrier]').textContent = `Max ${q}‡`;
       $<HTMLElement>('[data-q=overall]').textContent = `Overall ${q}`;
       spanModeBtn.textContent = `📏 + ${q} Span`;
+      // (a span being picked names the quantity in its banner too: written again, at the step it is on)
+      if (spanModeBtn.getAttribute('aria-pressed') === 'true') {
+        stageBanner.textContent = stageBanner.textContent!.startsWith('Click target') ? `Click target state to add ${q} span (Esc to cancel)` : `Click starting state on the plot to measure ${q} span (Esc to cancel)`;
+      }
       $<HTMLInputElement>('[name=f-yTitle]').placeholder = `as the axis says (${q}, ${$<HTMLSelectElement>('select[name=unit]').value})`;
     };
     const stageWrap = $<HTMLElement>('.energy-canvas-wrap');

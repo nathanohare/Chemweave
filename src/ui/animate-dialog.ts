@@ -444,7 +444,7 @@ export class AnimateDialog {
         if (t?.reflected) row.append(el('div', 'animate-error', 'The two 3-D structures are mirror images, so no rotation maps one to the other; this rotation is the closest match.'));
       }
       row.append(head, facts);
-      if (s.error) row.append(el('div', 'animate-error', s.kind === 'turn' && !s.turn ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
+      if (s.error) row.append(el('div', 'animate-error', s.kind === 'turn' && !s.turn && !s.kept ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : s.kept ? `${s.error} The pairs that fit are kept, and the other atoms are paired automatically.` : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
       this.stepsList.append(row);
     });
   }

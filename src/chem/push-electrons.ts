@@ -15,7 +15,7 @@ import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
-import { headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
+import { arrowGaps, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
@@ -441,7 +441,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       for (const st of reading.steps) {
         const tail = st.from.kind === 'atom' && st.from.id === id ? doc.arrows.get(st.arrow)?.tail : undefined;
         if (!tail) continue;
-        let best: Shape | undefined, bestD = 0.5 * L;
+        // (the tail starts the Settings gap beyond the pair's dots, so the gap is allowed on top of the half bond)
+        let best: Shape | undefined, bestD = 0.5 * L + (arrowGaps.start ?? 0);
         for (const s of ownPairs) { const d = dist(centre(s), tail); if (!used.has(s.id) && d < bestD) { bestD = d; best = s; } }
         if (best) used.add(best.id);
       }
@@ -593,9 +594,8 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
   }
   // a moved atom too near an atom of the other structure runs into it (but for the atom it makes
   // its new bond to)
-  const other = new Set<number>();
-  for (const [a] of links) for (const id of doc.fragmentOf(a)) if (!moving.has(id)) other.add(id);
-  const fixed = [...other].map((id) => doc.atoms.get(id)!);
+  // (any atom of the drawing that does not move, a third structure too, as bringAlongside has it)
+  const fixed = [...doc.atoms.values()].filter((x) => !moving.has(x.id));
   const linked = new Set(links.map(([a, b]) => `${a} ${b}`));
   const clashes = (at: (id: number) => Vec) => [...moving].some((id) => { const q = at(id); return fixed.some((o) => !linked.has(`${o.id} ${id}`) && dist(q, o) < 0.9 * L); });
   if (!clashes(placed)) {
@@ -666,7 +666,8 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
   };
   // a moved atom too near an atom of the other structure runs into it (but for the mover by the
   // anchors it bonds to), as fitAlongside has it: then the other side, when that is clear
-  const fixed = [...doc.fragmentOf(anchors[0])].filter((id) => !moving.has(id)).map((id) => doc.atoms.get(id)!);
+  // (any atom of the drawing that does not move, a third structure too, as bringAlongside has it)
+  const fixed = [...doc.atoms.values()].filter((x) => !moving.has(x.id));
   const clashes = (pts: { id: number; q: Vec }[], reach = 0.9) => pts.some(({ id, q }) => fixed.some((o) => !(id === mover && anchors.includes(o.id)) && dist(q, o) < (id === mover ? reach : 0.9) * L));
   let put = place(n);
   if (clashes(put.pts)) {

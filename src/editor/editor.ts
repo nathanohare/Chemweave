@@ -10092,7 +10092,8 @@ export class Editor {
     const tool = this.tool.kind === 'bond' && !!this.tool.variable;
     const points = new Set<number>();
     for (const a of doc.atoms.values()) {
-      if (!a.variable || !a.multi) continue;
+      // (not a hidden or locked figure's, nor a hidden ChemDraw object's: not drawn, so no circles on it)
+      if (!a.variable || !a.multi || !atomPickable(doc, a.id)) continue;
       const picked = this.sel.atoms.has(a.id) || (doc.adj.get(a.id) ?? []).some((bid) => this.sel.bonds.has(bid));
       if (tool || picked) points.add(a.id);
     }
