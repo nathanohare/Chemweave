@@ -38,6 +38,7 @@ export interface Picked {
 
 /** The reasons, once each: the commands' own messages use these too. */
 export const WHY = {
+  locked: 'Structures are locked: click Lock Structures again to edit them.',
   cut: 'Select something to cut.',
   copy: 'There is nothing to copy.',
   copySmiles: 'There is no structure to copy.',

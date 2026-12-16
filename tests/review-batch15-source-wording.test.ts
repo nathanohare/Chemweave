@@ -45,7 +45,7 @@ const rows: Record<string, Row[]> = {
     ['src/editor/editor.ts', "'Draw next intermediate'", "'Draw Next Intermediate'"], ['src/editor/editor.ts', "'Real 3-D shape'", "'Real 3-D Shape'"],
     ['src/editor/editor.ts', "'Fit frame'", "'Fit Frame'"], ['src/editor/editor.ts', "'Fill rings'", "'Fill Rings'"], ['src/editor/editor.ts', "'Fill color'", "'Fill Color'"],
     ['src/editor/editor.ts', "'Remove highlight'", "'Remove Highlight'"], ['src/editor/editor.ts', "'Ring fill shadow'", "'Ring Fill Shadow'"],
-    ['src/editor/editor.ts', "'Smooth highlight'", "'Smooth Highlight'"], ['src/editor/editor.ts', "'Reaction roles'", "'Show Reaction Roles'"], ['src/editor/editor.ts', "'Reaction step'", "'Reaction Step'"],
+    ['src/editor/editor.ts', "'Smooth highlight'", "'Smooth Highlight'"], ['src/editor/editor.ts', "'Reaction roles'", "'Set Role'"], ['src/editor/editor.ts', "'Reaction roles'", "'Reset to Automatic'"], ['src/editor/editor.ts', "'Reaction step'", "'Reaction Step'"],
     ['src/editor/editor.ts', "'Label alignment'", "'Label Alignment'"], ['src/editor/editor.ts', "'Format text'", "'Format Text'"], ['src/editor/editor.ts', "'Label font'", "'Label Font'"],
     ['src/editor/editor.ts', "'Bold labels'", "'Bold Labels'"], ['src/editor/editor.ts', "'Text direction'", "'Text Direction'"], ['src/editor/editor.ts', "'Edit caption'", "'Edit Text'"],
     ['src/editor/editor.ts', "'Delete caption'", "'Delete Text'"], ['src/editor/editor.ts', "'Type in shape'", "'Type in Shape'"], ['src/editor/editor.ts', "'Add table row'", "'Add Table Row'"],

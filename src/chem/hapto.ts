@@ -70,7 +70,7 @@ export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): 
 export function haptoTarget(doc: Doc, p: Vec, skip?: number, ok?: (atomId: number) => boolean): { centre?: Atom; atoms: number[]; at: Vec } | null {
   const L = doc.style.bondLength || 14.4;
   // (a Markush variable attachment point is no π-system: a substituent's bond to one of the ring's atoms)
-  for (const a of doc.atomsNear(p, 0.35 * L)) if (a.multi && !a.variable && a.id !== skip && (!ok || ok(a.id))) return { centre: a, atoms: a.multi, at: a };
+  for (const a of doc.atomsNear(p, 0.35 * L)) if (a.multi && !a.variable && a.id !== skip && (!ok || (ok(a.id) && a.multi.every(ok)))) return { centre: a, atoms: a.multi, at: a };
   // a bond under the pointer: η² (an alkene, an alkyne, an agostic C–H)
   let bb: Bond | null = null, bd = 0.22 * L;
   for (const b of doc.bondsNear(p, bd)) {

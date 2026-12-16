@@ -130,8 +130,8 @@ import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { shownFragments, withoutHidden } from './live/visible';
-import { drawnAtomIds } from './editor/frames';
+import { withoutHidden } from './live/visible';
+import { drawnAtomIds, figureHeld } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
@@ -5143,7 +5143,7 @@ function captionTyped(id: number): void {
 function groupCounterion(id: number, charge: number): void {
   const c = doc.captions.get(id)!;
   const m = editor.measure();
-  const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null);
+  const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null, () => !editor.structuresLocked);
   if (!best) return;
   const other = best.caption !== undefined ? doc.captions.get(best.caption)?.grp : doc.atoms.get(best.atoms[0])?.grp;
   if (other !== undefined && other === c.grp) return;
@@ -7709,7 +7709,7 @@ async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'f
   if (!chem.ready) { flash(engineDownText()); return 'failed'; }
   const picked = editor.sel.atoms;
   // (the whole drawing: the structures that are shown, not one hidden in the Selection Pane)
-  const frags = (scheme || !picked.size ? shownFragments(doc) : doc.fragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
+  const frags = (scheme || !picked.size ? editor.wholeDrawingFragments() : doc.fragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
   if (!scheme && !picked.size) return null;
   if (frags.length < 2) return null;
   // the first structure in reading order: the top row, then the leftmost in it (whatever order they were drawn in)
@@ -7755,8 +7755,9 @@ async function matchFocalPoints(): Promise<void> {
   if (!chem.ready) { flash(engineDownText()); return; }
   const picked = editor.sel.atoms;
   // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
-  const frags = (picked.size ? doc.fragments() : shownFragments(doc)).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
+  const frags = (picked.size ? doc.fragments() : editor.wholeDrawingFragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
+  if (!picked.size && editor.structuresLocked) { flash(WHY.locked); return; }
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
   const ref = focalReference(doc, own)!;
   const others = frags.filter((f) => f !== ref);
@@ -13396,7 +13397,11 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const first = [...sel.atoms][0];
       if (first !== undefined) editor.reveal('atom', first);
       else if (sel.captions.size) editor.reveal('caption', [...sel.captions][0]);
-      else if (!sel.shapes.size && !sel.arrows.size) flash('That is part of a picture, chart or table: change it there.');
+      else if (!sel.shapes.size && !sel.arrows.size) {
+        // (nothing picked because what is there is held: Lock Structures, a locked or hidden figure, a hidden ChemDraw object)
+        const held = editor.structuresLocked || figureHeld(doc).locked.atoms.size > 0 || drawnAtomIds(doc).length < doc.atoms.size;
+        flash(held ? 'That is in structures that are locked or hidden: unlock or show them to change it.' : 'That is part of a picture, chart or table: change it there.');
+      }
     },
     fix: (issue, r) => {
       finishTyping();
@@ -15758,8 +15763,7 @@ let linkLook: Settings['linkLook'] = 'style';
  * asking when there are several (some may be meant one way and some the other).
  */
 async function toggleTerminalMethyls(): Promise<void> {
-  const doc = editor.doc;
-  if (!editor.sel.atoms.size && askWholeDrawing && shownFragments(doc).length > 1) {
+  if (!editor.sel.atoms.size && askWholeDrawing && editor.wholeDrawingFragments().length > 1) {
     const r = await ask('Change Every Structure on the Page?', [
       { name: 'again', label: 'Don\u2019t ask again (Edit ▸ Settings ▸ General)', type: 'checkbox', value: 'false' },
     ], { ok: 'Change Every Structure', note: 'Nothing is selected, so this shows or hides the terminal methyls on every structure on the page. To change only some, cancel and select them first.' });

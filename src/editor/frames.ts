@@ -149,8 +149,8 @@ export function drawnAtomIds(doc: Doc): number[] {
 
 /**
  * Can this atom be picked, hovered, stepped to or given a ring or bond: it is not part of a hidden
- * PowerPoint object (OleMark.hidden) nor of a hidden or locked figure (figureHeld). The one test
- * every pick site asks (the editor adds its own Lock Structures switch).
+ * PowerPoint object (OleMark.hidden) nor of a hidden or locked figure (figureHeld). The editor's
+ * pick, hover and ring sites ask it (Editor.pickableAtom adds its Lock Structures switch).
  */
 export function atomPickable(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);

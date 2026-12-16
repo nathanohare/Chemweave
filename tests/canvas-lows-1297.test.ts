@@ -5,6 +5,8 @@
 // Map Atoms' partner cache, and two template thumbnail counts. One describe per fix; every drawing is built here.
 // The chemistry in the tests is textbook (no source needed where a value is a count of atoms or a name).
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
@@ -92,6 +94,24 @@ describe('Set as Focal Point ▸ a held figure\'s ring is not picked', () => {
   });
 });
 
+describe('Set as Focal Point ▸ picking a ring selects only what can be picked', () => {
+  it('leaves out an atom hidden as a ChemDraw object that is bonded to the ring', () => {
+    const doc = new Doc();
+    let ring: number[] = [], tail = 0;
+    doc.edit('Draw', () => {
+      ring = hexagon(doc, 200, 200);
+      tail = doc.addAtom(240, 200, 6, { ole: OLE } as never).id;
+      doc.addBond(ring[0], tail, 1);
+    });
+    const { ed, p } = editor(doc);
+    p.focalPicking = true;
+    p.pickFocalAt({ x: 200, y: 200 });
+    expect([...ed.sel.atoms].sort()).toEqual([...ring].sort());
+    expect(ed.sel.atoms.has(tail)).toBe(false);
+    for (const b of ed.sel.bonds) { const bd = doc.bonds.get(b)!; expect(bd.a1 === tail || bd.a2 === tail).toBe(false); }
+  });
+});
+
 describe('Right-click ▸ a held small ring inside a free larger ring picks the larger ring', () => {
   // a free hexagon of side 30 with a small held hexagon of side 10 at its middle
   const build = (how: 'locked' | 'ole') => {
@@ -143,6 +163,17 @@ describe('Hapto drag ▸ no π-system in a held figure', () => {
       expect(p.haptoEnd({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }).pi).toBeUndefined();
     });
   }
+  it('a held multi-centre (η) atom is not snapped to when one of its ring atoms is held', () => {
+    const doc = new Doc();
+    let ring: number[] = [], centre = 0;
+    doc.edit('Draw', () => {
+      ring = hexagon(doc, 200, 200);
+      centre = doc.addAtom(200, 200, 26, { multi: ring } as never).id;
+    });
+    expect(haptoTarget(doc, { x: 200, y: 200 })?.centre?.id).toBe(centre);
+    // (the metal itself can be picked, but one of the ring's atoms can't)
+    expect(haptoTarget(doc, { x: 200, y: 200 }, undefined, (id) => id !== ring[0])?.centre).toBeUndefined();
+  });
   it('haptoTarget leaves out what the caller says can\'t be picked', () => {
     const { doc, ids } = heldRing('ole');
     expect(haptoTarget(doc, { x: 200, y: 200 })).not.toBeNull();
@@ -158,8 +189,12 @@ describe('Text to Atom ▸ typed text never labels a held figure\'s atom', () =>
       doc.edit('Text', () => { cap = doc.addCaption({ x: 230, y: 200, runs: [{ text: 'OMe' }], justify: 'left' } as never).id; });
       const { p } = editor(doc);
       const a = doc.atoms.get(ids[0])!;
-      p.labelFromText(cap, 'OMe', { x: a.x, y: a.y });
+      const atoms = doc.atoms.size;
+      expect(p.labelFromText(cap, 'OMe', { x: a.x, y: a.y })).toBe(false);
       for (const id of ids) expect(doc.atoms.get(id)!.label ?? null).toBeNull();
+      // (the text stays text: no new atom made from it by the loose-text rule)
+      expect(doc.atoms.size).toBe(atoms);
+      expect(doc.captions.has(cap)).toBe(true);
     });
   }
   it('still labels a free atom', () => {
@@ -208,6 +243,28 @@ describe('Keyboard highlight ▸ never on or stepping into a held atom', () => {
     const { ed } = editor(doc);
     ed.setKeyHot({ kind: 'bond', id: [...doc.bonds.keys()][0] });
     expect(ed.hotspot()).toBeNull();
+  });
+  it('has no hotspot on a hovered atom once its figure is locked', () => {
+    const { doc, ids } = heldRing('locked');
+    const { ed } = editor(doc);
+    ed.hover = { kind: 'atom', id: ids[0] };
+    expect(ed.hotspot()).toBeNull();
+  });
+  it('has no hotspot on a hovered bond through Lock Structures, and one on a free atom', () => {
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.edit('Draw', () => { ids = hexagon(doc, 200, 200); });
+    const { ed, p } = editor(doc);
+    ed.hover = { kind: 'bond', id: [...doc.bonds.keys()][0] };
+    expect(ed.hotspot()).toEqual(ed.hover);
+    ed.hover = { kind: 'atom', id: ids[0] };
+    ed.structuresLocked = true;
+    expect(ed.hotspot()).toBeNull();
+    // (and a highlight set by the keys before the lock is no reason to repaint)
+    ed.structuresLocked = false;
+    ed.setKeyHot({ kind: 'atom', id: ids[1] });
+    ed.structuresLocked = true;
+    expect(p.hotNow()).toBe(false);
   });
   it('keeps a highlight on a free atom', () => {
     const doc = new Doc();
@@ -262,6 +319,49 @@ describe('Nothing selected ▸ Lock Structures leaves structures out of Clean Up
     const { doc } = heldRing('locked');
     const { ed } = editor(doc);
     expect(ed.shownAtoms()).toEqual([]);
+    expect(ed.wholeDrawingFragments()).toEqual([]);
+  });
+  it('wholeDrawingFragments keeps the free structure beside a locked figure\'s, and none through Lock Structures', () => {
+    const { doc, ids } = heldRing('locked');
+    let free: number[] = [];
+    doc.edit('Draw', () => { free = hexagon(doc, 500, 200); });
+    const { ed } = editor(doc);
+    expect(ed.wholeDrawingFragments().map((f) => [...f].sort())).toEqual([[...free].sort()]);
+    expect(ed.wholeDrawingFragments().flat().some((f) => [...f].some((id) => ids.includes(id)))).toBe(false);
+    ed.structuresLocked = true;
+    expect(ed.wholeDrawingFragments()).toEqual([]);
+  });
+  it('Show/Hide Terminal Methyls and Explicit Hydrogens say the structures are locked, not that no chain end is there', () => {
+    const { doc } = chain();
+    const { ed } = editor(doc);
+    ed.structuresLocked = true;
+    expect(ed.toggleChainEnds()).toBe('Structures are locked: click Lock Structures again to edit them.');
+    expect(ed.toggleHydrogens()).toBe('Structures are locked: click Lock Structures again to edit them.');
+  });
+  it('Clean Up: Arrange counts no structure through Lock Structures', () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      for (let k = 0; k < 3; k++) { const a = doc.addAtom(100 + 100 * k, 100).id, b = doc.addAtom(112 + 100 * k, 107).id; doc.addBond(a, b); }
+    });
+    const { ed } = editor(doc);
+    expect(ed.wholeDrawingFragments()).toHaveLength(3);
+    ed.structuresLocked = true;
+    const v = doc.version;
+    expect(ed.autoArrange()).toBe(false);
+    expect(doc.version).toBe(v);
+  });
+  it('Tab picks no structure through Lock Structures or of a locked figure', () => {
+    const { doc } = heldRing('locked');
+    const { ed } = editor(doc);
+    expect(ed.selectNextStructure(1)).toBe(false);
+    const free = new Doc();
+    free.edit('Draw', () => { hexagon(free, 200, 200); });
+    const e2 = editor(free).ed;
+    expect(e2.selectNextStructure(1)).toBe(true);
+    e2.clearSelection();
+    e2.structuresLocked = true;
+    expect(e2.selectNextStructure(1)).toBe(false);
+    expect(e2.sel.atoms.size).toBe(0);
   });
 });
 
@@ -301,7 +401,7 @@ describe('Undo step names ▸ the name of the command', () => {
     ed.toggleHydrogens();
     expect(doc.undoLabel).toBe(COMMAND_NAMES['explicit-h']);
   });
-  it('Show Reaction Roles', () => {
+  it('Set Role and Reset to Automatic (the right-click commands)', () => {
     const doc = new Doc();
     let arrow = 0, caption = 0;
     doc.edit('Draw', () => {
@@ -311,9 +411,14 @@ describe('Undo step names ▸ the name of the command', () => {
     const { ed } = editor(doc);
     ed.selectOnly({ kind: 'caption', id: caption });
     expect(ed.setReactionRole(arrow, 'above')).toBe(true);
-    expect(doc.undoLabel).toBe(COMMAND_NAMES['show-roles']);
-    expect(ed.resetReactionRoles(arrow)).toBeUndefined();
-    expect(doc.undoLabel).toBe(COMMAND_NAMES['show-roles']);
+    expect(doc.undoLabel).toBe('Set Role');
+    // (the reset changes the drawing: the roles chosen by hand are gone)
+    const v = doc.version;
+    expect(doc.arrows.get(arrow)!.step).toBeDefined();
+    ed.resetReactionRoles(arrow);
+    expect(doc.version).toBeGreaterThan(v);
+    expect(doc.arrows.get(arrow)!.step).toBeUndefined();
+    expect(doc.undoLabel).toBe('Reset to Automatic');
   });
   it('Set as Focal Point', () => {
     const doc = new Doc();
@@ -327,7 +432,7 @@ describe('Undo step names ▸ the name of the command', () => {
 
 describe('Group counterions ▸ the partner of a typed ion', () => {
   const at = '../src/chem/counterion';
-  // Sodium chloride: Na is +1 and chloride is −1 (any general chemistry text)
+  // Sodium chloride: Na is +1 and chloride is −1; calcium is +2 (no source needed: typed formal charges)
   const boxes = (doc: Doc) => (n: number) => { const c = doc.captions.get(n)!; return { x1: c.x, y1: c.y - 5, x2: c.x + 20, y2: c.y + 5 }; };
   const cation = (doc: Doc, x: number, y: number) => doc.addCaption({ x, y, runs: [{ text: 'Na+' }], justify: 'left' } as never).id;
   const chargeOf = (doc: Doc) => (n: number) => (doc.captions.has(n) && doc.captions.get(n)!.runs.some((r) => r.text.includes('Na')) ? 1 : null);
@@ -355,6 +460,46 @@ describe('Group counterions ▸ the partner of a typed ion', () => {
       doc.addCaption({ x: 100, y: 100, runs: [{ text: 'Cl-' }], justify: 'left', hidden: true } as never);
     });
     expect(m.counterionPartner(doc, na, 1, boxes(doc), (n) => (n === na ? 1 : -1))).toBeNull();
+  });
+  it('passes over a chloride of a locked figure, and over every atom when the caller says structures are locked', async () => {
+    const m = await import(/* @vite-ignore */ at) as typeof import('../src/chem/counterion');
+    const { doc } = heldRing('locked');
+    let na = 0, cl = 0;
+    doc.edit('Draw', () => { cl = doc.addAtom(500, 100, 17, { charge: -1 } as never).id; na = cation(doc, 520, 100); });
+    expect(m.counterionPartner(doc, na, 1, boxes(doc), chargeOf(doc))?.atoms).toEqual([cl]);
+    expect(m.counterionPartner(doc, na, 1, boxes(doc), chargeOf(doc), () => false)).toBeNull();
+    // (a chloride held in a locked figure)
+    const held = new Doc();
+    let na2 = 0;
+    held.edit('Draw', () => {
+      const c = held.addAtom(100, 100, 17, { charge: -1 } as never).id;
+      held.addShape({ kind: 'rect', x1: 80, y1: 80, x2: 110, y2: 120, energy: {} as never, locked: true, frame: { atoms: [c], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
+      na2 = cation(held, 120, 100);
+    });
+    expect(m.counterionPartner(held, na2, 1, boxes(held), chargeOf(held))).toBeNull();
+  });
+  it('passes over a text box held in a locked figure', async () => {
+    const m = await import(/* @vite-ignore */ at) as typeof import('../src/chem/counterion');
+    const doc = new Doc();
+    let na = 0;
+    doc.edit('Draw', () => {
+      na = cation(doc, 120, 100);
+      const cl = doc.addCaption({ x: 100, y: 100, runs: [{ text: 'Cl-' }], justify: 'left' } as never).id;
+      doc.addShape({ kind: 'rect', x1: 80, y1: 80, x2: 110, y2: 120, energy: {} as never, locked: true, frame: { atoms: [], captions: [cl], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
+    });
+    expect(m.counterionPartner(doc, na, 1, boxes(doc), (n) => (n === na ? 1 : -1))).toBeNull();
+  });
+  it('does not pair an ion that sits in a neutral salt already with a loose chloride', async () => {
+    const m = await import(/* @vite-ignore */ at) as typeof import('../src/chem/counterion');
+    const doc = new Doc();
+    let na = 0;
+    doc.edit('Draw', () => {
+      doc.addAtom(100, 300, 17, { charge: -1, grp: 1 } as never);
+      na = cation(doc, 100, 300);
+      doc.updateCaption(na, { grp: 1 });
+      doc.addAtom(140, 300, 17, { charge: -1 } as never);
+    });
+    expect(m.counterionPartner(doc, na, 1, boxes(doc), chargeOf(doc))).toBeNull();
   });
   it('does not add a second sodium ion to a salt that is neutral already', async () => {
     const m = await import(/* @vite-ignore */ at) as typeof import('../src/chem/counterion');
@@ -400,7 +545,8 @@ describe('Map Atoms ▸ the partner cache tells Boc from CO2tBu', () => {
     expect(kb.main).not.toBe(ke.main);
     const r = new Renderer(noCanvas, noCanvas);
     const m = chemMap(doc, sceneOf(doc, [boc, ester], r), sceneOf(doc, [c1, c2], r), new Map());
-    expect(m.get(String(ester))).toBeDefined();
+    // (the CO2tBu carbon takes the plain carbon beside it: c1, the first of the two)
+    expect(m.get(String(ester))).toBe(String(c1));
   });
 });
 
@@ -410,7 +556,7 @@ describe('Template thumbnails ▸ hydrogens as the drawing counts them', () => {
   const labels = (svg: string) => (svg.match(/>[^<]+</g) ?? []).map((s) => s.slice(1, -1)).join('');
   it('counts an onium across an ionic bond as no ylide\'s: the amide N on Pd keeps no extra H', () => {
     // Pd–NH⁻ with Me4N⁺ held to the N by an ionic bond. Only a bonded saturated onium makes the N⁻ an L donor that
-    // keeps its hydrogens (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., section 13.3.1); an ionic
+    // keeps its hydrogens (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., section 13.3.1; no source needed for the counts themselves: the drawing's own); an ionic
     // bond is not a bond that counts, so the thumbnail must write what the drawing writes (Doc.valenceSum).
     const atoms: Template['atoms'] = [[0, 0, 'Pd'], [1, 0, 'N', -1], [2, 0, 'N', 1], [3, 0, 'C'], [2, 1, 'C'], [2, -1, 'C'], [1, 1, 'C']];
     const bonds: Template['bonds'] = [[0, 1, 1], [1, 2, 1, 'ionic'], [2, 3, 1], [2, 4, 1], [2, 5, 1], [2, 6, 1]];
@@ -425,15 +571,30 @@ describe('Template thumbnails ▸ hydrogens as the drawing counts them', () => {
     // the hydrogens the drawing writes on its atoms are the ones the thumbnail writes
     expect(hydrogens(labels(templateIcon(t, 120)))).toBe(hydrogens(drawnText(r, doc, ids)));
   });
-  it('counts an aromatic radical atom\'s electron once', () => {
-    const ring = (rad?: 'doublet'): Template => ({ id: 'x', name: 'x', group: 'own', atoms: [[0, 0, 'S', 0, undefined, rad ? { rad } : undefined], [1, 0, 'C'], [1.5, 0.87, 'C'], [1, 1.73, 'C'], [0, 1.73, 'C'], [-0.5, 0.87, 'C']], bonds: [[0, 1, 1.5], [1, 2, 1.5], [2, 3, 1.5], [3, 4, 1.5], [4, 5, 1.5], [5, 0, 1.5]], attach: 0 } as unknown as Template);
-    const doc = new Doc();
-    const ids: number[] = [];
-    doc.edit('Draw', () => {
-      [[0, 0], [14, 0], [21, 12], [14, 24], [0, 24], [-7, 12]].forEach(([x, y], i) => ids.push(doc.addAtom(x, y, i === 0 ? 16 : 6, i === 0 ? { radical: 'doublet' } as never : {}).id));
-      for (let i = 0; i < 6; i++) doc.addBond(ids[i], ids[(i + 1) % 6], 1.5);
+  for (const rad of ['doublet', 'singlet', 'triplet'] as const) {
+    it(`counts an aromatic ${rad} atom's electrons once`, () => {
+      // (radical multiplicities: IUPAC Gold Book entries "free radical", "singlet state" and "triplet state"; a thiopyrylium-like ring with one atom's radical set: the label's hydrogens follow the drawing's own count, Doc.valenceSum)
+      const t = { id: 'x', name: 'x', group: 'own', atoms: [[0, 0, 'S', 0, undefined, { rad }], [1, 0, 'C'], [1.5, 0.87, 'C'], [1, 1.73, 'C'], [0, 1.73, 'C'], [-0.5, 0.87, 'C']], bonds: [[0, 1, 1.5], [1, 2, 1.5], [2, 3, 1.5], [3, 4, 1.5], [4, 5, 1.5], [5, 0, 1.5]], attach: 0 } as unknown as Template;
+      const doc = new Doc();
+      const ids: number[] = [];
+      doc.edit('Draw', () => {
+        [[0, 0], [14, 0], [21, 12], [14, 24], [0, 24], [-7, 12]].forEach(([x, y], i) => ids.push(doc.addAtom(x, y, i === 0 ? 16 : 6, i === 0 ? { radical: rad } as never : {}).id));
+        for (let i = 0; i < 6; i++) doc.addBond(ids[i], ids[(i + 1) % 6], 1.5);
+      });
+      const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
+      expect(hydrogens(labels(templateIcon(t, 120)))).toBe(hydrogens(drawnText(r, doc, ids)));
     });
-    const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
-    expect(hydrogens(labels(templateIcon(ring('doublet'), 120)))).toBe(hydrogens(drawnText(r, doc, ids)));
+  }
+});
+
+describe('Check Figure for Journal ▸ "select the issue" says when structures are held', () => {
+  it('main.ts words a pick of nothing because of a lock or a hidden object differently from a picture\'s part', () => {
+    // (the window can't be run here: the message choice is read from the handler)
+    const src = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
+    const at = src.indexOf('select: (where) => {');
+    const body = src.slice(at, at + 1500);
+    expect(body).toContain('editor.structuresLocked');
+    expect(body).toContain('That is in structures that are locked or hidden');
+    expect(body).toContain('That is part of a picture, chart or table');
   });
 });
