@@ -76,7 +76,8 @@ describe('Gaussian logs of several jobs', () => {
     ].join('\n');
     const r = readQmOutput(text, 'h2o.log')!;
     expect(r.scf).toBeCloseTo(-76.43, 6);
-    expect(r.free).toBeCloseTo(-76.39, 6);
+    // (the M06-2X energy plus the B3LYP job's G − E)
+    expect(r.free).toBeCloseTo(-76.43 + (-76.39 - -76.4089533), 9);
     expect(r.theory).toBe('M06-2X/def2-TZVP//B3LYP/6-31G(d)');
   });
   it('names elements past bismuth in a geometry (polonium 84, uranium 92)', () => {
@@ -122,7 +123,8 @@ describe('ORCA outputs of several jobs ($new_job)', () => {
   it('the energy and its level from the last job, the free energy from the frequency job, said so', () => {
     const r = readQmOutput(text, 'h2o.out')!;
     expect(r.scf).toBeCloseTo(-76.33, 6);
-    expect(r.free).toBeCloseTo(-76.39, 6);
+    // (the DLPNO-CCSD(T) energy plus the B3LYP job's G − E)
+    expect(r.free).toBeCloseTo(-76.33 + (-76.39 - -76.4), 9);
     expect(r.theory).toBe('DLPNO-CCSD(T)/def2-TZVP//B3LYP-D3(BJ)/def2-SVP');
     expect(r.note).toMatch(/job 2 .*job 1/);
   });
@@ -136,7 +138,8 @@ describe('ORCA outputs of several jobs ($new_job)', () => {
     expect(withFirst).toContain('JOB NUMBER  1');
     const r = readQmOutput(withFirst, 'h2o.out')!;
     expect(r.scf).toBeCloseTo(-76.33, 6);
-    expect(r.free).toBeCloseTo(-76.39, 6);
+    // (the DLPNO-CCSD(T) energy plus the B3LYP job's G − E)
+    expect(r.free).toBeCloseTo(-76.33 + (-76.39 - -76.4), 9);
     expect(r.theory).toBe('DLPNO-CCSD(T)/def2-TZVP//B3LYP-D3(BJ)/def2-SVP');
     expect(r.note).toMatch(/job 2 .*job 1/);
   });
