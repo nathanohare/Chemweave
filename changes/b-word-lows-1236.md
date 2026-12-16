@@ -9,3 +9,4 @@ Fixed: Files: A turned or flipped group inside a Word group, and the text of a b
 Fixed: Files: A Word group with no width or height of its own no longer collapses its shapes, and turns about the right middle. A huge position or size in a Word or PowerPoint file no longer throws shapes and pictures far off the page.
 Fixed: Files: Numbers written with a leading plus sign in Word and PowerPoint shapes (such as arrow-head sizes, picture turns, indents and slide sizes) are read instead of being replaced by defaults.
 Fixed: Files: A Word watermark turned by "+0" degrees now stays horizontal instead of becoming diagonal.
+Fixed: Files: Floating shapes of Word groups that share one place in the stack now stay together, in their own order, so saving a Word file again keeps every figure where it was in the stack.

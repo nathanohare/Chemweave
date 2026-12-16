@@ -696,3 +696,21 @@ describe('DrawingML numbers with a leading plus', () => {
     expect(read('+30000').adjust).toEqual({ prst: 'roundRect', gd: '<a:gd name="adj" fmla="val 30000"/>' });
   });
 });
+
+describe('Word groups of shapes: their place in the stack', () => {
+  const withHeight = (d: string, rh: number) => d.replace('relativeHeight="3"', `relativeHeight="${rh}"`);
+  it('keeps the members of each group together when groups have the same relativeHeight, so every save numbers them the same', async () => {
+    const group = (id: number, rh: number) => para(withHeight(drawing(groupXml(box(id, `A${id}`, 'rect', 0, 0) + box(id + 1, `B${id}`, 'rect', 120, 0))), rh));
+    // two groups at one height (a tie, as a file saved with every figure at one height has), then one lower down in the stack
+    const file = wordFile(group(10, 5) + group(20, 5) + group(30, 1));
+    const { doc } = await readDocx(file, deps);
+    const zs = Object.values(doc.objects).filter((o) => o.kind === 'textbox').map((o) => (o as { float: { z?: number; group?: number } }).float);
+    expect(zs.length).toBe(6);
+    expect(zs.every((f) => f.z !== undefined)).toBe(true);
+    // (each group's members are next to each other in the stack)
+    for (const g of new Set(zs.map((f) => f.group))) {
+      const own = zs.filter((f) => f.group === g).map((f) => f.z!).sort((a, b) => a - b);
+      expect(own[own.length - 1] - own[0]).toBe(own.length - 1);
+    }
+  });
+});

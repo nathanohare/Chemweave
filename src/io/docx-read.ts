@@ -1642,7 +1642,7 @@ class DocxReader {
     if (kept?.group !== undefined) fl.group = kept.group;
     // which is drawn over which: worked out once every figure is read
     const rh = Number(anchor.getAttribute('relativeHeight'));
-    if (Number.isFinite(rh)) this.stack.push({ fl, rh });
+    if (Number.isFinite(rh)) this.stack.push({ fl, rh, seq: this.stackSeq++, sub: 0 });
     return fl;
   }
 
@@ -1663,13 +1663,17 @@ class DocxReader {
   }
 
   /** The floating figures read, with their place in Word's stack (wp:anchor's relativeHeight). */
-  private stack: { fl: Float; rh: number }[] = [];
+  private stack: { fl: Float; rh: number; seq: number; sub: number }[] = [];
+  /** The anchors read so far (a tie in relativeHeight is the order of the text; a group's members stay together, in the group's own order). */
+  private stackSeq = 0;
 
   /** The floating figures' order in the stack, kept only where it isn't the order of the text. */
   private restack(): void {
     const s = this.stack;
-    if (s.every((x, i) => i === 0 || x.rh >= s[i - 1].rh)) return;
-    [...s].sort((a, b) => a.rh - b.rh).forEach((x, z) => { x.fl.z = z; });
+    // (by place in the stack, then anchor, then member: members of one group are never split by another anchor with the same relativeHeight)
+    const by = (a: (typeof s)[number], b: (typeof s)[number]) => a.rh - b.rh || a.seq - b.seq || a.sub - b.sub;
+    if (s.every((x, i) => i === 0 || by(s[i - 1], x) <= 0)) return;
+    [...s].sort(by).forEach((x, z) => { x.fl.z = z; });
   }
 
   /**
@@ -3362,10 +3366,10 @@ class DocxReader {
     const base: Float = float ?? { wrap: 'topBottom', x: 0, y: 0, gapTop: 0, gapBottom: 0 };
     // (each picture takes the group's place in the stack, not the group itself)
     const at = this.stack.findIndex((e) => e.fl === base);
-    const rh = at >= 0 ? this.stack.splice(at, 1)[0].rh : null;
+    const base0 = at >= 0 ? this.stack.splice(at, 1)[0] : null;
+    const rh = base0 ? base0.rh : null;
     const g = this.newGroup();
     const pics = groupPictures(group);
-    const members = pics.found.length + pics.shapes.length + 1;
     if (pics.skipped) this.warn('shapes');
     // (a group inside it turned or flipped on its own: only the outermost group's turn is applied, so what is in it came in as it was before that turn)
     if (pics.nestedTurn) this.warn('nestedTurn');
@@ -3407,7 +3411,7 @@ class DocxReader {
       const fx = box.localName === 'anchor' ? effectBeyond(box, look ?? undefined) : null;
       if (fx) fl.effect = fx;
       // (each member just above the one before it in the group's drawing order, between the group's place in the stack and the next figure's: a picture in front of a shape stays in front)
-      if (rh !== null) this.stack.push({ fl, rh: rh + found.order / members });
+      if (rh !== null) this.stack.push({ fl, rh, seq: base0!.seq, sub: found.order });
       const pr = kid(pic, 'nvPicPr', 'cNvPr');
       const pane = this.paneOf(pr, box);
       if (pane.name) fl.name = pane.name;
@@ -3444,7 +3448,7 @@ class DocxReader {
         if (fx) fl.effect = fx;
         // (hidden in the Selection Pane on the shape's own wps:cNvPr, besides the group's: as a picture's above)
         if (yes(kid(sp, 'cNvPr')?.getAttribute('hidden') ?? null)) fl.hidden = true;
-        if (rh !== null) this.stack.push({ fl, rh: rh + found.order / members });
+        if (rh !== null) this.stack.push({ fl, rh, seq: base0!.seq, sub: found.order });
         return fl;
       };
       // (the name '' so a shape named Shape 3 in the group isn't taken for this file's own Shape 3)
