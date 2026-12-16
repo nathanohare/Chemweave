@@ -1,2 +1,2 @@
 Added: Document: with text selected, the status bar shows how many of the document's words are selected, as "12 of 340 words", for a selection in the body, a text box, a note or a table cell.
-Changed: Document: the status bar's word count now includes the words in tables, text boxes and notes, so it matches Review ▸ Word Count, and Review ▸ Word Count counts a selection inside a text box, note or table cell.
+Changed: Document: the status bar's word count now includes the words in text boxes and notes, so it matches Review ▸ Word Count, and Review ▸ Word Count counts a selection inside a text box, note or table cell.
