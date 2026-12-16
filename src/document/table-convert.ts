@@ -104,6 +104,16 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const tp = cleanPara({ ...paras[first], ...(marks.length ? { marks } : {}), spaceBefore: 0, spaceAfter: 0, firstLine: 0, indent: undefined, list: undefined, level: undefined, style: undefined, align: undefined, pageBreak: undefined });
   const N = paraFromStyle(styleOf(t, {}), {});
   const out = [...paras.slice(0, first), tp, ...(atEnd ? [N] : []), ...paras.slice(last + 1)];
+  // a section break inside the text taken in moves to the paragraph after the table, so the text
+  // after it keeps that section's page setup, and its own headers and footers when it has none
+  const inside = paras.slice(first + 1, last + 1).map((p) => p.section).filter((x) => !!x);
+  if (inside.length) {
+    const at = first + 1;
+    const ownHf = [...inside].reverse().find((x) => x.hf)?.hf;
+    const next = out[at]?.section;
+    if (!next) out[at] = { ...(out[at] ?? N), section: { ...inside[inside.length - 1], ...(ownHf ? { hf: ownHf } : {}) } };
+    else if (!next.hf && ownHf) out[at] = { ...out[at], section: { ...next, hf: ownHf } };
+  }
   return { t: { ...t, runs, paras: out, objects: { ...t.objects, [id]: { kind: 'table', table } } }, id };
 }
 

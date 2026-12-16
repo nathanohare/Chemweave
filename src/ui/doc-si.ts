@@ -223,7 +223,8 @@ export class DocSiUI {
       const ed = this.host.ed();
       const style = ed.typingStyle();
       this.host.insertObject({ kind: 'seq', name: COMPOUND, si: { '': target.key } }, 'Insert Compound Number', { bold: true });
-      ed.setStyle({ bold: style.bold });
+      // (in a table cell the number starts the cell's typing again, with a new editor)
+      this.host.ed().setStyle({ bold: style.bold });
       return;
     }
     const seq = Number(choice.as);
@@ -248,12 +249,13 @@ export class DocSiUI {
   /** A mention of compound number `seq` with `letters` after it (linking that letter to `key` when `link`). */
   private mention(seq: number, letters: string, key: string, link: boolean): void {
     const f = this.f!;
-    const ed = this.host.ed();
     // the link, the number and its letter are one step of Undo
     f.ed.together(() => {
       if (link) f.ed.update(linkNumber(f.t, seq, letters, key), 'Link Compound Number');
-      const style = ed.typingStyle();
+      const style = this.host.ed().typingStyle();
       this.host.insertObject({ kind: 'ref', target: seq }, 'Insert Compound Number', { bold: true });
+      // (the editor typed into after it: in a table cell, putting the number in starts the cell's typing again with a new one)
+      const ed = this.host.ed();
       if (letters) { ed.setStyle({ bold: true }); ed.type(letters); }
       ed.setStyle({ bold: style.bold });
     });

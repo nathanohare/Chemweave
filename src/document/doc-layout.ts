@@ -178,6 +178,8 @@ export interface TableBox {
   depth: number;
   /** How far it is moved in from the left margin when it lines up at the left (Word's indent from left). */
   indent?: number;
+  /** For a row that starts a vertically merged cell: the row after the last one that must go on the same page with it (a merged cell is drawn whole at its first row). */
+  keepTo?: Record<number, number>;
 }
 
 export { CELL_PAD, GRID_LINE, ACS_LINE } from './table-styles';
@@ -586,7 +588,7 @@ export class DocLayouter {
     const tofs = new Map<string, TocEntry[]>();
     for (const o of Object.values(t.objects)) if (o.kind === 'tof' && !tofs.has(o.name)) tofs.set(o.name, tofEntries(t, o.name, fields));
     const pageOf = (p: number) => this.tocPages[p] ?? '';
-    const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.text, pageOf(e.para)])]);
+    const listKey = (m: Map<unknown, TocEntry[]>) => [...m].map(([k, es]) => [k, es.map((e) => [e.level, e.num, e.text, pageOf(e.para), e.para])]);
     // the indexes' and tables of authorities' lines, each kind asked for worked out once
     const lists = new Map<string, ListItem[]>();
     const listOf = (o: Extract<DocObject, { kind: 'index' | 'toa' }>): ListItem[] => {
@@ -1006,9 +1008,22 @@ export class DocLayouter {
       let onPage = 0;
       while (i < pl.length) {
         let ft = lineFeet(pl[i]);
+        // a table row that starts a vertically merged cell goes to the next page with the rows the
+        // cell spans when they don't all fit (the merged cell is drawn whole with its first row),
+        // unless they wouldn't fit on a page of their own either
+        const tbk = pl[i].block !== undefined ? tables.get(pl[i].block!) : undefined;
+        if (tbk?.keepTo && hasContent) {
+          let row = 0;
+          while (i - row - 1 >= 0 && pl[i - row - 1].block === pl[i].block) row++;
+          const to = tbk.keepTo[row];
+          if (to !== undefined) {
+            const need = sum(hs.slice(i, i + to - row));
+            if (need <= textH && cursor + need > textH - footArea(ft) + 0.01) { nextColumn(); onPage = 0; }
+          }
+        }
         if (hasContent && cursor + hs[i] > textH - footArea(ft) + 0.01) {
           // its last line isn't left alone at the top of the next page either
-          if (pl.length - i === 1 && onPage >= 3) {
+          if (pl.length - i === 1 && onPage >= 3 && !tbk?.keepTo) {
             i--;
             // (the line taken back to the next page brings its own footnotes)
             ft = lineFeet(pl[i]);
@@ -1048,7 +1063,8 @@ export class DocLayouter {
 
     // endnotes after the text, in the order of their numbers, each kept whole on a page (in the
     // views without pages, the footnotes too, before them), under a short line
-    const inText = objectsInText(t.runs);
+    // (a note whose number a tracked change took out of this view is left out, as at the foot of a page)
+    const inText = objectsInText(t.runs.filter((r) => !goneInView(r, this.review)));
     const tail = (end: boolean) => inText.filter((id, i) => { const o = t.objects[id]; return o?.kind === 'note' && !!o.end === end && inText.indexOf(id) === i; });
     const lastLine = Math.max(0, lines.length - 1);
     for (const group of [only?.notesAtEnd ? tail(false) : [], tail(true)]) {
@@ -1066,6 +1082,12 @@ export class DocLayouter {
         cursor += putNote(id, ox + page.left + colX[col], pageTop(pageIdx) + page.top + cursor, textW, lastLine);
         hasContent = true;
       }
+    }
+    // every paragraph left out of view (Outline showing a level no heading has): one empty line at
+    // the end of the text, so the caret still has a place to be
+    if (!lines.length) {
+      const size = N.size;
+      lines.push({ para: Math.max(0, n - 1), start: text.length, end: text.length, y: pageTop(pageIdx) + page.top + size, ascent: size, descent: size * 0.25, size, left: ox + page.left, room: textW, x: ox + page.left, width: 0, pieces: [], last: true });
     }
     placeFeet();
     pages[pageIdx].end = lines.length;
@@ -1371,7 +1393,15 @@ export class DocLayouter {
       const v = tb.rows[r]?.[c]?.valign;
       return v === 'center' ? room / 2 : v === 'bottom' ? room : 0;
     }));
-    return { id, xs, hs, cells, drop, pads, rows: [], depth, ...(tb.indent ? { indent: tb.indent } : {}) };
+    // the rows a merged cell spans (and those of a merge that starts inside them) stay on one page
+    const keepTo: Record<number, number> = {};
+    for (const m of merged) keepTo[m.r] = Math.max(keepTo[m.r] ?? 0, m.r + m.down);
+    for (const r of Object.keys(keepTo).map(Number).sort((a, b) => a - b)) {
+      let end = keepTo[r];
+      for (let k = r + 1; k < end; k++) if (keepTo[k] !== undefined) { end = Math.max(end, keepTo[k]); delete keepTo[k]; }
+      keepTo[r] = end;
+    }
+    return { id, xs, hs, cells, drop, pads, rows: [], depth, ...(tb.indent ? { indent: tb.indent } : {}), ...(merged.length ? { keepTo } : {}) };
   }
 
   /** A table cell's text laid out in its width (`w`, the inner margins taken off). */

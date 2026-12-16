@@ -268,3 +268,22 @@ describe('#521/#955: Fill in from Crossref does not mix two articles', () => {
     expect(r.pages).toBe('7–9');
   });
 });
+
+describe('Edit Reference on a reference from a reference manager', () => {
+  const edit = async (start: Reference, doiTo: string) => {
+    document.body.replaceChildren();
+    const out = editReference(start, 'Edit Reference', citeFormat('acs'), async () => start);
+    const d = document.querySelector<HTMLDialogElement>('dialog.ref-edit')!;
+    const doi = [...d.querySelectorAll<HTMLInputElement>('input')].find((i) => i.value === start.doi)!;
+    doi.value = doiTo;
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    return (await out)!;
+  };
+  const managed = () => ref('a', 'Old article', { doi: '10.1000/old1', live: { app: 'zotero', id: '1234', uris: ['http://zotero.org/users/1/items/ABCD1234'] } });
+  it('is no longer linked to the manager\'s item when its DOI is changed to another paper\'s', async () => {
+    expect((await edit(managed(), '10.1000/new2')).live).toBeUndefined();
+  });
+  it('stays linked when the DOI is the same', async () => {
+    expect((await edit(managed(), '10.1000/OLD1')).live?.id).toBe('1234');
+  });
+});

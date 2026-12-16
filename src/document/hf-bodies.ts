@@ -223,6 +223,54 @@ export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>
   return out;
 }
 
+/**
+ * Header & Footer ▸ Plain Text: every header and footer of `hf` as plain left, centre and right
+ * text, its pictures, tables and formatting taken out but its text kept (also text typed into a
+ * header that holds a picture, which is kept only in its body). A page number stays where the
+ * plain header has it.
+ */
+export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects'>, textW: number): HeaderFooter {
+  let out: HeaderFooter = { ...hf };
+  for (const key of HF_KEYS) {
+    const body = out.bodies?.[key];
+    if (!body) continue;
+    // as it is, when it is plain already (the page number may have moved)
+    const exact = bodyAsZones(body, t, out, key, textW);
+    if (exact) { out = exact; continue; }
+    const parts = ['', '', ''];
+    let zone = 0;
+    const prefix = out.prefix ?? '';
+    for (const r of body.runs) {
+      if (r.obj !== undefined) {
+        const o = t.objects[r.obj];
+        // (the text put before a page number goes with it)
+        if (o?.kind === 'field' && o.code === 'page') {
+          const p = parts[zone];
+          parts[zone] = (prefix && p.endsWith(prefix) ? p.slice(0, p.length - prefix.length) : p).replace(/ $/, '');
+        }
+        continue;
+      }
+      for (const ch of r.text) {
+        if (ch === '\t' && zone < 2) { zone++; continue; }
+        parts[zone] += ch === '\n' || ch === '\t' ? ' ' : ch;
+      }
+    }
+    const zones = parts.map((x) => x.replace(/\s+/g, ' ').trim()) as [string, string, string];
+    const kind = kindOf(key);
+    if (key === kind) out = { ...out, [kind]: zones };
+    else {
+      const set = key.startsWith('first') ? 'first' : 'even';
+      const z: HfZones = out[set] ?? { header: ['', '', ''], footer: ['', '', ''] };
+      out = { ...out, [set]: { ...z, [kind]: zones } };
+    }
+    const bodies = { ...out.bodies };
+    delete bodies[key];
+    if (Object.keys(bodies).length) out.bodies = bodies; else delete out.bodies;
+  }
+  delete out.bodies;
+  return out;
+}
+
 /** A ready-made header or footer (Header ▾ and Footer ▾): its left, centre and right text ({title} and {author} from Insert ▸ Quick Parts ▸ Document Properties…) and where the page number goes (-1: none). */
 export interface HfPreset { kind: 'header' | 'footer'; name: string; zones: [string, string, string]; number: number; prefix?: string }
 

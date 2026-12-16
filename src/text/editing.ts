@@ -12,7 +12,7 @@ import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInL
 import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackedReplace, trackingFormatting } from '../document/revisions';
-import { linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
+import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
 import { paintParas, paintRange, paintRuns, paraLook, picksParagraph, runLook, type TextLook } from '../format-painter';
 
 /** A styled text with its paragraph formatting: what a caption, a text box or a slide holds. */
@@ -578,6 +578,17 @@ export class TextEditing {
     let start = this.start, end = this.end;
     const here = this.collapsed ? this.linkHere() : null;
     if (here) { start = here.start; end = here.end; }
+    // with Track Changes on, new or changed link text is a tracked insertion (and the old text a
+    // tracked deletion), as typing it would be
+    const who = this.track?.();
+    const newText = start === end ? text || link.replace(/^mailto:/i, '') : text;
+    if (who && newText !== undefined && newText !== this.text.slice(start, end)) {
+      const style = start === end ? { ...this.typingStyle(), link: undefined } : rt.typingStyle(this.t.runs, start, end, {});
+      const got = trackedReplace(this.t, start, end, newText ? [{ ...style, link, ...LINK_LOOK, text: newText }] : [], undefined, who);
+      this.keptLast = got.kept;
+      this.commit('link', got.t, start === end || this.collapsed ? got.caret : got.caret - newText.length, got.caret);
+      return;
+    }
     if (start === end) {
       const shown = text || link.replace(/^mailto:/i, '');
       const style = { ...this.typingStyle(), link: undefined };

@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+//
+// Document mode fixes from one batch of review findings, run in the document window (each
+// describe block names what was wrong).
+
+import { describe, it, expect, vi } from 'vitest';
+
+// (Insert Citation's window answers with the second reference)
+// (the traced picture as made: a stand-in, its drawing recorded below)
+vi.mock('../src/ui/trace', async (orig) => ({ ...(await orig<object>()), traceImage: () => ({ traced: true }) }));
+vi.mock('../src/ui/references-dialog', async (orig) => ({ ...(await orig<object>()), chooseReferences: async () => ['r-b'] }));
+import { docMode } from './doc-mode-harness';
+import { objectRun, type DocText } from '../src/document/document';
+import { revText } from '../src/document/revisions';
+import * as rt from '../src/richtext';
+import type { TextRun } from '../src/model';
+import { TextEditing } from '../src/text/editing';
+import { DocSiUI, type DocSiHost } from '../src/ui/doc-si';
+
+type Private = { startCell(id: number, r: number, c: number): boolean; startBox(id: number): boolean; stopBox(): void };
+const rev = (kind: 'ins' | 'del') => revText({ kind, author: 'Researcher', date: '2026-12-16T10:00:00Z' });
+const cellRuns = (t: DocText, id: number, r: number, c: number): TextRun[] => (t.objects[id] as { table: { rows: { runs: TextRun[] }[][] } }).table.rows[r][c].runs;
+
+describe('Accept and Reject in a table cell', () => {
+  it('decide the cell\'s change, not one selected in the text before the cell was clicked', async () => {
+    const table = { cols: [100, 100], head: 0, rows: [[{ runs: [{ text: 'Yield ' }, { text: '95%', rev: rev('ins') }] }, { runs: [{ text: 'B' }] }]] };
+    const { dm, f } = await docMode({ runs: [{ text: 'Body ' }, { text: 'added', rev: rev('ins') }, { text: '\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 2: { kind: 'table', table } } as never });
+    // the body's change selected, then the cell typed in
+    f.ed.select(5, 10);
+    (dm as never as Private).startCell(2, 0, 0);
+    f.textEd.select(6, 9);
+    dm.run('reject-change');
+    expect(rt.plainText(cellRuns(f.t, 2, 0, 0))).toBe('Yield ');
+    // the body's change is still there
+    expect(f.t.runs.some((r) => r.rev && r.text === 'added')).toBe(true);
+  }, 60000);
+});
+
+describe('a compound number\'s letter put in a table cell', () => {
+  it('is typed into the cell\'s typing as it is after the number went in (the cell starts its typing again then)', () => {
+    const make = (text: string) => new TextEditing({ runs: [{ text }], justify: 'left' }, { size: 10 }, (x, z) => x.length * z * 0.5, 10);
+    const body = make('Body');
+    const before = make('Cell ');
+    const after = make('Cell \uFFFC');
+    after.setCaret(6);
+    let current = before;
+    const host = {
+      file: () => ({ ed: body, t: {} }),
+      ed: () => current,
+      insertObject: () => { current = after; return 5; },
+      flash: () => undefined, focus: () => undefined, si: () => null,
+    } as unknown as DocSiHost;
+    (new DocSiUI(host) as unknown as { mention(seq: number, letters: string, key: string, link: boolean): void }).mention(5, 'a', 'k', false);
+    expect(after.text).toBe('Cell \uFFFCa');
+    expect(before.text).toBe('Cell ');
+  });
+});
+
+describe('Plain Text for headers and footers', () => {
+  it('keeps the text of a header that held a picture, taking out only the picture', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Body' }], paras: [{}] });
+    const hf = { ...f.t.hf, header: ['Old title', '', ''] as [string, string, string], bodies: { header: { runs: [{ text: 'New title' }, objectRun(7, {}), { text: '\tDraft' }] } } };
+    f.ed.update({ ...f.t, hf, objects: { ...f.t.objects, 7: { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 } } } as never, 'Set up');
+    dm.run('hf-plain');
+    expect(f.t.hf.bodies).toBeUndefined();
+    expect(f.t.hf.header).toEqual(['New title', 'Draft', '']);
+  }, 60000);
+});
+
+const clipEvent = (kind: string, data: Record<string, string> = {}) => {
+  const set: Record<string, string> = {};
+  const e = new Event(kind, { bubbles: true, cancelable: true });
+  Object.defineProperty(e, 'clipboardData', { value: { setData: (k: string, v: string) => { set[k] = v; }, getData: (k: string) => data[k] ?? '' } });
+  return { e, set };
+};
+
+describe('Cut and Paste in a header', () => {
+  it('brings back the header\'s picture with its text', async () => {
+    const { dm, f, ta } = await docMode({ runs: [{ text: 'Body' }], paras: [{}] });
+    const hf = { ...f.t.hf, bodies: { header: { runs: [{ text: 'Logo ' }, objectRun(7, {}), { text: ' Lab' }] } } };
+    f.ed.update({ ...f.t, hf, objects: { ...f.t.objects, 7: { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 } } } as never, 'Set up');
+    expect((dm as never as Private & { startHf(page: number, kind: string): boolean }).startHf(0, 'header')).toBe(true);
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const cut = clipEvent('cut');
+    ta.dispatchEvent(cut.e);
+    expect(ed.t.runs.some((r) => r.obj !== undefined)).toBe(false);
+    ta.dispatchEvent(clipEvent('paste', cut.set).e);
+    await new Promise((r) => setTimeout(r, 0));
+    const runs = f.box!.ed.t.runs;
+    const id = runs.find((r) => r.obj !== undefined)?.obj;
+    expect(id === undefined ? undefined : f.t.objects[id]?.kind).toBe('picture');
+    expect(rt.plainText(runs.filter((r) => r.obj === undefined))).toBe('Logo  Lab');
+  }, 60000);
+});
+
+describe('Insert Citation in a table cell', () => {
+  it('puts a citation in the cell and leaves a citation picked in the text before as it was', async () => {
+    const { blankRef } = await import('../src/document/references');
+    const table = { cols: [100, 100], head: 0, rows: [[{ runs: [{ text: 'Cell' }] }, { runs: [{ text: 'B' }] }]] };
+    const { dm, f } = await docMode({
+      runs: [{ text: 'Body' }, objectRun(1, { sup: true }), { text: '\n' }, objectRun(2, {})], paras: [{}, {}],
+      references: [blankRef('article', 'r-a'), blankRef('article', 'r-b')],
+      objects: { 1: { kind: 'cite', refs: ['r-a'] }, 2: { kind: 'table', table } } as never,
+    });
+    // the body's citation picked, then the cell typed in
+    f.ed.select(4, 5);
+    (dm as never as Private).startCell(2, 0, 0);
+    f.textEd.setCaret(4);
+    dm.run('insert-citation');
+    await vi.waitFor(() => expect(cellRuns(f.t, 2, 0, 0).some((r) => r.obj !== undefined)).toBe(true));
+    expect((f.t.objects[1] as { refs: string[] }).refs).toEqual(['r-a']);
+    const id = cellRuns(f.t, 2, 0, 0).find((r) => r.obj !== undefined)!.obj!;
+    expect((f.t.objects[id] as { refs: string[] }).refs).toEqual(['r-b']);
+  }, 60000);
+});
+
+describe('Trace on a structure made from a turned or mirrored picture', () => {
+  it('draws the picture turned and flipped as it was shown, as the structures were', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Body' }], paras: [{}] });
+    const picture = { kind: 'picture', src: 'data:image/png;base64,', w: 100, h: 50, rot: 90, flipH: true };
+    const o = { kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, fromPicture: { picture, at: { x: 10, y: 20, w: 100, h: 50 }, style: 'acs', parts: [], px: { w: 100, h: 50 }, trace: { on: true } } };
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, 3: o } } as never, 'Set up');
+    const calls: string[] = [];
+    const ctx = new Proxy({}, { get: (_t, k) => (...a: unknown[]) => { calls.push(`${String(k)}(${a.filter((x) => typeof x === 'number').map((x) => Math.round((x as number) * 1000) / 1000).join(',')})`); } }) as CanvasRenderingContext2D;
+    (dm as unknown as { originalPictures: string }).originalPictures = 'all';
+    (dm as unknown as { paintTrace(c: CanvasRenderingContext2D, id: number, px: number, again: () => void): void }).paintTrace(ctx, 3, 1, () => undefined);
+    // about the middle (60, 45): a quarter turn, mirrored left to right, drawn centred there
+    expect(calls).toEqual(['save()', 'translate(60,45)', `rotate(${Math.round((Math.PI / 2) * 1000) / 1000})`, 'scale(-1,1)', 'drawImage(-50,-25,100,50)', 'restore()']);
+  }, 60000);
+});

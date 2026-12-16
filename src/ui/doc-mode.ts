@@ -106,7 +106,7 @@ import { PLACE_MARGIN, type InPlace } from './in-place';
 import { FigureOffer } from './doc-figure-offer';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
-import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
+import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
 import type { FieldCode } from '../document/fields';
 import { docPagePrefs } from './mode-prefs';
 import { popupMenu } from './sheet-view';
@@ -238,7 +238,7 @@ const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$)/;
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$|(accept|reject)-change$|(next|prev)-change$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -1742,8 +1742,10 @@ export class DocumentMode {
   /** A citation or bibliography picked on its own (a selection of just its character). */
   private pickedField<K extends 'cite' | 'bib' | 'toc' | 'tof' | 'index' | 'toa' | 'note'>(kind: K): { id: number; o: Extract<DocObject, { kind: K }> } | null {
     const f = this.file;
-    if (!f || f.ed.end - f.ed.start !== 1) return null;
-    const id = rt.sliceRuns(f.ed.t.runs, f.ed.start, f.ed.end)[0]?.obj;
+    // (in the table cell, note or header typed into, when one is: not the text's selection from before)
+    const ed = f?.textEd;
+    if (!f || !ed || ed.end - ed.start !== 1) return null;
+    const id = rt.sliceRuns(ed.t.runs, ed.start, ed.end)[0]?.obj;
     const o = id !== undefined ? f.t.objects[id] : undefined;
     return o?.kind === kind ? { id: id!, o: o as Extract<DocObject, { kind: K }> } : null;
   }
@@ -2263,6 +2265,35 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- clipboard
 
+  /**
+   * This window's own copy of what was copied (its figures, fields, citations and their references
+   * with it), kept here and put on the clipboard beside the text, so a paste here brings them back.
+   */
+  private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer): void {
+    const objects: Record<number, DocObject> = {};
+    // with the structures in any table's cells
+    const add = (id: number) => {
+      const o = f.t.objects[id];
+      if (!o || objects[id]) return;
+      objects[id] = o;
+      for (const x of innerObjects(o)) add(x);
+    };
+    for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
+    // citations bring the references they cite, so they work when pasted into another document
+    const cited = new Set(Object.values(objects).flatMap((o) => (o.kind === 'cite' ? o.refs : [])));
+    const references = (f.t.references ?? []).filter((r) => cited.has(r.id));
+    // (comments stay with the words they are on: a copy doesn't bring them)
+    const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
+    const from = this.docKey(f);
+    // (a chart's kept workbook is left off what goes on the clipboard, withoutBook, but kept in this
+    // window's copy: a chart cut and pasted back here is moved, and keeps the workbook its file came with,
+    // as a drawing's chart does, ownDrawing)
+    const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
+    this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from });
+    try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
+  }
+
   private copy(e: ClipboardEvent, cut: boolean): void {
     e.preventDefault();
     const f = this.file;
@@ -2276,8 +2307,12 @@ export class DocumentMode {
       const sel = shownOnly(picked, f.review);
       // (other programs get the numbers a list shows here, copied from partway down too)
       const shown = shownOnly({ runs: picked.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], picked.paras) }, f.review);
-      e.clipboardData.setData('text/plain', richToPlain(shown));
+      const plain = richToPlain(shown);
+      e.clipboardData.setData('text/plain', plain);
       e.clipboardData.setData('text/html', richToHtml(shown, { defaultSize: 11, ownParas: sel.paras }));
+      // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
+      // puts it back (a cut header keeps its picture)
+      if (picked.runs.some((r) => r.obj !== undefined)) this.keepOwnCopy(f, picked, plain, e.clipboardData);
       if (cut) ed.replaceSelection([], undefined, 'cut');
       return;
     }
@@ -2346,28 +2381,7 @@ export class DocumentMode {
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
     e.clipboardData.setData('text/html', table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } }));
-    const objects: Record<number, DocObject> = {};
-    // with the structures in any table's cells
-    const add = (id: number) => {
-      const o = f.t.objects[id];
-      if (!o || objects[id]) return;
-      objects[id] = o;
-      for (const x of innerObjects(o)) add(x);
-    };
-    for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
-    // citations bring the references they cite, so they work when pasted into another document
-    const cited = new Set(Object.values(objects).flatMap((o) => (o.kind === 'cite' ? o.refs : [])));
-    const references = (f.t.references ?? []).filter((r) => cited.has(r.id));
-    // (comments stay with the words they are on: a copy doesn't bring them)
-    const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
-    const from = this.docKey(f);
-    // (a chart's kept workbook is left off what goes on the clipboard, withoutBook, but kept in this
-    // window's copy: a chart cut and pasted back here is moved, and keeps the workbook its file came with,
-    // as a drawing's chart does, ownDrawing)
-    const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
-    this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
-    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from });
-    try { e.clipboardData.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
+    this.keepOwnCopy(f, sel, plain, e.clipboardData);
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
@@ -2445,6 +2459,8 @@ export class DocumentMode {
       // and it has no text, so the older text still on the clipboard is not pasted into the text box)
       if (refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
       const box = f.box;
+      // this window's own copy with figures or fields in it (a header's logo or page number cut): with them
+      if (own && !plain && own.runs.some((r) => r.obj !== undefined)) { this.pasteOwnInBox(own); return; }
       const read = e ? null : await this.host.readPaste(null);
       if (f.box !== box) return;
       const h = plain ? '' : html || read?.html || '';
@@ -2535,6 +2551,30 @@ export class DocumentMode {
   }
 
   /** Paste text copied in a document here, with new ids for its figures and fields. */
+  /**
+   * This window's own copy pasted into the header, footer, note or text box typed into: its
+   * figures and fields with it, as far as such a box holds them (no tables, text boxes, notes or
+   * lists of the document's; in a header or footer no citations or equations either, as Insert
+   * puts there), the rest as its text.
+   */
+  private pasteOwnInBox(own: OwnCopy): void {
+    const f = this.file!;
+    const b = f.box!;
+    const { ids, objects } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
+    const never = ['table', 'textbox', 'bib', 'toc', 'tof', 'index', 'toa', 'note', ...(b.hf ? ['cite', 'math'] : [])];
+    const runs = own.runs.flatMap((r): TextRun[] => {
+      if (r.obj === undefined) return r.text.includes(OBJECT_CHAR) ? [] : [r];
+      const id = ids.get(r.obj);
+      return id !== undefined && !never.includes(objects[id]?.kind) ? [{ ...r, obj: id }] : [];
+    });
+    const have = new Set((f.t.references ?? []).map((r) => r.id));
+    const adding = (own.references ?? []).filter((r) => !have.has(r.id));
+    f.ed.update({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, 'paste');
+    // (the box's text joins the paste's step of Undo)
+    b.recorded = true;
+    b.ed.replace(b.ed.start, b.ed.end, rt.normalizeRuns(runs), own.paras.length > 1 ? own.paras : undefined, 'edit');
+  }
+
   private pasteOwn(own: OwnCopy): void {
     const f = this.file!;
     const { ids, objects } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
@@ -4926,7 +4966,8 @@ export class DocumentMode {
     if (!f) return;
     const sec = this.section();
     if (!sec.hf.bodies) { this.host.flash('This section\'s header and footer are plain text already.'); return; }
-    this.setSection((now) => { const { bodies: _b, ...hf } = now.hf; return { hf }; }, 'Plain Header and Footer');
+    // (the text typed into each is kept: only pictures, tables and formatting are taken out)
+    this.setSection((now) => ({ hf: plainHf(now.hf, f.t, Math.max(36, now.page.w - now.page.left - now.page.right)) }), 'Plain Header and Footer');
   }
 
   /** Layout > Hyphenation > Hyphenation Options: on or off, the hyphenation zone, how many hyphens in a row, and words in capitals. */
@@ -5369,7 +5410,16 @@ export class DocumentMode {
     if (!look.on) return;
     const k = px * (window.devicePixelRatio || 1);
     const img = traceImage(fp.picture.src, fp.picture.crop, look, fp.at.w * k, fp.at.h * k, again);
-    if (img) ctx.drawImage(img, fp.at.x, fp.at.y, fp.at.w, fp.at.h);
+    if (!img) return;
+    // turned and flipped as the picture was shown, about its middle, as the structures were (turnedLike)
+    const pic = fp.picture;
+    if (!pic.rot && !pic.flipH && !pic.flipV) { ctx.drawImage(img, fp.at.x, fp.at.y, fp.at.w, fp.at.h); return; }
+    ctx.save();
+    ctx.translate(fp.at.x + fp.at.w / 2, fp.at.y + fp.at.h / 2);
+    ctx.rotate(((pic.rot ?? 0) * Math.PI) / 180);
+    ctx.scale(pic.flipH ? -1 : 1, pic.flipV ? -1 : 1);
+    ctx.drawImage(img, -fp.at.w / 2, -fp.at.h / 2, fp.at.w, fp.at.h);
+    ctx.restore();
   }
 
   /** Review > Original Pictures: the pictures kept with figures shown beside them always, only while the figure is drawn in, or never. */
@@ -5757,7 +5807,7 @@ export class DocumentMode {
     if (!refs || this.file !== f) return;
     if (cur && f.t.objects[cur.id]?.kind === 'cite') {
       ed.update({ ...f.t, objects: { ...f.t.objects, [cur.id]: { kind: 'cite', refs } } } as DocText, 'Edit Citation');
-      ed.setCaret(ed.end);
+      f.textEd.setCaret(f.textEd.end);
       return;
     }
     // (the text typed in: the table cell's, when it is being typed in)

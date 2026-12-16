@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+//
+// Document mode fixes from one batch of review findings (each describe block names what was wrong).
+
+import { describe, it, expect } from 'vitest';
+import { DocLayouter } from '../src/document/doc-layout';
+import { newDocument, noteStyle, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
+import { decide, revText } from '../src/document/revisions';
+import { TextEditing } from '../src/text/editing';
+import { askLink } from '../src/ui/links-ui';
+import { tocMark } from '../src/document/toc';
+import { chargeDigitEdits } from '../src/text/charge-digits';
+import { caretPos, placeAt } from '../src/text/layout';
+import { hiddenParas, newOutline } from '../src/document/doc-views';
+import { textToTable } from '../src/document/table-convert';
+import { sectionsOf } from '../src/document/sections';
+import * as rt from '../src/richtext';
+import type { ParaStyle, TableData, TextRun } from '../src/model';
+
+const measure = (t: string, s: number) => t.length * s * 0.5;
+const layouter = () => new DocLayouter({ measure, drawingSize: () => ({ w: 10, h: 10 }) });
+const rev = (kind: 'ins' | 'del') => revText({ kind, author: 'Researcher', date: '2026-12-16T10:00:00Z' });
+
+describe('endnotes a tracked change deleted', () => {
+  /** Two paragraphs, each ending in an endnote's number; the first number is a tracked deletion. */
+  function doc(): DocText {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const ns = runStyleOf(noteStyle(d));
+    const objects: Record<number, DocObject> = {
+      1: { kind: 'note', end: true, runs: [{ ...ns, text: 'Deleted endnote.' }] },
+      2: { kind: 'note', end: true, runs: [{ ...ns, text: 'Kept endnote.' }] },
+    };
+    const runs: TextRun[] = [{ ...n, text: 'First.' }, { ...objectRun(1, { ...n, sup: true }), rev: rev('del') }, { ...n, text: '\nSecond.' }, objectRun(2, { ...n, sup: true })];
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    return { ...d, runs: rt.normalizeRuns(runs), paras: [N, N], objects };
+  }
+  it('No Markup leaves the deleted endnote out; All Markup still shows it', () => {
+    const L = layouter();
+    L.review = { mode: 'none' };
+    const none = L.layout(doc());
+    expect(none.notes.has(1)).toBe(false);
+    expect(none.notes.has(2)).toBe(true);
+    const A = layouter();
+    A.review = { mode: 'all' };
+    expect(A.layout(doc()).notes.has(1)).toBe(true);
+  });
+});
+
+describe('changing a link\'s text with Track Changes on', () => {
+  const make = (text: string) => {
+    const ed = new TextEditing({ runs: [{ text }], justify: 'left' }, { size: 10 }, (s, z) => s.length * z * 0.5, 10);
+    ed.track = () => ({ author: 'Researcher', date: '2026-12-16T10:00:00Z' });
+    return ed;
+  };
+  it('marks the old text deleted and the new text inserted, so Reject puts the old text back', () => {
+    const ed = make('Add 5 mg now');
+    ed.select(4, 8);
+    ed.setLink('https://example.com', '50 mg');
+    expect(ed.text).toBe('Add 5 mg50 mg now');
+    expect(ed.t.runs.filter((r) => r.rev).map((r) => [r.rev!.split('|')[0], r.text])).toEqual([['del', '5 mg'], ['ins', '50 mg']]);
+    expect(ed.t.runs.find((r) => r.text === '50 mg')?.link).toBe('https://example.com');
+    expect(rt.plainText(decide(ed.t, false).runs)).toBe('Add 5 mg now');
+    expect(rt.plainText(decide(ed.t, true).runs)).toBe('Add 50 mg now');
+  });
+  it('a link typed at the caret is a tracked insertion', () => {
+    const ed = make('See ');
+    ed.setCaret(4);
+    ed.setLink('https://example.com', 'here');
+    expect(ed.text).toBe('See here');
+    expect(rt.plainText(decide(ed.t, false).runs)).toBe('See ');
+  });
+});
+
+describe('Convert Text to Table over a section break', () => {
+  it('keeps the section that started inside the text for the text after the table', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const wide = { ...d.page, w: 842, h: 595 };
+    const hf = { ...d.hf, header: ['', 'Landscape part', ''] as [string, string, string] };
+    const t: DocText = {
+      ...d, runs: [{ ...n, text: 'Intro\nA\tB\nC\tD\nAfter' }],
+      paras: [N, N, { ...N, section: { kind: 'nextPage', page: wide, hf } }, N],
+    };
+    expect(sectionsOf(t).map((s) => s.page.w)).toEqual([d.page.w, 842]);
+    const got = textToTable(t, 1, 2, { sep: 'tab', width: 400 }).t;
+    const secs = sectionsOf(got);
+    expect(secs).toHaveLength(2);
+    expect(secs[1].page.w).toBe(842);
+    expect(secs[1].hf.header[1]).toBe('Landscape part');
+  });
+});
+
+describe('a vertically merged table cell near the foot of a page', () => {
+  it('goes to the next page with all the rows it spans, so none of its text is cut off', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const table: TableData = {
+      cols: [120, 120], head: 0, lines: 'grid',
+      rows: [
+        [{ runs: [{ text: 'Merged line one\nline two\nline three\nline four\nline five\nline six' }], rowSpan: 3 }, { runs: [{ text: 'a' }] }],
+        [{ runs: [] }, { runs: [{ text: 'b' }] }],
+        [{ runs: [] }, { runs: [{ text: 'c' }] }],
+      ],
+    };
+    let split = 0;
+    for (let k = 20; k < 60; k++) {
+      const runs: TextRun[] = [{ ...n, text: 'Filler\n'.repeat(k) }, objectRun(1, n), { ...n, text: '\nAfter' }];
+      const t: DocText = { ...d, runs: rt.normalizeRuns(runs), paras: Array(k + 2).fill(N), objects: { 1: { kind: 'table', table } } };
+      const lay = layouter().layout(t);
+      const tb = lay.tables.get(1)!;
+      if (new Set(tb.rows.map((r) => r.page)).size > 1) split++;
+    }
+    expect(split).toBe(0);
+  });
+});
+
+describe('Outline view showing a level no heading has', () => {
+  it('still has a line for the caret, so moving it does not fail', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const t: DocText = { ...d, runs: [{ ...n, text: 'Body one\nBody two' }], paras: [N, N] };
+    const hidden = hiddenParas(t, { ...newOutline(), level: 1 });
+    expect([...hidden]).toEqual([0, 1]);
+    const lay = layouter().layout(t, { hidden, notesAtEnd: true });
+    expect(lay.text.lines.length).toBeGreaterThan(0);
+    expect(() => caretPos(lay.text, 3)).not.toThrow();
+    expect(() => placeAt(lay.text, 10, 10)).not.toThrow();
+  });
+});
+
+describe('Raise Charge Digits and a count ending in 1', () => {
+  it('leaves the 1 as part of the count (a charge of 1 has no digit)', () => {
+    // (sucrose, C12H22O11: PubChem CID 5988; IUPAC Red Book 2005, IR-3.4: a charge of 1 is written as the sign alone)
+    expect(chargeDigitEdits('C12H22O11+', () => false)).toEqual([]);
+    // (sulfate, SO4 2-: PubChem CID 1117: the 2 is still raised with its sign)
+    expect(chargeDigitEdits('SO42-', () => false).map((e) => e.start)).toEqual([3, 4]);
+  });
+});
+
+describe('table of contents links after a paragraph is added above a heading', () => {
+  it('go to the heading where it now is, not to the paragraph that was there', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const H: ParaStyle = paraFromStyle(d.styles.Heading1, {});
+    const make = (extra: boolean): DocText => ({
+      ...d,
+      runs: rt.normalizeRuns([objectRun(1, n), { ...n, text: `\nIntro\n${extra ? 'Added\n' : ''}Results` }]),
+      paras: extra ? [N, N, N, H] : [N, N, H],
+      objects: { 1: { kind: 'toc', levels: 3 } },
+    });
+    const L = layouter();
+    const links = (t: DocText) => {
+      L.layout(t);
+      const lay = L.layout(t);
+      return lay.text.lines.filter((l) => l.block === 1).flatMap((l) => l.pieces.map((g) => g.link)).filter((x) => x);
+    };
+    expect(links(make(false))).toContain(`#${tocMark(2)}`);
+    const after = links(make(true));
+    expect(after).toContain(`#${tocMark(3)}`);
+    expect(after).not.toContain(`#${tocMark(2)}`);
+  });
+});
+
+describe('Edit Link on a link to a hidden bookmark', () => {
+  it('keeps the link going to the bookmark when only the text is changed', async () => {
+    (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal = function (this: HTMLDialogElement) { this.open = true; };
+    (HTMLDialogElement.prototype as unknown as { close: () => void }).close = function (this: HTMLDialogElement) { this.open = false; };
+    document.body.replaceChildren();
+    const got = askLink({ link: '#_Ref123456', text: 'Table 1', places: [{ link: '#_top', label: 'Top of the document' }, { link: '#Results', label: 'Results', depth: 1 }] });
+    const d = document.querySelector<HTMLDialogElement>('dialog.link-dialog')!;
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    expect(await got).toEqual({ link: '#_Ref123456', text: 'Table 1' });
+  });
+});

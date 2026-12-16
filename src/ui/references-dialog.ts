@@ -135,6 +135,10 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
       r.typed = custom ? typed.value : undefined;
       const out = cleanRef(r as Partial<Reference>);
       if (!custom) delete out.typed;
+      // another DOI is another paper: no longer the reference manager's item it came from, whose
+      // id a Word file's citation would otherwise carry with this paper's details (and Zotero or
+      // Mendeley would put the old paper back on Refresh)
+      if (out.live && start.doi && out.doi.toLowerCase() !== normaliseDoi(start.doi).toLowerCase()) delete out.live;
       return out;
     };
     const sync = () => {
