@@ -102,9 +102,18 @@ export function readMapping(doc: Doc, text: string, steps: number): MorphStep[] 
     if (b.shifts !== undefined && !twos(b.shifts)) throw new MappingFileError(`${where} lists its shifts in the wrong form.`);
     if (b.slides !== undefined && !twos(b.slides)) throw new MappingFileError(`${where} lists its slides in the wrong form.`);
   }
-  return blocks.map((b) => {
+  const nn = (id: number) => atomNumbers(doc).get(id);
+  return blocks.map((b, i) => {
     const m: MorphStep = {};
-    if (b.pairs && Object.keys(b.pairs).length) m.pairs = Object.entries(b.pairs).map(([x, y]) => [at(x), at(y)]);
+    if (b.pairs && Object.keys(b.pairs).length) {
+      m.pairs = Object.entries(b.pairs).map(([x, y]) => [at(x), at(y)]);
+      // (two starting atoms paired with one product atom would make the whole step fail when it is run: said here instead)
+      const ends = new Set<number>();
+      for (const [, e] of m.pairs) {
+        if (ends.has(e)) throw new MappingFileError(`${blocks.length > 1 ? `Step ${i + 1} of the file` : 'The file'} pairs two atoms with atom ${nn(e)}.`);
+        ends.add(e);
+      }
+    }
     if (b.exact) m.exact = true;
     if (b.shifts?.length) m.shifts = b.shifts.map(([bond, d]) => [...pair(bond), at(d)] as [number, number, number]);
     if (b.slides?.length) m.slides = b.slides.map(([s, t]) => [pair(s), pair(t)]);

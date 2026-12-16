@@ -19,6 +19,8 @@ import {
   ENERGY_PRESETS,
   PATH_COLOURS,
   isTsLabel,
+  isTsParts,
+  nextTsName,
   withoutTsMarks,
   type EnergyBracket,
   type EnergyDash,
@@ -854,7 +856,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             syncingMirror = true;
             try {
               if (document.activeElement !== selNameField.el) selNameField.setParts(f.parts());
-              const isTs = isTsLabel(f.text());
+              const isTs = isTsParts(f.parts());
               ddaggerBtn.setAttribute('aria-pressed', String(isTs));
               ddaggerBtn.classList.toggle('active', isTs);
             } finally {
@@ -1328,11 +1330,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     // Smart ghost + insertion along reaction coordinate
     const nextStateLabel = (pathIdx: number, suggestTs: boolean, atEnd: boolean): string => {
       const existing = new Set(rows.map((r) => (r[pathIdx]?.label ?? '').trim()).filter(Boolean));
-      if (suggestTs) {
-        if (!existing.has('TS‡') && ![...existing].some((s) => /^TS\d*‡$/.test(s))) return 'TS‡';
-        for (let k = 1; k <= 99; k++) if (!existing.has(`TS${k}‡`)) return `TS${k}‡`;
-        return 'TS‡';
-      }
+      if (suggestTs) return nextTsName(existing);
       if (atEnd && !existing.has('P')) return 'P';
       if (!existing.has('Int') && ![...existing].some((s) => /^Int\d+$/.test(s))) return 'Int';
       for (let k = 1; k <= 99; k++) if (!existing.has(`Int${k}`)) return `Int${k}`;
@@ -2052,7 +2050,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
       let nextParts: LabelPart[];
       // the same test the button's pressed state uses: a mark anywhere (TS‡ (syn)) is taken out, but not a ‡ inside a name (a‡b)
-      if (isTsLabel(plain)) {
+      if (isTsParts(curParts)) {
         nextParts = withoutTsMarks(curParts);
         // (a label that was only marks, "‡", keeps a name rather than going blank)
         if (!nextParts.some((p) => p.text.trim())) nextParts = [{ text: 'TS' }];

@@ -162,6 +162,11 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
         return true;
       });
     }
+    // (a shift or slide whose atoms now collapse, one atom named twice, could never be resolved: it goes)
+    if (next.shifts && m.shifts?.some((sh) => sh.includes(drop))) next.shifts = next.shifts.filter((sh) => new Set(sh).size === 3);
+    if (next.slides && m.slides?.some((sl) => sl.some((e) => e.includes(drop)))) next.slides = next.slides.filter(([[a, b], [c, d]]) => a !== b && c !== d);
+    if (next.shifts && !next.shifts.length) delete next.shifts;
+    if (next.slides && !next.slides.length) delete next.slides;
     return JSON.stringify(next) === JSON.stringify(m) ? m : next;
   };
   for (const a of [...doc.atoms.values()]) if (a.id !== drop && a.turnMorph && morph(a.turnMorph) !== a.turnMorph) doc.updateAtom(a.id, { turnMorph: morph(a.turnMorph) });

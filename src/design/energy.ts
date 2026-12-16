@@ -658,34 +658,58 @@ export function joinDash(d: Pick<EnergyData, 'style'>, p: Pick<EnergyPath, 'dash
   return p.dash ?? (d.style === 'levels' ? 'dashed' : 'solid');
 }
 
+/** The pieces of a name that tell a mark from part of a name: text, and whether it is raised or lowered. */
+type Pieces = { text: string; sub?: boolean; sup?: boolean }[];
+
 /**
- * Where the ‡ that mark a transition state are in a label (as characters, counted by code point):
- * every ‡ but one between a letter or digit and a letter ("a‡b"), which is part of a name. A ‡ before
- * a digit is a mark ("TS‡2", the second transition state).
+ * Where the ‡ that mark a transition state are in a name given as pieces (as characters, counted by code
+ * point): every ‡ but one between a letter or digit and a letter set level with it ("a‡b"), which is part
+ * of a name. A ‡ before a digit is a mark ("TS‡2", the second transition state), and so is one followed
+ * by a raised or lowered letter (TS^{‡}_{a}).
  */
-export function tsMarkPlaces(label: string): number[] {
-  const at: number[] = [];
-  const cs = [...label];
+function tsMarksIn(pieces: Pieces): number[] {
+  const cs = pieces.flatMap((r) => [...r.text].map((c) => ({ c, level: !r.sub && !r.sup })));
   const before = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
-  const after = (c: string | undefined) => !!c && /\p{L}/u.test(c);
-  cs.forEach((c, i) => { if (c === '‡' && !(before(cs[i - 1]) && after(cs[i + 1]))) at.push(i); });
+  const after = (x: { c: string; level: boolean } | undefined) => !!x && x.level && /\p{L}/u.test(x.c);
+  const at: number[] = [];
+  cs.forEach((x, i) => { if (x.c === '‡' && !(before(cs[i - 1]?.c) && after(cs[i + 1]))) at.push(i); });
   return at;
 }
 
-/** A species named as a transition state: its label has a ‡ that is a mark, not part of a name (see tsMarkPlaces). */
+/** Where the ‡ that mark a transition state are in plain text (see tsMarksIn). */
+export function tsMarkPlaces(label: string): number[] {
+  return tsMarksIn([{ text: label }]);
+}
+
+/** A species named as a transition state: its label, read as drawn (TS^{‡}_{a} is one), has a ‡ that is a mark, not part of a name (see tsMarksIn). */
 export function isTsLabel(label: string): boolean {
-  // (read as drawn: a ‡ set as a superscript inside a name, a^{‡}b, is the name's; one followed by a
-  // raised or lowered letter, TS^{‡}_{a}, is still a mark)
-  if (!label.includes('‡')) return false;
-  const cs = chemRuns(label).flatMap((r) => [...r.text].map((c) => ({ c, level: !r.sub && !r.sup })));
-  return cs.some((x, i) => x.c === '‡' && !(/[\p{L}\p{N}]/u.test(cs[i - 1]?.c ?? '') && /\p{L}/u.test(cs[i + 1]?.c ?? '') && cs[i + 1].level));
+  return label.includes('‡') && tsMarksIn(chemRuns(label)).length > 0;
+}
+
+/** As isTsLabel, for a name given as pieces (the window's fields), whose raised and lowered letters are not written with ^ and _ (a literal ^ stays one). */
+export function isTsParts(parts: LabelPart[]): boolean {
+  return tsMarksIn(parts).length > 0;
 }
 
 /** A label's parts without its transition-state marks (a ‡ that is part of a name stays). */
-export function withoutTsMarks<P extends { text: string }>(parts: P[]): P[] {
-  const gone = new Set(tsMarkPlaces(parts.map((p) => p.text).join('')));
+export function withoutTsMarks<P extends LabelPart>(parts: P[]): P[] {
+  const gone = new Set(tsMarksIn(parts));
   let k = 0;
   return parts.map((p) => ({ ...p, text: [...p.text].filter(() => !gone.has(k++)).join('') })).filter((p) => p.text);
+}
+
+/** A species name as drawn, in plain text: TS^{‡} reads TS‡. */
+export const labelPlain = (label: string): string => partsText(chemRuns(label));
+
+/**
+ * The name for a new transition state among species already named (`labels` as stored): TS‡ if none is
+ * called that, else TS1‡, TS2‡ and so on. A name is compared as drawn, so TS^{‡} counts as TS‡.
+ */
+export function nextTsName(labels: Iterable<string>): string {
+  const have = new Set([...labels].map(labelPlain));
+  if (!have.has('TS‡') && ![...have].some((s) => /^TS\d*‡$/.test(s))) return 'TS‡';
+  for (let k = 1; k <= 99; k++) if (!have.has(`TS${k}‡`)) return `TS${k}‡`;
+  return 'TS‡';
 }
 
 const dashLook = (dash: EnergyDash): Partial<Shape> => (dash === 'dotted' ? { dashed: true, dotted: true } : dash === 'dashed' ? { dashed: true } : {});
@@ -965,12 +989,7 @@ export function insertEnergySpeciesAt(d: EnergyData, path: number, afterCol: num
   const existing = new Set(d.paths[pathIdx].points.map((q) => q.label.trim()).filter(Boolean));
   let label: string;
   if (suggestTs) {
-    if (!existing.has('TS‡') && ![...existing].some((s) => /^TS\d*‡$/.test(s))) {
-      label = 'TS‡';
-    } else {
-      label = 'TS‡';
-      for (let k = 1; k <= 99; k++) if (!existing.has(`TS${k}‡`)) { label = `TS${k}‡`; break; }
-    }
+    label = nextTsName(existing);
   } else if (atEnd && !existing.has('P')) {
     label = 'P';
   } else if (!existing.has('Int') && ![...existing].some((s) => /^Int\d+$/.test(s))) {

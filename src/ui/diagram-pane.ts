@@ -8,7 +8,7 @@
 import { radioArrowKeys, rovingTabStop } from './radio-keys';
 import type { Contents, Doc, Shape } from '../model';
 import type { Rect } from '../geom';
-import { isTsLabel, labelParts, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
+import { isTsLabel, labelParts, nextTsName, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
 import { HARTREE } from '../chem/qm-output';
 import { GEL_LOOKS, TLC_LOOKS, type PlateData } from '../design/plates';
 import {
@@ -156,12 +156,7 @@ function nextEnergySpecies(d: EnergyData, pathIdx: number): { label: string; g: 
   const lastIsPeak = !!last && isTsLabel(last.label);
   let label = `Species ${pts.length + 1}`;
   if (!lastIsPeak) {
-    if (!existing.has('TS‡') && ![...existing].some((s) => /^TS\d*‡$/.test(s))) label = 'TS‡';
-    else {
-      for (let k = 1; k <= 99; k++) {
-        if (!existing.has(`TS${k}‡`)) { label = `TS${k}‡`; break; }
-      }
-    }
+    label = nextTsName(existing);
   } else if (!existing.has('P')) {
     label = 'P';
   } else if (!existing.has('Int')) {

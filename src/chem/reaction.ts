@@ -65,13 +65,16 @@ export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = 
 
 /**
  * Move a scheme item's shape (a picture, table or holder) by `d`, with its outline points if it has them
- * (a ring fill's corners) and the place it was stuck at if it is stuck to atoms (so it is not taken as
- * moved by hand, as shiftDrawing has it). Call inside an edit.
+ * (a ring fill's corners) and, if it is stuck to atoms that move by `d` with it (`moved`, those of the
+ * change), the place it was stuck at (so it is not taken as moved by hand, as shiftDrawing has it). Moved
+ * on its own, with its atoms staying, it is moved by hand: it stays stuck where it now is, or comes loose.
+ * Call inside an edit.
  */
-export function moveItemShape(doc: Doc, id: number, d: Vec): void {
+export function moveItemShape(doc: Doc, id: number, d: Vec, moved: ReadonlySet<number> = NO_ATOMS): void {
   const s = doc.shapes.get(id);
-  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d) } : {}) });
+  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) });
 }
+const NO_ATOMS: ReadonlySet<number> = new Set();
 
 const isPlus = (t: string) => t === '+' || t === '＋';
 

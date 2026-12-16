@@ -553,7 +553,7 @@ function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
   doc.moveAtoms([...mem.atoms], dx, dy);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
-  for (const id of mem.shapes) moveItemShape(doc, id, { x: dx, y: dy });
+  for (const id of mem.shapes) moveItemShape(doc, id, { x: dx, y: dy }, mem.atoms);
 }
 
 /** The scheme's text: species typed as text, and the conditions on its arrows. */
