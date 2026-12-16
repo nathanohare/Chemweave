@@ -7,7 +7,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { cropPagesForSvg, cropPicturesForSvg, itemsToSvg } from '../src/render/svg';
 import { Workbook } from '../src/sheet/workbook';
-import { cropSheetPictures, printSheet } from '../src/ui/sheet-print';
+import { cropSheetPictures, objectsPrinted, printSheet } from '../src/ui/sheet-print';
+import { unzlibSync } from 'fflate';
 import type { SheetObject } from '../src/sheet/sheet-objects';
 import type { Item } from '../src/render/vector';
 
@@ -79,7 +80,7 @@ describe('File ▸ Print of a sheet with a cropped picture', () => {
     expect(cut.objects[0].src).not.toBe(SRC);
     // (the sheet's own picture is left as it is)
     expect(wb.sheet.objects[0].crop).toEqual({ l: 0.5, t: 0, r: 0, b: 0 });
-    const printed = printSheet(wb, wb.sheet, { cellHtml: () => ({ attrs: '', body: '' }), rowHeight: () => 20 }, { file: 'test.xlsx', objects: cut.objects });
+    const printed = printSheet(wb, wb.sheet, { cellHtml: () => ({ attrs: '', body: '' }), rowHeight: () => 20 }, { file: 'test.xlsx', cut });
     const page = printed!.pages.join('');
     expect(page).not.toContain(SRC);
     expect(page).not.toContain('overflow="hidden"');
@@ -92,7 +93,7 @@ describe('File ▸ Print of a sheet with a cropped picture', () => {
     const cut = await cropSheetPictures([picture({ l: 0.5, t: 0, r: -0.25, b: 0 })], async () => ({ w: W, h: W, rgba }));
     expect(cut.objects[0].crop).toEqual({ l: 0, t: 0, r: -0.5, b: 0 });
     const lost = await cropSheetPictures([picture({ l: 0.5, t: 0, r: 0, b: 0 })], async () => null);
-    expect(lost).toEqual({ objects: [], missed: 1 });
+    expect(lost).toEqual({ sheet: null, objects: [], missed: 1 });
     // an uncropped picture, or one only inset, is passed on as it is, unread
     const plain = [picture(undefined), picture({ l: -0.1, t: 0, r: 0, b: 0 })];
     expect((await cropSheetPictures(plain, async () => { throw new Error('read'); })).objects).toEqual(plain);
@@ -103,6 +104,90 @@ describe('File ▸ Print of a sheet with a cropped picture', () => {
     const sheet = p.slice(p.indexOf('if (sheetActive()) {', p.indexOf('fxPicturesReady')));
     expect(sheet.indexOf('printedObjects(')).toBeGreaterThan(0);
     expect(sheet.indexOf('printedObjects(')).toBeLessThan(sheet.indexOf('printedSheet('));
-    expect(sheet.slice(sheet.indexOf('printedSheet('), sheet.indexOf('printPages(')).includes('objects: cut.objects')).toBe(true);
+    expect(sheet.slice(sheet.indexOf('printedSheet('), sheet.indexOf('printPages(')).includes('cut })')).toBe(true);
+  });
+});
+
+/** The RGBA pixels of a PNG as rgbaToPng writes it (8-bit RGBA, no filter on any row). */
+function pngRgba(src: string): { w: number; h: number; rgba: Uint8Array } {
+  const bytes = Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), (ch) => ch.charCodeAt(0));
+  const dv = new DataView(bytes.buffer);
+  const w = dv.getUint32(16), h = dv.getUint32(20);
+  const parts: Uint8Array[] = [];
+  for (let at = 8; at < bytes.length;) {
+    const n = dv.getUint32(at), type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+    if (type === 'IDAT') parts.push(bytes.subarray(at + 8, at + 8 + n));
+    at += 12 + n;
+  }
+  const raw = unzlibSync(Uint8Array.from(parts.flatMap((p) => [...p])));
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) rgba.set(raw.subarray(y * (w * 4 + 1) + 1, (y + 1) * (w * 4 + 1)), y * w * 4);
+  return { w, h, rgba };
+}
+
+describe('File ▸ Print of a sheet: pictures cut to a shape, copies, other sheets and print areas', () => {
+  const W = 40, rgba = new Uint8Array(W * W * 4).fill(255);
+  const SRC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+  const picture = (o: Partial<SheetObject> = {}): SheetObject => ({ id: 1, kind: 'picture', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 40, h: 40, src: SRC, ...o });
+  const deps = { cellHtml: () => ({ attrs: '', body: '' }), rowHeight: () => 20 };
+
+  it('a picture cut to an oval has its corners made clear, not only hidden under a clip', async () => {
+    const cut = await cropSheetPictures([picture({ clip: 'ellipse' })], async () => ({ w: W, h: W, rgba }));
+    expect(cut.missed).toBe(0);
+    expect(cut.objects[0].src).not.toBe(SRC);
+    const px = pngRgba(cut.objects[0].src!);
+    const alpha = (x: number, y: number) => px.rgba[(y * px.w + x) * 4 + 3];
+    // (the corner of the box is outside the oval, its middle inside)
+    expect(alpha(0, 0)).toBe(0);
+    expect(alpha(px.w - 1, px.h - 1)).toBe(0);
+    expect(alpha(px.w >> 1, px.h >> 1)).toBe(255);
+    // also when the picture is cropped too: the corner of the part shown is outside the oval
+    const both = await cropSheetPictures([picture({ clip: 'ellipse', crop: { l: 0.5, t: 0, r: 0, b: 0 } })], async () => ({ w: W, h: W, rgba }));
+    const q = pngRgba(both.objects[0].src!);
+    expect(q.rgba[3]).toBe(0);
+    expect(q.rgba[((q.h >> 1) * q.w + (q.w >> 1)) * 4 + 3]).toBe(255);
+  });
+
+  it('reads a picture once for all its cropped copies', async () => {
+    let reads = 0;
+    const crop = { l: 0.5, t: 0, r: 0, b: 0 };
+    const cut = await cropSheetPictures([picture({ crop }), picture({ id: 2, crop }), picture({ id: 3, crop })], async () => { reads++; return { w: W, h: W, rgba }; });
+    expect(cut.objects).toHaveLength(3);
+    expect(reads).toBe(1);
+  });
+
+  it('leaves out a picture whose inset, made relative to the part kept, is past what a picture may have on one side', async () => {
+    // (60 picture widths inset on the left, half cut off on the right: 120 of the part kept, past 100)
+    const cut = await cropSheetPictures([picture({ crop: { l: -60, t: -0.1, r: 0.5, b: 0 } })], async () => ({ w: W, h: W, rgba }));
+    expect(cut).toEqual({ sheet: null, objects: [], missed: 1 });
+  });
+
+  it('prints a sheet\'s cut pictures only with that sheet', async () => {
+    const wb = new Workbook(['Sheet1', 'Sheet2']);
+    const [one, two] = wb.sheets;
+    wb.build(() => { one.setInput(0, 0, 'x'); two.setInput(0, 0, 'y'); });
+    one.objects = [picture({ crop: { l: 0.5, t: 0, r: 0, b: 0 } })];
+    const cut = await cropSheetPictures(one.objects, async () => ({ w: W, h: W, rgba }), one);
+    expect(printSheet(wb, two, deps, { file: 'test.xlsx', cut })).toBeNull();
+    expect(printSheet(wb, one, deps, { file: 'test.xlsx', cut })).not.toBeNull();
+  });
+
+  it('cuts only the pictures on the pages printed (the print area)', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { s.setInput(0, 0, 'x'); s.setInput(40, 10, 'y'); });
+    s.objects = [picture(), picture({ id: 2, at: { row: 30, col: 8, dx: 0, dy: 0 } })];
+    expect(objectsPrinted(s, deps, { file: 'test.xlsx', selection: { r1: 0, c1: 0, r2: 3, c2: 3 } }).map((o) => o.id)).toEqual([1]);
+    expect(objectsPrinted(s, deps, { file: 'test.xlsx' }).map((o) => o.id)).toEqual([1, 2]);
+  });
+
+  it('File ▸ Print prints nothing when another sheet was gone to while the pictures were cut', () => {
+    const p = body('async function printNow(');
+    const sheet = p.slice(p.indexOf('if (sheetActive()) {', p.indexOf('fxPicturesReady')));
+    expect(sheet).toMatch(/if \(sheetMode\.view\.sheet !== cut\.sheet\)/);
+    expect(sheet.indexOf('sheetMode.view.sheet !== cut.sheet')).toBeLessThan(sheet.indexOf('printedSheet('));
+    // and the other modes print nothing for a tab left while their pictures were cut
+    const print = p.slice(p.indexOf('const print = '), p.indexOf('printPages(what)'));
+    expect(print).toContain('if (focusTab() !== tab) return;');
   });
 });

@@ -6,8 +6,8 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderEdited } from '../src/ui/si-crop';
-import { NO_CROP, type PictureEdit } from '../src/si/picture-edit';
-import { withSvgEntities, parseSvgText, checkedSvgText } from '../src/io/xml';
+import { NO_CROP, editSvg, svgSize, type PictureEdit } from '../src/si/picture-edit';
+import { withSvgEntities, withoutDoctype, parseSvgText, checkedSvgText } from '../src/io/xml';
 import { drawingInSvg } from '../src/io/ole-kept';
 
 const ILLUSTRATOR = '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n' +
@@ -112,5 +112,60 @@ describe('the SVG text kept is the text checked', () => {
     expect(text).not.toContain('&ns_');
     expect(text).toContain('xmlns:x="http://ns.adobe.com/Extensibility/1.0/"');
     expect(checkedSvgText(LAUGHS)).toBeNull();
+  });
+});
+
+describe('SVG DOCTYPEs cut out: what is left, and what is written in', () => {
+  const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">';
+
+  it('text either side of a DOCTYPE cut out that would join into another one is refused', () => {
+    const spliced = '<!DOC<!DOCTYPE x>TYPE svg [<!ENT<!DOCTYPE x>ITY a0 "lol">]>' + SVG + '<text>&a0;</text></svg>';
+    expect(() => withoutDoctype(spliced)).toThrow(/entities/);
+    expect(() => withSvgEntities(spliced)).toThrow();
+    expect(checkedSvgText(spliced)).toBeNull();
+    // (a "<" just before a DOCTYPE cut out)
+    expect(() => withoutDoctype('<<!DOCTYPE x>!DOCTYPE svg [<!ENTITY a "b">]><svg/>')).toThrow(/entities/);
+    // a file's own DOCTYPE is still cut out as before
+    expect(withoutDoctype('<?xml version="1.0"?><!DOCTYPE svg><svg/>')).toBe('<?xml version="1.0"?><svg/>');
+  });
+
+  it('a comment in the DOCTYPE holding a quote or a "]" is stepped over', () => {
+    const quote = `<!DOCTYPE svg [<!-- Adobe's namespaces --><!ENTITY ns "http://www.w3.org/2000/svg">]><svg xmlns="&ns;"/>`;
+    expect(withSvgEntities(quote)).toBe('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const bracket = '<!DOCTYPE svg [<!-- [1] --><!ENTITY ns "http://www.w3.org/2000/svg">]><svg xmlns="&ns;"/>';
+    expect(withSvgEntities(bracket)).toBe('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  });
+
+  it('an attribute list whose default has a % in it is cut out, not refused', () => {
+    expect(withSvgEntities('<!DOCTYPE svg [<!ATTLIST svg width CDATA "50%">]><svg/>')).toBe('<svg/>');
+    // (a parameter entity outside a quoted part is still refused)
+    expect(() => withSvgEntities('<!DOCTYPE svg [<!ATTLIST svg %p; CDATA "50%">]><svg/>')).toThrow();
+  });
+
+  it('an entity is written in only where the parser would read it, not in a comment, CDATA or instruction', () => {
+    const t = '<!DOCTYPE svg [<!ENTITY e "]]>"><!ENTITY v "a--b"><!ENTITY lab "Pd">]>' + SVG +
+      '<text><![CDATA[&lab;]]></text><!-- &v; --><?pi &e;?><text>&lab;</text></svg>';
+    const got = withSvgEntities(t);
+    expect(got).toContain('<![CDATA[&lab;]]>');
+    expect(got).toContain('<!-- &v; -->');
+    expect(got).toContain('<?pi &e;?>');
+    expect(got).toContain('<text>Pd</text>');
+    // (a predefined name keeps its own meaning)
+    expect(withSvgEntities('<!DOCTYPE svg [<!ENTITY lt "x">]><svg><text>&lt;</text></svg>')).toBe('<svg><text>&lt;</text></svg>');
+    // (an entity used only in a comment adds nothing toward the 1 MB limit)
+    const big = 'x'.repeat(1000);
+    expect(() => withSvgEntities(`<!DOCTYPE svg [<!ENTITY k "${big}">]><svg><!-- ${'&k;'.repeat(1100)} --></svg>`)).not.toThrow();
+  });
+
+  it('a picture with many unclosed DOCTYPEs is read at once, not frozen on', () => {
+    // (20,000 of them in about 200 KB, after the root, with no ">" after them: the old pattern went
+    // over the rest of the text from each, some 5 s here and 30 s for 500 KB)
+    const text = SVG + '</svg>' + '<!DOCTYPE '.repeat(20_000);
+    const t0 = performance.now();
+    expect(svgSize(text)).toBeNull();
+    expect(editSvg(text, edit)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(1000);
+    // (and a picture with its own DOCTYPE, a comment and CDATA before the root is still read)
+    expect(svgSize('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "b">]><!-- <svg width="1"> -->' + SVG + '</svg>')).toEqual({ w: 10, h: 10 });
   });
 });

@@ -10473,7 +10473,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture' : `${missed} cropped pictures`} that could not be read or cut left out` : ''}`, missed ? 8000 : undefined);
+  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out` : ''}`, missed ? 8000 : undefined);
 }
 
 // ---------------------------------------------------------------- printing
@@ -10511,12 +10511,15 @@ async function printNow(): Promise<void> {
     if (!v) return;
     Object.assign(printChoices, v);
     // (cropped pictures cut down to the part shown, as below for the other modes)
-    const cut = await sheetMode.printedObjects((src) => imagePixels(src));
+    const how = { selection: v.sheet === 'sel', ignoreArea: v.sheet === 'used' };
+    const cut = await sheetMode.printedObjects(how, (src) => imagePixels(src));
     if (focusTab() !== tab) return;
-    const got = sheetMode.printedSheet({ selection: v.sheet === 'sel', ignoreArea: v.sheet === 'used', file: tab.name, objects: cut.objects });
+    // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
+    if (sheetMode.view.sheet !== cut.sheet) { flash('Nothing was printed: the sheet changed while its pictures were made ready. Print again.', 8000); return; }
+    const got = sheetMode.printedSheet({ ...how, file: tab.name, cut });
     if (!got) { flash('There is nothing in this sheet to print.'); return; }
     printPages({ pages: got.pages, w: got.w, h: got.h });
-    if (cut.missed) flash(`${cut.missed === 1 ? 'One cropped picture' : `${cut.missed} cropped pictures`} that could not be read or cut left out of the printout`, 8000);
+    if (cut.missed) flash(`${cut.missed === 1 ? 'One cropped picture could not be read or cut and was' : `${cut.missed} cropped pictures could not be read or cut and were`} left out of the printout.`, 8000);
     return;
   }
   // cropped pictures cut down to the part shown, as Export to PDF has them: under a clip the cropped-away
@@ -10528,8 +10531,10 @@ async function printNow(): Promise<void> {
     return pages.map((p) => p.items);
   };
   const print = (what: { pages: string[]; w: number; h: number }) => {
+    // (the tab gone to or closed while its pictures were cut: nothing printed for it)
+    if (focusTab() !== tab) return;
     printPages(what);
-    if (missed) flash(`${missed === 1 ? 'One cropped picture' : `${missed} cropped pictures`} that could not be read or cut left out of the printout`, 8000);
+    if (missed) flash(`${missed === 1 ? 'One cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out of the printout.`, 8000);
   };
   const docFile = docActive() ? tab.document : null;
   if (docFile) {

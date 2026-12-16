@@ -80,6 +80,24 @@ describe('the number of pages a NUMPAGES field shows in RTF and ODT', () => {
     const xml = strFromU8(unzipSync(await writeDocumentFile(withPagesField(), 'x.odt', deps))['content.xml']);
     expect(xml).toMatch(/<text:page-count[^>]*>7<\/text:page-count>/);
   });
+
+  // the same field in the footer ("Page 1 of 7"), the body plain text
+  const inFooter = (): DocText => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    return {
+      ...d, objects: { 1: { kind: 'field', code: 'numpages' } as DocObject }, runs: [{ ...N, text: 'Body' }], paras: [paraFromStyle(d.styles.Normal, {})],
+      hf: { ...d.hf, bodies: { footer: { runs: [{ ...N, text: 'of ' }, { ...N, text: OBJECT_CHAR, obj: 1 }], paras: [paraFromStyle(d.styles.Normal, {})] } } } as DocText['hf'],
+    };
+  };
+
+  it('in a footer is the page count too, in RTF and ODT', async () => {
+    const rtf = new TextDecoder().decode(await writeDocumentFile(inFooter(), 'x.rtf', deps));
+    expect(rtf).toMatch(/\\fldinst\{ NUMPAGES \}\}\{\\fldrslt\{\{[^}]* 7\}/);
+    const files = unzipSync(await writeDocumentFile(inFooter(), 'x.odt', deps));
+    const xml = Object.entries(files).filter(([k]) => k.endsWith('.xml')).map(([, v]) => strFromU8(v)).join('');
+    expect(xml).toMatch(/<text:page-count[^>]*>7<\/text:page-count>/);
+  });
 });
 
 describe('saved as RTF with tracked changes', () => {
@@ -93,8 +111,11 @@ describe('saved as RTF with tracked changes', () => {
     const note = documentSaveNote('x.rtf', hasChangesAnywhere(t));
     expect(note).not.toMatch(/and tracked changes are saved accepted/);
     expect(note).toMatch(/deleted text is still in the file/);
-    // (OpenDocument accepts them all, and says so)
-    expect(documentSaveNote('x.odt', hasChangesAnywhere(t))).toMatch(/tracked changes are saved accepted/);
+    // (OpenDocument accepts them all, and its writer says so, once: the save message doesn't say it again)
+    expect(documentSaveNote('x.odt', hasChangesAnywhere(t))).not.toMatch(/tracked/);
+    const said: string[] = [];
+    await writeDocumentFile(t, 'x.odt', { async picture() { return null; }, async svgToPng() { return PNG; } }, said);
+    expect(said.join(' ')).toMatch(/Tracked changes were accepted in the OpenDocument file/);
   });
 
   it('a document with no tracked changes gets the shorter message, saying nothing of them', () => {
@@ -151,5 +172,18 @@ describe('Word headers and footers', () => {
     expect(runs.map((r) => r.text).join('')).not.toContain('draft');
     const kept = runs.map((r) => (r.obj !== undefined ? doc.objects[r.obj] : undefined)).find((o) => o?.kind === 'field');
     expect(kept).toMatchObject({ kind: 'field', code: 'hidden' });
+  });
+
+  it('a hidden tab or page number in a header neither moves its text nor numbers the pages', async () => {
+    const tab = '<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:tab/></w:r><w:r><w:t xml:space="preserve">Example Lab</w:t></w:r></w:p>';
+    const one = (await readDocx(withHf({ header1: part('hdr', tab) }, false))).doc;
+    expect(one.hf.header[1]).not.toContain('Example Lab');
+    expect(one.hf.bodies?.header?.runs.map((r) => r.text).join('')).toContain('Example Lab');
+    const field = '<w:p><w:r><w:t xml:space="preserve">Example Lab </w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>1</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/></w:r></w:p>';
+    const two = (await readDocx(withHf({ header1: part('hdr', field) }, false))).doc;
+    expect(two.hf.bodies?.header).toBeDefined();
+    // (numbered as the same header with no page number is)
+    const none = (await readDocx(withHf({ header1: part('hdr', plain('Example Lab')) }, false))).doc;
+    expect(two.hf.numbers).toEqual(none.hf.numbers);
   });
 });

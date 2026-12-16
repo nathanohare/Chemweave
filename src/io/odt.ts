@@ -20,7 +20,7 @@ import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, Tex
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTextsWithPages, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
+import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTextsWithPages, pagesCounted, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { bodyEmpty, bodyFromZones, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -1349,8 +1349,12 @@ class OdtWriter {
   /** The frames' names so far (draw:name), each its own. */
   private names = new Set<string>();
 
+  /** The number of pages, for a page-count field in a header or footer (fieldTexts reads the body's fields). */
+  private readonly pageCount: number | undefined;
+
   constructor(private t: DocText, private deps: OdtDeps, pages?: string[], pageCount?: number) {
     this.fields = fieldTextsWithPages(t, pages, pageCount);
+    this.pageCount = pagesCounted(pages, pageCount);
   }
 
   private textStyle(r: TextRun): string | null {
@@ -1416,7 +1420,8 @@ class OdtWriter {
     const o = this.t.objects[r.obj!];
     if (!o) return '';
     // (a header's page number made for the writing has no text worked out: the first page's)
-    const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? '1' : undefined);
+    // (and its number of pages, as laid out, where known)
+    const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? (o.code === 'numpages' && this.pageCount ? String(this.pageCount) : '1') : undefined);
     if (shown !== undefined && o.kind !== 'note') {
       // the page number and the number of pages stay live fields (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7), with
       // what they show where saved (the first page: the pages aren't laid out here) as their text

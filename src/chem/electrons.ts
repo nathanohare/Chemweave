@@ -212,7 +212,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
         const d = /^\d*/.exec(rest.slice(known.length))![0];
         [name, n, used] = [known, Number(d || 1), known.length + d.length];
       } else if (HYDRIDE_HEADS.has(t[3])) {
-        const h = /^H(?![a-z])\d*/.exec(rest.slice(t[0].length));
+        const h = /^H(?![a-z])(\d*)/.exec(rest.slice(t[0].length));
+        // (a count of 0, as in PdOH0, is no formula: not read, as PdCl0 isn't)
+        if (h && h[1] && !(Number(h[1]) >= 1)) return null;
         if (h) [name, n, used] = [t[0] + h[0], 1, t[0].length + h[0].length];
       }
     }
@@ -241,6 +243,7 @@ const LONE_PAIR_HEADS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
  * methylidyne (X₃), as Green classes them. Null when no more than the first atom is read.
  */
 function chainGroupAt(text: string): { name: string; order: number } | null {
+  // (a count of 0 in the group, as in PdCH0 or PdOMe0, is no formula: null, and the label is not read for it)
   const two = text.slice(0, 2);
   const head = /^[A-Z][a-z]$/.test(two) && HYDRIDE_HEADS.has(two) ? two : text[0];
   if (!HYDRIDE_HEADS.has(head)) return null;
@@ -259,6 +262,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (/^[HDT](?![a-z])/.test(at)) {
       const d = digits(pos + 1), n = Number(d || 1);
       if (n > free) break;
+      if (n < 1) return null;
       free -= n; pos += 1 + d.length;
       continue;
     }
@@ -266,6 +270,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (hal && (current === 'C' || current === 'Si' || current === 'Ge')) {
       const d = digits(pos + hal[0].length), n = Number(d || 1);
       if (n > free) break;
+      if (n < 1) return null;
       free -= n; pos += hal[0].length + d.length;
       continue;
     }
@@ -273,6 +278,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (nick) {
       const d = digits(pos + nick.length), n = Number(d || 1);
       if (n > free) break;
+      if (n < 1) return null;
       free -= n; pos += nick.length + d.length;
       continue;
     }
@@ -280,6 +286,7 @@ function chainGroupAt(text: string): { name: string; order: number } | null {
     if (c) {
       // (a chain of n carbons, CnH2n+1 when filled: OCH3, OC2H5, CH2CH3)
       const n = Number(c[1] || 1);
+      if (n < 1) return null;
       free = 2 * n + 1; pos += c[0].length; onHead = false; current = 'C';
       continue;
     }

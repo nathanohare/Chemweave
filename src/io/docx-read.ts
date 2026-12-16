@@ -4489,14 +4489,17 @@ class DocxReader {
       const { base } = this.paraProps(pPr);
       if (!rich) {
         for (const r of Array.from(p.getElementsByTagNameNS(this.W, 'r'))) {
-          if (!kid(r, 't')) continue;
           const own = mergeR(base, this.readRPr(kid(r, 'rPr')));
+          // (a hidden run with no text, a tab or a page number field's mark, would still move the
+          // text or put a page number in the three places: kept as Word's paragraphs, where it stays hidden)
+          if (own.hidden) { rich = true; break; }
+          if (!kid(r, 't')) continue;
           const size = own.size ?? WORD_SIZE;
           if ((own.font ?? WORD_FONT) !== zoneLook.font || (Math.abs(size - zoneLook.size) > 0.25 && Math.abs(size - zoneLook.normal) > 0.25) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || own.hidden) { rich = true; break; }
         }
       }
       const texts: [string, string, string] = ['', '', ''];
-      const fields: { instr: string; result: boolean }[] = [];
+      const fields: { instr: string; result: boolean; hidden?: boolean }[] = [];
       // (a hidden run's text isn't the three places' text: the header is kept as Word's paragraphs, where it stays hidden)
       let hiddenRun = false;
       const add = (s: string) => {
@@ -4524,11 +4527,12 @@ class DocxReader {
             case 't': add(c.textContent ?? ''); break;
             case 'noBreakHyphen': add('\u2011'); break;
             case 'softHyphen': add('\u00ad'); break;
-            case 'tab': zone = Math.min(2, zone + 1); break;
-            case 'ptab': { const al = c.getAttributeNS(this.W, 'alignment') ?? c.getAttribute('w:alignment'); zone = al === 'center' ? 1 : al === 'right' ? 2 : 0; break; }
+            // (a hidden tab moves nothing, and a hidden page number puts none in, as Word shows them)
+            case 'tab': if (!hiddenRun) zone = Math.min(2, zone + 1); break;
+            case 'ptab': { if (hiddenRun) break; const al = c.getAttributeNS(this.W, 'alignment') ?? c.getAttribute('w:alignment'); zone = al === 'center' ? 1 : al === 'right' ? 2 : 0; break; }
             case 'fldSimple': {
               const instr = this.a(c, 'instr') ?? '';
-              if (/^\s*PAGE\b/i.test(instr)) pageHere();
+              if (/^\s*PAGE\b/i.test(instr)) { if (!hiddenRun) pageHere(); }
               else {
                 // (written the short way, as other programs do: the same as below)
                 if (hfField(instr)) rich = true;
@@ -4538,16 +4542,16 @@ class DocxReader {
             }
             case 'fldChar': {
               const t = this.a(c, 'fldCharType');
-              if (t === 'begin') fields.push({ instr: '', result: false });
+              if (t === 'begin') fields.push({ instr: '', result: false, hidden: hiddenRun });
               else if (t === 'separate' && fields.length) {
                 const f = fields[fields.length - 1];
                 f.result = true;
-                if (/^PAGE\b/i.test(f.instr.trim())) pageHere();
+                if (/^PAGE\b/i.test(f.instr.trim()) && !f.hidden) pageHere();
                 // (any other field, such as a heading's text or the date, needs the header as it is, to stay a field)
                 if (hfField(f.instr)) rich = true;
               } else if (t === 'end') {
                 const f = fields.pop();
-                if (f && !f.result && /^PAGE\b/i.test(f.instr.trim())) pageHere();
+                if (f && !f.result && /^PAGE\b/i.test(f.instr.trim()) && !f.hidden) pageHere();
                 if (f && !f.result && hfField(f.instr)) rich = true;
               }
               break;

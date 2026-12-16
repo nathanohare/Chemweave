@@ -76,4 +76,11 @@ describe('Electron count of a metal label with a typed ligand count', () => {
     // J. Organomet. Chem. 1995, 500, 127)
     expect(count('PdCl2').notes.join(' ')).not.toMatch(/isn't read for its ligands/);
   });
+
+  it('a count of 0 on a group written without brackets (PdCH0, PdOMe0, PdOH0) is not read either', () => {
+    for (const label of ['PdCH0', 'PdOMe0', 'PdOH0', 'PdOCH0']) expect(count(label).notes.join(' '), label).toMatch(/isn't read for its ligands/);
+    // (the groups written as usual are still read: a methyl, a methoxide and a hydroxide, each one X
+    // ligand, Green, J. Organomet. Chem. 1995, 500, 127)
+    for (const label of ['PdCH3', 'PdOMe', 'PdOH']) expect(count(label).notes.join(' '), label).not.toMatch(/isn't read for its ligands/);
+  });
 });

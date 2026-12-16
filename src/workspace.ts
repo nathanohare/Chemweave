@@ -1452,8 +1452,10 @@ export class Workspace {
       // the contents' page numbers come from the printed pages, whatever view shows
       tab.document!.printLayout();
       const notes: string[] = [];
-      const data = await this.hooks.documents.write(tab.document!.t, name, notes);
-      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name, hasChangesAnywhere(tab.document!.t)) + notes.map((n) => ` ${n}`).join(''), ...pictureNoteOf(notes) };
+      // (the note is of the text written: the person may edit it while it is being written)
+      const text = tab.document!.t;
+      const data = await this.hooks.documents.write(text, name, notes);
+      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name, hasChangesAnywhere(text)) + notes.map((n) => ` ${n}`).join(''), ...pictureNoteOf(notes) };
     }
     const exchange = ext === 'json' && tab.ketJson && name === tab.name ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);

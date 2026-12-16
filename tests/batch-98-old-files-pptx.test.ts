@@ -4,7 +4,8 @@
 // in code; the PNG is a bare signature and header written by hand to the PNG specification (W3C, 2003).
 
 import { describe, it, expect } from 'vitest';
-import { Doc, type Arrow, type Contents } from '../src/model';
+import { Doc, type Arrow, type Caption, type Contents, type MorphStep, type StepRoles } from '../src/model';
+import { remapField, wellFormedField, type RefKind } from '../src/io/remap-refs';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
@@ -76,5 +77,54 @@ describe('a slide\'s links tag with a field of the wrong type', () => {
     expect(back.arrows).toHaveLength(2);
     const feeder = back.arrows.find((r) => r.reagentFor !== undefined);
     expect(back.arrows.map((r) => r.id)).toContain(feeder?.reagentFor);
+  });
+});
+
+describe('a slide\'s links tag with a damaged morph or step', () => {
+  // (ids map to themselves: only the shape of what is saved is under test)
+  const same = (_k: RefKind, id: number) => id;
+
+  it('a morph\'s slide that is not a pair of atom pairs is left out, never kept as an empty pair', () => {
+    const got = remapField('r', 'morph', { slides: [1, [2], [[1, 2], [3, 4]], [[1, 2]], [[1, 2], [3, 4], [5, 6]]] }, same, false) as MorphStep;
+    expect(got.slides).toEqual([[[1, 2], [3, 4]]]);
+    // (pairs, shifts and slides that aren't lists are left out, not kept as they were)
+    const bad = remapField('r', 'morph', { pairs: 3, shifts: 'x', slides: {} }, same, false) as MorphStep;
+    expect(bad.pairs).toBeUndefined();
+    expect(bad.shifts).toBeUndefined();
+    expect(bad.slides).toBeUndefined();
+    const step = remapField('r', 'step', { reactants: ['a1'], products: [], above: [], below: [], plusses: 4 }, same, false) as StepRoles;
+    expect(step.plusses).toBeUndefined();
+  });
+
+  it('a step saved as a number in the links tag leaves the step the step tag gave the arrow', async () => {
+    const d = new Doc();
+    d.bulk(() => {
+      const c = d.addCaption({ x: 30, y: 190, runs: [{ text: 'heat' }], justify: 'left' } as Omit<Caption, 'id'>);
+      d.addArrow({ ...ARROW, step: { reactants: [], products: [], above: [`c${c.id}`], below: [] } });
+    });
+    let found = false;
+    const back = await trip(d, (parts) => {
+      for (const k of Object.keys(parts)) {
+        if (!k.startsWith('ppt/tags/')) continue;
+        parts[k] = parts[k].replace(/(name="CHEMILLUSTRATOR_LINKS" val="\[[^"]*)\]"/, (_m, a: string) => {
+          const id = /&quot;k&quot;:&quot;r&quot;,&quot;id&quot;:(\d+)/.exec(a)?.[1];
+          if (!id) return _m;
+          found = true;
+          return `${a},{&quot;k&quot;:&quot;r&quot;,&quot;id&quot;:${id},&quot;f&quot;:{&quot;step&quot;:5}}]"`;
+        });
+      }
+    });
+    expect(found).toBe(true);
+    const arrow = back.arrows[0];
+    expect(arrow.step?.above).toHaveLength(1);
+    expect(back.captions.map((c) => `c${c.id}`)).toContain(arrow.step?.above[0]);
+  });
+
+  it('knows a field of the wrong type', () => {
+    expect(wellFormedField('r', 'step', 5)).toBe(false);
+    expect(wellFormedField('r', 'step', { reactants: [] })).toBe(true);
+    expect(wellFormedField('a', 'ringOf', { 0: 1 })).toBe(false);
+    expect(wellFormedField('r', 'reagentFor', [1])).toBe(false);
+    expect(wellFormedField('r', 'reagentFor', 1)).toBe(true);
   });
 });

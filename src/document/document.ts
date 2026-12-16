@@ -1385,8 +1385,16 @@ function romanValue(text: string): number | null {
  * all use this, so NUMPAGES and PAGEREF show the same in each.
  */
 export function fieldTextsWithPages(t: Parameters<typeof fieldTexts>[0], pages?: string[], pageCount?: number): Map<number, string> {
+  return fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, pagesCounted(pages, pageCount));
+}
+
+/**
+ * The number of pages a NUMPAGES field shows (fieldTextsWithPages): the count given, else worked out
+ * from each paragraph's page label; undefined when neither is known.
+ */
+export function pagesCounted(pages?: string[], pageCount?: number): number | undefined {
   const counted = pageCount ?? (pages ? Math.max(pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.reduce((m, x) => Math.max(m, Number(x) || 0), 0)) : undefined);
-  return fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted));
+  return counted === undefined ? undefined : Math.max(1, counted);
 }
 
 /**

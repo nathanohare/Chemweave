@@ -61,7 +61,7 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
-import { printSheet, previewPages, PrintedSheet, cropSheetPictures } from './sheet-print';
+import { printSheet, previewPages, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
@@ -2439,13 +2439,19 @@ export class SheetMode {
   }
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
-  printedSheet(opts: { selection: boolean; ignoreArea: boolean; file: string; objects?: SheetObject[] }): PrintedSheet | null {
+  printedSheet(opts: { selection: boolean; ignoreArea: boolean; file: string; cut?: CutObjects }): PrintedSheet | null {
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
     const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
     if (opts.selection && !sel) return null;
-    return printSheet(wb, s, {
+    return printSheet(wb, s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.cut ? { cut: opts.cut } : {}) });
+  }
+
+  /** The cells printed as the grid shows them. */
+  private printDeps(): SheetPrintDeps {
+    const v = this.view;
+    return {
       rowHeight: (r) => v.rowHeight(r),
       cellHtml: (sh, r, c) => {
         const m = sh.mergeAt(r, c);
@@ -2453,12 +2459,21 @@ export class SheetMode {
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => v.rowHeight(m.r1 + i)).reduce((a, b) => a + b, 0) : v.rowHeight(r);
         return this.cellHtml(sh, r, c, true, { w, h });
       },
-    }, { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.objects ? { objects: opts.objects } : {}) });
+    };
   }
 
-  /** The sheet's objects with its cropped pictures cut down to the part shown, for File ▸ Print (sheet-print.ts cropSheetPictures). */
-  async printedObjects(pixels: (src: string) => Promise<EmfPixels | null>): Promise<{ objects: SheetObject[]; missed: number }> {
-    return cropSheetPictures(this.view.sheet?.objects ?? [], pixels);
+  /**
+   * The objects on the pages File ▸ Print will print (`selection`, `ignoreArea` as printedSheet has
+   * them), with their cropped pictures cut down to the part shown (sheet-print.ts cropSheetPictures),
+   * and the sheet they are of: printedSheet prints them only with that sheet.
+   */
+  async printedObjects(opts: { selection: boolean; ignoreArea: boolean }, pixels: (src: string) => Promise<EmfPixels | null>): Promise<CutObjects> {
+    const v = this.view, s = v.sheet;
+    if (!s) return { sheet: null, objects: [], missed: 0 };
+    v.commitEdit();
+    const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
+    const on = opts.selection && !sel ? [] : objectsPrinted(s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' });
+    return cropSheetPictures(on, pixels, s);
   }
 
   /** Split view's Insert: a drawing into the selected cell, as pasting one would. */

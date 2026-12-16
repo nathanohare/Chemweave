@@ -13,7 +13,7 @@ import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
 import type { Measure, Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
-import { followIds, READING_IDS, remapField, REF_FIELDS, type RefKind } from './remap-refs';
+import { followIds, READING_IDS, remapField, REF_FIELDS, wellFormedField, type RefKind } from './remap-refs';
 import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
@@ -4348,7 +4348,9 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
     try {
       const patch: Record<string, unknown> = {};
       for (const [f, v] of Object.entries(e.f as Record<string, unknown>)) {
-        if (!REF_FIELDS[k].includes(f)) continue;
+        // (a field of the wrong type, in a damaged file, names nothing: the thing keeps what it has,
+        // such as the reaction step its step tag gave it)
+        if (!REF_FIELDS[k].includes(f) || !wellFormedField(k, f, v)) continue;
         // (what is gone, deleted in PowerPoint, drops out: a frame keeps the members still there)
         // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
         // which something new on the slide can have by now)
