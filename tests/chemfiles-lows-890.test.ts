@@ -298,6 +298,25 @@ describe('Import Review ▸ a check or reading that fails', () => {
     expect(placed[0]).toHaveLength(1);
   });
 
+  it('checks the SMILES left in the box again when Enter is pressed after a failed reread', async () => {
+    vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
+    const { o } = review({
+      alt: { name: 'Model', sends: false, read: async () => { throw new Error('offline'); } },
+    });
+    const typed = vi.spyOn(o, 'typed');
+    openReview(o);
+    await tick(10);
+    const d = document.querySelector('dialog.import-review')!;
+    const box = d.querySelector<HTMLInputElement>('.import-smiles')!;
+    buttons(d).find((b) => b.textContent === 'Read with Model')!.click();
+    await tick(10);
+    expect(box.value).toBe('read');
+    key(box, 'Enter');
+    await tick(10);
+    expect(typed).toHaveBeenCalledWith('read');
+    expect(d.querySelector<HTMLInputElement>('.import-row input[type=checkbox]')!.checked).toBe(true);
+  });
+
   it('never places the previous structure when the check of a typed SMILES fails', async () => {
     vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
     const { o, placed } = review({

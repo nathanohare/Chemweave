@@ -3,11 +3,11 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, outsideValence, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
@@ -427,9 +427,13 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
           const b = bonds[0];
           const neighbor = b && tmp.atoms.get(b.a1 === id ? b.a2 : b.a1);
           // A variable attachment with no substituent disappears. At an ordinary atom the
-          // bond can disappear only if its removal returns exactly one implicit hydrogen.
+          // bond can disappear only if its removal returns exactly one implicit hydrogen: never on
+          // a metal or tin (statedH: their hydrogens are written, not worked out), nor on an atom
+          // bonded to a metal, whose freed valence the metal bond can take instead (Pd–PHMe2 would
+          // become the phosphido Pd–PMe2; Doc.valenceSum)
           const implicit = (a: Atom): boolean => {
-            if (a.multi || a.label || !hasImplicitH(a.z)) return false;
+            if (a.multi || a.label || !hasImplicitH(a.z) || statedH(a.z) || isMetal(a.z)) return false;
+            if ([...(tmp.adj.get(a.id) ?? [])].some((bid) => { const bb = tmp.bonds.get(bid)!; return isMetalAtom(tmp.atoms.get(bb.a1 === a.id ? bb.a2 : bb.a1)); })) return false;
             const used = tmp.valenceSum(a.id);
             return implicitHydrogens(a.z, used - 1, a.charge) === implicitHydrogens(a.z, used, a.charge) + 1;
           };

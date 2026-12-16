@@ -145,7 +145,8 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   const previous = await getChecked(store, `${FOLDER}/${LIST}`);
   const earlier = previous ? parseRestart(new TextDecoder().decode(previous)) : null;
   if (!earlier && (previous !== null || (await store.list(FOLDER)).some((f) => f.name === LIST))) {
-    throw new Error('The list of tabs kept for the previous restart could not be read. Try again.');
+    // (said after “The update didn’t install: ”, as the other reasons are: lowercase, no full stop)
+    throw new Error('the list of tabs kept from an earlier restart couldn’t be read. Install again');
   }
   ws.noteChange(); // (the tab showing: its unsaved mark as it is now)
   const lost: string[] = [];

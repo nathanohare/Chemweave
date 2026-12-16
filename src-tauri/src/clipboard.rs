@@ -113,9 +113,6 @@ mod win {
     }
 
     pub fn write(owner: *mut c_void, items: &[(String, Vec<u8>)]) -> Result<(), String> {
-        if items.is_empty() {
-            return Err("There is nothing to copy.".into());
-        }
         let _open = Open::new(owner)?;
         if unsafe { EmptyClipboard() } == 0 { return Err("Could not clear the clipboard.".into()); }
         for (name, data) in items {

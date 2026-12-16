@@ -44,9 +44,13 @@ it('reports failed Windows clipboard writes before Cut can remove the selection'
 it('stops SI packing on a directory entry or file type error', () => {
   const si = source('src-tauri/src/si_file.rs');
   const list = between(si, 'fn files_of_but(', 'pub(crate) fn pack(');
+  // (an entry or file type that can't be read is an error, outside a hidden folder that is only
+  // kept because every hidden file is, which the save leaves out when it can't be read)
   expect(list).not.toContain('entries.flatten()');
-  expect(list).toMatch(/let e = e\.map_err\([^\n]+\?;/);
-  expect(list).toMatch(/let kind = e\.file_type\(\)\.map_err\([^\n]+\?;/);
+  expect(list).not.toMatch(/let Ok\(kind\) = e\.file_type\(\) else \{ continue \}/);
+  expect(list).toMatch(/Err\(err\) => return Err\(format!\("Could not read an entry/);
+  expect(list).toMatch(/Err\(err\) => return Err\(format!\("Could not check/);
+  expect(list).toMatch(/Err\(_\) if optional => continue,\s*Err\(e\) => return Err\(format!\("Could not read the folder/);
 });
 
 const hooks = between(main, 'const slideListHooks =', 'const slideList = new SlideList');

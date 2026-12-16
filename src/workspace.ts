@@ -373,8 +373,10 @@ export class Workspace {
 
   private putAway(tab: Tab): void {
     this.hooks.leave(tab);
-    // Leaving can commit the first cell, text or drawing in a supposedly untouched tab.
-    if (tab.fresh && !tab.dirty) this.noteChange(tab);
+    // (leaving commits the cell or text being typed, which can be the first change to a new
+    // workbook, document or deck: counted now, so opening a file doesn't drop it as untouched. A
+    // drawing's edits are counted as they are made.)
+    if (tab.fresh && !tab.dirty && tab.mode !== 'drawing') this.noteChange(tab);
     this.paneOut();
     if (tab.deck) tab.deck.detach();
     else this.host.swap(tab.stash);

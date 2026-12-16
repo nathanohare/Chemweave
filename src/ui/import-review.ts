@@ -126,6 +126,9 @@ export function openReview(o: ReviewOptions): void {
     smiles.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.preventDefault();
+      // (Enter after a reading that failed or read nothing: the SMILES the box still shows is the
+      // person's to check again, so it is checked, unlike on Place, where it isn't a new correction)
+      if ((!row.checked || row.checked.smiles === null) && !busy(row) && row.typedText === row.smiles.value.trim()) row.typedText = undefined;
       commit(row);
     });
     // (a correction typed and left, without Enter, counts too: on leaving the box, and before Place)

@@ -18392,7 +18392,7 @@ async function rGroupTable(): Promise<void> {
   placeTable(t, 'R-group table', top);
   const bad = masses.filter((m) => !m).length;
   flash(cols.formula && bad
-    ? `Table created. ${bad} compound${bad === 1 ? '\'s' : 's\''} formula couldn't be determined (an empty, unrecognized or unresolved repeat group) and shows ?. Double-click the cell to enter it.`
+    ? `Table created. ${bad} compound${bad === 1 ? '\'s' : 's\''} formula couldn't be determined (an empty or unrecognized group, or a repeat group that can\'t be counted) and shows ?. Double-click the cell to enter it.`
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.', 8000);
 }
 
@@ -20959,7 +20959,8 @@ const settingsHost: SettingsHost = {
   snapshot: () => {
     const s = JSON.parse(JSON.stringify(currentSettings())) as Record<string, unknown>;
     for (const k of RUNNING_SETTINGS) delete s[k];
-    // Save in Drawing Style is immediate. Only Apply commits a pending deletion.
+    // (a style saved with Save in the Drawing Style window is kept at once, the window cancelled or
+    // not: Settings ▸ Discard never takes it back)
     delete s.myStyles;
     return s;
   },
