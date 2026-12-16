@@ -3246,7 +3246,13 @@ export class Editor {
         const L = bondLength(doc, a);
         const end = this.snapEnd(a, p, L, a.id, d, t.order);
         const to = end.atom ?? bondTo(doc, a, end.pt, t.order, t.display);
-        if (end.atom && !doc.bondBetween(a.id, end.atom.id)) doc.addBond(a.id, end.atom.id, t.order, t.display);
+        if (end.atom) {
+          const ex = doc.bondBetween(a.id, end.atom.id);
+          if (!ex) doc.addBond(a.id, end.atom.id, t.order, t.display);
+          // (drawn from one end to the other of a bond kept with a ChemDraw order this program has no bond for,
+          // a Double or Triple Bond replaces that order, as a click on it does: clickBond)
+          else if (ex.fileOrder && t.order >= 2) doc.updateBond(ex.id, { order: t.order, display: t.display, fileOrder: undefined, ...(ex.order !== t.order ? { dpos: 'auto' as const } : {}) });
+        }
         this.secondLine(t, a.id, to.id);
         this.lastEdited = to.id;
       });
