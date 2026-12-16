@@ -553,16 +553,14 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       && !ink.some((q) => q.x > r.x1 && q.x < r.x2 && q.y > r.y1 && q.y < r.y2);
     // (one structure per species: two pathways' species in one column at different energies, or
     // named differently, each get theirs; review F061)
-    const done = new Set<string>();
+    const done = new Map<string, Set<string>>();
     d.paths.forEach((p) => {
       const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
       shown.forEach(({ q, k }, i) => {
         const drawn = q.drawn?.atoms.length ? q.drawn : null;
-        // (a species pathways share is the same column, energy, name and structure; review F061. Two
-        // pathways that drew different structures for one species each get theirs: coordinators #1164, from #1145)
-        const one = speciesKey(k, q);
-        if ((!drawn && (!d.structures || !q.geom?.length)) || done.has(one)) return;
-        done.add(one);
+        // (a species pathways share is the same column, energy and name; review F061. Two pathways that drew
+        // different structures for it each get theirs: coordinators #1164, from #1145)
+        if ((!drawn && (!d.structures || !q.geom?.length)) || !firstOfSpecies(done, k, q)) return;
         const prev = shown[i - 1]?.q.g ?? -Infinity, next = shown[i + 1]?.q.g ?? -Infinity;
         const up = place === 'above' ? -1 : place === 'below' ? 1 : q.g! > prev && q.g! > next ? -1 : 1;
         const yy = y(q.g!);
@@ -1209,13 +1207,11 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // species put on the diagram by hand stays (coordinators #796, from #339).
     // Only the species drawEnergy drew: one with an energy, and once for a species pathways share
     // (the same column, energy and name), so a second pathway's point doesn't take the copy.
-    const drewOnce = new Set<string>();
+    const drewOnce = new Map<string, Set<string>>();
     const before = old.energy ?? d;
     const drew = before.paths.flatMap((p) => p.points.flatMap((q, k) => {
-      const one = speciesKey(k, q);
       const drawn = !!q.drawn?.atoms.length;
-      if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || drewOnce.has(one)) return [];
-      drewOnce.add(one);
+      if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || !firstOfSpecies(drewOnce, k, q)) return [];
       return drawn ? [q] : [];
     }));
     for (const q of drew) {
@@ -1595,9 +1591,21 @@ function cornerOf(atoms: { x: number; y: number }[]): Vec {
   return { x, y };
 }
 
-/** What makes two pathways' points one species drawn once: the same column, energy and name, and the same structure drawn for it. */
-function speciesKey(k: number, q: EnergyPoint): string {
-  return `${k}|${q.g}|${q.label}|${q.drawn?.atoms.length ? drawnSig(q.drawn.atoms) : ''}`;
+/**
+ * Whether a point is the first of its species, noted in `seen` (kept for the pathways of one diagram). Points with
+ * the same column, energy and name are one species, unless both have a structure drawn and those differ (two
+ * pathways that drew a structure each for it): a point with none drawn is the species an earlier point drew,
+ * whatever its drawn structure, and not another copy of it.
+ */
+function firstOfSpecies(seen: Map<string, Set<string>>, k: number, q: EnergyPoint): boolean {
+  const base = `${k}|${q.g}|${q.label}`;
+  const sig = q.drawn?.atoms.length ? drawnSig(q.drawn.atoms) : '';
+  const had = seen.get(base);
+  if (!had) { seen.set(base, new Set([sig])); return true; }
+  // (no structure drawn here, or none drawn at an earlier one: the same species; a drawn one that differs is another)
+  if (!sig || had.has(sig) || had.has('')) return false;
+  had.add(sig);
+  return true;
 }
 
 /** A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner (so it is found again to be drawn anew). */

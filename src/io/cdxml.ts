@@ -167,7 +167,7 @@ export class DamagedCdxml extends Error {
 /** The most an object's id in a CDXML file may be: ids are 32-bit whole numbers (CDX gives each object a UINT32), as MAX_OBJECT_ID. */
 const MAX_FILE_ID = MAX_OBJECT_ID;
 /** Whether a file's id is one that can be kept as it is: a whole number from 1 to MAX_FILE_ID. A larger or non-finite one would stall the numbers new objects take (nextId past 2^53 stops counting). */
-const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
+export const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
 
 /**
  * A damaged file's start that can be read: the text up to a whole tag (the first thing that is not
@@ -2498,7 +2498,8 @@ export function orbitalTag(json: string | null | undefined): OrbitalTag | undefi
     const v = JSON.parse(json ?? '') as Partial<OrbitalTag>;
     if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
     const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
-    const id = typeof v.id === 'number' && Number.isInteger(v.id) && v.id > 0 ? { id: v.id } : {};
+    // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
+    const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
     return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
   } catch { return undefined; }
 }

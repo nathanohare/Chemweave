@@ -79,18 +79,24 @@ export function looksNumeric(s: string): boolean {
 }
 
 /**
- * Whether a piece of a pasted line is one energy written with a decimal comma: "1,5", "1.234,5" or
- * "1 234,5" (thousands before the comma), with the footnote mark or the unit after it that the window
- * knows ("0,1 Eh") or does not ("0,1 kJ"). One comma only, after any decimal point: "1,234.5" and
- * "1,234,567" write their commas as thousands marks, and stay for splitPasteLine to read as before.
+ * Whether a piece of a pasted line is one energy written with a decimal comma that nothing else in it
+ * could be read differently: a digit on each side of the one comma, and either a unit after the number
+ * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol") or thousands
+ * marks before the comma ("1.234,5", "1 234,5"). A bare "1,5" is no such value here (it may be two cells:
+ * "12,15" after a name), and "1,234.5" and "1,234,567" write their commas as thousands marks.
  */
 function commaValue(s: string): boolean {
-  const bare = numberText(s)?.text ?? s;
-  // (a unit the window doesn't read, as copied tables write it: "0,1 kJ", "0,1 kJ/mol")
-  const text = /^[+\-−–]?[\d.,\s]*\d(?=\s*[A-Za-zµμ°])/.exec(bare)?.[0] ?? bare;
-  const rest = bare.slice(text.length);
-  if (rest && !/^\s*[A-Za-zµμ°][A-Za-zµμ°/·\s^\-−–⁻¹0-9]*$/.test(rest)) return false;
-  return (text.match(/,/g) ?? []).length === 1 && text.lastIndexOf(',') > text.lastIndexOf('.') && energyNumber(text) !== null;
+  // (an energy is a few characters: a long piece is no value, and is not matched)
+  if (s.length > 80) return false;
+  const bare = numberText(s);
+  if (!bare) return false;
+  let text = bare.text, unit = bare.unit !== undefined;
+  if (!unit) {
+    const m = /^([+\-−–]?[\d.,\s]*\d)\s*[A-Za-zµμ°][A-Za-zµμ°/·\s^\-−–⁻¹0-9]*$/.exec(text);
+    if (m) { text = m[1]; unit = true; }
+  }
+  if ((text.match(/,/g) ?? []).length !== 1 || !/\d,\d/.test(text) || text.lastIndexOf(',') < text.lastIndexOf('.') || energyNumber(text) === null) return false;
+  return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
 }
 
 /**
@@ -98,7 +104,7 @@ function commaValue(s: string): boolean {
  * ("A1,5" is the name A1 and the energy 5), else the whole line ("-1,5", "1.234,5" or "0,1 Eh" is one
  * number with a decimal comma). A comma and a space ends a cell ("TS1, 0,1 Eh" is the name TS1 and
  * the energy 0,1 Eh; "0,1 Eh, 0,2 Eh" is two), and so does the first comma after a name that is not
- * a number ("TS1,0,1 Eh").
+ * a number when what follows can only be one number ("TS1,0,1 Eh"; "TS1,0,1" is three cells).
  */
 export function splitPasteLine(ln: string): string[] {
   if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
@@ -113,10 +119,11 @@ export function splitPasteLine(ln: string): string[] {
     const parts = clean.split(/,\s+/).map((s) => s.trim());
     if (parts.length >= 2 && parts.some(isValue)) return parts;
   }
-  // (a name, then the value: its own commas are decimal commas, "SM,1,0 kcal/mol")
+  // (a name, then a value that can only be one number: its own comma is a decimal comma, "SM,1,0 kcal/mol";
+  // with no unit or thousands marks "TS,12,15" is three cells, as it always was)
   const at = clean.indexOf(',');
   const head = clean.slice(0, at).trim(), rest = clean.slice(at + 1).trim();
-  if (head && !isValue(head) && rest && isValue(rest)) return [head, rest];
+  if (head && !isValue(head) && rest && commaValue(rest)) return [head, rest];
   const parts = clean.split(',').map((s) => s.trim());
   if (parts.length >= 2 && parts.some((p) => energyNumber(p) !== null)) return parts;
   return [clean];
@@ -137,16 +144,24 @@ const UNIT_TEXT: Record<string, RegExp> = {
 /** Each unit's amount in one hartree (CODATA 2018), the window's own and the others it reads. */
 const PER_HARTREE: Record<string, number> = { ...HARTREE, meV: HARTREE.eV * 1000, Eh: 1 };
 
+/** A text without the footnote marks (*, ‡, †) at its end and the spaces before them (a loop: a regular expression for it is slow on a long run of spaces). */
+function withoutMarks(t: string): string {
+  let end = t.length;
+  while (end > 0 && '*‡†'.includes(t[end - 1])) end--;
+  if (end === t.length) return t;
+  while (end > 0 && /\s/.test(t[end - 1])) end--;
+  return t.slice(0, end);
+}
+
 /**
  * The number part of a value as typed: without a footnote mark after it (*, ‡, †) or one of the
  * window's units, which is given too. Null for a unit with no number before it.
  */
 export function numberText(t: string): { text: string; unit?: string } | null {
-  const marks = /\s*[*‡†]+$/;
-  const s = t.trim().replace(marks, '');
+  const s = withoutMarks(t.trim());
   const unit = Object.keys(UNIT_TEXT).find((u) => UNIT_TEXT[u].test(s));
   if (!unit) return { text: s };
-  const text = s.replace(UNIT_TEXT[unit], '').replace(marks, '').trim();
+  const text = withoutMarks(s.replace(UNIT_TEXT[unit], '')).trim();
   // (a unit needs a number before it: "12.5 eV", "12.5eV")
   return /\d$/.test(text) ? { text, unit } : null;
 }
