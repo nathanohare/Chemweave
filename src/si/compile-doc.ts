@@ -1417,7 +1417,7 @@ class Compiler {
         kind: 'picture', src: pic.src, w: round2(shown.w), h: round2(shown.h), ...(pic.px ? { px: pic.px } : {}),
         ...(crop ? { crop: { l: crop[0], t: crop[1], r: 1 - crop[2], b: 1 - crop[3] } } : {}),
         ...(eff.spectrum_frame ? { look: { frame: eff.spectrum_frame_width, frameColor: eff.spectrum_frame_color } } : {}),
-        alt: headerParts(c, item, id, pageNo).join(''), float: this.at(px, py, z++, `Spectrum ${id}`),
+        alt: headerParts(c, item, id, pageNo).join('').replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)), float: this.at(px, py, z++, `Spectrum ${id}`),
       });
       if (parts) {
         const boxAt = spot === 'above' ? { x: sx + (slot.w - box.w) / 2, y: sy + headH } : spot === 'beside' ? { x: px + shown.w + PLACE_GAP, y: py } : undefined;

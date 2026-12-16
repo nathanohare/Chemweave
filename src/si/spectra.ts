@@ -329,9 +329,11 @@ export const PROTIATED_NUCLEI: ReadonlySet<string> = new Set(['2H']);
 /** The leading isotope of a nucleus field ("2H", "2H{1H}", "²H"), else, when that is none ("", "Other NMR"), of the
  *  report's own NMR label ("2H NMR", "²H{¹H} NMR"); null when neither gives one. */
 function reportIsotope(nucleus: string, text: string): string | null {
-  const own = /^\s*(\d{1,3}[A-Z][a-z]?)(?![a-z])/.exec(plainDigits(nucleus)) ?? /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^}]{0,20}\})?\s{0,3}NMR/.exec(plainDigits(text));
+  const own = /^\s*(\d{1,3}[A-Z][a-z]?)(?![a-z])/.exec(plainDigits(nucleus)) ?? /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^}]{0,20}\})?[\s-]{0,3}NMR/.exec(plainDigits(text));
   return own ? own[1] : null;
 }
+/** The leading isotope of a nucleus field ("13C" for "13C{1H}" and "¹³C"), or '' when it has none. */
+export const leadingIsotope = (nucleus: string): string => reportIsotope(nucleus, '') ?? '';
 /** Whether a report is of a nucleus run in a protiated solvent: by the leading isotope of its nucleus field
  *  ("2H", "2H{1H}", "²H"), else, when that is none ("", "Other NMR"), by the report's own "2H NMR" (or "²H NMR") label. */
 export function isProtiatedReport(nucleus: string, text: string): boolean {
@@ -339,9 +341,13 @@ export function isProtiatedReport(nucleus: string, text: string): boolean {
   return !!own && PROTIATED_NUCLEI.has(own);
 }
 
-/** Digits of a formula as real subscripts: after a letter or a closing bracket ("CDCl3" → "CDCl₃", "(CD3)2SO" →
- *  "(CD₃)₂SO", "DMSO-d6" → "DMSO-d₆"; S27 in docs/ui-style.md). */
-const subscripted = (t: string): string => t.replace(/([A-Za-z)\]])(\d+)/g, (_w, pre: string, d: string) => pre + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
+/** Digits of a solvent's formula as real subscripts: after a letter or a closing bracket ("CDCl3" → "CDCl₃", "(CD3)2SO" →
+ *  "(CD₃)₂SO", "DMSO-d6" → "DMSO-d₆"; S27 in docs/ui-style.md). Only inside a name that is a known solvent's (or CHCl3, the
+ *  protiated formula) and its words: the rest of what the report wrote ("AB123", "run 12") keeps its digits. */
+function subscripted(t: string): string {
+  const sub = (w: string) => w.replace(/([A-Za-z)\]])(\d+)/g, (_w, pre: string, d: string) => pre + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
+  return t.split(/([\s,;+/:]+)/).map((w) => (/^chcl3(?:-d)?$/i.test(w) || findSolvent(w)?.written === w.trim() ? sub(w) : w)).join('');
+}
 
 /** [frequency "400 MHz", solvent as the report writes it, with real subscripts, "CDCl₃"] from the compound's NMR report
  *  for this nucleus: one whose nucleus field is the nucleus, else one whose leading isotope is ("2H{1H}", or "" with a

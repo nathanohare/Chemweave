@@ -86,18 +86,23 @@ export function headerSolvent(text: string): { name: string; written: string; pl
 export function headerWritten(text: string): string {
   const t = plainChars(text);
   const head = reportHeader(t);
-  let inside: string | null = head ? `${head.before},${head.after}` : null;
-  if (inside === null) {
-    // (a bracket with no frequency in the preamble, "2H NMR (CHCl3) δ 7.26": its contents)
-    const end = preambleEnd(t), label = t.search(/NMR/i);
-    const b = /\(([^()]{1,80})\)/.exec(t.slice(label >= 0 ? label : 0, end));
-    inside = b ? b[1] : null;
+  // (a comma between digits is a locant's, "1,2-dichloroethane", not a part's end)
+  const firstPart = (inside: string) => inside.replace(/(\d),(?=\d)/g, '$1\u0001').split(/[,;]/).map((x) => x.replace(/\u0001/g, ',')).map((x) => x.trim().replace(/^(?:in|using|with)\s+/i, '').replace(/^[\s:.=]+|[\s:.=]+$/g, ''))
+    .find((x) => x && !/^(?:δ|𝛿|ppm)$/i.test(x) && !NUMBER_UNIT.test(x) && !/NMR/i.test(x) && !/^(?:ref(?:erence[ds]?|erenced)?|internal|standard|std|TMS|r\.?t\.?|room\s+temp)(?![a-z])/i.test(x));
+  if (head) return firstPart(`${head.before},${head.after}`) ?? '';
+  // (a bracket with no frequency in the preamble, "2H NMR (CHCl3) δ 7.26": its contents, when it names a solvent or a
+  // formula; "(major isomer)" is none)
+  const end = preambleEnd(t), label = t.search(/NMR/i);
+  let n = 0;
+  for (const b of t.slice(label >= 0 ? label : 0, end).matchAll(/\(([^()]{1,80})\)/g)) {
+    if (++n > 20) break;
+    const part = firstPart(b[1]);
+    if (part && (preferredSolvent(part) || /[A-Za-z)\]]\d/.test(part) || /^\d[\d,]{0,8}-[A-Za-z]{3,}/.test(part))) return part;
   }
-  if (inside === null) return '';
-  const part = inside.split(/[,;]/).map((x) => x.trim().replace(/^(?:in|using|with)\s+/i, '').replace(/^[\s:.=]+|[\s:.=]+$/g, ''))
-    .find((x) => x && !/^(?:δ|𝛿|ppm|[-+−]?\d|\.\d)/i.test(x) && !/NMR/i.test(x) && !/^(?:ref(?:erence[ds]?|erenced)?|internal|standard|std|TMS|r\.?t\.?|room\s+temp)(?![a-z])/i.test(x));
-  return part ?? '';
+  return '';
 }
+/** A part of a header that is only a number with its unit: a temperature, concentration, amount, time or percentage ("25 °C", "0.1 M", "24 h", "5 mg", "10%"). */
+const NUMBER_UNIT = /^[-+−]?[\d.,]{1,12}\s{0,3}(?:°\s{0,3}[CK]?|[Kh%]|hrs?|min|m?M|m?g|m?L|µL|mol|equiv)?$/;
 /** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
 export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;
 
@@ -110,7 +115,9 @@ export function dataPart(text: string): string {
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
   if (head) text = text.slice(0, head.index) + ' '.repeat(head.length) + text.slice(head.index + head.length);
   const d = text.indexOf('δ');
-  const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
+  // (with no δ, what follows the preamble: not a compound's number, "13C NMR of 3 (101 MHz, CDCl3): 170.5, 21.0")
+  const e = preambleEnd(text);
+  const data = d >= 0 ? text.slice(d + 1) : e < text.length ? text.slice(e) : m ? text.slice(m[0].length) : text;
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
   return unlabelled(withoutFrequencies(data), d >= 0);
 }

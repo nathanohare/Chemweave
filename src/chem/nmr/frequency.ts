@@ -31,15 +31,26 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
 
 /** A report's header, "(400 MHz, CDCl3)" or "(CDCl3, 400MHz)", with one level of brackets inside it ("(400 MHz, (CD3)2SO)"): [1] the text before the frequency, [2] the frequency as written, [3] the text after it. One reader for Check NMR Data and the SI Project checks.
  *  (the text before the frequency ends in no digit or point, so "(12345 MHz)" is no 2345 MHz header) */
-export const HEADER = /\(((?:(?:[^()]|\([^()]*\))*?(?:[^()\d.]|\([^()]*\)))??)(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]((?:[^()]|\([^()]*\))*)\)/;
-// (the same, to find every header in one pass: built from the literal above, never from text)
-const HEADER_ALL = new RegExp(HEADER.source, 'g');
+export const HEADER = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{0,300}\)))??)(\d{2,4}(?:[.,]\d{1,6})?)\s{0,3}(?!mHz)[Mm][Hh][Zz]((?:[^()]|\([^()]{0,300}\)){0,300})\)/;
+// (the same, to find every header in one pass: written out as a literal, never built from text)
+const HEADER_ALL = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{0,300}\)))??)(\d{2,4}(?:[.,]\d{1,6})?)\s{0,3}(?!mHz)[Mm][Hh][Zz]((?:[^()]|\([^()]{0,300}\)){0,300})\)/g;
 
 /** A shift-like token, which ends the preamble of a report where no δ or colon does, read where it starts (sticky):
  *  a decimal number that is no frequency, coupling, temperature, concentration, amount or time ("7.26", "170,5", not
  *  "400.1 MHz", "25.0 °C", "0.1 M"), or a whole number with a peak's details in brackets after it ("2 (s, 3H)", "128
- *  (2C)", "7 (d, J = 8 Hz)"; not a compound's number, "3 (major isomer)"). Every gap is bounded. */
-const SHIFT_TOKEN = /[-−]?(?:\d{1,5}[.,]\d{1,6}(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))|\d{1,5}(?=\s{0,3}\(\s{0,3}(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))))/y;
+ *  (2C)", "7 (d, J = 8 Hz)"; not a compound's number, "3 (major isomer)", and never a bracket that holds a frequency,
+ *  "3 (400 MHz, CDCl3)"). Every gap is bounded. */
+const SHIFT_TOKEN = /[-−]?(?:\d{1,5}[.,]\d{1,6}(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))|\d{1,5}(?=\s{0,3}\(\s{0,3}(?!\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))))/y;
+/** A frequency at the place (sticky): "400 MHz", "100,6 MHz". */
+const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
+/** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21". */
+const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])/y;
+/** A bracket that holds one decimal only, a shift written as a label's detail, "C1 (170.5)". */
+const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
+/** A whole number with a bracket after it that holds no frequency: "170 (C=O)", "7 (ArH)", or a compound's number, "3 (major isomer)". */
+const WEAK_TOKEN = /\d{1,5}\s{0,3}\((?!\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])/y;
+/** The end of a sentence: a full stop with a capital letter, a bracket or the end of the text after it. */
+const SENTENCE_END = /\.(?:\s{1,3}[A-Z[]|\s{0,3}$)/y;
 /** A bracket that is no header: a literature comparison ("(cf. lit. 300 MHz, acetone)"), or one with a coupling in it. */
 const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
 /** Words just before a bracket that make it a literature comparison: "cf. lit. (300 MHz, acetone)". */
@@ -47,12 +58,27 @@ const QUALIFIED = /(?:^|[^A-Za-z])(?:cf|lit|see|compare|literature)\.?\s{0,3}$/i
 /** A δ heading with the frequency after it, "δC, 100.6 MHz,": part of the preamble. */
 const DELTA_FREQUENCY = /^[HC]?\s{0,3}[,:]?\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/;
 
-/** Where the preamble of a report ends (`end`) and its first shift stands (`shift`; the text's length when none),
- *  in one pass. Only what comes after the first "NMR" label is read (a "Rf 0.35" or "0.25 g" before it is no shift),
- *  and only outside brackets: the preamble ends at the first δ (also the math italic 𝛿; but a δ heading with its
- *  frequency, "δC, 100.6 MHz, 170.5", is part of it), the first shift-like token, or, after the label, the first
- *  colon that does not follow the label at once ("13C NMR: 100.6 MHz, acetone, δ …" goes on past "NMR:"). */
-function scan(text: string): { end: number; shift: number } {
+/** A number glued to a δH or δC heading, "δH7.26". */
+const gluedToDelta = (text: string, i: number): boolean => (text[i - 1] === 'H' || text[i - 1] === 'C') && (text[i - 2] === 'δ' || text.slice(i - 3, i - 1) === '𝛿');
+
+interface Scanned {
+  /** where the preamble ends (the text's length when nothing ends it) */
+  end: number;
+  /** the first shift for certain: a decimal, a number with a peak's details, a bracketed decimal (the text's length when none) */
+  shift: number;
+  /** the first δ that is no heading with a frequency, and the first number after it (-1 when none) */
+  delta: number; afterDelta: number;
+  /** the first whole number with a bracket after it, and the end of the last number that is no frequency (-1 when none) */
+  weak: number; lastNumber: number;
+}
+
+/** Where the preamble of a report ends and its first shifts stand, in one pass over the text. Only what comes after
+ *  the first "NMR" label is read (a "Rf 0.35" or "0.25 g" before it is no shift), and only outside brackets (a "(" with
+ *  no ")" is no bracket). The preamble ends at the first δ (also the math italic 𝛿; but a δ heading with its frequency,
+ *  "δC, 100.6 MHz, 170.5", is part of it), the first shift-like token, a run of bare numbers ("170, 128, 21"), the end
+ *  of a sentence, a line or a part ";", or, after the label, the first colon that does not follow the label at once
+ *  ("13C NMR: 100.6 MHz, acetone, δ …" goes on past "NMR:"). */
+function scan(text: string): Scanned {
   const label = text.search(/NMR/i);
   let from = 0;
   if (label >= 0) {
@@ -62,32 +88,74 @@ function scan(text: string): { end: number; shift: number } {
     while (j < text.length && j - from < 4 && /\s/.test(text[j])) j++;
     if (text[j] === ':') from = j + 1;
   }
+  // (the "(" that no ")" closes: not a bracket)
+  const unclosed = new Set<number>();
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') open.push(i);
+    else if (text[i] === ')') open.pop();
+  }
+  for (const i of open) unclosed.add(i);
   let depth = 0;
-  for (let i = 0; i < from; i++) { if (text[i] === '(') depth++; else if (text[i] === ')') depth = Math.max(0, depth - 1); }
-  let end = -1, shift = -1;
-  for (let i = from; i < text.length && shift < 0; i++) {
+  for (let i = 0; i < from; i++) { if (text[i] === '(' && !unclosed.has(i)) depth++; else if (text[i] === ')') depth = Math.max(0, depth - 1); }
+  const out: Scanned = { end: -1, shift: -1, delta: -1, afterDelta: -1, weak: -1, lastNumber: -1 };
+  for (let i = from; i < text.length; i++) {
     const ch = text[i];
-    if (ch === '(') { depth++; continue; }
+    if (ch === '(') {
+      if (unclosed.has(i)) continue;
+      BRACKETED_DECIMAL.lastIndex = i;
+      if (BRACKETED_DECIMAL.test(text)) {
+        if (out.shift < 0) out.shift = i;
+        if (out.end < 0 && depth === 0) out.end = i;
+      }
+      depth++;
+      continue;
+    }
     if (ch === ')') { depth = Math.max(0, depth - 1); continue; }
+    if (/\d/.test(ch)) {
+      // (a number that starts after no letter, digit or point; a frequency is no number here)
+      const prev = text[i - 1] ?? '';
+      if (/[\w.]/.test(prev) && !gluedToDelta(text, i)) continue;
+      FREQUENCY_AT.lastIndex = i;
+      if (FREQUENCY_AT.test(text)) { i = FREQUENCY_AT.lastIndex - 1; continue; }
+      let digits = i;
+      while (digits < text.length && /[\d.,]/.test(text[digits]) && digits - i < 12) digits++;
+      out.lastNumber = digits;
+      if (depth > 0) { i = digits - 1; continue; }
+    }
     if (depth > 0) continue;
+    if (ch === '\n' || ch === ';') { if (out.end < 0) out.end = i; continue; }
+    if (ch === '.') {
+      SENTENCE_END.lastIndex = i;
+      if (out.end < 0 && !/\d/.test(text[i - 1] ?? '') && SENTENCE_END.test(text)) out.end = i;
+      continue;
+    }
     if (ch === 'δ' || text.startsWith('𝛿', i)) {
       const after = i + (ch === 'δ' ? 1 : 2);
       const f = DELTA_FREQUENCY.exec(text.slice(after, after + 40));
-      if (f && end < 0) { i = after + f[0].length - 1; continue; }
-      if (end < 0) end = i;
+      if (f && out.end < 0) { i = after + f[0].length - 1; continue; }
+      if (out.end < 0) out.end = i;
+      if (out.delta < 0) out.delta = i;
       continue;
     }
-    if (ch === ':' && label >= 0 && end < 0) { end = i; continue; }
+    if (ch === ':' && label >= 0 && out.end < 0) { out.end = i; continue; }
     if (/[\d\-−]/.test(ch)) {
       // (a token starts after no letter, digit or point; or glued to a δH or δC heading, "δH7.26")
       const prev = text[i - 1] ?? '';
-      const glued = (prev === 'H' || prev === 'C') && (text[i - 2] === 'δ' || text.slice(i - 3, i - 1) === '𝛿');
-      if (!glued && /[\w.]/.test(prev)) continue;
+      if (/[\w.]/.test(prev) && !gluedToDelta(text, i)) continue;
+      if (/\d/.test(ch) && out.delta >= 0 && out.afterDelta < 0) out.afterDelta = i;
+      if (/\d/.test(ch)) {
+        WEAK_TOKEN.lastIndex = i;
+        if (out.weak < 0 && WEAK_TOKEN.test(text)) out.weak = i;
+        BARE_RUN.lastIndex = i;
+        if (out.end < 0 && BARE_RUN.test(text)) out.end = i;
+      }
       SHIFT_TOKEN.lastIndex = i;
-      if (SHIFT_TOKEN.test(text)) { shift = i; if (end < 0) end = i; }
+      if (SHIFT_TOKEN.test(text)) { if (out.shift < 0) out.shift = i; if (out.end < 0) out.end = i; }
     }
   }
-  return { end: end < 0 ? text.length : end, shift: shift < 0 ? text.length : shift };
+  const n = text.length;
+  return { ...out, end: out.end < 0 ? n : out.end, shift: out.shift < 0 ? n : out.shift };
 }
 
 /** Where the preamble of a report (its label, header and solvent) ends: see `scan`; the text's length when nothing ends it. */
@@ -108,12 +176,14 @@ function enclosing(text: string): Map<number, number> {
 
 let lastHeaders: { text: string; out: ReportHeader[] } | null = null;
 /** Every bracket of the report that holds a frequency and is no literature comparison ("(cf. lit. 300 MHz)",
- *  "cf. lit. (300 MHz)", "(cf. lit. (300 MHz, acetone))"), in order. `late`: some shift stands before it ("1H NMR δ
- *  7.26 (s, 1H) (400 MHz, CDCl3)"). In one pass, and remembered for the last text (a report's readers each ask). */
+ *  "cf. lit. (300 MHz)", "(cf. lit. (300 MHz, acetone))"), in order. `late`: the shifts stand before it ("1H NMR δ
+ *  7.26 (s, 1H) (400 MHz, CDCl3)"): a decimal or a number with a peak's details in brackets, a number after a δ, a
+ *  bracketed decimal ("C1 (170.5)"), or, when no number follows the bracket, a whole number with a bracket ("7 (ArH),
+ *  2 (CH3) (400 MHz, CDCl3)"). In one pass, and remembered for the last text (a report's readers each ask). */
 export function reportHeaders(text: string): ReportHeader[] {
   if (lastHeaders?.text === text) return lastHeaders.out;
   const out: ReportHeader[] = [];
-  const { shift } = scan(text);
+  const s = scan(text);
   let around: Map<number, number> | null = null;
   HEADER_ALL.lastIndex = 0;
   for (let m = HEADER_ALL.exec(text); m; m = HEADER_ALL.exec(text)) {
@@ -125,7 +195,10 @@ export function reportHeaders(text: string): ReportHeader[] {
       const outer = around.get(index) ?? -1;
       if (outer >= 0) no = NOT_HEADER.test(text.slice(Math.max(outer + 1, index - 200), index)) || QUALIFIED.test(text.slice(Math.max(0, outer - 24), outer));
     }
-    if (!no) out.push({ index, length: m[0].length, before: m[1], freq: m[2], after: m[3], late: shift < index });
+    if (!no) {
+      const late = s.shift < index || (s.afterDelta >= 0 && s.afterDelta < index) || (s.weak >= 0 && s.weak < index && s.lastNumber < index + m[0].length);
+      out.push({ index, length: m[0].length, before: m[1], freq: m[2], after: m[3], late });
+    }
     HEADER_ALL.lastIndex = no ? index + 1 : index + m[0].length;
   }
   lastHeaders = { text, out };

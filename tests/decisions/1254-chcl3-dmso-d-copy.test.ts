@@ -5,7 +5,7 @@
 // c. Copy and every Copy As command (SMILES, Molfile Text, CDXML Text, SVG, Reaction as SMILES and RXN) copy
 //    nothing when nothing is selected, and say "Select something to copy."
 // d. SI spectrum headers and captions write solvent formulas with real subscripts (CDCl₃, CD₃OD, (CD₃)₂SO, D₂O).
-// Formulas: IUPAC, "Nomenclature of Organic Chemistry", Section H, Pure Appl. Chem. 1979, 51, 353.
+// Formulas: IUPAC, "Nomenclature of Organic Chemistry", Section H, doi:10.1515/iupac.51.0015.
 import { describe, expect, it } from 'vitest';
 import { parsePeakLists } from '../../src/chem/nmr/check';
 import { nmrSolventOf } from '../../src/chem/nmr/known-peaks';

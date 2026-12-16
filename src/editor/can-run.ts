@@ -45,6 +45,8 @@ export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to
 export const NOTHING_TO_COPY = 'There is nothing to copy.';
 /** Said by Copy As SMILES when the selection holds no structure (not a can-run reason: the menu asks only for a selection). */
 export const NO_STRUCTURE_TO_COPY = 'There is no structure to copy.';
+/** Said by Copy As SMILES and Copy As Molfile Text when something is selected but no structure (an arrow, a text box, a shape). */
+export const SELECT_STRUCTURE_TO_COPY = 'Select a structure to copy.';
 
 /** The reasons, once each: the commands' own messages use these too. */
 export const WHY = {

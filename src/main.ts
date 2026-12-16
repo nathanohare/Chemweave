@@ -72,7 +72,7 @@ import { pageTotals, paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -5151,6 +5151,9 @@ function selectedSpecies(): Caption[] {
 /** A lone picked atom or bond stands for its whole structure when copying chemistry (src/editor/lone-pick.ts). */
 const loneAtomStructure = (): Set<number> | null => loneStructure(doc, editor.sel);
 
+/** Whether the selection holds a structure: an atom or a bond (a lone one stands for its structure), or a text box read as chemistry. */
+const selectionHoldsStructure = (): boolean => editor.sel.atoms.size > 0 || selectedSpecies().length > 0 || !!loneAtomStructure();
+
 function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const chosen = selectedSpecies();
   const lone = chosen.length ? null : loneAtomStructure();
@@ -5700,6 +5703,8 @@ async function smilesForCopy(molblock: string, o: { problem: () => string[] | nu
 /** Copy the selected structures as SMILES text (nothing when nothing is selected: the maintainer's decision, 2026-12-16). */
 async function copySmiles(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
+  // (only an arrow, a text box or a shape selected: no structure, so nothing, not every structure of the drawing)
+  if (!selectionHoldsStructure()) { flash(SELECT_STRUCTURE_TO_COPY); return; }
   if (!chem.ready) { flash(engineDownText('')); return; }
   const { atoms, species } = chemistryInSelection();
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
@@ -5775,9 +5780,9 @@ function copiedText(text: string, done: string): Promise<boolean> {
 /** Copy the selected structures as molfile text (nothing when nothing is selected: the maintainer's decision, 2026-12-16). */
 function copyMolfile(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
-  // (with no atom picked, only an arrow or a caption say, every structure but a hidden figure's, which isn't drawn:
-  // drawnAtomIds, as chemistryInSelection)
-  const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : drawnAtomIds(doc)))];
+  // (only an arrow, a text box or a shape selected: no structure, so nothing, not every structure of the drawing)
+  if (!selectionHoldsStructure()) { flash(SELECT_STRUCTURE_TO_COPY); return Promise.resolve(); }
+  const atoms = [...(loneAtomStructure() ?? editor.sel.atoms)];
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
