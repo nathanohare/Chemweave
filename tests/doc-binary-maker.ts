@@ -29,7 +29,7 @@ export interface TestList { nfc: number; start?: number }
 /** A further list override ([MS-DOC] 2.9.131 LFO) of list `lsid` (from 1), after each list's own: the levels it starts again (LFOLVL with fStartAt, from iStartAt). Its ilfo is the number of lists plus its place, from 1. */
 export interface TestOverride { lsid: number; starts: { ilvl: number; start: number }[] }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = []): Uint8Array {
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number; ccpHdd?: number; ccpTxbx?: number; ccpHdrTxbx?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = []): Uint8Array {
   let main = paras.map((p) => p.text).join('');
   const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
   const all = main + ftn + (ftn ? '\r' : '');
@@ -60,8 +60,11 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
   const put = (off: number, v: number) => { wd.b[off] = v & 0xff; wd.b[off + 1] = (v >> 8) & 0xff; wd.b[off + 2] = (v >> 16) & 0xff; wd.b[off + 3] = (v >>> 24) & 0xff; };
   put(lw + 12, damage.ccpText ?? main.length);
   put(lw + 16, ftn ? ftn.length + 1 : 0);
+  if (damage.ccpHdd) put(lw + 20, damage.ccpHdd);
   if (damage.ccpAtn) put(lw + 28, damage.ccpAtn);
   if (damage.ccpEdn) put(lw + 32, damage.ccpEdn);
+  if (damage.ccpTxbx) put(lw + 36, damage.ccpTxbx);
+  if (damage.ccpHdrTxbx) put(lw + 40, damage.ccpHdrTxbx);
   wd.at(TEXT);
   for (const ch of all) wd.u8(ch.charCodeAt(0));
   // CHPX page

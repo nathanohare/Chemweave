@@ -45,22 +45,40 @@ export function laidParas(paras: ParaStyle[]): ParaStyle[] {
 export const samePara = (a: ParaStyle | undefined, b: ParaStyle | undefined): boolean =>
   JSON.stringify(cleanPara(a)) === JSON.stringify(cleanPara(b));
 
+/** What decides whether a paragraph carries on the one above it (see `continuesLine`). */
+export interface LineJoinOptions {
+  /** A page or column break before the line doesn't keep it out of the paragraph (Word writes one inside a paragraph as w:br; RTF and OpenDocument can't). */
+  acrossBreaks?: boolean;
+  /** What of the kept Word properties (`wpx`) counts when comparing two paragraphs (default: none of it). */
+  wpx?: (wpx: string | undefined) => string | undefined;
+}
+
 /** What a paragraph looks like apart from what is only its own line's, or its item's number's (its line or page break above, bookmarks, index entries, Start At, Word's kept properties). */
-const lineless = (p: ParaStyle): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, startAt: undefined, restart: undefined, wpx: undefined });
+const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx']): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, startAt: undefined, restart: undefined, wpx: wpx ? wpx(p.wpx) : undefined });
+
+/**
+ * Whether paragraph `ps` carries on the one before it (`prev`) after a line break (Shift+Enter,
+ * `soft`) and looks the same, so it is a line of that paragraph. The one definition of "the same
+ * paragraph" for every file format: the Word writer and `lineGroups` (RTF, OpenDocument) both use it.
+ * A paragraph starting a section never carries on; what the paragraph before has of Start At or a
+ * restart is its item's number's, not its lines'.
+ */
+export function continuesLine(prev: ParaStyle | undefined, ps: ParaStyle, o: LineJoinOptions = {}): boolean {
+  return !!ps.soft && !!prev && !ps.section && (!!o.acrossBreaks || (!ps.pageBreak && !ps.colBreak)) && samePara(lineless(prev, o.wpx), lineless(ps, o.wpx));
+}
 
 /**
  * The paragraphs as one paragraph each with its lines, for a file whose paragraphs hold line breaks
  * (RTF's \line, OpenDocument's text:line-break): a paragraph carrying on the one above after a line
- * break (Shift+Enter, `soft`) that looks the same goes in that one's group, as docx-write.ts joins
- * them into one Word paragraph. One after a page or column break, one starting a section, and any
- * `alone` says can't join (a table's paragraph) start their own. Each group is its paragraphs' indexes.
+ * break (Shift+Enter, `soft`) that looks the same goes in that one's group (`continuesLine`, as the
+ * Word writer joins them into one Word paragraph). One after a page or column break, one starting a
+ * section, and any `alone` says can't join (a table's paragraph) start their own. Each group is its
+ * paragraphs' indexes.
  */
 export function lineGroups(paras: ParaStyle[], alone: (p: number) => boolean = () => false): number[][] {
   const out: number[][] = [];
   for (let p = 0; p < paras.length; p++) {
-    const ps = paras[p], prev = paras[p - 1];
-    const joins = p > 0 && !!ps.soft && !ps.section && !ps.pageBreak && !ps.colBreak && !alone(p) && !alone(p - 1) && samePara(lineless(prev), lineless(ps));
-    if (joins) out[out.length - 1].push(p);
+    if (p > 0 && !alone(p) && !alone(p - 1) && continuesLine(paras[p - 1], paras[p])) out[out.length - 1].push(p);
     else out.push([p]);
   }
   return out;
