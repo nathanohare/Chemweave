@@ -47,7 +47,6 @@ import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenu
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
-import { withCompoundParts } from './editor/compound-parts';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
 import { selectionBox, atomsBox, POINTS, type Align, units, moveUnit, joinLoose } from './editor/arrange';
@@ -130,7 +129,7 @@ import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { shownFragments, withoutHidden } from './live/visible';
+import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { drawnAtomIds } from './editor/frames';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
@@ -1521,8 +1520,12 @@ async function cut(): Promise<void> {
   // what is copied is what is deleted, even when the selection, slide or tab changes while the copy
   // is made (review F304)
   // (with every part of a compound object in it, a diagram's structures and their linked text
-  // too: what Delete takes, so nothing is deleted that wasn't copied; coordinators #796, from #350)
-  const s = withCompoundParts(doc, editor.sel);
+  // too, tied text and a Smart Scheme species' steps: what Delete takes, so nothing is deleted
+  // that wasn't copied; coordinators #796, from #350; editor.cutTargets)
+  const picked = editor.sel;
+  const { took: s, smart } = editor.cutTargets();
+  // (Smart Scheme species none of which can go: Delete says why)
+  if (smart && !s.atoms.size && !s.captions.size && !s.shapes.size && !s.arrows.size) { editor.deleteSelection(); return; }
   // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
   const notes = editor.selectionNotes();
   const took = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
@@ -1544,6 +1547,13 @@ async function cut(): Promise<void> {
   }
   if (here.left()) return;
   const keep = <T>(ids: Set<number>, m: Map<number, T>) => new Set([...ids].filter((id) => m.has(id)));
+  if (smart) {
+    // (taken out as Delete takes them: the scheme joins up)
+    editor.selectWithNotes({ atoms: keep(picked.atoms, doc.atoms), bonds: keep(picked.bonds, doc.bonds), captions: keep(picked.captions, doc.captions), arrows: new Set(), shapes: keep(picked.shapes, doc.shapes) }, null);
+    editor.deleteSelection();
+    flash(msg.replace(/^Copied/, 'Cut') + kept);
+    return;
+  }
   editor.selectWithNotes({ atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) }, notes);
   // (what was copied goes: a whole curved arrow, even with one of its joins pressed)
   editor.deleteSelection({ asIs: true, whole: true });
@@ -3982,8 +3992,8 @@ async function casToMolfile(got: { smiles: string; note: string } | { error: str
 }
 
 /** Adds a named structure centred at (x, y), its attachment points drawn as wavy lines. Use inside doc.edit (or `to`'s bulk). */
-function addNamed(got: { mb: string; attach: number[] }, x: number, y: number, to: Doc = doc): number[] {
-  const ids = addMolfile(to, got.mb, x, y);
+function addNamed(got: { mb: string; attach: number[] }, x: number, y: number, to: Doc = doc, query?: QueryCounts): number[] {
+  const ids = addMolfile(to, got.mb, x, y, query ? { query } : {});
   for (const i of got.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -10912,12 +10922,17 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   }
   const d = new Doc();
   d.style = { ...style };
+  // (a molfile's atom lists and query bonds, which a drawing can't hold, counted as it is read and said,
+  // as a paste on the Canvas and opening a file say them: a spreadsheet cell would otherwise keep a
+  // list's first element without a word)
+  const query: QueryCounts = {};
   try {
-    d.bulk(() => { addNamed(got!, 0, 0, d); });
+    d.bulk(() => { addNamed(got!, 0, 0, d, query); });
   } catch (err) {
     return { error: String(err) };
   }
-  return { contents: d.contents(), notes: got.warnings };
+  const told = queryNotes(query);
+  return { contents: d.contents(), notes: told.length ? [...got.warnings, `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.`] : got.warnings };
 }
 
 // the New Spreadsheet window's pictures draw their example SMILES as structures
@@ -18551,7 +18566,8 @@ async function setChiralFlag(): Promise<void> {
  */
 function toggleStereoLabels(): void {
   const s = editor.sel;
-  const roots = s.atoms.size || s.bonds.size ? [...s.atoms, ...[...s.bonds].map((id) => doc.bonds.get(id)?.a1 ?? -1)] : [...doc.atoms.keys()];
+  // (with nothing selected, the structures that are shown: not a hidden ChemDraw object's or a hidden figure's)
+  const roots = s.atoms.size || s.bonds.size ? [...s.atoms, ...[...s.bonds].map((id) => doc.bonds.get(id)?.a1 ?? -1)] : shownFragments(doc).flatMap((f) => [...f]);
   const atoms = new Set<number>();
   for (const r of roots) if (doc.atoms.has(r) && !atoms.has(r)) for (const id of doc.fragmentOf(r)) atoms.add(id);
   const bonds = new Set<number>();
@@ -18617,7 +18633,8 @@ function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; tex
     const w = dSplitChemWarning(s.plate.mo);
     if (w) list.push({ kind: 'caption', id: cap.id, text: [w.message] });
   }
-  return list;
+  // (not what is hidden: the person can't see it, so it isn't counted or gone to)
+  return shownProblems(doc, list);
 }
 /** How many problems were chosen to be ignored. */
 const ignoredProblems = (): number => checks.ignoredCount() + [...doc.captions.values()].filter((c) => c.ignoreWarnings).length;

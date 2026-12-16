@@ -370,6 +370,22 @@ export const ownCopyStamp = (d: Doc): number => ownRead.get(d) ?? 0;
  * fresh copy of it, so it can be pasted again), else the drawing read from its CDXML (a copy made
  * in another window or an earlier session).
  */
+/** How many element lists ([C,N]) the ChemDraw copy a drawing was read from had (cdxml.ts ReadStats.elementLists), by the drawing. */
+const elementListsOf = new WeakMap<Doc, number>();
+/** A ChemDraw copy (CDXML) read as a drawing, keeping how many element lists it had: a list with no label text is read as a plain atom, carbon unless it names an element. */
+function cdxmlDrawing(text: string): Doc {
+  const r = readCdxml(text);
+  if (r.stats.elementLists) elementListsOf.set(r.doc, r.stats.elementLists);
+  return r.doc;
+}
+/**
+ * How many element lists ([C,N]) the ChemDraw copy this pasted drawing was read from had (0 for one
+ * that had none, or wasn't read from a ChemDraw copy). A drawing can't hold one: a paste that needs
+ * a formula, such as the SI Project's Paste Structure, refuses the drawing rather than take an atom
+ * the list didn't say.
+ */
+export const pastedElementLists = (d: Doc): number => elementListsOf.get(d) ?? 0;
+
 export function ownDrawing(cdxml: string): Doc {
   if (lastPart && lastCopy !== null && cdxml === lastCopy) {
     const d = new Doc();
@@ -380,7 +396,7 @@ export function ownDrawing(cdxml: string): Doc {
     ownRead.set(d, copyStamp);
     return d;
   }
-  return readCdxml(cdxml).doc;
+  return cdxmlDrawing(cdxml);
 }
 /** A drawing as the NATIVE_FORMAT's text. */
 export function nativeDrawingText(part: Doc): string {
@@ -475,7 +491,7 @@ export function clipboardDrawing(name: string, data: Uint8Array): Doc | null {
   const text = name === CDX_FORMAT ? '' : new TextDecoder().decode(data).replace(/\0+$/, '');
   if (name === NATIVE_FORMAT) return nativeDrawing(text);
   try {
-    return name === CDX_FORMAT ? readCdxml(cdxToCdxml(data)).doc : ownDrawing(text);
+    return name === CDX_FORMAT ? cdxmlDrawing(cdxToCdxml(data)) : ownDrawing(text);
   } catch {
     return null;
   }
@@ -1064,7 +1080,7 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
   try {
     const text = isCdx(data) ? cdxToCdxml(data) : new TextDecoder().decode(data);
     if (!looksLikeCdxml(text)) return null;
-    const doc = readCdxml(text).doc;
+    const doc = cdxmlDrawing(text);
     return isEmpty(doc) ? null : doc;
   } catch {
     return null;
@@ -1387,7 +1403,7 @@ async function webDrawing(items?: ClipboardItems, damaged?: { text: string }): P
   const own = items.find((it) => it.types.includes(WEB_FORMAT));
   const ownText = own ? await own.getType(WEB_FORMAT).then((b) => b.text()).catch(() => '') : '';
   if (fromWhole) {
-    if (looksLikeCdxml(ownText)) setPasteFallback(fromWhole, async () => readCdxml(ownText).doc);
+    if (looksLikeCdxml(ownText)) setPasteFallback(fromWhole, async () => cdxmlDrawing(ownText));
     return { kind: 'drawing', doc: fromWhole };
   }
   if (looksLikeCdxml(ownText)) {

@@ -72,7 +72,7 @@ import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLa
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
-import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
+import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { SiRichBox } from './si-rich';
 import { SiTableEditor } from './si-table';
@@ -91,7 +91,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable } from '../si/tables';
-import type { Pasted } from '../io/clipboard';
+import { pastedElementLists, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
@@ -7824,6 +7824,10 @@ export class SiMode {
     let molblock: string | null = null;
     let molNotes: string[] = [];
     if (got.kind === 'drawing') {
+      // (a ChemDraw element list, [C,N], is a query with no formula, refused as a molfile's atom list is:
+      // the drawing holds one with no label text as a plain carbon)
+      const listed = pastedDrawingRefusal(pastedElementLists(got.doc));
+      if (listed) { this.host.flash(listed, 8000); return; }
       const m = this.host.molfileOf(got.doc.contents());
       if (!m.molblock) { this.host.flash(m.problem ?? 'The copied drawing could not be read as one structure.', 6000); return; }
       molblock = m.molblock;
