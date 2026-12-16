@@ -264,7 +264,10 @@ export class DocInsertUI {
   async crossReference(): Promise<void> {
     const f = this.f;
     if (!f) return;
-    const shown = fieldTexts(f.t);
+    const counts = new Map<number, number>();
+    const shown = fieldTexts(f.t, undefined, undefined, undefined, counts);
+    // (a hidden caption number shows nothing in the text, but the list names the number it counts to)
+    for (const [id, o] of Object.entries(f.t.objects)) if (o.kind === 'seq' && o.hidden) shown.set(Number(id), o.text?.trim() || String(counts.get(Number(id)) ?? ''));
     // (the text with each table's cells after the table, a break round each: captions in cells are offered too)
     const lined = flatRuns(f.t, true);
     const at = objectOffsets(lined);
