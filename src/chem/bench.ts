@@ -40,6 +40,8 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
   const m = /^(kilograms?|kg|milligrams?|mg|[µμu]g|grams?|gms?|g|pounds?|lbs?|oz)(?![a-z])(\s*\/\s*|\s*per\s+|\s*[·⋅]\s*|\s+)?(.*)$/i.exec(s);
   if (!m) return /^\/\s*[a-z\d]/i.test(s) ? 'other' : null;
   const [, mass, sep = '', tail] = m;
+  // (a mass per mole, "1.2 g mol-1", "1.2 g·mol−1": a molar mass, never a density)
+  if (/^mol(?![a-z])/i.test(tail)) return 'other';
   const vol = /^(cu\.?\s*-?\s*(?:cm|dm|m)|cubic\s+(?:centi|deci)?met(?:er|re)s?|[cd]?m\s*(?:3|³|\^\s*3|\^?\s*[-−⁻]\s*3|⁻³)|c\.\s*c\.?|cc|ml|millilit(?:er|re)s?|l|lit(?:er|re)s?)(?![a-z0-9])/i.exec(tail)?.[1];
   // (a mass with no "/" or "per" counts only with a volume after it, "g L−1", "g cm−3")
   if (!/\/|per/i.test(sep) && !vol) return /[·⋅]/.test(sep) ? 'other' : null;
@@ -93,7 +95,10 @@ function isGas(clause: string, at: number, end: number): boolean {
  * Vapor density: 2.849 g/L").
  */
 export function readDensity(texts: string[]): number | null {
-  for (const text of texts) {
+  for (const raw of texts) {
+    // (a number written with no zero before its point, ".9 g/mL", is 0.9: the point is not a
+    // separator that hides the digit's own place)
+    const text = raw.replace(/(^|[\s(:=])\.(?=\d)/g, (_m, pre: string) => `${pre}0.`);
     const clauses = text.split(/;|\.\s+(?=[A-Z])/);
     for (const t of clauses) {
       for (const m of t.matchAll(DENSITY)) {
@@ -115,7 +120,7 @@ export function readDensity(texts: string[]): number | null {
       // a bare number that can only be a density: one that starts its clause, on its own ("0.98",
       // "0.98 at 20 °C/4 °C", "1.434 @ 20 °C (LIQ)", "0.98 to 0.99"; a range's first number), not a
       // percentage or a number with another unit
-      const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,|\/|deg\b))/.exec(t);
+      const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || isGas(t, 0, bare[0].length)) continue;

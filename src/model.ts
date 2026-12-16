@@ -3232,7 +3232,9 @@ export class Doc {
         if (!seen.has(m) && this.atoms.has(m)) { seen.add(m); stack.push(m); }
       }
     }
-    return seen;
+    // (in id order, whichever atom it started from: what is built from the structure in this order,
+    // a molfile or the NMR panel's key for a pasted report, doesn't change with the atom picked)
+    return new Set([...seen].sort((x, y) => x - y));
   }
 
   /** All structures as sets of atom ids. */
