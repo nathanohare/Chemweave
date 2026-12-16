@@ -351,6 +351,27 @@ export class ListCounter {
   }
 }
 
+/**
+ * A selection's paragraphs as other programs are to number them: each numbered item whose number
+ * counted from the selection alone isn't the one it has here (a list copied from partway down, a
+ * level whose items above were left out) starts at its own number. `all`: every paragraph of the
+ * text (fitted), `first`: the place of the selection's first paragraph among them. Only for the
+ * copies other programs read; Chemweave's own copy keeps the paragraphs as they are, so pasted back
+ * into a list the items follow on from the ones before them.
+ */
+export function numberedAsShown(all: ParaStyle[], first: number, sel: ParaStyle[]): ParaStyle[] {
+  if (!sel.some((p) => p.list === 'number')) return sel;
+  const here = listInfo(all.slice(0, first + sel.length)).slice(first);
+  const c = new ListCounter();
+  return sel.map((p, k) => {
+    const want = here[k]?.n;
+    let q = p;
+    if (p.list === 'number' && !p.cont && want !== undefined && c.clone().step(p).n !== want) q = { ...p, startAt: want, restart: undefined };
+    c.step(q);
+    return q;
+  });
+}
+
 /** The bullet or number shown in front of each paragraph (null for none). */
 export function listMarkers(paras: ParaStyle[]): (string | null)[] {
   return listInfo(paras).map((x) => x.marker);

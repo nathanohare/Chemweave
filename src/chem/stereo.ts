@@ -453,7 +453,8 @@ function readV3000(lines: string[]): Ctab | null {
     if (!l.startsWith('M  V30 ')) { if (pending) return null; tail.push(l); continue; }
     if (tail.length) return null;
     const t = pending ? pending + v30Continued(l, indent) : l.slice(7).trimStart();
-    if (t.endsWith('-')) { pending = t.slice(0, -1); continue; }
+    // (spaces after the "-" don't stop it going on, as the molfile reader has it)
+    if (t.trimEnd().endsWith('-')) { pending = t.trimEnd().slice(0, -1); continue; }
     pending = '';
     body.push(t);
   }
