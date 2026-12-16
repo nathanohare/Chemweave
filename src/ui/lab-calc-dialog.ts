@@ -718,7 +718,8 @@ export class LabCalculatorPane {
       if (src !== neat) write(neat, r.neatMl);
       if (src !== soln) write(soln, r.solutionMl);
       const lim = read(limiting);
-      if (lim && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
+      // (equivalents typed are kept as typed, not marked as calculated: clearing the limiting reagent leaves them)
+      if (lim && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
         equivCalculated = true;
       }
@@ -757,7 +758,8 @@ export class LabCalculatorPane {
         equivTyped = false;
         solveAmounts();
       });
-      b.unit?.addEventListener('change', solveAmounts);
+      // (the known amount in another unit is another amount: the equivalents follow it, typed or not)
+      b.unit?.addEventListener('change', () => { if (g === given) equivTyped = false; solveAmounts(); });
     }
     for (const b of [mw, density, molarity, purity]) {
       b.input.addEventListener('input', () => {
