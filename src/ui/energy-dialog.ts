@@ -19,6 +19,8 @@ import {
   ENERGY_PRESETS,
   PATH_COLOURS,
   isTsLabel,
+  isTsParts,
+  nextTsName,
   withoutTsMarks,
   type EnergyBracket,
   type EnergyDash,
@@ -81,7 +83,7 @@ export function looksNumeric(s: string): boolean {
 /**
  * Whether a piece of a pasted line is one energy written with a decimal comma that nothing else in it
  * could be read differently: a digit on each side of the one comma, and either a unit after the number
- * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol") or thousands
+ * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol", "0,1 a.u.", "0,1kT", "0,1cm-1"), an exponent ("1,5e-3") or thousands
  * marks before the comma ("1.234,5", "1 234,5"). A bare "1,5" is no such value here (it may be two cells:
  * "12,15" after a name), and "1,234.5" and "1,234,567" write their commas as thousands marks.
  */
@@ -92,9 +94,13 @@ function commaValue(s: string): boolean {
   if (!bare) return false;
   let text = bare.text, unit = bare.unit !== undefined;
   if (!unit) {
-    const m = /^([+\-−–]?[\d.,\s]*\d)\s*[A-Za-zµμ°][A-Za-zµμ°/·\s^\-−–⁻¹0-9]*$/.exec(text);
+    // (after a space, or one of the units tables write against the number: "0,1kJ"; a letter right after
+    // the digits is no unit, as in "1,2a", a compound's number)
+    const m = /^([+\-−–]?[\d.,\s]*\d)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.|kT|cm-1|cm⁻¹)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·.\s^\-−–⁻¹0-9]*$/.exec(text);
     if (m) { text = m[1]; unit = true; }
   }
+  // (an exponent is written only by a number: "1,5e-3" is one energy)
+  if (!unit && /^[+\-−–]?\d+,\d+e[+\-−–]?\d+$/i.test(text)) return true;
   if ((text.match(/,/g) ?? []).length !== 1 || !/\d,\d/.test(text) || text.lastIndexOf(',') < text.lastIndexOf('.') || energyNumber(text) === null) return false;
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
 }
@@ -111,13 +117,24 @@ export function splitPasteLine(ln: string): string[] {
   const clean = ln.trim();
   if (!clean.includes(',')) return [clean];
   // (one number with a decimal comma and a unit or footnote mark after it, "0,1 Eh" or "-1,5 kcal/mol*", is one cell too)
-  const bare = numberText(clean)?.text;
-  if (isDecimalCommaNumber(clean) || (bare && isDecimalCommaNumber(bare)) || commaValue(clean)) return [clean];
+  const whole = (p: string): boolean => {
+    const bare = numberText(p)?.text;
+    return isDecimalCommaNumber(p) || !!(bare && isDecimalCommaNumber(bare)) || commaValue(p);
+  };
+  if (whole(clean)) return [clean];
   const isValue = (p: string) => energyNumber(p) !== null || commaValue(p);
-  // (a comma and a space between cells: the commas inside a cell are decimal commas)
+  // (a comma and a space between cells: a decimal comma in a cell stays, and any other comma in one
+  // ends a cell, as it does in a line with no comma and space: "TS,12, 15" is three cells)
   if (/,\s/.test(clean)) {
     const parts = clean.split(/,\s+/).map((s) => s.trim());
-    if (parts.length >= 2 && parts.some(isValue)) return parts;
+    if (parts.length >= 2 && parts.some(isValue)) {
+      return parts.flatMap((p) => {
+        // (a part that is a number as it stands, "1,234.5" with thousands marks, stays whole)
+        if (!p.includes(',') || whole(p) || energyNumber(p) !== null) return [p];
+        const cells = splitPasteLine(p);
+        return cells.length > 1 ? cells : p.split(',').map((c) => c.trim());
+      });
+    }
   }
   // (a name, then a value that can only be one number: its own comma is a decimal comma, "SM,1,0 kcal/mol";
   // with no unit or thousands marks "TS,12,15" is three cells, as it always was)
@@ -206,7 +223,7 @@ export function energyNumber(t: string, unit?: string): number | null {
   } else s = s.replace(',', '.');
   // (the whole text must be the number, so "12abc" or "1.2.3" is no number rather than 12 or 1.2:
   // a sign, digits with a decimal point, and an exponent, 1.5e-3, which may also be written with −)
-  if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return null;
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i.test(s)) return null;
   const v = Number(s);
   return isFinite(v) ? v : null;
 }
@@ -230,8 +247,8 @@ const DASH_OPTIONS: readonly [EnergyDash, string][] = [
 export type LayoutFn = (molblock: string) => Promise<[number, number][] | null>;
 
 /** A geometry's 2-D layout, one entry per atom (null where an atom is left out of the drawing). */
-export async function flatFor(geom: QmAtom[], label: string, layout: LayoutFn): Promise<([number, number] | null)[] | null> {
-  const bonds = qmBonds(geom, isTsLabel(label));
+export async function flatFor(geom: QmAtom[], label: string, layout: LayoutFn, rich?: LabelPart[]): Promise<([number, number] | null)[] | null> {
+  const bonds = qmBonds(geom, isTsLabel(label, rich));
   const { molblock, index } = skeletonMolfile(geom, bonds);
   const xy = await layout(molblock).catch(() => null);
   if (!xy || xy.length !== index.length) return null;
@@ -377,6 +394,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       $<HTMLElement>('[data-q=barrier]').textContent = `Max ${q}‡`;
       $<HTMLElement>('[data-q=overall]').textContent = `Overall ${q}`;
       spanModeBtn.textContent = `📏 + ${q} Span`;
+      // (a span being picked names the quantity in its banner too: written again, at the step it is on)
+      if (spanMode) stageBanner.textContent = spanBannerText();
       $<HTMLInputElement>('[name=f-yTitle]').placeholder = `as the axis says (${q}, ${$<HTMLSelectElement>('select[name=unit]').value})`;
     };
     const stageWrap = $<HTMLElement>('.energy-canvas-wrap');
@@ -470,6 +489,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     let activeCol = 0;
     let spanMode = false;
     let spanFrom: number | null = null;
+    /** What the banner says while a span is being picked: the step it is at (the starting state, then the target) and the axis quantity as chosen now. */
+    const spanBannerText = () => spanFrom === null
+      ? `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`
+      : `Click target state to add ${qName()} span (Esc to cancel)`;
 
     const clampSelection = () => {
       if (!paths.length) lastJ = 0;
@@ -492,7 +515,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           rows[activeCol][lastJ].label = n.label;
           if (n.rich) rows[activeCol][lastJ].rich = n.rich; else delete rows[activeCol][lastJ].rich;
         }
-        const isTs = isTsLabel(n.label);
+        const isTs = isTsLabel(n.label, n.rich);
         ddaggerBtn.setAttribute('aria-pressed', String(isTs));
         ddaggerBtn.classList.toggle('active', isTs);
         renderSpanChips();
@@ -691,7 +714,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const look = (sv === '2d' ? '2d' : sv.startsWith('3d-') ? sv.slice(3) : 'ball') as GeomLook | '2d';
         const was = dialogChanged(d);
         d.close();
-        const got = await askGeomView(who, cell.geom, qmBonds(cell.geom, isTsLabel(cell.label)), cell.view ?? {}, look);
+        const got = await askGeomView(who, cell.geom, qmBonds(cell.geom, isTsLabel(cell.label, cell.rich)), cell.view ?? {}, look);
         d.showModal();
         if (was || got) markDialogChanged(d);
         if (!got) return;
@@ -833,7 +856,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             syncingMirror = true;
             try {
               if (document.activeElement !== selNameField.el) selNameField.setParts(f.parts());
-              const isTs = isTsLabel(f.text());
+              const isTs = isTsParts(f.parts());
               ddaggerBtn.setAttribute('aria-pressed', String(isTs));
               ddaggerBtn.classList.toggle('active', isTs);
             } finally {
@@ -985,7 +1008,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         selXInput.value = xs[activeCol] ?? '';
       }
       selXInput.dataset.synced = xs[activeCol] ?? '';
-      const isTs = isTsLabel(cell?.label ?? '');
+      const isTs = isTsLabel(cell?.label ?? '', cell?.rich);
       ddaggerBtn.setAttribute('aria-pressed', String(isTs));
       ddaggerBtn.classList.toggle('active', isTs);
       if (structure) {
@@ -1006,7 +1029,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       stageWrap.classList.toggle('is-span-mode', spanMode);
       if (spanMode) {
         stageBanner.hidden = false;
-        stageBanner.textContent = `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`;
+        stageBanner.textContent = spanBannerText();
       } else {
         stageBanner.hidden = true;
         stageBanner.textContent = '';
@@ -1025,7 +1048,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       lastJ = 0;
       activeCol = 0;
       unitNote(false);
-      for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, isTsLabel(q.label));
+      for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, isTsLabel(q.label, q.rich));
       paths = ps.map((p) => ({ name: p.name, ...(p.nameRich ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}) }));
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
@@ -1307,11 +1330,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     // Smart ghost + insertion along reaction coordinate
     const nextStateLabel = (pathIdx: number, suggestTs: boolean, atEnd: boolean): string => {
       const existing = new Set(rows.map((r) => (r[pathIdx]?.label ?? '').trim()).filter(Boolean));
-      if (suggestTs) {
-        if (!existing.has('TS‡') && ![...existing].some((s) => /^TS\d*‡$/.test(s))) return 'TS‡';
-        for (let k = 1; k <= 99; k++) if (!existing.has(`TS${k}‡`)) return `TS${k}‡`;
-        return 'TS‡';
-      }
+      if (suggestTs) return nextTsName(existing);
       if (atEnd && !existing.has('P')) return 'P';
       if (!existing.has('Int') && ![...existing].some((s) => /^Int\d+$/.test(s))) return 'Int';
       for (let k = 1; k <= 99; k++) if (!existing.has(`Int${k}`)) return `Int${k}`;
@@ -1604,13 +1623,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           activeCol = hitCol;
           spanFrom = hitCol;
           stageBanner.hidden = false;
-          stageBanner.textContent = `Click target state to add ${qName()} span (Esc to cancel)`;
+          stageBanner.textContent = spanBannerText();
           syncPathBar();
           syncInspector();
           renderOverlay();
         } else if (hitCol === spanFrom) {
           spanFrom = null;
-          stageBanner.textContent = `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`;
+          stageBanner.textContent = spanBannerText();
           renderOverlay();
         } else {
           if (!brackets.some((b) => b.path === lastJ && b.from === spanFrom && b.to === hitCol)) {
@@ -2031,7 +2050,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
       let nextParts: LabelPart[];
       // the same test the button's pressed state uses: a mark anywhere (TS‡ (syn)) is taken out, but not a ‡ inside a name (a‡b)
-      if (isTsLabel(plain)) {
+      if (isTsParts(curParts)) {
         nextParts = withoutTsMarks(curParts);
         // (a label that was only marks, "‡", keeps a name rather than going blank)
         if (!nextParts.some((p) => p.text.trim())) nextParts = [{ text: 'TS' }];
@@ -2053,7 +2072,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       } finally {
         syncingMirror = false;
       }
-      const isTs = isTsLabel(updated.label);
+      const isTs = isTsLabel(updated.label, updated.rich);
       ddaggerBtn.setAttribute('aria-pressed', String(isTs));
       ddaggerBtn.classList.toggle('active', isTs);
       renderSpanChips();
@@ -2190,13 +2209,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     const layouts = new WeakMap<QmAtom[], Map<boolean, { run: Promise<void>; flat: NonNullable<Cell['flat']> | null }>>();
     const layoutOf = (c: Cell) => {
-      const geom = c.geom!, ts = isTsLabel(c.label);
+      const geom = c.geom!, ts = isTsLabel(c.label, c.rich);
       const own = layouts.get(geom) ?? new Map();
       layouts.set(geom, own);
       let e = own.get(ts);
       if (!e) {
         const made = { run: Promise.resolve(), flat: null as NonNullable<Cell['flat']> | null };
-        made.run = flatFor(geom, c.label, layout!).then((f) => { made.flat = f; if (!f) own.delete(ts); });
+        made.run = flatFor(geom, c.label, layout!, c.rich).then((f) => { made.flat = f; if (!f) own.delete(ts); });
         own.set(ts, made);
         e = made;
       }
@@ -2205,12 +2224,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const ensureFlat = async () => {
       if (!layout) return;
       const all2d = $<HTMLSelectElement>('select[name=structures]').value === '2d';
-      const stale = (c: Cell) => !c.flat || (flatTs.has(c.flat) && flatTs.get(c.flat) !== isTsLabel(c.label));
+      const stale = (c: Cell) => !c.flat || (flatTs.has(c.flat) && flatTs.get(c.flat) !== isTsLabel(c.label, c.rich));
       const wanted = (c: Cell) => c.geom?.length && stale(c) && (c.view?.style ? c.view.style === '2d' : all2d);
       read();
       for (const c of rows.flat().filter(wanted)) await layoutOf(c).run;
       read();
-      for (const c of rows.flat()) if (wanted(c)) { const ts = isTsLabel(c.label); const f = layouts.get(c.geom!)?.get(ts)?.flat; if (f) { c.flat = f; flatTs.set(f, ts); } }
+      for (const c of rows.flat()) if (wanted(c)) { const ts = isTsLabel(c.label, c.rich); const f = layouts.get(c.geom!)?.get(ts)?.flat; if (f) { c.flat = f; flatTs.set(f, ts); } }
     };
     $<HTMLSelectElement>('select[name=structures]').addEventListener('change', () => { void ensureFlat().then(() => { syncInspector(); redraw(); }); });
 

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { checkData, parsePeakLists } from '../src/chem/nmr/check';
 import { peakCount, peakMultiplicity } from '../src/chem/nmr/peak-details';
-import { isNmrSolventName, looksDeuterated, nmrSolventOf } from '../src/chem/nmr/known-peaks';
+import { isNmrSolventName, looksDeuterated, matchSolvent, namesSolvent, nmrSolventOf } from '../src/chem/nmr/known-peaks';
 import * as siNmr from '../src/si/nmr';
 import { formatNmr, plain } from '../src/si/format';
 import type { Run } from '../src/si/markup';
@@ -210,12 +210,22 @@ describe('Solvent names: deuterated spellings and plain names', () => {
     expect(looksDeuterated('d-chloroform')).toBe(true);
     expect(isNmrSolventName('d-chloroform')).toBe(true);
   });
-  it('does not take methanol-d (CH3OD, one deuterium) for CD3OD', () => {
-    // methanol-d is CH3OD; methanol-d4 is CD3OD (Fulmer et al., Organometallics 2010, 29, 2176)
+  it('does not take methanol-d (CH3OD, one deuterium) for CD3OD in a table or a column, only in a report header', () => {
+    // The maintainer decided (2026-12) that a report header giving methanol-d is read as methanol-d4 with a
+    // note asking whether methanol-d4 was meant; a shift table's column or solvent cell is not, as before.
+    // (methanol-d is CH3OD, methanol-d4 is CD3OD: IUPAC, "Nomenclature of Organic Chemistry", Section H,
+    // Isotopically Modified Compounds, Pure Appl. Chem. 1979, 51, 353; the suffix -d4 counts the deuteriums.)
     expect(nmrSolventOf('methanol-d')).toBeNull();
     expect(nmrSolventOf('methanol-d4')).toBe('CD3OD');
-    expect(siNmr.solventOf('1H NMR (400 MHz, methanol-d) δ 2.05 (s, 3H).')).toBe('');
+    expect(isNmrSolventName('methanol-d')).toBe(false);
+    expect(namesSolvent('1H methanol-d')).toBe(false);
+    expect(matchSolvent(['methanol-d'], 'CD3OD')).toBeNull();
+    expect(siNmr.canonicalSolvent('methanol-d')).toBe('methanol-d');
     expect(siNmr.SOLVENT_NAMES.CD3OD).not.toContain('methanol-d');
+    expect(siNmr.solventOf('1H NMR (400 MHz, methanol-d) δ 2.05 (s, 3H).')).toBe('CD3OD');
+    expect(siNmr.solventAssumption('1H NMR (400 MHz, methanol-d) δ 2.05 (s, 3H).')).toContain('Check whether methanol-d₄ was meant');
+    // (not from a bare mention in the text)
+    expect(siNmr.solventOf('1H NMR δ 2.05 (s, 3H), in methanol-d.')).toBe('');
   });
 });
 

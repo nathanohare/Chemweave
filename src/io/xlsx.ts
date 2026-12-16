@@ -527,6 +527,8 @@ export interface ModelCell {
    */
   fix?: { chem?: boolean; numFmt?: string | null };
   structure?: Contents;
+  /** The structure's SMILES was saved shown, in the cell's own format (no picture could be made for it), so it is found anywhere in the sheet as it moved. */
+  shown?: true;
   /** The molfile a structure was read from (an SD file's record), while the structure is unchanged, so it saves back as read. */
   source?: { molblock: string };
   /** A formula using chemistry, saved as its value. */
@@ -1121,6 +1123,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const made: KeptSheetOle[] = [];
     const pictures: { png: Uint8Array; key: string; name: string; type?: string }[] = [];
     const pictureFor = new Map<string, string>();
+    // (a picture that could not be made, by the same key: asked for once)
+    const pictureFailed = new Set<string>();
     const drawingPath = `xl/drawings/drawing${drawingNo + 1}.xml`;
     const rowXml: string[] = [];
     // the cells a chemistry formula spilled into, each with the formula's entry and its place in that entry's list of their values
@@ -1244,6 +1248,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         // (a rich value's cell holds the error Excel shows where it can't show the value)
         if (vm !== undefined && !f && typeof v === 'string' && FILE_ERRORS.includes(v)) body = `<c r="${ref}"${sAttr} t="e"><v>${v}</v></c>`;
         if (body) cells.push(body);
+        // (a structure's cell shows its SMILES again where no picture or object is made over it: see below)
+        const structureBody = cell?.structure && body ? { at: cells.length - 1, body, was: `<c r="${ref}"${sAttr0}`, sAttr0 } : null;
+        let covered = false;
 
         // an object kept from the file at this cell (`over`: only one kept as this structure,
         // changed in ChemDraw), or kept as this structure anywhere over its merged block (an object
@@ -1289,6 +1296,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           made.push(structureOle(cellName(r, c), prog, chemdrawObject(asObject.cdx, prog, { emf: asObject.emf, w: asObject.w, h: asObject.h }, [[OLE_CELL_STREAM, new TextEncoder().encode(cellName(r, c))]]), { bytes: asObject.emf, ext: 'emf', type: 'image/x-emf' },
             { col: f.i, colOff: f.off, row: fr.i, rowOff: fr.off }, { col: t.i, colOff: t.off, row: tr.i, rowOff: tr.off }, { w: ow * 0.75, h: oh * 0.75 }));
           if (entry) entry.cdx = bytesHash(asObject.cdx);
+          covered = true;
         } else if (cell?.structure && !s.ole?.some((o) => keptHere(o, true))) {
           // the structure's picture, over the cell (or merged block); not under its own object kept
           // there, changed in ChemDraw from Excel (review F2-R05, F2b-R06)
@@ -1296,22 +1304,28 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           const r2 = m?.r2 ?? r, c2 = m?.c2 ?? c;
           const x = cols.start(c), y = rows.start(r);
           const w = cols.start(c2 + 1) - x, h = rows.start(r2 + 1) - y;
+          // (a cell too small for a picture, or a hidden one, has none on purpose: its SMILES stays hidden, as the cell's format says)
+          if (w <= 2 || h <= 2) covered = true;
           if (w > 2 && h > 2) {
             const box = { w: w - 2, h: h - 2, fill: style?.fill, align: style?.align, valign: style?.valign };
             const key = `${cell.structure.id}|${JSON.stringify(box)}`;
             let target = pictureFor.get(key);
-            if (!target) {
+            if (!target && !pictureFailed.has(key)) {
               // (a structure whose picture can't be made is left out, said so, and the rest of the workbook is saved)
               let png: Uint8Array | null = null;
-              try { png = await deps.picture(cell.structure, book.drawingStyle, box); } catch { png = null; if (opts.notes && !opts.notes.includes(PICTURE_LOST_NOTE)) opts.notes.push(PICTURE_LOST_NOTE); }
+              try { png = await deps.picture(cell.structure, book.drawingStyle, box); } catch { png = null; }
               if (png) {
                 imageNo++;
                 target = `../media/image${imageNo}.png`;
                 pictures.push({ png, key, name: `xl/media/image${imageNo}.png` });
                 pictureFor.set(key, target);
+              } else {
+                pictureFailed.add(key);
+                if (opts.notes && !opts.notes.includes(PICTURE_LOST_NOTE)) opts.notes.push(PICTURE_LOST_NOTE);
               }
             }
             if (target) {
+              covered = true;
               const id = pkg.relate(drawingPath, REL.image, target);
               const from = { col: c, colOff: 1, row: r, rowOff: 1 };
               const end = cols.at(x + w - 1, c);
@@ -1329,6 +1343,13 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
               );
             }
           }
+        } else if (cell?.structure) covered = true;
+        // (no picture or object over a structure's cell: its SMILES shows in the cell, in the cell's own format, not hidden under nothing)
+        if (structureBody && !covered) {
+          if (entry) entry.shown = true;
+          const nx = styles.xf(style);
+          const plain = nx ? ` s="${nx}"` : colXf(c) || rowXf(r) !== null ? ' s="0"' : '';
+          cells[structureBody.at] = structureBody.body.replace(structureBody.was, `<c r="${ref}"${plain}`);
         }
       }
       layerUpTo(MAX_COLS);

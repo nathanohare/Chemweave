@@ -3,13 +3,14 @@
 
 import type { Doc } from '../model';
 import { depthCentres } from './ring-views';
-import { possibleStereocentres, stereoAnchor } from './stereo';
+import { possibleStereocentres, stereoAnchor, stereoSense } from './stereo';
 
 /** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
 export function chiralShown(doc: Doc, before = 0): boolean {
   for (const b of doc.bonds.values()) {
     if (b.a1 < before || b.a2 < before) continue;
-    if (b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') return true;
+    // (only on a single bond, or a 1½ one the molfile writer writes single: a wedge on a double bond says nothing of a configuration, stereoSense)
+    if ((b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') && stereoSense(b) !== null) return true;
   }
   // (a plain bold or dashed bond is a line weight, unless the engine reads it for a centre: a
   // Haworth ring's front edge, #321 on #1148)

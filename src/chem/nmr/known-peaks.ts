@@ -44,10 +44,10 @@ const SOLVENT_NAMES: Record<string, string[]> = {
   CD3NO2: ['CD3NO2', 'nitromethane-d3'],
 };
 /** Plain names that are also common impurities (chloroform, benzene, methanol, acetonitrile,
- *  dichloromethane): a solvent only in a cell of a column headed Solvent, never in a shift
+ *  dichloromethane, tetrahydrofuran): a solvent only in a cell of a column headed Solvent, never in a shift
  *  column's label or a column found by its contents, where they name the impurity. */
 const PLAIN_NAMES: Record<string, string[]> = {
-  CDCl3: ['chloroform'], C6D6: ['benzene'], CD3OD: ['methanol'], CD3CN: ['acetonitrile'], CD2Cl2: ['dichloromethane'],
+  CDCl3: ['chloroform'], C6D6: ['benzene'], CD3OD: ['methanol'], CD3CN: ['acetonitrile'], CD2Cl2: ['dichloromethane'], 'THF-d8': ['tetrahydrofuran'],
 };
 
 const isWordChar = (ch: string | undefined) => ch !== undefined && ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'));
@@ -85,7 +85,37 @@ function keysOf(lists: Record<string, string[]>): Map<string, string> {
 const KEY_OF = keysOf(SOLVENT_NAMES), PLAIN_KEY_OF = keysOf(PLAIN_NAMES);
 /** The NMR solvent a name stands for (CDCl3, DMSO-d6 …: SOLVENT_NAMES's key), or null: chloroform-d,
  *  MeOD, dimethyl sulfoxide-d6, deuterium oxide and C5D5N as much as CDCl3. */
-export const nmrSolventOf = (name: string): string | null => solventKey(name);
+export const nmrSolventOf = (name: string, plain = false): string | null => solventKey(name, plain);
+
+/** The note for a header that gives the solvent as plain acetone (the maintainer's decision, 2026-12). */
+export const ACETONE_NOTE = 'The solvent is given as acetone, with no deuteration: acetone-d₆ was assumed. Check that this is what was meant.';
+/** The note for a header that gives the solvent as methanol-d (one deuterium, CH3OD). */
+export const METHANOL_D_NOTE = 'The solvent is given as methanol-d (one deuterium, CH₃OD), which is read as methanol-d₄ (CD₃OD). Check whether methanol-d₄ was meant.';
+
+/** A solvent name that leaves the deuteration out or gives it wrong, which is read as the fully
+ *  deuterated solvent all the same (the maintainer's decision, 2026-12): plain "acetone" is read as
+ *  acetone-d6, and "methanol-d" (one D, CH3OD) as methanol-d4 (CD3OD). `note` says so, for the person
+ *  to check; null for any other name (the word itself only: "acet-one" is no acetone). Every other
+ *  plain name (chloroform, DMSO, benzene) is read as its deuterated solvent without a note. Only the
+ *  header readers use this: a table or column never reads methanol-d. */
+export function assumedDeuteration(name: string): { solvent: string; note: string } | null {
+  const s = norm(name).trim();
+  if (s === 'acetone') return { solvent: 'acetone-d6', note: ACETONE_NOTE };
+  if (s === 'methanol-d') return { solvent: 'CD3OD', note: METHANOL_D_NOTE };
+  return null;
+}
+/** The solvent a report header names, from the text before and after its frequency, "(acetone, 400 MHz)"
+ *  or "(400 MHz, acetone)": the first part (split at commas and semicolons) that is a solvent, plain
+ *  names too, with the note of `assumedDeuteration` where it applies; null when it names none. */
+export function headerSolventOf(before: string, after: string): { solvent: string; note: string | null } | null {
+  for (const part of `${before},${after}`.split(/[,;]/)) {
+    const a = assumedDeuteration(part);
+    if (a) return a;
+    const k = solventKey(part.trim(), true);
+    if (k) return { solvent: k, note: null };
+  }
+  return null;
+}
 /** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
  *  with its plain name). */
 function namesOf(solvent: string, plain = false): string[] {
@@ -119,7 +149,18 @@ export function isSolventHeading(label: unknown): boolean {
 export const isNmrSolventName = (v: unknown): boolean => typeof v === 'string' && solventKey(v) !== null && looksDeuterated(v);
 /** A name that says it is deuterated (CDCl3, DMSO-d6, C6D6, [D8]THF, MeOD, D2O, Chloroform-d), not a
  *  plain name that also names an impurity (acetone, toluene, THF). */
-export const looksDeuterated = (v: string) => /^d\d+-|^d-chloroform$|cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(norm(v));
+export function looksDeuterated(v: string): boolean {
+  const n = norm(v);
+  if (/(?:^|[^a-z0-9])d\d+-|(?:^|[^a-z0-9])d-chloroform(?![a-z])|cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(n)) return true;
+  // (a note of the deuterium count after the name, "acetone (d6)", "THF(d8)", "acetone_d6", when the whole is a solvent's name)
+  const after = /([a-z][a-z0-9]*)[\s_]*[([_]?d(\d*)[)\]]?(?![a-z0-9])/.exec(n);
+  if (after && KEY_OF.has(squash(`${after[1]}d${after[2]}`))) return true;
+  // (a "d-" before a solvent's plain name, "d-acetone", "d-DMSO", "1H (d-CHCl3)", but not "D-glucose")
+  const before = /(?:^|[^a-z0-9])d\d*-([a-z][a-z0-9]*)/.exec(n);
+  return !!before && (D_PREFIXED.has(before[1]) || solventKey(before[1], true) !== null);
+}
+/** The plain names of solvents that a "d-" in front of makes the deuterated solvent. */
+const D_PREFIXED = new Set(['chloroform', 'chcl3', 'dmso', 'dimethylsulfoxide', 'acetone', 'benzene', 'methanol', 'meoh', 'dichloromethane', 'dcm', 'acetonitrile', 'mecn', 'thf', 'tetrahydrofuran', 'toluene', 'pyridine', 'nitromethane']);
 
 /**
  * The best column headed Solvent or Medium among `ok` ones: one whose cells name NMR solvents

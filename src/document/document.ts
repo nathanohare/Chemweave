@@ -1476,7 +1476,7 @@ export function objectParas(t: Pick<DocText, 'runs' | 'objects'>): Map<number, n
 /** What a form field shows: its entry (five wide spaces when empty, as in Word), its box ticked or not, its item chosen. */
 export function formShown(o: Extract<DocObject, { kind: 'form' }>): string {
   if (o.type === 'check') return o.checked ? '\u2612' : '\u2610';
-  if (o.type === 'drop') return o.value || o.items?.[0] || EMPTY_FORM;
+  if (o.type === 'drop') return o.value || (o.value === '' && o.items?.includes('') ? EMPTY_FORM : o.items?.[0] || EMPTY_FORM);
   return o.value || EMPTY_FORM;
 }
 
