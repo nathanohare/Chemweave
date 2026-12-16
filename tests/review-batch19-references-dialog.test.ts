@@ -287,3 +287,32 @@ describe('Edit Reference on a reference from a reference manager', () => {
     expect((await edit(managed(), '10.1000/OLD1')).live?.id).toBe('1234');
   });
 });
+
+describe('Edit Reference on a managed reference whose DOI is cleared or added, or whose title is made another', () => {
+  const edit = async (start: Reference, change: (d: HTMLDialogElement) => void) => {
+    document.body.replaceChildren();
+    const out = editReference(start, 'Edit Reference', citeFormat('acs'), async () => start);
+    const d = document.querySelector<HTMLDialogElement>('dialog.ref-edit')!;
+    change(d);
+    d.querySelector('form')!.dispatchEvent(new Event('input', { bubbles: true }));
+    const note = [...d.querySelectorAll<HTMLElement>('p.ref-status')].map((p) => (p.hidden ? '' : p.textContent ?? '')).join('');
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    return { r: (await out)!, note };
+  };
+  const live = { app: 'zotero' as const, id: '1234', uris: ['http://zotero.org/users/1/items/ABCD1234'] };
+  const box = (d: HTMLDialogElement, value: string) => [...d.querySelectorAll<HTMLInputElement>('input')].find((i) => i.value === value)!;
+  it('keeps the link when the DOI is cleared, and says what that means', async () => {
+    const { r, note } = await edit(ref('a', 'Old article', { doi: '10.1000/old1', live }), (d) => { box(d, '10.1000/old1').value = ''; });
+    expect(r.live?.id).toBe('1234');
+    expect(note).toContain('stays linked to its Zotero item');
+  });
+  it('keeps the link when a DOI is added, and says so', async () => {
+    const { r, note } = await edit(ref('a', 'Old article', { live }), (d) => { [...d.querySelectorAll<HTMLInputElement>('input')].find((i) => i.placeholder === '10.1021/…')!.value = '10.1000/new2'; });
+    expect(r.live?.id).toBe('1234');
+    expect(note).toContain('stays linked');
+  });
+  it('says so when the title of a reference with no DOI is made another paper\'s, not for a typo fixed', async () => {
+    expect((await edit(ref('a', 'Synthesis of aspirin', { live }), (d) => { box(d, 'Synthesis of aspirin').value = 'Crystal structure of caffeine'; })).note).toContain('stays linked');
+    expect((await edit(ref('a', 'Synthesis of aspirin', { live }), (d) => { box(d, 'Synthesis of aspirin').value = 'Synthesis of asprin'; })).note).toBe('');
+  });
+});

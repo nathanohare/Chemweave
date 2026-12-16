@@ -27,7 +27,7 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
-import { checkedOwn, type OwnCopy } from '../document/own-clip';
+import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
@@ -293,6 +293,21 @@ const OWN_KIND = 'chem-illustrator-document';
 
 /** Said when Keep Text Only meets a drawing with no text. */
 const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
+
+/**
+ * The figures and fields a header or footer, a note or a text box takes back when its own text is
+ * pasted into it again (the rest go in as the text they showed). A header or footer: what Insert
+ * puts there (pictures, structures, page numbers and other fields; no tables, text boxes, notes,
+ * lists, citations or equations). A note: its citations only (a Word file's notes bring them, and
+ * Save keeps them; a picture there would be left out of the Word file). A text box: what a pasted
+ * text box keeps (pictures, structures, equations and fields), not tables, text boxes, notes or lists.
+ */
+const LISTS_AND_BOXES = ['table', 'textbox', 'bib', 'toc', 'tof', 'index', 'toa', 'note'];
+const BOX_TAKES: Record<OwnBox, (kind: string) => boolean> = {
+  hf: (k) => !LISTS_AND_BOXES.includes(k) && k !== 'cite' && k !== 'math',
+  note: (k) => k === 'cite',
+  textbox: (k) => !LISTS_AND_BOXES.includes(k),
+};
 
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
@@ -2269,7 +2284,7 @@ export class DocumentMode {
    * This window's own copy of what was copied (its figures, fields, citations and their references
    * with it), kept here and put on the clipboard beside the text, so a paste here brings them back.
    */
-  private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer): void {
+  private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox): void {
     const objects: Record<number, DocObject> = {};
     // with the structures in any table's cells
     const add = (id: number) => {
@@ -2289,8 +2304,12 @@ export class DocumentMode {
     // window's copy: a chart cut and pasted back here is moved, and keeps the workbook its file came with,
     // as a drawing's chart does, ownDrawing)
     const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
-    this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
-    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from });
+    // (copied in a header, note or text box: which, and the text its fields showed)
+    const all = box ? fieldTexts(f.t) : null;
+    const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
+    const where = box ? { box } : {};
+    this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where });
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
   }
 
@@ -2311,8 +2330,10 @@ export class DocumentMode {
       e.clipboardData.setData('text/plain', plain);
       e.clipboardData.setData('text/html', richToHtml(shown, { defaultSize: 11, ownParas: sel.paras }));
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
-      // puts it back (a cut header keeps its picture)
-      if (picked.runs.some((r) => r.obj !== undefined)) this.keepOwnCopy(f, picked, plain, e.clipboardData);
+      // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
+      if (sel.runs.some((r) => r.obj !== undefined)) this.keepOwnCopy(f, sel, plain, e.clipboardData, this.boxKind(f)!);
+      // (else no own copy: an older one, of the same words copied elsewhere, isn't what a paste of these means)
+      else { this.clip = null; this.clipJson = null; }
       if (cut) ed.replaceSelection([], undefined, 'cut');
       return;
     }
@@ -2459,10 +2480,15 @@ export class DocumentMode {
       // and it has no text, so the older text still on the clipboard is not pasted into the text box)
       if (refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
       const box = f.box;
-      // this window's own copy with figures or fields in it (a header's logo or page number cut): with them
-      if (own && !plain && own.runs.some((r) => r.obj !== undefined)) { this.pasteOwnInBox(own); return; }
       const read = e ? null : await this.host.readPaste(null);
       if (f.box !== box) return;
+      // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V finds it)
+      if (!own && !e && !plain && this.clip && read?.text && read.text.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
+      // this window's own copy with figures or fields in it, copied in a box of this kind (a header's
+      // logo or page number cut): with them (copied in the text, it comes as its text, below, as
+      // a header takes no citation and a note no picture)
+      const kind = this.boxKind(f);
+      if (own && !plain && kind && own.box === kind && own.runs.some((r) => r.obj !== undefined)) { this.pasteOwnInBox(own, kind); return; }
       const h = plain ? '' : html || read?.html || '';
       const t = text0 || read?.text || '';
       const r = h ? htmlToRich(h) : null;
@@ -2550,31 +2576,52 @@ export class DocumentMode {
     ed.setCaret(ed.end, false);
   }
 
-  /** Paste text copied in a document here, with new ids for its figures and fields. */
+  /** A header or footer, a note or a text box being typed into (not a table cell): which. */
+  private boxKind(f: DocFile): OwnBox | null {
+    const b = f.box;
+    if (!b || b.cell) return null;
+    return b.hf ? 'hf' : f.t.objects[b.id]?.kind === 'note' ? 'note' : 'textbox';
+  }
+
   /**
-   * This window's own copy pasted into the header, footer, note or text box typed into: its
-   * figures and fields with it, as far as such a box holds them (no tables, text boxes, notes or
-   * lists of the document's; in a header or footer no citations or equations either, as Insert
-   * puts there), the rest as its text.
+   * This window's own copy, made in a box of the same kind, pasted into the header, footer, note
+   * or text box typed into: its figures and fields with it, as far as such a box takes them
+   * (BOX_TAKES), the rest as the text they showed.
    */
-  private pasteOwnInBox(own: OwnCopy): void {
+  private pasteOwnInBox(own: OwnCopy, kind: OwnBox): void {
     const f = this.file!;
     const b = f.box!;
-    const { ids, objects } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
-    const never = ['table', 'textbox', 'bib', 'toc', 'tof', 'index', 'toa', 'note', ...(b.hf ? ['cite', 'math'] : [])];
+    const { ids, objects: all } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
+    // (only the figures and fields placed join the document: none left over that nothing shows)
+    const objects = { ...f.t.objects };
+    const placed = new Set<number>();
     const runs = own.runs.flatMap((r): TextRun[] => {
       if (r.obj === undefined) return r.text.includes(OBJECT_CHAR) ? [] : [r];
       const id = ids.get(r.obj);
-      return id !== undefined && !never.includes(objects[id]?.kind) ? [{ ...r, obj: id }] : [];
+      const o = id === undefined ? undefined : all[id];
+      if (id !== undefined && o && BOX_TAKES[kind](o.kind)) { placed.add(id); return [{ ...r, obj: id }]; }
+      const text = own.shown?.[r.obj];
+      const { obj: _, ...rest } = r;
+      return text ? [{ ...rest, text }] : [];
     });
+    for (const id of placed) {
+      const o = all[id];
+      // a pasted reference keeps pointing at its pasted caption, or at the caption it pointed to here
+      objects[id] = o.kind === 'ref' && ids.has(o.target) && placed.has(ids.get(o.target)!) ? { ...o, target: ids.get(o.target)! } : o;
+    }
+    // (references for the citations placed only)
+    const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
-    const adding = (own.references ?? []).filter((r) => !have.has(r.id));
+    const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
     f.ed.update({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, 'paste');
     // (the box's text joins the paste's step of Undo)
     b.recorded = true;
     b.ed.replace(b.ed.start, b.ed.end, rt.normalizeRuns(runs), own.paras.length > 1 ? own.paras : undefined, 'edit');
+    // (a header's typing goes on in the same step, as after Insert; a note's or text box's in its own)
+    if (!b.hf) b.recorded = false;
   }
 
+  /** Paste text copied in a document here, with new ids for its figures and fields. */
   private pasteOwn(own: OwnCopy): void {
     const f = this.file!;
     const { ids, objects } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
@@ -3052,7 +3099,8 @@ export class DocumentMode {
     const ed = this.ed;
     const here = ed.linkHere();
     const range = here && ed.collapsed ? here : { start: ed.start, end: ed.end };
-    const shown = ed.text.slice(range.start, range.end);
+    // (the link's text as it reads: text a tracked change deleted is left out, else the window shows old and new run together)
+    const shown = rt.plainText(shownOnly({ runs: rt.sliceRuns(ed.t.runs, range.start, range.end), paras: [] }, { mode: 'none' }).runs);
     const got = await askLink({
       text: /[\n\uFFFC]/.test(shown) ? null : shown, link: here?.link,
       places: docPlaces(f.t), placeTitle: 'Place in this document',
@@ -3068,7 +3116,8 @@ export class DocumentMode {
         link = placed.link;
         f.ed.update({ ...f.t, paras: placed.t.paras }, 'Bookmark');
       }
-      ed.setLink(link, got.text);
+      // (the text left as it read: only the address changes, the text and its tracked changes kept)
+      ed.setLink(link, got.text === shown ? undefined : got.text);
     });
   }
 
@@ -4967,7 +5016,9 @@ export class DocumentMode {
     const sec = this.section();
     if (!sec.hf.bodies) { this.host.flash('This section\'s header and footer are plain text already.'); return; }
     // (the text typed into each is kept: only pictures, tables and formatting are taken out)
-    this.setSection((now) => ({ hf: plainHf(now.hf, f.t, Math.max(36, now.page.w - now.page.left - now.page.right)) }), 'Plain Header and Footer');
+    const hf = plainHf(sec.hf, f.t, Math.max(36, sec.page.w - sec.page.left - sec.page.right));
+    if (!hf) { this.host.flash('The header and footer were left as they are: as plain text they would lose a date, the number of pages, text after the page number or where a page number goes. Take those out first, or type the text in their place.', 9000); return; }
+    this.setSection({ hf }, 'Plain Header and Footer');
   }
 
   /** Layout > Hyphenation > Hyphenation Options: on or off, the hyphenation zone, how many hyphens in a row, and words in capitals. */

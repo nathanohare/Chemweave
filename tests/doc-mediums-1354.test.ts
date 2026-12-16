@@ -9,7 +9,8 @@ import { decide, revText } from '../src/document/revisions';
 import { TextEditing } from '../src/text/editing';
 import { askLink } from '../src/ui/links-ui';
 import { tocMark } from '../src/document/toc';
-import { chargeDigitEdits } from '../src/text/charge-digits';
+import { chargeDigitEdits, chargeNote } from '../src/text/charge-digits';
+import { plainHf } from '../src/document/hf-bodies';
 import { caretPos, placeAt } from '../src/text/layout';
 import { hiddenParas, newOutline } from '../src/document/doc-views';
 import { textToTable } from '../src/document/table-convert';
@@ -175,5 +176,36 @@ describe('Edit Link on a link to a hidden bookmark', () => {
     const d = document.querySelector<HTMLDialogElement>('dialog.link-dialog')!;
     d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     expect(await got).toEqual({ link: '#_Ref123456', text: 'Table 1' });
+  });
+});
+
+describe('Plain Text for a header with a picture and fields (review of the fix above)', () => {
+  const pic: DocObject = { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 };
+  const doc = (runs: TextRun[], objects: Record<number, DocObject>): DocText => {
+    const d = newDocument();
+    return { ...d, props: { title: 'Example Title' }, objects: { 7: pic, ...objects }, hf: { ...d.hf, numbers: 'none', bodies: { header: { runs } } } };
+  };
+  it('keeps a title field as its text and the page number in its place, and leaves deleted text out', () => {
+    const t = doc([objectRun(1, {}), objectRun(7, {}), { text: 'OLD', rev: rev('del') }, { text: '\tPage ' }, objectRun(2, {})], { 1: { kind: 'field', code: 'title' }, 2: { kind: 'field', code: 'page' } });
+    const out = plainHf(t.hf, t, 400)!;
+    expect(out.header).toEqual(['Example Title', 'Page', '']);
+    expect(out.numbers).toBe('header-center');
+    expect(out.bodies).toBeUndefined();
+  });
+  it('is not made plain when it would lose a date or the number of pages ("Page 1 of 3")', () => {
+    const date = doc([{ text: 'Lab' }, objectRun(7, {}), { text: '\tPrinted ' }, objectRun(1, {})], { 1: { kind: 'field', code: 'date' } });
+    expect(plainHf(date.hf, date, 400)).toBeNull();
+    const of = doc([objectRun(7, {}), { text: '\tPage ' }, objectRun(1, {}), { text: ' of ' }, objectRun(2, {})], { 1: { kind: 'field', code: 'page' }, 2: { kind: 'field', code: 'numpages' } });
+    expect(plainHf(of.hf, of, 400)).toBeNull();
+  });
+});
+
+describe('Raise Charge Digits and a count ending in 1, typed with a charge digit 1 (review of the fix above)', () => {
+  it('leaves NO31- and SO41- as typed and says so, rather than silently', () => {
+    // (nitrate, NO3-: PubChem CID 943; IUPAC Red Book 2005, IR-3.4: a charge of 1 has no digit, so a
+    // final 1 may be the count's or a charge typed with its digit)
+    expect(chargeDigitEdits('NO31- and SO41-', () => false)).toEqual([]);
+    expect(chargeNote.text).toContain('NO31-');
+    expect(chargeNote.text).toContain('SO41-');
   });
 });

@@ -8,6 +8,9 @@ import { describe, it, expect, vi } from 'vitest';
 // (Insert Citation's window answers with the second reference)
 // (the traced picture as made: a stand-in, its drawing recorded below)
 vi.mock('../src/ui/trace', async (orig) => ({ ...(await orig<object>()), traceImage: () => ({ traced: true }) }));
+// (Edit Link's window: what it was shown, answered with the text as it came)
+const linkAsked = vi.hoisted(() => [] as (string | null | undefined)[]);
+vi.mock('../src/ui/links-ui', async (orig) => ({ ...(await orig<object>()), askLink: async (q: { text?: string | null }) => { linkAsked.push(q.text); return { link: 'https://example.org/b', text: q.text ?? '' }; } }));
 vi.mock('../src/ui/references-dialog', async (orig) => ({ ...(await orig<object>()), chooseReferences: async () => ['r-b'] }));
 import { docMode } from './doc-mode-harness';
 import { objectRun, type DocText } from '../src/document/document';
@@ -127,5 +130,100 @@ describe('Trace on a structure made from a turned or mirrored picture', () => {
     (dm as unknown as { paintTrace(c: CanvasRenderingContext2D, id: number, px: number, again: () => void): void }).paintTrace(ctx, 3, 1, () => undefined);
     // about the middle (60, 45): a quarter turn, mirrored left to right, drawn centred there
     expect(calls).toEqual(['save()', 'translate(60,45)', `rotate(${Math.round((Math.PI / 2) * 1000) / 1000})`, 'scale(-1,1)', 'drawImage(-50,-25,100,50)', 'restore()']);
+  }, 60000);
+});
+
+describe('Paste into a header or note of a copy made in the text (review of the Cut and Paste fix)', () => {
+  it('a citation copied in the text comes into a header as its number, as Insert puts none there', async () => {
+    const { blankRef } = await import('../src/document/references');
+    const { dm, f, ta } = await docMode({ runs: [{ text: 'As shown' }, objectRun(1, { sup: true }), { text: ' here' }], paras: [{}], references: [blankRef('article', 'r-a')], objects: { 1: { kind: 'cite', refs: ['r-a'] } } as never });
+    f.ed.select(0, f.ed.text.length);
+    const copy = clipEvent('copy');
+    ta.dispatchEvent(copy.e);
+    expect((dm as never as { startHf(page: number, kind: string): boolean }).startHf(0, 'header')).toBe(true);
+    const objectsBefore = Object.keys(f.t.objects).length;
+    ta.dispatchEvent(clipEvent('paste', copy.set).e);
+    await vi.waitFor(() => expect(rt.plainText(f.box!.ed.t.runs)).toContain('As shown1 here'));
+    expect(f.box!.ed.t.runs.some((r) => r.obj !== undefined)).toBe(false);
+    expect(Object.keys(f.t.objects).length).toBe(objectsBefore);
+  }, 60000);
+
+  it('a picture copied in the text does not go into a footnote (Word keeps none there), and adds nothing unused', async () => {
+    const { dm, f, ta } = await docMode({
+      runs: [{ text: 'Fig ' }, objectRun(7, {}), { text: '\nBody' }, objectRun(3, { sup: true })], paras: [{}, {}],
+      objects: { 7: { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 }, 3: { kind: 'note', runs: [{ text: '' }] } } as never,
+    });
+    f.ed.select(0, 5);
+    const copy = clipEvent('copy');
+    ta.dispatchEvent(copy.e);
+    expect((dm as never as Private).startBox(3)).toBe(true);
+    const objectsBefore = Object.keys(f.t.objects).length;
+    ta.dispatchEvent(clipEvent('paste', copy.set).e);
+    await vi.waitFor(() => expect(rt.plainText(f.box!.ed.t.runs)).toContain('Fig'));
+    expect(f.box!.ed.t.runs.some((r) => r.obj !== undefined)).toBe(false);
+    expect(Object.keys(f.t.objects).length).toBe(objectsBefore);
+  }, 60000);
+});
+
+describe('Cut and Paste in a header (review of the fix)', () => {
+  const withLogo = async (calls: Record<string, unknown> = {}, extra: TextRun[] = []) => {
+    const got = await docMode({ runs: [{ text: 'Body' }], paras: [{}] }, calls);
+    const { dm, f } = got;
+    const hf = { ...f.t.hf, bodies: { header: { runs: [{ text: 'Logo ' }, ...extra, objectRun(7, {}), { text: ' Lab' }] } } };
+    f.ed.update({ ...f.t, hf, objects: { ...f.t.objects, 7: { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 } } } as never, 'Set up');
+    expect((dm as never as { startHf(page: number, kind: string): boolean }).startHf(0, 'header')).toBe(true);
+    return got;
+  };
+  it('does not bring back text a tracked deletion hid when it was cut', async () => {
+    const { f, ta } = await withLogo({}, [{ text: 'GONE', rev: rev('del') }]);
+    f.review = { mode: 'simple' };
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const cut = clipEvent('cut');
+    ta.dispatchEvent(cut.e);
+    ta.dispatchEvent(clipEvent('paste', cut.set).e);
+    await new Promise((r) => setTimeout(r, 0));
+    const runs = f.box!.ed.t.runs;
+    expect(runs.some((r) => r.obj !== undefined)).toBe(true);
+    expect(rt.plainText(runs)).not.toContain('GONE');
+  }, 60000);
+
+  it('Paste from the menu brings the picture back as Ctrl+V does', async () => {
+    let clipText = '';
+    const { dm, f, ta } = await withLogo({ readPaste: async () => ({ text: clipText }) });
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const cut = clipEvent('cut');
+    ta.dispatchEvent(cut.e);
+    clipText = cut.set['text/plain'];
+    await dm.paste(null);
+    const id = f.box!.ed.t.runs.find((r) => r.obj !== undefined)?.obj;
+    expect(id === undefined ? undefined : f.t.objects[id]?.kind).toBe('picture');
+  }, 60000);
+});
+
+describe('Plain Text for a header with a date (review of the fix)', () => {
+  it('leaves the header as it is and says why, rather than dropping the date', async () => {
+    const flash = vi.fn();
+    const { dm, f } = await docMode({ runs: [{ text: 'Body' }], paras: [{}] }, { flash });
+    const hf = { ...f.t.hf, bodies: { header: { runs: [{ text: 'Lab' }, objectRun(7, {}), { text: '\tPrinted ' }, objectRun(8, {})] } } };
+    f.ed.update({ ...f.t, hf, objects: { ...f.t.objects, 7: { kind: 'picture', src: 'data:image/png;base64,', w: 10, h: 10 }, 8: { kind: 'field', code: 'date' } } } as never, 'Set up');
+    dm.run('hf-plain');
+    expect(f.t.hf.bodies?.header).toBeDefined();
+    expect(flash.mock.calls.map((c) => String(c[0])).join(' ')).toContain('left as they are');
+  }, 60000);
+});
+
+describe('Edit Link after the link\'s text was changed with Track Changes on', () => {
+  it('shows the link\'s text as it now reads, not the deleted and new text run together', async () => {
+    const L = { link: 'https://example.org/a' };
+    const { dm, f } = await docMode({ runs: [{ text: 'Add ' }, { ...L, text: '5 mg', rev: rev('del') }, { ...L, text: '50 mg', rev: rev('ins') }, { text: ' now' }], paras: [{}] });
+    f.ed.setCaret(10);
+    dm.run('insert-link');
+    await vi.waitFor(() => expect(linkAsked.length).toBeGreaterThan(0));
+    // (the text left as it read: the tracked change is kept as it was, only the address changed)
+    await vi.waitFor(() => expect(f.t.runs.find((r) => r.text === '50 mg')?.link).toBe('https://example.org/b'));
+    expect(f.t.runs.find((r) => r.text === '5 mg')?.rev).toBeDefined();
+    expect(linkAsked[0]).toBe('50 mg');
   }, 60000);
 });

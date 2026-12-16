@@ -75,6 +75,16 @@ function modal<T>(cls: string, build: (d: HTMLDialogElement, done: (v: T | null)
 
 // ---------------------------------------------------------------- one reference
 
+/** Is title `b` another title than `a`, not `a` corrected (fewer than half the words of the shorter in common)? */
+export function otherTitle(a: string, b: string): boolean {
+  const words = (x: string) => new Set(x.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const A = words(a), B = words(b);
+  if (!A.size || !B.size) return false;
+  let same = 0;
+  for (const w of A) if (B.has(w)) same++;
+  return same < Math.min(A.size, B.size) / 2;
+}
+
 /**
  * Edit one reference (or check one filled in from Crossref). Every value can be changed; the
  * bibliography's text can be typed over, and Reset puts the automatic text back.
@@ -117,7 +127,8 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     text('url', 'Web address');
     text('publisher', 'Publisher', 'for books; a thesis\'s university');
     text('note', 'Note', 'anything else to print after it');
-    form.append(status);
+    const linkNote = el('p', { className: 'ref-status muted small' });
+    form.append(status, linkNote);
 
     // the bibliography's text: automatic, or typed over
     form.append(el('h3', { textContent: 'In the bibliography' }));
@@ -138,11 +149,21 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
       // another DOI is another paper: no longer the reference manager's item it came from, whose
       // id a Word file's citation would otherwise carry with this paper's details (and Zotero or
       // Mendeley would put the old paper back on Refresh)
-      if (out.live && start.doi && out.doi.toLowerCase() !== normaliseDoi(start.doi).toLowerCase()) delete out.live;
+      if (out.live && start.doi && out.doi && out.doi.toLowerCase() !== normaliseDoi(start.doi).toLowerCase()) delete out.live;
       return out;
     };
+    // a DOI cleared or added, or the title made another with no DOI to tell: may be another paper or
+    // a correction, so the link stays and the window says what it means
+    const noteLink = (r: Reference) => {
+      const changed = !!start.live && !!r.live && ((!start.doi !== !r.doi) || (!start.doi && !r.doi && otherTitle(start.title, r.title)));
+      linkNote.hidden = !changed;
+      const app = start.live?.app === 'endnote' ? 'EndNote' : start.live?.app.startsWith('mendeley') ? 'Mendeley' : 'Zotero';
+      linkNote.textContent = changed ? `This reference stays linked to its ${app} item, whose details ${app} puts back when it updates the citations. If it is now another paper, add it as a new reference instead.` : '';
+    };
     const sync = () => {
-      const auto = formatReference(value(), style);
+      const now = value();
+      noteLink(now);
+      const auto = formatReference(now, style);
       showPieces(preview, auto);
       preview.classList.toggle('replaced', own.checked);
       typed.hidden = !own.checked;

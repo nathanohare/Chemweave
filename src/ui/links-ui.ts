@@ -263,7 +263,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const place = document.createElement('div');
     // a place the list doesn't show (a hidden bookmark Word made, _Ref or _Toc): kept, at the top,
     // so the link still goes there when only its text is changed
-    const shownPlaces = startKind === 'place' && start.length > 1 && !places.some((p) => p.link === start) ? [{ link: start, label: start.slice(1) }, ...places] : places;
+    const shownPlaces = startKind === 'place' && start.length > 1 && !places.some((p) => p.link === start) ? [{ link: start, label: `${start.slice(1)} (where it links now)` }, ...places] : places;
     const list = document.createElement('select');
     list.size = Math.min(10, Math.max(4, shownPlaces.length));
     list.className = 'link-places';

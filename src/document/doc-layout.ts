@@ -1006,6 +1006,8 @@ export class DocLayouter {
 
       let i = 0;
       let onPage = 0;
+      // (the row of its table each line is, counted once: for the merged cells' check below)
+      let rowNo: number[] | null = null;
       while (i < pl.length) {
         let ft = lineFeet(pl[i]);
         // a table row that starts a vertically merged cell goes to the next page with the rows the
@@ -1013,8 +1015,8 @@ export class DocLayouter {
         // unless they wouldn't fit on a page of their own either
         const tbk = pl[i].block !== undefined ? tables.get(pl[i].block!) : undefined;
         if (tbk?.keepTo && hasContent) {
-          let row = 0;
-          while (i - row - 1 >= 0 && pl[i - row - 1].block === pl[i].block) row++;
+          if (!rowNo) { const r: number[] = []; for (let k = 0; k < pl.length; k++) r.push(k > 0 && pl[k - 1].block === pl[k].block ? r[k - 1] + 1 : 0); rowNo = r; }
+          const row = rowNo[i];
           const to = tbk.keepTo[row];
           if (to !== undefined) {
             const need = sum(hs.slice(i, i + to - row));
