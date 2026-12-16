@@ -5,6 +5,7 @@
 
 import { Doc } from '../model';
 import { orbitalIdSource } from '../chem/orbitals';
+import { groupNumberSource, groupsInUse, newGroupNumber } from '../group-numbers';
 import type { Selection } from './arrange';
 
 const empty = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
@@ -71,9 +72,7 @@ export function groupSelection(doc: Doc, sel: Selection): number | null {
   }
   things += all.captions.size + all.arrows.size + all.shapes.size;
   if (things < 2) return null;
-  let top = 0;
-  for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { grp?: number }>[]) for (const e of m.values()) if (e.grp !== undefined && e.grp > top) top = e.grp;
-  const grp = top + 1;
+  const grp = newGroupNumber(doc);
   // (a new group: none of the names of the groups it took in)
   for (const id of atoms) doc.updateAtom(id, { grp, grpName: undefined });
   for (const id of all.captions) doc.updateCaption(id, { grp, grpName: undefined });
@@ -130,11 +129,9 @@ export function freshGroups(doc: Doc, added: Selection): void {
   for (const id of added.captions) mine.add('c' + id);
   for (const id of added.arrows) mine.add('r' + id);
   for (const id of added.shapes) mine.add('s' + id);
-  let top = 0;
-  const lists: [string, Map<number, { id: number; grp?: number }>][] = [['a', doc.atoms], ['c', doc.captions], ['r', doc.arrows], ['s', doc.shapes]];
-  for (const [k, m] of lists) for (const e of m.values()) if (!mine.has(k + e.id) && e.grp !== undefined && e.grp > top) top = e.grp;
+  const fresh = groupNumberSource(groupsInUse(doc, (key) => mine.has(key)));
   const renum = new Map<number, number>();
-  const next = (g: number) => { let n = renum.get(g); if (n === undefined) renum.set(g, (n = top + renum.size + 1)); return n; };
+  const next = (g: number) => { let n = renum.get(g); if (n === undefined) renum.set(g, (n = fresh())); return n; };
   for (const id of added.atoms) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) doc.updateAtom(id, { grp: next(g) }); }
   for (const id of added.captions) { const g = doc.captions.get(id)?.grp; if (g !== undefined) doc.updateCaption(id, { grp: next(g) }); }
   for (const id of added.arrows) { const g = doc.arrows.get(id)?.grp; if (g !== undefined) doc.updateArrow(id, { grp: next(g) }); }

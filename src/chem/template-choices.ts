@@ -42,13 +42,13 @@ function hash(s: string): string {
 }
 
 /** Where the template's atoms would go: the drawn atom each lands on, or null for a new one. */
-function landing(doc: Doc, t: Template, c: ChoiceLike): (number | null)[] {
+function landing(doc: Doc, t: Template, c: ChoiceLike, ok?: (atomId: number) => boolean): (number | null)[] {
   const pts = templatePoints(t, c.pl);
   const tol = c.pl.scale * MERGE_FRACTION;
   const used = new Set<number>(c.existing.values());
   return t.atoms.map((_, i) => {
     let id = c.existing.get(i);
-    if (id === undefined && !c.noMerge) id = atomAt(doc, pts[i], tol, used)?.id;
+    if (id === undefined && !c.noMerge) id = atomAt(doc, pts[i], tol, used, ok)?.id;
     if (id === undefined) return null;
     used.add(id);
     return id;
@@ -112,8 +112,8 @@ export function drawnSignature(t: Template, pl: Placement): string {
  * structures it touches, and the template), as a hash; null when that can't be told cheaply.
  * '' when the template would add nothing.
  */
-export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string | null {
-  const land = landing(doc, t, c);
+export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (atomId: number) => boolean): string | null {
+  const land = landing(doc, t, c, ok);
   const ids: (number | string)[] = land.map((id, i) => id ?? `n${i}`);
   // the drawn structures the template touches
   const seeds = land.filter((id): id is number => id !== null);
@@ -225,12 +225,12 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string 
  * molecules made, as well as the drawing (for a template joined to a structure; a template put
  * down on its own is turned and mirrored for the look, so only drawings that match are repeats).
  */
-export function distinctChoices<C extends ChoiceLike>(doc: Doc, t: Template, choices: C[], chemistry: boolean): C[] {
+export function distinctChoices<C extends ChoiceLike>(doc: Doc, t: Template, choices: C[], chemistry: boolean, ok?: (atomId: number) => boolean): C[] {
   if (choices.length < 2) return choices;
   // wedges and depths: the molecule's graph can't tell the ways apart, so compare drawings only
   const stereo = !!t.z || t.bonds.some(([, , , d]) => d && d !== 'solid' && d !== 'bold') || t.atoms.some((a) => a[5]?.hd);
   const sigs = choices.map((c) => {
-    const m = chemistry && !stereo ? moleculeSignature(doc, t, c) : null;
+    const m = chemistry && !stereo ? moleculeSignature(doc, t, c, ok) : null;
     return m === null ? `d:${drawnSignature(t, c.pl)}` : m === '' ? '' : `m:${m}`;
   });
   // ways that add nothing, or overload an atom, are left out while there are better ones

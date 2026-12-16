@@ -591,11 +591,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (yTitle) left += fs * 1.5 + 2;
   if (y2Title) right -= fs * 1.5 + 2;
   const tickFs = fs * 0.92;
-  const cats = boxes ? boxes.cats : data[0]?.cats ?? [];
+  // (an axis set to show one level, Chart.oneLevel: each label is its outer groups' labels and its own on one line, "2019 Jan",
+  // the outermost first, each group's label over every category it covers; the outer levels draw no groups of their own)
+  const cats = boxes ? boxes.cats : chart.oneLevel && !xy ? oneLineCats(data[0]?.cats ?? [], data[0]?.levels) : data[0]?.cats ?? [];
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
   // (a level with no labels, such as one left out past the budget, takes no room)
-  const outer = boxes || xy ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
-  const outerW = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
+  const outer = boxes || xy || chart.oneLevel ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
+  const outerWide = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
+  // (all the levels together take no more than a quarter of the width, each label cut to its share: several
+  // long levels' widths added up pushed the plot past the chart's right edge)
+  const outerRoom = Math.max(0, w * 0.25 - outer.length * 8), outerSum = outerWide.reduce((t, x) => t + x, 0);
+  const outerW = outerSum > outerRoom ? outerWide.map((x) => (x * outerRoom) / outerSum) : outerWide;
   const leftLabels = horizontal ? cats.slice(0, ncat) : vAxis.ticks.map(vAxis.label);
   const leftW = leftLabels.reduce((m, l) => Math.max(m, measure(ctx, l, opt(tickFs, { plain: true }))), 0);
   left += Math.min(leftW, w * 0.35) + 6;
@@ -990,7 +996,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     else {
       const widest = cats.slice(0, ncat).reduce((m, c) => Math.max(m, measure(ctx, c, tick)), 1);
       labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, l, p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
-      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, t, tick) + 8, (t, p) => text(ctx, t, p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' })));
+      // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
+      // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
+      const fits = (t: string) => fitText(ctx, t, Math.max(10, w - 2 * pad), tick);
+      const inside = (t: string, p: number) => { const half = measure(ctx, fits(t), tick) / 2; return Math.min(Math.max(p, pad + half), w - pad - half); };
+      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, fits(t), tick) + 8,
+        (t, p) => text(ctx, fits(t), p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' }), inside));
     }
   }
 
@@ -1005,17 +1016,29 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 }
 
 /**
+ * Category labels with their outer levels' labels in front of them on one line, the outermost first and a space between
+ * (the labels of an axis set to show one level, c:noMultiLvlLbl). A group's label, given where the group starts, is
+ * carried over the categories it covers; a level with no label there adds nothing.
+ */
+function oneLineCats(cats: string[], levels: string[][] | undefined): string[] {
+  if (!levels?.length) return cats;
+  const carried = levels.map((l) => { let now = ''; return cats.map((_, j) => (now = l[j] || now)); });
+  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c].filter(Boolean).join(' '));
+}
+
+/**
  * Label the groups of an outer level of categories: each label in the middle of the categories it
  * covers, from where it is given to the next label given (as Excel's multi-level category axis);
  * one that would overlap the label before (`size`: its room along the axis) is left off, as labelCats does.
  */
-function labelGroups(labels: string[], at: (j: number) => number, size: (label: string) => number, draw: (label: string, pos: number) => void): void {
+function labelGroups(labels: string[], at: (j: number) => number, size: (label: string) => number, draw: (label: string, pos: number) => void, place?: (label: string, pos: number) => number): void {
   let last: { pos: number; size: number } | null = null;
   for (let j = 0; j < labels.length; j++) {
     if (!labels[j]) continue;
     let end = j;
     while (end + 1 < labels.length && !labels[end + 1]) end++;
-    const pos = (at(j) + at(end)) / 2, room = size(labels[j]);
+    // (`place`: where the label can be drawn, kept inside the chart: the overlap is judged from that, not from the middle of its group)
+    const mid = (at(j) + at(end)) / 2, pos = place ? place(labels[j], mid) : mid, room = size(labels[j]);
     if (!last || Math.abs(pos - last.pos) >= (room + last.size) / 2) { draw(labels[j], pos); last = { pos, size: room }; }
     j = end;
   }

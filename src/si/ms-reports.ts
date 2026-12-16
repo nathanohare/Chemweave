@@ -955,16 +955,58 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
   return data(kind, { mz: values, intensity: values.map((v) => intensity?.get(v) ?? NaN), measured: new Set(measured.map(r6)), calculated: [...new Set(calculated)] });
 }
 
+/**
+ * "calc" or "meas" for a line that is only one mass heading ("Calculated m/z", "Found mass:",
+ * "Calculated m/z (Da)", "Calcd for C8H9O2+"), else null.
+ */
+function loneHeading(line: string): 'calc' | 'meas' | null {
+  let t = line.trim().replace(/\s*:$/, '');
+  // (a unit after it in brackets, and the ion a calculated value is for, say nothing of the kind; a number
+  // in brackets after the ion, "Calcd for C8H9O2 (137.0597)", is the value itself: no lone heading then)
+  t = t.replace(/\s*[([]\s*(?:Da|amu|u|Th|m\/z)\s*[)\]]$/i, '');
+  t = t.replace(/\s+for\s+(?:\[[^\]]*\][+\-−⁺⁻]?•?\s*)?(?:[A-Z][a-z]?\d*)+(?:[+\-−⁺⁻]•?|•[+\-−⁺⁻]?)?(?:\s*\([^)\d]*\))?$/, '').replace(/\s*:$/, '');
+  if (!t) return null;
+  const ms = massNames(t);
+  if (ms.length !== 1 || ms[0][0] !== 0 || ms[0][1] !== t.length) return null;
+  return ms[0][2] === 'calc' || ms[0][2] === 'meas' ? ms[0][2] : null;
+}
+
+/** Whether a line holds only numbers (m/z values, with a unit or separators between them). */
+function onlyNumbers(line: string): boolean {
+  let rest = '', at = 0;
+  for (const m of line.matchAll(MZ_TEXT)) { rest += line.slice(at, m.index) + ' '; at = (m.index ?? 0) + m[0].length; }
+  rest += line.slice(at);
+  return !rest.replace(/(?:m\/z|\bDa\b|\bamu\b|\bTh\b)|[\s,;:()[\]]/gi, '');
+}
+
 /** The m/z values in a report's text: table rows by their header's columns, labeled numbers in running text, and other plausible m/z values. */
 export function parseReportText(text: string, kind = 'text report'): ReportData {
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   let columns: string[] | null = null;
   let kinds: (string | null)[] | null = null;
   let idle = 0;
+  let under: { kind: 'calc' | 'meas'; got: boolean } | null = null;
   for (const line of text.split(/\r\n?|\n/)) {
     const head = headerColumns(line);
-    if (head) { columns = head; kinds = headerKinds(line, head); idle = 0; continue; }
+    if (head) { columns = head; kinds = headerKinds(line, head); idle = 0; under = null; continue; }
+    // (a line that is only a heading, "Calculated m/z" or "Found m/z", over the values under it: the
+    // numbers below are of its kind, so a calculated value is never taken for a found m/z)
+    // (only the lines of nothing but numbers right under it: a blank line after them, or any other line,
+    // ends it, so a peak list further down is not all taken as calculated)
+    const lone = loneHeading(line);
+    if (lone) { under = { kind: lone, got: false }; continue; }
     const numbers = [...line.matchAll(MZ_TEXT)].map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
+    if (under) {
+      if (!line.trim()) { if (under.got) under = null; continue; }
+      if (numbers.length && onlyNumbers(line)) {
+        // (the first number of a row only: another beside it, an intensity or a second column, is no value of the heading's)
+        (under.kind === 'calc' ? calculated : measured).push(numbers[0][1]);
+        plain.push(...numbers.slice(1).map(([, v]) => v));
+        under.got = true;
+        continue;
+      }
+      under = null;
+    }
     if (!numbers.length) { if (line.trim() && ++idle > 3) { columns = null; kinds = null; } continue; }
     idle = 0;
     const labels = labeled(line, numbers);

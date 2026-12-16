@@ -134,14 +134,56 @@ function px(v: string): number {
 }
 const fmt = (n: number): string => String(Math.round(n * 1e6) / 1e6);
 
+/**
+ * The text with its comments, CDATA sections, processing instructions and DOCTYPE written over with
+ * spaces (each the same length), so a tag found in it is a tag; null when one of them is left unclosed.
+ * A scan by hand, each character looked at a bounded number of times: a regular expression for these
+ * went over the rest of the text from every unclosed one, so a crafted picture froze the app.
+ */
+function blanked(text: string): string | null {
+  const out: string[] = [];
+  let from = 0, at = 0;
+  const blank = (a: number, b: number) => { out.push(text.slice(from, a), ' '.repeat(b - a)); from = at = b; };
+  for (let lt = text.indexOf('<', at); lt >= 0; lt = text.indexOf('<', at)) {
+    let e: number;
+    if (text.startsWith('<?', lt)) { e = text.indexOf('?>', lt + 2); if (e < 0) return null; blank(lt, e + 2); continue; }
+    if (text.startsWith('<!--', lt)) { e = text.indexOf('-->', lt + 4); if (e < 0) return null; blank(lt, e + 3); continue; }
+    if (text.startsWith('<![CDATA[', lt)) { e = text.indexOf(']]>', lt + 9); if (e < 0) return null; blank(lt, e + 3); continue; }
+    if (/^<!doctype/i.test(text.slice(lt, lt + 9))) {
+      // (to its ">", an internal subset in [ ] stepped over whole)
+      let i = lt + 9;
+      for (; i < text.length && text[i] !== '>'; i++) if (text[i] === '[') { i = text.indexOf(']', i + 1); if (i < 0) return null; }
+      if (i >= text.length) return null;
+      blank(lt, i + 1);
+      continue;
+    }
+    at = lt + 1;
+  }
+  out.push(text.slice(from));
+  return out.join('');
+}
+
+/** Where a tag that starts before `i` ends (its ">"), quoted values stepped over whole; -1 when it doesn't. */
+function tagEnd(text: string, i: number): number {
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (c === '>') return i;
+    if (c === '"' || c === "'") { i = text.indexOf(c, i + 1); if (i < 0) return -1; }
+  }
+  return -1;
+}
+
 /** An SVG's root tag (its place in the text) and its size in pixels as drawn; null when it has none. */
 function svgRoot(text: string): { at: number; tag: string; close: number; attr: (n: string) => string | null; box: { w: number; h: number }; sized: boolean; hasVb: boolean } | null {
   // (the root tag: past the prolog, comments, a DOCTYPE and CDATA; a ">" inside a quoted value is part of it)
-  const blank = text.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<!DOCTYPE(?:[^[>]|\[[^\]]*\])*>|<\?[\s\S]*?\?>/gi, (m) => ' '.repeat(m.length));
-  const open = /<svg\b(?:"[^"]*"|'[^']*'|[^'">])*>/i.exec(blank);
+  const blank = blanked(text);
+  if (blank === null) return null;
+  const start = blank.search(/<svg\b/i);
+  const end = start < 0 ? -1 : tagEnd(blank, start + 4);
   const close = blank.lastIndexOf('</svg>');
-  if (!open || close < open.index || open[0].endsWith('/>')) return null;
-  const tag = text.slice(open.index, open.index + open[0].length);
+  if (start < 0 || end < 0 || close < start || blank[end - 1] === '/') return null;
+  const open = { index: start };
+  const tag = text.slice(start, end + 1);
   // (the root's attributes read once; a name is matched as written, case aside)
   const attrs = new Map<string, string>();
   for (const m of tag.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {

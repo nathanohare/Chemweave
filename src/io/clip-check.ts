@@ -135,7 +135,7 @@ const look = { line: 0, lineColor: '', round: 0, shadow: '' } satisfies Record<k
 // (recolor and bg are objects whose colors are text: a number there would stop the picture being drawn)
 const recolor = { kind: oneOf('grey', 'sepia', 'washout', 'bw', 'tint'), level: 0, dark: '', light: '' } satisfies Record<string, Spec>;
 const background = { tol: 0, keep: [[0]], drop: [[0]] } satisfies Record<keyof BackgroundRemoval, Spec>;
-const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '' } satisfies Record<keyof PictureFx, Spec>;
+const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '', shapeAdj: { prst: '', gd: '' } } satisfies Record<keyof PictureFx, Spec>;
 const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
   hide: true, across: true, narration: true, full: true, length: 0 } satisfies Record<keyof Media, Spec>;
 const orb = { kind: '', look: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v) } satisfies Record<keyof OrbitalTag, Spec>;

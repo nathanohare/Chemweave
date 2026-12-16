@@ -124,8 +124,8 @@ describe('Copy with nothing selected copies nothing', () => {
   it('greys Copy, Copy as CDXML Text and Copy as SVG with nothing selected, even with a drawing', async () => {
     const { whyNot, WHY } = await import('../src/editor/can-run');
     const nothing = { any: false, count: 0, atoms: 0, bonds: 0, captions: 0, arrows: 0, structure: false, curved: false, geo: false, pictures: 0, plainPictures: 0, brackets: false, orbitals: false, empty: false } as unknown as Parameters<typeof whyNot>[1];
-    for (const cmd of ['copy', 'copy-cdxml', 'copy-svg']) expect(whyNot(cmd, nothing), cmd).toBe(WHY.copy);
-    expect(WHY.copy).toBe('There is nothing to copy.');
+    for (const cmd of ['copy', 'copy-cdxml', 'copy-svg']) expect(whyNot(cmd, nothing), cmd).toBe(WHY.copySelect);
+    expect(WHY.copySelect).toBe('Select something to copy.');
   });
   it('still copies a selection', async () => {
     const { whyNot } = await import('../src/editor/can-run');
@@ -141,7 +141,7 @@ describe('Copy with nothing selected copies nothing', () => {
       expect(at, fn).toBeGreaterThan(-1);
       const body = src.slice(at + fn.length, src.indexOf('\n}\n', at));
       const first = body.split('\n').find((l) => l.trim() && !l.trim().startsWith('//'));
-      expect(first?.trim(), fn).toMatch(/^if \(!editor\.hasSelection\(\)\) \{ flash\(WHY\.copy\); return/);
+      expect(first?.trim(), fn).toMatch(/^if \(!editor\.hasSelection\(\)\) \{ flash\(WHY\.copySelect\); return/);
     }
   });
   it('Copy as CDXML Text no longer falls back to the whole drawing', () => {

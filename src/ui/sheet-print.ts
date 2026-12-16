@@ -9,7 +9,15 @@ import { colName } from '../sheet/refs';
 import { PageSetup, paginate, HeaderFooter, headerRuns, HfContext, DEFAULT_MARGINS, PrintPage, Pagination } from '../sheet/page-setup';
 import { printedRange, sheetSizes } from '../sheet/print-range';
 import type { SheetSizes } from '../sheet/page-setup';
-import { objectSvg, objectLook, isLine } from '../sheet/sheet-objects';
+import { objectSvg, objectLook, isLine, pictureCrop, pictureClip, cropDrawRect, type SheetObject } from '../sheet/sheet-objects';
+import { shapeDef } from '../render/picture-fx';
+import { flatten } from '../design/geo';
+import { placed } from '../render/emf';
+import { rgbaToPng } from '../render/emf-read';
+import { cropPicturesForSvg } from '../render/svg';
+import { cropFraction } from '../render/crop';
+import type { EmfPixels } from '../render/emf';
+import type { ImageItem } from '../render/vector';
 import { chartData } from '../sheet/chart';
 import { chartCanvas } from '../render/chart-draw';
 import { defaultPaper } from '../print-layout';
@@ -33,11 +41,11 @@ export interface PrintedSheet {
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const range = (a: number, b: number) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
 
-/**
- * The pages of a sheet. `selection`: print only these cells (in place of the print area);
- * `ignoreArea`: print everything in use.
- */
-export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date }): PrintedSheet | null {
+/** What to print of a sheet: `selection`, only these cells (in place of the print area); `ignoreArea`, everything in use. */
+export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date }
+
+/** The sheet cut into pages as it would be printed, or null when there is nothing to print. */
+function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
   const sizes = sheetSizes(s, (r) => deps.rowHeight(r));
   let ps: PageSetup | null = s.pageSetup;
   if (opts.selection) ps = { ...ps, printArea: [opts.selection] };
@@ -45,11 +53,146 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: {
   const used = printedRange(s, sizes);
   const pag = paginate(ps, sizes, used, defaultPaper(navigator.language));
   if (!pag.pages.length) return null;
+  return { sizes, ps, pag, colPos: new Positions(sizes.colW), rowPos: new Positions(sizes.rowH) };
+}
+
+/**
+ * The pages of a sheet. `objects`: the objects to draw in place of the sheet's own (its pictures cut
+ * by cropSheetPictures), only when they are this sheet's: those of another sheet (the person moved
+ * to it meanwhile) print nothing.
+ */
+export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions & { cut?: CutObjects }): PrintedSheet | null {
+  if (opts.cut && opts.cut.sheet && opts.cut.sheet !== s) return null;
+  const L = sheetLayout(s, deps, opts);
+  if (!L) return null;
+  const { sizes, ps, pag, colPos, rowPos } = L;
   const date = opts.date ?? new Date();
   const first = ps?.firstPage ?? 1;
-  const colPos = new Positions(sizes.colW), rowPos = new Positions(sizes.rowH);
-  const pages = pag.pages.map((p, i) => pageHtml(wb, s, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: first + pag.pages.length - 1, sheet: s.name, file: opts.file, date }, i === 0));
+  const pages = pag.pages.map((p, i) => pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: first + pag.pages.length - 1, sheet: s.name, file: opts.file, date }, i === 0));
   return { pages, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
+}
+
+/** The sheet's objects on any page printed (the print area, the selected cells or the whole sheet), in order. */
+export function objectsPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): SheetObject[] {
+  const L = sheetLayout(s, deps, opts);
+  if (!L) return [];
+  return s.objects.filter((o) => L.pag.pages.some((p) => !!onBlock(o, p, L.colPos, L.rowPos)));
+}
+
+/** Where a float sits in a page's block of cells, or null when it is off the block. */
+function onBlock(f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }, p: PrintPage, colPos: Positions, rowPos: Positions): { x: number; y: number } | null {
+  const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
+  const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;
+  const x = colPos.at(f.at.col) + f.at.dx - bx, y = rowPos.at(f.at.row) + f.at.dy - by;
+  return x + f.w <= 0 || y + f.h <= 0 || x >= bw || y >= bh ? null : { x, y };
+}
+
+/**
+ * The sheet's objects with each cropped picture cut down to the part shown, for a printout someone
+ * else gets: drawn whole under a clip (objectSvg), the cropped-away part would still be in a PDF
+ * printed from the sheet for anyone to take out (as File ▸ Print cuts pictures in the other modes,
+ * render/svg.ts cropPicturesForSvg). A picture cut to a shape (Crop to Shape) has the pixels outside
+ * the shape made clear too, for the same reason. A side inset (a negative crop) hides nothing and is
+ * kept as an inset of the cut picture. A cropped picture that can't be read or cut is left out
+ * (`missed`). Each picture is read once, however many copies of it there are. The objects
+ * themselves are not changed; `sheet` is the sheet they are of, so they are printed with no other.
+ */
+export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null): Promise<CutObjects> {
+  let missed = 0;
+  const out: SheetObject[] = [];
+  const hides = (o: SheetObject) => {
+    const c = pictureCrop(o);
+    return !!o.src && (!!pictureClip(o) || (!!c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)));
+  };
+  // (each picture read once, and let go after its last copy here)
+  const uses = new Map<string, number>();
+  for (const o of objects) if (hides(o)) uses.set(o.src!, (uses.get(o.src!) ?? 0) + 1);
+  const read = new Map<string, Promise<EmfPixels | null>>();
+  const pixelsOnce = (src: string) => {
+    const got = read.get(src) ?? pixels(src);
+    const left = (uses.get(src) ?? 1) - 1;
+    uses.set(src, left);
+    if (left > 0) read.set(src, got); else read.delete(src);
+    return got;
+  };
+  for (const o of objects) {
+    if (!hides(o)) { out.push(o); continue; }
+    const c = pictureCrop(o) ?? { l: 0, t: 0, r: 0, b: 0 };
+    // the sides cut off, and the insets left
+    const cut = { l: Math.max(0, c.l), t: Math.max(0, c.t), r: Math.max(0, c.r), b: Math.max(0, c.b) };
+    const fx = cropFraction(cut.l, cut.r), fy = cropFraction(cut.t, cut.b);
+    // the part kept, at the size objectSvg draws it (the whole picture is o.w / cropFraction(l, r) across)
+    const W = o.w / cropFraction(c.l, c.r), H = o.h / cropFraction(c.t, c.b);
+    const item: ImageItem = { kind: 'image', x: 0, y: 0, w: W * fx, h: H * fy, src: o.src!, ...(cut.l || cut.t || cut.r || cut.b ? { crop: cut } : {}) };
+    const src = await cutPicture(item, await pixelsOnce(o.src!).catch(() => null), pictureClip(o), c, o.w, o.h);
+    if (!src) { missed++; continue; }
+    // an inset, as a fraction of the cut picture
+    const inset = { l: Math.min(0, c.l) / fx, t: Math.min(0, c.t) / fy, r: Math.min(0, c.r) / fx, b: Math.min(0, c.b) / fy };
+    const next: SheetObject = { ...o, src };
+    if (inset.l || inset.t || inset.r || inset.b) {
+      next.crop = inset;
+      // (an inset past what a picture may have, once made relative to the part kept, on either
+      // side: left out, never drawn at another size)
+      const k = pictureCrop(next);
+      if (!k || k.l !== inset.l || k.t !== inset.t || k.r !== inset.r || k.b !== inset.b) { missed++; continue; }
+    } else delete next.crop;
+    out.push(next);
+  }
+  return { sheet, objects: out, missed };
+}
+
+/** A sheet's objects as printed (cropSheetPictures), the sheet they are of, and how many were left out. */
+export interface CutObjects { sheet: Sheet | null; objects: SheetObject[]; missed: number }
+
+/**
+ * The part of a picture shown (`it`, cut by its crop) as a PNG, with what lies outside the shape it
+ * is cut to (`prst`, in its `w` × `h` box, where the part sits as `c` says) made clear; null when it
+ * can't be read or made.
+ */
+async function cutPicture(it: ImageItem, px: EmfPixels | null, prst: string | null, c: { l: number; t: number; r: number; b: number }, w: number, h: number): Promise<string | null> {
+  if (!px) return null;
+  if (!prst) {
+    const got = await cropPicturesForSvg([it], async () => px);
+    const pic = got.items[0];
+    return !got.missed && pic?.kind === 'image' ? pic.src : null;
+  }
+  try {
+    const got = placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity);
+    const def = shapeDef(prst);
+    if (!got || !def) return null;
+    const { w: PW, h: PH } = got.pixels;
+    // (a copy: the pixels read may be the picture's own, used again for another copy of it)
+    const rgba = new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, PW * PH * 4).slice();
+    // where the part shown sits in the box the shape fills
+    const at = cropDrawRect(c, 1, 1, w, h);
+    const outline = flatten(def.draw(w, h).body, 24);
+    // (row by row: where the outline crosses the row's middle, the parts inside between each pair, even-odd)
+    for (let y = 0; y < PH; y++) {
+      const by = at.dy + ((y + 0.5) / PH) * at.dh;
+      const xs: number[] = [];
+      for (const poly of outline) {
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const a = poly[i], b = poly[j];
+          if ((a.y > by) !== (b.y > by)) xs.push(((b.x - a.x) * (by - a.y)) / (b.y - a.y) + a.x);
+        }
+      }
+      xs.sort((m, n) => m - n);
+      // (each pixel whose middle is inside stays; the rest is made clear)
+      let x = 0;
+      const clearTo = (end: number) => { if (end > x) rgba.fill(0, (y * PW + x) * 4, (y * PW + end) * 4); };
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        const from = Math.min(PW, Math.max(0, Math.ceil(((xs[i] - at.dx) / at.dw) * PW - 0.5)));
+        const to = Math.min(PW, Math.max(0, Math.ceil(((xs[i + 1] - at.dx) / at.dw) * PW - 0.5)));
+        clearTo(from);
+        x = Math.max(x, to);
+      }
+      clearTo(PW);
+    }
+    const png = rgbaToPng(rgba, PW, PH);
+    let bin = '';
+    for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
+    return `data:image/png;base64,${btoa(bin)}`;
+  } catch { return null; }
 }
 
 /** Where a column (or row) starts, in pixels at 100%, counting from the first. */
@@ -62,7 +205,7 @@ class Positions {
   }
 }
 
-function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination, p: PrintPage, sizes: SheetSizes, colPos: Positions, rowPos: Positions, deps: SheetPrintDeps, ctx: HfContext, isFirst: boolean): string {
+function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup | null, pag: Pagination, p: PrintPage, sizes: SheetSizes, colPos: Positions, rowPos: Positions, deps: SheetPrintDeps, ctx: HfContext, isFirst: boolean): string {
   const tr = ps?.titleRows, tc = ps?.titleCols;
   // titles print on the pages after the ones they are on
   const titleRows = tr && p.rows[0] > tr[1] ? range(tr[0], tr[1]) : [];
@@ -104,10 +247,7 @@ function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination,
   const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
   const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;
   const floats: string[] = [];
-  const place = (f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }) => {
-    const x = colPos.at(f.at.col) + f.at.dx - bx, y = rowPos.at(f.at.row) + f.at.dy - by;
-    return x + f.w <= 0 || y + f.h <= 0 || x >= bw || y >= bh ? null : { x, y };
-  };
+  const place = (f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }) => onBlock(f, p, colPos, rowPos);
   for (const ch of s.charts) {
     const at = place(ch);
     if (!at) continue;
@@ -116,7 +256,7 @@ function pageHtml(wb: Workbook, s: Sheet, ps: PageSetup | null, pag: Pagination,
       floats.push(`<img src="${png}" alt="" style="position:absolute;left:${at.x}px;top:${at.y}px;width:${ch.w}px;height:${ch.h}px">`);
     } catch { /* a chart that can't be drawn is left off */ }
   }
-  for (const o of s.objects) {
+  for (const o of objects) {
     const at = place(o);
     if (!at) continue;
     const look = objectLook(o);

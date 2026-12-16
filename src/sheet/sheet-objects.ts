@@ -43,6 +43,8 @@ export interface SheetObject {
   crop?: { l: number; t: number; r: number; b: number };
   /** Pictures: cut to an Office preset shape (Excel's Picture Format ▸ Crop to Shape, a:prstGeom). */
   clip?: string;
+  /** Pictures: the clip shape's adjust values (a rounded corner's size, a star's depth: prstGeom's avLst) as the file wrote them for that preset, written back while the picture is still cut to it. Not drawn. */
+  clipAdj?: { prst: string; gd: string };
   name?: string;
   /** Alt text. */
   descr?: string;
@@ -180,7 +182,15 @@ export function lineEnds(o: SheetObject, w: number, h: number): [number, number,
   return [x1, y1, x2, y2];
 }
 
-let nextClipId = 1;
+/**
+ * A short name for a picture's clip path: from the picture's own id and its outline, so a picture's SVG is the same each time
+ * it is made, and two pictures on one page never share a name (their outlines may match, or the hash of two may).
+ */
+function clipId(id: number, path: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < path.length; i++) h = Math.imul(h ^ path.charCodeAt(i), 0x01000193);
+  return `sh-clip-${id}-${(h >>> 0).toString(36)}`;
+}
 
 /** The outline of a picture's clip shape (`prst`, an Office preset) at `w` × `h` as an SVG path; null for a rectangle. */
 export function pictureClipPath(prst: string | null | undefined, w: number, h: number): string | null {
@@ -219,7 +229,7 @@ export function objectSvg(o: SheetObject): string {
   if (o.kind === 'picture' && o.src && !shown) {
     const box = `<rect x="0" y="0" width="${o.w}" height="${o.h}" fill="${NO_PICTURE}"/>`;
     if (clip) {
-      const cid = `sh-clip-${nextClipId++}`;
+      const cid = clipId(o.id, clip);
       defs = `<defs><clipPath id="${cid}"><path d="${clip}"/></clipPath></defs>`;
       parts.push(`<g clip-path="url(#${cid})">${box}</g>`);
     } else parts.push(box);
@@ -233,7 +243,7 @@ export function objectSvg(o: SheetObject): string {
       img = `<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(shown)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`;
     }
     if (clip) {
-      const cid = `sh-clip-${nextClipId++}`;
+      const cid = clipId(o.id, clip);
       defs = `<defs><clipPath id="${cid}"><path d="${clip}"/></clipPath></defs>`;
       parts.push(`<g clip-path="url(#${cid})">${img}</g>`);
     } else parts.push(img);
@@ -247,7 +257,11 @@ export function objectSvg(o: SheetObject): string {
     if (head) parts.push(`<path d="${head}" fill="${line}"/>`);
   }
   const rot = o.rot ? ` transform="rotate(${o.rot} ${o.w / 2} ${o.h / 2})"` : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible">${defs}<g${rot}>${parts.join('')}</g></svg>`;
+  // a flipped picture is mirrored whole, its clip shape too (a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6: about the
+  // center of the box), then turned
+  const flip = o.kind === 'picture' && (o.flipH || o.flipV) ? ` transform="translate(${o.flipH ? o.w : 0} ${o.flipV ? o.h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
+  const body = flip ? `<g${flip}>${parts.join('')}</g>` : parts.join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible">${defs}<g${rot}>${body}</g></svg>`;
 }
 
 function lineD(o: SheetObject): string {
