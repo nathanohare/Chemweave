@@ -99,6 +99,8 @@ export function makeCombo(input: HTMLInputElement): void {
     filtering = false;
     active = -1;
     open = { input, box, close };
+    // (a window's own Esc, as Settings', leaves the Esc of an open list to the list)
+    input.setAttribute('aria-expanded', 'true');
     render();
     // keep it on screen
     const b = box.getBoundingClientRect();
@@ -108,6 +110,7 @@ export function makeCombo(input: HTMLInputElement): void {
     if (open?.input !== input) return;
     open.box.remove();
     open = null;
+    input.removeAttribute('aria-expanded');
   }
 
   input.addEventListener('mousedown', () => { if (open?.input === input) close(); else setTimeout(show, 0); });

@@ -657,13 +657,26 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
     n = Math.abs(along) > 1e-6 ? mul(p, Math.sign(along)) : ((v.x - c.x) * p.x + (v.y - c.y) * p.y < 0 ? mul(p, -1) : p);
   }
   const r = Math.max(...as.map((a) => dist(a, c)));
-  const at = add(c, mul(n, Math.sqrt(Math.max(L * L - r * r, 0))));
   const nbrs = doc.neighbors(mover).filter((x) => moving.has(x.id));
   const back = nbrs.length ? angleOf(sub(nbrs.reduce((s, x) => add(s, x), { x: 0, y: 0 }), mul(v, nbrs.length))) : null;
-  const ang = back === null ? 0 : angleOf(n) - back;
-  const pts = [...moving].map((id) => { const a = doc.atoms.get(id)!; return { id, q: add(at, turn(sub(a, v), ang)) }; });
-  for (const { id, q } of pts) doc.updateAtom(id, { x: q.x, y: q.y });
-  return turnLin(ang);
+  const place = (side: Vec) => {
+    const at = add(c, mul(side, Math.sqrt(Math.max(L * L - r * r, 0))));
+    const ang = back === null ? 0 : angleOf(side) - back;
+    return { ang, pts: [...moving].map((id) => { const a = doc.atoms.get(id)!; return { id, q: add(at, turn(sub(a, v), ang)) }; }) };
+  };
+  // a moved atom too near an atom of the other structure runs into it (but for the mover by the
+  // anchors it bonds to), as fitAlongside has it: then the other side, when that is clear
+  const fixed = [...doc.fragmentOf(anchors[0])].filter((id) => !moving.has(id)).map((id) => doc.atoms.get(id)!);
+  const clashes = (pts: { id: number; q: Vec }[], reach = 0.9) => pts.some(({ id, q }) => fixed.some((o) => !(id === mover && anchors.includes(o.id)) && dist(q, o) < (id === mover ? reach : 0.9) * L));
+  let put = place(n);
+  if (clashes(put.pts)) {
+    // (the other side is the side of the anchors' own structure: taken only where the mover is
+    // well clear of it, so not in the middle of a ring, whose atoms are all about a bond away)
+    const other = place(mul(n, -1));
+    if (!clashes(other.pts, 1.15)) put = other;
+  }
+  for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y });
+  return turnLin(put.ang);
 }
 
 /** The box round some atoms and arrows (for placing what comes after them). */
