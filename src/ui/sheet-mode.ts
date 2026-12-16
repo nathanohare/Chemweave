@@ -2260,7 +2260,8 @@ export class SheetMode {
     const s = this.view.sheet;
     if (!s) return false;
     const { r, c } = this.view.sel.active;
-    return showsChem(s.styleAt(r, c)?.chem, s.values.get(keyOf(r, c)), s.wb.autoChem);
+    const v = s.values.get(keyOf(r, c));
+    return showsChem(s.styleAt(r, c)?.chem, v, s.wb.autoChem, typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined);
   }
 
   /** Put back the calculated values where they were typed over. */
@@ -2396,7 +2397,7 @@ export class SheetMode {
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
     const runs = typed ? runsOf(s.cell(r, c)) : undefined;
-    const rich = typed ? cellTextHtml(text, st, runs && runs.map((x) => x.text).join('') === text ? runs : undefined, showsChem(st?.chem, v, s.wb.autoChem)) : null;
+    const rich = typed ? cellTextHtml(text, st, runs && runs.map((x) => x.text).join('') === text ? runs : undefined, showsChem(st?.chem, v, s.wb.autoChem, runs)) : null;
     const css: string[] = [];
     if (st?.bold) css.push('font-weight:700');
     if (st?.italic) css.push('font-style:italic');

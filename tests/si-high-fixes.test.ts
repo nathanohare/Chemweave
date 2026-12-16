@@ -35,7 +35,7 @@ describe('Import SI into a compound page that has only the program\'s defaults',
     const mine = await p.addCompound(data.id);
     await p.addField(mine, { key: 'ir' });
     // (what a new page holds: the choices the program fills in, nothing typed)
-    expect(valuesOf(mine).hrms).toMatchObject({ ionization: 'ESI', adduct: '[M+H]+', found: '' });
+    expect(valuesOf(mine).hrms).toMatchObject({ ionization: 'ESI', adduct: '', found: '' });
     const result = await A.applyPlan(p, I.analyse(IMPORTED), 'si.docx', { sectionId: data.id });
     expect(result.merged['5a'] ?? []).not.toContain('HRMS');
     expect(result.merged['5a'] ?? []).not.toContain('IR');

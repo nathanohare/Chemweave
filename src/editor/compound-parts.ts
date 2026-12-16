@@ -29,16 +29,7 @@ export function withCompoundParts(doc: Doc, sel: Selection): Selection {
     for (const a of diagramContents(doc, f)) for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
     // (and what goes when its structures go: the text linked to them, and marks and arrows stuck
     // to them, lone pairs, charges, orbitals, so a cut copies all it deletes)
-    if (mem.atoms.size) {
-      // (text linked to a structure outside it as well stays, with that structure)
-      for (const c of doc.captions.values()) {
-        const at = c.attach?.atoms.filter((a) => doc.atoms.has(a));
-        if (at?.length && at.every((a) => mem.atoms.has(a))) mem.captions.add(c.id);
-      }
-      const pinned = pinnedTo(doc, mem.atoms);
-      for (const id of pinned.shapes) mem.shapes.add(id);
-      for (const id of pinned.arrows) mem.arrows.add(id);
-    }
+    addStructureParts(doc, mem);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) {
       if (all[k].has(id)) continue;
       all[k].add(id);
@@ -61,4 +52,21 @@ export function pinnedTo(doc: Doc, atoms: ReadonlySet<number>): { shapes: Set<nu
   for (const s of doc.shapes.values()) if (on(s.pin)) shapes.add(s.id);
   for (const r of doc.arrows.values()) if (on(r.pin?.tail) || on(r.pin?.head)) arrows.add(r.id);
   return { shapes, arrows };
+}
+
+/**
+ * Add to `mem` what goes with its structures (its atoms): the text linked to them, and marks and
+ * arrows stuck to them (pinnedTo), lone pairs, charges, orbitals. Cut, Copy and Delete take them so,
+ * and Rotate, Flip, Align and Distribute with a diagram (arrange.ts heldBy).
+ */
+export function addStructureParts(doc: Doc, mem: Selection): void {
+  if (!mem.atoms.size) return;
+  // (text linked to a structure outside it as well stays, with that structure)
+  for (const c of doc.captions.values()) {
+    const at = c.attach?.atoms.filter((a) => doc.atoms.has(a));
+    if (at?.length && at.every((a) => mem.atoms.has(a))) mem.captions.add(c.id);
+  }
+  const pinned = pinnedTo(doc, mem.atoms);
+  for (const id of pinned.shapes) mem.shapes.add(id);
+  for (const id of pinned.arrows) mem.arrows.add(id);
 }

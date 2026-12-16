@@ -284,7 +284,7 @@ describe('only what the picture shows goes inside it', () => {
     expect(bodies.length).toBeGreaterThanOrEqual(2);
     for (const b of bodies) {
       if (!b.includes('withoutHidden(d)')) continue;
-      expect(b).toMatch(/isEmpty\(shown\)\) \{ flash\(WHY\.copy\); return; \}/);
+      expect(b).toMatch(/isEmpty\(shown\)\) \{ flash\(NOTHING_TO_COPY\); return; \}/);
     }
     // (and an empty drawing is one: nothing but a hidden note)
     const d = new Doc();

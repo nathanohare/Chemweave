@@ -95,7 +95,7 @@ import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFra
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
@@ -116,6 +116,7 @@ import { flatten, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, t
 import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '../chem/perspective';
 import type { TextEditing } from '../text/editing';
 import { WHY, LOCKED_WHY } from './can-run';
+import { minOf, maxOf } from '../io/min-max';
 
 export type Tool =
   /** `lasso`: drag round what to select, freehand, instead of a box. */
@@ -2581,7 +2582,7 @@ export class Editor {
         if (!this.sel.atoms.size) this.sel = emptySel();
         doc.edit('Bond', () => {
           if (h && h.kind === 'atom') {
-            const n = sprout(doc, h.id, t.order, t.display);
+            const n = sprout(doc, h.id, t.order, t.display, 6, undefined, this.pickableAtom);
             this.secondLine(t, h.id, n.id);
             this.lastSprout = { atom: h.id, at: performance.now(), p };
             this.lastEdited = n.id;
@@ -2590,7 +2591,7 @@ export class Editor {
           } else {
             const L = doc.style.bondLength;
             const a = doc.addAtom(p.x, p.y);
-            const b = bondTo(doc, a, add(p, fromAngle(-30 * DEG, L)), t.order, t.display);
+            const b = bondTo(doc, a, add(p, fromAngle(-30 * DEG, L)), t.order, t.display, 6, false, this.pickableAtom);
             this.secondLine(t, a.id, b.id);
             this.lastEdited = b.id;
           }
@@ -2695,17 +2696,17 @@ export class Editor {
       const b = doc.bonds.get(h.id)!;
       const side = fuseSide(doc, b, n, p);
       const pts = fusedRing(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, n, side);
-      ids = placeRing(doc, pts, { aromatic, shiftPhase: shift, existing: [b.a1, b.a2], scale: b.s, like: b });
+      ids = placeRing(doc, pts, { aromatic, shiftPhase: shift, existing: [b.a1, b.a2], scale: b.s, like: b, ok: this.pickableAtom });
     } else if (h && h.kind === 'atom') {
       let a = doc.atoms.get(h.id)!;
       const L = bondLength(doc, a);
       const deg = doc.degree(a.id);
-      if (alt || deg >= 3) a = sprout(doc, a.id);
+      if (alt || deg >= 3) a = sprout(doc, a.id, 1, 'solid', 6, undefined, this.pickableAtom);
       const dir = ringDir(doc, a.id);
-      ids = placeRing(doc, ringOnAtom(a, dir, n, L), { aromatic, shiftPhase: shift, existing: [a.id], scale: a.s, like: a });
+      ids = placeRing(doc, ringOnAtom(a, dir, n, L), { aromatic, shiftPhase: shift, existing: [a.id], scale: a.s, like: a, ok: this.pickableAtom });
     } else {
       const L = doc.style.bondLength;
-      ids = placeRing(doc, freeRing(p, n, L, towards), { aromatic, shiftPhase: shift });
+      ids = placeRing(doc, freeRing(p, n, L, towards), { aromatic, shiftPhase: shift, ok: this.pickableAtom });
     }
     // Ctrl: an aromatic ring drawn with a circle
     if (circle && aromatic) circleRing(doc, ids.slice(0, n));
@@ -2724,7 +2725,7 @@ export class Editor {
   private templateChoices(t: Template, h: Hit, start: Vec, cursor: Vec | null, alt: boolean): TemplateChoice[] {
     const doc = this.doc;
     const rank = (cands: Placement[], ignore: Set<number>, prefer?: (pl: Placement) => number) =>
-      cands.map((pl) => ({ pl, sc: crowdingOf(doc, t, pl, ignore) + (prefer?.(pl) ?? 0) + (pl.mirror ? 0.001 : 0) }))
+      cands.map((pl) => ({ pl, sc: crowdingOf(doc, t, pl, ignore, this.pickableAtom) + (prefer?.(pl) ?? 0) + (pl.mirror ? 0.001 : 0) }))
         .sort((a, b) => a.sc - b.sc).map((c) => c.pl);
     const nearest = (pl: Placement, i: number, ids: number[]) => {
       const q = templatePoints(t, pl)[i];
@@ -2745,7 +2746,7 @@ export class Editor {
         return Math.sign(dot(sub(c, mid), n)) === Math.sign(dot(sub(start, mid), n)) ? 0 : 0.01;
       };
       return distinctChoices(doc, t, rank(fusePlacements(t, p, q), new Set([p.id, q.id]), side).map((pl) => (
-        { pl, existing: new Map([[t.fuse![0], nearest(pl, t.fuse![0], [p.id, q.id])], [t.fuse![1], nearest(pl, t.fuse![1], [p.id, q.id])]]), scale: b.s })), true);
+        { pl, existing: new Map([[t.fuse![0], nearest(pl, t.fuse![0], [p.id, q.id])], [t.fuse![1], nearest(pl, t.fuse![1], [p.id, q.id])]]), scale: b.s })), true, this.pickableAtom);
     }
     if (h && h.kind === 'atom') {
       const a = doc.atoms.get(h.id)!;
@@ -2756,14 +2757,14 @@ export class Editor {
       else if (!byBond && doc.degree(a.id) >= 3) byBond = true;
       const dir = cursor && dist(cursor, a) > L * 0.3 ? norm(fromAngle(snapAngle(angleOf(sub(cursor, a))))) : byBond ? sproutDir(doc, a.id) : ringDir(doc, a.id);
       return distinctChoices(doc, t, rank(atomPlacements(t, a, dir, L, byBond), new Set([a.id])).map((pl): TemplateChoice => (
-        byBond ? { pl, existing: new Map(), bondFrom: a.id, scale: a.s } : { pl, existing: new Map([[t.attach, a.id]]), scale: a.s })), true);
+        byBond ? { pl, existing: new Map(), bondFrom: a.id, scale: a.s } : { pl, existing: new Map([[t.attach, a.id]]), scale: a.s })), true, this.pickableAtom);
     }
     const L = doc.style.bondLength;
     let angle = 0;
     if (cursor && dist(cursor, start) > L * 0.3) angle = alt ? angleOf(sub(cursor, start)) : snap15(angleOf(sub(cursor, start)));
     // as drawn, mirrored top to bottom, mirrored left to right, and turned round
     return distinctChoices(doc, t, [[false, 0], [true, 0], [true, Math.PI], [false, Math.PI]].map(([mirror, turn]): TemplateChoice => (
-      { pl: { ...freePlacement(start, L, angle + (turn as number)), mirror: mirror as boolean }, existing: new Map() })), false);
+      { pl: { ...freePlacement(start, L, angle + (turn as number)), mirror: mirror as boolean }, existing: new Map() })), false, this.pickableAtom);
   }
 
   /**
@@ -2843,7 +2844,7 @@ export class Editor {
     const f = t && b && fusions3d(this.doc, t, bondId)?.[index];
     if (!t || !b || !f) return false;
     this.doc.edit('Fuse Ring', () => {
-      const ids = placeTemplate(this.doc, t, { origin: { x: 0, y: 0 }, scale: f.len, angle: 0, mirror: false, pts: f.pts }, { existing: f.existing, move: f.move, depth: f.depth, atomDepth: f.atomDepth, scale: b.s, noMerge: true });
+      const ids = placeTemplate(this.doc, t, { origin: { x: 0, y: 0 }, scale: f.len, angle: 0, mirror: false, pts: f.pts }, { existing: f.existing, move: f.move, depth: f.depth, atomDepth: f.atomDepth, scale: b.s, noMerge: true, ok: this.pickableAtom });
       this.lastEdited = ids[t.attach];
     });
     this.changed();
@@ -2854,7 +2855,7 @@ export class Editor {
     const t = templateById(id);
     const place = t && this.templatePlacement(t, h, start, cursor, alt, d);
     if (!t || !place) return;
-    const ids = placeTemplate(this.doc, t, place.pl, { existing: place.existing, bondFrom: place.bondFrom, scale: place.scale, noMerge: place.noMerge, move: place.move, depth: place.depth, atomDepth: place.atomDepth });
+    const ids = placeTemplate(this.doc, t, place.pl, { existing: place.existing, bondFrom: place.bondFrom, scale: place.scale, noMerge: place.noMerge, move: place.move, depth: place.depth, atomDepth: place.atomDepth, ok: this.pickableAtom });
     this.lastEdited = ids[t.attach];
   }
 
@@ -3106,7 +3107,7 @@ export class Editor {
     else if (from.atom && !to.atom && !to.pi) {
       // from a metal into empty space: an ordinary bond (to a ring drawn later)
       const end = this.snapEnd(from.atom, p, bondLength(doc, from.atom), from.atom.id, d);
-      this.lastEdited = bondTo(doc, from.atom, end.pt).id;
+      this.lastEdited = bondTo(doc, from.atom, end.pt, 1, 'solid', 6, false, this.pickableAtom).id;
       return;
     } else if (from.pi && !to.atom && !to.pi) { pi = from.pi; metal = this.newMetal(this.haptoMetalAt(pi.at, p, d)); }
     else if (!from.atom && !from.pi && to.pi) { pi = to.pi; metal = this.newMetal(d.start); }
@@ -3306,7 +3307,7 @@ export class Editor {
         const a = startAtom ?? doc.addAtom(start.x, start.y);
         const L = bondLength(doc, a);
         const end = this.snapEnd(a, p, L, a.id, d, t.order);
-        const to = end.atom ?? bondTo(doc, a, end.pt, t.order, t.display);
+        const to = end.atom ?? bondTo(doc, a, end.pt, t.order, t.display, 6, false, this.pickableAtom);
         if (end.atom) {
           const ex = doc.bondBetween(a.id, end.atom.id);
           if (!ex) doc.addBond(a.id, end.atom.id, t.order, t.display);
@@ -3325,7 +3326,7 @@ export class Editor {
         const pts = chainPoints(a, p, bondLength(doc, a), doc.style.chainAngle, this.chainFirstUp(a, p));
         let cur = a;
         // (a chain drawn along a bond leaves it as it is: a double bond stays double)
-        for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true);
+        for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true, this.pickableAtom);
         this.lastEdited = cur.id;
       });
     } else if (t.kind === 'ring') {
@@ -3334,7 +3335,7 @@ export class Editor {
         else if (h && h.kind === 'atom') {
           const a = doc.atoms.get(h.id)!;
           const dir = norm(fromAngle(snapAngle(angleOf(sub(p, a)))));
-          const ids = placeRing(doc, ringOnAtom(a, dir, t.size, bondLength(doc, a)), { aromatic: t.aromatic, shiftPhase: d.shift, existing: [a.id], scale: a.s, like: a });
+          const ids = placeRing(doc, ringOnAtom(a, dir, t.size, bondLength(doc, a)), { aromatic: t.aromatic, shiftPhase: d.shift, existing: [a.id], scale: a.s, like: a, ok: this.pickableAtom });
           if (d.ctrl && t.aromatic) circleRing(doc, ids.slice(0, t.size));
           this.lastEdited = ids[0];
         } else this.ringClick(null, d.start, t.size, t.aromatic, false, d.shift, p, d.ctrl);
@@ -3565,8 +3566,8 @@ export class Editor {
     if (!arrows.length) return 0;
     doc.edit(s ? 'S-Shaped Arrow' : 'Single-Curve Arrow', () => {
       for (const r of arrows) {
-        const from = tailEnd(doc, pushEndAt(doc, m, r.tail), r.tail);
-        const to = headEnd(doc, pushEndAt(doc, m, r.head), r.head);
+        const from = tailEnd(doc, pushEndAt(doc, m, r.tail, true), r.tail);
+        const to = headEnd(doc, pushEndAt(doc, m, r.head, true), r.head);
         const side = bendSide(r);
         // snapped where it is drawn between things; between free points the same two ends
         const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id }) : null;
@@ -3978,7 +3979,7 @@ export class Editor {
       for (const id of this.sel.arrows) {
         const r = doc.arrows.get(id);
         if (!r || !isCurved(r) || r.elbow) continue;
-        const pin = pushPins(doc, { tail: r.tail, head: r.head, start: tailEnd(doc, pushEndAt(doc, m, r.tail), r.tail), end: headEnd(doc, pushEndAt(doc, m, r.head), r.head) });
+        const pin = pushPins(doc, { tail: r.tail, head: r.head, start: tailEnd(doc, pushEndAt(doc, m, r.tail, true), r.tail), end: headEnd(doc, pushEndAt(doc, m, r.head, true), r.head) });
         if (pin) { doc.updateArrow(id, { pin }); n++; }
       }
       for (const id of this.sel.shapes) {
@@ -5500,7 +5501,7 @@ export class Editor {
     doc.edit('Chain', () => {
       const pts = bonds ? chainFrom(doc, from, p, bonds, doc.style.chainAngle) : [];
       let cur = from !== null ? doc.atoms.get(from)! : doc.addAtom(p.x, p.y);
-      for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true);
+      for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true, this.pickableAtom);
       this.lastEdited = cur.id;
     });
     this.setKeyHot({ kind: 'atom', id: this.lastEdited! });
@@ -5992,6 +5993,28 @@ export class Editor {
   }
 
   /**
+   * Does any of these areas touch something touching() leaves out because it is held: an atom, text,
+   * arrow or shape that is hidden, locked, in a hidden or locked figure or held by Lock Structures? (Where the
+   * figure preflight sends its message about an issue that picked nothing.)
+   */
+  touchesHeld(rects: readonly Rect[]): boolean {
+    const doc = this.doc;
+    const overlaps = (b: Rect) => rects.some((r) => b.x1 <= r.x2 && b.x2 >= r.x1 && b.y1 <= r.y2 && b.y2 >= r.y1);
+    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) if (!this.pickableAtom(at.id)) return true;
+    const held = figureHeld(doc).locked;
+    for (const c of doc.captions.values()) if ((c.hidden || oleHidden(c) || held.captions.has(c.id)) && overlaps(this.r.captionBox(c))) return true;
+    for (const ar of doc.arrows.values()) {
+      if (!oleHidden(ar) && !held.arrows.has(ar.id)) continue;
+      const pts = arrowPoints(ar);
+      if (overlaps({ x1: minOf(pts.map((q) => q.x)) - 2, y1: minOf(pts.map((q) => q.y)) - 2, x2: maxOf(pts.map((q) => q.x)) + 2, y2: maxOf(pts.map((q) => q.y)) + 2 })) return true;
+    }
+    for (const s of doc.shapes.values()) {
+      if ((s.hidden || oleHidden(s) || s.locked) && overlaps(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s))) return true;
+    }
+    return false;
+  }
+
+  /**
    * Chemistry > Labels and Numbers > Add Frame: a box round the selection, with a gap, that follows what it surrounds.
    * False when nothing is selected.
    */
@@ -6029,8 +6052,9 @@ export class Editor {
     for (const b of doc.bonds.values()) if (this.sel.atoms.has(b.a1) && this.sel.atoms.has(b.a2)) bonds.add(b.id);
     // a selected frame stands for the structures inside it
     for (const id of this.sel.shapes) {
-      const f = doc.shapes.get(id)?.frame;
-      if (f) for (const b of frameMembers(doc, f).bonds) bonds.add(b);
+      // (a diagram's too, found by where they sit in its items)
+      const sh = doc.shapes.get(id);
+      if (sh?.frame) for (const b of heldBy(doc, sh).bonds) bonds.add(b);
     }
     if (!bonds.size) return WHY.fillRings;
     let ids: number[] = [];
@@ -6845,6 +6869,8 @@ export class Editor {
    * returned (false: nothing to tidy).
    */
   cleanUpAndOrient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): false | 'matched' | 'fitted' {
+    // (no structure moves through Lock Structures)
+    if (this.structuresLocked) return false;
     let tidied = false as false | 'matched' | 'fitted';
     this.doc.edit('Clean Up and Orient Reaction', () => {
       if (moves.length) this.reorient(moves);
@@ -7249,6 +7275,8 @@ export class Editor {
    * centre the conditions and fit the arrows to them. False when there is no step to tidy.
    */
   cleanUpReaction(): false | 'matched' | 'fitted' {
+    // (the scheme's layout moves structures: none moves through Lock Structures)
+    if (this.structuresLocked) return false;
     const m = this.fullMeasure();
     const steps = this.selectedSteps();
     const key = this.stepsKey(steps);
@@ -7424,7 +7452,8 @@ export class Editor {
    */
   private moveClear(page?: { w: number; h: number }, stay?: ReadonlySet<number>): void {
     const doc = this.doc, m = this.measure();
-    const mine = withFrameContents(doc, this.sel);
+    // (what stays is no part of what moves, so it is what the selection moves clear of)
+    const mine = withFrameContents(doc, this.sel, stay);
     const others = emptySel();
     for (const id of doc.atoms.keys()) if (!mine.atoms.has(id)) others.atoms.add(id);
     for (const id of doc.captions.keys()) if (!mine.captions.has(id)) others.captions.add(id);
@@ -7630,7 +7659,7 @@ export class Editor {
     // (nothing selected: the rings of the structures that are shown, never one hidden in the Selection Pane; an empty set would mean every ring)
     if (!bonds.size) {
       for (const id of this.shownAtoms()) for (const b of doc.adj.get(id) ?? []) bonds.add(b);
-      if (!bonds.size) return null;
+      if (!bonds.size) return this.structuresLocked ? LOCKED_WHY : null;
     }
     let msg: string | null = null;
     // (undone as the command is named)
@@ -8493,7 +8522,7 @@ export class Editor {
       // atom the mouse is on (after a first 1 there), as ChemDraw counts it
       const fromMouse = this.keyHot === null || sameHit(this.keyHot, this.liveHover());
       let next: number | null = null;
-      doc.edit(kind === 'bond' || kind === 'ring-bond' || kind === 'wedge' || kind === 'hash-wedge' ? 'Add Bond' : 'Add Group', () => { next = sproutGroup(doc, id, kind); });
+      doc.edit(kind === 'bond' || kind === 'ring-bond' || kind === 'wedge' || kind === 'hash-wedge' ? 'Add Bond' : 'Add Group', () => { next = sproutGroup(doc, id, kind, this.pickableAtom); });
       this.lastEdited = next ?? id;
       // 1 and 0 on the atom under the mouse leave the highlight there (pressing 1 again adds
       // another branch); other keys, or keys after a keyboard move, follow the new atom
@@ -8611,10 +8640,10 @@ export class Editor {
     if (act !== 'chair' && act !== 'chair-2' && !(n >= 3 && n <= 8)) return false;
     let far: number | undefined;
     doc.edit('Fuse Ring', () => {
-      if (act === 'chair' || act === 'chair-2') { fuseChair(doc, id, act === 'chair-2'); return; }
+      if (act === 'chair' || act === 'chair-2') { fuseChair(doc, id, act === 'chair-2', this.pickableAtom); return; }
       const side = fuseSide(doc, b, n, this.pointer);
       const pts = fusedRing(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, n, side);
-      const ids = placeRing(doc, pts, { aromatic: act === 'benzene' || act === 'cyclopentadiene', existing: [b.a1, b.a2], scale: b.s, like: b });
+      const ids = placeRing(doc, pts, { aromatic: act === 'benzene' || act === 'cyclopentadiene', existing: [b.a1, b.a2], scale: b.s, like: b, ok: this.pickableAtom });
       // a and z leave the highlight on the bond, so the other key fuses on its other side (a z
       // gives indene); 3 to 8 move it to the new ring's far bond (on a five-ring, the one on the
       // first atom's side), ready to change the ring there: both as the cheat sheet's examples need
@@ -10865,7 +10894,7 @@ export class Editor {
         pts = ringOnAtom(startAtom, norm(fromAngle(snapAngle(angleOf(sub(d.last, startAtom))))), t.size, L);
       } else pts = freeRing(d.start, t.size, L, d.last);
       // the whole ring as it will be drawn: its double bonds where they will go (Shift moves them round), and the circle with Ctrl
-      const ids = ringAtomsAt(doc, pts, h && h.kind === 'bond' ? [doc.bonds.get(h.id)!.a1, doc.bonds.get(h.id)!.a2] : startAtom ? [startAtom.id] : undefined);
+      const ids = ringAtomsAt(doc, pts, h && h.kind === 'bond' ? [doc.bonds.get(h.id)!.a1, doc.bonds.get(h.id)!.a2] : startAtom ? [startAtom.id] : undefined, this.pickableAtom);
       const dbl = ringDoubles(doc, ids, { aromatic: t.aromatic, shiftPhase: d.shift });
       const c = pts.reduce((s, q) => add(s, mul(q, 1 / pts.length)), { x: 0, y: 0 });
       const circled = t.aromatic && d.ctrl;

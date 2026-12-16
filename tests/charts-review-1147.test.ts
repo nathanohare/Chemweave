@@ -186,12 +186,16 @@ describe('outer category levels (#1147 review)', () => {
     expect(sameBoxData(box, { chart: plain, cells })).toBe(true);
   });
 
-  it('reads Excel\'s setting to show the labels in one level (noMultiLvlLbl) as no outer levels', () => {
+  it('reads Excel\'s setting to show the labels in one level (noMultiLvlLbl) as levels kept but not drawn', () => {
     const lvls = [`<c:lvl>${pt(0, 'THF')}${pt(1, 'Toluene')}</c:lvl>`, `<c:lvl>${pt(0, 'Pd')}</c:lvl>`];
     // (ECMA-376 part 1, 21.2.2.118 noMultiLvlLbl)
     const got = readChartXml(parse(levelChart('Sheet1!$A$2:$B$3', lvls, '<c:noMultiLvlLbl val="1"/>')), AT, 400, 300, 1)!;
     expect(got.chart.series[0].x).toBe('=Sheet1!$B$2:$B$3');
-    expect(got.chart.series[0].xLevels).toBeUndefined();
+    // (changed on purpose: this pin first had the outer levels dropped on reading, so a save lost them and the setting. They now stay
+    // with the series, to be saved back, and the chart is set to draw one level: Chart.oneLevel. The batch test for one-level labels
+    // pins the same, and that they are kept on a save)
+    expect(got.chart.series[0].xLevels).toBe('=Sheet1!$A$2:$B$3');
+    expect(got.chart.oneLevel).toBe(true);
   });
 
   it('brings a kept Excel chart\'s multi-level cache up to date on saving', () => {

@@ -6,7 +6,7 @@
 // same. A picture cut to a shape is the picture's preset geometry.
 
 import type { BackgroundRemoval, PictureFx } from '../model';
-import { SEPIA_LIGHT, WASHOUT, knownShape, tidyFx } from '../render/picture-fx';
+import { SEPIA_LIGHT, WASHOUT, isAdjustGd, knownShape, tidyFx } from '../render/picture-fx';
 import { hex6, kid, kids, NS } from './ooxml';
 import { applyColorMods, dmlFraction } from './dml-color';
 
@@ -57,11 +57,35 @@ export function imgPropsXml(fx: PictureFx | undefined, layerId: string, crop?: {
   return `<a:ext uri="${IMG_PROPS_EXT}"><a14:imgProps xmlns:a14="${NS_A14}"><a14:imgLayer r:embed="${layerId}">${fxs.join('')}</a14:imgLayer></a14:imgProps></a:ext>`;
 }
 
+/**
+ * A preset geometry's adjust values (its avLst: a roundRect's corner radius, a star's depth, ECMA-376 Part 1
+ * §20.1.9.5 and §20.1.9.11), kept as written back while the picture is still cut to that preset. Only a
+ * plain `val` number under a plain name is kept; '' when there are none.
+ */
+export function readAdjustGd(geom: Element | null): string {
+  const named = new Map<string, string>();
+  for (const g of kids(kid(geom, 'avLst'), 'gd')) {
+    const name = g.getAttribute('name') ?? '', f = g.getAttribute('fmla') ?? '';
+    // (bounded: a crafted list is cut at 12 names)
+    if (named.size < 12 && /^[A-Za-z0-9]{1,24}$/.test(name) && /^val [+-]?\d{1,10}$/.test(f) && !named.has(name)) named.set(name, f.replace('val +', 'val '));
+  }
+  return [...named].map(([n, f]) => `<a:gd name="${n}" fmla="${f}"/>`).join('');
+}
+
+/** An avLst element: empty as Office writes it when there are no adjust values. */
+export const avLst = (gd: string): string => (gd ? `<a:avLst>${gd}</a:avLst>` : '<a:avLst/>');
+
+/** The avLst content for a preset: the adjust values kept for that preset, else none. */
+export function adjustGdFor(prst: string, adj: { prst: string; gd: string } | undefined): string {
+  return adj && adj.prst === prst && isAdjustGd(adj.gd) ? adj.gd : '';
+}
+
 /** The picture's geometry: the shape it is cut to, else `fallback` (a rectangle, or its rounded corners). */
 export function pictureGeomXml(fx: PictureFx | undefined, fallback: string): string {
-  const s = tidyFx(fx)?.shape;
+  const t = tidyFx(fx);
+  const s = t?.shape;
   // (only a shape this program knows: a name from a damaged or crafted file is not written into the XML)
-  return s && knownShape(s) && s !== 'rect' ? `<a:prstGeom prst="${s}"><a:avLst/></a:prstGeom>` : fallback;
+  return s && knownShape(s) && s !== 'rect' ? `<a:prstGeom prst="${s}">${avLst(adjustGdFor(s, t?.shapeAdj))}</a:prstGeom>` : fallback;
 }
 
 // ---------------------------------------------------------------- reading
@@ -86,6 +110,8 @@ export interface ReadPictureFx {
   layer?: string;
   /** Effects Office has that aren't kept here (artistic effects, saturation, colour temperature…). */
   dropped: boolean;
+  /** The picture is cut to a shape this program doesn't draw (a preset it doesn't know, or a shape drawn by hand): it shows as a rectangle. */
+  reshaped?: boolean;
 }
 
 // (thousandths of a percent, or "50%" as Strict files write them: dmlFraction)
@@ -152,8 +178,14 @@ export function readPictureFx(blip: Element | null, spPr: Element | null): ReadP
     }
   }
   const prst = kid(spPr, 'prstGeom')?.getAttribute('prst');
-  if (prst && prst !== 'rect' && prst !== 'roundRect' && knownShape(prst)) fx.shape = prst;
+  if (prst && prst !== 'rect' && prst !== 'roundRect' && knownShape(prst)) {
+    fx.shape = prst;
+    // (its adjust values, kept to write back: a star's depth, an arrow's head)
+    const gd = readAdjustGd(kid(spPr, 'prstGeom'));
+    if (gd) fx.shapeAdj = { prst, gd };
+  }
+  const reshaped = !!spPr && (!!kid(spPr, 'custGeom') || (!!prst && prst !== 'rect' && prst !== 'roundRect' && !knownShape(prst)));
   const tidy = tidyFx(fx);
-  return { ...(tidy ? { fx: tidy } : {}), ...(layer ? { layer } : {}), dropped };
+  return { ...(tidy ? { fx: tidy } : {}), ...(layer ? { layer } : {}), dropped, ...(reshaped ? { reshaped } : {}) };
 }
 

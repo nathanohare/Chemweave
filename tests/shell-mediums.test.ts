@@ -10,8 +10,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
-import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached';
-import { captionReading } from '../src/chem/species';
+import { descriptorSig, nameSig, weighInputs } from '../src/editor/attached';
+import { captionReading, placeSpecies } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { patternIds } from '../src/si/compound-ids';
 import { INDEX_VERSION, indexText, parseIndex } from '../src/library/file-index';
@@ -72,7 +72,7 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
       chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, sameDrawing: () => ({ left: () => false }),
-      namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc,
+      namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
       nameOf: async () => {
         if (edit === true) doc.edit('N', () => doc.updateAtom(o, { z: 7 }));
@@ -81,6 +81,7 @@ describe('Structure to Name gives no name to a structure edited while it was nam
       },
       editor: { measure: () => plainMeasure(doc), changed: () => {} },
       lookCaption: () => ({ x: 0, y: 0, runs: textRuns('ethanol'), justify: 'left' }), nameRuns: () => [], placeAttached: () => {},
+      weighInputs, placeSpecies,
     });
     return { doc, flashes, go: structureToName };
   };

@@ -20,6 +20,7 @@ import type { Tab } from '../workspace';
 import type { Measure } from '../text/layout';
 import { askAltText } from './accessibility-pane';
 import { keymap, chordOf, parseAction, type KeyContext } from '../editor/keymap';
+import { NOTHING_TO_COPY } from '../editor/can-run';
 import * as rt from '../richtext';
 import type { Move, TextEditing } from '../text/editing';
 import type { ObjectLook, TextLook } from '../format-painter';
@@ -2294,7 +2295,7 @@ export class DocumentMode {
       if (o.kind === 'drawing') {
         // (nothing drawn in it, so nothing is copied: and then nothing is cut, the figure with its frame and picture kept;
         // a copy leaves what was copied before, so Paste still gives that, not this blank figure)
-        if (emptyContents(o.contents)) { this.host.flash('There is nothing to copy.'); return; }
+        if (emptyContents(o.contents)) { this.host.flash(NOTHING_TO_COPY); return; }
         // kept here as the figure itself too: pasted back, it comes with its frame, picture and look
         const sel = ed.selected();
         const objects: Record<number, DocObject> = {};
