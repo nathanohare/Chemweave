@@ -1935,6 +1935,16 @@ class RtfWriter {
     for (const b of Object.values(t.hf.bodies ?? {})) note(b?.runs ?? []);
   }
 
+  /**
+   * Is this bookmark name one this program gives a caption number: _Ref and 100000000 plus the number (refMark), or the same with a count
+   * before it, as markOf makes where a link has the usual one (_Ref, a count of 1 or more with no leading zero, then the nine digits)? The number is
+   * under a million (a document has no more objects); Word's own names, which are other nine digit numbers, are not taken for these.
+   */
+  private ownRefName(name: string): boolean {
+    const m = /^_Ref(?:[1-9]\d*)?(1\d{8})$/i.exec(name);
+    return !!m && Number(m[1]) - 100000000 < 1000000;
+  }
+
   /** The bookmark name of each caption number a reference points at (see markOf). */
   private refNames = new Map<number, string>();
 
@@ -2023,17 +2033,20 @@ class RtfWriter {
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
       const scheme = ps.list === 'number' ? ps.scheme ?? '' : undefined;
       // (an item at a level above such a split carries on the list it was split from: 1, bullet, bullet, 2; 1, a, bullet, bullet, b, 2)
-      if (cur?.outer && level < (cur.splitLevel ?? 0)) {
-        const o = cur.outer, at = o.levels.get(level);
-        const fits = level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? '')))
+      // (a list split more than once: the nearest list it was split from that holds this level and fits)
+      const fitsIn = (o: ListInst) => {
+        const at = o.levels.get(level);
+        return level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? '')))
           : !at || (at.kind === ps.list && (ps.list !== 'bullet' || at.bullet === m.marker));
-        if (fits) cur = o;
+      };
+      for (let c = cur; c?.outer && level < (c.splitLevel ?? 0); c = c.outer) {
+        if (level >= (c.outer.splitLevel ?? 0) && fitsIn(c.outer)) { cur = c.outer; break; }
       }
       // (a level has one kind of item, and one bullet, in the list table, which every item at it shows: another kind or bullet starts a list of its own)
       const at = cur?.levels.get(level);
       const other = !!cur && !!at && (at.kind !== ps.list || (ps.list === 'bullet' && at.bullet !== m.marker));
       if (!cur || other || (level === 0 && (cur.kind !== ps.list || (ps.list === 'number' && (m.start || scheme !== (cur.scheme ?? '')))))) {
-        const from = other && level > 0 && cur ? cur.outer ?? cur : undefined;
+        const from = other && level > 0 && cur ? cur : undefined;
         cur = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map(), outer: from, splitLevel: from ? level : undefined };
         this.lists.push(cur);
       }
@@ -2442,7 +2455,8 @@ class RtfWriter {
     return (ps.marks ?? []).filter((m) => {
       if (!m || this.marksWritten.has(m.toLowerCase())) return false;
       // (a caption mark of this program's own naming, read back from an earlier save: written fresh round the caption where one is pointed at, else not at all, unless a link here goes to it)
-      if (/^_Ref1000\d{5}$/i.test(m) && !this.usedMarks.has(m.toLowerCase())) return false;
+      // (or its fallback name, with a count before the number, where a link kept the usual one: ownRefName)
+      if (this.ownRefName(m) && !this.usedMarks.has(m.toLowerCase())) return false;
       if (m !== own && (this.freshMarks.has(m) || (/^_Toc/i.test(m) && !this.usedMarks.has(m.toLowerCase())))) return false;
       this.marksWritten.add(m.toLowerCase());
       return true;

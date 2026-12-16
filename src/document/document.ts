@@ -1433,12 +1433,13 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
-      if (standIns?.has(o.target)) { shown.set(id, shown.get(o.target)!); continue; }
+      // (a hidden caption number shows nothing, in a reference to it too: no invisible character in its text)
+      if (standIns?.has(o.target)) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       const target = at.get(o.target);
       if (target === undefined || !shown.has(o.target)) { shown.set(id, 'Error! Reference source not found.'); continue; }
       const seq = t.objects[o.target];
-      if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!); continue; }
-      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).trim());
+      if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
+      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).split(SEQ_HIDDEN_TEXT).join('').trim());
     }
   }
   // (citations in footnotes too, as note styles put them)
@@ -1538,7 +1539,8 @@ export function documentPlainText(t: Pick<DocText, 'runs' | 'objects'> & Partial
   for (const r of t.runs) {
     if (r.obj === undefined) { out += r.text; continue; }
     const s = shown.get(r.obj);
-    if (s !== undefined) out += s;
+    // (a hidden caption number is nothing: no invisible character in a plain copy)
+    if (s !== undefined) out += s.split(SEQ_HIDDEN_TEXT).join('');
   }
   return out;
 }
