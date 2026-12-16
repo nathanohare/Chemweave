@@ -323,7 +323,8 @@ export class SheetData {
       const v = this.view;
       const mine = hits.filter((h) => h.s === v.sheet);
       if (!mine.length) { status.textContent = 'None of the matches are on this sheet.'; return; }
-      v.selectAreas(cellsToAreas(mine.map((h) => keyOf(h.r, h.c))));
+      // (the first match in the search's order is the active cell)
+      v.selectAreas(cellsToAreas(mine.map((h) => keyOf(h.r, h.c))), { r: mine[0].r, c: mine[0].c });
       status.textContent = `Selected ${mine.length} cell${mine.length === 1 ? '' : 's'}.`;
     });
     list.append(table, pickAll);

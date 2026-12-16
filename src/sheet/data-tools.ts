@@ -1234,8 +1234,10 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   // what an earlier copy to the same place put there goes (the block it wrote, remembered), so a
   // shorter result leaves none of a longer one below it; nothing else is cleared (cells under or
   // beside the copy are someone's own, however close)
+  // (but never the list or the criteria: they may since have been typed into cells the earlier copy covered)
   const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
-  if (earlier) for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++) for (let c = earlier.c1; c <= earlier.c2; c++) if (s.cell(r, c)) s.setCell(r, c, undefined);
+  const kept = (r: number, c: number) => inRange(L, r, c) || (!!f.criteria && inRange(f.criteria, r, c));
+  if (earlier) for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++) for (let c = earlier.c1; c <= earlier.c2; c++) if (s.cell(r, c) && !kept(r, c)) s.setCell(r, c, undefined);
   lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
   const block: Range = { r1: to.row, c1: to.col, r2: to.row + lines.length - 1, c2: to.col + width - 1 };
   s.setExtracts([...s.extracts.filter((x) => x !== earlier && !rangesOverlap(x, block)), block]);

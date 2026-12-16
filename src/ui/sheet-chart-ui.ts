@@ -397,18 +397,16 @@ export class SheetCharts {
       this.host.flash('The fitted line cells do not fit there: choose a cell further up or to the left.', 6000);
       return;
     }
-    if (sheet.merges.some((m) => rangesOverlap(m, range))) {
-      this.host.flash('The fitted line cells would overlap merged cells: choose an empty location.', 6000);
-      return;
-    }
-    if (sheet.tables.some((t) => rangesOverlap(t.range, range))) {
-      this.host.flash('The fitted line cells would overlap a table: choose an empty location.', 6000);
-      return;
-    }
-    if (sheet.pivots.some((p) => p.last && rangesOverlap(p.last, range))) {
-      this.host.flash('The fitted line cells would overlap a PivotTable: choose an empty location.', 6000);
-      return;
-    }
+    // (looked at again after the question: the sheet may change while it is open)
+    const blocked = (): string | null =>
+      sheet.merges.some((m) => rangesOverlap(m, range)) ? 'The fitted line cells would overlap merged cells: choose an empty location.'
+        : sheet.tables.some((t) => rangesOverlap(t.range, range)) ? 'The fitted line cells would overlap a table: choose an empty location.'
+          : sheet.pivots.some((p) => p.last && rangesOverlap(p.last, range)) ? 'The fitted line cells would overlap a PivotTable: choose an empty location.'
+            // (a What-If data table's results are worked out by it, not typed: writing over them would stop them)
+            : sheet.dataTables.some((d) => rangesOverlap(d.ref, range)) ? 'The fitted line cells would overlap a data table: choose an empty location.'
+              : null;
+    const no = blocked();
+    if (no) { this.host.flash(no, 6000); return; }
     let occupied = false;
     for (let r = range.r1; r <= range.r2 && !occupied; r++) {
       for (let col = range.c1; col <= range.c2; col++) {
@@ -421,6 +419,8 @@ export class SheetCharts {
         note: `The fitted line cells (${rangeName(range)}) would overwrite existing cell data. Replace it?`,
       });
       if (!ok || this.view.wb !== wb || this.view.sheet !== sheet) return;
+      const now = blocked();
+      if (now) { this.host.flash(now, 6000); return; }
     }
     this.host.edit('Fitted Line in Cells', (sh) => rows.forEach(([label, f], k) => { sh.setInput(ref.row + k, ref.col, label); sh.setInput(ref.row + k, ref.col + 1, f); }));
     this.view.pickChart(null);

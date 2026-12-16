@@ -70,6 +70,12 @@ export function readWithUnit(s: string): { value: number; format: string } | nul
   return t ? { value: t.value, format: unitFormat(t.u, t.decimals) } : null;
 }
 
+/** Whether text is a number with a unit after it that typing can read ("5 g", "500 µL", "2 M"). */
+export function numberWithUnit(s: string): boolean {
+  const t = s.trim();
+  return !!(typedWithUnit(t) ?? typedWithUnit(t, MORE));
+}
+
 /**
  * Units that measure the same thing, each with its size in the smallest of them (exact SI
  * prefixes, and 60 minutes to the hour). Units written two ways ("mol%" typed, "mol %" in a
@@ -141,12 +147,12 @@ export function formatUnit(code: string): string | null | undefined {
 export function unitEntry(input: string, numFmt: string | undefined, heading?: string | null): { input: string; numFmt?: string } {
   if (numFmt === '@' || input.startsWith('=') || input.startsWith("'")) return { input };
   // a General cell (no number format) reads a unit only from its heading ("85%" under "Yield (%)"
-  // is 85); typing it can't convert is left as it was typed
+  // is 85); a unit of another quantity ("2 mg" under "Volume (mL)") is kept as text, as in a
+  // formatted cell, so it is not added up as a number in the heading's unit
   const general = !numFmt || /^general$/i.test(numFmt);
   if (general) {
     if (!heading) return { input };
-    const got = unitEntry(input, '0', heading);
-    return got.input.startsWith("'") ? { input } : { input: got.input };
+    return { input: unitEntry(input, '0', heading).input };
   }
   const s = input.trim();
   const own = formatUnit(numFmt);

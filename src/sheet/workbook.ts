@@ -22,7 +22,7 @@ import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
-import { unitEntry, formatUnit } from './units';
+import { unitEntry, formatUnit, numberWithUnit } from './units';
 import { headingUnit } from './template-units';
 
 /** Typing that starts as a number (the only kind that can carry a unit). */
@@ -949,7 +949,7 @@ export class Sheet {
     // a row label: only "Label (unit)" (a bare unit to the left, such as a sample called M, is data)
     if (col > 0 && !this.styleAt(row, col - 1)?.borders?.bottom) {
       const h = textOf(this.cell(row, col - 1)?.input);
-      const u = h ? headingUnit(h) : null;
+      const u = h && h.trimEnd().endsWith(')') ? headingUnit(h) : null;
       if (u && u.label) return u.unit;
     }
     return null;
@@ -968,8 +968,9 @@ export class Sheet {
           const u = headingUnit(text);
           if (u?.label) return { at: r, unit: u.unit };
         }
-        // a number, or a number with a unit, is data
-        if (!inp.startsWith("'") && (UNIT_START.test(inp) || typeof readTyped(inp).value !== 'string')) continue;
+        // a number, or a number with a unit (one kept as text because it couldn't be converted too),
+        // is data; other text starting with a digit ("2. Follow-up", "2026 results") is a heading
+        if (numberWithUnit(text) || (!inp.startsWith("'") && typeof readTyped(inp).value !== 'string')) continue;
         return { at: r, unit: null };
       }
       return null;
@@ -984,9 +985,10 @@ export class Sheet {
     const m = memo.get(col);
     let got: { at: number; unit: string | null } | null;
     if (m && m.row < row && row - m.row <= REACH) {
-      // the rows since the last search, then what that search found (when it is still within reach)
+      // the rows since the last search, then what that search found: one paste reads one heading
+      // all the way down, however long (the reach is counted from where the edit's search began)
       got = scan(row - 1, m.row);
-      if (!got && m.at >= 0 && m.at >= row - 1 - REACH) got = { at: m.at, unit: m.unit };
+      if (!got && m.at >= 0) got = { at: m.at, unit: m.unit };
     } else got = scan(row - 1, Math.max(0, row - 1 - REACH));
     memo.set(col, { row, unit: got?.unit ?? null, at: got?.at ?? -1 });
     return got?.unit ?? null;
@@ -2318,7 +2320,9 @@ export class Sheet {
     // unreadable drawing, shows; rows another condition fails stay hidden; no row is newly hidden)
     if (reapplyFilter) {
       this.wb.recalc();
-      const rows = this.filterRows();
+      // (the rows the filter covered before the column went: rows emptied by the deletion are
+      // still among them, and no row past them is shown)
+      const rows = oldFilterRows;
       const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
       if (rows) for (const r of [...this.hiddenRows.keys()]) if (r >= rows.r1 && r <= rows.r2 && conds.every(([col, cond]) => this.passes(r, col, cond) !== false)) this.setRowHidden(r, false);
     }

@@ -881,7 +881,8 @@ export class SheetMode {
       case 'cut': if (this.charts.chart || v.selectedObject) this.host.flash('Cut works on cells. Use Copy for a picture of this, or Delete to remove it.'); else void this.copy(true); break;
       case 'paste': void this.paste(null); break;
       case 'clear-contents': v.clearSelection(); break;
-      case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); break;
+      // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
+      case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); if (this.clip?.cut) { this.clip = null; v.copied = null; v.render(); } break;
       case 'clear-formats': this.edit('Clear Formats', (s) => s.clear(v.sel.range, 'formats')); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
@@ -1424,7 +1425,21 @@ export class SheetMode {
     if (!kind) { const b = this.ribbon.querySelector('[data-sh=delete]')!.getBoundingClientRect(); this.deleteMenu(b.left, b.bottom + 2); return; }
     const s = v.sheet!;
     const n = deleteCount(R, kind, kind === 'row' ? s.lastRow : s.lastCol);
-    this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
+    const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
+    // a filtered column going shows the rows the other conditions let through: a substructure
+    // condition's matches are found first, so a row that fails it is not shown as unknown
+    const subs = kind === 'col' && s.filter ? Object.entries(s.filter.conditions).filter(([, c]) => c.kind === 'substructure') : [];
+    if (!subs.length) { run(); return; }
+    void (async () => {
+      const rows = s.filterRows();
+      this.book?.recalc();
+      if (rows) for (const [c, cond] of subs) for (let r = rows.r1; r <= rows.r2; r++) s.passes(r, Number(c), cond);
+      if (this.chem.busy) this.host.flash('Finding which rows match…', 2000);
+      await this.chem.settled();
+      if (this.view.sheet !== s || !this.book) return;
+      this.book.recalc();
+      run();
+    })();
   }
 
   private hide(kind: 'row' | 'col', hide: boolean): void {
