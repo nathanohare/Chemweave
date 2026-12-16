@@ -392,9 +392,9 @@ function patchStyleWith(s: CellStyle | undefined, patch: Partial<CellStyle>): Ce
 // ---------------------------------------------------------------- history
 
 type MapField = 'cells' | 'colWidths' | 'rowHeights' | 'fittedRows' | 'colDefs' | 'colStyles' | 'rowStyles' | 'hiddenRows' | 'hiddenCols' | 'notes' | 'rowLevels' | 'colLevels' | 'rowFolded' | 'colFolded';
-type ValueField = 'merges' | 'filter' | 'frozen' | 'split' | 'name' | 'condFormats' | 'tables' | 'charts' | 'dashboard' | 'validations' | 'objects' | 'pageSetup' | 'dataTables' | 'pivots'
+type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name' | 'condFormats' | 'tables' | 'charts' | 'dashboard' | 'validations' | 'objects' | 'pageSetup' | 'dataTables' | 'pivots'
   | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'rangeStyles';
-const VALUE_FIELDS = new Set<string>(['merges', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'rangeStyles']);
+const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'rangeStyles']);
 
 interface Change {
   sheet: Sheet | null; // null: the workbook's list of sheets, its names, theme or custom views
@@ -494,6 +494,12 @@ export class Sheet {
   hiddenRows = new CountedMap<number, true>();
   hiddenCols = new Map<number, true>();
   merges: Range[] = [];
+  /**
+   * The blocks Advanced Filter copied rows to on this sheet (header and rows), one for each place
+   * copied to: a later copy to the same place clears exactly that block first, so a shorter result
+   * leaves nothing of a longer one and cells beside or under it stay. Kept with Undo, not in files.
+   */
+  extracts: Range[] = [];
   /** The hidden rows in order, kept while hiddenRows doesn't change (for a table's stripes). */
   private hiddenSorted: { changes: number; rows: number[] } | null = null;
   filter: Filter | null = null;
@@ -820,6 +826,11 @@ export class Sheet {
   private put<K, V>(field: MapField, map: Map<K, V>, key: K, value: V | undefined): void {
     const before = map.get(key);
     if (before === value) return;
+    // (a cell above a column's remembered heading search changed: that column is searched afresh)
+    if (field === 'cells' && this.headingMemo) {
+      const k = key as unknown as number, m = this.headingMemo.cols.get(colOf(k));
+      if (m && rowOf(k) < m.row) this.headingMemo.cols.delete(colOf(k));
+    }
     if (value === undefined) map.delete(key);
     else map.set(key, value);
     this.wb.record({ sheet: this, field, key: key as unknown as number, before, after: value });
@@ -882,13 +893,15 @@ export class Sheet {
    * Type into a cell. The text replaces anything in it (a structure too); formatting stays, and a
    * format suggested by the typing is added. A number typed with a unit into a cell whose format
    * has another is converted to the cell's unit, or kept as text when it can't be (unitEntry).
+   * `byHand`: what a person typed (typeInput), which also reads the unit of the column's heading
+   * (unitEntryAt); what the program puts in (a file opened, a fill, a replace) reads only the format.
    */
-  setInput(row: number, col: number, input: string): void {
+  setInput(row: number, col: number, input: string, byHand = false): void {
     const old = this.cell(row, col);
     let style = old ? old.style : this.emptyStyle(row, col);
     // (only typing that starts as a number can carry a unit: anything else skips the format lookup)
     if (UNIT_START.test(input)) {
-      const unit = this.unitEntryAt(row, col, input);
+      const unit = byHand ? this.unitEntryAt(row, col, input) : unitEntry(input, this.styleAt(row, col)?.numFmt);
       input = unit.input;
       if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
     }
@@ -912,50 +925,80 @@ export class Sheet {
     return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
   }
 
+  /** The heading searches of the edit in progress, by column (`headerUnit`; large pastes ask once per column, not once per cell). */
+  private headingMemo: { edit: object; cols: Map<number, { row: number; unit: string | null; at: number }> } | null = null;
+
   /**
    * The unit named in this cell's column heading or row label, if any ("Yield (%)" → "%"): a
-   * table's header; else the nearest heading above it in its column (up to 200 rows up: past
-   * that, a heading of another section could sit between, so none is guessed); else, with no unit
-   * there, a row label with its unit in brackets in the cell to its left ("Target volume (mL)").
+   * table's header; else the nearest text above it in its column, when that is a heading with a
+   * label and a unit (up to 200 rows up: past that, a heading of another section could sit
+   * between, so none is guessed); else a row label with its unit in brackets in the cell to its
+   * left ("Target volume (mL)"). Any other text above (a heading with no unit, a section's title,
+   * a note such as "n.d.", a bare unit such as a sample called M) ends the search, so a heading
+   * of a section further up is never taken; numbers, formulas and empty cells are passed.
    */
   headerUnit(row: number, col: number): string | null {
-    const readHeading = (r: number, c: number): { unit: string | null; isHeader: boolean } => {
-      const inp = this.cell(r, c)?.input;
-      if (!inp || inp.startsWith('=')) return { unit: null, isHeader: false };
-      const text = inp.startsWith("'") ? inp.slice(1) : inp;
-      const u = headingUnit(text);
-      if (u) return { unit: u.unit, isHeader: true };
-      const st = this.styleAt(r, c);
-      const isText = typeof readTyped(inp).value === 'string';
-      return { unit: null, isHeader: isText && !!(st?.bold || st?.borders?.bottom) };
-    };
+    const textOf = (inp: string | undefined): string | null => (!inp || inp.startsWith('=') ? null : inp.startsWith("'") ? inp.slice(1) : inp);
     const t = this.tableAt(row, col);
-    if (t?.header && row > t.range.r1) return readHeading(t.range.r1, col).unit;
-    const start = Math.min(row - 1, this.lastRow);
-    const stop = Math.max(0, start - 200);
-    for (let r = start; r >= stop; r--) {
-      const got = readHeading(r, col);
-      if (got.isHeader) {
-        if (got.unit) return got.unit;
-        break;
-      }
+    if (t?.header && row > t.range.r1) {
+      const h = textOf(this.cell(t.range.r1, col)?.input);
+      return h ? headingUnit(h)?.unit ?? null : null;
     }
+    const fromColumn = this.headingAbove(row, col);
+    if (fromColumn) return fromColumn;
     // a row label: only "Label (unit)" (a bare unit to the left, such as a sample called M, is data)
     if (col > 0 && !this.styleAt(row, col - 1)?.borders?.bottom) {
-      const inp = this.cell(row, col - 1)?.input;
-      const u = inp && !inp.startsWith('=') ? headingUnit(inp.startsWith("'") ? inp.slice(1) : inp) : null;
+      const h = textOf(this.cell(row, col - 1)?.input);
+      const u = h ? headingUnit(h) : null;
       if (u && u.label) return u.unit;
     }
     return null;
   }
 
+  /** The unit of the heading above a cell in its column (headerUnit), searched once per column in an edit. */
+  private headingAbove(row: number, col: number): string | null {
+    const REACH = 200;
+    /** Rows from..to (going up): the first that ends the search, with the unit it names (null for other text). */
+    const scan = (from: number, to: number): { at: number; unit: string | null } | null => {
+      for (let r = Math.min(from, this.lastRow); r >= to; r--) {
+        const inp = this.cell(r, col)?.input;
+        if (!inp || inp.startsWith('=')) continue;
+        const text = inp.startsWith("'") ? inp.slice(1) : inp;
+        if (text.trimEnd().endsWith(')')) {
+          const u = headingUnit(text);
+          if (u?.label) return { at: r, unit: u.unit };
+        }
+        // a number, or a number with a unit, is data
+        if (!inp.startsWith("'") && (UNIT_START.test(inp) || typeof readTyped(inp).value !== 'string')) continue;
+        return { at: r, unit: null };
+      }
+      return null;
+    };
+    const edit = this.wb.openEdit;
+    if (!edit) {
+      const got = scan(row - 1, Math.max(0, row - 1 - REACH));
+      return got?.unit ?? null;
+    }
+    if (this.headingMemo?.edit !== edit) this.headingMemo = { edit, cols: new Map() };
+    const memo = this.headingMemo.cols;
+    const m = memo.get(col);
+    let got: { at: number; unit: string | null } | null;
+    if (m && m.row < row && row - m.row <= REACH) {
+      // the rows since the last search, then what that search found (when it is still within reach)
+      got = scan(row - 1, m.row);
+      if (!got && m.at >= 0 && m.at >= row - 1 - REACH) got = { at: m.at, unit: m.unit };
+    } else got = scan(row - 1, Math.max(0, row - 1 - REACH));
+    memo.set(col, { row, unit: got?.unit ?? null, at: got?.at ?? -1 });
+    return got?.unit ?? null;
+  }
+
   /**
    * Convert typed or pasted input with a unit to this cell's unit (from its format or, for a
-   * plain number format, its heading). A plain number has no unit, so no heading is looked for.
+   * plain number format or General, its heading). A plain number has no unit, so no heading is looked for.
    */
   unitEntryAt(row: number, col: number, input: string, numFmt = this.styleAt(row, col)?.numFmt): { input: string; numFmt?: string } {
     const plainNumber = /^\s*[+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(input);
-    return unitEntry(input, numFmt, !plainNumber && numFmt && formatUnit(numFmt) === null ? this.headerUnit(row, col) : null);
+    return unitEntry(input, numFmt, !plainNumber && (!numFmt || formatUnit(numFmt) === null) ? this.headerUnit(row, col) : null);
   }
 
   /** Whether what is put in a cell is kept as text: the cell is formatted as Text (as Excel does, 00123 stays 00123 and a formula stays its own letters). */
@@ -969,8 +1012,8 @@ export class Sheet {
   }
 
   /** Type text into a cell with formatting on part of it (runs over the text, see rich-text.ts). */
-  setRichInput(row: number, col: number, input: string, runs: TextRun[] | undefined): void {
-    this.setInput(row, col, input);
+  setRichInput(row: number, col: number, input: string, runs: TextRun[] | undefined, byHand = false): void {
+    this.setInput(row, col, input, byHand);
     const cell = this.cell(row, col);
     const fit = runsOf({ input: cell?.input, runs });
     if (cell && fit) this.setCell(row, col, { ...cell, runs: fit });
@@ -980,7 +1023,7 @@ export class Sheet {
   typeInput(row: number, col: number, input: string, runs?: TextRun[]): void {
     // a cell formatted as Text keeps what is typed as text, as in Excel (00123 stays 00123, a formula stays its own letters)
     if (input !== '' && !input.startsWith("'") && this.keepsText(row, col)) { this.setRichInput(row, col, `'${input}`, runs); return; }
-    this.setRichInput(row, col, percentEntry(input, this.styleAt(row, col)?.numFmt), runs);
+    this.setRichInput(row, col, percentEntry(input, this.styleAt(row, col)?.numFmt), runs, true);
   }
 
   /** Link a cell somewhere (undefined takes its link off); its text and formatting stay. */
@@ -1687,6 +1730,11 @@ export class Sheet {
     this.assign('validations', list);
   }
 
+  /** Change the list of blocks Advanced Filter copied to (extracts). */
+  setExtracts(list: Range[]): void {
+    this.assign('extracts', list);
+  }
+
   /** Freeze the rows above `rows` and the columns left of `cols`, from row `top` and column `left`. */
   setFrozen(rows: number, cols: number, top = 0, left = 0): void {
     const f: Frozen = { rows: Math.max(0, rows), cols: Math.max(0, cols) };
@@ -2153,6 +2201,10 @@ export class Sheet {
     const oldFilterRows = this.filter && Object.keys(this.filter.conditions).length ? this.filterRows() : null;
     const merges = this.merges.map(moveRange).filter((r): r is Range => !!r && !(r.r1 === r.r2 && r.c1 === r.c2));
     if (JSON.stringify(merges) !== JSON.stringify(this.merges)) this.setMerges(merges);
+    if (this.extracts.length) {
+      const ex = this.extracts.map(moveRange).filter((r): r is Range => !!r);
+      if (JSON.stringify(ex) !== JSON.stringify(this.extracts)) this.setExtracts(ex);
+    }
     // conditional formatting and tables move and stretch with their cells
     if (this.condFormats.length) {
       const cfs = this.condFormats.map((cf) => ({ ...cf, ranges: cf.ranges.map(moveRange).filter((r): r is Range => !!r) })).filter((cf) => cf.ranges.length);
@@ -2261,14 +2313,14 @@ export class Sheet {
       }
     }
     this.wb.adjustAllFormulas(ch);
-    // a condition went with its column: the rows only it hid show again (rows another condition
-    // still fails, or can't tell yet, such as a substructure still being matched, stay hidden;
-    // no row is newly hidden, as the filter isn't applied again)
+    // a condition went with its column: the hidden rows the other conditions let through show
+    // again, as applying the filter would show them (a row a condition can't tell, such as an
+    // unreadable drawing, shows; rows another condition fails stay hidden; no row is newly hidden)
     if (reapplyFilter) {
       this.wb.recalc();
       const rows = this.filterRows();
       const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
-      if (rows) for (const r of [...this.hiddenRows.keys()]) if (r >= rows.r1 && r <= rows.r2 && conds.every(([col, cond]) => this.passes(r, col, cond) === true)) this.setRowHidden(r, false);
+      if (rows) for (const r of [...this.hiddenRows.keys()]) if (r >= rows.r1 && r <= rows.r2 && conds.every(([col, cond]) => this.passes(r, col, cond) !== false)) this.setRowHidden(r, false);
     }
   }
 
@@ -2504,7 +2556,7 @@ function sumRangesIn(n: Node): RefToken[] {
 }
 
 /** Changes that leave every value as it was. */
-const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'rowStyles', 'hiddenRows', 'hiddenCols', 'merges', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots',
+const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'rowStyles', 'hiddenRows', 'hiddenCols', 'merges', 'extracts', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots',
   'rangeStyles', 'rowLevels', 'colLevels', 'rowFolded', 'colFolded', 'sparklines', 'viewOpts', 'outline', 'theme', 'customViews', 'queries', 'drawingStyle']);
 
 const isFormulaText = (t: string | undefined): boolean => !!t && t.startsWith('=') && t.length > 1;
@@ -2686,6 +2738,8 @@ export class Workbook {
   onChange: () => void = () => {};
 
   private tx: { entry: Entry; byKey: Map<string, Change> } | null = null;
+  /** The edit in progress (the same object until it ends), for what is worked out once an edit; null outside one. */
+  get openEdit(): object | null { return this.tx; }
   private undoList: Entry[] = [];
   private redoList: Entry[] = [];
   private parsed = new Map<string, Node | CellError>();

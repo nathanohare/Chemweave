@@ -88,6 +88,7 @@ import { SheetCanRun, SHEET_REASONS, structureColumns, CAN_RUN_CHECKS } from '..
 import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
+import { COPY_MARK } from '../io/table-clip';
 
 
 /** The most SMILES strings drawn from one paste. */
@@ -144,8 +145,6 @@ export interface SheetModeHost {
 
 const OWN_KIND = 'chem-illustrator-cells';
 
-/** The attribute of the HTML table a copy puts on the clipboard that names the copy (a browser keeps no format of our own to say it). */
-export const COPY_MARK = 'data-cw-copy';
 let copyCount = 0;
 
 const n2 = (x: number): number => Math.round(x * 100) / 100;

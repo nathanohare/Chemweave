@@ -5,7 +5,7 @@
 
 import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
 import { valueInput } from './workbook';
-import { Range, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS } from './refs';
+import { Range, keyOf, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
 import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } from './formula';
 import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
@@ -1222,12 +1222,14 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
     return line;
   };
   const lines = [readRow(L.r1), ...pass.map(readRow)];
-  // what an earlier copy put there goes (its block of rows down to the first empty row in those
-  // columns), so a shorter result leaves none of a longer one below it; cells further down,
-  // past an empty row, are not part of it and stay
-  const filled = (r: number): boolean => { for (let j = 0; j < width; j++) { const c = s.cell(r, to.col + j); if (c?.input || c?.structure) return true; } return false; };
-  for (let r = to.row; r <= s.lastRow && filled(r); r++) for (let j = 0; j < width; j++) if (s.cell(r, to.col + j)) s.setCell(r, to.col + j, undefined);
+  // what an earlier copy to the same place put there goes (the block it wrote, remembered), so a
+  // shorter result leaves none of a longer one below it; nothing else is cleared (cells under or
+  // beside the copy are someone's own, however close)
+  const earlier = s.extracts.find((x) => x.r1 === to.row && x.c1 === to.col);
+  if (earlier) for (let r = earlier.r1; r <= Math.min(earlier.r2, s.lastRow); r++) for (let c = earlier.c1; c <= earlier.c2; c++) if (s.cell(r, c)) s.setCell(r, c, undefined);
   lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
+  const block: Range = { r1: to.row, c1: to.col, r2: to.row + lines.length - 1, c2: to.col + width - 1 };
+  s.setExtracts([...s.extracts.filter((x) => x !== earlier && !rangesOverlap(x, block)), block]);
   return { shown: pass.length, total };
 }
 

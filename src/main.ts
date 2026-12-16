@@ -388,7 +388,7 @@ import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templ
 import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
-import { rowsLeftOutNote, type PastedRows } from './io/table-clip';
+import { rowsLeftOutNote, copyMarkIn, type PastedRows } from './io/table-clip';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
@@ -10968,11 +10968,8 @@ async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<
         html = item ? await (await item.getType('text/html')).text() : '';
       }
     } catch { html = null; }
-    // (the browser would not show the formats: the text is all there is to go by)
-    if (html !== null) {
-      const id = /data-cw-copy="([^"]+)"/.exec(html)?.[1];
-      mark = id ? { copyId: id } : { foreign: true };
-    }
+    // (HTML the browser would not show can't vouch for the copy: the cut is not taken back)
+    mark = copyMarkIn(html);
   }
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return { drawing: drawingOf(d) }; }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself

@@ -3250,7 +3250,7 @@ export class SheetView {
     if (k === 'F3' && this.host.f3) { e.preventDefault(); this.host.f3(e); return; }
     if (k === 'Escape') {
       if (this.copied) { this.copied = null; this.render(); }
-      this.host.cancelCopy?.();
+      this.host.cancelCopy?.(true);
       return;
     }
     if (k === ' ' && ctrl && !e.shiftKey) { e.preventDefault(); this.selectCols(); return; }

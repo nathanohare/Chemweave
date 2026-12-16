@@ -8,7 +8,7 @@ import type { Sheet, Workbook } from './workbook';
 import { valueInput } from './workbook';
 import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, sameRange, rowOf, colOf } from './refs';
 import { isError, type Value } from './values';
-import { mapRefs } from './formula';
+import { mapRefs, shiftFormula } from './formula';
 import { cellHoldsContent } from './cell-holds';
 import { newTable, DEFAULT_TABLE_STYLE, type TableDef } from './table-styles';
 import { tableNameFor, type QTable, type Query } from './query';
@@ -135,8 +135,18 @@ export function wouldTrimAdded(s: Sheet, own: TableDef | null, t: QTable, q: Que
   if (!added.length) return false;
   const last = Math.min(oldDataEnd, s.lastRow);
   for (const { col } of added) {
+    // a formula filled down the column (the same as the first record's, moved to its row) is
+    // worked out again for the rows that stay: only what was typed or drawn there is lost
+    let first: { row: number; text: string } | null = null;
+    for (let r = own.range.r1 + 1; r <= newDataEnd && !first; r++) {
+      const inp = s.cell(r, col)?.input;
+      if (inp?.startsWith('=')) first = { row: r, text: inp };
+    }
     for (let r = newDataEnd + 1; r <= last; r++) {
-      if (cellHoldsContent(s.cell(r, col))) return true;
+      const c = s.cell(r, col);
+      if (!cellHoldsContent(c)) continue;
+      const filled = !!first && !!c!.input?.startsWith('=') && shiftFormula(first.text, r - first.row, 0) === c!.input;
+      if (!filled || cellHoldsContent({ ...c!, input: undefined })) return true;
     }
   }
   if (s.notes.size) {

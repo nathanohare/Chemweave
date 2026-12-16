@@ -9,9 +9,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Contents } from '../src/model';
-import { Workbook, Sheet } from '../src/sheet/workbook';
+import { Workbook, Sheet, type CellBlock } from '../src/sheet/workbook';
 import { applyAdvancedFilter, pasteSpecial } from '../src/sheet/data-tools';
-import { writeResult } from '../src/sheet/query-sheet';
+import { writeResult, wouldTrimAdded } from '../src/sheet/query-sheet';
 import type { Query, QTable } from '../src/sheet/query';
 import { SheetChem } from '../src/sheet/sheet-chem';
 import { SHEET_TEMPLATES } from '../src/sheet/templates';
@@ -22,6 +22,7 @@ import { newCondFormat } from '../src/sheet/conditional';
 import { chartFromRange } from '../src/sheet/chart';
 import { cellMarks } from '../src/sheet/print-marks';
 import { rememberFile } from '../src/ui/sheet-query-ui';
+import { copyMarkIn } from '../src/io/table-clip';
 import { rig, stubBrowser, settleFrames } from './review-batch12-harness';
 
 const asked = vi.hoisted(() => ({ next: [] as (Record<string, string> | null)[] }));
@@ -207,8 +208,8 @@ describe('4. Header-only unit columns store 85% as 85 beside plain 80', () => {
     const yieldCol = [...Array(15).keys()].find((c) => s.cell(0, c)?.input === 'Yield (%)')!;
     expect(yieldCol).toBeGreaterThanOrEqual(0);
     wb.edit('Type', () => {
-      s.setInput(1, yieldCol, '80');
-      s.setInput(2, yieldCol, '85%');
+      s.typeInput(1, yieldCol, '80');
+      s.typeInput(2, yieldCol, '85%');
     });
     expect(s.value(1, yieldCol)).toBe(80);
     expect(s.value(2, yieldCol)).toBe(85);
@@ -233,7 +234,7 @@ describe('4b. Units from headings: which heading, and only for typing', () => {
       s.setInput(1, 0, 'M');
       s.patchStyle(R(1, 1, 1, 1), { numFmt: '0.00' });
       // 1 M is 1000 mM (SI prefix milli = 10^-3, BIPM SI Brochure, 9th ed., Table 7)
-      s.setInput(1, 1, '1 M');
+      s.typeInput(1, 1, '1 M');
     });
     expect(s.value(1, 1)).toBe(1000);
   });
@@ -245,7 +246,7 @@ describe('4b. Units from headings: which heading, and only for typing', () => {
       s.setInput(0, 0, 'Target volume (mL)');
       s.patchStyle(R(0, 1, 0, 1), { numFmt: '0.0' });
       // 500 µL is 0.5 mL (SI prefixes, BIPM SI Brochure, 9th ed., Table 7)
-      s.setInput(0, 1, '500 µL');
+      s.typeInput(0, 1, '500 µL');
     });
     expect(s.value(0, 1)).toBe(0.5);
   });
@@ -259,8 +260,8 @@ describe('4b. Units from headings: which heading, and only for typing', () => {
       s.patchStyle(R(10, 0, 230, 0), { numFmt: '0.00' });
       for (let r = 10; r <= 219; r++) s.setInput(r, 0, '1');
       // 500 mg is 0.5 g (SI prefixes, BIPM SI Brochure, 9th ed., Table 7)
-      s.setInput(30, 0, '500 mg');
-      s.setInput(220, 0, '500 mg');
+      s.typeInput(30, 0, '500 mg');
+      s.typeInput(220, 0, '500 mg');
     });
     expect(s.value(30, 0)).toBe(0.5);
     // the Mass (g) heading is out of reach and Mass (mg) above it belongs to another section: kept as typed
@@ -372,7 +373,7 @@ describe('8. Deleting the only filtered column unhides rows hidden by that filte
 });
 
 describe('8b. Deleting one of two filtered columns', () => {
-  it('shows the rows only it hid, and keeps hidden a row whose substructure match is not known yet', () => {
+  it('shows the rows only it hid, and a row whose substructure match is not known, as applying the filter does', () => {
     const wb = new Workbook(['Sheet1']);
     const s = wb.sheet;
     // a chemistry engine that has not answered yet: every match is unknown
@@ -389,7 +390,9 @@ describe('8b. Deleting one of two filtered columns', () => {
     });
     wb.edit('Delete Column', () => s.deleteCols(0, 1));
     expect(s.hiddenRows.has(1)).toBe(false);
-    expect(s.hiddenRows.has(3)).toBe(true);
+    expect(s.hiddenRows.has(2)).toBe(false);
+    // (Reapply shows a row whose match can't be told: deleting the other column's condition does the same)
+    expect(s.hiddenRows.has(3)).toBe(false);
   });
 
   it('shows a row the remaining condition passes', () => {
@@ -451,6 +454,9 @@ describe('11. main.ts forwards markNeeded to readCells', () => {
     expect(start).toBeGreaterThan(-1);
     const body = main.slice(start, main.indexOf('\n}\n', start) + 2);
     expect(body).toMatch(/readCells:\s*\(\s*e\s*,\s*markNeeded\s*\)\s*=>\s*readCells\(\s*e\s*,\s*markNeeded\s*\)/);
+    // and readCells judges the clipboard's HTML with copyMarkIn (tested in 11c)
+    const read = main.slice(main.indexOf('async function readCells('));
+    expect(read.slice(0, read.indexOf('\n}\n'))).toMatch(/mark = copyMarkIn\(html\)/);
   });
 });
 
@@ -644,5 +650,229 @@ describe('18. Copying many Find All selected areas avoids quadratic scans', () =
     expect(lines).toHaveLength(count);
     expect(lines[0]).toBe('1');
     expect(lines[count - 1]).toBe(String(count));
+  });
+});
+
+describe('1c. Advanced Filter clears exactly what its earlier copy wrote', () => {
+  const list = (s: Sheet, values: (string | null)[]) => {
+    s.setInput(0, 0, 'N');
+    values.forEach((v, i) => { if (v !== null) s.setInput(i + 1, 0, v); });
+  };
+  it('keeps an entry typed right under the earlier copy', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { list(s, ['1', '2', '3', '4', '5']); s.setInput(0, 2, 'N'); s.setInput(1, 2, '>0'); });
+    const run = () => wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(0, 0, 5, 0), criteria: R(0, 2, 1, 2), copyTo: { row: 0, col: 4 } }); });
+    run();
+    wb.edit('Type', () => s.setInput(6, 4, 'mine'));
+    wb.edit('Criteria', () => s.setInput(1, 2, '>4'));
+    run();
+    expect([0, 1, 2, 3, 4, 5, 6].map((r) => s.value(r, 4))).toEqual(['N', 5, null, null, null, null, 'mine']);
+  });
+
+  it('clears an earlier copy past an empty row in it', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    // the third record is empty: the first copy (no criteria) has an empty row in it
+    wb.build(() => { list(s, ['1', '2', null, '4', '5']); s.setInput(0, 2, 'N'); s.setInput(1, 2, '>4'); });
+    wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(0, 0, 5, 0), criteria: null, copyTo: { row: 0, col: 4 } }); });
+    expect([0, 1, 2, 3, 4, 5].map((r) => s.value(r, 4))).toEqual(['N', 1, 2, null, 4, 5]);
+    wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(0, 0, 5, 0), criteria: R(0, 2, 1, 2), copyTo: { row: 0, col: 4 } }); });
+    expect([0, 1, 2, 3, 4, 5].map((r) => s.value(r, 4))).toEqual(['N', 5, null, null, null, null]);
+    // Undo brings back the first copy, and what it covered is remembered with it
+    wb.undo();
+    expect(s.value(5, 4)).toBe(5);
+  });
+
+  it('clears nothing under a first copy', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => { list(s, ['1', '2']); s.setInput(3, 4, 'mine'); });
+    wb.edit('Advanced Filter', () => { applyAdvancedFilter(s, { list: R(0, 0, 2, 0), criteria: null, copyTo: { row: 0, col: 4 } }); });
+    expect(s.value(3, 4)).toBe('mine');
+  });
+});
+
+describe('2c. Query refresh does not ask about a formula filled down a column added by hand', () => {
+  it('counts typed entries, not the filled-down formula, in the rows a shorter result removes', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    const q0: Query = { id: 1, name: 'Screen', source: { kind: 'text', file: 'screen.csv', delimiter: 'auto' }, steps: [], table: null };
+    const first: QTable = { cols: ['Run', 'Yield'], types: ['text', 'whole'], rows: [['a', 10], ['b', 20], ['c', 30]] };
+    const got = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, first, null, q0));
+    wb.edit('Hand column', () => {
+      s.setInput(0, 2, 'Double');
+      for (let r = 1; r <= 3; r++) s.setInput(r, 2, `=B${r + 1}*2`);
+      s.setTables(s.tables.map((t) => ({ ...t, range: R(0, 0, 3, 2) })));
+    });
+    const q: Query = { ...q0, table: got.table.name, loaded: got.cols };
+    const shorter: QTable = { cols: ['Run', 'Yield'], types: ['text', 'whole'], rows: [['a', 10]] };
+    expect(wouldTrimAdded(s, s.tables[0], shorter, q)).toBe(false);
+    // a formula of its own in a removed row, or a typed value, is someone's work
+    wb.edit('Type', () => s.setInput(3, 2, '=B4*3'));
+    expect(wouldTrimAdded(s, s.tables[0], shorter, q)).toBe(true);
+    wb.edit('Type', () => s.setInput(3, 2, '99'));
+    expect(wouldTrimAdded(s, s.tables[0], shorter, q)).toBe(true);
+  });
+});
+
+describe('4c. Units from headings in General cells', () => {
+  it('stores 80 and 85 typed under "Yield (%)" in a fresh column, and in a table', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Type', () => {
+      s.setInput(0, 0, 'Yield (%)');
+      s.typeInput(1, 0, '80');
+      s.typeInput(2, 0, '85%');
+    });
+    expect([s.value(1, 0), s.value(2, 0)]).toEqual([80, 85]);
+    wb.edit('Table', () => {
+      s.setInput(0, 2, 'Entry'); s.setInput(0, 3, 'Yield (%)');
+      s.setInput(1, 2, '1'); s.setInput(2, 2, '2');
+      s.setTables([newTable(R(0, 2, 2, 3), [], 'TableStyleMedium2', true)]);
+    });
+    wb.edit('Type', () => { s.typeInput(1, 3, '80'); s.typeInput(2, 3, '85%'); });
+    expect([s.value(1, 3), s.value(2, 3)]).toEqual([80, 85]);
+  });
+
+  it('converts to the heading\'s unit and leaves typing it can\'t convert as typed', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Type', () => {
+      s.setInput(0, 0, 'Volume (mL)');
+      // 500 µL is 0.5 mL (SI prefixes, BIPM SI Brochure, 9th ed., Table 7)
+      s.typeInput(1, 0, '500 µL');
+      s.typeInput(2, 0, '2 g');
+    });
+    expect(s.value(1, 0)).toBe(0.5);
+    expect(s.cell(2, 0)?.input).toBe('2 g');
+  });
+
+  it('reads no heading for what the program puts in (a file opened, a fill)', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Load', () => {
+      s.setInput(0, 0, 'Yield (%)');
+      s.patchStyle(R(1, 0, 1, 0), { numFmt: '0' });
+      s.setInput(1, 0, '85%');
+      s.setInput(2, 0, '85%');
+    });
+    expect([s.value(1, 0), s.value(2, 0)]).toEqual([0.85, 0.85]);
+  });
+});
+
+describe('4d. Units from headings: the search up the column', () => {
+  it('stops at a plain heading instead of taking the heading of a section above it', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Type', () => {
+      s.setInput(0, 0, 'Mass (mg)'); s.setInput(1, 0, '10'); s.setInput(2, 0, '20');
+      s.setInput(10, 0, 'Amount');
+      s.patchStyle(R(11, 0, 11, 0), { numFmt: '0.00' });
+      s.typeInput(11, 0, '5 g');
+    });
+    expect(s.value(11, 0)).not.toBe(5000);
+    expect(typeof s.value(11, 0)).toBe('string');
+  });
+
+  it('does not read a bare unit such as a sample called M above as a heading', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Type', () => {
+      s.setInput(0, 0, 'M');
+      s.patchStyle(R(1, 0, 1, 0), { numFmt: '0.00' });
+      s.typeInput(1, 0, '1 mM');
+    });
+    expect(typeof s.value(1, 0)).toBe('string');
+  });
+
+  it('passes empty rows in the data under the heading', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Type', () => {
+      s.setInput(0, 0, 'Yield (%)'); s.typeInput(1, 0, '80');
+      s.typeInput(3, 0, '85%');
+    });
+    expect(s.value(3, 0)).toBe(85);
+  });
+
+  it('searches once per column in a large paste from another program, and stops at text pasted in it', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    // (all within the 200 rows the search reaches)
+    const n = 190;
+    wb.edit('Type', () => { s.setInput(0, 0, 'Mass (g)'); s.patchStyle(R(1, 0, n + 2, 0), { numFmt: '0.000' }); });
+    const rows = [...Array(n).fill('5 mg'), 'n.d.', '5 mg'];
+    const block: CellBlock = { rows: rows.length, cols: 1, cells: rows.map((t) => [{ input: t }]), origin: null, foreign: true };
+    const spy = vi.spyOn(Sheet.prototype, 'cell');
+    wb.edit('Paste', () => s.paste({ row: 1, col: 0 }, block));
+    const calls = spy.mock.calls.length;
+    spy.mockRestore();
+    // 5 mg is 0.005 g (SI prefixes, BIPM SI Brochure, 9th ed., Table 7)
+    expect(s.value(1, 0)).toBe(0.005);
+    expect(s.value(n, 0)).toBe(0.005);
+    expect(s.value(n + 1, 0)).toBe('n.d.');
+    // under the text "n.d." the heading is not read: kept as typed
+    expect(typeof s.value(n + 2, 0)).toBe('string');
+    // (searching up the column again for each cell would look at about 18,000 cells)
+    expect(calls).toBeLessThan(n * 10);
+  });
+});
+
+describe('10b. Escape after a plain Copy keeps the copy', () => {
+  it('pastes the copied formula, moved to its new row, after Escape', async () => {
+    const clip: { text?: string } = {};
+    // a browser: the clipboard holds the text, with no format of our own
+    const { mode, wb } = rig(['Sheet1'], {
+      writeCells: async (_own: string, text: string) => { clip.text = text; },
+      readCells: async () => ({ text: clip.text }),
+    });
+    const s = wb.sheets[0];
+    wb.edit('Fill', () => { s.setInput(0, 0, '3'); s.setInput(0, 1, '=A1*2'); });
+    mode.view.select(R(0, 0, 0, 1));
+    await mode.copy(false);
+    priv(mode.view).scroller.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    mode.view.selectCell(2, 0);
+    await mode.paste(null);
+    expect(s.cell(2, 1)?.input).toBe('=A3*2');
+  });
+});
+
+describe('11c. A browser Cut is not taken back when the clipboard\'s HTML can\'t be read', () => {
+  it('reads unreadable HTML as another program\'s copy, and pastes the text without moving the cut cells', async () => {
+    expect(copyMarkIn(null)).toEqual({ foreign: true });
+    expect(copyMarkIn('<table><tr><td>keep</td></tr></table>')).toEqual({ foreign: true });
+    expect(copyMarkIn('<table data-cw-copy="c7"><tr><td>keep</td></tr></table>')).toEqual({ copyId: 'c7' });
+    const { mode, wb } = rig(['Sheet1'], {
+      writeCells: async () => {},
+      // the same text as the cut cells, with HTML the browser would not show
+      readCells: async () => ({ text: 'keep', ...copyMarkIn(null) }),
+    });
+    const s = wb.sheets[0];
+    wb.edit('Fill', () => s.setInput(0, 0, 'keep'));
+    mode.view.selectCell(0, 0);
+    await mode.copy(true);
+    mode.view.selectCell(0, 2);
+    await mode.paste(null);
+    expect(s.cell(0, 0)?.input).toBe('keep');
+    expect(s.cell(0, 2)?.input).toBe('keep');
+  });
+});
+
+describe('13b. Turning on a Total Row over a note under the table', () => {
+  it('puts the totals in the row under the table without inserting a row', () => {
+    const { wb, priv: p } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('Table', () => {
+      s.setInput(0, 0, 'Item'); s.setInput(0, 1, 'Score');
+      s.setInput(1, 0, 'a'); s.setInput(1, 1, '10');
+      s.setInput(2, 0, 'b'); s.setInput(2, 1, '20');
+      s.setTables([newTable(R(0, 0, 2, 1), [], 'TableStyleMedium2', true)]);
+      s.setNote(3, 1, { kind: 'note', author: 'Researcher', date: '2026-01-01T00:00:00Z', text: 'Under' });
+    });
+    p.formatting.toggleTotals(s.tables[0]);
+    expect(s.cell(3, 0)?.input).toBe('Total');
+    expect(s.noteAt(3, 1)?.text).toBe('Under');
+    expect(s.noteAt(4, 1)).toBeUndefined();
   });
 });

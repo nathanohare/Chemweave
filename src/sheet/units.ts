@@ -129,7 +129,8 @@ export function formatUnit(code: string): string | null | undefined {
 /**
  * Typing a number with a unit into a cell whose format already has its own (review: "500 uL" in
  * an mL cell was kept as 500 mL). The same unit, or a cell with no number format, is kept as
- * typed. Another size of the same quantity is converted to the cell's unit (500 µL in an mL cell
+ * typed. A cell whose format has no unit (a plain number or General) takes the unit of its
+ * heading (`heading`, "%" for "Yield (%)") instead, when it has one. Another size of the same quantity is converted to the cell's unit (500 µL in an mL cell
  * is 0.5), with more decimal places shown when the cell's would round it away. Any other unit,
  * or a number format with no unit, can't show it: the typing stays text, as Excel keeps "500 uL",
  * so a formula on it shows an error instead of using the wrong number. A format that isn't a
@@ -138,7 +139,15 @@ export function formatUnit(code: string): string | null | undefined {
  * cell's typing and, when it changes, the cell's format.
  */
 export function unitEntry(input: string, numFmt: string | undefined, heading?: string | null): { input: string; numFmt?: string } {
-  if (!numFmt || numFmt === '@' || /^general$/i.test(numFmt) || input.startsWith('=') || input.startsWith("'")) return { input };
+  if (numFmt === '@' || input.startsWith('=') || input.startsWith("'")) return { input };
+  // a General cell (no number format) reads a unit only from its heading ("85%" under "Yield (%)"
+  // is 85); typing it can't convert is left as it was typed
+  const general = !numFmt || /^general$/i.test(numFmt);
+  if (general) {
+    if (!heading) return { input };
+    const got = unitEntry(input, '0', heading);
+    return got.input.startsWith("'") ? { input } : { input: got.input };
+  }
   const s = input.trim();
   const own = formatUnit(numFmt);
   if (own === undefined) return { input };
