@@ -65,8 +65,18 @@ function solventKey(solvent: string, plain = false, header = false): string | nu
   if (key) return key;
   // (a "d-" before a solvent's name, "d-DMSO", "d-acetone", "d-benzene", is that deuterated solvent, as
   // looksDeuterated reads it, plain names too; outside review of PR #1244)
-  const d = /^d\d*-\s{0,3}([a-z][a-z0-9]*)$/.exec(norm(solvent).trim());
-  return d ? KEY_OF.get(d[1]) ?? PLAIN_KEY_OF.get(d[1]) ?? null : null;
+  // (with a count, "d6-acetone", only the solvent's own: "d1-methanol" is no CD3OD)
+  const d = /^d(\d*)-\s{0,3}([a-z][a-z0-9]*)$/.exec(norm(solvent).trim());
+  const k = d ? KEY_OF.get(d[2]) ?? PLAIN_KEY_OF.get(d[2]) ?? null : null;
+  return k && d && (!d[1] || Number(d[1]) === deuteriumCount(k)) ? k : null;
+}
+/** How many deuterium atoms a solvent's key (SOLVENT_NAMES's) names: "DMSO-d6" 6, "CD3OD" 4, "CDCl3" 1, "D2O" 2. */
+function deuteriumCount(key: string): number {
+  const named = /-d(\d+)$/.exec(key);
+  if (named) return Number(named[1]);
+  let n = 0;
+  for (const m of key.matchAll(/D(\d*)/g)) n += m[1] ? Number(m[1]) : 1;
+  return n;
 }
 /** Each squashed name's key, built once (the first solvent listing a name keeps it). */
 function keysOf(lists: Record<string, string[]>): Map<string, string> {
@@ -195,7 +205,8 @@ export function looksDeuterated(v: string): boolean {
   // (a "d-" before a solvent's plain name, "d-acetone", "d-DMSO", "1H (d-CHCl3)", but not "D-glucose")
   // (every word tried, not only the first that looks like one: "1H (product(d), acetone(d6))", "1H recorded THF(d8)";
   // each from the start of a word only, so a long run of letters is read in one pass; outside review of PR #1244)
-  const before = /(?:^|[^a-z0-9])d\d*-([a-z][a-z0-9]*)/g;
+  // (a "d6-" with its count is said deuterated above; and the space allowed after the "-" is the one solventKey allows)
+  const before = /(?:^|[^a-z0-9])d-\s{0,3}([a-z][a-z0-9]*)/g;
   for (let m: RegExpExecArray | null; (m = before.exec(n));) if (D_PREFIXED.has(m[1]) || solventKey(m[1], true) !== null) return true;
   return false;
 }

@@ -18,7 +18,7 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { reportFrequency, reportHeader, withoutFrequencies } from '../chem/nmr/frequency';
+import { reportFrequency, reportHeader, withoutFrequencies, withoutHeadingNote } from '../chem/nmr/frequency';
 import { reportSolvent } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -99,7 +99,8 @@ export function dataPart(text: string): string {
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
   const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
-  return unlabelled(withoutFrequencies(data), d >= 0);
+  // (and a note on which compound it is, "of 3 (major isomer)", before the first shift, as in Check NMR Data)
+  return unlabelled(withoutHeadingNote(withoutFrequencies(data)), d >= 0);
 }
 
 /**

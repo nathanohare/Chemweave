@@ -136,8 +136,8 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
 /** How much heavier (u) the atoms an ion loses are than if they were all unlabeled: those it takes
  *  from labeled atoms ([18O] for O, D for H), as ionCounts takes them. 0 when it loses no labeled atom.
  *  `adduct`: those the adduct itself names labeled ([M+H-H2[18O]]+) are already weighed as labeled in
- *  its mass (ionMz), so they add nothing here. */
-export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, n: number, adduct?: Adduct): number {
+ *  its mass (ionMz), so they add nothing here. Null when it loses an atom of a label the table has no mass for. */
+export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, n: number, adduct?: Adduct): number | null {
   const named = new Map<string, number>();
   // (and the labeled atoms the adduct adds, weighed as labeled in its mass too: they are in the ion besides the
   // molecule's, so [M-H+D]- of CD4, whose H lost is a D and whose D added puts one back, loses a D, not none;
@@ -148,17 +148,22 @@ export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, 
     if (c < 0 && labelElement(key)) named.set(key, (named.get(key) ?? 0) - c);
     if (c > 0 && labelElement(key)) added.set(key, (added.get(key) ?? 0) + c);
   }
+  // (the molecule's counts under one key for each label, D, [2H] and 2H alike, as ionCounts has them, so the ion's
+  // are found under it)
+  const have = new Map<string, number>();
+  for (const [k, c] of mol) { const key = hydrogenLabelKey(k); have.set(key, (have.get(key) ?? 0) + c); }
   let extra = 0;
-  for (const [k, have] of mol) {
-    const el = labelElement(k);
-    const key = hydrogenLabelKey(k);
-    const gone = have * n + (added.get(key) ?? 0) - (ion.get(k) ?? 0);
+  for (const [key, c] of have) {
+    const el = labelElement(key);
+    const gone = c * n + (added.get(key) ?? 0) - (ion.get(key) ?? 0);
     added.delete(key);
     const lost = gone - (named.get(key) ?? 0);
     if (named.has(key)) named.set(key, Math.max(0, named.get(key)! - gone));
     if (!el || lost <= 0) continue;
-    const own = (k === 'D' ? ISOTOPES.D : isotopesOf(k))?.[0][0], plain = ISOTOPES[el]?.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
-    if (own !== undefined && plain !== undefined) extra += lost * (own - plain);
+    const own = (key === 'D' ? ISOTOPES.D : isotopesOf(key))?.[0][0], plain = ISOTOPES[el]?.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    // (a label the table has no mass for, a radionuclide, can't be weighed: null, not none)
+    if (own === undefined || plain === undefined) return null;
+    extra += lost * (own - plain);
   }
   return extra;
 }

@@ -8,7 +8,7 @@ import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity, plain
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets } from './frequency';
+import { reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote } from './frequency';
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
 const LATER_HZ = guarded(/(?:^|,)\s*(\d+(?:[.,]\d+)?)\s*[Hh][Zz]/g, (m, t) => m[0][0] !== ',' || !/\d/.test(charBefore(t, m.index)));
@@ -221,7 +221,7 @@ function pairedInside(t: string): (at: number) => boolean {
 function guessNucleus(t: string): CheckNucleus {
   // (a coupling constant, "J = 47.5 Hz" or "J = 47.5", a spectrometer frequency, "400.1 MHz" or "400.13-MHz", a width
   // in Hz and a temperature, "298.2 K" or "25.0 °C", is no shift; every pattern is bounded, so a long text is read in one pass)
-  const shifts = withoutFrequencies(t).replace(J_READ, ' ').replace(J_ASSIGNED, ' ')
+  const shifts = withoutFrequencies(plainJSpaces(t)).replace(J_READ, ' ').replace(J_ASSIGNED, ' ')
     .replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}-?\s{0,3}[Mm][Hh][Zz]\b/g, ' ').replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}[Hh][Zz]\b/g, ' ')
     .replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?:°\s{0,3}[CK]|K)\b/g, ' ');
   const v = [...shifts.matchAll(/\d+\.\d+/g)].map((m) => Number(m[0]));
@@ -254,6 +254,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
   // (every one, and only a whole number: "128.45,100 MHz" is a shift and a 100 MHz)
   if (!head || head.late) body = withoutFrequencies(body);
+  // (a note on which compound it is, "of 3 (major isomer)", before the first shift: its number is none; outside review of PR #1244)
+  body = withoutHeadingNote(body);
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.
   // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")
@@ -274,7 +276,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a > 20 || b > 20) continue;
-      const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...readParen(m[3], nuc) };
+      const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...readParen(wholeParen(body, m), nuc) };
       out.peaks.push(p);
     }
   } else {
@@ -285,11 +287,26 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (!m[1].includes('.') && !m[3]) continue; // bare integers are not shifts (years, counts)
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
-      const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...(m[3] ? readParen(m[3], nuc) : {}) };
+      const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...(m[3] ? readParen(wholeParen(body, m), nuc) : {}) };
       out.peaks.push(p);
     }
   }
   return out;
+}
+
+/**
+ * The details of a peak's brackets, m[3] of a match: when they stop at a ")" inside a closed J label and no ")" comes
+ * after them, "(2H, J(H,P) = 12.0 Hz, s (broad" at the end of the text, the bracket was never closed and its details
+ * are everything after its "(", so the multiplicity after the label is read and the label's P is not (outside review
+ * of PR #1244). Otherwise m[3] as matched.
+ */
+function wholeParen(body: string, m: RegExpExecArray): string {
+  const inner = m[3];
+  const end = m.index + m[0].length;
+  let depth = 0;
+  for (let i = 0; i < inner.length; i++) { if (inner[i] === '(') depth++; else if (inner[i] === ')') depth--; }
+  if (depth <= 0 || body.indexOf(')', end) >= 0) return inner;
+  return inner + ')' + body.slice(end);
 }
 
 /** Reads "(dd, J = 15.9, 7.1 Hz, 2H)" or "(2C)". */

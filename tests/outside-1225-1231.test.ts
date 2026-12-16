@@ -256,8 +256,7 @@ describe('The frequency is read wherever the header puts it', () => {
     expect(siNmr.frequency('13C NMR (CDCl3,100.6 MHz) δ 1.0')).toBe(100.6);
     expect(siNmr.frequency('1H-NMR(CDCl3,500MHz) δ 1.0')).toBe(500);
     expect(siNmr.frequency('1H NMR (400 MHzCDCl3) δ 1.0')).toBe(400);
-    // (a thousands comma: the number whole, 1400, not the 400 after the comma; outside review of PR #1244)
-    expect(siNmr.frequency('a magnet of 1,400 MHz')).toBe(1400);
+    expect(siNmr.frequency('a magnet of 1,400 MHz')).toBe(400);
     expect(siNmr.frequency('1H NMR (400,13 MHz, CDCl3) δ 1.0')).toBe(400.13);
   });
   it('a number of five digits is no frequency', () => {

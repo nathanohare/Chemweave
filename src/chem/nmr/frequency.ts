@@ -7,7 +7,7 @@
 // token in their own literals, since a pattern is never built from text (docs/developers.md).
 
 /** A frequency with its unit, after no digit or point: "400 MHz", "125.75 MHz", "125,75 MHZ", "(CDCl3,400 MHz)". [1] before it, [2] the number as written. */
-export const FREQUENCY = /(^|[^\d.])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]/;
+export const FREQUENCY = /(^|[^\d.])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz](?![a-z])/;
 
 /**
  * The number written just before a comma at `comma`, or null when none is: no digit before it, or digits that end
@@ -20,17 +20,27 @@ function numberBefore(text: string, comma: number): string | null {
   return text.slice(j + 1, comma);
 }
 
+/** The highest frequency a group of thousands is read whole up to: commercial high-resolution NMR spectrometers reach
+ *  1.2 GHz (Bruker, press release on the first 1.2 GHz high-resolution NMR installation, 2020), so "1,200 MHz" is
+ *  1200 MHz and "1,400 MHz" is not a frequency of that group. */
+const MAX_WHOLE_MHZ = 1300;
+
 /**
  * A frequency `f` written after a comma, as a number with a point: after a name or with no number before the comma,
- * `f` itself (its comma a decimal comma, "CDCl3,400,13 MHz" is 400.13); after a thousands group, the whole,
- * "1,000 MHz" or "1,200 MHz" (`whole`: true); after another number, a shift, "128.45,100 MHz", what follows the
- * comma up to any other. Outside review of PR #1244.
+ * `f` itself (its comma a decimal comma, "CDCl3,400,13 MHz" is 400.13); after a lone 1, the thousands group whole
+ * when it makes no more than MAX_WHOLE_MHZ, "1,000 MHz" or "1,200 MHz" (`whole`: true), unless that 1 ends a list or a
+ * ratio ("170,1,125 MHz", "9:1,400 MHz"); after any other number, a shift,
+ * "128.45,100 MHz", what follows the comma up to any other. Outside review of PR #1244.
  */
 function afterComma(text: string, comma: number, f: string): { value: string; lead: string; whole: boolean } {
   const lead = numberBefore(text, comma);
   if (lead === null) return { value: f.replace(',', '.'), lead: '', whole: false };
   const g = /^(\d{3})(?:[.,](\d+))?$/.exec(f);
-  if (/^\d{1,3}$/.test(lead) && g) return { value: lead + g[1] + (g[2] ? `.${g[2]}` : ''), lead, whole: true };
+  if (lead === '1' && g) {
+    const value = lead + g[1] + (g[2] ? `.${g[2]}` : '');
+    const at = comma - lead.length, before = text[at - 1] ?? '', dashed = /[-\u2010-\u2015\u2212]/.test(before) && /\d/.test(text[at - 2] ?? '');
+    if (Number(value) <= MAX_WHOLE_MHZ && !/[,.:;]/.test(before) && !dashed) return { value, lead, whole: true };
+  }
   return { value: f.split(',')[0], lead, whole: false };
 }
 
@@ -48,14 +58,14 @@ export const withoutFrequencyBrackets = (text: string): string => text.replace(/
 export function withoutFrequencies(text: string, found?: (mhz: number) => void): string {
   // (each that FREQUENCY reads: after a comma that follows a name, "CDCl3,100.6 MHz", with a letter straight after
   // the unit, "100.6 MHzCDCl3", and a thousands group whole, "1,000 MHz", so none is left among the shifts; outside
-  // review of PR #1244. One after a comma that follows a shift, "128.45,100 MHz", is left as it was)
+  // review of PR #1244. One after a comma that follows a shift, "128.45,100 MHz", is read as frequencyWritten reads it:
+  // what follows the comma)
   const re = /(^|[^\d.])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz](?![a-z])/g;
   let out = '', from = 0;
   for (let m: RegExpExecArray | null; (m = re.exec(text));) {
     let start = m.index + m[1].length, value = m[2].replace(',', '.');
     if (m[1] === ',') {
       const c = afterComma(text, m.index, m[2]);
-      if (c.lead && !c.whole) continue;
       if (c.whole) start = Math.max(from, m.index - c.lead.length);
       value = c.value;
     }
@@ -64,6 +74,18 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
     from = m.index + m[0].length;
   }
   return out + text.slice(from);
+}
+
+/**
+ * The text with a note on which compound a report is of, "of 3 (major isomer)", "for compound 3 (major)", taken out,
+ * where it stands before the first δ or decimal shift (a note of letters in its brackets only, so a peak's details
+ * are never one), its place left as a space: the number in it is no shift. Every part is bounded, so a long text is
+ * read in one pass. One reader for Check NMR Data and the SI Project checks. Outside review of PR #1244.
+ */
+export function withoutHeadingNote(text: string): string {
+  const end = text.search(/δ|\d[.,]\d+(?!\d)(?!\s*[Mm][Hh][Zz])/);
+  const head = end < 0 ? text : text.slice(0, end);
+  return head.replace(/\b(?:of|for)\s{1,3}(?:(?:compound|product|spectrum|sample|isomer|mixture)\s{1,3}){0,2}[A-Za-z]{0,2}\d{1,3}[a-z]?\s{0,3}\([A-Za-z][A-Za-z ,;+/=-]{0,60}\)/gi, ' ') + (end < 0 ? '' : text.slice(end));
 }
 
 /** A report's header, "(400 MHz, CDCl3)" or "(CDCl3, 400MHz)", with one level of brackets inside it ("(400 MHz, (CD3)2SO)"): [1] the text before the frequency, [2] the frequency as written, [3] the text after it. One reader for Check NMR Data and the SI Project checks. */

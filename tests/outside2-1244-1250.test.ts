@@ -9,12 +9,12 @@ import { Doc } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { toMolfile } from '../src/chem/molfile';
 import { readMolfile, readMrv } from '../src/io/chem-formats';
-import { parsePeakLists } from '../src/chem/nmr/check';
+import { checkData, parsePeakLists } from '../src/chem/nmr/check';
+import { ionCounts, labeledLoss } from '../src/chem/analysis';
 import { peakCount, peakMultiplicity, plainDigits } from '../src/chem/nmr/peak-details';
 import { looksDeuterated, namesSolvent, nmrSolventOf, isNmrSolventName } from '../src/chem/nmr/known-peaks';
 import { frequencyWritten, reportFrequency, withoutFrequencies } from '../src/chem/nmr/frequency';
 import * as siNmr from '../src/si/nmr';
-import { ionCounts } from '../src/chem/analysis';
 import { parseAdduct } from '../src/chem/hrms';
 import { propertyValue, type MolProps } from '../src/sheet/properties';
 import { isotopeValue } from '../src/sheet/isotopes';
@@ -112,6 +112,27 @@ describe('Check NMR Data ▸ a heading with a compound number and a note in brac
     expect(lists[0].solvent).toBe('CDCl3');
     expect(lists[0].peaks.map((p) => p.value)).toEqual([7.26, 2.1]);
   });
+  it('reads it so with no δ after it, with a colon, or with no shift at all before the next list', () => {
+    const peaks = (t: string) => parsePeakLists(t).map((l) => l.peaks.map((p) => p.value));
+    expect(peaks('1H NMR (400 MHz, CDCl3) of compound 3 (major) 7.26 (s, 1H), 2.10 (s, 3H).')).toEqual([[7.26, 2.1]]);
+    expect(peaks('1H NMR (400 MHz, CDCl3) of 3 (major): 7.26 (s, 1H), 2.10 (s, 3H).')).toEqual([[7.26, 2.1]]);
+    expect(peaks('1H NMR spectrum of 3 (major)\n7 (s, 1H), 2 (s, 3H).')).toEqual([[7, 2]]);
+    expect(peaks('1H NMR (400 MHz, CDCl3) of 3 (major isomer)\n13C NMR (101 MHz, CDCl3) δ 170.5, 21.0.')).toEqual([[170.5, 21]]);
+  });
+  it('is read so by the SI Project checks, and a peak’s own brackets are never taken for a note', async () => {
+    const at = '../src/chem/nmr/frequency';
+    const { withoutHeadingNote } = await import(/* @vite-ignore */ at) as typeof import('../src/chem/nmr/frequency');
+    expect(siNmr.peaks('1H NMR (400 MHz, CDCl3) of 3 (major isomer) 7.26 (s, 1H), 2.10 (s, 3H).').map((p) => p.shift)).toEqual([7.26, 2.1]);
+    expect(withoutHeadingNote('7.26 (s, 1H, CH of 3 (br))')).toBe('7.26 (s, 1H, CH of 3 (br))');
+  });
+  it('reads a long text with the same start of a note quickly', async () => {
+    const at = '../src/chem/nmr/frequency';
+    const { withoutHeadingNote } = await import(/* @vite-ignore */ at) as typeof import('../src/chem/nmr/frequency');
+    const t = 'of 1 ('.repeat(30000);
+    const t0 = performance.now();
+    withoutHeadingNote(t);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
 });
 
 describe('Check NMR Data ▸ a J label with a horizontal bar', () => {
@@ -121,6 +142,10 @@ describe('Check NMR Data ▸ a J label with a horizontal bar', () => {
       const lists = parsePeakLists(`1H NMR (400 MHz, CDCl3) δ 4.50 (d, J 19F${dash}1H = 47.4 Hz, 2H).`);
       expect(lists[0].peaks[0].j, JSON.stringify(dash)).toEqual([47.4]);
     }
+  });
+  it('takes its value out of the shifts when it decides whether a list is 1H or 13C', () => {
+    // (a list with no nucleus named: a 245.0 Hz coupling is no shift above 20 ppm, so the list stays 1H)
+    for (const dash of ['\u2015', '\u2012', '-']) expect(parsePeakLists(`δ 4.50 (d, J 19F${dash}1H = 245.0 Hz, 2H).`)[0].nuc, JSON.stringify(dash)).toBe('1H');
   });
 });
 
@@ -136,6 +161,17 @@ describe('NMR ▸ a frequency after a comma', () => {
     expect(siNmr.frequency('1H NMR (1,200 MHz, CDCl3) δ 1.0 (s, 3H)')).toBe(1200);
     expect(parsePeakLists('13C NMR, 1,200 MHz, CDCl3 170.5, 21.0.')[0].sf).toBe(1200);
   });
+  it('reads a group of thousands whole only for a lone 1 and a frequency spectrometers reach', () => {
+    // (the highest commercial high-resolution NMR frequency is 1.2 GHz: 1,400 MHz is none, its 400 is the frequency)
+    expect(frequencyWritten('a magnet of 1,400 MHz')).toBe('400');
+    for (const [t, f] of [['(3,400 MHz)', '400'], ['H-2,400 MHz', '400'], ['2,2,400 MHz', '400'], ['0,400 MHz', '400'], ['5,400.13 MHz', '400.13'], ['13C NMR 170,1,125 MHz', '125']]) expect(frequencyWritten(t), t).toBe(f);
+    expect(frequencyWritten('compound 2,400 MHz')).toBe('400');
+    expect(frequencyWritten('9:1,400 MHz')).toBe('400');
+    expect(frequencyWritten('13C NMR 170,5,125 MHz')).toBe('125');
+    expect(frequencyWritten('1,300 MHz')).toBe('1300');
+    expect(withoutFrequencies('compound 2,400 MHz δ 1.0')).toMatch(/compound 2/);
+    expect(withoutFrequencies('ratio 9:1,400 MHz')).toMatch(/9:1/);
+  });
   it('still reads a shift then a frequency, and a decimal comma', () => {
     expect(frequencyWritten('128.45,100 MHz')).toBe('100');
     expect(frequencyWritten('(400,13 MHz, CDCl3)')).toBe('400.13');
@@ -148,6 +184,11 @@ describe('Check NMR Data ▸ a five-digit number before MHz in brackets', () => 
     expect(lists[0].sf).toBeUndefined();
     expect(reportFrequency('1H NMR (12345 MHz, CDCl3) δ 7.26 (s, 1H).')).toBeNull();
     expect(reportFrequency('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H).')).toBe('400');
+  });
+  it('reads none from "12345 MHz" outside brackets either, and leaves the shifts as they are', () => {
+    const lists = parsePeakLists('13C NMR 12345 MHz δ 170.5, 21.0.');
+    expect(lists[0].sf).toBeUndefined();
+    expect(lists[0].peaks.map((p) => p.value)).toEqual([170.5, 21]);
   });
 });
 
@@ -163,12 +204,35 @@ describe('NMR ▸ a frequency glued to a solvent outside brackets', () => {
   });
 });
 
+describe('NMR ▸ a frequency written after a shift and a comma', () => {
+  it('takes "128.45,100 MHz" out of the shifts as frequencyWritten reads it, and "600 MHzs" is no frequency', () => {
+    // (no source needed: the numbers as typed)
+    expect(frequencyWritten('13C NMR δ 128.45,100 MHz')).toBe('100');
+    expect(withoutFrequencies('128.45,100 MHz')).not.toMatch(/100/);
+    let found: number | undefined;
+    withoutFrequencies('13C NMR δ 170.5, 128.45,100 MHz', (f) => { found = f; });
+    expect(found).toBe(100);
+    expect(frequencyWritten('600 MHzs')).toBeNull();
+    expect(withoutFrequencies('600 MHzs')).toMatch(/600/);
+  });
+});
+
 describe('NMR ▸ a hydrogen count after a J label with a comma or square brackets', () => {
   it('reads 2H after "J ¹H,¹⁹F = 47.4 Hz"', () => {
     // (no source needed: 2H as typed)
     expect(peakCount('d, J ¹H,¹⁹F = 47.4 Hz, 2H', 'H')).toBe(2);
     expect(peakCount('d, J 1H,19F = 47.4 Hz, 2H', 'H')).toBe(2);
     expect(peakCount('d, J 7Hz, 2H', 'H')).toBe(2);
+  });
+  it('reads the count after a label with a mass number on one nucleus only, or in curly brackets', () => {
+    // (no source needed: the counts as typed)
+    expect(peakCount('d, J 1H,F = 47.4 Hz, 2H', 'H')).toBe(2);
+    expect(peakCount('d, J 13C,F = 245 Hz, 1C', 'C')).toBe(1);
+    expect(peakCount('d, J ¹H,F = 47.4 Hz, 2H', 'H')).toBe(2);
+    expect(peakCount('d, J 1H;19F = 47.4 Hz, 2H', 'H')).toBe(2);
+    expect(peakCount('d, J {1H,19F} = 47.4 Hz, 2H', 'H')).toBe(2);
+    expect(peakCount('d, J 2H, 3H', 'H')).toBe(2);
+    expect(peakCount('d, J 7.5, 2H', 'H')).toBe(2);
   });
   it('reads no count from "J[13C,19F]"', () => {
     expect(peakCount('d, J[13C,19F] = 245 Hz', 'C')).toBeNull();
@@ -187,6 +251,11 @@ describe('NMR ▸ a multiplicity after a J label in brackets and an unclosed bra
     // (no source needed: the multiplicity as typed)
     expect(peakMultiplicity('2H, J(H,P) = 12.0 Hz, s (broad')).toBe('s');
     expect(peakMultiplicity('2H, J_{H,P} = 12.0 Hz, s')).toBe('s');
+  });
+  it('reads it so in Check NMR Data and the SI Project checks, for a last peak whose bracket is never closed', () => {
+    const t = '1H NMR (400 MHz, CDCl3) δ 4.50 (2H, J(H,P) = 12.0 Hz, s (broad';
+    expect(parsePeakLists(t)[0].peaks[0].mult).toBe('s');
+    expect(siNmr.multiplicity({ shift: 4.5, end: null, details: '2H, J(H,P) = 12.0 Hz, s (broad' })).toBe('s');
   });
 });
 
@@ -212,6 +281,20 @@ describe('NMR ▸ d-DMSO, d-acetone and benzene (d6) as solvent names', () => {
     expect(isNmrSolventName('d-DMSO')).toBe(true);
     expect(namesSolvent('1H benzene (d6)')).toBe(true);
     expect(nmrSolventOf('D-glucose')).toBeNull();
+  });
+  it('takes a count before the dash only when it is the solvent’s own', () => {
+    // (no source needed: the count is the one in the formula, (CD3)2SO and C6D6 six, CD3OD four, CDCl3 one)
+    expect(nmrSolventOf('d6-DMSO')).toBe('DMSO-d6');
+    expect(nmrSolventOf('d6-benzene')).toBe('C6D6');
+    expect(nmrSolventOf('d4-methanol')).toBe('CD3OD');
+    expect(nmrSolventOf('d1-methanol')).toBeNull();
+    expect(nmrSolventOf('d3-methanol')).toBeNull();
+    expect(nmrSolventOf('d5-benzene')).toBeNull();
+    expect(nmrSolventOf('d1-chloroform')).toBe('CDCl3');
+  });
+  it('agrees on "d- acetone" in both readers', () => {
+    expect(nmrSolventOf('d- acetone')).toBe('acetone-d6');
+    expect(isNmrSolventName('d- acetone')).toBe(true);
   });
 });
 
@@ -266,23 +349,43 @@ describe('Analysis ▸ the HRMS m/z of [M−H+D]⁻ of a fully deuterated compou
   });
 });
 
+describe('Analysis ▸ the mass lost with atoms of a label written [2H], or of a label with no mass in the table', () => {
+  it('weighs a D lost from a molecule typed with [2H] as the adduct’s own D: nothing more is lost', () => {
+    // (no source needed: [M-D]- of CD4 typed as C and four [2H] takes one D, which the adduct names itself, so no
+    // other labeled atom is lost and nothing is added to the mass)
+    const mol = new Map([['C', 1], ['[2H]', 4]]);
+    const adduct = parseAdduct('[M-D]-');
+    const ion = ionCounts(mol, adduct)!;
+    expect(labeledLoss(mol, ion, 1, adduct)).toBe(0);
+  });
+  it('gives no loss, not none, when the atoms lost are of a label the table has no mass for', () => {
+    // (14C is a radionuclide the isotope table has no mass for; a molecule of 14C and O losing its carbon)
+    expect(labeledLoss(new Map([['[14C]', 1], ['O', 1]]), new Map([['O', 1]]), 1)).toBeNull();
+  });
+});
+
 describe('Analysis ▸ the electron count of a salt whose counterion was drawn first', () => {
   it('counts the metal of the complex, not the bromide', async () => {
     const at = '../src/chem/electrons';
     const { countSaltElectrons } = await import(/* @vite-ignore */ at) as typeof import('../src/chem/electrons');
-    // (no source needed: a bromide drawn before a platinum with two chlorides and two ammonia ligands; the count
-    // must be the one the platinum's own structure gives)
+    // cisplatin, Pt(NH3)2Cl2, a square-planar platinum(II) complex of 16 valence electrons (d8 and four ligands of two
+    // electrons each; the 16-electron rule for square-planar d8 complexes, Inorganic Chemistry, 5th ed., Pearson, 2014); a bromide drawn
+    // before it in the same salt must not be the one counted
     const d = newDoc();
     let br = 0, pt = 0;
     d.edit('Draw', () => {
       br = d.addAtom(-60, 0, 35, { charge: -1 }).id;
       pt = d.addAtom(0, 0, 78).id;
-      for (const [x, y, z] of [[20, 0, 17], [-20, 0, 17], [0, 20, 7], [0, -20, 7]] as const) d.addBond(pt, d.addAtom(x, y, z).id, 1);
+      // (two chlorides, X ligands, and two ammonia molecules, L ligands, each a dative bond from its N)
+      for (const [x, y] of [[20, 0], [-20, 0]] as const) d.addBond(pt, d.addAtom(x, y, 17).id, 1);
+      for (const [x, y] of [[0, 20], [0, -20]] as const) d.addBond(d.addAtom(x, y, 7).id, pt, 1, 'dative');
     });
     const ids = [br, ...[...d.atoms.keys()].filter((k) => k !== br)];
-    const want = countElectrons(d, pt);
-    expect(want.length).toBeGreaterThan(0);
-    expect(countSaltElectrons(d, ids)).toEqual(want);
+    const got = countSaltElectrons(d, ids);
+    expect(got).toHaveLength(1);
+    expect(got[0].electrons).toBe(16);
+    // (and the platinum atom's own structure first gives the same)
+    expect(countElectrons(d, pt)[0].electrons).toBe(16);
   });
 });
 
@@ -294,6 +397,16 @@ describe('Check Data ▸ a hydrogen on Si, P or B has no predicted pattern to co
     const got = checkRows({ rows: rows as never, graph }, '1H').rows;
     expect(got.map((r) => r.mult)).toEqual([undefined, undefined, undefined, 'br s', 'd']);
     expect(got[4].j).toEqual([7]);
+  });
+  it('reports no "predicted br s" for a P-H doublet in Check Data’s own output', () => {
+    // (no source needed: a made-up phosphine hydrogen, δ 2.0, written as the doublet it is; P-H couplings are large)
+    const graph: JGraph = { atoms: [{ el: 'P', arom: false, h: 1 }], bonds: [] };
+    const rows = [{ atoms: [0], numbers: [1], label: 'PH', hCount: 1, h1: { value: 2, spread: 1 }, mult: 'br s', j: [] }];
+    const predicted = checkRows({ rows: rows as never, graph }, '1H').rows;
+    const peak = { value: 2, lo: 2, hi: 2, text: '2.00 (d, J = 190 Hz, 1H)', mult: 'd', j: [190], n: 1 };
+    const res = checkData({ nuc: '1H', peaks: [peak] }, predicted);
+    expect(res.rows[0].status).toBe('ok');
+    expect(res.rows[0].pattern).toBeUndefined();
   });
 });
 
@@ -310,6 +423,17 @@ describe('Lab Calculator and Knowledge Base ▸ a density with a temperature aft
     expect(densityCell('1–1,25 g/mL')?.value ?? null).toBeNull();
     expect(densityCell('1–2,5 g/mL')?.value ?? null).toBeNull();
     expect(densityCell('1.0–1.2 g/mL')?.value).not.toBeNull();
+  });
+  it('reads a comma after a decimal number as a separator only before a temperature', () => {
+    // (no source needed: the numbers as typed)
+    for (const t of ['1.0,5%', '1.5,3.0 g/mL', '0.9,5 g/mL', '1.2,000 kg/m3', '2.5,10 mm Hg', 'Density: 1.2,3 g/mL']) {
+      expect(densityCell(t)?.value ?? null, t).toBeNull();
+      expect(readDensity([t]), t).toBeNull();
+    }
+    expect(readDensity(['Specific gravity: 1.5,3.0'])).toBeNull();
+    expect(densityCell('1.25,20 °C')?.value).toBe(1.25);
+    expect(densityCell('1.25, 25 deg C')?.value).toBe(1.25);
+    expect(readDensity(['1.25,293 K'])).toBe(1.25);
   });
 });
 
