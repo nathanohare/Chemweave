@@ -502,7 +502,8 @@ describe('pasting a picture with a drawing inside', () => {
   });
   it('pasteFrom offers it only while this tab is in front, at the point the drawing went, and Insert Picture and drops share it', () => {
     const src = fnSource('async function pasteFrom(');
-    expect(src).toContain('if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, done.note);');
+    expect(src).toContain('if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);');
+    expect(src).toContain('const said = [done.note, listNote].filter(Boolean).join(\' \');');
     expect(src.indexOf('await keepPasteInside()')).toBeLessThan(src.indexOf('offerInsertAsPicture('));
     const inside = fnSource('async function placeDrawingInside(');
     expect(inside).toContain('picture: { mime, bytes }');
