@@ -72,10 +72,14 @@ const MAX_START = 32767;
 const MAX_NEST = 8;
 /** Said when notes or text boxes nested deeper than that are left out. */
 export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were left out.';
-/** How deep lists are read inside one another (Word has 9 levels, OpenDocument 10): a damaged file can nest them past what the reader's stack holds. */
-const MAX_LIST_DEPTH = 32;
-/** Said when lists nested deeper than that are left out. */
-export const NESTED_LIST = `Lists nested more than ${MAX_LIST_DEPTH} levels deep were left out.`;
+/**
+ * How many levels of lists, list items, sections, indexes and spans the reader goes down, counted on the
+ * reader (one count for all of them: a list is read in two levels, itself and its item's contents). Word has 9
+ * levels of list and OpenDocument 10; a damaged file can nest any of them past what the reader's stack holds.
+ */
+const MAX_DEPTH = 64;
+/** Said when lists, sections or text nested deeper than that are read flat. */
+export const NESTED_LIST = `Lists, sections and text nested more than ${MAX_DEPTH} levels deep were read flat: their text is kept, their nesting is not.`;
 
 /** Said when tracked deletions in an OpenDocument file are left out (the text opens as it will read). */
 export const TRACKED_DELETIONS_NOTE = 'Tracked deletions were left out (the text is as it will read).';
@@ -429,7 +433,35 @@ class OdtReader {
     return out;
   }
 
+  /** How many levels of blocks and inline text are being read inside one another (MAX_DEPTH). */
+  private depth = 0;
+
   private blocks(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
+    if (this.depth >= MAX_DEPTH) { this.flat(els, ctx, into); return; }
+    this.depth++;
+    try { this.blocksIn(els, ctx, into); } finally { this.depth--; }
+  }
+
+  /**
+   * Blocks nested past MAX_DEPTH, read as paragraphs of the level they are at: the text of every paragraph
+   * in them (not the paragraphs a note, text box or table inside one holds, nor tracked deletions), in order.
+   * Found without going down level by level, which is what overflows the stack.
+   */
+  private flat(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
+    this.warnings.add(NESTED_LIST);
+    const own = new Set(['p', 'h', 'table', 'frame', 'deletion', 'note', 'annotation', 'tracked-changes']);
+    for (const el of els) {
+      if (el.localName === 'p' || el.localName === 'h') { this.paragraph(el, ctx, into); continue; }
+      const found = [...el.getElementsByTagNameNS('*', '*')].filter((d) => d.namespaceURI === NS.text && (d.localName === 'p' || d.localName === 'h'));
+      for (const d of found) {
+        let inside = false;
+        for (let a = d.parentNode; a && a !== el; a = a.parentNode) if (a.nodeType === 1 && own.has((a as Element).localName)) { inside = true; break; }
+        if (!inside) this.paragraph(d, ctx, into);
+      }
+    }
+  }
+
+  private blocksIn(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
     // a table's title, read ahead of the table it is above (and where such paragraphs, not above a table, end: not looked at again)
     let title: TextRun[] | undefined;
     let plainTo = 0;
@@ -452,7 +484,6 @@ class OdtReader {
           // paragraphs' style names, style:list-style-name: ODF 1.3 Part 3 §19.880 text:style-name, §19.509)
           const named = style ?? ctx.list?.style ?? this.paraListStyle(el);
           const level = ctx.list ? ctx.list.level + 1 : 0;
-          if (level >= MAX_LIST_DEPTH) { this.warnings.add(NESTED_LIST); break; }
           // (numbered or bulleted as the list style's own level says: a list style's levels can differ)
           const kind: 'bullet' | 'number' = (named ? this.kindAt(named, level) : undefined) ?? ctx.list?.kind ?? 'bullet';
           const run = this.listRun(el, ctx.list, level, named, into ? (into.last ??= new Map()) : this.lastList);
@@ -700,6 +731,18 @@ class OdtReader {
   }
 
   private inline(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
+    if (this.depth >= MAX_DEPTH) {
+      // (spans in spans past the limit: all their text at the look of the last level, found without going down level by level)
+      this.warnings.add(NESTED_LIST);
+      const t = (el.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ');
+      if (t) out.push({ ...look, ...(link ? { link } : {}), text: t });
+      return;
+    }
+    this.depth++;
+    try { this.inlineIn(el, look, out, link, cell); } finally { this.depth--; }
+  }
+
+  private inlineIn(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
     for (let n = el.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === 3) {
         const t = (n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ');
@@ -1060,57 +1103,8 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
 }
 
 /**
- * The resolution (dots an inch) a JPEG gives: its JFIF header's density when that is in dots an inch or a
- * centimeter, else its Exif XResolution and YResolution (TIFF 6.0 section 8, tags 0x011A and 0x011B, read
- * in the unit of ResolutionUnit 0x0128: 2 an inch, the default, or 3 a centimeter; Exif 2.32 section 4.6.4),
- * which a camera's or a photo editor's file gives where its JFIF header only has the shape (unit 0) or
- * is not there. Null when it gives none.
- */
-function jpegDpi(b: Uint8Array): { x: number; y: number } | null {
-  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
-  let exif: { x: number; y: number } | null = null;
-  // the segments up to the image data: 0xFF, a marker, a length (two bytes, counting itself), then its data
-  for (let at = 2; at + 4 <= b.length && b[at] === 0xff;) {
-    const marker = b[at + 1];
-    if (marker === 0xff) { at++; continue; }
-    if (marker === 0xda || marker === 0xd9) break;
-    const len = (b[at + 2] << 8) | b[at + 3];
-    if (len < 2) break;
-    const from = at + 4, end = Math.min(at + 2 + len, b.length);
-    if (marker === 0xe0 && end - from >= 12 && String.fromCharCode(b[from], b[from + 1], b[from + 2], b[from + 3], b[from + 4]) === 'JFIF\0') {
-      const unit = b[from + 7], x = (b[from + 8] << 8) | b[from + 9], y = (b[from + 10] << 8) | b[from + 11];
-      if (x > 0 && y > 0 && (unit === 1 || unit === 2)) return { x: unit === 1 ? x : x * 2.54, y: unit === 1 ? y : y * 2.54 };
-    } else if (marker === 0xe1 && !exif && end - from >= 14 && String.fromCharCode(b[from], b[from + 1], b[from + 2], b[from + 3], b[from + 4], b[from + 5]) === 'Exif\0\0') {
-      exif = exifDpi(b, from + 6, end);
-    }
-    at += 2 + len;
-  }
-  return exif;
-}
-
-/** The resolution in an Exif block's first image directory (its TIFF header at `tiff`, the block ending at `end`), in dots an inch. */
-function exifDpi(b: Uint8Array, tiff: number, end: number): { x: number; y: number } | null {
-  const little = b[tiff] === 0x49 && b[tiff + 1] === 0x49;
-  if (!little && !(b[tiff] === 0x4d && b[tiff + 1] === 0x4d)) return null;
-  const u16 = (at: number) => (at >= tiff && at + 2 <= end ? (little ? b[at] | (b[at + 1] << 8) : (b[at] << 8) | b[at + 1]) : 0);
-  const u32 = (at: number) => (at >= tiff && at + 4 <= end ? (little ? (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) : ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3])) >>> 0 : 0);
-  const ifd = tiff + u32(tiff + 4);
-  let x = 0, y = 0, unit = 2;
-  for (let i = 0, n = Math.min(u16(ifd), 256); i < n; i++) {
-    const e = ifd + 2 + 12 * i, tag = u16(e), type = u16(e + 2);
-    // (a RATIONAL, type 5, is two 32-bit numbers at the offset the entry holds)
-    const rational = () => { const at = tiff + u32(e + 8), den = u32(at + 4); return type === 5 && den > 0 ? u32(at) / den : 0; };
-    if (tag === 0x011a) x = rational();
-    else if (tag === 0x011b) y = rational();
-    else if (tag === 0x0128 && type === 3) unit = u16(e + 8);
-  }
-  if (!(x > 0 && y > 0) || (unit !== 2 && unit !== 3)) return null;
-  return unit === 2 ? { x, y } : { x: x * 2.54, y: y * 2.54 };
-}
-
-/**
  * A picture's own size in points: its pixels at the resolution its file gives (a PNG's pHYs chunk in
- * pixels a meter, PNG 1.2 section 4.2.4.2; a JPEG's JFIF density in pixels an inch or a centimeter, or else its Exif resolution),
+ * pixels a meter, PNG 1.2 section 4.2.4.2; a JPEG's JFIF density in pixels an inch or a centimeter),
  * else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch).
  */
 function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {
@@ -1130,9 +1124,9 @@ function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | 
       }
       at += 12 + len;
     }
-  } else if (mime === 'image/jpeg') {
-    const d = jpegDpi(b);
-    if (d) { dx = d.x; dy = d.y; }
+  } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
+    const unit = b[13], x = (b[14] << 8) | b[15], y = (b[16] << 8) | b[17];
+    if (x > 0 && y > 0 && (unit === 1 || unit === 2)) { dx = unit === 1 ? x : x * 2.54; dy = unit === 1 ? y : y * 2.54; }
   }
   return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
 }

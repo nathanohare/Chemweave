@@ -42,8 +42,10 @@ export function laidParas(paras: ParaStyle[]): ParaStyle[] {
   });
 }
 
-export const samePara = (a: ParaStyle | undefined, b: ParaStyle | undefined): boolean =>
-  JSON.stringify(cleanPara(a)) === JSON.stringify(cleanPara(b));
+/** Whether two paragraphs have the same settings. For whether a line goes in the paragraph above, use `continuesLine`, which compares what counts for that. */
+export function samePara(a: ParaStyle | undefined, b: ParaStyle | undefined): boolean {
+  return JSON.stringify(cleanPara(a)) === JSON.stringify(cleanPara(b));
+}
 
 /** What decides whether a paragraph carries on the one above it (see `continuesLine`). */
 export interface LineJoinOptions {
@@ -53,18 +55,25 @@ export interface LineJoinOptions {
   wpx?: (wpx: string | undefined) => string | undefined;
 }
 
-/** What a paragraph looks like apart from what is only its own line's, or its item's number's (its line or page break above, bookmarks, index entries, Start At, Word's kept properties). */
-const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx']): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, startAt: undefined, restart: undefined, wpx: wpx ? wpx(p.wpx) : undefined });
+/**
+ * What a paragraph looks like apart from what is only its own line's (its line or page break above, bookmarks,
+ * index entries, Word's kept properties), and, with `numberless`, its item's number's (Start At, Restart Numbering).
+ */
+const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
 
 /**
  * Whether paragraph `ps` carries on the one before it (`prev`) after a line break (Shift+Enter,
  * `soft`) and looks the same, so it is a line of that paragraph. The one definition of "the same
  * paragraph" for every file format: the Word writer and `lineGroups` (RTF, OpenDocument) both use it.
- * A paragraph starting a section never carries on; what the paragraph before has of Start At or a
- * restart is its item's number's, not its lines'.
+ * A paragraph starting a section never carries on. A line that goes on in its item (`cont`), or has no
+ * list, has no number of its own: the Start At or restart on it or on the paragraph before are its item's, not
+ * its lines'. A numbered line that is not a continuation has its own number, and it is a paragraph of its own
+ * where that is not the number the paragraph above would give it (they are compared as they are).
  */
 export function continuesLine(prev: ParaStyle | undefined, ps: ParaStyle, o: LineJoinOptions = {}): boolean {
-  return !!ps.soft && !!prev && !ps.section && (!!o.acrossBreaks || (!ps.pageBreak && !ps.colBreak)) && samePara(lineless(prev, o.wpx), lineless(ps, o.wpx));
+  if (!ps.soft || !prev || ps.section || (!o.acrossBreaks && (ps.pageBreak || ps.colBreak))) return false;
+  const numberless = !!ps.cont || !ps.list;
+  return samePara(lineless(prev, o.wpx, numberless), lineless(ps, o.wpx, numberless));
 }
 
 /**

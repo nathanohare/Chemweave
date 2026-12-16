@@ -245,26 +245,51 @@ class DocReader {
     const lw = 34 + csw * 2 + 2;
     const cslw = this.u16(wd, lw - 2);
     const ccpText = this.u32(wd, lw + 12), ccpFtn = this.u32(wd, lw + 16);
-    // what is in the other stories (headers and footers, comments, endnotes, text boxes, [MS-DOC] 2.5.4 FibRgLw97: ccpHdd at 20,
-    // ccpAtn at 28, ccpEdn at 32, ccpTxbx at 36, ccpHdrTxbx at 40) isn't read: said, not dropped unsaid
+    // what is in the other stories (comments, endnotes, text boxes, [MS-DOC] 2.5.4 FibRgLw97: ccpAtn at 28, ccpEdn at 32,
+    // ccpTxbx at 36, ccpHdrTxbx at 40) isn't read: said, not dropped unsaid
     // (each only where the FIB's list of counts reaches it: cslw is 22 in Word 97 and later)
     const ccp = (byte: number) => (cslw > byte / 4 ? this.u32(wd, lw + byte) : 0);
     if (ccp(32) > 0) this.warnings.add('Endnotes were left out: open the file in Word and save it as .docx to keep them.');
     if (ccp(28) > 0) this.warnings.add('Comments were left out: open the file in Word and save it as .docx to keep them.');
-    if (ccp(20) > 0) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     if (ccp(36) > 0 || ccp(40) > 0) this.warnings.add('Text boxes were left out: open the file in Word and save it as .docx to keep them.');
+    const ccpHdd = ccp(20);
     const fcl = lw + cslw * 4 + 2;
     const fcLcb = (k: number) => ({ fc: this.u32(wd, fcl + 8 * k), lcb: this.u32(wd, fcl + 8 * k + 4) });
     this.readFonts(fcLcb(15));
     this.readStyles(fcLcb(1));
     // (fcPlfLst and fcPlfLfo: FibRgFcLcb97 entries 73 and 74, [MS-DOC] 2.5.6)
     this.readLists(fcLcb(73), fcLcb(74));
-    const chars = this.pieces(fcLcb(33), ccpText + ccpFtn);
+    // (the header document follows the footnote document: read as far as its stories are looked at, for the headers' note)
+    const chars = this.pieces(fcLcb(33), ccpText + ccpFtn + ccpHdd);
+    if (this.hasHeaders(fcLcb(11), chars, ccpText + ccpFtn, ccpHdd)) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
     const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to), 'pap');
     const notes = this.footnotes(fcLcb(2), fcLcb(3), ccpText, ccpFtn, chars, chp, pap);
     this.text(chars.slice(0, ccpText), chp, pap, notes);
     return { doc: this.b.finish(), warnings: [...this.warnings] };
+  }
+
+  /**
+   * Whether the file has a header or footer with something in it. The header document ([MS-DOC] Headers) holds
+   * more than headers and footers: its first six stories are the footnote and endnote separators (the count of
+   * its characters, FibRgLw97.ccpHdd, is not zero for a file with a footnote), and a header's story can be empty
+   * or only a paragraph. PlcfHdd (FibRgFcLcb97 entry 11, fcPlcfHdd and lcbPlcfHdd, 2.5.5) gives where each
+   * story starts, as characters from the start of the header document: every one but the last two starts a story,
+   * which ends where the next starts; a story with content ends with a paragraph mark that is not part of it.
+   * The stories after the sixth are the headers and footers, six for each section.
+   */
+  private hasHeaders({ fc, lcb }: { fc: number; lcb: number }, chars: { ch: string }[], base: number, ccpHdd: number): boolean {
+    if (ccpHdd <= 0 || lcb < 8 || fc + 8 > this.tbl.length) return false;
+    const n = Math.floor(Math.min(lcb, this.tbl.length - fc) / 4);
+    const cp = (i: number) => this.u32(this.tbl, fc + 4 * i);
+    // (a damaged file can give any numbers: only the characters there are, none looked at twice over, and not the guard mark at a story's end)
+    const end = Math.min(ccpHdd, chars.length - base);
+    let budget = Math.max(0, end);
+    for (let k = 6; k < n - 2; k++) {
+      const from = cp(k), to = Math.min(cp(k + 1), end);
+      for (let c = from; c < to - 1 && budget-- > 0; c++) if (chars[base + c].ch !== '\r') return true;
+    }
+    return false;
   }
 
   /** A level (LVL: its LVLF, the paragraph and character properties, and its number text) at `at`, with how many bytes it takes; null past the stream. */

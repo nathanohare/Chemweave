@@ -68,6 +68,15 @@ export const RULES: EntryRule[] = [
     known: {},
     why: 'an atom of a drawing is read with its bonds there: a carbonyl written OC on a metal was read through its oxygen, and Map Atoms and the animation must read every atom the same way (#471)',
   },
+  {
+    use: 'continuesLine',
+    home: 'src/text/paragraphs.ts',
+    raw: 'samePara',
+    scope: ['src/'],
+    owners: ['src/text/paragraphs.ts'],
+    known: {},
+    why: 'whether a line after a line break goes in the paragraph above was decided in two places (the Word writer and the lineGroups of the RTF and OpenDocument writers), and a fix to one left the other (coordinators #954)',
+  },
 ];
 
 function walk(dir: string, out: string[] = []): string[] {

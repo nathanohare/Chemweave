@@ -531,7 +531,7 @@ const sigH = (v: string): string => (/^\s*\d+\s*$/.test(v) ? String(Number(v)) :
  * with a spin or radical marked: each as its atom's place in the structure (refinedTypes, without
  * hydrogens) and the count.
  */
-interface KeptMolecule { names: string[]; x: number; y: number; stated?: [string, string][]; /** A molecule of parts with no bond between them (a salt, Na⁺ Cl⁻): each part's own signature and middle (in bond lengths, as x and y). */ parts?: { sig: string; x: number; y: number }[] }
+interface KeptMolecule { names: string[]; x: number; y: number; stated?: [string, string][] }
 
 /**
  * A molecule's hydrogen counts by its atoms' places (refinedTypes, without hydrogens): how many atoms
@@ -644,24 +644,14 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       for (const a of atoms) if (a.marked) stated.push([types.get(a.key)!, 'spin']);
     }
     const n = atoms.length || 1;
-    // (a molecule of parts with no bond between them, a salt: each part's chemistry and place, as the writer, which writes each connected part as a molecule, finds them again to put them back together)
-    const root = new Map<string, string>(atoms.map((a) => [a.key, a.key]));
-    const top = (k: string): string => { let r = k; while (root.get(r) !== r) r = root.get(r)!; return r; };
-    for (const b of bonds) if (root.has(b.a) && root.has(b.b)) root.set(top(b.a), top(b.b));
-    const comps = new Map<string, typeof atoms>();
-    for (const a of atoms) { const r = top(a.key); const l = comps.get(r); if (l) l.push(a); else comps.set(r, [a]); }
-    const parts = comps.size > 1 && names.length ? [...comps.values()].map((as) => {
-      const keys = new Set(as.map((a) => a.key)), bs = bonds.filter((b) => keys.has(b.a) && keys.has(b.b));
-      return { sig: everyH ? chemSig(as, bs) : NO_H + chemSig(as.map((a) => ({ ...a, h: '' })), bs), x: as.reduce((t, a) => t + a.x, 0) / as.length, y: as.reduce((t, a) => t + a.y, 0) / as.length };
-    }) : undefined;
-    const entry: KeptMolecule = { names, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n, ...(stated ? { stated } : {}), ...(parts ? { parts } : {}) };
+    const entry: KeptMolecule = { names, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n, ...(stated ? { stated } : {}) };
     const list = out.get(sig);
     if (list) list.push(entry); else out.set(sig, [entry]);
   }
   // (in bond lengths, so a file drawn at another scale than Chem4Word's is matched by place all the same)
   lengths.sort((p, q) => p - q);
   const L = lengths.length ? lengths[lengths.length >> 1] : 0;
-  if (L > 0) for (const l of out.values()) for (const e of l) { e.x /= L; e.y /= L; for (const q of e.parts ?? []) { q.x /= L; q.y /= L; } }
+  if (L > 0) for (const l of out.values()) for (const e of l) { e.x /= L; e.y /= L; }
   return out;
 }
 
@@ -738,11 +728,11 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     const loose = anyLoose ? NO_H + chemSig(sigAtoms(false), sb) : '';
     // (the middle in bond lengths, as keptNames keeps the old ones)
     const n = (atoms.length || 1) * (L > 0 ? L : 1);
-    mols.push({ sig, loose, withH, sb, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n, atomsXml: atomXml.join(''), bondsXml: bondXml.join(''), n: atoms.length });
+    mols.push({ sig, loose, withH, sb, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n,
+      body: `<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}` });
   }
-  const whole = anyNames ? joinParts(mols, names) : mols;
-  const own = keptFor(whole, names);
-  const out = whole.map((w, i) => `<cml:molecule id="m${i + 1}">${own[i].join('')}<cml:atomArray>${w.atomsXml}</cml:atomArray>${w.bondsXml ? `<cml:bondArray>${w.bondsXml}</cml:bondArray>` : ''}</cml:molecule>`);
+  const own = keptFor(mols, names);
+  const out = mols.map((w, i) => `<cml:molecule id="m${i + 1}">${own[i].join('')}${w.body}</cml:molecule>`);
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
 }
 
@@ -807,45 +797,7 @@ function ionicHapto(c: Contents): Contents {
 }
 
 /** A molecule written: its chemistry with its hydrogens (sig) and without (loose), its signature atoms and bonds, and the middle of its atoms (in bond lengths). */
-interface WrittenMolecule { sig: string; loose: string; withH: SigAtom[]; sb: SigBond[]; x: number; y: number; atomsXml: string; bondsXml: string; /** How many atoms, for the middle of a molecule put together from several. */ n: number }
-
-/**
- * Molecules written one for each connected part, put together again where the CML being replaced had
- * them as one (a salt such as Na⁺ Cl⁻ is a molecule of two parts with no bond between them, and keeps
- * its name): the nearest written molecules of each part's chemistry, all parts found, become one
- * molecule that takes the old molecule's chemistry, so keptFor gives it the old names.
- */
-function joinParts(mols: WrittenMolecule[], kept: Map<string, KeptMolecule[]>): WrittenMolecule[] {
-  const taken = new Set<number>();
-  const at = new Map<number, WrittenMolecule>();
-  for (const [sig, list] of kept) {
-    const loose = sig.startsWith(NO_H);
-    for (const e of list) {
-      if (!e.parts) continue;
-      const pick: number[] = [];
-      for (const part of e.parts) {
-        let best = -1, near = Infinity;
-        mols.forEach((w, i) => {
-          if (taken.has(i) || pick.includes(i) || (loose ? w.loose : w.sig) !== part.sig) return;
-          const d = Math.hypot(w.x - part.x, w.y - part.y);
-          if (d < near) { near = d; best = i; }
-        });
-        if (best < 0) break;
-        pick.push(best);
-      }
-      if (pick.length !== e.parts.length) continue;
-      for (const i of pick) taken.add(i);
-      const ps = pick.map((i) => mols[i]), n = ps.reduce((t, w) => t + w.n, 0);
-      at.set(Math.min(...pick), {
-        sig: loose ? '' : sig, loose: loose ? sig : '', withH: ps.flatMap((w) => w.withH), sb: ps.flatMap((w) => w.sb),
-        x: ps.reduce((t, w) => t + w.x * w.n, 0) / n, y: ps.reduce((t, w) => t + w.y * w.n, 0) / n, n,
-        atomsXml: ps.map((w) => w.atomsXml).join(''), bondsXml: ps.map((w) => w.bondsXml).join(''),
-      });
-    }
-  }
-  if (!taken.size) return mols;
-  return mols.flatMap((w, i) => (at.has(i) ? [at.get(i)!] : taken.has(i) ? [] : [w]));
-}
+interface WrittenMolecule { sig: string; loose: string; withH: SigAtom[]; sb: SigBond[]; x: number; y: number; body: string }
 
 /**
  * The kept names of each molecule written: from a molecule of the old CML with the same chemistry,
