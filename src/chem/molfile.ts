@@ -5,7 +5,7 @@
 import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, joinValence, otherIsMetal, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
@@ -370,12 +370,7 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
   return z === 1 && g.atoms.length === 1 && g.atoms[0].z !== 1 ? g.atoms[0].z : z;
 }
 
-/**
- * Elements whose hydrogens the chemistry engine (RDKit) works out otherwise than a label states
- * them: tin, whose first valence there is 2 (SnH4 read as SnH2), and the elements with no
- * hydrogen rule here (hasImplicitH), lead, aluminium and the rest.
- */
-const STATED_H = (z: number): boolean => z === 50 || (!hasImplicitH(z) && z !== 1);
+const STATED_H = statedH;
 
 /**
  * The valence to write for a label's atom that states its hydrogens (the H4 of PbH4) on an element

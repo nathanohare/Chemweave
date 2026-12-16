@@ -94,7 +94,7 @@ import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPa
 import { withCompoundParts } from './compound-parts';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
-import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
+import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
@@ -8527,7 +8527,8 @@ export class Editor {
         }
         const bos = doc.valenceSum(id);
         const a = doc.atoms.get(id)!;
-        if (hasImplicitH(hz) && implicitHydrogens(hz, bos, a.charge) === hTok.count) {
+        // (not SnH3 or SnH4: tin's hydrogens are kept only as written, statedH, so the label stays)
+        if (hasImplicitH(hz) && !statedH(hz) && implicitHydrogens(hz, bos, a.charge) === hTok.count) {
           doc.updateAtom(id, { label: null, z: hz, fileLabel: false });
           return;
         }

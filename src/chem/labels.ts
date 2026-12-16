@@ -2297,9 +2297,12 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
     // (a neutral P or S at its lowest valence is full, as a phosphine's P or a thioether's S: a bond drawn to
     // the S of CH2SCH3 is not a sulfonium with an H more, it joins the first atom, as before; an S already
     // past it, the SO2 of a sulfone, has room by its highest; a metal's line is left as it was: SOFT_DONORS)
+    // (only a bond that would leave it at a valence a neutral P or S never has, its lowest plus an odd
+    // number: an =O drawn to the S of CH3SCH3 is a sulfoxide, S(IV), and to the P of a phosphine its
+    // oxide, P(V), both at the S or P, Clayden, Organic Chemistry, 2nd ed., ch. 27)
     const z = g.atoms[k].z;
     const low = lowestValence(z);
-    const soft = SOFT_DONORS.has(z) && !g.atoms[k].charge && takes > 0 && !toMetal && low !== undefined && used <= low;
+    const soft = SOFT_DONORS.has(z) && !g.atoms[k].charge && takes > 0 && !toMetal && low !== undefined && used <= low && (used + takes - low) % 2 !== 0;
     const max = soft ? low : maxValence(z, g.atoms[k].charge);
     if (max !== undefined && used + takes > max) return null;
   }
