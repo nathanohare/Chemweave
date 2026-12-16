@@ -2077,6 +2077,8 @@ export class Doc {
    * before); changes made here join the same undo step (frames follow what they surround).
    */
   beforeCommit: ((before: ReadonlyMap<string, Entity | null>) => void) | null = null;
+  /** Called after what names atoms the change took away has let go of them (chem/gone-atoms.ts), with the shapes whose frame lists it changed (frames fit what they hold now). */
+  afterForget: ((changed: ReadonlySet<number>) => void) | null = null;
   atoms = new Map<number, Atom>();
   bonds = new Map<number, Bond>();
   captions = new Map<number, Caption>();
@@ -2188,7 +2190,7 @@ export class Doc {
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
-      if (tx.before.size) forgetGoneAtoms(this, tx.before);
+      if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
       this.tx = null;
       this.record(tx);
@@ -2273,7 +2275,7 @@ export class Doc {
       fn();
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
-      if (tx.before.size) forgetGoneAtoms(this, tx.before);
+      if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
       this.tx = null;
     }
@@ -2898,6 +2900,8 @@ export class Doc {
     const id = extra.id ?? this.newId();
     this.touch('b', id);
     const b: Bond = { id, a1, a2, order, display, dpos: 'auto', ...extra };
+    // (a second line is a double bond's: one given for another order is not kept, as updateBond has it)
+    if (b.order !== 2) delete b.line2;
     this.rawSet('b', id, b);
     return b;
   }
@@ -2919,6 +2923,8 @@ export class Doc {
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
+    // (a dashed, bold or hashed second line is a double bond's: a bond given another order loses it, so it doesn't come back when the bond is made double again)
+    if (('order' in patch || 'line2' in patch) && next.order !== 2 && next.line2) delete next.line2;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);

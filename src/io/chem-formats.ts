@@ -772,36 +772,40 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     if (heads.size > 1) continue;
     const head = crossing.length ? [...heads][0] : g.atoms[0];
     const outside = crossing.map((b) => mol.atoms[b.a === head ? b.b : b.a]);
-    // (the valence counted with a dative join as a single bond, as written here, or without it, CO2 on
-    // a metal: whichever reads the group as the label; coordinators #1078)
-    let ext = labelValence(crossing, false);
-    let reading = labelAsWritten(g.label, ext, outside);
-    const ownExt = labelValence(crossing);
-    if (ownExt !== ext && !(reading && sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near))) {
-      const own = labelAsWritten(g.label, ownExt, outside, true);
-      if (own && sameAsLabel(g.label, own, mol, g.atoms, ownExt, crossing.length ? head : undefined, near)) { ext = ownExt; reading = own; }
-    }
-    // Old files written here can use a one-atom group as an alias with an unreadable label.
-    if (!reading && (!ours || g.atoms.length !== 1)) continue;
     const was = mol.atoms[head];
     // (an M  SAL naming an atom the file doesn't have: no group; review of PR #1074)
     if (!was || g.atoms.some((k) => !mol.atoms[k])) continue;
+    const headOpt = crossing.length ? head : undefined;
     // (a label written here with the drawn atom's own isotope or radical, a ¹⁸O OMe, has them on its
-    // first atom, which the label's text doesn't say: matched without them, and given back below)
-    let carried: Pick<FAtom, 'iso' | 'rad'> = {};
-    if (reading && !sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near)) {
-      if (!ours || !(was.iso || was.rad) || reading.atoms[0]?.iso) continue;
+    // first atom, which the label's text doesn't say: matched without them, and given back below. Null:
+    // not this label. The head swapped for its bare copy and put back, not the whole atom list copied
+    // for each group: linear, as bondsByAtom keeps the rest; review of PR #1074)
+    const matched = (rd: MiniGraph, e: number): Pick<FAtom, 'iso' | 'rad'> | null => {
+      if (sameAsLabel(g.label, rd, mol, g.atoms, e, headOpt, near)) return {};
+      if (!ours || !(was.iso || was.rad) || rd.atoms[0]?.iso) return null;
       const bare: FAtom = { ...was };
       delete bare.iso;
       delete bare.rad;
-      // (the head swapped for its bare copy and put back, not the whole atom list copied for each
-      // group: linear, as bondsByAtom keeps the rest; review of PR #1074)
       mol.atoms[head] = bare;
       let same = false;
-      try { same = sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near); } finally { mol.atoms[head] = was; }
-      if (!same) continue;
-      carried = { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) };
+      try { same = sameAsLabel(g.label, rd, mol, g.atoms, e, headOpt, near); } finally { mol.atoms[head] = was; }
+      return same ? { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) } : null;
+    };
+    // (the valence counted with a dative join as a single bond, as written here, or without it, CO2 on
+    // a metal: whichever reads the group as the label, with or without the head's isotope or radical;
+    // coordinators #1078)
+    let ext = labelValence(crossing, false);
+    let reading = labelAsWritten(g.label, ext, outside);
+    let carried = reading ? matched(reading, ext) : null;
+    const ownExt = labelValence(crossing);
+    if (ownExt !== ext && !carried) {
+      const own = labelAsWritten(g.label, ownExt, outside, true);
+      const c = own ? matched(own, ownExt) : null;
+      if (own && c) { ext = ownExt; reading = own; carried = c; }
     }
+    // Old files written here can use a one-atom group as an alias with an unreadable label.
+    if (!reading && (!ours || g.atoms.length !== 1)) continue;
+    if (reading && !carried) continue;
     // the group's charge less what the label's text says (PPh3 with +, CO2 with −; review F1d-R02)
     const own = reading?.atoms.reduce((t, a) => t + a.charge, 0) ?? 0;
     const charge = g.atoms.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) - own;
@@ -889,6 +893,9 @@ function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, h
   // (a group bigger than any label is read into, with hydrogens drawn as atoms besides, is not
   // that label: no need to look further)
   if (ids.length > MAX_LABEL_ATOMS * 4 || new Set(ids).size !== ids.length) return false;
+  // (a map number on any atom but the label's first would be lost: the label has one atom to carry it)
+  const mapped = head ?? ids[0];
+  if (ids.some((k) => k !== mapped && mol.atoms[k]?.map)) return false;
   // (the label's radicals are worked out once, and only for a group that passes the cheap checks)
   let rads: number[] | undefined;
   const getRadicals = () => rads ??= labelRadicals(g, ext);
@@ -928,7 +935,8 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
   for (const k of kept) {
     const a = mol.atoms[k];
     // (an undefined part of a label, the R of OR, may come back as a label "*" or "R" atom)
-    if (!a || (a.label && !generic(a.sym))) return false;
+    // (an atom list or query atom has narrowing a label can't say: the group stays drawn out, so Open still warns of it)
+    if (!a || (a.label && !generic(a.sym)) || a.list || a.query) return false;
     const z = generic(a.sym) ? 0 : elementNumber(a.sym);
     if (z === undefined) return false;
     // (each atom's mass number, so a 13C on another carbon of the group is not the label's)
@@ -945,7 +953,7 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
   for (const b of near) {
     if (!inGroup.has(b.a) || !inGroup.has(b.b)) continue;
     // (a coordination bond, where the label has them, is matched as one: order 9 on both sides)
-    if ((b.dative && !coord) || b.hbond || b.endpts?.length || (b.order === 1 && b.stereo)) return false;
+    if ((b.dative && !coord) || b.hbond || b.query || b.endpts?.length || (b.order === 1 && b.stereo)) return false;
     const a = indices.get(b.a), c = indices.get(b.b);
     if (a === undefined || c === undefined) continue;
     bonds.push({ a, b: c, order: b.dative ? 9 : b.order });
@@ -1090,12 +1098,12 @@ const num = (s: string | null | undefined) => { const v = parseFloat(s ?? ''); r
 const MAX_GROUP_ATOMS = 20000;
 const MAX_GROUP_DEPTH = 32;
 /** A Marvin group's child molecule as listed: its atom rows, its attachment points and how many there are. */
-interface GroupParts { rows: Record<string, string>[]; listed: Element[]; points: number }
+interface GroupParts { rows: Record<string, string>[]; listed: Element[]; points: number; net?: number }
 
 interface GroupBudget {
   left: number;
   depth: number;
-  memo: Map<Element, { child: FMol; ids: Map<string, FAtom> }>;
+  memo: Map<Element, { child: FMol; ids: Map<string, FAtom>; indices?: number[]; head?: number; attachment?: Record<string, string> }>;
   /** (each group's rows read once, however many atoms name it) */
   parts: Map<Element, GroupParts>;
 }
@@ -1224,9 +1232,9 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   // Marvin keeps a contracted group's structure in a child molecule. (Each child is read once,
   // however many atoms name it, and the atoms groups add are capped: groups nested in groups that
   // share a child would otherwise multiply, review of #979.)
-  const keepLabel = (i: number, rows: Record<string, string>[]) => {
+  const keepLabel = (i: number, parts: GroupParts) => {
     // the label keeps the group's charge, less what its text says (review F1d-R02)
-    const net = rows.reduce((t, r) => t + (parseInt(r.formalCharge ?? '', 10) || 0), 0);
+    const net = (parts.net ??= parts.rows.reduce((t, r) => t + (parseInt(r.formalCharge ?? '', 10) || 0), 0));
     const ext = bondsOf(i).reduce((t, b) => t + Math.round(b.order), 0);
     const own = (labelAsWritten(atoms[i].sym, ext, [])?.atoms ?? []).reduce((t, a) => t + (a.charge ?? 0), 0);
     if (net - own) atoms[i].charge = (atoms[i].charge ?? 0) + net - own;
@@ -1245,7 +1253,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const { rows, listed, points } = parts;
     // A group with more than one attachment point (a linker between two parts) stays its label, as
     // it was read before: which outside bond goes to which of its atoms is not worked out here.
-    if (points > 1 || ctx.depth >= MAX_GROUP_DEPTH) { keepLabel(i, rows); continue; }
+    if (points > 1 || ctx.depth >= MAX_GROUP_DEPTH) { keepLabel(i, parts); continue; }
     let read = ctx.memo.get(el);
     if (!read) {
       const ids = new Map<string, FAtom>();
@@ -1257,31 +1265,41 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     }
     const { child, ids: childIds } = read;
     if (!child.atoms.length) continue;
-    const attachment = rows.find((r) => Number(r.sgroupAttachmentPoint) > 0)
+    // (the attachment row, its atom and that atom's place are the same for every placeholder that names this
+    // group: looked for once, as the child is read once)
+    const attachment = read.attachment ??= rows.find((r) => Number(r.sgroupAttachmentPoint) > 0)
       ?? rows.find((r) => listed.some((p) => p.getAttribute('atom') === (r.id ?? r.atomID))) ?? rows[0];
     const first = childIds.get(attachment?.id ?? attachment?.atomID ?? '') ?? child.atoms[0];
-    const head = child.atoms.indexOf(first);
+    const head = read.head ??= child.atoms.indexOf(first);
     const placeholder = atoms[i];
     const crossing = bondsOf(i);
     const outside = crossing.map((b) => atoms[b.a === i ? b.b : b.a]);
     // (a dative join counted as a single bond or as none, as for a molfile's group: coordinators #1078)
     let ext = labelValence(crossing, false);
     let reading = labelAsWritten(placeholder.sym, ext, outside);
+    // (a group bigger than any label is read into is never the label, as sameGroupAsLabel says first:
+    // not compared again for each of the placeholders that point at it, which a crafted file can make
+    // many; and the group's index list is made once, for both readings)
+    const fits = child.atoms.length <= MAX_LABEL_ATOMS * 4;
+    const childIds0 = fits ? (read.indices ??= child.atoms.map((_, k) => k)) : [];
     const ownExt = labelValence(crossing);
-    const childIds0 = child.atoms.map((_, k) => k);
-    if (ownExt !== ext && !(reading && sameAsLabel(placeholder.sym, reading, child, childIds0, ext, crossing.length ? head : undefined, child.bonds))) {
+    if (fits && ownExt !== ext && !(reading && sameAsLabel(placeholder.sym, reading, child, childIds0, ext, crossing.length ? head : undefined, child.bonds))) {
       const own = labelAsWritten(placeholder.sym, ownExt, outside, true);
       if (own && sameAsLabel(placeholder.sym, own, child, childIds0, ownExt, crossing.length ? head : undefined, child.bonds)) { ext = ownExt; reading = own; }
     }
-    if (reading && !child.leftOut && sameAsLabel(placeholder.sym, reading, child, child.atoms.map((_, k) => k), ext, crossing.length ? head : undefined, child.bonds)) {
+    if (fits && reading && !child.leftOut && sameAsLabel(placeholder.sym, reading, child, childIds0, ext, crossing.length ? head : undefined, child.bonds)) {
       // The label keeps the group's charge, less the charge already in its text.
       const net = child.atoms.reduce((t, a) => t + (a.charge ?? 0), 0);
       const own = reading.atoms.reduce((t, a) => t + a.charge, 0);
       if (net - own) placeholder.charge = (placeholder.charge ?? 0) + net - own;
+      // (the group's head atom carries the atom map number, as writeMrv puts it: the label has it)
+      // (the first atom of the group when no bond leaves it, as for a molfile's group; sameGroupAsLabel)
+      const mapped = child.atoms[crossing.length ? head : 0];
+      if (!placeholder.map && mapped?.map) placeholder.map = mapped.map;
       continue;
     }
     // (no attachment atom found, or past the cap: the label stays)
-    if (head < 0 || child.atoms.length - 1 > ctx.left) { keepLabel(i, rows); continue; }
+    if (head < 0 || child.atoms.length - 1 > ctx.left) { keepLabel(i, parts); continue; }
     ctx.left -= child.atoms.length - 1;
     // Put the group's attachment atom at the placeholder so its outer bonds still lead there.
     const base = atoms.length;
@@ -2514,7 +2532,7 @@ function bondNotes(mols: FMol[], dativeKept: boolean): string[] {
   return [
     // (plain CML's own bondStereo has W, H, C and T only (CML schema 2.4): a crossed double bond is
     // written in Marvin's MDL form, which other CML readers can take as a plain double bond)
-    ...(!dativeKept && bonds.some((b) => b.order === 2 && b.stereo === 'wavy') ? ['crossed (either) double bonds written as Marvin writes them, which other programs reading CML may show as plain double bonds'] : []),
+    ...(!dativeKept && bonds.some((b) => b.order === 2 && b.stereo === 'wavy') ? ['Double (Either) bonds written as Marvin writes them, which other programs reading CML may show as plain double bonds'] : []),
     ...(bonds.some((b) => b.hbond) ? ['hydrogen bonds written as single bonds (the format has no hydrogen bond)'] : []),
     ...(!dativeKept && bonds.some((b) => b.dative) ? ['dative bonds written as single bonds (plain CML has no dative bond)'] : []),
   ];

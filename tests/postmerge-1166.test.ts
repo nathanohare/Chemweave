@@ -114,7 +114,7 @@ describe('a box in a turned or flipped Word group (#1166 outside review)', () =>
   });
 
   it('says a cloud, uneven side to side, came in unflipped', async () => {
-    expect(await notes(' flipH="1"', shape('cloud'))).toContain('unflipped');
+    expect(await notes(' flipH="1"', shape('cloud'))).toContain('aligned upright');
   });
 });
 
@@ -160,7 +160,7 @@ describe('round 2 of the outside review of #1166', () => {
   });
 
   it('says nothing of a chevron or pentagon arrow flipped top to bottom, which look the same', async () => {
-    expect(await notes(' flipV="1"', shape('chevron'))).not.toContain('unflipped');
-    expect(await notes(' flipV="1"', shape('homePlate'))).not.toContain('unflipped');
+    expect(await notes(' flipV="1"', shape('chevron'))).not.toContain('aligned upright');
+    expect(await notes(' flipV="1"', shape('homePlate'))).not.toContain('aligned upright');
   });
 });

@@ -445,9 +445,9 @@ export function restoreSheet(
       for (const k of byValue.get(valueKey(x.wrote)) ?? []) {
         const r = rowOf(k), c = colOf(k);
         if (!holds(i, r, c)) continue;
-        // in its own column; a structure's SMILES (hidden by its format) anywhere
+        // in its own column; a structure's SMILES (hidden by its format, or saved shown where no picture could be made) anywhere
         const inCol = c === c0;
-        if (!inCol && !(x.structure && s.cell(r, c)?.style?.numFmt === hidden)) continue;
+        if (!inCol && !(x.structure && (x.shown || s.cell(r, c)?.style?.numFmt === hidden))) continue;
         const d = Math.abs(r - r0) + (inCol ? 0 : MAX_ROWS);
         if (d < bestD) { best = k; bestD = d; }
       }

@@ -29,7 +29,8 @@ import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, by
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
-import { isFileId, readCdxml } from './cdxml';
+import { readCdxml, soundOrbitalTag } from './cdxml';
+import { orbitalIdSource } from '../chem/orbitals';
 import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
 import type { Embedded } from '../document/document';
@@ -59,6 +60,7 @@ import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objec
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
+import { placeholderPng } from './picture-placeholder';
 import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { readMasterHF } from '../deck/notes-pages';
@@ -2289,6 +2291,8 @@ class Reader {
     const target = this.r.rels(from).get(rAttr(kid(pic, 'blipFill', 'blip'), 'embed') ?? '')?.target;
     const png = target && /\.png$/i.test(target) ? this.r.bytes(target) : null;
     if (!svg || !png) return;
+    // (the gray stand-in a save wrote where a picture could not be made is never kept: the next save draws the structure again)
+    if (sameBytes(png, placeholderPng())) return;
     const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((x) => x.id >= mark).map((x) => x.id));
     this.picPending.push({ sel: { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, svg, png, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 } });
   }
@@ -2746,7 +2750,7 @@ class Reader {
         sh = { ...saved.s, ...where, kind: 'geo' } as Omit<Shape, 'id'>;
         // (the writer leaves the shape's id out of its tag; one found there is not taken: it would be the shape's id here, which a second shape or a temporary one may have)
         delete (sh as { id?: number }).id;
-        if (sh.orb) sh.orb = soundOrbital(sh.orb);
+        if (sh.orb) { const orb = soundOrbital(sh.orb); if (orb) sh.orb = orb; else delete sh.orb; }
         // (flipped as PowerPoint has it now)
         delete sh.flipH;
         delete sh.flipV;
@@ -4078,6 +4082,39 @@ function groupsNumbered(doc: Doc): void {
 }
 
 /**
+ * Orbitals of the groups put into one group that carry the same orbital number (two tagged orbitals
+ * copied and grouped in PowerPoint both keep theirs) are given numbers of their own, as the parts
+ * of one group are told apart by orbital number (chem/orbitals.ts orbitalParts). Run before the
+ * parts take their new group, which says what group each was in.
+ */
+function separateOrbitals(doc: Doc, shapes: Shape[]): void {
+  // (an orbital of one shape, in no group, is a group of its own)
+  const where = (sh: Shape) => sh.grp ?? `shape${sh.id}`;
+  const groupsOf = new Map<number, Set<number | string>>();
+  for (const sh of shapes) {
+    const id = sh.orb?.id;
+    if (id === undefined) continue;
+    const g = groupsOf.get(id);
+    if (g) g.add(where(sh)); else groupsOf.set(id, new Set([where(sh)]));
+  }
+  if (![...groupsOf.values()].some((g) => g.size > 1)) return;
+  const used: number[] = [];
+  for (const x of doc.shapes.values()) if (x.orb?.id !== undefined) used.push(x.orb.id);
+  const next = orbitalIdSource(used);
+  const renumbered = new Map<string, number>();
+  for (const sh of shapes) {
+    const id = sh.orb?.id;
+    if (id === undefined || groupsOf.get(id)!.size < 2) continue;
+    // (the first group keeps the number)
+    if (where(sh) === [...groupsOf.get(id)!][0]) continue;
+    const key = `${where(sh)}|${id}`;
+    let n = renumbered.get(key);
+    if (n === undefined) renumbered.set(key, (n = next()));
+    doc.updateShape(sh.id, { orb: { ...sh.orb!, id: n } });
+  }
+}
+
+/**
  * Everything added to a drawing since `mark` put in one group of its own, when it is two things or
  * more. Its number when that is the one it was saved with (else null).
  */
@@ -4121,6 +4158,7 @@ function groupNew(doc: Doc, mark: number): number | null {
     for (const r of arrows) mine.things.add('r' + r.id);
     for (const sh of shapes) mine.things.add('s' + sh.id);
   }
+  separateOrbitals(doc, shapes);
   for (const a of atoms) doc.updateAtom(a.id, { grp });
   for (const c of captions) doc.updateCaption(c.id, { grp });
   for (const r of arrows) doc.updateArrow(r.id, { grp });
@@ -4262,11 +4300,9 @@ const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y
   newman: 'object', torsion: 'object', plate: 'object', diagram: 'object', smart: 'object', holder: 'object', madeLabels: 'object', ole: 'object', cdObject: 'object', embed: 'object',
 };
 
-/** An orbital part's tag with its orbital number held to the size a file's ids have (any other is dropped: the part is then read by its order). */
-function soundOrbital(orb: OrbitalTag): OrbitalTag {
-  if (orb.id === undefined) return orb;
-  const { id, ...rest } = orb;
-  return typeof id === 'number' && isFileId(id) ? orb : rest;
+/** An orbital part's tag made sound: its orbital number held to the size a file's ids have (any other is dropped: the part is then read by its order), its part a whole number. Undefined for a tag that is none. */
+function soundOrbital(orb: unknown): OrbitalTag | undefined {
+  return soundOrbitalTag(orb);
 }
 
 /** The tag's fields that a box, oval or line may have, each of the right type (others are left out). */
@@ -4277,7 +4313,7 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
     if (!want || v === null || typeof v !== want || (want === 'number' && !Number.isFinite(v))) continue;
     out[k] = v;
   }
-  if (out.orb) out.orb = soundOrbital(out.orb as OrbitalTag);
+  if (out.orb) { const orb = soundOrbital(out.orb); if (orb) out.orb = orb; else delete out.orb; }
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   if (out.plate) out.plate = soundPlateDSplit(out.plate);
   // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
