@@ -937,7 +937,7 @@ export function withLevel(spec0: MoSpec, index: number, patch: Partial<MoLevel> 
   if (patch === null) return { ...spec, levels: spec.levels.filter((_, i) => i !== index) };
   const next = { ...was, ...patch };
   // (a name typed for a level whose text was erased is drawn again)
-  if (patch.label !== undefined && patch.label !== was.label && patch.noText === undefined) delete next.noText;
+  if (patch.label !== undefined && patch.noText === undefined) delete next.noText;
   next.n = hund(next.n, 0).length;
   next.electrons = Math.max(0, Math.min(2 * next.n, Math.round(next.electrons)));
   let levels = spec.levels.map((l, i) => (i === index ? next : l));

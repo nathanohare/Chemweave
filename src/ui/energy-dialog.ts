@@ -106,6 +106,50 @@ function commaValue(s: string): boolean {
 }
 
 /**
+ * A line read as a table of comma-separated values writes a cell with a comma in it between double quotes
+ * ("\"1,2-diol\",0.0"); a doubled quote inside stands for one. Null when the line has no quote.
+ */
+function quotedCells(line: string): string[] | null {
+  if (!line.includes('"')) return null;
+  const cells: string[] = [];
+  let cur = '', open = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (open) {
+      if (ch !== '"') cur += ch;
+      else if (line[i + 1] === '"') { cur += '"'; i++; } else open = false;
+    } else if (ch === '"' && !cur.trim()) { open = true; cur = ''; } else if (ch === ',') { cells.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+/**
+ * Pieces of a line split on its commas, with a name's own commas put back: locants before a name
+ * ("1,2-diol": the number pieces then "2-diol"), a repeated atom or locant ("N,N-DMF": "N" then "N-DMF"),
+ * and a number then a piece that starts with a hyphen and a letter ("2,-methyl"). `merged` says whether
+ * any was put back.
+ */
+function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
+  const cells: string[] = [];
+  let merged = false;
+  for (let i = 0; i < pieces.length; i++) {
+    let end = i;
+    if (/^\d+$/.test(pieces[i])) {
+      // (locants: numbers, then a piece that starts with a number and a hyphen and a letter)
+      let j = i;
+      while (j < pieces.length && /^\d+$/.test(pieces[j])) j++;
+      if (j < pieces.length && /^\d+-[A-Za-z]/.test(pieces[j])) end = j;
+      else if (j < pieces.length && j > i && /^-[A-Za-z]/.test(pieces[j])) end = j;
+    } else if (pieces[i] && i + 1 < pieces.length && pieces[i + 1].startsWith(pieces[i] + '-') && /^[A-Za-z]{1,2}'?$/.test(pieces[i])) end = i + 1;
+    if (end > i) merged = true;
+    cells.push(pieces.slice(i, end + 1).join(','));
+    i = end;
+  }
+  return { cells, merged };
+}
+
+/**
  * One pasted line as cells: tab-separated cells, else comma-separated when some part is a number
  * ("A1,5" is the name A1 and the energy 5), else the whole line ("-1,5", "1.234,5" or "0,1 Eh" is one
  * number with a decimal comma). A comma and a space ends a cell ("TS1, 0,1 Eh" is the name TS1 and
@@ -116,6 +160,8 @@ export function splitPasteLine(ln: string): string[] {
   if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
   const clean = ln.trim();
   if (!clean.includes(',')) return [clean];
+  const quoted = quotedCells(clean);
+  if (quoted) return quoted;
   // (one number with a decimal comma and a unit or footnote mark after it, "0,1 Eh" or "-1,5 kcal/mol*", is one cell too)
   const whole = (p: string): boolean => {
     const bare = numberText(p)?.text;
@@ -133,7 +179,9 @@ export function splitPasteLine(ln: string): string[] {
         if (!p.includes(',') || whole(p) || energyNumber(p) !== null) return [p];
         // (a name with a comma in it, "1,2-diol" or "N,N-DMF", stays whole: a part is split on its commas only
         // when it ends in a number, as "TS,12" does)
-        const pieces = p.split(',').map((c) => c.trim());
+        const joined = joinNames(p.split(',').map((c) => c.trim()));
+        if (joined.merged && joined.cells.length === 1) return [p];
+        const pieces = joined.cells;
         const last = pieces[pieces.length - 1];
         if (last && energyNumber(last) === null && !commaValue(last)) return [p];
         const cells = splitPasteLine(p);
@@ -146,8 +194,10 @@ export function splitPasteLine(ln: string): string[] {
   const at = clean.indexOf(',');
   const head = clean.slice(0, at).trim(), rest = clean.slice(at + 1).trim();
   if (head && !isValue(head) && rest && commaValue(rest)) return [head, rest];
-  const parts = clean.split(',').map((s) => s.trim());
-  if (parts.length >= 2 && parts.some((p) => energyNumber(p) !== null)) return parts;
+  const joined = joinNames(clean.split(',').map((s) => s.trim()));
+  const parts = joined.cells;
+  // (a name with its commas put back makes a cell of its own, whatever else is in the line)
+  if (parts.length >= 2 && (joined.merged || parts.some((p) => energyNumber(p) !== null))) return parts;
   return [clean];
 }
 

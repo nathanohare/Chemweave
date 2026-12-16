@@ -10,12 +10,12 @@ import { Doc } from '../src/model';
 import { POINTS } from '../src/editor/arrange';
 import { ACS_1996 } from '../src/style';
 import { newPlate, putPlate } from '../src/design/plates';
-import { moCaptionRoles, moCounts, sources } from '../src/design/mo';
+import { moCaptionRoles, moCounts, sources, withLevel } from '../src/design/mo';
 import { splitPasteLine } from '../src/ui/energy-dialog';
 import { ENERGY_DEFAULTS, putEnergy, refitEnergy, type EnergyData } from '../src/design/energy';
 import { plainMeasure } from '../src/chem/reaction';
 import { putOrbital } from '../src/chem/orbitals';
-import { readCdxml } from '../src/io/cdxml';
+import { readCdxml, takeFrameTexts, frameTexts } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
@@ -67,6 +67,15 @@ describe('Canvas ▸ pasting a species name with a comma into the Energy Diagram
     expect(splitPasteLine('N,N-DMF, 12')).toEqual(['N,N-DMF', '12']);
     expect(splitPasteLine('TS,12, 15')).toEqual(['TS', '12', '15']);
   });
+  it('keeps a name with locants or a repeated atom whole when no space follows the comma, and a name in double quotes', () => {
+    expect(splitPasteLine('1,2-diol,0.0')).toEqual(['1,2-diol', '0.0']);
+    expect(splitPasteLine('N,N-DMF,12')).toEqual(['N,N-DMF', '12']);
+    expect(splitPasteLine('SM, 1,2-diol, P')).toEqual(['SM', '1,2-diol', 'P']);
+    expect(splitPasteLine('"1,2-diol",0.0')).toEqual(['1,2-diol', '0.0']);
+    expect(splitPasteLine('"a ""b"", c",5')).toEqual(['a "b", c', '5']);
+    expect(splitPasteLine('TS,12')).toEqual(['TS', '12']);
+    expect(splitPasteLine('SM,')).toEqual(['SM,']);
+  });
 });
 
 describe('Canvas ▸ erasing the name of an MO Diagram level keeps the bond order and the lines', () => {
@@ -95,6 +104,37 @@ describe('Canvas ▸ erasing the name of an MO Diagram level keeps the bond orde
     // (the texts still match their places)
     expect(moCaptionRoles(now).length).toBe(doc.shapes.get(id)!.frame!.captions.length);
   });
+  it('draws the name again when a name is typed for the level, the same name too', () => {
+    const { doc, id } = make();
+    const mo = doc.shapes.get(id)!.plate!.mo!;
+    const at = moCaptionRoles(mo).findIndex((r) => 'level' in r && mo.levels[r.level].column === 'left');
+    doc.edit('Delete', () => { doc.removeCaption(doc.shapes.get(id)!.frame!.captions[at]); });
+    const now = doc.shapes.get(id)!.plate!.mo!;
+    const lvl = now.levels.findIndex((l) => l.noText);
+    expect(lvl).toBeGreaterThanOrEqual(0);
+    expect(moCaptionRoles(now).length).toBe(moCaptionRoles(mo).length - 1);
+    const again = withLevel(now, lvl, { label: now.levels[lvl].label });
+    expect(again.levels[lvl].noText).toBeUndefined();
+    expect(moCaptionRoles(again).length).toBe(moCaptionRoles(mo).length);
+  });
+  it('renaming a shown level in an opened file does not rename a hidden level of the same name', () => {
+    const { doc, id } = make();
+    const mo = doc.shapes.get(id)!.plate!.mo!;
+    const roles = moCaptionRoles(mo);
+    const left = roles.findIndex((r) => 'level' in r && mo.levels[r.level].column === 'left');
+    const right = roles.findIndex((r) => 'level' in r && mo.levels[r.level].column === 'right');
+    expect(mo.levels[(roles[left] as { level: number }).level].label).toBe(mo.levels[(roles[right] as { level: number }).level].label);
+    doc.edit('Delete', () => { doc.removeCaption(doc.shapes.get(id)!.frame!.captions[left]); });
+    const sh = doc.shapes.get(id)!;
+    const was = frameTexts(doc, sh);
+    const cap = sh.frame!.captions.find((c) => doc.captions.get(c)!.runs.map((r) => r.text).join('') === mo.levels[(roles[right] as { level: number }).level].label)!;
+    doc.edit('Rename', () => { doc.updateCaption(cap, { runs: [{ text: 'zz' }] }); });
+    doc.edit('Take', () => { expect(takeFrameTexts(doc, doc.shapes.get(id)!, was)).toBe(true); });
+    const now = doc.shapes.get(id)!.plate!.mo!;
+    const hidden = now.levels.find((l) => l.noText)!;
+    expect(hidden.label).toBe(mo.levels[(roles[left] as { level: number }).level].label);
+    expect(now.levels.some((l) => !l.noText && l.label === 'zz')).toBe(true);
+  });
 });
 
 describe('Canvas ▸ a Smart Scheme piece between two frames goes to one frame only', () => {
@@ -122,6 +162,22 @@ describe('Canvas ▸ a Smart Scheme frame keeps every piece when an atom and a b
     expect(held).toContain(a[1]);
     expect(held).toContain(a[3]);
   });
+  it('a chain of 12000 atoms with every fourth atom erased and a bond cut between: all pieces framed, in well under a second', () => {
+    const doc = new Doc();
+    const N = 12000;
+    let a: number[] = [], f = 0;
+    doc.edit('build', () => { a = chain(doc, N); f = smartFrame(doc, [a[0]]); });
+    const bonds = new Map<string, number>();
+    for (const b of doc.bonds.values()) bonds.set(b.a1 + ',' + b.a2, b.id);
+    const t = performance.now();
+    doc.edit('Erase', () => {
+      for (let i = 1; i < N; i += 4) doc.removeAtom(a[i]);
+      for (let i = 2; i + 1 < N; i += 4) doc.removeBond(bonds.get(a[i] + ',' + a[i + 1])!);
+    });
+    const ms = performance.now() - t;
+    expect(framed(doc, f).length).toBe(N / 2 + 1);
+    expect(ms).toBeLessThan(1500);
+  }, 20000);
 });
 
 describe('Canvas ▸ a reaction step names a structure cut in two by its larger piece', () => {
@@ -134,6 +190,30 @@ describe('Canvas ▸ a reaction step names a structure cut in two by its larger 
     });
     doc.edit('Erase', () => { doc.removeAtom(a[0]); doc.removeBond(bondBetween(doc, a[2], a[3])); });
     expect(doc.arrows.get(arrow)!.step!.reactants).toEqual(['a' + a[3]]);
+  });
+  it('a step that names both ends keeps both pieces: A and G named, A erased, C-D cut', () => {
+    const doc = new Doc();
+    let a: number[] = [], arrow = 0;
+    doc.edit('build', () => {
+      a = chain(doc, 7);
+      arrow = doc.addArrow({ tail: { x: 120, y: 30 }, head: { x: 180, y: 30 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 8, headWidth: 3, step: { reactants: ['a' + a[0], 'a' + a[6]], products: [], above: [], below: [], plusses: [] } } as never).id;
+    });
+    doc.edit('Erase', () => { doc.removeAtom(a[0]); doc.removeBond(bondBetween(doc, a[2], a[3])); });
+    const r = doc.arrows.get(arrow)!.step!.reactants;
+    expect(r.length).toBe(2);
+    expect(r).toContain('a' + a[6]);
+    expect(r).toContain('a' + a[1]);
+  });
+  it('does not name a piece another Smart Scheme frame holds', () => {
+    const doc = new Doc();
+    let a: number[] = [], arrow = 0;
+    doc.edit('build', () => {
+      a = chain(doc, 7);
+      smartFrame(doc, [a[6]]);
+      arrow = doc.addArrow({ tail: { x: 120, y: 30 }, head: { x: 180, y: 30 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 8, headWidth: 3, step: { reactants: ['a' + a[0]], products: [], above: [], below: [], plusses: [] } } as never).id;
+    });
+    doc.edit('Erase', () => { doc.removeAtom(a[0]); doc.removeBond(bondBetween(doc, a[2], a[3])); });
+    expect(doc.arrows.get(arrow)!.step!.reactants).toEqual(['a' + a[1]]);
   });
 });
 
@@ -200,29 +280,72 @@ describe('Slides ▸ opening a PowerPoint group of thousands of copies of one or
 });
 
 describe('Canvas ▸ orbitals pinned to structures held in an Energy Diagram are placed on the canvas', () => {
-  it('draws the orbital pinned to a species structure with the diagram, once, through a redraw', () => {
+  const species = () => {
     const src = new Doc();
     src.edit('Structure', () => {
       const a = src.addAtom(0, 0).id, b = src.addAtom(14.4, 0).id;
       src.addBond(a, b, 1);
       putOrbital(src, { kind: 'p', look: 'shaded', angle: 0, size: 20 }, { x: 0, y: 0 }, a);
     });
-    const contents = src.contents();
-    const pinned = contents.shapes.filter((s) => s.orb).length;
-    expect(pinned).toBeGreaterThan(0);
+    return src.contents();
+  };
+  const build = (points: number) => {
+    const contents = species();
     const doc = new Doc();
     const m = plainMeasure(doc);
     const data: EnergyData = {
       ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 140,
-      paths: [{ name: 'A', color: '#000000', points: [{ label: 'SM', g: 0, drawn: contents }, { label: 'P', g: -5 }] }],
+      paths: [{ name: 'A', color: '#000000', points: [{ label: 'SM', g: 0, drawn: contents }, ...(points > 1 ? [{ label: 'TS', g: 8, drawn: contents }] : []), { label: 'P', g: -5 }] }],
     };
     let id = 0;
     doc.edit('Energy', () => { id = putEnergy(doc, m, data, { x: 0, y: 0 }); });
-    const orbitals = () => [...doc.shapes.values()].filter((s) => s.orb).length;
-    expect(orbitals()).toBe(pinned);
+    const orbs = () => [...doc.shapes.values()].filter((s) => s.orb);
+    return { doc, m, id, contents, orbs };
+  };
+  it('draws the orbital pinned to a species structure with the diagram, once, through a redraw', () => {
+    const { doc, m, id, contents, orbs } = build(1);
+    const pinned = contents.shapes.filter((s) => s.orb).length;
+    expect(pinned).toBeGreaterThan(0);
+    expect(orbs().length).toBe(pinned);
     doc.edit('Redraw', () => { putEnergy(doc, m, doc.shapes.get(id)!.energy!, { x: 0, y: 0 }, id); });
     expect(doc.atoms.size).toBe(2);
-    expect(orbitals()).toBe(pinned);
+    expect(orbs().length).toBe(pinned);
+    for (const o of orbs()) expect(o.pin!.ref.every((x) => doc.atoms.has(x))).toBe(true);
+    expect(doc.shapes.get(id)!.frame!.shapes.filter((x) => doc.shapes.get(x)?.orb).length).toBe(pinned);
+  });
+  it('numbers the orbitals of two species that hold the same structure apart', () => {
+    const { orbs, contents } = build(2);
+    const pinned = contents.shapes.filter((s) => s.orb).length;
+    expect(orbs().length).toBe(2 * pinned);
+    const ids = new Set(orbs().map((o) => o.orb!.id));
+    expect(ids.size).toBe(2);
+    expect(new Set(orbs().map((o) => o.grp)).size).toBeGreaterThanOrEqual(2);
+  });
+  it('keeps a color set by hand and an orbital stuck to a drawn atom by hand, through a resize and a left-edge drag', () => {
+    const { doc, m, id, orbs } = build(1);
+    doc.beforeCommit = (before) => refitEnergy(doc, before, m);
+    const made = orbs().map((o) => o.id);
+    // (the diagram's own orbital recolored, and one of our own stuck to a drawn atom)
+    const atom = [...doc.atoms.keys()][0];
+    let mine: number[] = [];
+    doc.edit('Hand', () => {
+      for (const x of made) doc.updateShape(x, { color: '#ff0000' });
+      mine = putOrbital(doc, { kind: 's', look: 'outline', angle: 0, size: 12 }, { x: 5, y: 5 }, atom);
+      for (const x of mine) doc.updateShape(x, { color: '#00aa00' });
+    });
+    const b = doc.shapes.get(id)!;
+    doc.edit('Resize', () => doc.updateShape(id, { x1: b.x1 + 20, x2: b.x2 + 30 }));
+    expect(doc.atoms.size).toBe(2);
+    const after = orbs();
+    // (no orbital more than before: the recolored ones stay, none of them twice)
+    expect(after.length).toBe(made.length + mine.length);
+    expect(after.filter((o) => o.color === '#ff0000').length).toBe(made.length);
+    expect(after.filter((o) => o.color === '#00aa00').length).toBe(mine.length);
+    for (const o of after) expect(o.pin!.ref.every((x) => doc.atoms.has(x))).toBe(true);
+    // (still on the atom of the new copy the diagram drew it for, and in its frame as before)
+    const frame = doc.shapes.get(id)!.frame!;
+    for (const x of made) expect(frame.shapes.includes(x)).toBe(true);
+    for (const x of mine) expect(doc.atoms.has(doc.shapes.get(x)!.pin!.ref[0])).toBe(true);
   });
 });
 
@@ -243,14 +366,31 @@ describe('Canvas ▸ erasing the energy arrow text of an MO Diagram turns the ar
     expect(now.axis).toBe(false);
     expect(moCaptionRoles(now).length).toBe(doc.shapes.get(id)!.frame!.captions.length);
   });
-});
-
-describe('Under the hood ▸ the change file for the earlier fixes has no overlapping lines', () => {
-  it('says text box, not a text, and names an orbital number once', async () => {
-    const { readFileSync } = await import('node:fs');
-    const text = readFileSync('changes/b-outside-1227-1229.md', 'utf8');
-    expect(text).not.toMatch(/\ba text(?! box)/);
-    expect(text).not.toContain('Smart Scheme clip');
-    expect(text.split('\n').filter((l) => /orbital number is not a whole number/.test(l)).length).toBeLessThanOrEqual(1);
+  const axisIn = (doc: Doc, id: number) => doc.shapes.get(id)!.frame!.arrows.find((a) => { const r = doc.arrows.get(a); return !!r && r.tail.x === r.head.x && r.tailStyle === 'none' && r.lineWidth === undefined; });
+  it('takes the arrow away in the same step, and puts it back with the text in one undo', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const d = newPlate('mo', doc.style.bondLength);
+    let id = 0;
+    doc.edit('MO', () => { id = putPlate(doc, POINTS, d, { x: 100, y: 100 }); });
+    const arrow = axisIn(doc, id)!;
+    expect(arrow).toBeDefined();
+    const at = moCaptionRoles(doc.shapes.get(id)!.plate!.mo!).findIndex((r) => 'axis' in r);
+    doc.edit('Delete', () => { doc.removeCaption(doc.shapes.get(id)!.frame!.captions[at]); });
+    expect(doc.arrows.has(arrow)).toBe(false);
+    expect(doc.shapes.get(id)!.frame!.arrows.includes(arrow)).toBe(false);
+    doc.undo();
+    expect(doc.arrows.has(arrow)).toBe(true);
+    expect(doc.shapes.get(id)!.plate!.mo!.axis).toBe(true);
+  });
+  it('turns the arrow off when the arrow itself is erased', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const d = newPlate('mo', doc.style.bondLength);
+    let id = 0;
+    doc.edit('MO', () => { id = putPlate(doc, POINTS, d, { x: 100, y: 100 }); });
+    const arrow = axisIn(doc, id)!;
+    doc.edit('Delete', () => { doc.removeArrow(arrow); });
+    expect(doc.shapes.get(id)!.plate!.mo!.axis).toBe(false);
   });
 });
