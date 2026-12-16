@@ -1,0 +1,67 @@
+// Which structure or ion a text box holding an ion is grouped with as one salt (the setting "Group
+// counterions with adjacent oppositely charged species as one salt"). Boxes and species come in as
+// functions, so this can be tried without the program's window.
+
+import type { Atom, Caption, Doc } from '../model';
+import type { Rect } from '../geom';
+import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
+import { ionCharge } from './species';
+
+export interface CounterionPartner { atoms: number[]; caption?: number }
+
+/**
+ * The nearest structure or text box of the opposite charge within 2.5 bond lengths of text box `id`
+ * (holding an ion of `charge`), or null. Not what is hidden (a structure with a hidden atom, a text
+ * hidden in the Selection Pane or Layers panel, a hidden or locked figure's, or an atom `ok` refuses: the
+ * caller passes Lock Structures that way), and not one that is in a salt already balanced (a second
+ * cation next to a neutral salt would leave it charged), nor for an ion that sits in a balanced salt itself.
+ * `box` is a text box's rectangle and `chargeOf` the charge of the ion a text box holds (null when it holds none).
+ */
+export function counterionPartner(doc: Doc, id: number, charge: number, box: (caption: number) => Rect, chargeOf: (caption: number) => number | null, ok: (atomId: number) => boolean = () => true): CounterionPartner | null {
+  const c = doc.captions.get(id);
+  if (!c) return null;
+  const held = figureHeld(doc).locked;
+  const gone = (a: Atom): boolean => isHidden(a) || held.atoms.has(a.id) || !ok(a.id);
+  const goneText = (o: Caption): boolean => isHidden(o) || held.captions.has(o.id);
+  const mine = box(id);
+  const reach = doc.style.bondLength * 2.5;
+  const gap = (p: { x: number; y: number }) => Math.hypot(Math.max(mine.x1 - p.x, 0, p.x - mine.x2), Math.max(mine.y1 - p.y, 0, p.y - mine.y2));
+  // (the charge of a group, atoms and text boxes together: what a partner in it has been given already)
+  const groupCharge = (grp: number): number => {
+    let q = 0;
+    for (const a of doc.atoms.values()) if (a.grp === grp && !gone(a)) q += ionCharge(a);
+    for (const o of doc.captions.values()) if (o.grp === grp && (o.id === id || !goneText(o))) q += chargeOf(o.id) ?? 0;
+    return q;
+  };
+  // (an ion in a salt that is balanced already is not paired again: its group has to still hold a charge of its own sign)
+  if (c.grp !== undefined && groupCharge(c.grp) * charge <= 0) return null;
+  const needs = (grp: number | undefined): boolean => grp === undefined || grp === c.grp || groupCharge(grp) * charge < 0;
+  let best: { d: number; atoms: number[]; caption?: number } | null = null;
+  const seen = new Set<number>();
+  for (const a of doc.atomsNear({ x: (mine.x1 + mine.x2) / 2, y: (mine.y1 + mine.y2) / 2 }, reach + Math.hypot(mine.x2 - mine.x1, mine.y2 - mine.y1) / 2)) {
+    if (seen.has(a.id)) continue;
+    const f = doc.fragmentOf(a.id);
+    for (const x of f) seen.add(x);
+    let q = 0, d = Infinity, hidden = false;
+    for (const x of f) {
+      const at = doc.atoms.get(x)!;
+      if (gone(at)) hidden = true;
+      q += ionCharge(at);
+      d = Math.min(d, gap(at));
+    }
+    if (hidden || q * charge >= 0 || d > reach || (best && d >= best.d)) continue;
+    if (!needs(doc.atoms.get(a.id)?.grp)) continue;
+    best = { d, atoms: [...f] };
+  }
+  for (const o of doc.captions.values()) {
+    if (o.id === id || goneText(o)) continue;
+    const q = chargeOf(o.id);
+    if (q === null || q * charge >= 0) continue;
+    const ob = box(o.id);
+    const d = Math.hypot(Math.max(ob.x1 - mine.x2, 0, mine.x1 - ob.x2), Math.max(ob.y1 - mine.y2, 0, mine.y1 - ob.y2));
+    if (d > reach || (best && d >= best.d) || !needs(o.grp)) continue;
+    best = { d, atoms: [], caption: o.id };
+  }
+  return best ? { atoms: best.atoms, ...(best.caption !== undefined ? { caption: best.caption } : {}) } : null;
+}
