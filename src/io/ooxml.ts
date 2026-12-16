@@ -4,6 +4,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbStreams, isCfb } from './cfb';
 import { withoutDoctype } from './xml';
+import { cxStereoGroups } from '../chem/namer';
 
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
 export const EMU = 12700;
@@ -500,8 +501,18 @@ export function zipHas(bytes: Uint8Array, entry: string): boolean {
 
 /**
  * Alt text for a picture of structures: their SMILES, so screen readers, search and other
- * programs can get the chemistry back.
+ * programs can get the chemistry back. A CXSMILES's and/or stereo groups (|&1:1|, a racemate) are
+ * said in words after the plain SMILES, so a screen reader doesn't read out bars and colons:
+ * "racemic", "relative configuration", or "some stereocenters racemic or relative".
  */
 export function structureAltText(smiles: string | null): string {
-  return smiles ? `Chemical structure (SMILES): ${smiles}` : 'Chemical structure or scheme';
+  if (!smiles) return 'Chemical structure or scheme';
+  const bar = smiles.indexOf(' |');
+  if (bar < 0) return `Chemical structure (SMILES): ${smiles}`;
+  const groups = cxStereoGroups(smiles);
+  const kinds = new Set(groups.map((g) => g.kind));
+  const words = !kinds.has('o') && !kinds.has('&') ? ''
+    : kinds.has('a') || kinds.size > 1 ? 'some stereocenters racemic or relative'
+    : kinds.has('&') ? 'racemic' : 'relative configuration';
+  return `Chemical structure (SMILES): ${smiles.slice(0, bar)}${words ? `, ${words}` : ''}`;
 }

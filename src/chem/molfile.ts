@@ -1138,8 +1138,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     map.push(cid);
   }
   // (a text box naming a metal with neutral ligands, Fe(CO)5, keeps them joined in a file, as Expand
-  // Label draws it (Species.drawn): a side-on ligand (cod, nbd) and dppf, which it draws free, are
-  // free in the file too. The engine gets them free, as it gets a drawn dative bond)
+  // Label draws it (Species.drawn): a side-on ligand (cod, nbd), which it draws free, is free in
+  // the file too, and dppf is bonded by both P. The engine gets them free, as it gets a drawn dative bond)
   // (species given with only their text read as a label's are)
   for (const sp of opts.species ?? []) pushWritten((files && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
   const seen = new Set<number>();

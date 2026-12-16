@@ -316,7 +316,7 @@ import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle } f
 import { groupWarnings } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
-import { StructureNamer, confirmedName, nameRuns, stereoGroupName, type NameTools } from './chem/namer';
+import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
@@ -3832,11 +3832,12 @@ function nameOf(smiles: string, molblock: string): Promise<NameState> {
     try {
       const r = await confirmedName(molblock, nameTools);
       // (a racemate or a relative configuration, whose SMILES names its and/or group: rac- or rel-
-      // before the name of the enantiomer drawn, or no name when the groups can't be said so)
-      const named = r.ok ? stereoGroupName(r.name, smiles) : null;
-      state = named ? { kind: 'found', name: named }
-        : r.ok ? { kind: 'none', message: 'The namer can\'t yet name a structure with both racemic or relative and absolute stereocenters.' }
-        : { kind: 'none', message: r.message };
+      // before the name of the enantiomer drawn, the name as it is for one that is its own mirror
+      // image, or no name when the groups can't be said so)
+      const named = r.ok ? await namedWithStereoGroups(r.name, smiles, nameTools) : null;
+      state = !r.ok ? { kind: 'none', message: r.message }
+        : named && 'name' in named ? { kind: 'found', name: named.name }
+        : { kind: 'none', message: named?.problem === 'mixed' ? 'The namer can\'t yet name a structure with both racemic or relative and absolute stereocenters.' : 'The namer can\'t yet say this structure\'s racemic or relative stereochemistry in its name.' };
     } catch (e) {
       // the namer couldn't start: let the button try again
       nameStates.delete(smiles);
@@ -3879,12 +3880,17 @@ async function structureToName(): Promise<void> {
   // along the chain, a wedge flipped) doesn't get the old name
   const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}`;
   const m0 = editor.measure();
+  // (atoms already named as part of an earlier chosen structure's salt: a cation and its grouped
+  // anion both chosen get one name, under the first)
+  const named = new Set<number>();
   for (const f of frags) {
-    const sig = sigOf(f);
+    if ([...f].some((id) => named.has(id))) continue;
     // (named as the Analysis panel weighs it: with the counterions drawn or typed as text and grouped
     // with it, so a salt isn't named as its cation, and its and/or stereo groups and Rac or Rel flag,
     // so a racemate isn't named as one enantiomer: nameOf gives it its rac- or rel-)
     const salt = weighInputs(doc, f, m0);
+    for (const id of salt.atoms) named.add(id);
+    const sig = sigOf(f);
     const ex = toMolfile(doc, salt.atoms, '', { species: placeSpecies(doc, salt.ions, m0), enhanced: true });
     if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; continue; }
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });

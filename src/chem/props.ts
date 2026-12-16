@@ -9,6 +9,20 @@ import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound,
 import { estimatePka, type PkaSite } from './pka';
 import type { MolProps } from '../sheet/properties';
 
+/**
+ * A sheet molecule's SMILES: a CXSMILES with only its and/or stereo groups when the structure has
+ * them (a molfile's MDLV30/STERACn or STERELn, as a Rac or Rel structure cell writes, or a typed
+ * CXSMILES's &n or on), so a racemate isn't shown, or found by DUPLICATE, as one enantiomer
+ * (ChemAxon CXSMILES; as the chemistry engine's SMILES of a molfile, src/worker/chem-respond.ts).
+ */
+function sheetSmiles(mol: any, input: string): string {
+  const groups = input.includes('M  END') ? /MDLV30\/STE(?:RAC|REL)\d/.test(input) : /\|[^|]*[&o]\d+:/.test(input);
+  if (!groups) return mol.get_smiles();
+  const cx: string = mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true }));
+  // (a group the engine dropped, as at a centre that isn't one: the plain SMILES)
+  return /\|[^|]*[&o]\d+:/.test(cx) ? cx : mol.get_smiles();
+}
+
 /** Everything a sheet works out for one molecule (see src/sheet/properties.ts for the definitions). */
 export function molProps(RDKit: any, input: string): MolProps | { error: string } {
   let mol: any = null;
@@ -41,7 +55,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     // (logP and ESOL are for one compound, as Joback is: none for a salt, a mixture or a lone ion)
     const one = oneCompound(parsed);
     return {
-      formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
+      formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: sheetSmiles(mol, input), inchikey,
       clogp: one ? d.CrippenClogP : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
       logS: (one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null) ?? undefined,
       bp: jb ? jobackTb(jb) : null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,

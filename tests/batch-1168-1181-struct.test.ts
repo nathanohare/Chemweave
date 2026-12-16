@@ -25,6 +25,10 @@ import ts from 'typescript';
 import { plainMeasure } from '../src/chem/reaction';
 import { drawnGraphSig, stereoSig, weighInputs } from '../src/editor/attached';
 import { allSpecies, placeSpecies } from '../src/chem/species';
+import { molProps } from '../src/chem/props';
+import { Workbook, type ChemHost } from '../src/sheet/workbook';
+import { CellError } from '../src/sheet/values';
+import { structureAltText } from '../src/io/ooxml';
 
 const L = 14.4;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -92,7 +96,41 @@ describe('a spreadsheet structure cell is weighed as drawn and typed', () => {
   });
 });
 
+describe('a spreadsheet tells a racemate from its enantiomer', () => {
+  // alanine (PubChem CID 5950; L-alanine CID 5950 is (2S), D-alanine CID 71080 (2R), DL-alanine CID 602):
+  // a racemate (&1, Daylight / ChemAxon CXSMILES) is not either enantiomer, however it is drawn
+  const chem = (): ChemHost => ({
+    smiles: (text) => { const r = molProps(RDKit, text); return 'error' in r ? new CellError('#VALUE!') : r; },
+    structure: (st) => { const mb = structureMolfile(st.contents, ACS_1996).molblock; const r = mb ? molProps(RDKit, mb) : { error: '' }; return 'error' in r ? new CellError('#VALUE!') : r; },
+  });
+  it('DUPLICATE finds the same racemate drawn the other way, not its enantiomer', () => {
+    const wb = new Workbook();
+    wb.chem = chem();
+    const sh = wb.sheet;
+    wb.edit('Enter', () => {
+      sh.setInput(0, 0, 'C[C@H](N)C(=O)O |&1:1|'); // A1: DL-alanine
+      sh.setInput(1, 0, 'C[C@H](N)C(=O)O'); // A2: L-alanine
+      sh.setInput(2, 0, 'C[C@@H](N)C(=O)O |&1:1|'); // A3: DL-alanine drawn from the (2R) side
+      sh.setInput(0, 1, '=DUPLICATE(A1,A1:A3)');
+      sh.setInput(1, 1, '=DUPLICATE(A2,A1:A3)');
+    });
+    expect(sh.value(0, 1)).toBe('A3');
+    expect(sh.value(1, 1)).toBe('');
+  });
+  it('gives a Rac-flagged structure cell the SMILES of the racemate', () => {
+    const d = new Doc();
+    alanine(d, 0, 0, 'Racemic');
+    const r = molProps(RDKit, structureMolfile(d.contents(), ACS_1996).molblock!);
+    expect('error' in r ? '' : r.smiles).toMatch(/\|&1:\d+\|$/);
+  });
+});
+
 describe('a racemate\'s name and alt text say it is racemic', () => {
+  it('says a racemate is racemic in alt text in words, after the plain SMILES', () => {
+    expect(structureAltText('C[C@H](N)C(=O)O |&1:1|')).toBe('Chemical structure (SMILES): C[C@H](N)C(=O)O, racemic');
+    expect(structureAltText('C[C@H](N)C(=O)O |o1:1|')).toBe('Chemical structure (SMILES): C[C@H](N)C(=O)O, relative configuration');
+    expect(structureAltText('CCO')).toBe('Chemical structure (SMILES): CCO');
+  });
   it('writes a Rac-flagged structure\'s alt-text SMILES with its and group', async () => {
     const d = new Doc();
     alanine(d, 0, 0, 'Racemic');
@@ -109,6 +147,24 @@ describe('a racemate\'s name and alt text say it is racemic', () => {
     expect(name('(2S)-2-aminopropanoic acid', 'C[C@H](N)C(=O)O')).toBe('(2S)-2-aminopropanoic acid');
     // (an absolute centre beside a racemic one can't be said with one prefix: no name)
     expect(name('(2S,3R)-2-amino-3-hydroxybutanoic acid', 'C[C@@H](O)[C@H](N)C(=O)O |a:1,&1:3|')).toBeNull();
+  });
+  it('keeps the name of a structure that is its own mirror image, and of one with no R or S to put rac- on', async () => {
+    const canonical = async (smi: string) => { const m = RDKit.get_mol(smi); try { return m?.is_valid() ? m.get_smiles() as string : null; } finally { m?.delete(); } };
+    // trans-1,4-dimethylcyclohexane (IUPAC 2013, P-93.5.1.1.1: cis/trans for rings) has no
+    // enantiomer: rac- and rel- go with R and S (P-93.1.3), so its name is kept as it is
+    expect(namer.stereoGroupName('trans-1,4-dimethylcyclohexane', 'C[C@H]1CC[C@@H](C)CC1 |&1:1,4|')).toBe('trans-1,4-dimethylcyclohexane');
+    expect(await namer.namedWithStereoGroups('trans-1,4-dimethylcyclohexane', 'C[C@H]1CC[C@@H](C)CC1 |&1:1,4|', { canonical })).toEqual({ name: 'trans-1,4-dimethylcyclohexane' });
+    // meso-butane-2,3-diol, (2R,3S)-butane-2,3-diol (PubChem CID 220010): its own mirror image, so no rac-
+    expect(await namer.namedWithStereoGroups('(2R,3S)-butane-2,3-diol', 'C[C@@H](O)[C@H](C)O |&1:1,3|', { canonical })).toEqual({ name: '(2R,3S)-butane-2,3-diol' });
+    // (2R,3R)-butane-2,3-diol (PubChem CID 225936) is chiral: its racemate is rac-(2R,3R)
+    expect(await namer.namedWithStereoGroups('(2S,3S)-butane-2,3-diol', 'C[C@H](O)[C@H](C)O |&1:1,3|', { canonical })).toEqual({ name: 'rac-(2R,3R)-butane-2,3-diol' });
+  });
+  it('puts rac- on the part of a salt that has the stereocenters (IUPAC 2013, P-93.1.3)', () => {
+    expect(namer.stereoGroupName('sodium (2S)-2-aminopropanoate', '[Na+].C[C@H](N)C(=O)[O-] |&1:2|')).toBe('sodium rac-(2R)-2-aminopropanoate');
+  });
+  it('says why a racemate has no name: absolute centres beside racemic ones, or a group it can\'t match', () => {
+    expect(namer.stereoGroupNaming('(2S,3R)-2-amino-3-hydroxybutanoic acid', 'C[C@@H](O)[C@H](N)C(=O)O |a:1,&1:3|')).toEqual({ problem: 'mixed' });
+    expect(namer.stereoGroupNaming('(2S,3R)-2-amino-3-hydroxybutanoic acid', 'C[C@@H](O)[C@H](N)C(=O)O |&1:1,&2:3|')).toEqual({ problem: 'unmatched' });
   });
   it('sets rac in italics, as IUPAC writes it (P-93.1.3)', () => {
     expect(namer.nameRuns('rac-(2R)-2-aminopropanoic acid').filter((r) => r.italic).map((r) => r.text)).toEqual(['rac', 'R']);
@@ -182,6 +238,25 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
     await go();
     return got;
   };
+  it('names a cation and its grouped anion, both chosen, once', async () => {
+    // tetramethylammonium chloride, drawn as two ions grouped as one salt (C4H12ClN, CRC Handbook, 97th ed.)
+    const d = new Doc();
+    let n = 0, cl = 0;
+    d.edit('salt', () => {
+      n = d.addAtom(0, 0, 7, { charge: 1, label: 'NMe4', grp: 1 }).id;
+      cl = d.addAtom(40, 0, 17, { charge: -1, grp: 1 }).id;
+    });
+    let names = 0;
+    const go = runnable<() => Promise<void>>(body('async function structureToName('), 'structureToName', {
+      chosenStructures: () => [d.fragmentOf(n), d.fragmentOf(cl)], WHY: { name: '' }, flash: () => {}, chem: { ready: true, molToSmiles: async () => 'C[N+](C)(C)C.[Cl-]' }, toMolfile,
+      sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc: d,
+      nameOf: async () => ({ kind: 'found', name: 'N,N,N-trimethylmethanaminium chloride' }),
+      editor: { measure: () => plainMeasure(d), changed: () => {} }, lookCaption: () => ({ x: 0, y: 0, runs: textRuns('x'), justify: 'left' }), nameRuns: () => [],
+      placeAttached: () => { names++; }, weighInputs, placeSpecies,
+    });
+    await go();
+    expect(names).toBe(1);
+  });
   it('names a Rac-flagged structure from a molfile with its and group', async () => {
     const d = new Doc();
     const f = alanine(d, 0, 0, 'Racemic');
