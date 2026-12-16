@@ -512,7 +512,11 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     // nor by the order the two decks keep them in)
     const notes = (l?: PinnedComment[]) => stable((l ?? []).map(({ id: _id, ...c }) => stable(c)).sort());
     if (notes(x.comments) !== notes(y.comments)) out.push('Comments changed');
-    if (stable(x.refs ?? []) !== stable(y.refs ?? []) || stable(x.refList ?? null) !== stable(y.refList ?? null)) out.push('References changed');
+    // (each reference by its details, not its link to the item in Zotero's or another manager's library, and a References
+    // slide by what it lists, not the bibliography Zotero last wrote for it: those follow what is compared, see below)
+    const refs = (l?: unknown[]) => stable((l ?? []).map((r) => (r && typeof r === 'object' ? (({ live: _live, ...rest }: Record<string, unknown>) => rest)(r as Record<string, unknown>) : r)));
+    const list = (l: unknown) => stable(l && typeof l === 'object' ? (({ zotero: _z, ...rest }: Record<string, unknown>) => rest)(l as Record<string, unknown>) : null);
+    if (refs(x.refs) !== refs(y.refs) || list(x.refList) !== list(y.refList)) out.push('References changed');
     // (a look with nothing in it is none, as a copy of the slide has it)
     else if (stable(ownLook(x.refLook)) !== stable(ownLook(y.refLook))) out.push('Reference formatting changed');
     // (a canvas with no keyframes left is none, as a copy of the slide has it)
@@ -526,8 +530,9 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     };
     if (a.notes.trim() === b.notes.trim() && look(a) !== look(b)) out.push('Speaker notes formatting changed');
     if (!!x.ownItems !== !!y.ownItems) out.push(y.ownItems ? 'Layout items unlocked' : 'Layout items locked');
-    // (not compared, as they follow what is: `zotero`, what Zotero last wrote for the references compared above,
-    // and `notesKept`, PowerPoint's own copy of the notes compared above, saved back while they are unchanged)
+    // (not compared, as they follow what is: `zotero`, what Zotero last wrote for the references compared above (and so
+    // the list's `zotero` and each reference's `live` link above), and `notesKept`, PowerPoint's own copy of the notes
+    // compared above, saved back while they are unchanged)
   }
   return out;
 }

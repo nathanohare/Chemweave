@@ -91,7 +91,7 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
-import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
+import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { withCompoundParts } from './compound-parts';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
@@ -842,6 +842,8 @@ export class Editor {
       // a turn step's hand pairing whose atom was taken away or split off moves to its structure's other atoms
       tidyTurnMorph(this.doc, before);
     };
+    // what the change let go of changed some frames' contents (a piece of a Smart Scheme's structure kept in it): refitted again
+    doc.afterForget = (changed) => refitChangedFrames(this.doc, changed, this.measure());
   }
 
   // ------------------------------------------------------------------ painting
@@ -3246,7 +3248,14 @@ export class Editor {
         const L = bondLength(doc, a);
         const end = this.snapEnd(a, p, L, a.id, d, t.order);
         const to = end.atom ?? bondTo(doc, a, end.pt, t.order, t.display);
-        if (end.atom && !doc.bondBetween(a.id, end.atom.id)) doc.addBond(a.id, end.atom.id, t.order, t.display);
+        if (end.atom) {
+          const ex = doc.bondBetween(a.id, end.atom.id);
+          if (!ex) doc.addBond(a.id, end.atom.id, t.order, t.display);
+          // (drawn from one end to the other of a bond it would change, a Double or Triple Bond changes it as
+          // a click on it does: clickBond. One that is already as the tool makes it is left as it is: a click
+          // would turn its second line to another side)
+          else if ((t.order === 2 || t.order === 3) && t.display === 'solid' && (ex.fileOrder || ex.order !== t.order || ex.display !== 'solid' || (t.order === 2 && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
+        }
         this.secondLine(t, a.id, to.id);
         this.lastEdited = to.id;
       });

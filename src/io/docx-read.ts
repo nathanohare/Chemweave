@@ -142,7 +142,7 @@ const WARN = {
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
   boxes: 'Some Word shapes came in as boxes.',
-  upright: 'Some shapes in a rotated or flipped Word group came in upright and unflipped.',
+  upright: 'Rotated or flipped text boxes and shapes in this file were automatically aligned upright.',
   nestedTurn: 'A group inside a Word group has its own turn or flip, which was left out: what is in it came in where and as it was before that turn.',
   pathsCut: 'Some Word shapes have more detail than can be kept here, so part of their outline was left out.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
@@ -2841,10 +2841,10 @@ class DocxReader {
         const dd = kid(ff, 'ddList');
         // (w:result is the index into the list as written, ECMA-376 Part 1, ddList: its result element counted before any empty entry is left out of the items kept)
         const entries = kids(dd, 'listEntry').map((x) => this.a(x) ?? '');
-        const items = entries.filter(Boolean);
         const at = Number(this.a(kid(dd, 'result')) ?? this.a(kid(dd, 'default')) ?? 0) || 0;
-        o.items = items;
-        if (entries[at]) o.value = entries[at];
+        // (an empty entry stays in the list, as Word's has it, so a blank one chosen is shown and saved as chosen)
+        o.items = entries;
+        if (entries[at] !== undefined) o.value = entries[at];
       }
       const id = this.emitObject(ctx, o, f.props);
       if (id !== null) { f.swallow = true; if (type === 'text') f.form = id; }
@@ -3234,9 +3234,9 @@ class DocxReader {
       // (and any box in a group turned other than by half turns: it stays upright)
       // (and its text in a group where the shape and the group turn it upside down: Word turns the text with the shape, 180 degrees more under
       // a vertical flip, and not when the text is kept upright, bodyPr upright; ECMA-376 Part 1, 20.1.7.6 xfrm, 21.1.2.1.1 bodyPr; here it stays upright)
-      // (not for an outline of its own: its turn with the group is what an earlier decision of the maintainer's pinned, tests/postmerge-1163)
+      // (also for a box of an outline of its own: the outline turns with the group, but its text can't, and the maintainer wants that said, tests/postmerge-1163)
       const keepsUpright = ['1', 'true'].includes(kid(wsp, 'bodyPr')?.getAttribute('upright') ?? '');
-      const text = inGroup && runs.some((q) => q.text.trim()) && !kid(spPr, 'custGeom') && !keepsUpright;
+      const text = inGroup && runs.some((q) => q.text.trim()) && !keepsUpright;
       if (sideways || (geo && looksTurned(groupTurn, geo)) || (text && textUpsideDown(xfrmTurn(kid(spPr, 'xfrm')), groupTurn))) this.warn('upright');
       if (!geo && kid(spPr, 'custGeom')) {
         // (one turned on its own is read unturned, upright in its box, and said; as is one in a quarter-turned group)

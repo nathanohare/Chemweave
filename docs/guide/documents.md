@@ -393,7 +393,7 @@ Changes made by other people in Word open here as changes, in a different color 
 
 ### Compare and Combine
 
-- **Review** tab ▸ **Compare…** takes an original and a revised version (open tabs, or **Choose a Word file…**) and opens a new document: the revised version with what changed marked as tracked changes, under the name you give in **Label changes with**. Both versions are compared with their own tracked changes accepted.
+- **Review** tab ▸ **Compare…** takes an original and a revised version (open tabs, or **Choose a Document File…**) and opens a new document: the revised version with what changed marked as tracked changes, under the name you give in **Label changes with**. Both versions are compared with their own tracked changes accepted.
 - **Combine…** puts two reviewers' copies of the same document together in a new document. Each reviewer's tracked changes keep their name; anything changed in the revised copy without tracking is marked with the label you give.
 - **Show changes at** compares whole words (as Word does by default) or letter by letter.
 

@@ -429,7 +429,8 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { PICTURE_LOST_NOTE } from './picture-note';
+import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
+import { placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
 
 // ---------------------------------------------------------------- text
@@ -830,18 +831,16 @@ class Writer {
   }
 
   /** Said once (in `notes`) when a picture can't be made for the file and is left out; the rest of the deck is saved. */
-  private pictureLost(): void {
-    const note = PICTURE_LOST_NOTE;
+  private pictureLost(note = PICTURE_LOST_NOTE): void {
     if (this.opts.notes && !this.opts.notes.includes(note)) this.opts.notes.push(note);
   }
 
-  /** A structure's picture from the writer's own `picture` option; null when there is nothing to show (as the option says) and, said so, when it throws (never an aborted save). */
-  private async drawn(...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>>> {
+  /** A picture from the writer's own `picture` option; null when the option has nothing to show, and undefined when it throws (never an aborted save); the caller says so. */
+  private async drawn(...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>> | undefined> {
     try {
       return await this.opts.picture(...args);
     } catch {
-      this.pictureLost();
-      return null;
+      return undefined;
     }
   }
 
@@ -1438,8 +1437,14 @@ class Writer {
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
     const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
-    const pic = kept ?? await this.drawn(bare, prog ? { emf: true } : undefined);
-    if (!pic) return;
+    let pic = kept ?? await this.drawn(bare, prog ? { emf: true } : undefined);
+    if (!pic) {
+      // (a structure's picture that can't be made, or that the option gives nothing for though the structure has parts: the drawing is still saved, with its CDXML, under a light gray stand-in, so it stays on its slide and opens again here)
+      const at = placeholderBox(part.contents());
+      this.pictureLost(at ? PICTURE_STANDIN_NOTE : PICTURE_LOST_NOTE);
+      if (!at) return;
+      pic = { svg: placeholderSvg(at.x2 - at.x1, at.y2 - at.y1), png: placeholderPng(), box: at };
+    }
     const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
     for (const h of moving) {
@@ -1448,6 +1453,7 @@ class Writer {
       for (const a of only.atoms.values()) if (!h.sel.atoms.has(a.id)) { delete a.highlight; delete a.hl; }
       for (const b of only.bonds.values()) if (!h.sel.bonds.has(b.id)) { delete b.highlight; delete b.hl; }
       const hp = await this.drawn(only);
+      if (hp === undefined) this.pictureLost();
       if (!hp) continue;
       const at = highlightSpot(d, h.sel);
       if (!at) continue;

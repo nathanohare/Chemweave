@@ -74,6 +74,77 @@ describe('energy diagrams', () => {
     expect(doc.shapes.get(frame)!.energy!.paths[0].points[0].drawn!.bonds.map((b) => b.order)).toEqual([2]);
   });
 
+  /** Ethane, as drawn for a species. */
+  const ethane = (): Contents => {
+    const t = new Doc();
+    t.edit('d', () => { const a = t.addAtom(0, 0, 6), b = t.addAtom(26, 0, 6); t.addBond(a.id, b.id, 1); });
+    return t.contents();
+  };
+  /** The bond orders of the structure drawn on the diagram whose atoms sit around `x` (left to right). */
+  const ordersNear = (doc: Doc, x: number) => [...doc.bonds.values()].filter((b) => Math.abs(doc.atoms.get(b.a1)!.x - x) < 40).map((b) => b.order);
+
+  it('keeps a bond changed by hand with its own species when two species have the same structure', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const d = energy([{ name: '', color: '#000000', points: [{ label: 'A', g: 0, drawn: ethane() }, { label: 'B', g: 5, drawn: ethane() }, { label: 'P', g: -5 }] }]);
+    const frame = doc.edit('e', () => putEnergy(doc, m, d, { x: 100, y: 100 }));
+    // (the two copies of ethane, left (A) and right (B))
+    const xs = [...new Set([...doc.bonds.values()].map((b) => Math.round(doc.atoms.get(b.a1)!.x)))].sort((p, q) => p - q);
+    expect(xs.length).toBe(2);
+    const left = [...doc.bonds.values()].find((b) => Math.round(doc.atoms.get(b.a1)!.x) === xs[0])!;
+    // A's C-C bond made double on the diagram
+    doc.edit('double', () => doc.updateBond(left.id, { order: 2 }));
+    for (let i = 0; i < 3; i++) {
+      doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(4);
+      expect(ordersNear(doc, xs[0] + 13), `redraw ${i + 1}: A`).toEqual([2]);
+      expect(ordersNear(doc, xs[1] + 13), `redraw ${i + 1}: B`).toEqual([1]);
+    }
+    const pts = doc.shapes.get(frame)!.energy!.paths[0].points;
+    expect(pts[0].drawn!.bonds.map((b) => b.order)).toEqual([2]);
+    expect(pts[1].drawn!.bonds.map((b) => b.order)).toEqual([1]);
+  });
+
+  it('keeps a copy of a species put on the diagram by hand when the drawn one has a bond changed', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const d = energy([{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn: ethane() }, { label: 'P', g: -5 }] }]);
+    const frame = doc.edit('e', () => putEnergy(doc, m, d, { x: 100, y: 100 }));
+    const bond = [...doc.bonds.values()][0];
+    // (a copy of ethane put on the diagram by hand, away from the drawn one)
+    const copy = doc.edit('copy', () => { const a = doc.addAtom(400, 300, 6), b = doc.addAtom(426, 300, 6); doc.addBond(a.id, b.id, 1); return [a.id, b.id]; });
+    doc.edit('in', () => { const f = doc.shapes.get(frame)!.frame!; doc.updateShape(frame, { frame: { ...f, atoms: [...f.atoms, copy[0]] } }); });
+    doc.edit('double', () => doc.updateBond(bond.id, { order: 2 }));
+    for (let i = 0; i < 3; i++) {
+      doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+      expect(copy.every((c) => doc.atoms.has(c)), `redraw ${i + 1}: the copy stays`).toBe(true);
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(4);
+      expect([...doc.bonds.values()].map((b) => b.order).sort(), `redraw ${i + 1}`).toEqual([1, 2]);
+      expect(ordersNear(doc, 413), `redraw ${i + 1}: the copy as put`).toEqual([1]);
+    }
+  });
+
+  it('keeps an edit with its own pathway when two pathways draw the same structure in one column', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const d = energy([
+      { name: 'A', color: '#000000', points: [{ label: 'I', g: 0, drawn: ethane() }, { label: 'P', g: -5 }] },
+      { name: 'B', color: '#ff0000', points: [{ label: 'I', g: 30, drawn: ethane() }, { label: 'P', g: -8 }] },
+    ]);
+    const frame = doc.edit('e', () => putEnergy(doc, m, d, { x: 100, y: 100 }));
+    // (pathway A's species is the lower one on the page: its energy is lower)
+    const low = [...doc.bonds.values()].sort((p, q) => doc.atoms.get(q.a1)!.y - doc.atoms.get(p.a1)!.y)[0];
+    doc.edit('double', () => doc.updateBond(low.id, { order: 2 }));
+    for (let i = 0; i < 2; i++) {
+      doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(4);
+      expect([...doc.bonds.values()].sort((p, q) => doc.atoms.get(q.a1)!.y - doc.atoms.get(p.a1)!.y).map((b) => b.order), `redraw ${i + 1}`).toEqual([2, 1]);
+    }
+    const e = doc.shapes.get(frame)!.energy!;
+    expect(e.paths[0].points[0].drawn!.bonds.map((b) => b.order)).toEqual([2]);
+    expect(e.paths[1].points[0].drawn!.bonds.map((b) => b.order)).toEqual([1]);
+  });
+
   it('keeps one circled sign when a bond of a species drawn with one is changed by hand', () => {
     const doc = new Doc();
     const m = plainMeasure(doc);
@@ -278,6 +349,19 @@ describe('Compare Presentations', () => {
     expect(slideDifferences(v({ notesLook: { text: 'Say hello', runs: [{ text: 'Say ', bold: true }, { text: 'hello', bold: true }] } }), v({ notesLook: { text: 'Say hello', runs: [{ text: 'Say hello', bold: true }] } }))).toEqual([]);
     expect(slideDifferences(v({ notesLook: { text: 'Say hello', runs: [{ text: 'Say hello' }] } }), v({}))).toEqual([]);
     expect(slideDifferences(v({ ownItems: true }), v({}))).toEqual(['Layout items locked']);
+  });
+
+  it('leaves out what Zotero keeps: a reference\'s link to its library item and a list\'s bibliography', () => {
+    const v = (extra: SlideView['extra']): SlideView => ({ layout: 'blank', contents: new Doc().contents(), notes: '', extra });
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012
+    const book = { type: 'book', authors: ['Clayden, Jonathan'], title: 'Organic Chemistry', year: '2012', publisher: 'Oxford University Press' };
+    const linked = { ...book, live: { app: 'zotero', key: 'ABCD1234' } };
+    expect(slideDifferences(v({ refs: [linked] }), v({ refs: [book] }))).toEqual([]);
+    const kept = { which: 'shown', zotero: { code: 'ADDIN ZOTERO_BIBL', entries: ['Clayden, J. Organic Chemistry; 2012.'] } };
+    expect(slideDifferences(v({ refList: kept }), v({ refList: { which: 'shown' } }))).toEqual([]);
+    // (what the list shows is still compared)
+    expect(slideDifferences(v({ refList: kept }), v({ refList: { which: 'all' } }))).toEqual(['References changed']);
+    expect(slideDifferences(v({ refs: [linked] }), v({ refs: [{ ...book, year: '2001' }] }))).toEqual(['References changed']);
   });
 
   it('the same reference cited in both versions, under each deck\'s own id, is no change', () => {
