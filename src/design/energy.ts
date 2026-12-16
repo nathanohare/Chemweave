@@ -572,9 +572,11 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
           const at3 = (t2: number): Rect => ({ x1: x(k) - bw / 2, y1: t2, x2: x(k) + bw / 2, y2: t2 + bh });
           for (let n = 0; n < 40 && !clear(at3(top2)); n++) top2 += up * 0.25 * L;
           const r = at3(top2);
-          const made = placeContents(doc, drawn, r.x1 - b.x1, r.y1 - b.y1);
+          // (with the signs stuck to its atoms: a charge shown circled is a sign, not the atom's own label)
+          const made = placeContents(doc, drawn, r.x1 - b.x1, r.y1 - b.y1, true);
           taken.push(r);
           out.captions.push(...made.captions);
+          out.shapes.push(...made.shapes);
           (out.atoms ??= []).push(...made.atoms);
           return;
         }
@@ -1193,12 +1195,14 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // from the others, so a lone ion put on by hand isn't taken for one of them; review F062)
     const frags: { atoms: number[]; first: number; sig: string; corner: Vec }[] = [];
     const seen = new Set<number>();
+    const allBonds = [...doc.bonds.values()];
     for (const a of f.atoms) {
       if (!doc.atoms.has(a) || seen.has(a)) continue;
       const atoms = [...doc.fragmentOf(a)];
       for (const x of atoms) seen.add(x);
       const placed = atoms.map((x) => doc.atoms.get(x)!);
-      frags.push({ atoms, first: a, sig: drawnSig(placed), corner: cornerOf(placed) });
+      const inFrag = new Set(atoms);
+      frags.push({ atoms, first: a, sig: drawnSig(placed, allBonds.filter((bd) => inFrag.has(bd.a1) && inFrag.has(bd.a2))), corner: cornerOf(placed) });
     }
     const drawnFor = new Set<number>();
     // Each species drawn on the diagram took one structure: the old diagram's species (the new
@@ -1215,7 +1219,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       return drawn ? [q] : [];
     }));
     for (const q of drew) {
-      const pieces = drawnPieces(q.drawn!).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
+      const pieces = drawnPieces(q.drawn!).map((ps) => ({ sig: drawnSig(ps, q.drawn!.bonds), corner: cornerOf(ps) }));
       const [lead, ...rest] = pieces;
       for (const f0 of frags) {
         if (drawnFor.has(f0.first) || f0.sig !== lead.sig) continue;
@@ -1237,6 +1241,13 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       if (drawnFor.has(g.first)) for (const x of g.atoms) doc.removeAtom(x);
       else kept.atoms.push(g.first);
     }
+    // (a sign stuck to an atom of a structure drawn again, a circled charge, goes with it: the new copy has its own)
+    kept.shapes = kept.shapes.filter((s) => {
+      const pin = doc.shapes.get(s)?.pin;
+      if (!pin || pin.ref.slice(0, pin.on === 'atom' ? 1 : 2).every((x) => doc.atoms.has(x))) return true;
+      doc.removeShape(s);
+      return false;
+    });
   }
   const parts = drawEnergy(doc, m, d, at);
   // (drawn again hidden or locked, its lines stay hidden or locked with it)
@@ -1599,7 +1610,7 @@ function cornerOf(atoms: { x: number; y: number }[]): Vec {
  */
 function firstOfSpecies(seen: Map<string, Set<string>>, k: number, q: EnergyPoint): boolean {
   const base = `${k}|${q.g}|${q.label}`;
-  const sig = q.drawn?.atoms.length ? drawnSig(q.drawn.atoms) : '';
+  const sig = q.drawn?.atoms.length ? drawnSig(q.drawn.atoms, q.drawn.bonds) : '';
   const had = seen.get(base);
   if (!had) { seen.set(base, new Set([sig])); return true; }
   // (no structure drawn here, or none drawn at an earlier one: the same species; a drawn one that differs is another)
@@ -1608,10 +1619,27 @@ function firstOfSpecies(seen: Map<string, Set<string>>, k: number, q: EnergyPoin
   return true;
 }
 
-/** A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner (so it is found again to be drawn anew). */
-export function drawnSig(atoms: { x: number; y: number; z: number; charge?: number }[]): string {
+/**
+ * A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner, and the
+ * bonds among them with their order and kind (so it is found again to be drawn anew, and one whose bond
+ * was changed by hand on the diagram is not taken for it and drawn back as it was).
+ */
+export function drawnSig(atoms: { id?: number; x: number; y: number; z: number; charge?: number }[], bonds: readonly { a1: number; a2: number; order: number; display: string }[] = []): string {
   if (!atoms.length) return '';
   const x0 = Math.min(...atoms.map((a) => a.x)), y0 = Math.min(...atoms.map((a) => a.y));
   // (not labels: a file may write OH for an oxygen we leave unlabelled)
-  return atoms.map((a) => `${a.z}:${a.charge ?? 0}:${Math.round((a.x - x0) * 10)}:${Math.round((a.y - y0) * 10)}`).sort().join(',');
+  const at = new Map<number, string>();
+  const keys = atoms.map((a) => {
+    const k = `${a.z}:${a.charge ?? 0}:${Math.round((a.x - x0) * 10)}:${Math.round((a.y - y0) * 10)}`;
+    if (a.id !== undefined) at.set(a.id, k);
+    return k;
+  }).sort().join(',');
+  // (a bond by where its ends sit; a wedge or hash from its narrow end, any other either way round)
+  const joins = bonds.flatMap((b) => {
+    const p = at.get(b.a1), q = at.get(b.a2);
+    if (p === undefined || q === undefined) return [];
+    const ends = b.display !== 'solid' || p < q ? `${p}>${q}` : `${q}>${p}`;
+    return [`${ends}:${b.order}:${b.display}`];
+  }).sort().join(',');
+  return joins ? `${keys}|${joins}` : keys;
 }

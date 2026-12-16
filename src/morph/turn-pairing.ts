@@ -35,14 +35,26 @@ export function turnMorphFor(m: MorphStep, idOf: (id: number) => number | undefi
   return out.pairs || out.shifts || out.slides ? out : undefined;
 }
 
+/** The atoms a turn step's pairing names. */
+function namedBy(m: MorphStep): number[] {
+  return [...(m.pairs ?? []).flat(), ...(m.shifts ?? []).flat(), ...(m.slides ?? []).flat(2)];
+}
+
 /**
  * Keep a turn step's pairing on its second structure (`atoms`), in place of one kept there before;
  * one left on the step's other structures (`others`: the first structure, once the two swapped
- * sides) is taken off. Call inside an edit.
+ * sides) for this same step is taken off. A pairing there that names none of `atoms` is the step
+ * before's (that structure is the second of an earlier turn step), and stays, whichever steps
+ * the animation shows now. Call inside an edit.
  */
 export function setTurnMorph(doc: Doc, atoms: number[], m: MorphStep | undefined, others: number[] = []): void {
   const holder = m ? turnHolder(doc, atoms) : undefined;
-  for (const id of [...atoms, ...others]) if (id !== holder && doc.atoms.get(id)?.turnMorph) doc.updateAtom(id, { turnMorph: undefined });
+  const mine = new Set(atoms);
+  for (const id of atoms) if (id !== holder && doc.atoms.get(id)?.turnMorph) doc.updateAtom(id, { turnMorph: undefined });
+  for (const id of others) {
+    const t = doc.atoms.get(id)?.turnMorph;
+    if (t && namedBy(t).some((x) => mine.has(x))) doc.updateAtom(id, { turnMorph: undefined });
+  }
   if (holder !== undefined) doc.updateAtom(holder, { turnMorph: m });
 }
 

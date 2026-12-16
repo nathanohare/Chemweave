@@ -225,6 +225,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   };
   const atomsOf = (g: Item[]) => g.flatMap((it) => it.atoms);
   const shares = (x: number[], y: number[]) => { const ys = new Set(y); return x.some((a) => ys.has(a)); };
+  const within = (x: number[], y: number[]) => { const ys = new Set(y); return x.length > 0 && x.every((a) => ys.has(a)); };
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
@@ -264,8 +265,12 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       const s = steps[cur];
       if (!groups.length) s.r.forEach((g) => add(g, 'turn', null));
       else {
-        const at = s.r.findIndex((g) => same(g, groups[groups.length - 1]));
-        if (at < 0) add(s.r[0], fresh ? 'next' : 'morph', pending);
+        const last = groups[groups.length - 1];
+        const at = s.r.findIndex((g) => same(g, last));
+        // (the last step's products already on screen hold this starting material, with a by-product beside it:
+        // not added again, so this step morphs on from them and the by-product goes as it does)
+        const shown = at < 0 && !fresh && pending === null && within(atomsOf(s.r[0]), atomsOf(last));
+        if (at < 0 && !shown) add(s.r[0], fresh ? 'next' : 'morph', pending);
         s.r.slice(at < 0 ? 1 : at + 1).forEach((g) => add(g, 'turn', null));
       }
       pending = null;
@@ -273,7 +278,9 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       let nxt: number | null = null;
       const prod = s.p.flatMap(atomsOf);
       for (let k = 0; k < steps.length; k++) if (!seen.has(k) && steps[k].r.some((g) => shares(atomsOf(g), prod))) { nxt = k; break; }
-      if (nxt === null || s.p.length > 1) s.p.forEach((g, i) => add(g, i ? 'turn' : 'morph', i ? null : s.arrow));
+      // (the products wait for the next step's starting materials only when those hold all of them: the
+      // product with a new reagent; a by-product the next step doesn't take, A -> B + C then B -> D, is shown)
+      if (nxt === null || s.p.length > 1 || !within(prod, steps[nxt].r.flatMap(atomsOf))) s.p.forEach((g, i) => add(g, i ? 'turn' : 'morph', i ? null : s.arrow));
       else pending = s.arrow;
       if (nxt === null) {
         // a reaction of its own after the chain ends (sharing no structure with it): its chain
