@@ -10,6 +10,7 @@ import { ESSENTIAL } from '../../scripts/essentials-check.mjs';
 import { ownRoot, toolButton } from './dev-capture';
 import { closeTips, describe, keepOnTop, toolInfo } from './ui-inspector';
 import { isLaidOut } from './annotate-window';
+import { TIP_SHOWING } from './info-tip';
 
 export interface StyleProblem {
   el: Element;
@@ -285,7 +286,7 @@ export class StyleCheck {
 
 /** Something open or under way that Esc closes or cancels before it finishes Style Check. */
 function escapeIsTaken(): boolean {
-  if (document.querySelector('dialog[open], .menu:not([hidden]), .flyout:not([hidden]), .popup-menu:not([hidden]), .info-pop, #backstage:not([hidden])')) return true;
+  if (document.querySelector(`dialog[open], .menu:not([hidden]), .flyout:not([hidden]), .popup-menu:not([hidden]), ${TIP_SHOWING}, #backstage:not([hidden])`)) return true;
   const a = document.activeElement;
   return !!a && a !== document.body && (a.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || a.closest('[contenteditable="true"]') !== null);
 }

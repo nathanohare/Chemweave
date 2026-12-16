@@ -5,6 +5,7 @@
 import { foldIntoInfo } from './info-tip';
 import type { Deck } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
+import { onImageReady } from '../render/images';
 
 export interface ReuseChoice { indices: number[]; keep: boolean }
 
@@ -97,7 +98,23 @@ export function pickReuseSlides(name: string, from: Deck, keep: boolean, wording
     foldIntoInfo(note, h);
     d.append(h, note, grid, ...(wording ? [] : [opt]), buttons);
     let closed = false;
-    d.addEventListener('close', () => { closed = true; d.remove(); resolve(result); });
+    // (a picture still loading when its slide was painted shows once it is in: every slide is painted
+    // again, once for a burst of pictures loading (as the slide list is, review F023), and a few times
+    // at most, so pictures more than the picture store keeps can't go round forever)
+    const every = todo.slice();
+    let passes = 0, timer = 0;
+    const unwatch = onImageReady(() => {
+      if (closed || timer || passes >= 8) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        if (closed) return;
+        passes++;
+        const idle = !todo.length;
+        todo.splice(0, todo.length, ...every);
+        if (idle) paintSome();
+      }, 60);
+    });
+    d.addEventListener('close', () => { closed = true; unwatch(); clearTimeout(timer); d.remove(); resolve(result); });
     document.body.append(d);
     mark();
     d.showModal();

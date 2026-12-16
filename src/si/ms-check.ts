@@ -477,8 +477,9 @@ export function sameDr(a: string, b: string): boolean {
   if (!ra || !rb) return P.normalize(a).replace(/ /g, '') === P.normalize(b).replace(/ /g, '');
   if (ra[0] !== rb[0] || ra[2] === 0 || rb[2] === 0) return sameTuple(ra, rb);
   if (ra[1] === rb[1] && ra[2] === rb[2]) return true;
-  if ((ra[2] === 1) === (rb[2] === 1)) return false; // the same format: must be the same numbers
   const x = ra[1] / ra[2], y = rb[1] / rb[2];
+  // the same format: must be the same ratio (90:10 is 18:2, but 91:9 is not 90:10)
+  if ((ra[2] === 1) === (rb[2] === 1)) return Math.abs(x - y) <= 1e-9 * Math.max(x, y);
   if (Math.abs(x - y) <= 0.02 * Math.max(x, y)) return true;
   const [loA, hiA] = drRange(a), [loB, hiB] = drRange(b);
   return loA <= hiB && loB <= hiA;
