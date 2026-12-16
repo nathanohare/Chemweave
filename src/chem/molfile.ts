@@ -495,6 +495,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
   const ids = [...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const inSet = new Set(ids);
+  // (an atom a small ring through a crossed double bond may go round: one saved, not a metal, and
+  // one atom, not a label that stands for a group (an element with its hydrogens, NH, is one atom))
+  const ringPlace = (id: number): boolean => {
+    const a = doc.atoms.get(id);
+    return !!a && inSet.has(id) && !isMetalAtom(a) && (!a.label || elementNumber(a.label.replace(/H\d*$/, '')) !== undefined);
+  };
   // rings drawn as chairs or boats show their stereo by their shape: the engine is shown them flat, with wedges
   const stand = flatStandIn(doc, inSet);
   const L = doc.style.bondLength || 14.4;
@@ -1117,8 +1123,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sense = order === 1 ? stereoSense(drawn) : null;
       const from = sense ? stereoAnchor(doc, drawn)! : drawn.a1;
       // (a crossed double bond, E or Z not known, is "cis or trans", 3: BIOVIA CTfile Formats, V2000
-      // bond block; V3000 CFG=2. With 0 the coordinates would give it a geometry it hasn't got.)
-      const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4 : order === 2 && b.order === 2 && b.display === 'wavy' ? 3 : 0;
+      // bond block; V3000 CFG=2. With 0 the coordinates would give it a geometry it hasn't got. One in
+      // a ring of up to seven atoms is cis, with no E or Z to leave open (from eight, (E)-cyclooctene):
+      // written plain. Only a ring of atoms the file holds, joined by bonds that count: not one closed
+      // by a dative, hydrogen, ionic or partial bond, nor through a metal (an η² alkene drawn with a
+      // bond from each carbon), nor through a label that stands for more than one atom.)
+      const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
+        : order === 2 && b.order === 2 && b.display === 'wavy'
+          && !doc.ringThroughBond(b.id, 7, (e) => !outsideValence(e) && ringPlace(e.a1) && ringPlace(e.a2)) ? 3 : 0;
       const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
       // (each end on the label atom it meets: b's own ends, BeginAttach on its a1)
       bonds.push({ a: endOf(from, b), b: endOf(to, b), order, stereo });

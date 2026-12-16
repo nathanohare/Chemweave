@@ -402,12 +402,14 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       }
       // the new bond keeps the old one's look and its direction (a wedge still starts where it did)
       if (b) {
-        const { id: _id, a1, a2: _a2, order: o, display, beginAttach: _b, endAttach: _e, ...rest } = b;
+        const { id: _id, a1, a2: _a2, order: o, display, beginAttach, endAttach, ...rest } = b;
         tmp.removeBond(b.id);
         // (a group already bonded straight to the chosen atom keeps that bond: no second one beside it)
         if (tmp.bondBetween(ring, s.sub)) return;
-        if (a1 === s.sub) tmp.addBond(s.sub, ring, o, display, rest);
-        else tmp.addBond(ring, s.sub, o, display, rest);
+        // (the group's label keeps the character its bond meets, BeginAttach or EndAttach; the
+        // point's, which the ring atom takes over, isn't the ring atom's)
+        if (a1 === s.sub) tmp.addBond(s.sub, ring, o, display, { ...rest, ...(beginAttach !== undefined ? { beginAttach } : {}) });
+        else tmp.addBond(ring, s.sub, o, display, { ...rest, ...(endAttach !== undefined ? { endAttach } : {}) });
       } else if (!tmp.bondBetween(ring, s.sub)) tmp.addBond(ring, s.sub);
     });
     // the points are gone once all their groups are placed (one still holding a group left as drawn,
