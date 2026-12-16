@@ -538,6 +538,34 @@ function overBonded(atoms: { el: string; xyz?: readonly number[] }[]): boolean {
   return at.some((a, i) => n[i] > (MOST_BONDS[a.el] ?? Infinity));
 }
 
+/**
+ * The elements that share a site with another element (a 50% Cl / 50% Br site: CIF lists each element as its own
+ * atom, at the same place, each with its occupancy). Atoms count as one site when they are under 0.5 Å apart
+ * (much closer than any bond, 0.74 Å in H2 being the shortest: CRC Handbook, bond lengths), each only partly there
+ * and the site's shares adding up to no more than one atom. H and D are left to the count of their own.
+ */
+function mixedSiteElements<A extends { el: string; xyz?: readonly number[] }>(atoms: readonly A[], share: (a: A) => number): Set<string> {
+  const out = new Set<string>();
+  const at = atoms.filter((a) => a.el !== 'H' && a.el !== 'D' && share(a) > 0 && share(a) < 1 - 1e-6 && a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite))
+    .sort((a, b) => a.xyz![0] - b.xyz![0]);
+  const root = at.map((_, i) => i);
+  const find = (i: number): number => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+  for (let i = 0; i < at.length; i++) {
+    const a = at[i].xyz!;
+    for (let j = i + 1; j < at.length && at[j].xyz![0] - a[0] < 0.5; j++) {
+      const b = at[j].xyz!;
+      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.5) root[find(j)] = find(i);
+    }
+  }
+  const sites = new Map<number, A[]>();
+  at.forEach((a, i) => { const r = find(i); sites.set(r, [...(sites.get(r) ?? []), a]); });
+  for (const site of sites.values()) {
+    const els = new Set(site.map((a) => a.el));
+    if (els.size >= 2 && site.reduce((t, a) => t + share(a), 0) <= 1 + 0.02) for (const e of els) out.add(e);
+  }
+  return out;
+}
+
 export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
@@ -607,15 +635,30 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
     if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
   }
   const hd = { H: 0, D: 0 };
+  const share = (a: (typeof atoms)[number]) => { const w = weight(a); return top > 0 && top < 1 ? w / top : w; };
   for (const a of atoms) {
-    let w = weight(a);
-    if (top > 0 && top < 1) w /= top;
+    const w = share(a);
     // (deuterium keeps its own symbol, D, as in D₂O: IUPAC Red Book 2005, IR-3.3.2)
     n.set(a.el, (n.get(a.el) ?? 0) + w);
     if (a.el === 'H' || a.el === 'D') hd[a.el] += w;
   }
   // (rounded at the end, so 0.6 + 0.4 is one atom; an element whose sites add up to less than half an atom is left out)
+  const sums = new Map(n);
   for (const [e, c] of n) { const k = Math.round(c + 1e-6); if (k > 0) n.set(e, k); else n.delete(e); }
+  // (elements sharing a site, a 50% Cl / 50% Br one, are rounded together, so that site is one atom, not one of
+  // each: an atom is taken from the element rounded up the least while those elements come to more atoms than
+  // their shares add up to; on an even split the element first by symbol is kept, a choice, as the formula has
+  // whole atoms only. A ring flipped over two orientations, S and C swapping places, already adds up and is left)
+  const mixed = [...mixedSiteElements(atoms, share)].sort();
+  const allowed = Math.round(mixed.reduce((t, e) => t + (sums.get(e) ?? 0), 0) + 1e-6);
+  // bounded: each pass takes one atom off a positive count, so at most as many passes as the atoms counted
+  while (mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) > allowed) {
+    const up = mixed.filter((e) => (n.get(e) ?? 0) > (sums.get(e) ?? 0) + 1e-6);
+    const pool = up.length ? up : mixed.filter((e) => (n.get(e) ?? 0) > 0);
+    const drop = pool.sort((p, q) => ((sums.get(p) ?? 0) - Math.floor(sums.get(p) ?? 0)) - ((sums.get(q) ?? 0) - Math.floor(sums.get(q) ?? 0)) || q.localeCompare(p))[0];
+    const k = (n.get(drop) ?? 0) - 1;
+    if (k > 0) n.set(drop, k); else n.delete(drop);
+  }
   // (a hydrogen site shared by H and D, half each, is one atom, not one of each: the D is counted
   // only where most of an atom's share is D, and the hydrogens added up stay as many as before)
   if (n.has('D')) {

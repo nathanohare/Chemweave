@@ -54,6 +54,11 @@ export interface SmartData {
   free?: boolean;
   /** Its own font, text sizes, arrows and spacing (from the gear on its species list); unset parts follow the drawing style. */
   fmt?: SmartFormat;
+  /**
+   * Cycle: the text boxes (by id) given a "+" or "−" mark by the scheme, at a step crowded by another
+   * loop. Only these are unmarked again, so a "− 78 °C" typed by hand keeps its sign.
+   */
+  marked?: number[];
 }
 
 /** One species of the scheme: what it holds and where it is. */
@@ -156,6 +161,10 @@ export function cleanSmart(raw: unknown): SmartData | null {
   if (r.free === true) out.free = true;
   const fmt = cleanFormat(r.fmt);
   if (fmt) out.fmt = fmt;
+  if (Array.isArray(r.marked)) {
+    const ids = r.marked.filter((x): x is number => Number.isSafeInteger(x) && (x as number) > 0).slice(0, 10000);
+    if (ids.length) out.marked = [...new Set(ids)];
+  }
   return out;
 }
 
@@ -410,10 +419,14 @@ export function ungroupSmart(doc: Doc, frameId: number): Selection | null {
  * leaves there is written inside the loop under the step's name, marked "+" and "−". Put the
  * marks on, and take them off steps that have room outside again (where small arrows show it).
  */
-function markCrowded(doc: Doc, read: SmartRead, meshes?: [number, number][], unmark = false): void {
+function markCrowded(doc: Doc, frameId: number, read: SmartRead, meshes?: [number, number][], unmark = false): void {
   const net = read.net;
   // (one loop on its own has room everywhere: its text is left as typed, unless a loop was just taken away)
   if (!net && !unmark) return;
+  // (the marks the scheme put on itself: a sign typed by hand, "− 78 °C", is never taken off)
+  const frame = doc.shapes.get(frameId);
+  const marked = new Set(frame?.smart?.marked ?? []);
+  const was = [...marked].join(',');
   const crowd = net ? crowdedLinks(net.loops.map((lp) => ({ nodes: lp.slots, links: lp.links })), net.joins) : new Set<number>();
   for (const pair of meshes ?? []) read.links.forEach((l, k) => { if (pair.includes(l.arrow.id)) crowd.add(k); });
   const mark = (its: Item[], sign: '+ ' | '− ', on: boolean) => {
@@ -422,6 +435,7 @@ function markCrowded(doc: Doc, read: SmartRead, meshes?: [number, number][], unm
       if (!c?.runs.length) continue;
       const has = plainText(c.runs).startsWith(sign);
       if (has === on) continue;
+      if (!on && !marked.has(c.id)) continue;
       const runs = c.runs.map((r) => ({ ...r }));
       if (on) {
         const like: Partial<TextRun> = { ...runs[0] };
@@ -436,9 +450,18 @@ function markCrowded(doc: Doc, read: SmartRead, meshes?: [number, number][], unm
         if (!runs.length) continue;
       }
       doc.updateCaption(c.id, { runs });
+      if (on) marked.add(c.id); else marked.delete(c.id);
     }
   };
   read.links.forEach((l, k) => { mark(l.above, '+ ', crowd.has(k)); mark(l.below, '− ', crowd.has(k)); });
+  // (text boxes gone since are forgotten)
+  for (const id of marked) if (!doc.captions.has(id)) marked.delete(id);
+  const now = [...marked].sort((a, b) => a - b);
+  if (frame?.smart && now.join(',') !== was) {
+    const smart: SmartData = { ...frame.smart, marked: now };
+    if (!now.length) delete smart.marked;
+    doc.updateShape(frameId, { smart });
+  }
 }
 
 /** Lay a Smart Scheme out again as its data says (or with `patch` to its data first). Call inside an edit. */
@@ -473,7 +496,7 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   const steps = read.links.map((l) => l.arrow.id);
   // (several loops keep their first loop where it is by themselves)
   const was = !read.net && s.smart.layout === 'cycle' && data.layout === 'cycle' ? circleMiddle(doc, steps) : null;
-  if (data.layout === 'cycle') markCrowded(doc, read, meshes, unmark);
+  if (data.layout === 'cycle') markCrowded(doc, frameId, read, meshes, unmark);
   // its own look first, so it is laid out at the sizes it will have
   restyleSmart(doc, frameId, data.fmt, smartParts(read));
   // (as it is laid out now, before any new layout: that says which route is its main one)
@@ -483,7 +506,9 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   const now = doc.shapes.get(frameId)!;
   const f = now.frame!;
   const arrows = [...f.arrows.filter((id) => doc.arrows.has(id)), ...added];
-  doc.updateShape(frameId, { frame: { ...f, arrows }, ...(data.free ? { smart: { ...data, free: undefined } } : {}) });
+  // (with the marks markCrowded keeps a record of now, not those in `data`, read before it ran)
+  const marked = now.smart?.marked;
+  doc.updateShape(frameId, { frame: { ...f, arrows }, ...(data.free ? { smart: { ...data, free: undefined, marked } } : {}) });
   // the frame fits round it again now (as it would at the end of the change), so it is right in a file saved straight after
   const b = frameBox(doc, doc.shapes.get(frameId)!.frame!, m);
   const mid = was && circleMiddle(doc, steps);
@@ -609,8 +634,16 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
 /** A step's roles, joining slot `a` to slot `b`, with its conditions. */
 function roles(a: Slot, b: Slot, l: (Pick<SmartLink, 'above' | 'below' | 'inside' | 'plusses'> & { arrow?: Arrow }) | null): StepRoles {
   const refs = (its: Item[]) => its.map((it) => it.ref);
+  // (a step that still joins the same species keeps its own part of each: a species list's slot can hold
+  // more than one step's species, B from A → B and B + C from B + C → D, and A → B must not become A → B + C)
+  const names = (ref: string, it: Item) => it.ref === ref || (ref[0] === 'a' && it.atoms.includes(Number(ref.slice(1))));
+  const own = (was: string[] | undefined, slot: Slot) => {
+    if (!was?.length || !was.every((ref) => slot.items.some((it) => names(ref, it)))) return refs(slot.items);
+    return refs(slot.items.filter((it) => was.some((ref) => names(ref, it))));
+  };
+  const st = l?.arrow?.step;
   return {
-    reactants: refs(a.items), products: refs(b.items), above: refs(l?.above ?? []), below: refs(l?.below ?? []),
+    reactants: own(st?.reactants, a), products: own(st?.products, b), above: refs(l?.above ?? []), below: refs(l?.below ?? []),
     ...(l?.plusses.length ? { plusses: refs(l.plusses) } : {}), ...(l?.inside.length ? { inside: refs(l.inside) } : {}),
     ...(l?.arrow?.step?.reagentArrows !== undefined ? { reagentArrows: l.arrow.step.reagentArrows } : {}),
     manual: true,
@@ -831,9 +864,25 @@ export function setSlotRuns(doc: Doc, m: Measure, frameId: number, k: number, pa
 // ---------------------------------------------------------------- species waiting for a structure
 
 /** Point the steps at something new where they named any of `fromSet` (a species changed between text, a box and a structure). */
-function swapRefs(doc: Doc, frameId: number, fromSet: ReadonlySet<string>, to: string[]): void {
+function swapRefs(doc: Doc, frameId: number, fromSet: ReadonlySet<string>, to: string[], outside?: ReadonlySet<string>): void {
   const f = doc.shapes.get(frameId)?.frame;
   if (!f || !fromSet.size) return;
+  // (a step outside the scheme naming what was taken away, by any of its atoms, names what replaces it
+  // too: left naming atoms that are gone, it would silently lose that species)
+  if (outside?.size) {
+    const own = new Set(f.arrows);
+    for (const r of [...doc.arrows.values()]) {
+      const st = r.step;
+      if (!st || own.has(r.id)) continue;
+      const sw = (xs: string[]) => { let put = false; return xs.flatMap((x) => (!outside.has(x) ? [x] : put ? [] : ((put = true), to))); };
+      const parts = ['above', 'below', 'inside', 'plusses'] as const;
+      if (![...st.reactants, ...st.products, ...parts.flatMap((p) => st[p] ?? [])].some((x) => outside.has(x))) continue;
+      // (its conditions text that went is only left out)
+      const next = { ...st, reactants: sw(st.reactants), products: sw(st.products) };
+      for (const p of parts) if (st[p]) next[p] = st[p]!.filter((x) => !outside.has(x));
+      doc.updateArrow(r.id, { step: next });
+    }
+  }
   const sw = (xs: string[]) => {
     let put = false;
     return xs.flatMap((x) => {
@@ -945,7 +994,7 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
       shapes: f.shapes.filter((s) => !goneShapes.has(s)),
     },
   });
-  swapRefs(doc, frameId, oldRefs, ['c' + cap.id]);
+  swapRefs(doc, frameId, oldRefs, ['c' + cap.id], goneRefs(goneAtoms, goneCaps, goneShapes));
   arrangeSmart(doc, m, frameId);
   return cap.id;
 }
@@ -978,9 +1027,14 @@ export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: numbe
       shapes: f.shapes.filter((s) => !goneShapes.has(s)),
     },
   });
-  swapRefs(doc, frameId, oldRefs, firsts.map((a) => 'a' + a));
+  swapRefs(doc, frameId, oldRefs, firsts.map((a) => 'a' + a), goneRefs(goneAtoms, goneCaps, goneShapes));
   arrangeSmart(doc, m, frameId);
   return true;
+}
+
+/** The refs a step could name a species taken away by: each of its atoms, text boxes and boxes that went. */
+function goneRefs(atoms: ReadonlySet<number>, captions: ReadonlySet<number>, shapes: ReadonlySet<number>): Set<string> {
+  return new Set([...[...atoms].map((a) => 'a' + a), ...[...captions].map((c) => 'c' + c), ...[...shapes].map((s) => 's' + s)]);
 }
 
 /** The Smart Scheme a dashed species box is in. */
