@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Hidden structures (a ChemDraw object hidden in the Selection Pane) stay in written files and the
-// Library: only whole-drawing canvas commands leave them out (follow-up to coordinators #1237).
+// Hidden structures (a ChemDraw object hidden in the Selection Pane) stay in written files: only
+// whole-drawing canvas commands, Find Structure in Files and Add Numbered leave them out (follow-up
+// to coordinators #1237; outside review of PR #1202).
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { docToScene, writeKetFile, writeMrvFile } from '../src/io/chem-formats';
@@ -22,7 +23,7 @@ function propane(doc: Doc, x: number, y: number, hidden: boolean): number[] {
   return ids;
 }
 
-describe('files and the Library keep a hidden structure', () => {
+describe('files keep a hidden structure', () => {
   it('writes a hidden structure into MRV and KET files beside a shown one', () => {
     const doc = new Doc();
     propane(doc, 0, 0, false);
@@ -32,11 +33,11 @@ describe('files and the Library keep a hidden structure', () => {
     expect((writeMrvFile(doc).text.match(/<molecule\b/g) ?? []).length).toBe(2);
   });
 
-  it('lists a hidden structure among a drawing\'s structures for the Library', () => {
+  it('leaves a hidden structure out of the structures Find Structure in Files and Add Numbered use', () => {
     const doc = new Doc();
-    propane(doc, 0, 0, false);
+    const shown = propane(doc, 0, 0, false);
     propane(doc, 200, 0, true);
-    expect(structuresIn(doc)).toHaveLength(2);
+    expect(structuresIn(doc).map((s) => s.atoms.sort((a, b) => a - b))).toEqual([shown]);
   });
 
   it('still leaves the hidden structure out of the scheme items canvas commands use', () => {

@@ -61,10 +61,14 @@ const labelText = (doc: Doc, caption: number | undefined): string | undefined =>
   return t || undefined;
 };
 
-/** Each structure in a drawing (its atoms, and the compound number under it), largest first. */
+/**
+ * Each shown structure in a drawing (its atoms, and the compound number under it), largest first.
+ * A hidden one is left out: Find Structure in Files would go to atoms no one can see (and Delete
+ * would then remove them), and Add Numbered would add a structure the Library can't show.
+ */
 export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
   if (!doc.atoms.size) return [];
-  const items = schemeItems(doc, plainMeasure(doc), { keepHidden: true });
+  const items = schemeItems(doc, plainMeasure(doc));
   const labels = labelsOf(items, new Set(), doc, doc.style.bondLength || 14.4);
   const out: { atoms: number[]; label?: string }[] = [];
   for (const it of items) {
