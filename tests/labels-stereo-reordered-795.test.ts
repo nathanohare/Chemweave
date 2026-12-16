@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { addNicknames, labelAtomAt, labelDonates, labelGraph, removeNickname, type MiniGraph } from '../src/chem/labels';
+import { addNicknames, isocyanideLabel, labelAtomAt, labelDonates, labelGraph, removeNickname, type MiniGraph } from '../src/chem/labels';
 import { expandSmiles, expandWithMolblock, miniSmiles, oneBondSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { writeMolFile } from '../src/io/chem-formats';
@@ -370,5 +370,103 @@ describe('review fixes: edge cases of the stereo kept in a label', () => {
     const lab = [...back.doc.atoms.values()].find((a) => a.label === 'Xq')!.id;
     expand(back.doc, lab);
     expect(engine(back.doc).smiles).toBe(canon('Cl[C@@H](C)c1ccccc1'));
+  });
+});
+
+describe('second review fixes: isocyanides, labels read backwards, a donor line on a metal', () => {
+  /** A Pt with a label joined by one line (attach: the character it meets, or none). */
+  const onPt = (label: string, attach?: number) => {
+    const doc = new Doc();
+    let pt = 0, lab = 0;
+    doc.edit('d', () => {
+      const p = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label });
+      doc.addBond(p.id, l.id, 1, 'solid', attach !== undefined ? { endAttach: attach } : {});
+      pt = p.id; lab = l.id;
+    });
+    return { doc, pt, lab };
+  };
+  /** The saved file and the engine's molfile, each as canonical SMILES with its average mass. */
+  const read = (molblock: string): { smiles: string; amw: number } => {
+    const m = RDKit.get_mol(molblock);
+    expect(m).toBeTruthy();
+    const r = { smiles: m.get_smiles(), amw: JSON.parse(m.get_descriptors()).amw };
+    m.delete();
+    return r;
+  };
+
+  // An isocyanide R–N≡C is an L ligand by its terminal C, R–N⁺≡C⁻→M (Crabtree, The Organometallic
+  // Chemistry of the Transition Metals, 6th ed., section 4.1): on one Pt, Pt(0), 12 electrons. The
+  // saved file, the engine's molfile, the count and the label tip all read it so, as the Ligand
+  // Library's tBuNC. Masses from the IUPAC standard atomic weights (CIAAW 2021, Pure Appl. Chem. 2022,
+  // 94, 573: H 1.008, C 12.011, N 14.007, Si 28.085, Pt 195.084): C2H3NPt 236.137, C3H5NPt 250.164,
+  // C7H5NPt 298.208, C4H9NSiPt 294.292, C8H7NPt 312.235 (read as a C–N–C chain, MeNC would be
+  // C2H6NPt, 239.161).
+  it('writes an isocyanide label on a metal as R–N⁺≡C⁻→M, as it counts it', () => {
+    for (const [label, r, amw] of [
+      ['MeNC', 'C', 236.137], ['H3CNC', 'C', 236.137], ['CNMe', 'C', 236.137], ['CH3NC', 'C', 236.137],
+      ['EtNC', 'CC', 250.164], ['C2H5NC', 'CC', 250.164], ['PhNC', 'c1ccccc1', 298.208], ['CNPh', 'c1ccccc1', 298.208],
+      ['Me3SiNC', '[Si](C)(C)C', 294.292], ['p-TolNC', 'c1ccc(C)cc1', 312.235], ['BnNC', 'Cc1ccccc1', 312.235],
+    ] as const) {
+      const { doc, pt, lab } = onPt(label);
+      const want = canon(`[Pt]<-[C-]#[N+]${r}`);
+      const file = read(writeMolFile(doc).text), eng = read(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+      expect([label, file.smiles, eng.smiles]).toEqual([label, want, want]);
+      expect(file.amw).toBeCloseTo(amw, 1);
+      const c = countElectrons(doc, pt)[0];
+      expect([label, c.oxidation, c.electrons, c.l, c.x]).toEqual([label, 0, 12, 1, 0]);
+      expect([label, labelTipBonds(doc, doc.atoms.get(lab)!)]).toEqual([label, [0]]);
+    }
+  });
+
+  // N with two or three groups and a C (Me2NC, Et3NC: a dimethylaminomethyl group read backwards and
+  // the like) is no isocyanide, nor is NC–N≡C written CNCN; only one alkyl, aryl or silyl R on the N
+  it('does not read Me2NC, Et3NC or CNCN as isocyanides', () => {
+    for (const label of ['Me2NC', 'Et2NC', 'Ph2NC', 'Me3NC', 'Et3NC', 'Cp2NC', 'CNCN', 'CNMe2']) expect([label, isocyanideLabel(label)]).toEqual([label, false]);
+    for (const label of ['p-TolNC', 'BnNC', 'iPrNC', 'TolNC']) expect([label, isocyanideLabel(label)]).toEqual([label, true]);
+    // (Me2NC on Pt: a σ-alkyl, Me2N–CH2–Pt, one X; Pt(I), 11 electrons, Crabtree 6th ed., section 2.4)
+    const { doc, pt } = onPt('Me2NC');
+    const c = countElectrons(doc, pt)[0];
+    expect([c.oxidation, c.electrons, c.l, c.x]).toEqual([1, 11, 0, 1]);
+  });
+
+  // A label read backwards keeps each CH2's hydrogens on its own C, written after it: PhCH2O is
+  // benzyloxy, Ph–CH2–O–, an X ligand, not an O with two hydrogens that gives a lone pair;
+  // HOCH2CH2O is 2-hydroxyethoxy, not an aldehyde (Pt(I), 11 electrons, Crabtree 6th ed., section
+  // 2.4). Masses as above with O 15.999: C7H7OPt 302.216, C2H5O2Pt 256.144 (the aldehyde, C2H3O2Pt,
+  // 254.128).
+  it('reads PhCH2O, HOCH2CH2O and H2NCH2Ph with each CH2\'s hydrogens on that C', () => {
+    for (const [label, want, amw] of [['PhCH2O', '[Pt]OCc1ccccc1', 302.216], ['HOCH2CH2O', '[Pt]OCCO', 256.144]] as const) {
+      const { doc, pt } = onPt(label);
+      const file = read(writeMolFile(doc).text), eng = read(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+      expect([label, file.smiles, eng.smiles]).toEqual([label, canon(want), canon(want)]);
+      expect(file.amw).toBeCloseTo(amw, 1);
+      const c = countElectrons(doc, pt)[0];
+      expect([label, c.oxidation, c.electrons, c.l, c.x]).toEqual([label, 1, 11, 0, 1]);
+      expect(labelDonates(label)).toBe(false);
+    }
+    // H2NCH2Ph read from its Ph: the CH2 (atom 6) has its two hydrogens, so a character of it is that
+    // C, and it has no room for a line of its own (only a dative one); the N, atom 7, is the NH2
+    const g = labelGraph('H2NCH2Ph', 1)!;
+    expect([g.atoms[6].z, g.atoms[6].hCount, g.atoms[7].z, g.atoms[7].hCount]).toEqual([6, 2, 7, 2]);
+    expect(labelAtomAt('H2NCH2Ph', 1, 3, 0)).toBe(6);
+    expect(labelAtomAt('H2NCH2Ph', 1, 5, 0)).toBe(6);
+    expect(labelAtomAt('H2NCH2Ph', 1, 3, 1)).toBeNull();
+    // HOCH2CH2O read from its last O: the HO is atom 3, its CH2s atoms 2 and 1
+    expect([0, 1, 2, 5].map((at) => labelAtomAt('HOCH2CH2O', 1, at, 0))).toEqual([3, 3, 2, 1]);
+  });
+
+  // A single line from a metal to the O of CH2OH or the N of CH2NH2 is that atom's lone pair (Miessler,
+  // Inorganic Chemistry, 5th ed., ch. 9): the label tip, the saved file and the count all say L,
+  // Pt(0), 12 electrons. Masses as above: CH4OPt 227.126, CH5NPt 226.142.
+  it('counts a line to the O of CH2OH or the N of CH2NH2 as the L the tip and the file show', () => {
+    for (const [label, want, amw] of [['CH2OH', 'C[OH]->[Pt]', 227.126], ['CH2NH2', 'C[NH2]->[Pt]', 226.142]] as const) {
+      const { doc, pt, lab } = onPt(label, 3);
+      const file = read(writeMolFile(doc).text);
+      expect([label, file.smiles]).toEqual([label, canon(want)]);
+      expect(file.amw).toBeCloseTo(amw, 1);
+      expect([label, labelTipBonds(doc, doc.atoms.get(lab)!)]).toEqual([label, [0]]);
+      const c = countElectrons(doc, pt)[0];
+      expect([label, c.oxidation, c.electrons, c.l, c.x]).toEqual([label, 0, 12, 1, 0]);
+    }
   });
 });

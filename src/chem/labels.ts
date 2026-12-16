@@ -111,25 +111,57 @@ export function labelHeadGraph(label: string, others = 0): MiniGraph | null {
 
 /**
  * Is the label an isocyanide, R–N≡C, written with its C last (MeNC, H3CNC, C2H5NC, Me3SiNC, PhNC)
- * or first (CNMe, CNPh): an N then a C with nothing on it, and a whole alkyl, aryl or silyl group R
- * on the N's other side (not CH2NC, an isocyanomethyl group joined by its CH2)? Its terminal C gives
+ * or first (CNMe, CNPh): an N then a C with nothing on it, and one whole alkyl, aryl or silyl group R
+ * on the N's other side (not CH2NC, an isocyanomethyl group joined by its CH2; not Me2NC or Et3NC,
+ * with two or three groups on the N; not CNCN, whose R is a cyano group)? Its terminal C gives
  * a metal its lone pair (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed.,
  * section 4.1: isocyanides, CNR, are L ligands like CO).
  */
 export function isocyanideLabel(label: string): boolean {
-  const m = /^(.+)NC$/.exec(label) ?? /^CN(.+)$/.exec(label);
+  return isocyanideR(label) !== null;
+}
+
+/** The R of an isocyanide label (isocyanideLabel), or null. */
+function isocyanideR(label: string): string | null {
+  const last = /^(.+)NC$/.exec(label);
+  const m = last ?? /^CN(.+)$/.exec(label);
   const r = m?.[1];
-  if (!r || /[+\-−]|^H\d*$/.test(r)) return false;
+  // (no charge: a + or −, or a - that isn't a prefix's, the p- of p-Tol or the t- of t-Bu)
+  if (!r || /[+−]|-(?![A-Za-z])|^H\d*$/.test(r)) return null;
+  // (one R: the token next to the N not counted, as the Me2 of Me2NC or the Et3 of Et3NC are; the
+  // hydrogens of C2H5 are that C's own)
+  const toks = tokenize(r);
+  const next = last ? toks[toks.length - 1] : toks[0];
+  if (!next || (next.text !== 'H' && next.count > 1 && (last || next.kind !== 'el'))) return null;
   const g = labelGraph(r, 1);
   const head = g?.atoms[0];
-  if (!g || !head || head.dummy || (head.z !== 6 && head.z !== 14)) return false;
+  if (!g || !head || head.dummy || (head.z !== 6 && head.z !== 14)) return null;
+  // (its atom on the N an alkyl's, aryl's or silyl's: no double or triple bond of its own, the C≡N of CNCN)
+  if (g.bonds.some((b) => (b.a === 0 || b.b === 0) && b.order > 1 && b.order !== 1.5)) return null;
   // (R whole: its first atom, written as an element, full with the bond to the N, and no atom written
   // in it left short; an abbreviation's atoms, Me or Ph, take the hydrogens their SMILES gives them)
   const written = buildLabel(r, 1).written;
   const low = lowestValence(head.z, head.charge);
   const own = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), head.z) + (head.hCount ?? 0) + 1;
-  if (written?.has(0) && !head.aromatic && (low === undefined || own < low)) return false;
-  return !shortLater(g, written);
+  if (written?.has(0) && !head.aromatic && (low === undefined || own < low)) return null;
+  return shortLater(g, written) ? null : r;
+}
+
+/**
+ * An isocyanide label (isocyanideLabel) read as what it is, R–N⁺≡C⁻ from its terminal C, as the
+ * Ligand Library writes tBuNC ([C-]#[N+]C(C)(C)C): the label's atoms for the molfile writer, Expand
+ * Label, the formula and the engine's checks, so they and the electron count (an L ligand by that C)
+ * agree. Null for any other label.
+ */
+function isocyanideGraph(label: string): MiniGraph | null {
+  const r = isocyanideR(label);
+  const g = r === null ? null : labelGraph(r, 1);
+  if (!g) return null;
+  const end = (z: number, charge: number): MiniAtom => ({ z, charge, aromatic: false, dummy: false, hCount: 0 });
+  return {
+    atoms: [end(6, -1), end(7, 1), ...g.atoms],
+    bonds: [{ a: 0, b: 1, order: 3 }, { a: 1, b: 2, order: 1 }, ...g.bonds.map((b) => ({ ...b, a: b.a + 2, b: b.b + 2 }))],
+  };
 }
 
 /**
@@ -2079,7 +2111,21 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
       units.push([it, ...hs]);
       hs = [];
     }
-    return hs.length ? null : units;
+    if (hs.length) return null;
+    // (only where the hydrogens written before each atom can be its own: not on an abbreviation, the
+    // H2 of H2NCH2Ph, nor past an element's lowest valence with its neighbours in the chain and the
+    // bond the label joins by, the H2 of PhCH2O on the O; those are the atom before's, written after
+    // it, as byHand reads them)
+    const room = (u: Item[], k: number) => {
+      const h = u.slice(1).reduce((t, x) => t + ('tok' in x ? x.tok.count : 0), 0);
+      if (!h) return true;
+      const a = u[0];
+      if (!('tok' in a) || a.tok.kind !== 'el') return 'group' in a;
+      const low = a.tok.count > 1 || a.tok.charge ? undefined : lowestValence(elementNumber(a.tok.text) ?? 0);
+      const near = (k > 0 ? 1 : 0) + (k < units.length - 1 ? 1 : ext);
+      return low === undefined || h + near <= low;
+    };
+    return units.every(room) ? units : null;
   };
   const byHand = (): Item[][] | null => {
     const units: Item[][] = [];
@@ -2372,6 +2418,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
       r.g = { atoms: [...cation.g.atoms, ...ga.atoms], bonds: ga.bonds.map((b) => ({ ...b, a: b.a + off, b: b.b + off })) };
       r.over = anion.overValent().map((o) => ({ ...o, atom: o.atom + off }));
     }
+    items = null;
+  } else if (!nick && ext <= 1 && (r.g = isocyanideGraph(label))) {
+    // (an isocyanide, MeNC or CNPh: R–N⁺≡C⁻ joined by its C, as tBuNC from the Ligand Library)
     items = null;
   } else if (!nick) {
     items = groupItems(formulaGroups(tokenize(label)));
