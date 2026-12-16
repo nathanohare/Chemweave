@@ -125,11 +125,17 @@ export const SLIDE_TEMPLATES: SlideTemplate[] = [
 /** Names templates had before (a deck saved then keeps the old name in its master): the name now. */
 const FORMER_TEMPLATE_NAMES: Record<string, string> = { Oxford: 'Academic Navy', 'Cambridge Blue': 'Sage Green' };
 
-/** The saved template name, updated for renamed built-in templates. */
-export function templateName(name: string, custom?: boolean): string;
-export function templateName(name: string | undefined, custom?: boolean): string | undefined;
-export function templateName(name: string | undefined, custom = false): string | undefined {
+/**
+ * The saved template name, updated for renamed built-in templates. A deck saved before the file
+ * said whether its theme is one of the person's own (`custom` undefined) may have a theme of their
+ * own with a former name (Oxford): when `mine` (the names of their themes) has that name, it is
+ * theirs and keeps it.
+ */
+export function templateName(name: string, custom?: boolean, mine?: readonly string[]): string;
+export function templateName(name: string | undefined, custom?: boolean, mine?: readonly string[]): string | undefined;
+export function templateName(name: string | undefined, custom?: boolean, mine?: readonly string[]): string | undefined {
   if (custom) return name;
+  if (custom === undefined && name !== undefined && mine?.includes(name)) return name;
   return name !== undefined && Object.prototype.hasOwnProperty.call(FORMER_TEMPLATE_NAMES, name) ? FORMER_TEMPLATE_NAMES[name] : name;
 }
 
@@ -146,6 +152,7 @@ export function applyTemplate(m: Master, t: SlideTemplate): Master {
     fill: undefined,
     template: t.name,
     templateCustom: t.group === 'Mine',
+    formerTemplate: undefined,
     // and its look takes the place of a PowerPoint template's artwork and theme
     art: undefined,
   };

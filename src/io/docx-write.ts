@@ -35,7 +35,7 @@ import { fromDataUrl } from '../render/images';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { BOX_PAD, COL_GAP, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
+import { BOX_PAD, COL_GAP, emptyContents, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
@@ -50,7 +50,7 @@ import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRun
 import { MATH_STRUCTURES, toOmml } from '../document/math';
 import { documentMeasure } from '../text/font-measure';
 import { arialWidth } from '../text-metrics';
-import { PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } from '../table';
+import { NOTE_SCALE, PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } from '../table';
 import { connectorSpPr, flipAttrs, geoGeomXml, geoSpPr, xfrm } from './pptx-write';
 import { geoDef } from '../design/geo';
 import { shapeOrder } from '../objects';
@@ -65,7 +65,10 @@ import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
+import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
+import { placeholderPicture } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
+
 
 export interface DocxDeps {
   /** A drawing's picture for Word: PNG bytes, an SVG Word shows instead when it can, and its own size in points. */
@@ -1751,12 +1754,13 @@ class DocxWriter {
     try {
       ({ mime, bytes } = await this.wordPicture(fromDataUrl(o.src)));
     } catch {
+      this.deps.warn?.(PICTURE_LOST_NOTE);
       return '';
     }
     const size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
     let ext = MIME_EXT[mime];
     if (!ext || ext === 'svg') {
-      if (mime !== 'image/svg+xml' || !this.deps.svgToPng) return '';
+      if (mime !== 'image/svg+xml' || !this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
       const k = 300 / 72;
       const png = await this.svgPng(bytes, size, k);
       if (!png) return '';
@@ -1767,10 +1771,41 @@ class DocxWriter {
     try {
       part = embeddedPart(e);
     } catch {
+      this.deps.warn?.(PICTURE_LOST_NOTE);
       return '';
     }
     const img = this.media(main, bytes, ext);
     return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
+  }
+
+  /**
+   * A drawing's picture from the `picture` dependency. When it throws, or gives nothing for a drawing with something in it, a
+   * light gray stand-in at the drawing's size is made (said so, once), so the drawing stays in the file with its editable
+   * chemistry and opens again here; never an aborted save. Null only for a drawing with nothing in it and no picture.
+   */
+  private drawingPictures = new WeakMap<object, ReturnType<DocxDeps['picture']>>();
+  private drawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
+    // (asked for once for a drawing, whether it goes in as a ChemDraw object or, when that can't be, as a picture: the converter runs once and the note is said once)
+    let got = this.drawingPictures.get(o);
+    if (!got) { got = this.makeDrawingPicture(o); this.drawingPictures.set(o, got); }
+    return got;
+  }
+
+  private async makeDrawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
+    let pic: Awaited<ReturnType<DocxDeps['picture']>> = null;
+    try {
+      pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
+    } catch { pic = null; }
+    if (pic) return pic;
+    // (a figure still waiting for its structures has nothing to show)
+    if (emptyContents(o.contents)) return null;
+    this.deps.warn?.(PICTURE_STANDIN_NOTE);
+    return placeholderPicture(o.contents, o.frame);
+  }
+
+  /** A drawing's SMILES for its alternative text; null when there is none or the converter fails (it throws at once or rejects: never an aborted save). */
+  private async smilesOf(contents: Contents, style: DocStyle): Promise<string | null> {
+    try { return await this.deps.smiles?.(contents, style) ?? null; } catch { return null; }
   }
 
   /** An SVG picture as a PNG `size` big at `k` pixels a point; null (said so) where it can't be drawn, so that one picture is left out and the file is saved without it. */
@@ -1778,7 +1813,7 @@ class DocxWriter {
     try {
       return await this.deps.svgToPng!(new TextDecoder().decode(svg), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
     } catch {
-      this.deps.warn?.('A picture that could not be drawn was left out.');
+      this.deps.warn?.(PICTURE_LOST_NOTE);
       return null;
     }
   }
@@ -1825,9 +1860,9 @@ class DocxWriter {
     }
     for (const n of notes) if (n) this.deps.warn?.(`${n[0].toUpperCase()}${n.slice(1).replace(/\.?$/, '.')}`);
     if (!cdx) return null;
-    const pic = await this.deps.picture(o.contents, t.drawingStyle, o.frame);
+    const pic = await this.drawingPicture(o);
     if (!pic) return null;
-    const smiles = await this.deps.smiles?.(o.contents, t.drawingStyle).catch(() => null) ?? null;
+    const smiles = await this.smilesOf(o.contents, t.drawingStyle);
     const alt = o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) || '';
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale ?? 1, this.textW);
@@ -1851,7 +1886,8 @@ class DocxWriter {
   /** A picture's bytes as Word can hold them: a WebP one as PNG (its type unknown, so left out, when it can't be made one). */
   private async wordPicture(p: { mime: string; bytes: Uint8Array }): Promise<{ mime: string; bytes: Uint8Array }> {
     if (!AS_PNG.has(p.mime)) return p;
-    const png = this.deps.pictureToPng ? await this.deps.pictureToPng(p.bytes, p.mime).catch(() => null) : null;
+    let png: Uint8Array | null = null;
+    try { png = this.deps.pictureToPng ? await this.deps.pictureToPng(p.bytes, p.mime) : null; } catch { png = null; }
     return png ? { mime: 'image/png', bytes: png } : { mime: '', bytes: p.bytes };
   }
 
@@ -1872,7 +1908,7 @@ class DocxWriter {
     // a diagram in the document's own text: Word gets its shapes as a group (the picture for older Words)
     let group: ((docPr: string) => string) | null = null;
     if (o.kind === 'drawing') {
-      const pic = await this.deps.picture(o.contents, t.drawingStyle, o.frame);
+      const pic = await this.drawingPicture(o);
       if (!pic) return '';
       if (main === 'word/document.xml' && pic.x !== undefined && pic.y !== undefined) {
         const kids = diagramShapesXml(o.contents, t.drawingStyle);
@@ -1896,22 +1932,25 @@ class DocxWriter {
         if (crop) size = { w: size.w * (1 - crop.l - crop.r), h: size.h * (1 - crop.t - crop.b) };
       }
       name = `${DRAWING_NAME} ${id}`;
-      smiles = await this.deps.smiles?.(o.contents, t.drawingStyle).catch(() => null) ?? null;
+      smiles = await this.smilesOf(o.contents, t.drawingStyle);
     } else if (o.kind === 'picture') {
       let mime: string, bytes: Uint8Array;
       try {
         ({ mime, bytes } = await this.wordPicture(fromDataUrl(o.src)));
       } catch {
+        this.deps.warn?.(PICTURE_LOST_NOTE);
         return '';
       }
       const ext = MIME_EXT[mime];
-      if (!ext) return '';
+      if (!ext) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
       size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
       // what Word can't show live goes in worked in, with the original as the picture's layer
-      const baked = bakedPart(o.fx) && this.deps.bakePicture ? await this.deps.bakePicture(o).catch(() => null) : null;
+      let baked: Uint8Array | null = null;
+      // (a picture that can't be worked in is saved as it is: a converter that throws at once, not only one that rejects, is no aborted save)
+      if (bakedPart(o.fx) && this.deps.bakePicture) { try { baked = await this.deps.bakePicture(o); } catch { baked = null; } }
       if (ext === 'svg') {
         // Word shows the SVG; older versions the PNG beside it
-        if (!this.deps.svgToPng) return '';
+        if (!this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
         const k = 300 / 72;
         const png = await this.svgPng(bytes, size, k);
         if (!png) return '';
@@ -2034,7 +2073,7 @@ class DocxWriter {
       rows.push(`<w:tr>${r < tab.head ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells.join('')}</w:tr>`);
     });
     const titlePara = tab.title?.length ? cellPara(tab.title, undefined, 'left') : '';
-    const notesPara = tab.notes?.length ? cellPara(tab.notes, undefined, 'left', 0.8) : '';
+    const notesPara = tab.notes?.length ? cellPara(tab.notes, undefined, 'left', NOTE_SCALE) : '';
     const tbl = `<w:tbl>${tblPr}${grid}${rows.join('')}</w:tbl>`;
     // with a print of how its text looks as written, to tell whether Word changed it (native-print.ts)
     const el = fragment(tbl);
@@ -2927,7 +2966,8 @@ function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: 
     instr = ' FORMCHECKBOX ';
   } else if (o.type === 'drop') {
     const items = (o.items ?? []).slice(0, 25);
-    const at = Math.max(0, items.indexOf(o.value ?? ''));
+    // (no choice is the first entry, as formShown shows it; a blank choice is the blank entry)
+    const at = o.value === undefined ? 0 : Math.max(0, items.indexOf(o.value));
     kindXml = `<w:ddList>${at ? `<w:result w:val="${at}"/>` : ''}${items.map((x) => `<w:listEntry w:val="${xml(x)}"/>`).join('')}</w:ddList>`;
     instr = ' FORMDROPDOWN ';
   } else {

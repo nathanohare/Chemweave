@@ -8,6 +8,7 @@
 import { Doc } from '../model';
 import { ACS_1996, type DocStyle } from '../style';
 import { recordPicture } from '../render/picture';
+import { bakedPart } from '../render/picture-fx';
 import { cliMeasure, cliBundledFaces } from './png-fonts';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml } from '../io/cdx';
@@ -17,6 +18,7 @@ import { FIGURE_MARGIN } from '../document/figures';
 import { defaultMaster, WIDE } from '../deck/deck';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../document/document';
 import * as rt from '../richtext';
+import { zipHas } from '../io/ooxml';
 import { installDom, molToSmiles } from './engine';
 import { picturePng, svgPng } from './png';
 import type { Drawing, Written } from './ops';
@@ -27,6 +29,19 @@ export const OFFICE_FORMATS = ['pptx', 'docx'] as const;
 export type OfficeFormat = (typeof OFFICE_FORMATS)[number];
 
 export const isOffice = (ext: string): ext is OfficeFormat => (OFFICE_FORMATS as readonly string[]).includes(ext);
+
+/**
+ * Office files read here besides the two formats written: macro-enabled files, templates and slide shows, which are
+ * the same packages as .pptx and .docx with another extension (the app opens them the same way: SLIDES_OPEN_ONLY in
+ * src/io/files.ts, DOC_OPEN_ONLY in src/io/doc-sniff.ts, less the old binary .doc).
+ */
+export const OFFICE_READ_ONLY = ['pptm', 'potx', 'potm', 'ppsx', 'ppsm', 'docm', 'dotx', 'dotm'] as const;
+
+/** Which reader a file's extension names, PowerPoint's (pptx) or Word's (docx), or null when neither reads it. */
+export function officeKindOf(ext: string): OfficeFormat | null {
+  if (isOffice(ext)) return ext;
+  return (OFFICE_READ_ONLY as readonly string[]).includes(ext) ? (ext.startsWith('p') ? 'pptx' : 'docx') : null;
+}
 
 /** The Office formats as the list of formats written says them. */
 export const OFFICE_OUT_FORMATS: { format: OfficeFormat; about: string }[] = [
@@ -56,10 +71,24 @@ function pictures(o: OfficeOptions): OfficePictureDeps {
   };
 }
 
+/**
+ * What to tell about the pictures in a drawing that have Picture Format settings Office can't work
+ * out itself (a removed background, sharpening: bakedPart): Node has no canvas to work them in (the app
+ * bakes them into the picture PowerPoint and Word show, bakePicture), so such a picture is saved as the
+ * original photo with its settings kept beside it, and shows whole in Office until the file is opened and
+ * saved in the app. The other settings (brightness, contrast, recolor, a shape) are written as Office's
+ * own, and need no note.
+ */
+export function pictureSettingsNotes(doc: Doc): string[] {
+  let n = 0;
+  for (const s of doc.shapes.values()) if (s.kind === 'picture' && bakedPart(s.fx)) n++;
+  return n ? [`${n === 1 ? 'a picture has' : `${n} pictures have`} Picture Format settings (a removed background or sharpening) that the command line cannot work in: ${n === 1 ? 'it is' : 'they are'} saved as the original photo, whole, with the settings kept for Chemweave; open the file in Chemweave and save it again to work them in`] : [];
+}
+
 /** A drawing on one blank wide slide, as a PowerPoint file. */
 async function pptxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const { writePptx } = await import('../io/pptx-write');
-  const notes: string[] = [];
+  const notes: string[] = pictureSettingsNotes(d.doc);
   const box = recordPicture(d.doc, 0, undefined, cliMeasure)?.box;
   if (box && (box.x1 < 0 || box.y1 < 0 || box.x2 > WIDE.w || box.y2 > WIDE.h)) notes.push(`part of the drawing is off the ${WIDE.w} × ${WIDE.h} pt slide; it is saved where it is`);
   // (the slide master's drawing style is the drawing's own, so the slide keeps its bond lengths, fonts and colors)
@@ -76,7 +105,7 @@ async function docxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const para = paraFromStyle(base.styles.Normal, {});
   const { scale, rot, flipH, flipV } = d.figureTransform ?? {};
   const t: DocText = { ...base, drawingStyle: { ...d.doc.style }, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [para], objects: { 1: { kind: 'drawing', contents: d.doc.contents(), scale, rot, flipH, flipV } } };
-  const notes: string[] = [];
+  const notes: string[] = pictureSettingsNotes(d.doc);
   const data = await writeDocx(t, { ...docxDepsWith(pictures(o)), warn: (w) => { if (!notes.includes(w)) notes.push(w); } }, d.name);
   return { data, notes };
 }
@@ -110,7 +139,9 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
   };
   const ext = /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
   const out: Drawing[] = [];
-  if (ext === 'pptx') {
+  // (read by what the package holds, as the app opens a file, whatever its name says: a PowerPoint package named .docx is read as slides; the extension decides only when the package shows neither)
+  const kind = zipHas(bytes, 'word/document.xml') ? 'docx' : zipHas(bytes, 'ppt/presentation.xml') ? 'pptx' : officeKindOf(ext);
+  if (kind === 'pptx') {
     const { readPptx } = await import('../io/pptx-read');
     const r = readPptx(bytes);
     for (const w of r.warnings) warnings.push(w);

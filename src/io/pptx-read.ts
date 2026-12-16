@@ -29,7 +29,8 @@ import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, by
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
-import { isFileId, readCdxml } from './cdxml';
+import { readCdxml, soundOrbitalTag } from './cdxml';
+import { orbitalIdSource } from '../chem/orbitals';
 import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
 import type { Embedded } from '../document/document';
@@ -59,6 +60,7 @@ import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objec
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
+import { placeholderPng } from './picture-placeholder';
 import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { readMasterHF } from '../deck/notes-pages';
@@ -78,7 +80,7 @@ import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
 import { depthCentres } from '../chem/ring-views';
-import { possibleStereocentres, stereoAnchor } from '../chem/stereo';
+import { possibleStereocentres, stereoAnchor, stereoSense } from '../chem/stereo';
 import { plainMeasure } from '../chem/reaction';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
@@ -192,7 +194,8 @@ const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide 
 function chiralShown(doc: Doc, before: number): boolean {
   for (const b of doc.bonds.values()) {
     if (b.a1 < before || b.a2 < before) continue;
-    if (b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') return true;
+    // (only on a single bond, or a 1½ one the molfile writer writes single: a wedge on a double bond says nothing of a configuration, stereoSense)
+    if ((b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') && stereoSense(b) !== null) return true;
   }
   // (a plain bold or dashed bond is a line weight, unless the engine reads it for a centre: a
   // Haworth ring's front edge, #321 on #1148)
@@ -268,6 +271,33 @@ function unwrapAlt(list: Element[], depth = 0): Element[] {
     out.push(...unwrapAlt(kids(branch), depth + 1));
   }
   return out;
+}
+
+/**
+ * Whether an element is in an mc:Fallback whose mc:Choice holds the equation (the picture for programs
+ * that don't know the choice; its text is the choice's again). Text in a Fallback beside a Choice with
+ * no equation in it is the only text there is, and counts.
+ */
+function inFallback(el: Element): boolean {
+  let child: Element = el;
+  for (let p = el.parentElement, n = 0; p && n < 10000; child = p, p = p.parentElement, n++) {
+    if (p.localName !== 'AlternateContent' || child.localName !== 'Fallback') continue;
+    return kids(p).some((c) => c.localName === 'Choice' && c.getElementsByTagNameNS(NS_A14, 'm').length > 0);
+  }
+  return false;
+}
+
+/**
+ * Whether an equation (a14:m) is in a paragraph of a text body, looking through the
+ * mc:AlternateContent that may hold the paragraph (its mc:Choice) as well as the run's place.
+ */
+function inTxBody(m: Element): boolean {
+  let p = m.parentElement;
+  while (p && p.localName !== 'p') p = p.parentElement;
+  p = p?.parentElement ?? null;
+  // (up out of the choices: Choice, AlternateContent, and so on, bounded by the markup's own depth)
+  for (let n = 0; p && (p.localName === 'Choice' || p.localName === 'Fallback' || p.localName === 'AlternateContent') && n < 32; n++) p = p.parentElement;
+  return p?.localName === 'txBody';
 }
 
 /** A text body's paragraphs, those inside an mc:AlternateContent too. */
@@ -506,9 +536,19 @@ class Reader {
     if (ours) {
       try {
         const { artIds, print, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
-        // (a built-in template renamed since the file was saved: its name now)
-        this.ourMaster = typeof rest.template === 'string'
-          ? { ...rest, template: templateName(rest.template, rest.templateCustom) }
+        // (a built-in template renamed since the file was saved: its name now; for a deck saved before the file said
+        // whether its theme is the person's own, the former name too: a theme of theirs may have it, and the Slide
+        // Templates window, which knows their themes, settles it)
+        const now = typeof rest.template === 'string' ? templateName(rest.template, rest.templateCustom) : undefined;
+        // (a former name kept in the file is taken only when it is a name that is renamed to the template: a text, as
+        // a file's own is not ours to trust, and one that this reading would have renamed itself)
+        const kept = rest.formerTemplate;
+        delete rest.formerTemplate;
+        const former = rest.templateCustom === undefined && now !== undefined
+          ? (now !== rest.template ? rest.template : typeof kept === 'string' && kept !== now && templateName(kept) === now ? kept : undefined)
+          : undefined;
+        this.ourMaster = now !== undefined
+          ? { ...rest, template: now, ...(former !== undefined ? { formerTemplate: former } : {}) }
           : rest;
         this.artIds = artIds && typeof artIds === 'object' ? artIds : null;
         this.masterPrint = print && typeof print === 'object' ? print : null;
@@ -1051,6 +1091,7 @@ class Reader {
           this.element(part, null, el, IDENTITY, doc);
         }
         this.resolveStereoGroups(doc);
+        groupsNumbered(doc);
         this.placeTables(doc);
         this.stackAsPlaced(doc);
       });
@@ -1149,6 +1190,7 @@ class Reader {
     doc.bulk(() => {
       this.tree(s, layout, s.tree, IDENTITY, doc);
       this.resolveStereoGroups(doc);
+      groupsNumbered(doc);
       ownGroupsAlone(doc, this.ownGroups);
       this.placeTables(doc);
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
@@ -1655,20 +1697,31 @@ class Reader {
     });
     // text typed beside an equation in the same box ("+c" after it): the box comes in as text,
     // with room left where each equation is, and the equation goes in that room
-    const words = Array.from(sp.getElementsByTagNameNS(NS.a, 't')).filter((x) => !x.closest('oMath, oMathPara') && (x.textContent ?? '').trim());
-    if (words.length && made.every((e) => e.m.closest('p')?.parentElement?.localName === 'txBody')) {
+    const words = Array.from(sp.getElementsByTagNameNS(NS.a, 't')).filter((x) => !x.closest('oMath, oMathPara') && !inFallback(x) && (x.textContent ?? '').trim());
+    const beside = words.length > 0 && made.every((e) => inTxBody(e.m));
+    // (the turn the text has beside the equations, when that is not the box's: set below)
+    let tilt: number | undefined;
+    if (beside) {
       this.inlineMath = { list: made.map((e) => ({ w: e.w, h: e.h, m: e.m })), at: made.map(() => null) };
       this.shape(s, layout, sp, t, doc);
       const at = this.inlineMath.at;
       this.inlineMath = null;
+      // (in a turned box the text is turned about the box's middle, so its places are too: ECMA-376 Part 1, 20.1.7.6 xfrm)
+      // (and text running down or up is a quarter turn more: the box it is read in is turned that much, as the caption's is)
+      const vert = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
+      const quarter = vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
+      const boxRot = normDegrees((turn(frame).rot ?? 0) + quarter);
+      if (quarter) tilt = boxRot;
       made.forEach((e, i) => {
         const a = at[i];
-        if (a) boxes[i] = { x1: a.x, y1: a.y - e.h / 2, x2: a.x + e.w, y2: a.y + e.h / 2 };
+        if (!a) return;
+        const mid = boxRot ? turnAbout({ x: a.x + e.w / 2, y: a.y }, { x: cx, y: cy }, boxRot) : { x: a.x + e.w / 2, y: a.y };
+        boxes[i] = { x1: mid.x - e.w / 2, y1: mid.y - e.h / 2, x2: mid.x + e.w / 2, y2: mid.y + e.h / 2 };
       });
     }
     // (several in a turned box: their places turned with it about its middle, each turned as it is)
     const rot = turn(frame).rot;
-    if (rot && made.length > 1 && !(words.length && made.every((e) => e.m.closest('p')?.parentElement?.localName === 'txBody'))) {
+    if (rot && made.length > 1 && !beside) {
       const a = rot * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
       boxes.forEach((b, i) => {
         const bx = (b.x1 + b.x2) / 2 - cx, by = (b.y1 + b.y2) / 2 - cy;
@@ -1679,7 +1732,7 @@ class Reader {
     }
     made.forEach((e, i) => {
       const box = boxes[i];
-      doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(e.math, arialMeasure), px: { w: Math.round(e.nat.w), h: Math.round(e.nat.h) }, math: e.math, ...turn(frame) });
+      doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(e.math, arialMeasure), px: { w: Math.round(e.nat.w), h: Math.round(e.nat.h) }, math: e.math, ...(tilt !== undefined ? turn({ rot: tilt }) : turn(frame)) });
     });
     return true;
   }
@@ -2238,6 +2291,8 @@ class Reader {
     const target = this.r.rels(from).get(rAttr(kid(pic, 'blipFill', 'blip'), 'embed') ?? '')?.target;
     const png = target && /\.png$/i.test(target) ? this.r.bytes(target) : null;
     if (!svg || !png) return;
+    // (the gray stand-in a save wrote where a picture could not be made is never kept: the next save draws the structure again)
+    if (sameBytes(png, placeholderPng())) return;
     const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((x) => x.id >= mark).map((x) => x.id));
     this.picPending.push({ sel: { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, svg, png, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 } });
   }
@@ -2537,6 +2592,8 @@ class Reader {
     const a = saved?.a;
     if (!a || !a.tail || !a.head) return false;
     const arrow: Omit<Arrow, 'id'> = { ...a };
+    // (as for a design shape's: an id in the tag is not the arrow's id here)
+    delete (arrow as { id?: number }).id;
     // its line recoloured, made thicker or dashed in PowerPoint (in files with a print of the line
     // as written: native-print.ts): PowerPoint's colour, width and dashes
     const spPr = kid(el, 'spPr');
@@ -2691,7 +2748,9 @@ class Reader {
       let sh: Omit<Shape, 'id'> | null = dragged ? null : theirGeom;
       if (!sh) {
         sh = { ...saved.s, ...where, kind: 'geo' } as Omit<Shape, 'id'>;
-        if (sh.orb) sh.orb = soundOrbital(sh.orb);
+        // (the writer leaves the shape's id out of its tag; one found there is not taken: it would be the shape's id here, which a second shape or a temporary one may have)
+        delete (sh as { id?: number }).id;
+        if (sh.orb) { const orb = soundOrbital(sh.orb); if (orb) sh.orb = orb; else delete sh.orb; }
         // (flipped as PowerPoint has it now)
         delete sh.flipH;
         delete sh.flipV;
@@ -3504,7 +3563,9 @@ class Reader {
       for (const k of pieces) {
         if (k.localName === 'br') {
           runs.push({ text: '\n' });
-          paras.push(list ? { ...para, cont: true } : { ...para });
+          // (a line of the same paragraph, not a paragraph of its own: no space between the lines, as one set
+          // in PowerPoint's a:br, ECMA-376 Part 1, 21.1.2.2.1; `soft` is how a line break is kept here)
+          paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true });
           continue;
         }
         // an equation in text that isn't placed as one (a table cell's) comes in as its text, as Word's reader does
@@ -3974,6 +4035,86 @@ function bulletChar(ch: string, font: string): string {
 }
 
 /**
+ * Where the numbers of groups new to the slide start while it is read (2^30: above every number a
+ * file's tags may keep, ids being held below 2^31); groupsNumbered gives each its real number.
+ * A number a tag keeps is a whole number from 1 up to this one (savedGroup); any other is dropped.
+ */
+const FRESH_GROUP = 2 ** 30;
+const savedGroup = (g: unknown): g is number => typeof g === 'number' && Number.isInteger(g) && g >= 1 && g < FRESH_GROUP;
+
+/** The provisional numbers handed out so far on each drawing being read, and the next one (a counter: a number from a tag can be too large to add 1 to). */
+const provisional = new WeakMap<Doc, { next: number; given: Set<number>; things: Set<string> }>();
+
+/**
+ * The groups that came in with no number of their own (made in PowerPoint, or whose tags lost it)
+ * numbered after every number saved on the slide, in the order they were read. Done when the
+ * whole slide is read, so a group saved here keeps its number whatever was read before it
+ * (ECMA-376 says nothing of group numbers: they are Chemweave's own, kept in its tags). A number in
+ * a tag that is not a whole number from 1 up to FRESH_GROUP, and is not one handed out here, is dropped.
+ */
+function groupsNumbered(doc: Doc): void {
+  const maps = [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[];
+  const given = provisional.get(doc);
+  const kinds = ['a', 'c', 'r', 's'];
+  let top = 0;
+  const fresh = new Set<number>();
+  const drop: [number, number][] = [];
+  maps.forEach((m, k) => {
+    for (const e of m.values()) {
+      if (e.grp === undefined) continue;
+      if (savedGroup(e.grp)) { if (e.grp > top) top = e.grp; } else if (given?.given.has(e.grp) && given.things.has(kinds[k] + e.id)) fresh.add(e.grp); else drop.push([k, e.id]);
+    }
+  });
+  for (const [k, id] of drop) {
+    if (k === 0) doc.updateAtom(id, { grp: undefined });
+    else if (k === 1) doc.updateCaption(id, { grp: undefined });
+    else if (k === 2) doc.updateArrow(id, { grp: undefined });
+    else doc.updateShape(id, { grp: undefined });
+  }
+  provisional.delete(doc);
+  if (!fresh.size) return;
+  const to = new Map([...fresh].sort((p, q) => p - q).map((g, i) => [g, top + 1 + i] as const));
+  const mine = (e: { grp?: number }) => (e.grp === undefined ? undefined : to.get(e.grp));
+  for (const a of [...doc.atoms.values()]) { const g = mine(a); if (g !== undefined) doc.updateAtom(a.id, { grp: g }); }
+  for (const c of [...doc.captions.values()]) { const g = mine(c); if (g !== undefined) doc.updateCaption(c.id, { grp: g }); }
+  for (const r of [...doc.arrows.values()]) { const g = mine(r); if (g !== undefined) doc.updateArrow(r.id, { grp: g }); }
+  for (const sh of [...doc.shapes.values()]) { const g = mine(sh); if (g !== undefined) doc.updateShape(sh.id, { grp: g }); }
+}
+
+/**
+ * Orbitals of the groups put into one group that carry the same orbital number (two tagged orbitals
+ * copied and grouped in PowerPoint both keep theirs) are given numbers of their own, as the parts
+ * of one group are told apart by orbital number (chem/orbitals.ts orbitalParts). Run before the
+ * parts take their new group, which says what group each was in.
+ */
+function separateOrbitals(doc: Doc, shapes: Shape[]): void {
+  // (an orbital of one shape, in no group, is a group of its own)
+  const where = (sh: Shape) => sh.grp ?? `shape${sh.id}`;
+  const groupsOf = new Map<number, Set<number | string>>();
+  for (const sh of shapes) {
+    const id = sh.orb?.id;
+    if (id === undefined) continue;
+    const g = groupsOf.get(id);
+    if (g) g.add(where(sh)); else groupsOf.set(id, new Set([where(sh)]));
+  }
+  if (![...groupsOf.values()].some((g) => g.size > 1)) return;
+  const used: number[] = [];
+  for (const x of doc.shapes.values()) if (x.orb?.id !== undefined) used.push(x.orb.id);
+  const next = orbitalIdSource(used);
+  const renumbered = new Map<string, number>();
+  for (const sh of shapes) {
+    const id = sh.orb?.id;
+    if (id === undefined || groupsOf.get(id)!.size < 2) continue;
+    // (the first group keeps the number)
+    if (where(sh) === [...groupsOf.get(id)!][0]) continue;
+    const key = `${where(sh)}|${id}`;
+    let n = renumbered.get(key);
+    if (n === undefined) renumbered.set(key, (n = next()));
+    doc.updateShape(sh.id, { orb: { ...sh.orb!, id: n } });
+  }
+}
+
+/**
  * Everything added to a drawing since `mark` put in one group of its own, when it is two things or
  * more. Its number when that is the one it was saved with (else null).
  */
@@ -3989,17 +4130,35 @@ function groupNew(doc: Doc, mark: number): number | null {
     for (const x of doc.fragmentOf(a.id)) seen.add(x);
   }
   if (things < 2) return null;
-  let top = 0;
-  for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { grp?: number }>[]) for (const e of m.values()) if (e.grp !== undefined && e.grp > top) top = e.grp;
+  // (a group with no number of its own gets one that can't be a saved number for now, and its real one
+  // once the whole slide is read, groupsNumbered: one read before a tagged group would take that
+  // group's number and move it, so the second save would differ)
   // (a group saved here keeps its number, which its things' tags have (a structure's drawing may
   // not), while nothing outside it has that number)
   const all = [...atoms, ...captions, ...arrows, ...shapes];
   const marked = all.filter((x) => x.grp !== undefined);
   const was = marked[0]?.grp;
   const inside = new Set<object>(all);
-  const own = was !== undefined && marked.every((x) => x.grp === was)
+  // (a number saved is a whole number of the size a file's tags keep: below the provisional ones)
+  const own = savedGroup(was) && marked.every((x) => x.grp === was)
     && !([doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { grp?: number }>[]).some((m) => [...m.values()].some((e) => e.grp === was && !inside.has(e)));
-  const grp = own ? was : top + 1;
+  let grp: number;
+  if (own) grp = was!;
+  else {
+    // (the next number of a counter of this drawing's, passing any a tag happens to hold: those are held by a thing outside the group)
+    const mine = provisional.get(doc) ?? { next: FRESH_GROUP, given: new Set<number>(), things: new Set<string>() };
+    provisional.set(doc, mine);
+    const held = (g: number) => ([doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { grp?: number }>[]).some((m) => [...m.values()].some((e) => e.grp === g && !inside.has(e)));
+    // bounded: each step passes a number some thing of the drawing holds
+    while (held(mine.next)) mine.next++;
+    grp = mine.next++;
+    mine.given.add(grp);
+    for (const a of atoms) mine.things.add('a' + a.id);
+    for (const c of captions) mine.things.add('c' + c.id);
+    for (const r of arrows) mine.things.add('r' + r.id);
+    for (const sh of shapes) mine.things.add('s' + sh.id);
+  }
+  separateOrbitals(doc, shapes);
   for (const a of atoms) doc.updateAtom(a.id, { grp });
   for (const c of captions) doc.updateCaption(c.id, { grp });
   for (const r of arrows) doc.updateArrow(r.id, { grp });
@@ -4141,11 +4300,9 @@ const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y
   newman: 'object', torsion: 'object', plate: 'object', diagram: 'object', smart: 'object', holder: 'object', madeLabels: 'object', ole: 'object', cdObject: 'object', embed: 'object',
 };
 
-/** An orbital part's tag with its orbital number held to the size a file's ids have (any other is dropped: the part is then read by its order). */
-function soundOrbital(orb: OrbitalTag): OrbitalTag {
-  if (orb.id === undefined) return orb;
-  const { id, ...rest } = orb;
-  return typeof id === 'number' && isFileId(id) ? orb : rest;
+/** An orbital part's tag made sound: its orbital number held to the size a file's ids have (any other is dropped: the part is then read by its order), its part a whole number. Undefined for a tag that is none. */
+function soundOrbital(orb: unknown): OrbitalTag | undefined {
+  return soundOrbitalTag(orb);
 }
 
 /** The tag's fields that a box, oval or line may have, each of the right type (others are left out). */
@@ -4156,7 +4313,7 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
     if (!want || v === null || typeof v !== want || (want === 'number' && !Number.isFinite(v))) continue;
     out[k] = v;
   }
-  if (out.orb) out.orb = soundOrbital(out.orb as OrbitalTag);
+  if (out.orb) { const orb = soundOrbital(out.orb); if (orb) out.orb = orb; else delete out.orb; }
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   if (out.plate) out.plate = soundPlateDSplit(out.plate);
   // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
