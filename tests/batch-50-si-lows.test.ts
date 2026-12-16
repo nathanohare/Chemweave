@@ -15,11 +15,12 @@ describe('web unpack of an SI project file', () => {
     expect([...folder.files.keys()].sort()).toEqual([cut, 'project.json']);
     expect(folder.renamed).toEqual([`${long} → ${cut}`]);
     expect(renamedNote(folder.renamed)).toMatch(/^A file in this project has a name Windows can't use/);
-    // (a cut that ends in a space, or leaves a device name, "aux    .x", is made safe again)
+    // (a cut that ends in a space ends in "_" instead, as the desktop app's fit_name, and one that
+    // leaves a device name, "aux    .x", is made safe again)
     const spaced = `${'a'.repeat(254)} ${'b'.repeat(10)}`;
     const dev = `aux${' '.repeat(300)}z.x`;
     const again = unpackToMemory(zipOf(['project.json', spaced, dev]), 'p.chemsi');
-    expect([...again.files.keys()].sort()).toEqual(['project.json', `_aux${' '.repeat(249)}.x`, 'a'.repeat(254)].sort());
+    expect([...again.files.keys()].sort()).toEqual(['project.json', `_aux${' '.repeat(249)}.x`, `${'a'.repeat(254)}_`].sort());
   });
 
   it('puts "NUL/" and "nul/" in one renamed folder, as "A/" and "a/" are one folder', () => {

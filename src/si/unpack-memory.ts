@@ -31,8 +31,9 @@ function safeSegment(s: string): string {
   const safe = windowsSafeName(s);
   const cut = fitName(safe);
   if (cut === safe) return safe;
-  // (a cut can end in a space or dot, which Windows drops, or leave a device name, "aux    .x": made safe again)
-  const tidy = (t: string): string => t.replace(/[ .]+$/, '') || '_';
+  // (a cut can end in a space or dot, which Windows drops, or leave a device name, "aux    .x": made safe
+  // again, ending in "_" in place of the spaces and dots, as windowsSafeName's own)
+  const tidy = (t: string): string => (/[ .]$/.test(t) ? t.replace(/[ .]+$/, '') + '_' : t);
   const t = tidy(cut);
   return isDeviceName(t) ? tidy(fitName('_' + t)) : t;
 }

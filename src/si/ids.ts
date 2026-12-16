@@ -48,10 +48,7 @@ export function fitName(s: string): string {
   const room = Math.max(0, MOST - ext.length);
   let cut = Math.min(stem.length, room);
   if (cut > 0 && cut < stem.length && stem.charCodeAt(cut - 1) >= 0xd800 && stem.charCodeAt(cut - 1) <= 0xdbff) cut--;
-  const out = stem.slice(0, cut) + ext;
-  // (a name cut to end in a space or a dot again, which Windows drops, ends in "_" instead, as
-  // windowsSafeName's own)
-  return /[. ]$/.test(out) ? out.slice(0, -1) + '_' : out;
+  return stem.slice(0, cut) + ext;
 }
 
 /** A short folder-safe name from a display name: "1-(4-Methoxyphenyl)ethan-1-ol" → "1-4-methoxyphenyl-ethan-1-ol". */
