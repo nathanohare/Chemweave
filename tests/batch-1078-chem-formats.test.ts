@@ -85,10 +85,11 @@ const crossed = (ring: boolean) => {
 
 describe('crossed (either) double bonds in Marvin and CML files', () => {
   for (const [name, write, read] of [['MRV', writeMrvFile, readMrv], ['CML', writeCmlFile, readCmlFile]] as const) {
-    it(`${name}: writes and reads back a crossed double bond, with no note that it is lost`, () => {
+    it(`${name}: writes and reads back a crossed double bond`, () => {
       const out = write(crossed(false));
       expect(out.text).toContain('conventionValue="3"');
-      expect((out.notes ?? []).join(' ')).not.toMatch(/crossed/);
+      // (Marvin's own form: no note; plain CML says other readers may not know it)
+      expect((out.notes ?? []).some((n) => /crossed/.test(n))).toBe(name === 'CML');
       const bonds = read(out.text)!.mols.flatMap((m) => m.bonds);
       expect(bonds.filter((b) => b.order === 2).map((b) => b.stereo)).toEqual(['wavy']);
     });
@@ -114,20 +115,42 @@ describe('a labelled group 13 metal in a chloride bridge (#1184)', () => {
   const canon = (mb: string) => { const m = RDKit.get_mol(mb); if (!m) return null; try { return m.get_smiles() as string; } finally { m.delete(); } };
   // Cl bridging Ti and an AlMe2: the label on an atom whose own element isn't the metal (as a file
   // can carry it) is written as the same ate complex as aluminum drawn with its two methyls
-  const bridge = (labelled: boolean) => {
+  const bridge = (labelled: boolean, label = 'AlMe2') => {
     const d = newDoc();
     d.edit('Draw', () => {
       const cl = d.addAtom(0, 0, 17), ti = d.addAtom(-30, 0, 22);
-      const al = labelled ? d.addAtom(30, 0, 6, { label: 'AlMe2' }) : d.addAtom(30, 0, 13);
+      const al = labelled ? d.addAtom(30, 0, 6, { label }) : d.addAtom(30, 0, 13);
       d.addBond(cl.id, ti.id); d.addBond(cl.id, al.id);
       if (!labelled) for (const dy of [-12, 12]) d.addBond(al.id, d.addAtom(45, dy, 6).id);
       d.addBond(ti.id, d.addAtom(-45, 10, 17).id);
     });
-    return canon(toMolfile(d, d.atoms.keys()).molblock);
+    const mb = toMolfile(d, d.atoms.keys()).molblock;
+    const lines = mb.split('\n');
+    const el = (n: number) => lines[3 + n].slice(31, 34).trim();
+    // the formal charges by element, from the M  CHG lines (BIOVIA CTfile Formats, V2000 properties block)
+    const charges: string[] = [];
+    for (const l of lines.filter((x) => x.startsWith('M  CHG'))) {
+      const f = l.trim().split(/\s+/).slice(3).map(Number);
+      for (let i = 0; i < f.length; i += 2) charges.push(`${el(f[i])}${f[i + 1] > 0 ? '+' : '-'}`);
+    }
+    return { smiles: canon(mb), charges: charges.sort() };
   };
-  it('writes the labelled aluminum as the drawn one', () => {
-    expect(bridge(false)).not.toBeNull();
-    expect(bridge(true)).toBe(bridge(false));
+  it('writes the labelled aluminum as the drawn one: Cl⁺ giving its pair to Al⁻', () => {
+    expect(bridge(false).charges).toEqual(['Al-', 'Cl+']);
+    expect(bridge(true)).toEqual(bridge(false));
+    expect(bridge(true, 'GaMe2').charges).toEqual(['Cl+', 'Ga-']);
+  });
+});
+
+describe('CML bondArray in array form (#1078)', () => {
+  // the CML schema 2.4 gives bondArray one convention for the whole array (attributeGroup convention),
+  // not one per bond: no bond of an array-form list is read as dative from it
+  it('reads every bond of an array-form list as an ordinary bond', () => {
+    const cml = `<cml><molecule id="m1"><atomArray atomID="a1 a2 a3" elementType="Pd N C" x2="0 1 2" y2="0 0 0"/>
+<bondArray convention="cxn:coord" atomRef1="a2 a2" atomRef2="a1 a3" order="1 1"/></molecule></cml>`;
+    const bonds = readCmlFile(cml)!.mols.flatMap((m) => m.bonds);
+    expect(bonds).toHaveLength(2);
+    expect(bonds.some((b) => b.dative)).toBe(false);
   });
 });
 

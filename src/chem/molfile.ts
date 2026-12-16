@@ -892,8 +892,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // bridging Ti and Zr writes the same whichever was drawn first (a labelled metal, LnTi, by the
     // metal its label starts with).
     const other = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
-    // (a labelled acceptor, Me2Al or AlMe2, by the metal its label names, whatever its atom's own
-    // element: an ate complex the same as the metal drawn unlabelled; coordinators #1184, from #1173)
+    // (a labelled acceptor that starts with its metal, AlMe2 or GaCl2, by that metal, whatever its
+    // atom's own element (a label read from a file sits on a carbon): an ate complex the same as the
+    // metal drawn unlabelled; coordinators #1184, from #1173. A label with the metal last, Me2Al, is
+    // not read as a metal at all here (isMetalAtom), a separate follow-up)
     const ate = (b: Bond) => ATE.has(metalZ(other(b)));
     const given = (b: Bond) => took.get(other(b).id) ?? 0;
     const order = [...mb].sort((x, y) => Number(ate(x)) - Number(ate(y)) || y.order - x.order || given(y) - given(x) || metalZ(other(x)) - metalZ(other(y)));
