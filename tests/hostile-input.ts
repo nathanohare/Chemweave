@@ -18,7 +18,17 @@ const JSDOM_PATH = createRequire(import.meta.url).resolve('jsdom');
 export interface Variant { name: string; text: string }
 
 /** How one variant ended: 'ok' (returned something), 'ok: nothing read' (null or an empty list), 'refused: <message>' (the reader's own Error), or a problem. */
-export interface Outcome { name: string; ms: number; result: string }
+export interface Outcome {
+  name: string; ms: number; result: string;
+  /** For the good sample only: a digest of what the reader returned (scripts/apply-outside-patch.mjs compares it before and after a patch). */
+  out?: string;
+}
+
+/**
+ * A number given to an angle, sweep, rotation, step or length, in XML attributes (AngularSize="90"),
+ * key = value and "key": value forms; group 1 is everything up to the number, group 2 any quote.
+ */
+const ANGLE_ATTR = /\b((?:[\w:]*?(?:[Aa]ng(?:le|ular\w*)?|[Ss]weep|[Rr]ot(?:ation)?|[Ss]tep|[Ll]ength|swAng|stAng|adj\d*)\w*["']?)\s*[=:]\s*)(["']?)-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/g;
 
 /** The most cut points tried, spread evenly over the sample's lines (every line of a sample up to 40 lines). */
 const MAX_CUTS = 40;
@@ -43,6 +53,13 @@ export function hostileVariants(sample: string, o: { nest?: (depth: number) => s
   out.push({ name: 'negative numbers', text: sample.replace(/\b\d+\b/g, '-1') });
   out.push({ name: 'numbers with gaps', text: sample.replace(/\b\d+\b/g, (d) => String(Number(d) * 1000 + 7)) });
   out.push({ name: 'not numbers', text: sample.replace(/\b\d+(\.\d+)?\b/g, 'NaN') });
+  // numbers no drawing holds: an arc or angle past many turns, Infinity, and lengths next to nothing.
+  // Huge, NaN or Infinity angles hung the app three times (#1163, #1165, #1166) and a tiny bond length
+  // made a loop step 1e13 times; "huge numbers" above only replaces whole numbers.
+  out.push({ name: 'huge decimals', text: sample.replace(/(?<![\w.])-?\d+\.\d+(?![\w.])/g, '1e300') });
+  out.push({ name: 'Infinity for decimals', text: sample.replace(/(?<![\w.])-?\d+\.\d+(?![\w.])/g, 'Infinity') });
+  out.push({ name: 'tiny decimals', text: sample.replace(/(?<![\w.])(-?)\d+\.\d+(?![\w.])/g, '$11e-300') });
+  out.push({ name: 'angles and steps past many turns', text: sample.replace(ANGLE_ATTR, (_m, name: string, q: string) => `${name}${q}1e15`) });
   out.push({ name: 'NUL and stray bytes', text: sample.replace(/\n/g, '\0\n').replace(/ /g, '� ') });
   out.push({ name: 'Windows line ends', text: sample.replace(/\n/g, '\r\n') });
   // huge: the sample many times over (about 2 MB), one very long line, a long run of digits
@@ -85,11 +102,19 @@ if (typeof f !== 'function') { parentPort.postMessage({ i: -1, ms: 0, result: ${
 else (async () => { for (const [i, t] of workerData.texts.entries()) {
   parentPort.postMessage({ i, start: true });
   const t0 = performance.now();
-  let result = 'ok';
+  let result = 'ok', out;
   try {
     let r = f(t, ...workerData.args);
     if (r && typeof r.then === 'function') r = await r;
     if (r == null || (Array.isArray(r) && !r.length)) result = 'ok: nothing read';
+    // what the good sample gave, as a digest (Maps and Sets as lists; a cycle or a function as its kind)
+    if (i === 0 && r != null) {
+      const seen = new WeakSet();
+      let json;
+      try { json = JSON.stringify(r, (k, v) => { if (v instanceof Map) return [...v]; if (v instanceof Set) return [...v]; if (typeof v === 'function') return 'function'; if (v && typeof v === 'object') { if (seen.has(v)) return 'cycle'; seen.add(v); } return v; }); }
+      catch (e) { json = 'unserializable'; }
+      out = require('node:crypto').createHash('sha1').update(String(json)).digest('hex').slice(0, 12);
+    }
   }
   catch (e) {
     const kind = e && e.constructor && e.constructor.name;
@@ -98,7 +123,7 @@ else (async () => { for (const [i, t] of workerData.texts.entries()) {
     const own = e instanceof Error && !['TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'EvalError', 'URIError', 'InternalError', 'AggregateError'].includes(kind);
     result = own ? 'refused: ' + msg : 'crashed (' + (kind || typeof e) + '): ' + msg;
   }
-  parentPort.postMessage({ i, ms: Math.round(performance.now() - t0), result });
+  parentPort.postMessage({ i, ms: Math.round(performance.now() - t0), result, out });
 } parentPort.postMessage({ i: -2 }); })();`;
   const w = new Worker(code, { eval: true, workerData: { texts: variants.map((v) => v.text), args }, resourceLimits: { maxOldGenerationSizeMb: 1024, stackSizeMb: 1 } });
   const results: Outcome[] = variants.map((v) => ({ name: v.name, ms: 0, result: 'not run' }));
@@ -126,11 +151,11 @@ else (async () => { for (const [i, t] of workerData.texts.entries()) {
       }, ms);
     };
     arm(30_000);
-    w.on('message', (m: { i: number; ms?: number; result?: string; start?: boolean }) => {
+    w.on('message', (m: { i: number; ms?: number; result?: string; out?: string; start?: boolean }) => {
       if (m.i === -2) return finish();
       if (m.i === -1) { results.forEach((r) => { r.result = m.result!; }); return finish(); }
       if (m.start) { current = m.i; arm(); return; }
-      results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs ? `too slow (${m.ms} ms)` : m.result! };
+      results[m.i] = { name: variants[m.i].name, ms: m.ms ?? 0, result: m.ms! > budgetMs ? `too slow (${m.ms} ms)` : m.result!, ...(m.out ? { out: m.out } : {}) };
     });
     w.on('error', (e) => {
       const msg = String((e as Error)?.message ?? e).slice(0, 160);
