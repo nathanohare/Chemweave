@@ -11,7 +11,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
-import { wordShapePaths } from '../src/io/word-shape-path';
+import { wordShapePaths, MAX_PATH_POINTS } from '../src/io/word-shape-path';
 import { pathPoints } from '../src/arrow-path';
 import { ellipseArcPoints } from '../src/objects';
 import { readDocx } from '../src/io/docx';
@@ -58,9 +58,11 @@ describe('a Word freeform arc with a hostile sweep (#1149 outside review, after 
     expect(wordShapePaths(sp, 40, 40, { w: 40 * EMU, h: 40 * EMU })).toBeNull();
   });
 
-  it('leaves a shape with more than MAX_PATH_POINTS points unread', () => {
+  it('keeps no more than MAX_PATH_POINTS points of a shape with more, and says it cut it', () => {
     // (30,000 whole-turn arcs: 360,000 points)
-    expect(wordShapePaths(freeform(arc('21600000').repeat(30000)), 40, 40, { w: 40 * EMU, h: 40 * EMU })).toBeNull();
+    const got = wordShapePaths(freeform(arc('21600000').repeat(30000)), 40, 40, { w: 40 * EMU, h: 40 * EMU });
+    expect(got?.cut).toBe(true);
+    expect(got!.reduce((n, p) => n + p.pts.length, 0)).toBeLessThanOrEqual(MAX_PATH_POINTS);
   });
 });
 

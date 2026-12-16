@@ -1327,8 +1327,44 @@ export function seqStep(o: { switches?: string; text?: string }, n: number): num
     // (another format led by its number, as \* Ordinal's 1st)
     const lead = /^(\d+)/.exec(t);
     if (lead) return Number(lead[1]);
+    // (in words: \* CardText's "three", \* OrdText's "third")
+    if (/\\\*\s*(?:cardtext|ordtext)\b/i.test(sw)) {
+      const words = numberWords(t);
+      if (words !== null) return words;
+    }
   }
   return n + 1;
+}
+
+// (Maps, not objects: a word from a file such as "constructor" must not find anything through the prototype)
+const WORD_UNITS = new Map<string, number>(Object.entries({ zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 }));
+const WORD_TENS = new Map<string, number>(Object.entries({ twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }));
+/** An ordinal word's cardinal one (Word's \* OrdText: first, second, third, fifth, eighth, ninth, twelfth, twentieth, and the rest by -th). */
+const ORDINAL_WORDS = new Map<string, string>(Object.entries({ first: 'one', second: 'two', third: 'three', fifth: 'five', eighth: 'eight', ninth: 'nine', twelfth: 'twelve' }));
+
+/**
+ * The number words say, as Word's \* CardText ("twenty-one", "one hundred five") and \* OrdText
+ * ("twenty-first") show it, up to 999,999; null when they are not such a number.
+ */
+export function numberWords(text: string): number | null {
+  // (spaces, hyphens and the non-breaking hyphen Word may write between the words of a number)
+  const parts = text.toLowerCase().trim().split(/[\s\-\u2010\u2011]+/).filter((w) => w && w !== 'and');
+  if (!parts.length || parts.length > 12) return null;
+  // (only the last word of an ordinal is one)
+  const last = parts[parts.length - 1];
+  const card = ORDINAL_WORDS.get(last) ?? (/(?:hundred|thousand|ie)th$/.test(last) ? last.replace(/ieth$/, 'y').replace(/th$/, '') : last.endsWith('th') ? last.slice(0, -2) : last);
+  parts[parts.length - 1] = card;
+  let total = 0, group = 0;
+  for (const w of parts) {
+    const unit = WORD_UNITS.get(w), tens = WORD_TENS.get(w);
+    if (unit !== undefined) group += unit;
+    else if (tens !== undefined) group += tens;
+    else if (w === 'hundred') group = (group || 1) * 100;
+    else if (w === 'thousand') { total += (group || 1) * 1000; group = 0; }
+    else return null;
+  }
+  const n = total + group;
+  return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
 /** A roman numeral's value (either case), or null when it isn't one written the usual way. */
