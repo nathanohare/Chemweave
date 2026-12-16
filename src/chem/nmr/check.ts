@@ -4,9 +4,10 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { multParts, plainJSpaces, peakCount, peakMultiplicity } from './peak-details';
+import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
 import { nmrSolventOf } from './known-peaks';
+import { withoutFrequencies, withoutFrequencyBrackets } from './frequency';
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
 const LATER_HZ = guarded(/(?:^|,)\s*(\d+(?:[.,]\d+)?)\s*[Hh][Zz]/g, (m, t) => m[0][0] !== ',' || !/\d/.test(charBefore(t, m.index)));
@@ -119,16 +120,7 @@ function inLabel(body: string, at: number): boolean {
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
 const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
 
-const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
-/** Superscript and subscript digits as plain ones: "¹³C NMR (101 MHz, CDCl₃)" → "13C NMR (101 MHz,
- *  CDCl3)", as Copy as SI Text in the NMR pane writes it (src/si/nmr.ts plainChars reads
- *  subscripts the same way). */
-export const plainDigits = (t: string): string => t
-  // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter or a bracket
-  // (CDCl₃, d₆, (CD₃)₂SO, [D₆]DMSO): a superscript footnote mark after a shift, as in "7.26¹", must not run
-  // into the number)
-  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Z])/g, (r) => [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join(''))
-  .replace(/([A-Za-z)\]-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
+export { plainDigits };
 
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {
@@ -139,7 +131,8 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
   // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
-  const t = plainDigits(plainJSpaces(text)
+  // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
+  const t = plainDigits(plainSpaces(text).replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
     .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'))
     // (a heading with a space after its mass number, "1 H NMR", "13 C{1H} NMR", as Import SI reads it)
     .replace(/\b(\d{1,3})[ \t]+([A-Z][a-z]?)(?=(?:\s*\{[^}]*\})?\s*NMR\b)/g, '$1$2')
@@ -182,7 +175,13 @@ export function parsePeakLists(text: string): MeasuredList[] {
     const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at))
       && !stops.some((x) => k > 0 && x > marks[k - 1].at && x < m.at);
     const part = t.slice(m.at, end);
-    const dec = (x: string) => /\d+\.\d+/.test(x.replace(/\([^)]*MHz[^)]*\)/gi, ''));
+    // (a number with its details in brackets, "7 (s, 1H)", counts too, but only after the heading: a heading of its
+    // own, "1H NMR (400 MHz, CDCl3, 298 K) of 3 (major isomer):", has a number and a bracket with no shift in it)
+    const dec = (x: string) => {
+      const t = withoutFrequencyBrackets(x);
+      const d = t.search(/δ/), colon = t.indexOf(':');
+      return /\d+\.\d+/.test(t) || /\d\s*\(/.test(t.slice(d >= 0 ? d : colon + 1));
+    };
     if (last) last.dec ??= dec(last.text);
     if (last && last.nuc === m.nuc && (more || !last.dec)) { last.text += part; last.dec = last.dec || dec(part); }
     else blocks.push({ nuc: m.nuc, text: part });
@@ -224,7 +223,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // header: (400 MHz, CDCl3)
   // (one level of brackets inside it: (400 MHz, (CD3)2SO))
   // (a frequency with decimals, 125.75 MHz or with a decimal comma 125,75 MHz, is read whole)
-  const head = /\(((?:[^()]|\([^()]*\))*?)(\d{2,4}(?:[.,]\d+)?)\s*MHz((?:[^()]|\([^()]*\))*)\)/i.exec(text);
+  const head = /\(((?:[^()]|\([^()]*\))*?)(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]((?:[^()]|\([^()]*\))*)\)/.exec(text);
   if (head) {
     out.sf = Number(head[2].replace(',', '.'));
     const sol = /(CDCl3|CD2Cl2|DMSO-d6|\(CD3\)2SO|\[D6\]DMSO|\[D6\]acetone|\[D4\]methanol|\[D6\]benzene|\[D3\]acetonitrile|\[D8\]THF|\[D8\]toluene|\[D5\]pyridine|CD3OD|methanol-d4|acetone-d6|\(CD3\)2CO|C6D6|benzene-d6|CD3CN|acetonitrile-d3|D2O|THF-d8|toluene-d8|pyridine-d5)/i.exec(head[1] + head[3]);
@@ -237,10 +236,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
   // (every one, and only a whole number: "128.45,100 MHz" is a shift and a 100 MHz)
   if (!head) {
-    body = body.replace(/(^|[^\d.,])(\d{2,4}(?:[.,]\d+)?)\s*MHz\b/gi, (_w, pre: string, f: string) => {
-      out.sf ??= Number(f.replace(',', '.'));
-      return `${pre} `;
-    });
+    body = withoutFrequencies(body, (f) => { out.sf ??= f; });
   }
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.

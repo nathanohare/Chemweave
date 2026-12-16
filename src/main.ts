@@ -80,7 +80,7 @@ import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
-import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
+import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeNoteMs, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
@@ -16800,7 +16800,7 @@ async function nmrSettings(): Promise<void> {
     size: size >= 6 && size <= 24 ? size : pk.size, place: r.plPlace === 'top' || r.plPlace === 'upright' ? r.plPlace : 'above' });
   // (both kinds of problem are said, one after the other)
   const rangeNote = nmrRangeMessage(bad, far, blank);
-  if (rangeNote) flash(rangeNote, [bad, far, blank].filter((l) => l.length).length > 1 ? 9000 : 6000);
+  if (rangeNote) flash(rangeNote, nmrRangeNoteMs(bad, far, blank));
   nmrPanel.settingsChanged(document.getElementById('analysis-body'));
 }
 
