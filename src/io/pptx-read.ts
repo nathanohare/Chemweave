@@ -11,14 +11,14 @@
 
 import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
-import type { Selection } from '../editor/arrange';
+import type { Measure, Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
 import { followIds, READING_IDS, remapField, REF_FIELDS, type RefKind } from './remap-refs';
 import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
-import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFor, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark } from '../model';
+import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFor, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
@@ -29,7 +29,7 @@ import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, emuOf, bytesHash, sa
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
-import { readCdxml } from './cdxml';
+import { isFileId, readCdxml } from './cdxml';
 import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
 import type { Embedded } from '../document/document';
@@ -78,6 +78,7 @@ import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '..
 import { minOf } from './min-max';
 import { depthCentres } from '../chem/ring-views';
 import { possibleStereocentres, stereoAnchor } from '../chem/stereo';
+import { plainMeasure } from '../chem/reaction';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
 const GEO_BY_PRST = new Map(GEOS.filter((g) => g.prst).map((g) => [g.prst!, g.id]));
@@ -1144,7 +1145,9 @@ class Reader {
       if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]);
       // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
       if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds);
-      fillFrameMembers(doc);
+      // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
+      // text at its layout's sizes, as it was read)
+      fillFrameMembers(doc, this.slideMeasure(doc));
     });
     const id = (tags[TAG.layout] as LayoutId | undefined) ?? this.artLayout(layout, this.layoutId(layout, doc));
     if (layout && !this.layoutOf.has(layout.path)) this.layoutOf.set(layout.path, id);
@@ -1343,6 +1346,14 @@ class Reader {
   }
 
   /** Our layout for PowerPoint's, by its type or else by the text boxes on the slide. */
+  /**
+   * Text measured as laid out on the slide being read: placeholder text at the sizes of its layout
+   * (as its text was read), as the slide's drawing has no text styles of its own yet.
+   */
+  private slideMeasure(doc: Doc): Measure {
+    return plainMeasure(doc, textStyles(this.masterOut, this.curLayout));
+  }
+
   private layoutId(layout: Part | null, doc: Doc): LayoutId {
     const t = layout?.doc.documentElement.getAttribute('type') ?? '';
     const known: Record<string, LayoutId> = {
@@ -1501,7 +1512,7 @@ class Reader {
           }
         }
         // a flipped or turned group: everything in it flipped, then turned, together about the group's middle
-        if (gb) poseNew(doc, before, gb);
+        if (gb) poseNew(doc, before, gb, this.slideMeasure(doc));
         break;
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
@@ -1956,7 +1967,7 @@ class Reader {
       if (this.showsOurPicture(s.path, el, tags[TAG.picPrint])) {
         const mark = doc.idMark;
         if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) {
-          poseNew(doc, mark, box);
+          poseNew(doc, mark, box, this.slideMeasure(doc));
           this.noteMirror(doc, mark, box);
           this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
           if (pictureStyled(el)) this.warnings.add('Cropping, recoloring, borders and effects PowerPoint put on structures were left off: they came in as structures.');
@@ -1970,7 +1981,7 @@ class Reader {
       const inside = svg ? drawingInSvg(svg) : null;
       const mark = doc.idMark;
       if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
-        poseNew(doc, mark, box);
+        poseNew(doc, mark, box, this.slideMeasure(doc));
         this.noteMirror(doc, mark, box);
         this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
         this.recovered++;
@@ -1983,7 +1994,7 @@ class Reader {
     // turned and flipped as PowerPoint shows it)
     const inside = this.emfDrawing(s.path, el);
     const pasted = doc.idMark;
-    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box); this.noteMirror(doc, pasted, box); return; }
+    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box, this.slideMeasure(doc)); this.noteMirror(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
     const look = this.pictureLook(kid(el, 'spPr'));
@@ -2613,6 +2624,7 @@ class Reader {
       let sh: Omit<Shape, 'id'> | null = dragged ? null : theirGeom;
       if (!sh) {
         sh = { ...saved.s, ...where, kind: 'geo' } as Omit<Shape, 'id'>;
+        if (sh.orb) sh.orb = soundOrbital(sh.orb);
         // (flipped as PowerPoint has it now)
         delete sh.flipH;
         delete sh.flipV;
@@ -3821,7 +3833,7 @@ function turnNew(doc: Doc, mark: number, c: Vec, deg: number): void {
  * A structure's drawing (everything added since `mark`) flipped and turned as PowerPoint shows
  * its picture: flipped in the picture's box, then turned about its middle.
  */
-function poseNew(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boolean; flipV: boolean }): void {
+function poseNew(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boolean; flipV: boolean }, m: Measure): void {
   const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
   if (box.flipH || box.flipV) {
     const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((x) => x.id >= mark).map((x) => x.id));
@@ -3843,15 +3855,23 @@ function poseNew(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boole
     for (const id of framed.keys()) sel.captions.delete(id);
     // text running down or up mirrored with the rest: a flip turns its box the other way, not its
     // direction (each flip negates the turn; the quarter its direction gives is put back)
+    // (turned about the middle of its text as laid out, where the mirror put it, not about its start;
+    // outside review)
     const upright = () => {
       for (const id of sel.captions) {
         const cap = doc.captions.get(id);
         const q = quarterOf(cap?.dir);
-        if (cap && q) doc.updateCaption(id, { rot: normDegrees((cap.rot ?? 0) + 2 * q) });
+        if (!cap || !q) continue;
+        const rot = normDegrees((cap.rot ?? 0) + 2 * q);
+        const mid = (b: Rect) => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+        const was = mid(m.captionBox(cap)), now = mid(m.captionBox({ ...cap, rot }));
+        doc.updateCaption(id, { rot, x: cap.x + was.x - now.x, y: cap.y + was.y - now.y });
       }
     };
-    if (box.flipH) { transform(doc, snapshot(doc, sel, POINTS), mirrorX(c.x), true); upright(); }
-    if (box.flipV) { transform(doc, snapshot(doc, sel, POINTS), mirrorY(c.y), true); upright(); }
+    // (text without a kept frame is mirrored about the middle of its text as laid out, not about its
+    // start point, which would move it by its own width)
+    if (box.flipH) { transform(doc, snapshot(doc, sel, m), mirrorX(c.x), true); upright(); }
+    if (box.flipV) { transform(doc, snapshot(doc, sel, m), mirrorY(c.y), true); upright(); }
     for (const [id, f] of framed) {
       const cap = doc.captions.get(id)!;
       // (the frame where it is now, moved with the text since it was read: by a group flipped inside this one)
@@ -4052,6 +4072,13 @@ const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y
   newman: 'object', torsion: 'object', plate: 'object', diagram: 'object', smart: 'object', holder: 'object', madeLabels: 'object', ole: 'object', cdObject: 'object', embed: 'object',
 };
 
+/** An orbital part's tag with its orbital number held to the size a file's ids have (any other is dropped: the part is then read by its order). */
+function soundOrbital(orb: OrbitalTag): OrbitalTag {
+  if (orb.id === undefined) return orb;
+  const { id, ...rest } = orb;
+  return typeof id === 'number' && isFileId(id) ? orb : rest;
+}
+
 /** The tag's fields that a box, oval or line may have, each of the right type (others are left out). */
 function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
   const out: Record<string, unknown> = {};
@@ -4060,6 +4087,7 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
     if (!want || v === null || typeof v !== want || (want === 'number' && !Number.isFinite(v))) continue;
     out[k] = v;
   }
+  if (out.orb) out.orb = soundOrbital(out.orb as OrbitalTag);
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   if (out.plate) out.plate = soundPlateDSplit(out.plate);
   // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)

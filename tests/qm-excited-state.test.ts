@@ -194,7 +194,10 @@ describe('Gaussian excited-state energies', () => {
       ], true),
       job('#p td(root=1) b3lyp/def2tzvp geom=check guess=read', [' SCF Done:  E(RB3LYP) =  -114.550000000     A.U. after    1 cycles', ...states('-114.400000000')], false),
     ].join('\n'), 's1.log')!;
-    expect(r).toMatchObject({ scf: -114.4, free: -114.345, enthalpy: -114.32, theory: 'TD-B3LYP/def2-TZVP//TD-B3LYP/6-31G(d)' });
+    // (the single point's energy plus the frequency job's G − E and H − E on the same state)
+    expect(r).toMatchObject({ scf: -114.4, theory: 'TD-B3LYP/def2-TZVP//TD-B3LYP/6-31G(d)' });
+    expect(r.free).toBeCloseTo(-114.4 + (-114.345 - -114.35), 9);
+    expect(r.enthalpy).toBeCloseTo(-114.4 + (-114.32 - -114.35), 9);
     expect(pickEnergy([r])).toEqual({ kind: 'free', quantity: 'ΔG' });
   });
 });
@@ -246,7 +249,7 @@ describe('Gaussian excited states across Link1 jobs (outside review of #976)', (
     expect(r.note).toMatch(/job 1 are on excited state 1 \(triplets\), so they are not used with the energy of excited state 1 in job/);
     // the same states (Singlets written out, or left to the default) still pair
     const same = log('#p opt freq td=(singlets,root=1) b3lyp/6-31g(d)', '#p td(root=1) b3lyp/def2tzvp geom=check guess=read');
-    expect(same.free).toBeCloseTo(-114.345, 9);
+    expect(same.free).toBeCloseTo(-114.3 + (-114.345 - -114.35), 9);
     // an option shortened (Triplet, Trip) is the same option
     for (const t of ['td=(triplet,root=1)', 'td(trip)']) expect(log(`#p opt freq ${t} b3lyp/6-31g(d)`, '#p td(root=1) b3lyp/def2tzvp geom=check guess=read').free, t).toBeNull();
   });

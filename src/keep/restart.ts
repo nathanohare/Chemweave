@@ -448,8 +448,24 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   const releases: (() => void)[] = [];
   /** Unsaved tabs reopened from their copies: the copy, to be their recovery copy as it is. */
   const copies: { tab: Tab; file: string; data: Uint8Array; token: number }[] = [];
+  // Each tab opens behind the tab showing, never coming to the front, so none is drawn,
+  // recalculated or analyzed as it opens: only the tab that was showing is, once, at the end. Each
+  // goes after the one opened before it, in the list's order. The new, untouched tab showing as
+  // they open goes at the end, as it would had they opened in front of it.
+  const spare = ws.spareShowing();
+  const spareChanges = spare?.changes ?? 0;
+  let last: Tab | null = null;
   // (each tab opened is held, so opening the next one never takes the place of one still new)
-  const got = (i: number, t: Tab | null) => { if (t) { opened[i] = t; releases.push(ws.hold(t)); } };
+  const got = (i: number, t: Tab | null) => {
+    if (!t) return;
+    opened[i] = t;
+    releases.push(ws.hold(t));
+    if (last && last !== t && ws.tabs.includes(last) && ws.tabs.includes(t) && !t.windowOf) {
+      ws.tabs.splice(ws.tabs.indexOf(t), 1);
+      ws.tabs.splice(ws.tabs.indexOf(last) + 1, 0, t);
+    }
+    if (!t.windowOf) last = t;
+  };
   const isOpen = (path: string) => ws.tabs.find((o) => o.ref.kind === 'path' && samePath(o.ref.path, path)) ?? null;
   /**
    * AutoSave writes a reopened tab's unsaved changes to its file only while the file is as it was
@@ -477,7 +493,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
           // (a file the person opened meanwhile: this copy opens beside it, unsaved, without its file)
           const taken = !!e.path && !!isOpen(e.path);
           const ref: FileRef = e.path && !taken ? { kind: 'path', path: e.path } : { kind: 'none' };
-          const t = bytes ? await ws.openAs(bytes, e.copy, { name: e.name, ref, dirty: !e.clean, stamp: ref.kind === 'path' ? e.stamp : null, stampUnknown: ref.kind === 'path' && !e.stamp }) : null;
+          const t = bytes ? await ws.openAs(bytes, e.copy, { name: e.name, ref, dirty: !e.clean, stamp: ref.kind === 'path' ? e.stamp : null, stampUnknown: ref.kind === 'path' && !e.stamp, background: true }) : null;
           if (!t) { failed.push(i); continue; }
           got(i, t);
           if (taken) separate.push(e.name);
@@ -493,10 +509,10 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
           const stamp = await stampOf({ kind: 'path', path: e.path });
           try { bytes = await readPath(e.path); } catch { missing.push(e.path); }
           if (bytes) {
-            const before = ws.active;
-            const ok = await ws.openBytes(bytes, baseName(e.path), { kind: 'path', path: e.path }, baseName(e.path), stamp);
+            const had = new Set(ws.tabs);
+            const ok = await ws.openBytes(bytes, baseName(e.path), { kind: 'path', path: e.path }, baseName(e.path), stamp, { behind: true });
             // (a damaged file opened anyway is a new drawing beside it, not the file)
-            const t = ok ? isOpen(e.path) ?? (ws.active !== before ? ws.active : null) : null;
+            const t = ok ? isOpen(e.path) ?? ws.tabs.find((x) => !had.has(x)) ?? null : null;
             // (a file that is there but couldn't be opened was said as it was tried, as any file is)
             got(i, t);
           }
@@ -514,8 +530,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
       if (e.windowOf === undefined) continue;
       const main = opened[e.windowOf];
       if (!main || !ws.tabs.includes(main) || (!main.document && !main.book)) continue;
-      ws.activate(main);
-      got(i, ws.newWindow());
+      got(i, ws.newWindow(main));
     }
   });
   for (const r of releases) r();
@@ -555,6 +570,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
     apply((t) => was.includes(t));
     if (ws.pane && was.includes(ws.pane)) ws.reshow();
   }
+  if (spare && show && !opened.includes(spare)) ws.dropUntouched(spare, spareChanges);
   // an unsaved tab's copy is its recovery copy, unless it has changed since it opened
   for (const c of copies) if (ws.tabs.includes(c.tab)) hooks.adopt?.(c.tab, c.file, c.data, c.token);
   // the unsaved tabs have recovery copies of their own before the restart's copies go

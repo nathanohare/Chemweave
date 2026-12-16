@@ -373,6 +373,12 @@ function keyOf(p: FxPicture, fx: PictureFx, size: { w: number; h: number }): str
 
 /** Biggest side a picture is worked on at (larger ones are shrunk first). */
 const MAX_SIDE = 4096;
+/**
+ * The most a picture is worked at when it goes into an RTF or OpenDocument file (fxPng's `large`): a larger
+ * photo keeps its resolution there, within what a canvas can hold (the same limits as ui/picture-scale.ts).
+ */
+export const EXPORT_FX_SIDE = 8192;
+export const EXPORT_FX_PIXELS = 40_000_000;
 /** The sides a picture is worked at for what it is drawn at, so a zoom works it out again only now and then. */
 const SIDES = [512, 1024, 2048, MAX_SIDE];
 
@@ -387,7 +393,7 @@ export function fxSideFor(w: number, h: number, scale: number, crop?: { l: numbe
 }
 
 /** The size a picture is worked on at, in pixels. */
-function workSize(img: HTMLImageElement | HTMLCanvasElement | ImageBitmap, p: FxPicture, side: number): { w: number; h: number } {
+function workSize(img: HTMLImageElement | HTMLCanvasElement | ImageBitmap, p: FxPicture, side: number, maxPixels = Infinity): { w: number; h: number } {
   let iw = (img as HTMLImageElement).naturalWidth || img.width || p.px?.w || 1;
   let ih = (img as HTMLImageElement).naturalHeight || img.height || p.px?.h || 1;
   // a vector picture (SVG) is drawn at its saved pixel size, or twice its own
@@ -395,13 +401,15 @@ function workSize(img: HTMLImageElement | HTMLCanvasElement | ImageBitmap, p: Fx
     const k = Math.max(1, (p.px?.w ?? iw * 2) / iw);
     iw *= k; ih *= k;
   }
-  const k = Math.min(1, side / Math.max(iw, ih));
-  return { w: Math.max(1, Math.round(iw * k)), h: Math.max(1, Math.round(ih * k)) };
+  const k = Math.min(1, side / Math.max(iw, ih), Math.sqrt(maxPixels / Math.max(1, iw * ih)));
+  const w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
+  // (rounding up must not push a canvas past the most pixels it was limited to)
+  return w * h > maxPixels ? { w: Math.max(1, Math.floor(iw * k)), h: Math.max(1, Math.floor(ih * k)) } : { w, h };
 }
 
 /** The picture worked out on a new canvas from its loaded image (at most `side` pixels a side). */
-export function makeFxCanvas(img: HTMLImageElement | HTMLCanvasElement | ImageBitmap, p: FxPicture, fx: PictureFx, only?: 'baked' | 'live', side = MAX_SIDE): HTMLCanvasElement {
-  const { w, h } = workSize(img, p, side);
+export function makeFxCanvas(img: HTMLImageElement | HTMLCanvasElement | ImageBitmap, p: FxPicture, fx: PictureFx, only?: 'baked' | 'live', side = MAX_SIDE, maxPixels = Infinity): HTMLCanvasElement {
+  const { w, h } = workSize(img, p, side, maxPixels);
   return workOn(img, w, h, p, fx, only);
 }
 
@@ -554,14 +562,27 @@ export function fxSrcToShare(p: FxPicture): string | undefined {
   return src === p.src && hidesPart(p.fx) ? undefined : src;
 }
 
-/** The picture with only the settings `only` says worked in, as PNG bytes, once its image has loaded (null with nothing to do). */
-export async function fxPng(p: FxPicture, only?: 'baked' | 'live'): Promise<Uint8Array | null> {
+/**
+ * The picture with only the settings `only` says worked in, as PNG bytes, once its image has loaded
+ * (null with nothing to do). `large`: for the picture an RTF or OpenDocument file keeps (and no other
+ * caller), a photo is worked at up to EXPORT_FX_SIDE pixels a side, not the screen's 4096; when a
+ * canvas that big can't be made or saved, it is made again once at the usual size.
+ */
+export async function fxPng(p: FxPicture, only?: 'baked' | 'live', opts: { large?: boolean } = {}): Promise<Uint8Array | null> {
   const fx = only === 'baked' ? bakedPart(p.fx) : tidyFx(p.fx);
   if (!fx || !p.src || typeof document === 'undefined') return null;
   const img = await loadImage(p.src);
-  const c = makeFxCanvas(img, p, fx, only);
-  const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/png'));
-  return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  const save = async (large: boolean): Promise<Uint8Array | null> => {
+    const c = large ? makeFxCanvas(img, p, fx, only, EXPORT_FX_SIDE, EXPORT_FX_PIXELS) : makeFxCanvas(img, p, fx, only);
+    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/png'));
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  };
+  if (!opts.large) return save(false);
+  try {
+    const big = await save(true);
+    if (big) return big;
+  } catch { /* the large canvas could not be made: the usual size below */ }
+  return save(false);
 }
 
 /**

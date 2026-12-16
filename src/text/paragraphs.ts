@@ -42,25 +42,52 @@ export function laidParas(paras: ParaStyle[]): ParaStyle[] {
   });
 }
 
-export const samePara = (a: ParaStyle | undefined, b: ParaStyle | undefined): boolean =>
-  JSON.stringify(cleanPara(a)) === JSON.stringify(cleanPara(b));
+/** Whether two paragraphs have the same settings. For whether a line goes in the paragraph above, use `continuesLine`, which compares what counts for that. */
+export function samePara(a: ParaStyle | undefined, b: ParaStyle | undefined): boolean {
+  return JSON.stringify(cleanPara(a)) === JSON.stringify(cleanPara(b));
+}
 
-/** What a paragraph looks like apart from what is only its own line's, or its item's number's (its line or page break above, bookmarks, index entries, Start At, Word's kept properties). */
-const lineless = (p: ParaStyle): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, startAt: undefined, restart: undefined, wpx: undefined });
+/** What decides whether a paragraph carries on the one above it (see `continuesLine`). */
+export interface LineJoinOptions {
+  /** A page or column break before the line doesn't keep it out of the paragraph (Word writes one inside a paragraph as w:br; RTF and OpenDocument can't). */
+  acrossBreaks?: boolean;
+  /** What of the kept Word properties (`wpx`) counts when comparing two paragraphs (default: none of it). */
+  wpx?: (wpx: string | undefined) => string | undefined;
+}
+
+/**
+ * What a paragraph looks like apart from what is only its own line's (its line or page break above, bookmarks,
+ * index entries, Word's kept properties), and, with `numberless`, its item's number's (Start At, Restart Numbering).
+ */
+const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
+
+/**
+ * Whether paragraph `ps` carries on the one before it (`prev`) after a line break (Shift+Enter,
+ * `soft`) and looks the same, so it is a line of that paragraph. The one definition of "the same
+ * paragraph" for every file format: the Word writer and `lineGroups` (RTF, OpenDocument) both use it.
+ * A paragraph starting a section never carries on. A line that goes on in its item (`cont`), or has no
+ * list, has no number of its own: the Start At or restart on it or on the paragraph before are its item's, not
+ * its lines'. A numbered line that is not a continuation has its own number, and it is a paragraph of its own
+ * where that is not the number the paragraph above would give it (they are compared as they are).
+ */
+export function continuesLine(prev: ParaStyle | undefined, ps: ParaStyle, o: LineJoinOptions = {}): boolean {
+  if (!ps.soft || !prev || ps.section || (!o.acrossBreaks && (ps.pageBreak || ps.colBreak))) return false;
+  const numberless = !!ps.cont || !ps.list;
+  return samePara(lineless(prev, o.wpx, numberless), lineless(ps, o.wpx, numberless));
+}
 
 /**
  * The paragraphs as one paragraph each with its lines, for a file whose paragraphs hold line breaks
  * (RTF's \line, OpenDocument's text:line-break): a paragraph carrying on the one above after a line
- * break (Shift+Enter, `soft`) that looks the same goes in that one's group, as docx-write.ts joins
- * them into one Word paragraph. One after a page or column break, one starting a section, and any
- * `alone` says can't join (a table's paragraph) start their own. Each group is its paragraphs' indexes.
+ * break (Shift+Enter, `soft`) that looks the same goes in that one's group (`continuesLine`, as the
+ * Word writer joins them into one Word paragraph). One after a page or column break, one starting a
+ * section, and any `alone` says can't join (a table's paragraph) start their own. Each group is its
+ * paragraphs' indexes.
  */
 export function lineGroups(paras: ParaStyle[], alone: (p: number) => boolean = () => false): number[][] {
   const out: number[][] = [];
   for (let p = 0; p < paras.length; p++) {
-    const ps = paras[p], prev = paras[p - 1];
-    const joins = p > 0 && !!ps.soft && !ps.section && !ps.pageBreak && !ps.colBreak && !alone(p) && !alone(p - 1) && samePara(lineless(prev), lineless(ps));
-    if (joins) out[out.length - 1].push(p);
+    if (p > 0 && !alone(p) && !alone(p - 1) && continuesLine(paras[p - 1], paras[p])) out[out.length - 1].push(p);
     else out.push([p]);
   }
   return out;
@@ -172,6 +199,8 @@ export function patchParas(paras: ParaStyle[], first: number, last: number, patc
 
 /** Bullets for each level, as PowerPoint and Word use them. All can be saved for ChemDraw. */
 export const BULLETS = ['•', '–', '•', '–', '»'];
+/** The bullet a list level shows when the paragraph names none (levels 0 to 8; a level out of that range is read as the nearest). */
+export function defaultBullet(level: number): string { return BULLETS[Math.max(0, Math.min(8, level)) % BULLETS.length]; }
 
 /** How a level's numbers are written, by Word's names. */
 export type NumFormat = 'decimal' | 'lowerLetter' | 'upperLetter' | 'lowerRoman' | 'upperRoman';

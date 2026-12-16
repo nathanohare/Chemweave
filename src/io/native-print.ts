@@ -181,9 +181,11 @@ const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
  * rewrites much of a table when it saves (revision ids, proofing marks, complex-script twins of
  * each setting), so this takes only the settings a person sets: bold, italic, underline, strike,
  * size, colour, font, raised or lowered, highlight and shading on the text; each paragraph's
- * alignment; and each cell's span, lines and shading.
+ * alignment; and each cell's span, lines and shading. `inserts`: text still tracked as inserted is
+ * told from the same text accepted in Word, and the print starts with `i` to say so; the print
+ * earlier builds stored has neither (a file saved by one is compared with `inserts` off).
  */
-export function wordTablePrint(tbl: Element | null): string {
+export function wordTablePrint(tbl: Element | null, inserts = true): string {
   const bits: string[] = [];
   const val = (el: Element | null) => el?.getAttributeNS(W, 'val') ?? el?.getAttribute('w:val') ?? null;
   const attr = (el: Element | null, a: string) => el?.getAttributeNS(W, a) ?? el?.getAttribute(`w:${a}`) ?? null;
@@ -203,9 +205,9 @@ export function wordTablePrint(tbl: Element | null): string {
         let look: string | null = null, text = '';
         const flush = () => { if (text) bits.push(`r${look}\u0002${text}`); text = ''; };
         for (const r of Array.from(p.getElementsByTagNameNS(W, 'r'))) {
-          // deleted text (tracked changes) isn't shown
-          let up = r.parentElement, gone = false;
-          for (; up && up !== p; up = up.parentElement) if (up.localName === 'del' || up.localName === 'moveFrom') gone = true;
+          // deleted text (tracked changes) isn't shown; text still tracked as inserted is told from the same text once it was accepted in Word (which it comes back as plain text then, not tracked again)
+          let up = r.parentElement, gone = false, added = false;
+          for (; up && up !== p; up = up.parentElement) { if (up.localName === 'del' || up.localName === 'moveFrom') gone = true; else if (up.localName === 'ins' || up.localName === 'moveTo') added = true; }
           if (gone) continue;
           let t = '';
           for (const k of kids(r)) t += k.localName === 't' ? k.textContent ?? '' : k.localName === 'tab' ? '\t' : k.localName === 'br' ? '\n' : '';
@@ -216,7 +218,7 @@ export function wordTablePrint(tbl: Element | null): string {
             kid(rPr, 'u') && val(kid(rPr, 'u')) !== 'none' ? val(kid(rPr, 'u')) ?? 'single' : '',
             val(kid(rPr, 'sz')) ?? '', color(val(kid(rPr, 'color'))), attr(kid(rPr, 'rFonts'), 'ascii') ?? '',
             val(kid(rPr, 'vertAlign')) ?? '', val(kid(rPr, 'highlight')) ?? '', color(attr(kid(rPr, 'shd'), 'fill')),
-          ].join(',');
+          ].join(',') + (inserts && added ? ',ins' : '');
           if (now !== look) { flush(); look = now; }
           text += t;
         }
@@ -225,7 +227,12 @@ export function wordTablePrint(tbl: Element | null): string {
     }
     bits.push('|');
   }
-  return printOf(bits);
+  return inserts ? `i${printOf(bits)}` : printOf(bits);
+}
+
+/** Is a print stored with a kept Word table the print of this table as read (in the stored print's own form, as chartPrintMatches)? */
+export function wordTablePrintMatches(stored: string, tbl: Element | null): boolean {
+  return stored === wordTablePrint(tbl, stored.startsWith('i'));
 }
 
 /**

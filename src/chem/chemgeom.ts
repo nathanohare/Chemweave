@@ -459,7 +459,7 @@ export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDis
   const ex = doc.bondBetween(from.id, to.id);
   // (a dashed, bold or hashed second line is a double bond's: a bond made another order loses it,
   // so it doesn't come back when the bond is made double again)
-  if (ex) { if (!keep) { doc.updateBond(ex.id, { order, display, ...(ex.line2 && order !== 2 ? { line2: undefined } : {}) }); straightenAt(doc, ex.id); } }
+  if (ex) { if (!keep) { doc.updateBond(ex.id, { order, display, ...(ex.line2 && order !== 2 ? { line2: undefined } : {}), ...(ex.fileOrder ? { fileOrder: undefined } : {}) }); straightenAt(doc, ex.id); } }
   else doc.addBond(from.id, to.id, order, display, look.bond);
   return to;
 }

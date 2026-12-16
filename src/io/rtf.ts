@@ -26,13 +26,13 @@ import { chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
-import { LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
+import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
-import { seqShowsOther, type FieldObj } from '../document/fields';
+import { SEQ_HIDDEN_TEXT, seqShowsOther, type FieldObj } from '../document/fields';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -150,7 +150,7 @@ interface Field {
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean };
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
-  seq?: { name: string; placed: boolean; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
+  seq?: { name: string; placed: boolean; /** Counted but shown as nothing (a \\h field, or one whose result is hidden text). */ hid?: boolean; /** The switches as written. */ switches: string; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
@@ -323,6 +323,8 @@ class RtfReader {
 
   /** Saved here (writeRtf names this program as the file's generator): its tables as wide as they were made. */
   private own: boolean;
+  /** A paragraph was begun (\\pard) since the last \\par or the end of a row: a \\sect after it ends an empty paragraph of a file saved here, and after a table's last \\row it ends none. */
+  private pardBegun = false;
   /**
    * Each section's headers and footers, Different First Page (\\titlepg), page numbers and how it
    * starts, as read: the first section's are the document's, each later one's (after a \\sect) its
@@ -463,7 +465,7 @@ class RtfReader {
       // (a page number field with no result text: in the look round it)
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
       // (a caption number with no result text: in the look round it)
-      if (this.field.seq && !this.field.seq.placed) this.place(this.field.seq.kept ?? { kind: 'seq', name: this.field.seq.name }, this.look());
+      if (this.field.seq && !this.field.seq.placed) this.place(this.seqObject(this.field.seq, !!this.st.hidden), this.look());
       // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its body paragraph, as docx-read keeps them
       const ins = this.field.inst.trim();
       if (!this.note && !this.ps.intbl && /^(XE|TA)\b/i.test(ins)) {
@@ -545,11 +547,14 @@ class RtfReader {
       return;
     }
     if (d === 'fldinst') { if (this.field) this.field.inst += t; return; }
-    if (this.st.hidden) return;
+    // (hidden text isn't shown; a caption number whose result is hidden still counts, shown as nothing, as Word counts it)
+    if (this.st.hidden) { if (this.field?.seq) this.field.seq.hid = true; return; }
     const pg = this.field?.page;
     if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code); } return; }
     const sq = this.field?.seq;
     if (sq) {
+      // (a hidden \\h field's result isn't shown: it is put in at the field's end, as a count only)
+      if (sq.hid && sq.switches && /\\h\b/i.test(sq.switches)) return;
       if (sq.kept) sq.kept.text += t;
       if (!sq.placed && t.trim()) { sq.placed = true; this.place(sq.kept ?? { kind: 'seq', name: sq.name }, this.look()); }
       return;
@@ -561,6 +566,12 @@ class RtfReader {
     if (this.row.length && !t.trim()) return;
     this.flushTable();
     this.b.text(t, look);
+  }
+
+  /** The object a caption number field ends as: this program's number, one kept as Word had it, or (hidden) one that counts and shows nothing. */
+  private seqObject(sq: NonNullable<Field['seq']>, hiddenNow: boolean): Extract<DocObject, { kind: 'seq' }> {
+    if (sq.hid || hiddenNow) return { kind: 'seq', name: sq.name, switches: sq.switches, text: SEQ_HIDDEN_TEXT };
+    return sq.kept ?? { kind: 'seq', name: sq.name };
   }
 
   private look(): rt.RunStyle {
@@ -594,6 +605,8 @@ class RtfReader {
     const lv = p.ls !== undefined ? this.listLevelOf(p.ls, p.ilvl ?? 0) : null;
     const list = lv ? (lv.nfc === 23 ? 'bullet' as const : lv.nfc === 255 ? undefined : 'number' as const) : p.list;
     const scheme = lv && list === 'number' ? this.schemeOf(lv.levels) : undefined;
+    // a bullet from the bullet library that the level isn't given by default (as the Word reader keeps them: docx-read.ts)
+    const bullet = lv && list === 'bullet' && lv.level.text !== defaultBullet(p.ilvl ?? 0) && BULLET_LIBRARY.includes(lv.level.text) ? lv.level.text : undefined;
     // the paragraph's own alignment, else its style's in the file's stylesheet, else RTF 1.9.1's \ql default (where no style of ours says more)
     const own = p.align ?? this.styleAlign.get(p.style ?? 0) ?? (style ? undefined : 'left');
     const out: ParaStyle = {
@@ -603,6 +616,7 @@ class RtfReader {
       ...(p.tabs?.length ? { tabs: [...p.tabs].sort((a, b) => a.pos - b.pos) } : {}),
       ...(lv && list ? { level: Math.min(8, Math.max(0, p.ilvl ?? 0)) } : {}),
       ...(scheme ? { scheme } : {}),
+      ...(bullet ? { bullet } : {}),
       // a soft line (after \\line) goes on the paragraph's page and, in a list, in its item (no number of its own)
       ...(this.soft ? { soft: true, ...(list ? { cont: true } : {}) } : p.pageBreak ? { pageBreak: true } : {}),
     };
@@ -634,6 +648,7 @@ class RtfReader {
   /** End the paragraph (\par); `soft` when it ends at a line break (\line), so the next one is its next line. */
   private par(soft = false): void {
     if (this.st.dest !== 'text') return;
+    this.pardBegun = false;
     if (this.note && !this.hfCell()) {
       this.flushHfTable();
       this.note.runs.push({ ...this.look(), text: '\n' });
@@ -739,12 +754,13 @@ class RtfReader {
         // a caption's or a compound's number (SEQ, as docx-read reads Word's): this program's own number, not the text it showed;
         // one that starts again (\r, \s), repeats the last (\c), is not in arabic numbers or has a numeric
         // picture (\#) is kept as Word had it, showing that text and still counting in its sequence;
-        // a hidden one (\h), or one in a header or footer (not part of the text's sequence), keeps its text
+        // a hidden one (\h, or in hidden text) still counts, shown as nothing; one in a header or footer (not part of the text's sequence) keeps its text
         const sq = this.field && !this.note?.hf ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
-        if (sq && !/\\h\b/i.test(sq[3])) {
+        if (sq) {
           const name = sq[1] ?? sq[2];
+          const hid = /\\h\b/i.test(sq[3]);
           const kept = /\\[rs](?![a-z])/i.test(sq[3]) || seqShowsOther(sq[3]);
-          this.field!.seq = { name, placed: false, ...(kept ? { kept: { kind: 'seq' as const, name, switches: sq[3].trim(), text: '' } } : {}) };
+          this.field!.seq = { name, placed: false, switches: sq[3].trim(), ...(hid ? { hid } : {}), ...(kept ? { kept: { kind: 'seq' as const, name, switches: sq[3].trim(), text: '' } } : {}) };
         }
         return;
       }
@@ -853,7 +869,8 @@ class RtfReader {
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
         if (st.dest === 'text' && !this.note && !this.ps.intbl) {
-          if (this.b.hasText) this.par();
+          // (a file saved here ends an empty paragraph before a section break with \\sect alone, as it ends the others: that paragraph is kept; another program's \\sect after text only ends its paragraph)
+          if (this.b.hasText || (this.own && this.pardBegun)) this.par();
           this.flushTable();
           // (the next paragraph starts the new section, on a new page unless it says otherwise)
           this.laterSect = true;
@@ -874,7 +891,7 @@ class RtfReader {
       case 'sbkeven': if (this.laterSect) this.sec.kind = 'evenPage'; return;
       case 'sbkodd': if (this.laterSect) this.sec.kind = 'oddPage'; return;
       case 'sbkpage': if (this.laterSect) this.sec.kind = 'nextPage'; return;
-      case 'pard': this.ps = { intbl: undefined }; return;
+      case 'pard': this.ps = { intbl: undefined }; this.pardBegun = true; return;
       case 'ql': this.ps.align = 'left'; return;
       case 'qc': this.ps.align = 'center'; return;
       case 'qr': this.ps.align = 'right'; return;
@@ -1360,6 +1377,7 @@ class RtfReader {
     this.row = [];
     // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
     this.ps.intbl = undefined;
+    this.pardBegun = false;
     // (only those saved in a cell: each row's end costs no more however deep the groups are)
     for (const k of this.intblAt) { const p = this.psStack[k]; if (p) p.intbl = undefined; }
     this.intblAt.length = 0;
@@ -1728,7 +1746,9 @@ class RtfWriter {
       if (m.marker === null) return { no: 0, marker: null };
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
       const scheme = ps.list === 'number' ? ps.scheme ?? '' : undefined;
-      if (!cur || (level === 0 && (cur.kind !== ps.list || (ps.list === 'number' && (m.start || scheme !== (cur.scheme ?? '')))))) {
+      // (a bullet other than the one this list has at the level starts a list of its own: a level has one bullet in the list table, which every item at it shows)
+      const other = !!cur && ps.list === 'bullet' && cur.levels.get(level)?.kind === 'bullet' && cur.levels.get(level)?.bullet !== m.marker;
+      if (!cur || other || (level === 0 && (cur.kind !== ps.list || (ps.list === 'number' && (m.start || scheme !== (cur.scheme ?? '')))))) {
         cur = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map() };
         this.lists.push(cur);
       }
@@ -2164,7 +2184,7 @@ class RtfWriter {
       }
       out += '\\row\n';
     }
-    out += '\\pard\\plain ';
+    // (no \\pard here: every paragraph after the table starts with its own, and one with nothing after it would read back as an empty paragraph before a section break)
     if (tb.notes?.some((r) => r.text)) out += '\n' + await this.tableText(tb.notes, 0.8, tb.size ?? 12);
     return out;
   }

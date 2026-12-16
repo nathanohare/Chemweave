@@ -5,7 +5,7 @@
 
 import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
-import { POINTS, selectionBox, type Measure } from './arrange';
+import { POINTS, rememberingMeasure, selectionBox, type Measure } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons } from '../chem/species';
 import { repeatGroups, type RepeatGroup } from '../chem/polymer';
@@ -768,12 +768,21 @@ export function attachWhereItIs(doc: Doc, c: Caption, atoms: Set<number>, m: Mea
   return { atoms: [...atoms], side, ...readPlace(box, cap, side, extra.align, middleFor(doc, atoms, m)), role, ...extra };
 }
 
-/** The structure nearest a caption (its box closest to the caption's box), for tying one after the fact. */
-export function nearestStructure(doc: Doc, cap: Rect, m: Measure, maxDist = Infinity): Set<number> | null {
-  let best: Set<number> | null = null, bd = maxDist;
+/** Each structure of the drawing with its box (labels included), worked out once for a pass that looks at them all many times. */
+type StructureBoxes = { f: Set<number>; b: Rect }[];
+function structureBoxes(doc: Doc, m: Measure): StructureBoxes {
+  const out: StructureBoxes = [];
   for (const f of doc.fragments()) {
     const b = structureBox(doc, f, m);
-    if (!b) continue;
+    if (b) out.push({ f, b });
+  }
+  return out;
+}
+
+/** The structure nearest a caption (its box closest to the caption's box), for tying one after the fact. */
+export function nearestStructure(doc: Doc, cap: Rect, m: Measure, maxDist = Infinity, boxes: StructureBoxes = structureBoxes(doc, m)): Set<number> | null {
+  let best: Set<number> | null = null, bd = maxDist;
+  for (const { f, b } of boxes) {
     const dx = Math.max(0, b.x1 - cap.x2, cap.x1 - b.x2), dy = Math.max(0, b.y1 - cap.y2, cap.y1 - b.y2);
     const d = Math.hypot(dx, dy);
     if (d < bd) { bd = d; best = f; }
@@ -842,11 +851,10 @@ function boxGap(a: Rect, b: Rect): number {
  * place beside (its side, gap and shift), among those within `reach` of it. Figures packed tight
  * put a label nearer the next row's structure than its own, so the nearest isn't enough.
  */
-function fittingStructure(doc: Doc, cap: Rect, a: Attachment, m: Measure, reach: number): Set<number> | null {
+function fittingStructure(cap: Rect, a: Attachment, boxes: StructureBoxes, reach: number): Set<number> | null {
   let best: Set<number> | null = null, bd = Infinity;
-  for (const f of doc.fragments()) {
-    const b = structureBox(doc, f, m);
-    if (!b || boxGap(b, cap) > reach) continue;
+  for (const { f, b } of boxes) {
+    if (boxGap(b, cap) > reach) continue;
     const d = attachOffset(b, cap, a);
     const miss = Math.hypot(d.x, d.y);
     if (miss < bd) { bd = miss; best = f; }
@@ -862,6 +870,10 @@ function fittingStructure(doc: Doc, cap: Rect, a: Attachment, m: Measure, reach:
  */
 export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyMap<number, AttachHint>): void {
   const reach = doc.style.bondLength * 6;
+  // (each structure's box worked out once, when first needed, not again for each caption: only captions change here)
+  m = rememberingMeasure(m);
+  let boxes: StructureBoxes | null = null;
+  const all = () => (boxes ??= structureBoxes(doc, m));
   for (const c of [...doc.captions.values()]) {
     if (!c.attach || c.attach.atoms.length) continue;
     const hint = hints?.get(c.id);
@@ -873,7 +885,7 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
       const b = structureBox(doc, named, m);
       if (b && boxGap(b, cap) <= reach) f = named;
     }
-    f ??= hint?.box ? fittingStructure(doc, cap, c.attach, m, reach) : nearestStructure(doc, cap, m, reach);
+    f ??= hint?.box ? fittingStructure(cap, c.attach, all(), reach) : nearestStructure(doc, cap, m, reach, all());
     // (a caption moved far from the structure the file names, with no other one near it, stays tied to the one named: a
     // tied caption can be moved anywhere here and still follows its structure)
     f ??= named;

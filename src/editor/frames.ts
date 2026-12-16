@@ -4,7 +4,7 @@
 
 import type { Doc, Entity, Frame, Shape } from '../model';
 import type { Rect } from '../geom';
-import { selectionBox, POINTS, units, type Measure, type Selection } from './arrange';
+import { selectionBox, POINTS, rememberingMeasure, units, type Measure, type Selection } from './arrange';
 import { shapeBox } from '../objects';
 
 /** The default gap round a frame's contents: half a bond length, as boxes round schemes are usually drawn. */
@@ -94,6 +94,10 @@ export function thingsInside(doc: Doc, r: Rect, m: Measure, skip?: number): Pick
 
 /** Frames read from a file know only their gap and whether they follow: they take what lies inside them. */
 export function fillFrameMembers(doc: Doc, m: Measure = POINTS): void {
+  // (each label and text measured once for all the frames, not again for each one: only shapes change here.
+  // What lies inside is still worked out afresh for each frame, as a frame filled first is one object
+  // with what it holds for the next)
+  m = rememberingMeasure(m);
   for (const s of [...doc.shapes.values()]) {
     if (!s.frame || s.frame.atoms.length + s.frame.captions.length + s.frame.arrows.length + s.frame.shapes.length) continue;
     doc.updateShape(s.id, { frame: { ...s.frame, ...thingsInside(doc, shapeBox(s), m, s.id) } });
@@ -131,9 +135,9 @@ export const isFigureFrame = (s: Shape): boolean => !!s.frame && !!(s.energy || 
 export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
   // (worked out once for each change to the drawing: it is asked on every repaint and pointer move)
   const got = heldMemo.get(doc);
-  if (got && got.version === doc.version) return got.held;
+  if (got && got.version === doc.version && got.restores === doc.restores) return got.held;
   const held = figureHeldNow(doc);
-  heldMemo.set(doc, { version: doc.version, held });
+  heldMemo.set(doc, { version: doc.version, restores: doc.restores, held });
   return held;
 }
 /** Every atom of the drawing but a hidden figure's or a hidden PowerPoint object's, which isn't drawn: the structures a command with nothing picked works on (Copy As, Copy SMILES, Export). */
@@ -143,7 +147,8 @@ export function drawnAtomIds(doc: Doc): number[] {
   return [...doc.atoms.values()].filter((a) => !held.has(a.id) && !a.ole?.hidden).map((a) => a.id);
 }
 
-const heldMemo = new WeakMap<Doc, { version: number; held: { hidden: FigureParts; locked: FigureParts } }>();
+// (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)
+const heldMemo = new WeakMap<Doc, { version: number; restores: number; held: { hidden: FigureParts; locked: FigureParts } }>();
 
 function figureHeldNow(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
   const hidden: FigureParts = { captions: new Set(), arrows: new Set(), atoms: new Set() };

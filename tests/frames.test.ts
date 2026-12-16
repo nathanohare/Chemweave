@@ -88,3 +88,29 @@ describe('frames', () => {
     expect(frameFromTag('not json')).toBeUndefined();
   });
 });
+
+describe('a figure hidden in a step that is given up (a save that writes the file from a changed copy)', () => {
+  it('is drawn again afterwards, though the version number comes round again (Doc.restoreVersion)', async () => {
+    const { figureHeld } = await import('../src/editor/frames');
+    const doc = new Doc();
+    let frame = 0, other = 0;
+    // (an energy diagram's frame holding a structure drawn in it, C–C)
+    doc.edit('m', () => {
+      const c1 = doc.addAtom(0, 0, 6).id, c2 = doc.addAtom(20, 0, 6).id;
+      doc.addBond(c1, c2, 1);
+      other = doc.addAtom(200, 200, 6).id;
+      frame = doc.addShape({ kind: 'rect', x1: -10, y1: -10, x2: 50, y2: 30, energy: {} as never, frame: { atoms: [c1], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never).id;
+    });
+    const version = doc.version;
+    doc.begin('Save');
+    doc.updateShape(frame, { hidden: true });
+    const given = doc.version;
+    expect(figureHeld(doc).hidden.atoms.size).toBe(2);
+    doc.abandon();
+    doc.restoreVersion(version);
+    doc.edit('Move', () => doc.updateAtom(other, { x: 210 }));
+    // (the same number the given-up step had, for a drawing whose figure is not hidden)
+    expect(doc.version).toBe(given);
+    expect(figureHeld(doc).hidden.atoms.size).toBe(0);
+  });
+});

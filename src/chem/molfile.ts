@@ -479,6 +479,8 @@ export function haptoJoins(doc: Doc, ex: Pick<MolExport, 'map'>): [number, numbe
 
 /** Group 13 elements (B, Al, Ga, In, Tl), which the chemistry engine gives no fourth bond as a dative one. */
 const ATE = new Set([5, 13, 31, 49, 81]);
+/** An atom's element, a labelled metal's (LnTi, Me2Al) by the metal its label starts with. */
+const metalZ = (a: { z: number; label?: string | null }): number => (a.label ? leadingMetal(a.label) ?? a.z : a.z);
 
 /**
  * Which double bonds of a label's or text box's atoms are written "cis or trans" (3): a chain
@@ -908,8 +910,11 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // bridging Ti and Zr writes the same whichever was drawn first (a labelled metal, LnTi, by the
     // metal its label starts with).
     const other = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
-    const metalZ = (m: ReturnType<typeof other>) => (m.label ? leadingMetal(m.label) ?? m.z : m.z);
-    const ate = (b: Bond) => ATE.has(other(b).z);
+    // (a labelled acceptor that starts with its metal, AlMe2 or GaCl2, by that metal, whatever its
+    // atom's own element (a label read from a file sits on a carbon): an ate complex the same as the
+    // metal drawn unlabelled; coordinators #1184, from #1173. A label with the metal last, Me2Al, is
+    // not read as a metal at all here (isMetalAtom), a separate follow-up)
+    const ate = (b: Bond) => ATE.has(metalZ(other(b)));
     const given = (b: Bond) => took.get(other(b).id) ?? 0;
     const order = [...mb].sort((x, y) => Number(ate(x)) - Number(ate(y)) || y.order - x.order || given(y) - given(x) || metalZ(other(x)) - metalZ(other(y)));
     for (const b of order) {
@@ -927,7 +932,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const d = doc.atoms.get(donor)!;
     // (a labelled donor too, THF on AlCl3: its first atom, the one bonded, takes the + charge)
     // (not a file's label donor: as before, the file holds the bond as drawn, a coordination bond)
-    if ((files && fileDonor.has(bid)) || !ATE.has(doc.atoms.get(acceptor)!.z) || isMetalAtom(d)) continue;
+    if ((files && fileDonor.has(bid)) || !ATE.has(metalZ(doc.atoms.get(acceptor)!)) || isMetalAtom(d)) continue;
     dative.delete(bid);
     charged.set(donor, (charged.get(donor) ?? 0) + 1);
     charged.set(acceptor, (charged.get(acceptor) ?? 0) - 1);

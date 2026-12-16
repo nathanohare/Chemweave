@@ -34,7 +34,7 @@ import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed'
 import { fromDataUrl } from '../render/images';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
-import { BULLETS, fitParas, listInfo, paraCount, samePara, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
+import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { BOX_PAD, COL_GAP, COMPOUND, compoundSeqs, END_FORMAT, FOOT_FORMAT, columnsOf, contentsPrint, OBJECT_CHAR, SHADOWS, charStylesOf, watermarkPlace, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, innerObjects, pruneObjects, EMPTY_FORM, styleOf, runStyleOf, type CharStyle, type DocObject, type DocText, type Embedded, type FigureFrame, type FigureLook, type HeaderFooter, type HfBody, type HfKey, type NamedStyle, type PageBorder, type PageSetup, type TocLook, type Watermark, type WordPane } from '../document/document';
 import { ACS_LINE, GRID_LINE, bibHang, docCellAlign, shownSize } from '../document/doc-layout';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
@@ -165,11 +165,6 @@ const WORD_LINK_CHAR: Record<string, string> = noProto({ Hyperlink: '<w:unhideWh
 const JC: Record<Justify, string> = { left: 'left', center: 'center', right: 'right', justify: 'both' };
 
 /**
- * What a paragraph looks like apart from what is only its own (its line, page or column break
- * above, bookmarks, index entries).
- */
-const lineless = (p: ParaStyle): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, wpx: ownKeptless(p.wpx) });
-/**
  * What is kept from Word on a paragraph, less what docx-read puts on a Word paragraph's first piece
  * only: its kept list's marks (keptListMark) and its contextual spacing as read.
  */
@@ -185,8 +180,7 @@ function ownKeptless(wpx: string | undefined): string | undefined {
  * Whether a paragraph carrying on the one before it after a line break (Shift+Enter), or a page or
  * column break inside the paragraph (Ctrl+Enter mid-line), goes in that Word paragraph: they look the same.
  */
-const joins = (prev: ParaStyle | undefined, ps: ParaStyle): boolean =>
-  !!ps.soft && !!prev && !ps.section && samePara(lineless(prev), lineless(ps));
+const joins = (prev: ParaStyle | undefined, ps: ParaStyle): boolean => continuesLine(prev, ps, { acrossBreaks: true, wpx: ownKeptless });
 /**
  * What starts the paragraph after it below the figures floating beside it (ParaStyle.clear): a
  * paragraph exactly 1 point high holding a text wrapping break that clears them (ECMA-376 part 1
@@ -712,7 +706,7 @@ class DocxWriter {
       const table = only?.kind === 'drawing' ? soleTable(only.contents) : null;
       if (table) {
         if (lastWasTable) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.cmtCarried(this.cmtRound(runs[0], this.table(runs[0].obj!, table, ps.align ?? styleOf(t, ps).align))));
+        out.push(this.cmtCarried(this.cmtRound(runs[0], this.table(main, runs[0].obj!, table, ps.align ?? styleOf(t, ps).align))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = false;
@@ -1590,7 +1584,7 @@ class DocxWriter {
       const all = Object.values(this.t.objects).filter((o) => floatOf(o)?.group === g);
       const fls = ids.map((id) => floatOf(this.t.objects[id])!);
       // (a picture lined up on the page, centered or on the right, is placed by that, not by where it is in the group)
-      const same = fls.every((f) => !f.hidden && !f.align && f.wrap === fls[0].wrap && f.side === fls[0].side && (f.xFrom ?? 'margin') === (fls[0].xFrom ?? 'margin') && (f.yFrom ?? 'para') === (fls[0].yFrom ?? 'para'));
+      const same = fls.every((f) => !f.align && f.wrap === fls[0].wrap && f.side === fls[0].side && (f.xFrom ?? 'margin') === (fls[0].xFrom ?? 'margin') && (f.yFrom ?? 'para') === (fls[0].yFrom ?? 'para'));
       if (all.length === ids.length && same) for (const id of ids) out.set(id, ids);
     }
     return out;
@@ -1608,7 +1602,7 @@ class DocxWriter {
       const o = this.t.objects[id];
       const fl = floatOf(o);
       if (!o || !fl) return null;
-      // (each picture in the group without a name or hidden mark of its own: the group has them)
+      // (each picture in the group without a name of its own written here: it goes on the picture's cNvPr below; its hidden mark too)
       const one = await this.picture(main, id, { ...o, float: undefined, wordPr: undefined } as DocObject, '');
       const ext = /<wp:extent cx="(\d+)" cy="(\d+)"\/>/.exec(one);
       const docPr = /<wp:docPr id="(\d+)"[^>]*?(?: descr="([^"]*)")?\/>/.exec(one);
@@ -1622,7 +1616,8 @@ class DocxWriter {
       let was: string | undefined;
       pic = pic.replace(/<pic:cNvPr id="0" name="([^"]*)"\/>/, (_, n: string) => {
         was = n;
-        return `<pic:cNvPr id="${docPr[1]}" name="${fl.name ? xmlAttr(fl.name) : n}"${docPr[2] !== undefined ? ` descr="${docPr[2]}"` : ''}/>`;
+        // (hidden on its own cNvPr, as the Selection Pane's eye in Word: one member hidden leaves the others shown)
+        return `<pic:cNvPr id="${docPr[1]}" name="${fl.name ? xmlAttr(fl.name) : n}"${docPr[2] !== undefined ? ` descr="${docPr[2]}"` : ''}${fl.hidden ? ' hidden="1"' : ''}/>`;
       });
       if (fl.name) (this.model.floats ??= {})[Number(docPr[1])] = { name: fl.name, ...(was !== undefined ? { was } : {}) };
       items.push({ pic, blip: blip[1], id, x: emu(fl.x + l), y: emu(fl.y + t), cx: Number(ext[1]), cy: Number(ext[2]), e });
@@ -1971,7 +1966,7 @@ class DocxWriter {
   // ---------------------------------------------------------------- tables
 
   /** A table as Word's own: its columns, heading rows, ACS rules (or a grid), text and alignment. */
-  private table(id: number, tab: TableData, align: Justify): string {
+  private table(main: string, id: number, tab: TableData, align: Justify): string {
     const style = this.t.drawingStyle;
     const size = tab.size ?? style.captionSize;
     const font = style.captionFont || 'Arial';
@@ -2006,7 +2001,7 @@ class DocxWriter {
       splitParagraphs(runs).forEach((rs, i) => {
         blockTo(ps[i]?.cc, rs.map((r) => r.obj));
         const ppr = `<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:firstLine="0"/><w:jc w:val="${JC[ps[i]?.align ?? jc]}"/></w:pPr>`;
-        out.push(`<w:p>${ppr}${this.linkedRuns(null, rs, (r) => this.tracked(r.rev, tableRun(r, font, size * k, rs)), ps[i]?.cc)}</w:p>`);
+        out.push(`<w:p>${ppr}${this.linkedRuns(main, rs, (r) => this.tracked(r.rev, tableRun(r, font, size * k, rs)), ps[i]?.cc)}</w:p>`);
       });
       blockTo(undefined);
       return out.join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;

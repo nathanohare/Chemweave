@@ -4,6 +4,7 @@
 // size limit, with the couplings between clusters kept to first order.
 
 import { MULT_OPTS, isVinylCH2, multiplet, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
+import { groupKeys, type EnvGraph } from './env';
 import { lorentzian, mergeLines, transitions, type LineList } from './spin';
 import type { ProtonJ } from './karplus';
 
@@ -16,6 +17,10 @@ export const X_BUDGET = 4;
 
 /** |J| / shift difference below which two atoms' protons are left to first order. */
 const WEAK = 0.02;
+/** |J| / shift difference from which pairs alike by symmetry that cannot all join one cluster
+ *  join as many as fit; below it (shifts more than 20 J apart, within about 5% of J of first
+ *  order) none of them do, so the copies are simulated alike. */
+const TIE_PARTIAL = 0.05;
 
 export interface PredictedSpectrum {
   sf: number;
@@ -121,6 +126,16 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     const [a, b] = k.split(',').map(Number);
     for (let ka = 0; ka < g.atoms[a].h; ka++) for (let kb = 0; kb < g.atoms[b].h; kb++) perH.set(`${a}.${ka},${b}.${kb}`, ka === kb ? e.trans : e.cis);
     for (const x of [a, b]) if (g.atoms[x].h === 2 && !Number.isNaN(h1[x])) split.add(x);
+  }
+  // a terminal =CH2 across from a fluorine (CH2=CHF, CH2=CF–R): each proton its own H–F coupling,
+  // proton 0 (trans to the CH, as above) the one cis to the fluorine
+  const vinylF = new Map<string, number[]>();
+  for (const c of cs) {
+    if (c.hk === undefined) continue;
+    const [h, f] = isF(c.a) ? [c.b, c.a] : [c.a, c.b];
+    perH.set(h < f ? `${h}.${c.hk},${f}.0` : `${f}.0,${h}.${c.hk}`, c.j);
+    vinylF.set(`${c.a},${c.b}`, [...(vinylF.get(`${c.a},${c.b}`) ?? []), c.j]);
+    if (!Number.isNaN(h1[h])) split.add(h);
   }
   const shiftOf = (p: { atom: number; k: number }) => h1[p.atom] + (split.has(p.atom) && gap[p.atom] ? (p.k === 0 ? 1 : -1) * gap[p.atom] / 2 : 0);
   for (const k of mean.keys()) {
@@ -231,23 +246,64 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
   for (const c of cs) jAt.set(`${Math.min(c.a, c.b)},${Math.max(c.a, c.b)}`, c.j);
   // per atom pair, the mean of a terminal alkene's cis and trans (each proton's own is in perH)
   for (const [k, e] of alkene) if (e.cis !== undefined && e.trans !== undefined) jAt.set(k, (e.cis + e.trans) / 2);
+  for (const [k, js] of vinylF) jAt.set(k, js.reduce((t, j) => t + j, 0) / js.length);
   const J = (a: number, b: number) => jAt.get(`${Math.min(a, b)},${Math.max(a, b)}`) ?? 0;
   const parent = new Map(hAtoms.map((i) => [i, i] as [number, number]));
   const size = new Map(hAtoms.map((i) => [i, split.has(i) ? 2 ** g.atoms[i].h : g.atoms[i].h + 1] as [number, number]));
   const root = (i: number): number => { let r = i; while (parent.get(r)! !== r) r = parent.get(r)!; parent.set(i, r); return r; };
   const limit = 2 ** cap;
+  // Pairs alike by symmetry (the same two environments: both ends of CF3(CH2)6CF3, the ring bonds
+  // of cyclohexane, the three ethyls of NEt3) and equally strong are decided together, so copies
+  // alike by symmetry are simulated alike, never one copy in a cluster and another out by the
+  // order the bonds were drawn in. Each pair joins only its own two atoms' clusters (the ethyls
+  // of NEt3, which do not couple to each other, stay three clusters). The clusters the tie group
+  // would make are taken where they fit; where one does not fit and its pairs are strongly
+  // coupled, its pairs join as many as fit, as before; else none of its pairs join. Ties between
+  // pairs of different environments are taken in the order of their environments, then of their
+  // atoms, never in the order of the bonds.
+  const env = groupKeys(g as EnvGraph, codes);
   const pairs = [...jAt.entries()].map(([k, j]) => { const [a, b] = k.split(',').map(Number); return { a, b, j }; })
     .filter((p) => parent.has(p.a) && parent.has(p.b))
-    .map((p) => ({ ...p, strength: Math.abs(p.j) / Math.max(1e-9, Math.abs(h1[p.a] - h1[p.b]) * sf) }))
-    .sort((x, y) => y.strength - x.strength);
-  for (const p of pairs) {
+    .map((p) => ({ ...p, strength: Math.abs(p.j) / Math.max(1e-9, Math.abs(h1[p.a] - h1[p.b]) * sf), kind: [env[p.a], env[p.b]].sort().join('|') }))
+    .sort((x, y) => (!sameStrength(x.strength, y.strength) ? y.strength - x.strength : x.kind !== y.kind ? (x.kind < y.kind ? -1 : 1) : x.a - y.a || x.b - y.b));
+  for (let i = 0; i < pairs.length;) {
     // shifts more than 50 J apart: first order is within 1% of J, no need to simulate them together
-    if (p.strength < WEAK) break;
-    const ra = root(p.a), rb = root(p.b);
-    if (ra === rb) continue;
-    const merged = size.get(ra)! * size.get(rb)!;
-    if (merged > limit) continue;
-    parent.set(rb, ra); size.set(ra, merged);
+    if (pairs[i].strength < WEAK) break;
+    let e = i + 1;
+    while (e < pairs.length && pairs[e].kind === pairs[i].kind && sameStrength(pairs[e].strength, pairs[i].strength)) e++;
+    // the clusters the group's pairs would make, each pair joining only its own two clusters
+    const up = new Map<number, number>();
+    const top = (r: number): number => { while (up.has(r)) r = up.get(r)!; return r; };
+    for (let k = i; k < e; k++) {
+      const ra = top(root(pairs[k].a)), rb = top(root(pairs[k].b));
+      if (ra !== rb) up.set(rb, ra);
+    }
+    const parts = new Map<number, { roots: Set<number>; pairs: number[] }>();
+    for (let k = i; k < e; k++) {
+      const t = top(root(pairs[k].a));
+      const part = parts.get(t) ?? { roots: new Set<number>(), pairs: [] };
+      part.roots.add(root(pairs[k].a)); part.roots.add(root(pairs[k].b)); part.pairs.push(k);
+      parts.set(t, part);
+    }
+    for (const part of parts.values()) {
+      if (part.roots.size < 2) continue;
+      const merged = [...part.roots].reduce((t, r) => t * size.get(r)!, 1);
+      if (merged <= limit) {
+        const [r0, ...rest] = [...part.roots];
+        for (const r of rest) parent.set(r, r0);
+        size.set(r0, merged);
+      } else if (pairs[i].strength >= TIE_PARTIAL) {
+        // (too many to join all, but strongly coupled: as many as fit join, as before, since leaving
+        // them all out costs more than treating the copies unalike; Balanced against Accurate on a
+        // ring of six CH2 with shifts 0-40 Hz apart, nmr-cluster-checks.test.ts)
+        for (const k of part.pairs) {
+          const ra = root(pairs[k].a), rb = root(pairs[k].b);
+          if (ra === rb || size.get(ra)! * size.get(rb)! > limit) continue;
+          parent.set(rb, ra); size.set(ra, size.get(ra)! * size.get(rb)!);
+        }
+      }
+    }
+    i = e;
   }
   // coupling between two protons: per proton where either atom's protons are told apart
   const pairJ = (p: { atom: number; k: number }, q: { atom: number; k: number }): number => {
@@ -312,7 +368,8 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     const jTo = (xs: Spin[]) => Math.max(...xs.map((q) => Math.max(...obs.map((p) => Math.abs(weakJ(p, q))))));
     // a unit's cost: the composite states the simulation uses (k + 1 for k F coupled alike to
     // this cluster, as in a CF3), else 2 per F
-    const fCost = (u: number[]) => (u.every((f) => atoms.every((a) => J(a, f) === J(a, u[0]))) ? u.length + 1 : 2 ** u.length);
+    // (per proton: a =CH2 proton's coupling to the F across the bond is its own)
+    const fCost = (u: number[]) => (u.every((f) => obs.every((p) => pairJ(p, { atom: f, k: 0 }) === pairJ(p, { atom: u[0], k: 0 }))) ? u.length + 1 : 2 ** u.length);
     const nbH = new Set<number>(), nbF = new Set<number>();
     for (const a of atoms) for (const x of coupledTo.get(a) ?? []) {
       if (unitOf.has(x)) nbF.add(unitOf.get(x)!);
@@ -352,7 +409,7 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
         const others = new Set<number>();
         for (const c of cs) if (c.a === p.atom || c.b === p.atom) others.add(c.a === p.atom ? c.b : c.a);
         for (const o of others) {
-          if (isF(o)) { partners.push([J(p.atom, o), 1]); continue; }
+          if (isF(o)) { partners.push([pairJ(p, { atom: o, k: 0 }), 1]); continue; }
           if (o === p.atom && !split.has(o)) { partners.push([J(o, o), 1]); continue; }
           for (const q of protonsOf(o)) {
             if (o === p.atom && q.k === p.k) continue;
@@ -379,6 +436,11 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     }
   }
   return { sf, lines: sorted(HZ, INT, W, sf), groups: shownGroups(groups) };
+}
+
+/** Two pair strengths equal but for rounding (pairs alike by symmetry). */
+function sameStrength(x: number, y: number): boolean {
+  return Math.abs(x - y) <= 1e-9 * Math.max(Math.abs(x), Math.abs(y));
 }
 
 function sorted(hz: number[], int: number[], w: number[], sf: number): LineList {
