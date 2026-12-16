@@ -29,7 +29,7 @@ import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, by
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
-import { readCdxml, skippedText, soundOrbitalTag } from './cdxml';
+import { addCount, readCdxml, skippedText, soundOrbitalTag } from './cdxml';
 import { orbitalIdSource } from '../chem/orbitals';
 import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
@@ -621,11 +621,12 @@ class Reader {
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
         : 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures came in as pictures, and some text and shapes may look a little different.');
     }
-    // (a canvas's keyframe slides, joined into one, counted once: the first of them)
+    // (a canvas's keyframe slides, joined into one, counted once: the first of them with an entry)
     const counted: Record<string, number> = {};
-    for (const [at, sk] of this.oleSkipped) {
-      if (at > 0 && place(at) === place(at - 1)) continue;
-      for (const [k, n] of Object.entries(sk)) counted[k] = (Object.hasOwn(counted, k) ? counted[k] : 0) + n;
+    const placesCounted = new Set<number>();
+    for (const [at, sk] of [...this.oleSkipped].sort((a, b) => a[0] - b[0])) {
+      if (at >= 0) { if (placesCounted.has(place(at))) continue; placesCounted.add(place(at)); }
+      for (const [k, n] of Object.entries(sk)) addCount(counted, k, n);
     }
     const sk = skippedText(counted);
     if (sk) this.warnings.add(`Not shown yet from the ChemDraw objects: ${sk}.`);
@@ -1908,7 +1909,7 @@ class Reader {
       for (const n of notes ?? []) this.warnings.add(n);
       // (and what it has that isn't shown yet, added up over the deck's objects and said once on opening)
       const mine = this.oleSkipped.get(this.slideAt) ?? {};
-      for (const [k, n] of Object.entries(skipped)) mine[k] = (Object.hasOwn(mine, k) ? mine[k] : 0) + n;
+      for (const [k, n] of Object.entries(skipped)) addCount(mine, k, n);
       this.oleSkipped.set(this.slideAt, mine);
       // (kept as the file had it when saved here: its things get the ids they had)
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;

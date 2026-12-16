@@ -124,6 +124,15 @@ const SKIPPED_WORDS: Record<string, [string, string]> = {
 const OTHER_OBJECT: [string, string] = ['other ChemDraw object', 'other ChemDraw objects'];
 
 /**
+ * Adds n to a count kept under a name read from a file: as the object's own key, so a name like
+ * constructor starts at 0 and __proto__ is counted (not set as the object's prototype).
+ */
+export function addCount(counts: Record<string, number>, name: string, n: number): void {
+  const was = Object.hasOwn(counts, name) ? counts[name] : 0;
+  Object.defineProperty(counts, name, { value: was + n, enumerable: true, writable: true, configurable: true });
+}
+
+/**
  * What a ChemDraw file had that is not shown yet (ReadStats.skipped), in plain words with plurals:
  * "2 link nodes, 1 TLC plate". Names the reader counts by ChemDraw's own element names say what
  * they are (every element of ChemDraw's CDXML format this reader can meet and has a name for, in
@@ -328,7 +337,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   // (element lists, which a drawing holds as plain text labels: said once on opening)
   let elementLists = 0, unlabelledLists = 0;
   // (counted as own keys: an element named like an object's own key, constructor, starts at 0 too)
-  const skip = (what: string) => { stats.skipped[what] = (Object.hasOwn(stats.skipped, what) ? stats.skipped[what] : 0) + 1; };
+  const skip = (what: string) => addCount(stats.skipped, what, 1);
   /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
   let movedVariable = 0;
   /** What the file's compressed pictures may unpack to in all. */

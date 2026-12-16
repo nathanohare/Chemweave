@@ -17,7 +17,7 @@ import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { cdxmlToCdx } from '../src/io/cdx';
-import { readCdxml, skippedText } from '../src/io/cdxml';
+import { addCount, readCdxml, skippedText } from '../src/io/cdxml';
 import { chemdrawObject, OLE_REL } from '../src/io/ole-object';
 import { syncCamera } from '../src/deck/canvas';
 
@@ -130,6 +130,13 @@ describe('a ChemDraw object whose abbreviation has stereochemistry', () => {
     const back = readPptx(rezip(files));
     expect(back.slides.length).toBe(1);
     expect(back.warnings.filter((w) => w.startsWith('Not shown yet'))).toEqual(['Not shown yet from the ChemDraw objects: 1 cross-reference.']);
+    // (the first keyframe slide without the object, as edited in PowerPoint: the next one's is counted)
+    const s1 = 'ppt/slides/slide1.xml';
+    const xml = new TextDecoder().decode(files[s1]);
+    const cut = xml.replace(/<p:graphicFrame>[\s\S]*?<\/p:graphicFrame>/, '');
+    expect(cut).not.toBe(xml);
+    const edited = readPptx(rezip({ ...files, [s1]: strToU8(cut) }));
+    expect(edited.warnings.filter((w) => w.startsWith('Not shown yet'))).toEqual(['Not shown yet from the ChemDraw objects: 1 cross-reference.']);
   });
 });
 
@@ -302,6 +309,15 @@ describe('damaged files with an object\'s own key as a name', () => {
     const { stats } = readCdxml('<?xml version="1.0"?><CDXML><page><constructor/><fragment><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2"/></fragment></page></CDXML>');
     expect(stats.skipped.constructor).toBe(1);
     expect(skippedText(stats.skipped)).toMatch(/^1 /);
+  });
+
+  it('a count under __proto__ is kept as a count', () => {
+    const counts: Record<string, number> = {};
+    addCount(counts, '__proto__', 2);
+    addCount(counts, '__proto__', 1);
+    expect(Object.hasOwn(counts, '__proto__')).toBe(true);
+    expect(Object.entries(counts)).toEqual([['__proto__', 3]]);
+    expect(Object.getPrototypeOf(counts)).toBe(Object.prototype);
   });
 
   it('a show jump named constructor or toString is no link, and the deck saves', async () => {
