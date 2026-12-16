@@ -6,7 +6,7 @@ import { crc32 } from '../render/emf-read';
 import type { Contents } from '../model';
 
 /** The room kept round a drawing's atoms, and the least size of a stand-in, in points. */
-const PAD = 8, LEAST = 24, MOST = 14400;
+const PAD = 8, LEAST = 24, MOST = 14400, FAR = 1e9;
 
 /** The box, in the drawing's points, that its atoms, text, arrows and shapes take (with a little room); null when it has none. */
 export function placeholderBox(contents: Contents): { x1: number; y1: number; x2: number; y2: number } | null {
@@ -27,7 +27,9 @@ export function placeholderBox(contents: Contents): { x1: number; y1: number; x2
   const size = (span: number) => (Number.isFinite(span) ? Math.min(MOST, Math.max(LEAST, span + 2 * PAD)) : MOST);
   const w = size(x2 - x1), h = size(y2 - y1);
   const mid = (a: number, b: number) => (Number.isFinite(a / 2 + b / 2) ? a / 2 + b / 2 : 0);
-  const cx = mid(x1, x2), cy = mid(y1, y2);
+  // (a middle far out is brought in: past about 1e16 adding half a size to it changes nothing, and the box would have no size)
+  const near = (v: number) => Math.max(-FAR, Math.min(FAR, v));
+  const cx = near(mid(x1, x2)), cy = near(mid(y1, y2));
   return { x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 };
 }
 
@@ -36,9 +38,16 @@ export function placeholderBox(contents: Contents): { x1: number; y1: number; x2
  * area when it has one, else the box its parts take.
  */
 export function placeholderSize(contents: Contents, frame?: { w: number; h: number }): { w: number; h: number } {
-  if (frame && frame.w > 0 && frame.h > 0) return { w: frame.w, h: frame.h };
+  // (a figure's area read from a damaged file may be no number or past what a page holds)
+  // (within what a page holds, and never so small that the picture has no size)
+  if (frame && Number.isFinite(frame.w) && Number.isFinite(frame.h) && frame.w > 0 && frame.h > 0) return { w: Math.min(MOST, Math.max(LEAST, frame.w)), h: Math.min(MOST, Math.max(LEAST, frame.h)) };
   const b = placeholderBox(contents);
   return b ? { w: b.x2 - b.x1, h: b.y2 - b.y1 } : { w: LEAST, h: LEAST };
+}
+
+/** A drawing's scale for a writer to multiply its size by: its own when it is a number above zero, else 1 (a damaged file's). */
+export function pictureScale(scale: number | undefined): number {
+  return typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1;
 }
 
 /** A light gray SVG of the box, the stand-in where PowerPoint shows an SVG with a PNG beside it. */

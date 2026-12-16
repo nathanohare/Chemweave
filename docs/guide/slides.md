@@ -85,7 +85,7 @@ Pick slides in one deck's list and press Ctrl+C, then click in the list of anoth
 
 ### Comparing two versions of a deck
 
-**Review** tab ▸ **Compare…** picks another version of the deck you are on (an open deck, or **A PowerPoint file…**), such as a copy a co-worker edited. Slides are matched by their titles, then by their place, and each difference is listed: slides inserted or deleted in the other version, and slides that changed, with what changed (title, text, formatting, structures, pictures, charts, tables, shapes, arrows, layout, things moved, speaker notes). Each item shows this deck's slide beside the other version's. **Accept** takes the other version's slide into this deck; **Reject** leaves this deck as it is. **Accept All** and **Reject All** do every item left, and **End Review** closes the list. Each Accept is one step to undo.
+**Review** tab ▸ **Compare…** picks another version of the deck you are on (an open deck, or **A PowerPoint File…**), such as a copy a co-worker edited. Slides are matched by their titles, then by their place, and each difference is listed: slides inserted or deleted in the other version, and slides that changed, with what changed (title, text, formatting, structures, pictures, charts, tables, shapes, arrows, layout, things moved, speaker notes). Each item shows this deck's slide beside the other version's. **Accept** takes the other version's slide into this deck; **Reject** leaves this deck as it is. **Accept All** and **Reject All** do every item left, and **End Review** closes the list. Each Accept is one step to undo.
 
 ### Hidden slides
 

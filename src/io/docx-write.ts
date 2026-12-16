@@ -354,6 +354,8 @@ class DocxWriter {
   private wordUsed = new Set<string>();
   /** The number shown here on the list item being written (a body paragraph's; unset elsewhere). */
   private shownN: number | undefined;
+  /** What the fields' look-ups work out from the whole text, once for every field of a header or footer. */
+  private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   private get keptNumCount(): number { return this.t.kept?.numbering?.nums.length ?? 0; }
   private get keptAbsCount(): number { return this.t.kept?.numbering?.abs.length ?? 0; }
   /** The one list each kind of bulleted list (and each numbered list in table cells) shares. */
@@ -2431,7 +2433,7 @@ class DocxWriter {
       const showFields = (rs: TextRun[]) => {
         for (const r of rs) {
           const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
-          if (o?.kind === 'field' && !this.shown.has(r.obj!)) this.shown.set(r.obj!, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal));
+          if (o?.kind === 'field' && !this.shown.has(r.obj!)) this.shown.set(r.obj!, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, undefined, this.fieldCache));
         }
       };
       showFields(runs);

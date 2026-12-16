@@ -27,6 +27,7 @@ import './commands/menus';
 import './ui/font-groups-install';
 import { newDocDesign, setNewDocDesign } from './document/themes';
 import { fieldEnv } from './document/fields';
+import { slideCompareMessage } from './document/compare-names';
 import type { QuickPart } from './document/quick-parts';
 import { SLIDE_TABLE_STYLES, DEFAULT_SLIDE_TABLE_STYLE } from './deck/table-styles';
 import { commandIcon, RIBBON_ONLY_ICONS } from './ui/command-icons';
@@ -11543,7 +11544,7 @@ function loadDocMode(): Promise<DocumentMode> {
       setNewDesign: (d) => { setNewDocDesign(d); storeSettings(); },
       openDocuments: () => {
         const seen = new Set<unknown>();
-        return ws.tabs.filter((t) => t.mode === 'document' && t.document && !seen.has(t.document) && seen.add(t.document)).map((t) => ({ name: ws.label(t), t: t.document!.t }));
+        return ws.tabs.filter((t) => t.mode === 'document' && t.document && !seen.has(t.document) && seen.add(t.document)).map((t) => ({ name: ws.label(t), file: ws.mainOf(t).name, t: t.document!.t }));
       },
       pickDocument: async () => {
         const f = await openBytesDialog(WORD_PICK.label, WORD_PICK.types, WORD_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
@@ -13698,7 +13699,7 @@ async function compareSlides(): Promise<void> {
   if (deckNow() !== d) return;
   // at the right of the window, clear of the slide list
   const n = slideCompare.start(d, theirs, name);
-  flash((n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`) + (readNotes.length ? ` ${name}: ${readNotes.join(' ')}` : ''), readNotes.length ? 8000 : undefined);
+  flash(slideCompareMessage(n, name, readNotes), readNotes.length ? 8000 : undefined);
 }
 
 /** Does this command, run now, work on structures that Lock Structures holds (with nothing of them selected: none can be)? */
