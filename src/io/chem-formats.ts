@@ -2588,7 +2588,9 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     // CML's hydrogenCount (plain CML; Marvin works its own out): the hydrogens on an element, drawn ones included
     // (left out next to an aromatic bond, where the count depends on the ring: pyrrole's NH)
     const aromatic = bondsOf(i).some((b) => b.order === 1.5);
-    const hc = !mrv && z !== undefined && z !== 1 && hasImplicitH(z) && (a.hCount !== undefined || !aromatic)
+    // (on an element with no hydrogen rule here, lead or aluminum, only a count the drawing states,
+    // PbH3 or a bare bonded Pb, as the molfile's valence says it; review of the #1300 fix)
+    const hc = !mrv && z !== undefined && z !== 1 && (hasImplicitH(z) ? a.hCount !== undefined || !aromatic : a.hCount !== undefined)
       ? (a.hCount ?? implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0))
         + bondsOf(i).filter((b) => (b.a === i && m.atoms[b.b].sym === 'H') || (b.b === i && m.atoms[b.a].sym === 'H')).length
       : undefined;

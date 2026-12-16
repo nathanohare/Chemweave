@@ -28,7 +28,7 @@
 import type { Atom, Bond, Contents } from '../model';
 import { Doc, isMetalAtom, outsideValence, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
-import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
+import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, withoutDoctype } from './xml';
@@ -284,8 +284,18 @@ function enhIn(v: string | null): Atom['enhStereo'] | undefined {
 
 /** The hydrogens on an atom for CML's hydrogenCount (drawn ones included), or null when not known: a group label, or a count that depends on an aromatic ring. */
 function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
-  if (a.z === 1 || !hasImplicitH(a.z) || cmlElementType(a) !== SYMBOLS[a.z]) return null;
+  if (a.z === 1 || cmlElementType(a) !== SYMBOLS[a.z]) return null;
   const { sum, drawn, aromatic } = stats.get(a.id) ?? NO_BONDS;
+  // (a lead or aluminum label with its hydrogens, PbH3 or a bare bonded Pb: its count, where the
+  // reader gives the same label back (statedHLabel); left out, the engine gave the atom its own
+  // hydrogens; review of the #1300 fix)
+  // (spelled either way, H3Pb as PbH3, and not a ChemDraw file's label with no count of its own, whose
+  // hydrogens are the rule's, as the molfile writer's shownValence has them; outside review of PR #1232)
+  if (!hasImplicitH(a.z)) {
+    const label = a.label && !(a.fileLabel && a.hByRule) ? labelWithoutCharge(a.label, a.z) : null;
+    const shown = label === null ? null : labelHydrogens(label, a.z);
+    return shown !== null && statedHLabel(a.z, shown, sum, a.charge, a.radical) !== null ? shown + drawn : null;
+  }
   const label = a.label && labelWithoutCharge(a.label, a.z);
   // (an aromatic atom's count depends on its ring, except a singlet carbene's, which has none beside its bonds)
   const rule = aromatic && a.radical !== 'singlet' ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
@@ -521,6 +531,13 @@ const SIG_SPIN: Record<string, string> = { 2: 'd', 3: 't' };
 const NO_H = 'noH:';
 /** Whether a molecule's signature compares an atom's hydrogenCount: an element with implicit hydrogens, not H, not aromatic (whose count the writer leaves to the ring). */
 const hCounted = (type: string, aromatic: boolean): boolean => { const z = elementNumber(type); return z !== undefined && z !== 1 && hasImplicitH(z) && !aromatic; };
+/**
+ * Whether a molecule's signature compares an atom's hydrogenCount where the file gives one: lead,
+ * aluminum and the other main-group elements whose hydrogens only a label states (statedH, with a
+ * highest valence: not iron, whose count hydrogenCount never writes), so a PbH3 made PbH2
+ * is a changed structure, as hydrogenCount writes it; outside review of PR #1232.
+ */
+const hStated = (type: string): boolean => { const z = elementNumber(type); return z !== undefined && z !== 1 && !hasImplicitH(z) && statedH(z) && maxValence(z) !== undefined; };
 /** A hydrogenCount as a number's text ("04" is 4), or '' when there is none. */
 const sigH = (v: string): string => (/^\s*\d+\s*$/.test(v) ? String(Number(v)) : '');
 
@@ -609,7 +626,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     // changed structure; a file that leaves some out is matched without them, the counts it gave checked)
     // (only where the writer gives a count too: not on hydrogens, metals or aromatic atoms, hCounted)
     const arom = new Set(bonds.filter((b) => b.order === 'A').flatMap((b) => [b.a, b.b]));
-    for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) ? sigH(a.h) : '';
+    for (const a of atoms) a.h = hCounted(a.type, arom.has(a.key)) || hStated(a.type) ? sigH(a.h) : '';
     // (a count left out is the valence rule's, as CML and Chem4Word read it: worked out where the
     // atom's bonds are plain single, double or triple ones to non-metals and it has no spin or
     // radical marked, so a change to the hydrogens of such an atom is a changed structure. Others,
@@ -716,7 +733,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     const sigAtoms = (withH: boolean) => atoms.map((a) => ({
       key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0,
       spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', rad: !!a.radical,
-      h: withH && hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
+      h: withH && (hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) || hStated(cmlElementType(a))) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
     }));
     const sigBonds = (): SigBond[] => bonds.map((b) => {
       // (as the c4w:display written names it: a partial bond's dashes are its order's, not a look of its own)

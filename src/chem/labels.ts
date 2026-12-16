@@ -4,7 +4,7 @@
 import { passParam, type Rect } from '../geom';
 import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, hypervalentAnionMax, lowestValence, maxValence, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -75,12 +75,15 @@ export const L_LIGAND_NAMES = L_LIGANDS;
 /**
  * Does this label, bonded to a metal, give it a lone pair or π-bond rather than share an
  * electron (PPh3, NH3, OH2, NEt3, COD: yes; Cl, OMe, Me, OAc, Cp: no)? Written formulas give
- * a lone pair when their first atom already has its lowest valence without the bond, counting
- * `others`, the label's bonds to atoms that aren't metals (dppf's PPh2 on its Cp ring: yes).
+ * a lone pair when their first atom already has a normal valence, its lowest or above, without
+ * the bond, counting `others`, the label's bonds to atoms that aren't metals (dppf's PPh2 on its
+ * Cp ring: yes; SO2Me and P(O)Ph2, short of S(VI) and P(V): no).
  */
 export function labelDonates(label: string, others = 0, graph?: MiniGraph | null): boolean {
   // (`graph`: what the label stands for when that isn't read from its text, a contracted label's own group)
-  if (!graph && L_LIGANDS.has(label)) return true;
+  // (not a CO with a bond to another atom: an acyl, M–C(=O)–R, its C sharing an electron with the
+  // metal; outside review of PR #1232)
+  if (!graph && L_LIGANDS.has(label) && !(others && label === 'CO')) return true;
   // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
@@ -90,7 +93,13 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
   const low = lowestValence(head.z, head.charge);
   if (low === undefined) return false;
   const orders = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
-  return valenceOfBonds(orders, head.z) + (head.hCount ?? 0) + others >= low;
+  const used = valenceOfBonds(orders, head.z) + (head.hCount ?? 0) + others;
+  // (and has no room left up to its next normal valence, as an unlabelled atom's bond is counted
+  // (metalBondRoom): a sulfonyl's S(=O)2R (5, room to S(VI)) and a phosphoryl's P(=O)R2 (4, room to
+  // P(V)) share an electron, X ligands like an unlabelled one, so Ts, Ms, SO2Me and P(O)(OMe)2 on a
+  // metal keep no phantom hydrogen; a sulfoxide's S(=O)R2 (4, S(IV)) and SO2 still give a pair;
+  // outside review of PR #1232)
+  return used >= low && metalBondRoom(head.z, used, head.charge) === 0;
 }
 
 /**
