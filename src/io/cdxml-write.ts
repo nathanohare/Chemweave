@@ -52,6 +52,7 @@ import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf } from './min-max';
 import { withoutBook } from '../sheet/chart-box';
+import { ROLE_LISTS } from '../chem/gone-atoms';
 
 /**
  * The drawing's map-number look as the page tag's JSON: saved when the drawing has a look of its
@@ -3015,7 +3016,7 @@ class CdxmlWriter {
         const had = new Set([...st.reactants, ...st.products]), has = new Set([...now.reactants, ...now.products]);
         return [...had].every((x) => has.has(x)) && [...has].some((x) => !had.has(x));
       };
-      if (old && o && r.step && deepEqual(r.step, o.step) && !grew(r.step)) { this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
+      if (old && o && r.step && deepEqual(r.step, withoutGoneParts(o.step, doc)) && !grew(r.step)) { this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
       if (!r.step && !rewriting && !old) continue;
       const roles = worked(r);
       if (!isStep(roles) && !r.step) {
@@ -3886,6 +3887,22 @@ function sameExcept(a: object, b: object, skip: string[]): boolean {
   if (ka.length !== kb.length) return false;
   for (const k of ka) if (!deepEqual((a as any)[k], (b as any)[k])) return false;
   return true;
+}
+
+/**
+ * A step as the file had it, less the texts and shapes ('c' and 's' roles) taken out of the drawing
+ * since: deleting one lets go of its role (chem/gone-atoms.ts), which is no change to the rest of the
+ * step, so a step otherwise as the file had it stays as the file wrote it.
+ */
+function withoutGoneParts(st: StepRoles | undefined, doc: Doc): StepRoles | undefined {
+  if (!st) return st;
+  const gone = (x: unknown) => { const m = typeof x === 'string' ? /^([cs])(\d+)$/.exec(x) : null; return !!m && !(m[1] === 'c' ? doc.captions : doc.shapes).has(Number(m[2])); };
+  const out = { ...st } as unknown as Record<string, unknown>;
+  for (const k of ROLE_LISTS) {
+    const l = out[k];
+    if (Array.isArray(l) && l.some(gone)) out[k] = l.filter((x) => !gone(x));
+  }
+  return out as unknown as StepRoles;
 }
 
 function deepEqual(x: unknown, y: unknown): boolean {

@@ -302,7 +302,12 @@ let lastCopy: string | null = null;
  * something else may be copied.
  */
 let writeRefused = false;
-if (typeof window !== 'undefined') for (const ev of ['blur', 'copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+if (typeof window !== 'undefined') {
+  for (const ev of ['copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+  // (the window itself losing focus: a blur is also seen, in the capture phase, as the focus moves between
+  // things inside the page, as a text box or atom label opens for Paste, which is no leaving of the window)
+  window.addEventListener('blur', (e) => { if (e.target === e.currentTarget) writeRefused = false; }, true);
+}
 /**
  * After a refused copy, anything the page then writes to the clipboard itself (text a command
  * copies, as Copy SMILES or a report's Copy, without forgetting the drawing first) is what Paste
@@ -665,7 +670,8 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
 }
 
 /**
- * Put the selection (everything when nothing is selected) on the clipboard. Returns a short
+ * Put the selection on the clipboard (`sel` null, everything, is for the structure dialogs' whole-structure copies only: the
+ * Copy commands copy nothing when nothing is selected). Returns a short
  * message for the user; `taken` hears whether the system clipboard took it (copyDrawingTold).
  * Call it straight from the key press or menu click: browsers only let a page use the clipboard
  * right after the user does something.

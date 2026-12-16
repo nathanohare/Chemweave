@@ -278,12 +278,14 @@ function targetGroup(doc: Doc, t: AnimTarget): number | undefined {
 }
 
 /** The box round everything in a group, roughly (PowerPoint works it out again when it is moved). */
-function groupBox(doc: Doc, grp: number): Rect | null {
+function groupBox(doc: Doc, grp: number, left: ReadonlySet<number> = new Set()): Rect | null {
   let box: Rect | null = null;
   for (const it of stackItems(doc)) {
     const id = it.ids[0];
     const g = it.kind === 'structure' ? doc.atoms.get(id)?.grp : it.kind === 'caption' ? doc.captions.get(id)?.grp : it.kind === 'arrow' ? doc.arrows.get(id)?.grp : doc.shapes.get(id)?.grp;
     if (g !== grp) continue;
+    // (a picture that could not be written is no part of what the group is round)
+    if (it.kind === 'shape' && left.has(id)) continue;
     const b = roughBox(doc, it);
     if (!b) continue;
     box = box ? { x1: Math.min(box.x1, b.x1), y1: Math.min(box.y1, b.y1), x2: Math.max(box.x2, b.x2), y2: Math.max(box.y2, b.y2) } : b;
@@ -429,7 +431,8 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { PICTURE_LOST_NOTE } from './picture-note';
+import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
+import { placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
 
 // ---------------------------------------------------------------- text
@@ -830,18 +833,16 @@ class Writer {
   }
 
   /** Said once (in `notes`) when a picture can't be made for the file and is left out; the rest of the deck is saved. */
-  private pictureLost(): void {
-    const note = PICTURE_LOST_NOTE;
+  private pictureLost(note = PICTURE_LOST_NOTE): void {
     if (this.opts.notes && !this.opts.notes.includes(note)) this.opts.notes.push(note);
   }
 
-  /** A structure's picture from the writer's own `picture` option; null when there is nothing to show (as the option says) and, said so, when it throws (never an aborted save). */
-  private async drawn(...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>>> {
+  /** A picture from the writer's own `picture` option; null when the option has nothing to show, and undefined when it throws (never an aborted save); the caller says so. */
+  private async drawn(...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>> | undefined> {
     try {
       return await this.opts.picture(...args);
     } catch {
-      this.pictureLost();
-      return null;
+      return undefined;
     }
   }
 
@@ -1223,6 +1224,8 @@ class Writer {
     let id = layer?.firstId ?? 2;
     // which PowerPoint shapes each object went into, for the animations
     const spids = new Map<string, number[]>();
+    // pictures that could not be written (their shapes are no part of a group)
+    const lostPics = new Set<number>();
     const mark = (sel: Partial<Selection>, ...ids: number[]) => {
       const add = (k: string) => spids.set(k, [...(spids.get(k) ?? []), ...ids]);
       for (const a of sel.atoms ?? []) add(`atom ${a}`);
@@ -1291,7 +1294,16 @@ class Writer {
       const v = p.video && still ? this.video(path, p.video, still.poster, box, id, p, still.svg) : '';
       if (v) { videos.push({ spid: id, media: p.video! }); out.push(v); id++; return; }
       if (p.embed) { const o = this.embeddedObject(path, p, box, id); if (o) { out.push(o); id++; return; } }
-      out.push(await this.picture(path, p.src!, box, p.name?.trim() || `Picture ${id - 1}`, id++, p.crop ?? null, p.look, p));
+      const sid = id;
+      const made = await this.picture(path, p.src!, box, p.name?.trim() || `Picture ${id - 1}`, id++, p.crop ?? null, p.look, p);
+      if (made) { out.push(made); return; }
+      // (a picture that could not be written: no shape is there, so no animation aims at it, no empty slot is left in its
+      // group, and its number is free for the next shape)
+      id = sid;
+      lostPics.add(p.id);
+      const key = `shape ${p.id}`;
+      const left = (spids.get(key) ?? []).filter((x) => x !== sid);
+      if (left.length) spids.set(key, left); else spids.delete(key);
     }, p.grp));
     // (a connector goes after the shapes it is stuck to, which give it their ids)
     parts.connectors.forEach((r, k) => job(rank ? Math.max(rank.of('arrow', r.id), maxOf([r.from, r.to].map((g) => (g ? rank.of('shape', g.shape) + 0.5 : -Infinity)))) : 2e6 + k, async () => {
@@ -1339,7 +1351,7 @@ class Writer {
       const g = grpOf[k];
       let e = k + 1;
       while (g !== undefined && e < out.length - first && grpOf[e] === g) e++;
-      const box = g !== undefined && e - k > 1 && !animated.has(g) ? groupBox(doc, g) : null;
+      const box = g !== undefined && e - k > 1 && !animated.has(g) ? groupBox(doc, g, lostPics) : null;
       if (box) wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join('')));
       else wrapped.push(...out.slice(first + k, first + e));
       k = e;
@@ -1438,8 +1450,14 @@ class Writer {
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
     const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
-    const pic = kept ?? await this.drawn(bare, prog ? { emf: true } : undefined);
-    if (!pic) return;
+    let pic = kept ?? await this.drawn(bare, prog ? { emf: true } : undefined);
+    if (!pic) {
+      // (a structure's picture that can't be made, or that the option gives nothing for though the structure has parts: the drawing is still saved, with its CDXML, under a light gray stand-in, so it stays on its slide and opens again here)
+      const at = placeholderBox(part.contents());
+      this.pictureLost(at ? PICTURE_STANDIN_NOTE : PICTURE_LOST_NOTE);
+      if (!at) return;
+      pic = { svg: placeholderSvg(at.x2 - at.x1, at.y2 - at.y1), png: placeholderPng(), box: at };
+    }
     const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
     for (const h of moving) {
@@ -1448,6 +1466,7 @@ class Writer {
       for (const a of only.atoms.values()) if (!h.sel.atoms.has(a.id)) { delete a.highlight; delete a.hl; }
       for (const b of only.bonds.values()) if (!h.sel.bonds.has(b.id)) { delete b.highlight; delete b.hl; }
       const hp = await this.drawn(only);
+      if (hp === undefined) this.pictureLost();
       if (!hp) continue;
       const at = highlightSpot(d, h.sel);
       if (!at) continue;
@@ -1949,10 +1968,13 @@ class Writer {
     const ext = mediaExt({ mime, bytes, ext: came });
     if (!ext) return '';
     const fx = tidyFx(pic?.fx);
-    // (and its link, as a shape's: a web page, a file, a slide or a show jump)
+    // (and its link, as a shape's: a web page, a file, a slide or a show jump; worked out once the picture is known to be written, so one
+    // that can't be leaves no relationship behind and its layout placeholder is still written, empty)
     // (a zoom whose own picture couldn't be written keeps its click to its slide)
-    const click = pic?.link ? this.hlink(pic.link) : '';
-    const more: PicMore = { rot: pic?.rot, ...(pic && flipsFreely(pic) ? { flipH: pic.flipH, flipV: pic.flipV } : {}), hidden: pic?.hidden, ph: this.picPlaceholder(pic), ...(click ? { click } : {}) };
+    const more = (): PicMore => {
+      const click = pic?.link ? this.hlink(pic.link) : '';
+      return { rot: pic?.rot, ...(pic && flipsFreely(pic) ? { flipH: pic.flipH, flipV: pic.flipV } : {}), hidden: pic?.hidden, ph: this.picPlaceholder(pic), ...(click ? { click } : {}) };
+    };
     const descr = alt?.trim() || undefined;
     // what Office can't show live goes in worked in. PowerPoint keeps the original as the blip's
     // layer only as an HD Photo (.wdp) and refuses a PNG there, so the original goes in a tag with
@@ -1991,16 +2013,16 @@ class Writer {
       }
       if (baked) {
         const blip = this.addMedia(from, baked, 'png');
-        return picXml(id, name, blip, null, box, crop, tagFor({ bytes: png, mime: 'image/png' }), look, descr, fx, more);
+        return picXml(id, name, blip, null, box, crop, tagFor({ bytes: png, mime: 'image/png' }), look, descr, fx, more());
       }
-      return picXml(id, name, this.addMedia(from, png, 'png'), this.addMedia(from, bytes, 'svg'), box, crop, tagFor(undefined, png), look, descr, fx, more);
+      return picXml(id, name, this.addMedia(from, png, 'png'), this.addMedia(from, bytes, 'svg'), box, crop, tagFor(undefined, png), look, descr, fx, more());
     }
     if (baked) {
       const blip = this.addMedia(from, baked, 'png');
-      return picXml(id, name, blip, null, box, crop, tagFor({ bytes, mime }), look, descr, fx, more);
+      return picXml(id, name, blip, null, box, crop, tagFor({ bytes, mime }), look, descr, fx, more());
     }
     const own = this.addMedia(from, bytes, ext, mime);
-    return picXml(id, name, own, null, box, crop, tagFor(undefined, bytes), look, descr, fx, more);
+    return picXml(id, name, own, null, box, crop, tagFor(undefined, bytes), look, descr, fx, more());
   }
 
   /** A title, text placeholder or text box. */
@@ -2184,7 +2206,7 @@ class Writer {
     const tbl = `<a:tbl><a:tblPr${flags}><a:tableStyleId>${styleId}</a:tableStyleId></a:tblPr><a:tblGrid>${grid}</a:tblGrid>${rows.join('')}</a:tbl>`;
     // with prints of its text and its cells as written, to tell what PowerPoint changed (native-print.ts)
     const tblEl = fragment(tbl);
-    const pr = tblEl ? slideTablePrint(tblEl) : null;
+    const pr = tblEl ? slideTablePrint(tblEl, (rid) => (this.curPath ? this.pkg.targetOf(this.curPath, rid) : undefined)) : null;
     const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, table: t, plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
