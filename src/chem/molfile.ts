@@ -544,7 +544,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     // (a dative bond takes none of the atom's valence, any other its order)
-    const k = L && i ? labelAtomAt(L.label, L.ext, i, dative.has(b.id) ? 0 : joinValence(b), otherIsMetal(doc, b, id)) : null;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, dative.has(b.id) || ateLater.has(b.id) ? 0 : joinValence(b), otherIsMetal(doc, b, id)) : null;
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
@@ -853,6 +853,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // in a file too (a coordination bond there), so the label's first atom and the donor keep their
   // hydrogens. A metal's bond to any other later atom is that atom's, never its first atom's lone pair.
   const joinedLater = new Set<number>();
+  // (those of them written as an ordinary bond with the charges of an ate complex: N⁺–Al⁻)
+  const ateLater = new Map<number, number>();
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (!a.label || a.group || isMetalAtom(a)) continue;
@@ -914,11 +916,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const acceptor = donor === b.a1 ? b.a2 : b.a1;
     const d = doc.atoms.get(donor)!;
     // (a labelled donor too, THF on AlCl3: its first atom, the one bonded, takes the + charge)
-    // (a dative bond to a later atom of a label, the N of CH2NH2, stays one: its lone pair is that atom's
-    // own, and the ate charges would land on the label's first atom, which the bond isn't at)
-    if (!ATE.has(metalZ(doc.atoms.get(acceptor)!)) || isMetalAtom(d) || joinedLater.has(bid)) continue;
+    if (!ATE.has(metalZ(doc.atoms.get(acceptor)!)) || isMetalAtom(d)) continue;
     dative.delete(bid);
-    charged.set(donor, (charged.get(donor) ?? 0) + 1);
+    // (a bond to a later atom of a label, the N of CH2NH2, gives its + charge to that atom, written with the
+    // label's atoms below, not to the label's first atom, which the bond isn't at)
+    if (joinedLater.has(bid)) ateLater.set(bid, donor);
+    else charged.set(donor, (charged.get(donor) ?? 0) + 1);
     charged.set(acceptor, (charged.get(acceptor) ?? 0) - 1);
   }
   /**
@@ -1097,6 +1100,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         if (missing > 0) fixed.set(k, { val: Math.round(used[k]) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });
     }
+    // (the + of an ate complex's donor on the later atom of this label that its bond meets, N⁺ of CH2NH2 on AlCl3)
+    const laterPlus = new Map<number, number>();
+    for (const bid of doc.adj.get(id) ?? []) {
+      if (ateLater.get(bid) !== id) continue;
+      const xb = doc.bonds.get(bid)!;
+      const k = endOf(id, xb) - base;
+      const at = k > 0 && k < g.atoms.length ? k : 0;
+      laterPlus.set(at, (laterPlus.get(at) ?? 0) + 1);
+    }
     g.atoms.forEach((ga, k) => {
       // (for the engine, spread expanded atoms a little so no two share a position)
       const ang = (k * 2.4);
@@ -1104,7 +1116,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       // (named by the group it stands for, R1 of OR1 or R1, so the same group matches in any label)
       if (sym === generic) genericAt.push([atoms.length, ga.generic ?? (g.atoms.length === 1 ? a.label!.trim() : `${a.label}/${k}`)]);
-      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0), iso: k === 0 && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}) });
+      atoms.push({ sym, x: laid ? laid[k].x : x + r * Math.cos(ang), y: laid ? laid[k].y : y + r * Math.sin(ang), charge: ga.charge + (k === qAt ? q : 0) + (laterPlus.get(k) ?? 0), iso: k === 0 && ownIso ? ownIso : ga.iso ?? 0, ...(k === 0 && ownRad ? { rad: ownRad } : {}), ...(k === 0 && opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(k === 0 && val !== undefined ? { val } : {}), ...(k === 0 && (files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}) });
       const fx = fixed.get(k);
       if (fx && atoms[atoms.length - 1].val === undefined) atoms[atoms.length - 1] = { ...atoms[atoms.length - 1], val: fx.val, ...(fx.rad && !atoms[atoms.length - 1].rad ? { rad: fx.rad } : {}) };
       map.push(k === 0 ? id : -1);

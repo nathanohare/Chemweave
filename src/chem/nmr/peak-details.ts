@@ -62,22 +62,29 @@ export function isMultiplicityPart(x: string): boolean {
   if (!m) return /^br\b/i.test(x);
   const after = x.slice(m[0].length);
   // (two signals joined, "s + d", "d & t", "s / d", "s or d": no one multiplicity)
-  if (/^\s*(?:[+&/]|(?:and|or)\b)/i.test(after)) return false;
+  if (/^\s*(?:[+&/±]|(?:and|or|plus|overlapping|overlapped)\b)/i.test(after)) return false;
   return !/^[-–—‐‑]/.test(after) && !(/^\d+[-–—‐‑A-IK-Za-z]/.test(after) && !/^\d+(?:\.\d+)?\s*[HC]\b/.test(after));
 }
 
-/** Text cut at its commas and semicolons that stand outside round brackets. */
+/** Text cut at its commas and semicolons that stand outside round and square brackets ("J(H,P)", "J[H,P]"). A bracket
+ *  never closed cuts nothing: the text is then cut at every comma. */
 function commaParts(text: string): string[] {
-  const out: string[] = [];
-  let depth = 0, from = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '(') depth++;
-    else if (ch === ')' && depth > 0) depth--;
-    else if ((ch === ',' || ch === ';') && !depth) { out.push(text.slice(from, i)); from = i + 1; }
-  }
-  out.push(text.slice(from));
-  return out;
+  const cut = (nested: boolean): { parts: string[]; open: number } => {
+    const parts: string[] = [];
+    let round = 0, square = 0, from = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '(') round++;
+      else if (ch === ')' && round > 0) round--;
+      else if (ch === '[') square++;
+      else if (ch === ']' && square > 0) square--;
+      else if ((ch === ',' || ch === ';') && (!nested || (!round && !square))) { parts.push(text.slice(from, i)); from = i + 1; }
+    }
+    parts.push(text.slice(from));
+    return { parts, open: round + square };
+  };
+  const read = cut(true);
+  return read.open ? cut(false).parts : read.parts;
 }
 
 /**
@@ -117,18 +124,25 @@ export const plainDigits = (t: string): string => t
  * non-breaking hyphen, minus sign (U+2212), full-width or small hyphen-minus is "-".
  */
 export function plainJSpaces(text: string): string {
-  return text.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-');
+  return plainSpaces(text).replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-');
+}
+
+/** Every Unicode space as a plain one (no-break, en, em, thin, hair, figure, narrow no-break, ideographic …), and a zero-width
+ *  space or word joiner as a space too, so the text keeps its length. */
+export function plainSpaces(text: string): string {
+  return text.replace(/[\s\u200b\u2060]/g, (c) => (c === '\n' || c === '\r' || c === '\t' ? c : ' '));
 }
 
 /** A leading multiplicity glued to an atom count, as in "s3H" or "S3H". */
 export function compactMultiplicity(details: string): string {
+  details = plainDigits(plainJSpaces(details));
   const token = MULT_WORD.exec(details)?.[0] ?? '';
   return /[a-z]$/i.test(token) && /^\d+(?:\.\d+)?\s*[HC]\b/.test(details.slice(token.length)) ? token : '';
 }
 
 /** Read a count on its own, after a compact multiplicity, or after x in "2x1H". */
 export function peakCount(details: string, unit: 'H' | 'C'): number | null {
-  const text = plainJSpaces(details).trimStart();
+  const text = plainDigits(plainJSpaces(details)).trimStart();
   // (the nuclei a coupling is between, J(13C,19F) or J(1H,1H), name no count of atoms)
   // (nor do mass numbers in a J's label, J1H-1H, J13C–19F or JF-1H)
   const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J')

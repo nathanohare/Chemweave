@@ -1005,12 +1005,12 @@ const num = (s: string | null | undefined) => { const v = parseFloat(s ?? ''); r
 const MAX_GROUP_ATOMS = 20000;
 const MAX_GROUP_DEPTH = 32;
 /** A Marvin group's child molecule as listed: its atom rows, its attachment points and how many there are. */
-interface GroupParts { rows: Record<string, string>[]; listed: Element[]; points: number }
+interface GroupParts { rows: Record<string, string>[]; listed: Element[]; points: number; net?: number }
 
 interface GroupBudget {
   left: number;
   depth: number;
-  memo: Map<Element, { child: FMol; ids: Map<string, FAtom>; indices?: number[]; head?: number }>;
+  memo: Map<Element, { child: FMol; ids: Map<string, FAtom>; indices?: number[]; head?: number; attachment?: Record<string, string> }>;
   /** (each group's rows read once, however many atoms name it) */
   parts: Map<Element, GroupParts>;
 }
@@ -1139,9 +1139,9 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   // Marvin keeps a contracted group's structure in a child molecule. (Each child is read once,
   // however many atoms name it, and the atoms groups add are capped: groups nested in groups that
   // share a child would otherwise multiply, review of #979.)
-  const keepLabel = (i: number, rows: Record<string, string>[]) => {
+  const keepLabel = (i: number, parts: GroupParts) => {
     // the label keeps the group's charge, less what its text says (review F1d-R02)
-    const net = rows.reduce((t, r) => t + (parseInt(r.formalCharge ?? '', 10) || 0), 0);
+    const net = (parts.net ??= parts.rows.reduce((t, r) => t + (parseInt(r.formalCharge ?? '', 10) || 0), 0));
     const ext = bondsOf(i).reduce((t, b) => t + Math.round(b.order), 0);
     const own = (labelAsWritten(atoms[i].sym, ext, [])?.atoms ?? []).reduce((t, a) => t + (a.charge ?? 0), 0);
     if (net - own) atoms[i].charge = (atoms[i].charge ?? 0) + net - own;
@@ -1160,7 +1160,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const { rows, listed, points } = parts;
     // A group with more than one attachment point (a linker between two parts) stays its label, as
     // it was read before: which outside bond goes to which of its atoms is not worked out here.
-    if (points > 1 || ctx.depth >= MAX_GROUP_DEPTH) { keepLabel(i, rows); continue; }
+    if (points > 1 || ctx.depth >= MAX_GROUP_DEPTH) { keepLabel(i, parts); continue; }
     let read = ctx.memo.get(el);
     if (!read) {
       const ids = new Map<string, FAtom>();
@@ -1172,10 +1172,11 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     }
     const { child, ids: childIds } = read;
     if (!child.atoms.length) continue;
-    const attachment = rows.find((r) => Number(r.sgroupAttachmentPoint) > 0)
+    // (the attachment row, its atom and that atom's place are the same for every placeholder that names this
+    // group: looked for once, as the child is read once)
+    const attachment = read.attachment ??= rows.find((r) => Number(r.sgroupAttachmentPoint) > 0)
       ?? rows.find((r) => listed.some((p) => p.getAttribute('atom') === (r.id ?? r.atomID))) ?? rows[0];
     const first = childIds.get(attachment?.id ?? attachment?.atomID ?? '') ?? child.atoms[0];
-    // (the same for every placeholder that names this group: looked for once)
     const head = read.head ??= child.atoms.indexOf(first);
     const placeholder = atoms[i];
     const crossing = bondsOf(i);
@@ -1199,11 +1200,13 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
       const own = reading.atoms.reduce((t, a) => t + a.charge, 0);
       if (net - own) placeholder.charge = (placeholder.charge ?? 0) + net - own;
       // (the group's head atom carries the atom map number, as writeMrv puts it: the label has it)
-      if (!placeholder.map && child.atoms[head]?.map) placeholder.map = child.atoms[head].map;
+      // (the first atom of the group when no bond leaves it, as for a molfile's group; sameGroupAsLabel)
+      const mapped = child.atoms[crossing.length ? head : 0];
+      if (!placeholder.map && mapped?.map) placeholder.map = mapped.map;
       continue;
     }
     // (no attachment atom found, or past the cap: the label stays)
-    if (head < 0 || child.atoms.length - 1 > ctx.left) { keepLabel(i, rows); continue; }
+    if (head < 0 || child.atoms.length - 1 > ctx.left) { keepLabel(i, parts); continue; }
     ctx.left -= child.atoms.length - 1;
     // Put the group's attachment atom at the placeholder so its outer bonds still lead there.
     const base = atoms.length;

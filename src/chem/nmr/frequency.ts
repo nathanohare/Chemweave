@@ -6,17 +6,20 @@
 // (no ignore-case flag, which would make the lookahead refuse every spelling); other files write the same
 // token in their own literals, since a pattern is never built from text (docs/developers.md).
 
-/** A frequency with its unit, after no digit, point or comma: "400 MHz", "125.75 MHz", "125,75 MHZ". [1] before it, [2] the number as written. */
-export const FREQUENCY = /(^|[^\d.,])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]\b/;
+/** A frequency with its unit, after no digit or point: "400 MHz", "125.75 MHz", "125,75 MHZ", "(CDCl3,400 MHz)". [1] before it, [2] the number as written. */
+export const FREQUENCY = /(^|[^\d.])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]/;
 
 /** The first frequency a report gives, as digits with a decimal point ("400", "125.75"), or null. */
 export function frequencyWritten(text: string): string | null {
   const m = FREQUENCY.exec(text);
-  return m ? m[2].replace(',', '.') : null;
+  if (!m) return null;
+  // (after a comma that follows a digit, "1,400,13 MHz", the number is a group's: its comma is no decimal point)
+  const grouped = m[1] === ',' && /\d/.test(text[m.index - 1] ?? '');
+  return grouped ? m[2].split(',')[0] : m[2].replace(',', '.');
 }
 
-/** The text with a bracket that holds a frequency, "(400 MHz, CDCl3)", taken out. */
-export const withoutFrequencyBrackets = (text: string): string => text.replace(/\([^)]*(?!mHz)[Mm][Hh][Zz][^)]*\)/g, '');
+/** The text with a bracket that holds a frequency, "(400 MHz, CDCl3)", taken out (one level of brackets inside it, as the header is read). */
+export const withoutFrequencyBrackets = (text: string): string => text.replace(/\((?:[^()]|\([^()]*\))*\)/g, (g) => (/(?!mHz)[Mm][Hh][Zz]/.test(g) ? '' : g));
 
 /** Every frequency outside brackets ("13C NMR, 100.6 MHz, 170.5"), each handed to `found` as a number, and its place left as a space. */
 export function withoutFrequencies(text: string, found?: (mhz: number) => void): string {

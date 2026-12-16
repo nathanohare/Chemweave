@@ -4,7 +4,7 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { multParts, plainDigits, plainJSpaces, peakCount, peakMultiplicity } from './peak-details';
+import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
 import { nmrSolventOf } from './known-peaks';
 import { withoutFrequencies, withoutFrequencyBrackets } from './frequency';
@@ -131,7 +131,8 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
   // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
-  const t = plainDigits(plainJSpaces(text)
+  // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
+  const t = plainDigits(plainSpaces(text).replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
     .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'))
     // (a heading with a space after its mass number, "1 H NMR", "13 C{1H} NMR", as Import SI reads it)
     .replace(/\b(\d{1,3})[ \t]+([A-Z][a-z]?)(?=(?:\s*\{[^}]*\})?\s*NMR\b)/g, '$1$2')
@@ -174,7 +175,13 @@ export function parsePeakLists(text: string): MeasuredList[] {
     const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at))
       && !stops.some((x) => k > 0 && x > marks[k - 1].at && x < m.at);
     const part = t.slice(m.at, end);
-    const dec = (x: string) => { const t = withoutFrequencyBrackets(x); return /\d+\.\d+/.test(t) || /\d\s*\(/.test(t); };
+    // (a number with its details in brackets, "7 (s, 1H)", counts too, but only after the heading: a heading of its
+    // own, "1H NMR (400 MHz, CDCl3, 298 K) of 3 (major isomer):", has a number and a bracket with no shift in it)
+    const dec = (x: string) => {
+      const t = withoutFrequencyBrackets(x);
+      const d = t.search(/δ/), colon = t.indexOf(':');
+      return /\d+\.\d+/.test(t) || /\d\s*\(/.test(t.slice(d >= 0 ? d : colon + 1));
+    };
     if (last) last.dec ??= dec(last.text);
     if (last && last.nuc === m.nuc && (more || !last.dec)) { last.text += part; last.dec = last.dec || dec(part); }
     else blocks.push({ nuc: m.nuc, text: part });
