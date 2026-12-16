@@ -72,12 +72,33 @@ export function tooManyText(who: string, z: number, charge: number, bonds: numbe
  * other label.
  */
 function statedOver(a: Atom, bonds: number): OverValent[] | null {
-  const h = labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z);
-  if (!h || !statedH(a.z)) return null;
-  const max = maxValence(a.z, a.charge + (atomLabelGraph(a, bonds)?.atoms[0]?.charge ?? 0));
+  // (the element the label names, as the writer reads it (labelZ): H3Sn's tin, though its atom is a hydrogen; outside review of PR #1232)
+  const g = atomLabelGraph(a, bonds);
+  const z = a.z === 1 && g?.atoms.length === 1 && g.atoms[0].z !== 1 ? g.atoms[0].z : a.z;
+  const h = labelHydrogens(labelWithoutCharge(a.label!, z), z);
+  if (!h || !statedH(z)) return null;
+  const max = maxValence(z, a.charge + (g?.atoms[0]?.charge ?? 0));
   if (max === undefined) return null;
   const used = Math.round(bonds) + h;
-  return used > max ? [{ atom: 0, z: a.z, used, max, h }] : [];
+  return used > max ? [{ atom: 0, z, used, max, h }] : [];
+}
+
+/**
+ * The bonds to a metal's label from labels that give it their lone pair (NH3 or THF on AlH3), which
+ * the molfile writer counts in none of its valence (a coordination bond, or the charges of an ate
+ * complex that raise its highest valence by as much).
+ */
+function givenToIt(doc: Doc, a: Atom): number {
+  let n = 0;
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (outsideValence(b)) continue;
+    const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!;
+    if (!o.label || o.charge > 0 || isMetalAtom(o)) continue;
+    const others = (doc.adj.get(o.id) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x) && !isMetalAtom(doc.atoms.get(x.a1 === o.id ? x.a2 : x.a1))).reduce((t, x) => t + x.order, 0);
+    if (labelDonates(o.label, others, o.group ? atomLabelGraph(o, 0) : undefined)) n += b.order;
+  }
+  return n;
 }
 
 /** True for a too-many-bonds warning made by tooManyText. */
@@ -180,9 +201,12 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
       // (a one-atom label, SnH3 or AlH3, as the molfile writer counts it (statedValence): every bond,
       // one to a metal too, as a metal's label gives no lone pair, and the charge's highest valence, so an SnH3 on a carbon and Pt or an
       // SnH4− the writer can't keep is said; review of the #1300 fix)
-      const over = a.group ? [] : metal
-        ? statedOver(a, bonds) ?? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
-        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? [])];
+      // (bonds from a label that gives its lone pair, NH3 on AlH3, count no more than the writer counts them;
+      // and a hydrogen-first label, H3Sn, as its element-first spelling; outside review of PR #1232)
+      const stated = a.group ? null : statedOver(a, bonds - (metal ? givenToIt(doc, a) : 0));
+      const over = a.group ? [] : stated ?? (metal
+        ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
+        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? [])]);
       if (over.length) {
         const o = over[0];
         const charge = maxValence(o.z, a.charge) === o.max ? a.charge : 0;

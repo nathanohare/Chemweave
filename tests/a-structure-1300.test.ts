@@ -17,6 +17,7 @@ import { stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoJob } from '../src/chem/live-stereo';
 import { readScene, sceneToDoc, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeSdfFile, type ChemFormat } from '../src/io/chem-formats';
 import { readCml, writeCml } from '../src/io/cml';
+import { readSpecies } from '../src/chem/species';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -51,6 +52,50 @@ describe('a saved file keeps the hydrides of a metal label with neutral ligands'
     const back = sceneToDoc(readScene('mol', toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock)!, doc.style).doc;
     expect([...back.atoms.values()].map((a) => a.label ?? '').sort()).toEqual(['', 'PtHCl(PPh3)2']);
     expect(formulaOf(back)).toBe('C37H34ClP2Pt');
+  });
+});
+
+describe('a saved file keeps the hydride of a one-atom metal label or a text box complex', () => {
+  // H–Pt with a P(CH3)3 label bonded to it: Pt, H and trimethylphosphine C3H9P (PubChem CID 14113),
+  // C3H10PPt. The PtH label's hydrogen was written as its valence beside the coordination bond, which
+  // RDKit counts against Pt, so the file lost it (C3H9PPt); outside review of PR #1232
+  it('writes a PtH label bonded to a PMe3 label with its hydride, and reads the PtH label back', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const pt = doc.addAtom(0, 0, 78, { label: 'PtH' }), p = doc.addAtom(20, 0, 15, { label: 'PMe3' });
+      doc.addBond(pt.id, p.id);
+    });
+    expect(formulaOf(doc, true)).toBe('C3H10PPt');
+    const back = sceneToDoc(readScene('mol', toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock)!, doc.style).doc;
+    expect([...back.atoms.values()].map((a) => a.label ?? '').sort()).toEqual(['PMe3', 'PtH']);
+  });
+
+  // HCo(CO)4 written in a text box read as a species: C4HCoO4 (Greenwood & Earnshaw ch. 26)
+  it('writes HCo(CO)4 in a text box with its hydride', () => {
+    const sp = readSpecies('HCo(CO)4')!;
+    const m = RDKit.get_mol(toMolfile(new Doc(), [], '', { files: true, species: [{ graph: sp.graph, x: 0, y: 0, text: 'HCo(CO)4' }] }).molblock);
+    expect(m).toBeTruthy();
+    try { expect(formulaFromJson(m.get_json()).formula).toBe('C4HCoO4'); } finally { m.delete(); }
+  });
+
+  // the hydrogens of RuH2(PPh3)4 written as atoms are placed off its ligands' bonds (none closer than
+  // 45 degrees to one); outside review of PR #1232
+  it('places the hydride atoms away from the metal\'s bonds', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const ru = doc.addAtom(0, 0, 44, { label: 'RuH2' });
+      for (let k = 0; k < 4; k++) doc.addBond(ru.id, doc.addAtom(20 * Math.cos(k * Math.PI / 2 + Math.PI / 4), 20 * Math.sin(k * Math.PI / 2 + Math.PI / 4), 15, { label: 'PPh3' }).id);
+    });
+    const ex = toMolfile(doc, [...doc.atoms.keys()], '', { files: true, v3000: true });
+    const rows = ex.molblock.split('\n').filter((l) => /^M {2}V30 \d+ [A-Z][a-z]? -?\d/.test(l)).map((l) => l.split(/\s+/));
+    const at = (k: number) => ({ sym: rows[k - 1][3], x: +rows[k - 1][4], y: +rows[k - 1][5] });
+    const bonds = ex.molblock.split('\n').filter((l) => /^M {2}V30 \d+ \d+ \d+ \d+/.test(l) && !/[A-Z]/.test(l.slice(7))).map((l) => l.split(/\s+/).slice(3, 6).map(Number));
+    const ruAt = rows.findIndex((r) => r[3] === 'Ru') + 1;
+    const dirs = bonds.filter(([, p, q]) => p === ruAt || q === ruAt).map(([, p, q]) => { const o = at(p === ruAt ? q : p); return { h: o.sym === 'H', ang: Math.atan2(o.y - at(ruAt).y, o.x - at(ruAt).x) }; });
+    const hs = dirs.filter((d) => d.h), ligands = dirs.filter((d) => !d.h);
+    expect(hs.length).toBe(2);
+    const apart = (x: number, y: number) => { const d = Math.abs(x - y) % (2 * Math.PI); return Math.min(d, 2 * Math.PI - d); };
+    for (const h of hs) for (const l of ligands) expect(apart(h.ang, l.ang)).toBeGreaterThanOrEqual(Math.PI / 4 - 1e-6);
   });
 });
 
@@ -92,6 +137,26 @@ describe('Check Structure says when a tin, lead or aluminum label states more hy
     expect(on(z, label, charge, [...nbs])).toEqual([]);
   });
 
+  // the same tin label written hydrogen first, H3Sn (the editor gives it a hydrogen atom): on a
+  // carbon and Pt it has five bonds too; outside review of PR #1232
+  it('warns on an H3Sn label bonded to a carbon and Pt, as on SnH3', () => {
+    expect(on(1, 'H3Sn', 0, [6, 78]).length).toBe(1);
+  });
+
+  // a donor adduct is within the valence: ammonia-alane H3N·AlH3 and THF·AlH3 (Greenwood & Earnshaw
+  // ch. 7), whose donor bond the writer counts in none of the metal's valence (a coordination bond,
+  // or an ate complex); outside review of PR #1232
+  it.each([[13, 'AlH3', 'NH3', 7], [13, 'AlH3', 'THF', 8]] as const)('says nothing for %s label %s with a %s label bonded to it', (z, label, donor, dz) => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('d', () => {
+      const m = doc.addAtom(0, 0, z, { label });
+      id = m.id;
+      doc.addBond(m.id, doc.addAtom(20, 0, dz, { label: donor }).id);
+    });
+    expect(warnings.atomWarnings(doc, doc.atoms.get(id)!).filter(warnings.isTooMany)).toEqual([]);
+  });
+
   // methylstannane CH3SnH3, alane AlH3, tributyltin hydride: within the valence
   it.each([[50, 'SnH3', 1], [13, 'AlH3', 0], [50, 'Bu3SnH', 0], [3, 'LiAlH4', 0]] as const)('says nothing for %s label %s with %i bonds', (z, label, n) => {
     expect(lab(z, label, n)).toEqual([]);
@@ -108,6 +173,18 @@ describe('a tin label with its hydrogens between two 1½ bonds keeps them', () =
       for (let k = 0; k < 5; k++) doc.addBond(pts[k].id, pts[(k + 1) % 5].id, k === 0 || k === 4 ? 1.5 : k === 2 ? 2 : 1);
     });
     expect(formulaOf(doc)).toBe('C4H8Sn');
+  });
+
+  // the same ring with a bare Sn label, which shows no hydrogens: its two ring bonds only, a
+  // stannylene R2Sn (tin(II), Greenwood & Earnshaw ch. 10), C4H6Sn; the 1½ bonds were not counted
+  // as written and a reader gave it two hydrogens; outside review of PR #1232
+  it('writes a bare Sn label between two 1½ bonds with no hydrogens', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const pts = [0, 1, 2, 3, 4].map((k) => doc.addAtom(20 * Math.cos(k * 1.2566), 20 * Math.sin(k * 1.2566), k === 0 ? 50 : 6, k === 0 ? { label: 'Sn' } : {}));
+      for (let k = 0; k < 5; k++) doc.addBond(pts[k].id, pts[(k + 1) % 5].id, k === 0 || k === 4 ? 1.5 : k === 2 ? 2 : 1);
+    });
+    expect(formulaOf(doc)).toBe('C4H6Sn');
   });
 });
 
@@ -145,6 +222,19 @@ describe('a bare lead or aluminum label adds no hydrogen, as a bare tin label', 
   });
 });
 
+describe('a lead, aluminum, magnesium, gallium or indium with no label adds no hydrogen', () => {
+  // the element typed or picked from the periodic table is stored with no label, as one read from a
+  // ChemDraw file: it shows no hydrogen, and is written with none, as the bare label is,
+  // (CH3)3Pb•, (CH3)2Al•, CH3Mg•, (CH3)2Ga•, (CH3)2In• (Greenwood & Earnshaw ch. 5, 7 and 10);
+  // it gained one, C3H10Pb; outside review of PR #1232
+  it.each([[82, 3, 'C3H9Pb'], [13, 2, 'C2H6Al'], [12, 1, 'CH3Mg'], [31, 2, 'C2H6Ga'], [49, 2, 'C2H6In']] as const)('writes element %i on %i methyls without a hydrogen', (z, n, formula) => {
+    const doc = onMethyls(z, '', n);
+    doc.edit('d', () => { for (const a of doc.atoms.values()) if (a.z === z) doc.updateAtom(a.id, { label: null }); });
+    expect(formulaOf(doc)).toBe(formula);
+    expect(formulaOf(doc, true)).toBe(formula);
+  });
+});
+
 describe('a lead or aluminum label with its hydrogens keeps them in a saved CML file', () => {
   // methylplumbane CH3PbH3, CH6Pb; methylalane CH3AlH2, CH5Al (Greenwood & Earnshaw ch. 7 and 10).
   // CML said no hydrogenCount for these elements, so the label was lost and the engine's count
@@ -158,6 +248,32 @@ describe('a lead or aluminum label with its hydrogens keeps them in a saved CML 
     const doc = onMethyls(z, label, n);
     const back = readCml(writeCml(doc.contents(), 'g'))!;
     expect(back.atoms.filter((a) => a.z === z).map((a) => a.label)).toEqual([label]);
+  });
+
+  // the hydrogenCount on the lead of each, as written: a label spelled hydrogen first (from a file,
+  // on the lead atom) as the same PbH3, 3; a ChemDraw file's Pb with no hydrogen count of its own
+  // none (its hydrogens are the rule's); outside review of PR #1232
+  const pbCount = (label: string, n: number, extra: object = {}): string | null => {
+    const doc = onMethyls(82, label, n);
+    doc.edit('d', () => { for (const a of doc.atoms.values()) if (a.z === 82) doc.updateAtom(a.id, extra); });
+    const pb = /<cml:atom [^>]*elementType="Pb"[^>]*>/.exec(writeCml(doc.contents(), 'g'))![0];
+    return /hydrogenCount="(\d+)"/.exec(pb)?.[1] ?? null;
+  };
+  it('writes the hydrogenCount of a lead label written hydrogen first, H3Pb', () => {
+    expect(pbCount('H3Pb', 1)).toBe('3');
+  });
+  it('writes no hydrogenCount on a ChemDraw file\'s bare Pb with no hydrogen count', () => {
+    expect(pbCount('Pb', 3, { fileLabel: true, hByRule: true })).toBe(null);
+  });
+
+  // a kept Chem4Word name (methylplumbane, CH3PbH3) is dropped once the PbH3 is made PbH2, as for a
+  // changed hydrogen count on any other atom; outside review of PR #1232
+  it('drops a kept Chem4Word name when a PbH3 label is made PbH2', () => {
+    const old = writeCml(onMethyls(82, 'PbH3', 1).contents(), 'g').replace('<cml:molecule id="m1">', '<cml:molecule id="m1"><cml:name>methylplumbane</cml:name>');
+    const read = readCml(old)!;
+    expect(writeCml(read, 'g', old)).toMatch(/methylplumbane/);
+    const edited = { ...read, atoms: read.atoms.map((a) => (a.z === 82 ? { ...a, label: 'PbH2' } : a)) };
+    expect(writeCml(edited, 'g', old)).not.toMatch(/methylplumbane/);
   });
 });
 
@@ -186,6 +302,60 @@ describe('a neutral ligand label on a metal keeps its hydrogens in a saved file'
     const back = sceneToDoc(readScene('mol', toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock)!, doc.style).doc;
     // (opened again here: the same formula, as the label or as its atoms)
     expect(formulaOf(back)).toBe(formula);
+  });
+
+  // a wedge drawn from the metal to the label is kept, written as drawn (a coordination bond has no
+  // stereo of its own); outside review of PR #1232
+  it('keeps a wedge drawn from Pt to a PPh3 label', () => {
+    const doc = new Doc();
+    doc.edit('d', () => { doc.addBond(doc.addAtom(0, 0, 78).id, doc.addAtom(20, 0, 15, { label: 'PPh3' }).id, 1, 'wedge'); });
+    const back = sceneToDoc(readScene('mol', toMolfile(doc, [...doc.atoms.keys()], '', { files: true }).molblock)!, doc.style).doc;
+    expect([...back.bonds.values()].filter((b) => b.display === 'wedge').length).toBe(1);
+  });
+});
+
+describe('a sulfonyl, phosphoryl, acyl or ammonium label on a metal gains no hydrogen', () => {
+  // X ligands, which share an electron with the metal: methanesulfonyl (Ms, SO2Me) CH3SO2, from
+  // methanesulfonyl chloride CH3ClO2S (PubChem CID 31297); tosyl C7H7SO2, from tosyl chloride
+  // C7H7ClO2S (CID 7397); dimethoxyphosphoryl (MeO)2P(O), from dimethyl chlorophosphate C2H6ClO3P
+  // (CID 101863); diphenylphosphoryl Ph2P(O), from diphenylphosphine oxide C12H11OP (CID 254003) less
+  // its P–H; acetyl CH3CO, from acetyl chloride C2H3ClO (CID 6367); each with Pt. And the ammonia
+  // adduct of trimethylaluminum drawn charge-separated, H3N⁺–Al⁻(CH3)3, C3H12AlN (Greenwood &
+  // Earnshaw ch. 7). They were read as lone-pair donors, so the S or P gained a hydrogen (CH4O2PtS);
+  // outside review of PR #1232
+  it.each([
+    ['SO2Me', 16, 'CH3O2PtS'],
+    ['Ms', 16, 'CH3O2PtS'],
+    ['Ts', 16, 'C7H7O2PtS'],
+    ['P(O)(OMe)2', 15, 'C2H6O3PPt'],
+    ['P(O)Ph2', 15, 'C12H10OPPt'],
+  ] as const)('writes %s on Pt with the formula of the drawing', (label, z, formula) => {
+    const doc = new Doc();
+    doc.edit('d', () => { doc.addBond(doc.addAtom(0, 0, 78).id, doc.addAtom(20, 0, z, { label }).id); });
+    expect(formulaOf(doc)).toBe(formula);
+    expect(formulaOf(doc, true)).toBe(formula);
+  });
+
+  it('writes an acetyl drawn as a CO label between Pt and a methyl with the formula of the drawing', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const co = doc.addAtom(20, 0, 6, { label: 'CO' });
+      doc.addBond(doc.addAtom(0, 0, 78).id, co.id);
+      doc.addBond(co.id, doc.addAtom(40, 0, 6).id);
+    });
+    expect(formulaOf(doc)).toBe('C2H3OPt');
+    expect(formulaOf(doc, true)).toBe('C2H3OPt');
+  });
+
+  it('writes an NH3 label with a + charge bonded to an Al with a − charge with the formula of the drawing', () => {
+    const doc = onMethyls(13, '', 3, -1);
+    doc.edit('d', () => {
+      const al = [...doc.atoms.values()].find((a) => a.z === 13)!;
+      doc.updateAtom(al.id, { label: null });
+      doc.addBond(al.id, doc.addAtom(-20, 0, 7, { label: 'NH3', charge: 1 }).id);
+    });
+    expect(formulaOf(doc)).toBe('C3H12AlN');
+    expect(formulaOf(doc, true)).toBe('C3H12AlN');
   });
 });
 
