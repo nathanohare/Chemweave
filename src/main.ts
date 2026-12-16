@@ -130,7 +130,7 @@ import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { withoutHidden } from './live/visible';
+import { shownFragments, withoutHidden } from './live/visible';
 import { drawnAtomIds } from './editor/frames';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
@@ -7726,7 +7726,8 @@ type OrientMove = { atoms: Set<number>; f: (p: Vec) => Vec; mirror: boolean };
 async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'failed' | 'left'> {
   if (!chem.ready) { flash(engineDownText()); return 'failed'; }
   const picked = editor.sel.atoms;
-  const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
+  // (the whole drawing: the structures that are shown, not one hidden in the Selection Pane)
+  const frags = (scheme || !picked.size ? shownFragments(doc) : doc.fragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
   if (!scheme && !picked.size) return null;
   if (frags.length < 2) return null;
   // the first structure in reading order: the top row, then the leftmost in it (whatever order they were drawn in)
@@ -7771,7 +7772,8 @@ async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'f
 async function matchFocalPoints(): Promise<void> {
   if (!chem.ready) { flash(engineDownText()); return; }
   const picked = editor.sel.atoms;
-  const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
+  // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
+  const frags = (picked.size ? doc.fragments() : shownFragments(doc)).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
   const ref = focalReference(doc, own)!;
@@ -15767,7 +15769,7 @@ let linkLook: Settings['linkLook'] = 'style';
  */
 async function toggleTerminalMethyls(): Promise<void> {
   const doc = editor.doc;
-  if (!editor.sel.atoms.size && askWholeDrawing && doc.fragments().length > 1) {
+  if (!editor.sel.atoms.size && askWholeDrawing && shownFragments(doc).length > 1) {
     const r = await ask('Change Every Structure on the Page?', [
       { name: 'again', label: 'Don\u2019t ask again (Edit ▸ Settings ▸ General)', type: 'checkbox', value: 'false' },
     ], { ok: 'Change Every Structure', note: 'Nothing is selected, so this shows or hides the terminal methyls on every structure on the page. To change only some, cancel and select them first.' });

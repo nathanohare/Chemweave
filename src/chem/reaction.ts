@@ -11,6 +11,8 @@ import type { Rect, Vec } from '../geom';
 import { dot, norm, sub, turnedCorners } from '../geom';
 import { arrowBox, boxOf } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
+import { figureHeld } from '../editor/frames';
+import { isHidden, shownFragments } from '../live/visible';
 import { labelBonds, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
 import { layoutText } from '../text/layout';
@@ -34,20 +36,25 @@ export interface Item {
   shape?: number;
 }
 
-/** Every structure, caption and picture in the drawing, as scheme items. */
+/**
+ * Every structure, caption and picture in the drawing, as scheme items: not one hidden in the
+ * Selection Pane or by a hidden figure (live/visible.ts), which isn't drawn, so Clean Up Reaction,
+ * Number Compounds and the rest neither move it nor count it.
+ */
 export function schemeItems(doc: Doc, m: Measure): Item[] {
   const out: Item[] = [];
-  for (const f of doc.fragments()) {
+  const held = figureHeld(doc).hidden;
+  for (const f of shownFragments(doc)) {
     const atoms = [...f];
     out.push({ ref: 'a' + Math.min(...atoms), box: atomsBox(doc, atoms, m), plus: false, atoms });
   }
   for (const c of doc.captions.values()) {
     const text = plainText(c.runs).trim();
-    if (!text || c.ph) continue;
+    if (!text || c.ph || isHidden(c) || held.captions.has(c.id)) continue;
     out.push({ ref: 'c' + c.id, box: m.captionBox(c), plus: isPlus(text), atoms: [], caption: c.id, ...(c.results ? { results: true } : {}) });
   }
   for (const s of doc.shapes.values()) {
-    if (s.kind === 'picture' || s.kind === 'table' || s.holder) {
+    if ((s.kind === 'picture' || s.kind === 'table' || s.holder) && !isHidden(s)) {
       out.push({ ref: 's' + s.id, box: { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }, plus: false, atoms: [], shape: s.id });
     }
   }
@@ -422,7 +429,9 @@ export function isStepArrow(doc: Doc, r: Arrow): boolean {
 /** Every reaction arrow in the drawing, with its roles (a row's first arrow continuing from the row above). */
 export function reactionSteps(doc: Doc, items: Item[]): { arrow: Arrow; roles: StepRoles }[] {
   const all: { arrow: Arrow; roles: StepRoles }[] = [];
-  for (const r of doc.arrows.values()) if (isStepArrow(doc, r)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
+  const held = figureHeld(doc).hidden.arrows;
+  // (not an arrow hidden in the Selection Pane, which isn't drawn)
+  for (const r of doc.arrows.values()) if (isStepArrow(doc, r) && !isHidden(r) && !held.has(r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
   linkRows(all, items, doc.style.bondLength);
   return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
 }
