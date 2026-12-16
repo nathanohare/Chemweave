@@ -236,6 +236,14 @@ describe('a crystal molecule\'s formula with a site shared by two elements', () 
     expect(notes.join(' ')).toMatch(/A site shared by Cl and Br counts as one atom/);
     expect(formulaOf([...ring, ...hs, { el: 'Br', occ: 0.5, xyz: x }, { el: 'Cl', occ: 0.5, xyz: x }])).toBe('C6H5Br');
   });
+  it('lists the elements of each shared site apart, not as four elements at every site', () => {
+    // (two sites, a Cl/Br one and an F/I one, each half and half: one atom on each site, CIF core dictionary,
+    // _atom_site_occupancy, so the note names two pairs, not "Cl, Br, F and I" as if all four shared each site)
+    const notes: string[] = [];
+    formulaOf([...ring, ...hs.slice(1), { el: 'Cl', occ: 0.5, xyz: x }, { el: 'Br', occ: 0.5, xyz: x },
+      { el: 'F', occ: 0.5, xyz: hs[0].xyz }, { el: 'I', occ: 0.5, xyz: hs[0].xyz }], notes);
+    expect(notes.join(' ')).toMatch(/Sites shared by (Cl and Br, and by F and I|F and I, and by Cl and Br), count as one atom each/);
+  });
   it('writes the element that holds most of the site', () => {
     // chlorobenzene, C6H5Cl (PubChem CID 7964), with 40% Br on its Cl site
     expect(formulaOf([...ring, ...hs, { el: 'Cl', occ: 0.6, xyz: x }, { el: 'Br', occ: 0.4, xyz: x }])).toBe('C6H5Cl');

@@ -670,7 +670,11 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   }
   // (and the formula says so, where an element of a shared site is left out of it)
   if (mixed.some((e) => (n.get(e) ?? 0) < (counted.get(e) ?? 0))) {
-    const els = mixed.length > 2 ? `${mixed.slice(0, -1).join(', ')} and ${mixed[mixed.length - 1]}` : mixed.join(' and ');
+    // (the elements listed site by site, as crystalPartialNote does: a Cl/Br site and an F/I site are two pairs, not four elements at each)
+    const list = (xs: string[]) => (xs.length > 2 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs.join(' and '));
+    const kinds = [...new Set(sites.map((site) => list([...new Set(site.map((a) => a.el))])))];
+    // ("Cl and Br" for one kind of site; "Cl and Br, and by F and I," for two; "Cl and Br, by F and I, and by S and C," for more)
+    const els = kinds.length > 1 ? `${kinds.slice(0, -1).join(', by ')}, and by ${kinds[kinds.length - 1]},` : kinds[0];
     notes?.push(`${sites.length > 1 ? `Sites shared by ${els} count as one atom each` : `A site shared by ${els} counts as one atom`} in the formula: the element with the largest share there, or the first listed on an even split.`);
   }
   // (a hydrogen site shared by H and D, half each, is one atom, not one of each: the D is counted

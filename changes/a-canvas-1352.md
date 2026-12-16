@@ -1,4 +1,4 @@
-Fixed: Canvas: a no-go arrow drawn as an elbow connector now shows its cross, and on a curved (Bézier) arrow the cross and a dipole arrow's plus stroke sit on the curve, halfway along it, rather than on the straight line between its ends.
+Fixed: Canvas: on a curved (Bézier) arrow, a no-go arrow's cross now sits on the curve halfway along it, and a dipole arrow's plus stroke on the curve near its tail, rather than on the straight line between the arrow's ends.
 Fixed: Spreadsheet: in an XY (scatter) chart, a value whose partner cell is blank no longer stretches the axes or the fitted line.
 Fixed: Spreadsheet: a combo chart on a logarithmic axis no longer loses a column whose value is an exact power of ten; the axis starts a power of ten lower, as it already did for column and bar charts.
 Fixed: Spreadsheet: a histogram on a logarithmic axis no longer loses a bin whose count is an exact power of ten (a bin of one); the axis starts a power of ten lower.
