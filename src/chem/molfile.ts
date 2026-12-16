@@ -914,7 +914,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const acceptor = donor === b.a1 ? b.a2 : b.a1;
     const d = doc.atoms.get(donor)!;
     // (a labelled donor too, THF on AlCl3: its first atom, the one bonded, takes the + charge)
-    if (!ATE.has(metalZ(doc.atoms.get(acceptor)!)) || isMetalAtom(d)) continue;
+    // (a dative bond to a later atom of a label, the N of CH2NH2, stays one: its lone pair is that atom's
+    // own, and the ate charges would land on the label's first atom, which the bond isn't at)
+    if (!ATE.has(metalZ(doc.atoms.get(acceptor)!)) || isMetalAtom(d) || joinedLater.has(bid)) continue;
     dative.delete(bid);
     charged.set(donor, (charged.get(donor) ?? 0) + 1);
     charged.set(acceptor, (charged.get(acceptor) ?? 0) - 1);
