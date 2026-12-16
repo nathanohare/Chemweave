@@ -7353,7 +7353,8 @@ export class Editor {
    */
   private moveClear(page?: { w: number; h: number }, stay?: ReadonlySet<number>): void {
     const doc = this.doc, m = this.measure();
-    const mine = withFrameContents(doc, this.sel);
+    // (what stays is no part of what moves, so it is what the selection moves clear of)
+    const mine = withFrameContents(doc, this.sel, stay);
     const others = emptySel();
     for (const id of doc.atoms.keys()) if (!mine.atoms.has(id)) others.atoms.add(id);
     for (const id of doc.captions.keys()) if (!mine.captions.has(id)) others.captions.add(id);

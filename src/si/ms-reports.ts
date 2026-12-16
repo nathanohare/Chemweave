@@ -961,9 +961,10 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
  */
 function loneHeading(line: string): 'calc' | 'meas' | null {
   let t = line.trim().replace(/\s*:$/, '');
-  // (a unit after it in brackets, and the ion a calculated value is for, say nothing of the kind)
+  // (a unit after it in brackets, and the ion a calculated value is for, say nothing of the kind; a number
+  // in brackets after the ion, "Calcd for C8H9O2 (137.0597)", is the value itself: no lone heading then)
   t = t.replace(/\s*[([]\s*(?:Da|amu|u|Th|m\/z)\s*[)\]]$/i, '');
-  t = t.replace(/\s+for\s+(?:\[[^\]]*\][+\-−⁺⁻]?•?\s*)?(?:[A-Z][a-z]?\d*)+(?:[+\-−⁺⁻]•?|•[+\-−⁺⁻]?)?(?:\s*\([^)]*\))?$/, '').replace(/\s*:$/, '');
+  t = t.replace(/\s+for\s+(?:\[[^\]]*\][+\-−⁺⁻]?•?\s*)?(?:[A-Z][a-z]?\d*)+(?:[+\-−⁺⁻]•?|•[+\-−⁺⁻]?)?(?:\s*\([^)\d]*\))?$/, '').replace(/\s*:$/, '');
   if (!t) return null;
   const ms = massNames(t);
   if (ms.length !== 1 || ms[0][0] !== 0 || ms[0][1] !== t.length) return null;
@@ -998,7 +999,9 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     if (under) {
       if (!line.trim()) { if (under.got) under = null; continue; }
       if (numbers.length && onlyNumbers(line)) {
-        for (const [, v] of numbers) (under.kind === 'calc' ? calculated : measured).push(v);
+        // (the first number of a row only: another beside it, an intensity or a second column, is no value of the heading's)
+        (under.kind === 'calc' ? calculated : measured).push(numbers[0][1]);
+        plain.push(...numbers.slice(1).map(([, v]) => v));
         under.got = true;
         continue;
       }

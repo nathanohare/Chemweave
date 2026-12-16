@@ -20,9 +20,9 @@ import { snapshotFiles } from '../src/si/snapshot';
 import { JournalFolder } from '../src/si/journal';
 import { ChangeCounter } from '../src/si/packed';
 import { parseReportText } from '../src/si/ms-reports';
-import { defaultAdduct, hrmsAdduct } from '../src/si/fields';
+import { defaultAdduct, eiIonization, hrmsAdduct } from '../src/si/fields';
 import { molFacts } from '../src/si/chem';
-import { compoundHrms, printedIonLabel } from '../src/si/checks';
+import { allWarnings, compoundHrms, printedIonLabel } from '../src/si/checks';
 import { hrmsSentence } from '../src/si/blocks';
 import * as I from '../src/si/si-import';
 import * as Rd from '../src/si/si-import-read';
@@ -117,6 +117,32 @@ describe('a manuscript file added again', () => {
     expect(await listTrash(p)).toHaveLength(0);
   });
 
+  it('puts the old one back from the Trash when the new one can be neither moved nor written into place', async () => {
+    const [p, , f] = await project();
+    await addManuscriptFile(p, 'ms.txt', bytes('first'));
+    const target = `${MANUSCRIPT_DIR}/ms.txt`;
+    // (the move of the new copy into place fails once; writing it by name fails too)
+    const move = f.move.bind(f);
+    let once = true;
+    f.move = async (from: string, to: string) => { if (to === target && from.includes('.incoming-') && once) { once = false; throw new Error('could not move'); } return move(from, to); };
+    f.fail = (rel) => rel === target;
+    await expect(addManuscriptFile(p, 'ms.txt', bytes('second'), true)).rejects.toThrow(/could not write/);
+    f.fail = null;
+    expect(new TextDecoder().decode((await p.folder.readBytes(target))!)).toBe('first');
+    expect(await listTrash(p)).toHaveLength(0);
+  });
+
+  it('Undo of a file added again says so when the new one was changed outside Chemweave since', async () => {
+    const f = new MemoryFolder('P');
+    const j = new JournalFolder(f);
+    const p = await SiProject.create(j, 'P');
+    await addManuscriptFile(p, 'ms.txt', bytes('first'));
+    await j.step('Add File', () => addManuscriptFile(p, 'ms.txt', bytes('second'), true));
+    await f.writeBytes(`${MANUSCRIPT_DIR}/ms.txt`, bytes('edited elsewhere'));
+    await expect(j.undo()).rejects.toThrow(/changes made outside Chemweave/);
+    expect(new TextDecoder().decode((await f.readBytes(`${MANUSCRIPT_DIR}/ms.txt`))!)).toBe('edited elsewhere');
+  });
+
   it('takes the old one\'s place, the old one in the Trash, with nothing left over', async () => {
     const [p, , f] = await project();
     await addManuscriptFile(p, 'ms.txt', bytes('first'));
@@ -167,9 +193,46 @@ describe('Save Snapshot and hidden files', () => {
   it('keeps those a desktop working copy lists, and none from a folder of the person\'s own', async () => {
     const list = { '.~hidden-kept': new TextEncoder().encode('notes/.kept.txt\0') };
     expect(await snapshotFiles(desktop(tree, list, '/work/P.chemsi'))).toEqual(['notes/.kept.txt', 'notes/a.md', 'project.json']);
-    expect(await snapshotFiles(desktop(tree, list, null))).toEqual(['notes/a.md', 'project.json']);
+    // (a folder with no list, of the person's own, keeps none)
+    const own = { ...tree, '': tree[''].filter((e) => e.name !== '.~hidden-kept') };
+    expect(await snapshotFiles(desktop(own, {}, null))).toEqual(['notes/a.md', 'project.json']);
     // (a working copy from an earlier version, with no list, keeps every one but the app's own, as saving it does)
-    expect(await snapshotFiles(desktop(tree, {}, '/work/P.chemsi'))).toEqual(['.venv/cfg', 'notes/.kept.txt', 'notes/a.md', 'project.json']);
+    expect(await snapshotFiles(desktop(own, {}, '/work/P.chemsi'))).toEqual(['.venv/cfg', 'notes/.kept.txt', 'notes/a.md', 'project.json']);
+  });
+
+  it('keeps the listed hidden files of a working copy with no project file yet (a .zip opened), as saving it as a file keeps them', async () => {
+    const list = { '.~hidden-kept': new TextEncoder().encode('notes/.kept.txt\0') };
+    expect(await snapshotFiles(desktop(tree, list, null))).toEqual(['notes/.kept.txt', 'notes/a.md', 'project.json']);
+  });
+
+  it('inside a hidden folder kept for one listed file, keeps only the files listed, as saving does', async () => {
+    const inside: Record<string, FolderEntry[]> = {
+      '': [{ name: '.~hidden-kept', folder: false }, { name: '.config', folder: true }, { name: 'project.json', folder: false }],
+      '.config': [{ name: 'a.txt', folder: false }, { name: 'b.txt', folder: false }, { name: 'sub', folder: true }, { name: 'deep', folder: true }],
+      '.config/sub': [{ name: 'c.txt', folder: false }],
+      '.config/deep': [{ name: 'd.txt', folder: false }, { name: 'e.txt', folder: false }],
+    };
+    const list = { '.~hidden-kept': new TextEncoder().encode('.config/a.txt\0.config/deep/d.txt\0') };
+    for (const file of ['/work/P.chemsi', null]) {
+      expect(await snapshotFiles(desktop(inside, list, file))).toEqual(['.config/a.txt', '.config/deep/d.txt', 'project.json']);
+    }
+    // (the web version's list in memory, the same)
+    const f = new FailingFolder('P');
+    const p = await SiProject.create(new JournalFolder(new ChangeCounter(f)), 'P');
+    f.files.set('.config/a.txt', new Uint8Array([1]));
+    f.files.set('.config/b.txt', new Uint8Array([2]));
+    f.files.set('.config/sub/c.txt', new Uint8Array([3]));
+    f.keptHidden.add('.config/a.txt');
+    const got = await snapshotFiles(p);
+    expect(got).toContain('.config/a.txt');
+    expect(got).not.toContain('.config/b.txt');
+    expect(got).not.toContain('.config/sub/c.txt');
+  });
+
+  it('makes no snapshot when the list is there but read as missing (a link), rather than keep every hidden file', async () => {
+    // (DiskFolder.readBytes reads a link as missing)
+    const tree2 = { ...tree, '': tree[''].map((e) => (e.name === '.~hidden-kept' ? { ...e, link: true } : e)) };
+    await expect(snapshotFiles(desktop(tree2, {}, '/work/P.chemsi'))).rejects.toThrow(/hidden files.*could not be read/);
   });
 
   it('makes no snapshot when a desktop working copy\'s list can\'t be read, rather than keep every hidden file', async () => {
@@ -213,6 +276,21 @@ describe('an HRMS report read as text', () => {
   });
 });
 
+describe('an HRMS report read as text: a lone heading\'s row and a heading with its value', () => {
+  it('takes only the first number of a row under a lone heading as of its kind', () => {
+    // methyl benzoate [M+H]+ 137.0597 (PubChem CID 7150; NIST masses, top of the file); 137.0599 a made-up found value
+    const r = parseReportText('Found m/z\n137.0599 137.0597\n', 'PDF report');
+    expect([...r.measured]).toEqual([137.0599]);
+  });
+
+  it('reads "Calcd for C8H9O2 (137.0597)" as a calculated value, not a lone heading over the found one', () => {
+    // methyl benzoate [M+H]+ 137.0597 (PubChem CID 7150; NIST masses, top of the file); 137.0599 a made-up found value
+    const r = parseReportText('Calcd for C8H9O2 (137.0597)\n137.0599\n', 'PDF report');
+    expect(r.calculated).toEqual([137.0597]);
+    expect(r.calculated).not.toContain(137.0599);
+  });
+});
+
 describe('an HRMS item with no adduct', () => {
   it('is read by its ionization: EI as the radical cation, anything else as [M+H]+', () => {
     expect(defaultAdduct('EI')).toBe('[M]+•');
@@ -227,6 +305,24 @@ describe('an HRMS item with no adduct', () => {
     expect(hrmsAdduct({ ionization: 'EI', adduct: '' })).toBe('[M]+•');
     // (one typed is always kept)
     expect(hrmsAdduct({ ionization: 'EI', adduct: '[M+H]+' })).toBe('[M+H]+');
+  });
+
+  it('reads a dash between words after EI as no sign, a sign after EIMS or in brackets as one, and EI in small letters', () => {
+    for (const ion of ['EI - 70 eV', 'EI – TOF', 'EI-70 eV', 'EI-TOF', 'EI+', 'ei', 'gc-ei', 'hreims']) expect(defaultAdduct(ion), ion).toBe('[M]+•');
+    for (const ion of ['EI−', 'EI-', 'EI-, 70 eV', 'HREIMS-', 'EIMS−', 'EI(-)', 'EI (−)', 'ei-']) expect(defaultAdduct(ion), ion).toBe('[M]−•');
+    for (const ion of ['esi', 'hresims', 'ESI-', 'HRESIMS (−)']) expect(defaultAdduct(ion), ion).toBe('[M+H]+');
+  });
+
+  it('Import SI keeps EI from the head when the brackets hold only the voltage', () => {
+    const para = (t: string) => Rd.newPara([{ text: t }] as never, {} as never);
+    const hrms = (t: string) => (I.parseCompound('1', 'methyl benzoate', [para(t)]).values as Record<string, Record<string, string>>).hrms;
+    // (calcd: methyl benzoate's M, C8H8O2, 136.05243 (NIST masses, top of the file) less an electron, 0.00055 (CODATA),
+    // for [M]+•; the found value is made up)
+    const got = hrms('HREIMS (70 eV) calcd for C8H8O2 136.0519, found 136.0517.');
+    expect(got.adduct).toBe('[M]+•');
+    expect(eiIonization(got.ionization)).toBe(true);
+    // (a dash between words is no negative sign)
+    expect(hrms('HRMS (EI – 70 eV) calcd for C8H8O2 136.0519, found 136.0517.').adduct).toBe('[M]+•');
   });
 
   it('Import SI reads a negative EI result with no adduct and no charge printed as the page reads it, [M]−•', () => {
@@ -262,6 +358,19 @@ describe('an HRMS item with no adduct', () => {
     const [r, problem] = compoundHrms(p, c, facts);
     expect(problem).toBe('');
     expect(Math.abs(r!.ppm!)).toBeLessThan(1);
+  });
+
+  it('an adduct of only a space is read as none for the dismissal too, so a change of ionization shows its warning again', async () => {
+    const [p, s] = await project();
+    const c = await p.addCompound(s.id, undefined, 'methyl benzoate');
+    // methyl benzoate, PubChem CID 7150; the found m/z is made up, far from either ion
+    await p.setStructure(c, RDKit.get_mol('COC(=O)c1ccccc1').get_molblock());
+    const facts = molFacts(RDKit, await p.readStructure(c));
+    const fpOf = async (ionization: string) => {
+      await p.setValue(c, 'hrms', { ionization, adduct: ' ', found: '140.0000' });
+      return allWarnings(p, c, p.idReport(), facts).find((w) => w.key === 'hrms:ppm')!.fingerprint;
+    };
+    expect(await fpOf('ESI')).not.toBe(await fpOf('EI'));
   });
 
   it('a new item typed by hand, its ionization set to EI, prints [M]+•; an adduct typed is kept', async () => {

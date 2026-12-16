@@ -12,6 +12,7 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 // (design/diagrams imports this file too: only its functions are used here, when called, so the
 // cycle is harmless)
 import { diagramContents } from '../design/diagrams';
+import { addStructureParts } from './compound-parts';
 
 export interface Selection {
   atoms: Set<number>;
@@ -379,13 +380,16 @@ export interface Snapshot {
  * found by where they are (a frame read from a file may not list them), as Move, Copy, Cut and
  * Delete take them (withCompoundParts).
  */
-export function heldBy(doc: Doc, s: Shape): Selection {
+export function heldBy(doc: Doc, s: Shape, stay?: ReadonlySet<number>): Selection {
   const mem = frameMembers(doc, s.frame!);
   if (s.diagram) {
     for (const a of diagramContents(doc, s)) {
-      if (mem.atoms.has(a)) continue;
+      // (`stay`: atoms drawn before the diagram was put over them, which are not its own)
+      if (mem.atoms.has(a) || stay?.has(a)) continue;
       for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
     }
+    // (with the text linked to its structures and the marks and arrows stuck to them, as Cut and Copy take them)
+    addStructureParts(doc, mem);
   }
   return mem;
 }
@@ -394,12 +398,12 @@ export function heldBy(doc: Doc, s: Shape): Selection {
  * The selection with what its auto-fit frames hold, so a flip, rotation or scaling takes a
  * frame's contents with it (and the frame fits round them again after, still following them).
  */
-export function withFrameContents(doc: Doc, sel: Selection): Selection {
+export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<number>): Selection {
   const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s?.frame?.fit);
   if (!fits.length) return sel;
   const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   for (const f of fits) {
-    const mem = heldBy(doc, f);
+    const mem = heldBy(doc, f, stay);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) all[k].add(id);
   }
   return all;

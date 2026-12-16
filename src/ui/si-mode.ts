@@ -4254,7 +4254,7 @@ export class SiMode {
     // M is: only for a structure in pieces (a salt)
     const sel = calc.parentElement?.querySelector<HTMLSelectElement>('.si-species select');
     // (with the adduct: [M−Br]+ makes the automatic M the whole salt as drawn)
-    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '', adduct: value.adduct ?? '' }); } catch { return null; } })();
+    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '', adduct: value.adduct ?? '', ionization: value.ionization ?? '' }); } catch { return null; } })();
     if (sel) {
       const cell = sel.closest<HTMLElement>('.si-species')!;
       cell.hidden = !auto?.choices;
@@ -6042,9 +6042,11 @@ export class SiMode {
       const ion = wrap.querySelector<HTMLInputElement>('[data-part="ionization"] input');
       const adduct = wrap.querySelector<HTMLInputElement>('[data-part="adduct"] input');
       if (ion && adduct) {
-        const auto = (): void => { adduct.placeholder = `auto: ${hrmsAdduct({ ionization: ion.value, adduct: '' })}`; };
+        // (with raised charges, as the "Printed as" box shows them; a choice picked from the list too)
+        const auto = (): void => { adduct.placeholder = `auto: ${adductDisplay(hrmsAdduct({ ionization: ion.value, adduct: '' }))}`; };
         auto();
         ion.addEventListener('input', auto);
+        ion.addEventListener('change', auto);
       }
     }
     // a name filled in from PubChem says so, while it is unchanged

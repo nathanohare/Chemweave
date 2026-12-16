@@ -426,8 +426,10 @@ function asRead(holder: Json, key: string): unknown {
   return typeof v === 'number' && isFloat(holder, key) ? pyF(v) : v;
 }
 
+// (an adduct of only spaces is read as none, as hrmsAdduct reads it, so the ionization's default goes in;
+// one typed goes in as written, as before)
 function hrmsFp(smiles: string, value: Json, tolerance: unknown): () => string {
-  return later(smiles, pyStrOf(value.formula).trim(), pyStrOf(value.species), pyStrOf(value.adduct) || defaultAdduct(pyStrOf(value.ionization).trim()), pyStrOf(value.found).trim(), tolerance);
+  return later(smiles, pyStrOf(value.formula).trim(), pyStrOf(value.species), (pyStrOf(value.adduct).trim() ? pyStrOf(value.adduct) : defaultAdduct(pyStrOf(value.ionization).trim())), pyStrOf(value.found).trim(), tolerance);
 }
 
 /** The placeholders of a general procedure's sentence, as written, in order, once each. */

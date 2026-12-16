@@ -9,6 +9,7 @@ import { newDiagram, putDiagram, refitDiagramStructures, refitDiagrams } from '.
 import { plainMeasure } from '../src/chem/reaction';
 import { addBranch, arrangeSmart, insertSlot, makeSmart, readSmart, slotName } from '../src/chem/smart-scheme';
 import { forwardHeads } from '../src/chem/scheme-arrange';
+import { makePin } from '../src/chem/pins';
 
 const only = (id: number): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) });
 
@@ -54,6 +55,20 @@ describe('a diagram whose frame does not list the structures it holds (as after 
     const us = units(doc, { ...only(frame), atoms: new Set(doc.fragmentOf(first)) }, POINTS);
     expect(us).toHaveLength(1);
     for (const a of doc.fragmentOf(first)) expect(us[0].atoms).toContain(a);
+  });
+
+  it('with Select All, its structure\'s linked label and stuck marks are part of that one object too', () => {
+    const { doc, frame, first } = heldInDiagram();
+    const at = doc.atoms.get(first)!;
+    const [cap, mark] = doc.edit('parts', () => [
+      doc.addCaption({ x: at.x, y: at.y + 20, runs: [{ text: '1' }], justify: 'center', attach: { atoms: [first], side: 'below', gap: 4, offset: 0 } as never }),
+      doc.addShape({ kind: 'circle', x1: at.x - 3, y1: at.y - 3, x2: at.x + 3, y2: at.y + 3, pin: makePin(doc, 'atom', [first], { x: at.x, y: at.y - 6 }, null)! } as never),
+    ]);
+    const all = { ...only(frame), atoms: new Set(doc.atoms.keys()), captions: new Set([cap.id]), shapes: new Set([frame, mark.id]) };
+    const us = units(doc, all, POINTS);
+    expect(us).toHaveLength(1);
+    expect(us[0].captions).toContain(cap.id);
+    expect(us[0].shapes).toContain(mark.id);
   });
 });
 

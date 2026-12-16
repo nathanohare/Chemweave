@@ -245,14 +245,19 @@ export function partText(value: unknown): string {
   return '';
 }
 
-// (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "HREIMS", "70 eV, EI", or spelled out,
-// "electron ionization" or "electron impact"; not ESI or HRESIMS. Import SI reads its ionization so too)
+// (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "HREIMS", "70 eV, EI", in small letters
+// too ("ei", "gc-ei"), or spelled out, "electron ionization" or "electron impact"; not ESI or HRESIMS.
+// Import SI reads its ionization so too)
 const EI_WORD = /(?:^|[^A-Za-z]|HR)EI(?![a-z])/;
+const EI_SMALL = /(?:^|[^a-z])(?:hr)?ei(?:ms)?(?![a-z])/i;
 const EI_SPELLED = /\belectron[\s-]+(?:ioni[sz]ation|impact)\b/i;
 /** Whether an HRMS ionization is electron ionization (EI). */
-export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SPELLED.test(ion);
-/** Whether an HRMS ionization says its ion is negative: "EI−", "negative", "NI" ("EI-70 eV" is no sign). */
-export const negativeIonization = (ion: string): boolean => /(?:^|[^A-Za-z]|HR)EI\s*[-−–⁻](?![A-Za-z\d])/.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SMALL.test(ion) || EI_SPELLED.test(ion);
+// (a sign right after EI, EIMS or HREIMS that ends the words or is put in brackets: "EI−", "EI-, 70 eV",
+// "HREIMS-", "EI (−)"; a dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI – TOF")
+const EI_MINUS = /(?:^|[^a-z]|hr)ei(?:ms)?\s*(?:\(\s*[-−–⁻]\s*\)|[-−–](?=\s*(?:$|[),;/]))|⁻(?![a-z\d]))/i;
+/** Whether an HRMS ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "negative", "NI". */
+export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
 
 /**
  * The adduct an HRMS item with none typed is read as, by its ionization: electron ionization (EI)

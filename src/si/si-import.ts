@@ -316,9 +316,12 @@ export function parseHrms(text: string): [Values, string, string] {
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
-  const m = match(rx('\\s*\\((?P<ion>[^()]{1,30})\\)'), rest);
-  if (m) value.ionization = strip(m.group('ion')!);
-  else if (head) {
+  const m = match(rx('\\s*\\((?P<ion>[^()]{1,60})\\)'), rest);
+  if (m) {
+    value.ionization = strip(m.group('ion')!);
+    // (a head that says EI, with only the voltage or the like in brackets, "HREIMS (70 eV)": EI kept with it)
+    if (head && eiIonization(head[0]) && !eiIonization(value.ionization)) value.ionization = `EI, ${value.ionization}`;
+  } else if (head) {
     const inline = search(rx('(ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)'), head[0]);
     if (inline) value.ionization = inline.group(1);
   }

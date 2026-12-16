@@ -942,9 +942,20 @@ export class SiProject {
   }
 
   /** Files sent to the Trash as one entry, as SI Assistant's Trash shows and restores them. */
-  async trashFiles(paths: string[], kind: string, name: string, extra: Json): Promise<void> {
+  /** Move files into one new Trash entry; the entry's path (null when none of them was there). */
+  async trashFiles(paths: string[], kind: string, name: string, extra: Json): Promise<string | null> {
     this.checkWritable();
-    await this.moveToTrash(paths, kind, name, extra);
+    return this.moveToTrash(paths, kind, name, extra);
+  }
+
+  /**
+   * Put a file just sent to the Trash (`entry`, from trashFiles) back at `path`, and drop the entry
+   * when that leaves it empty: for a change that could not finish after the file went. Whether it went back.
+   */
+  async untrash(entry: string, path: string): Promise<boolean> {
+    const back = await this.folder.move(join(entry, nameOf(path)), path).then(() => true, () => false);
+    if (back) await this.dropEntry(entry);
+    return back;
   }
 
   async saveReferences(): Promise<void> {

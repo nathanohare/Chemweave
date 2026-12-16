@@ -43,14 +43,19 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
   const out: string[] = [];
   let bytes = 0, count = 0;
   const kept = await keptHidden(p);
-  // (a hidden file or folder goes in when the project file held it, or a folder with one such in it)
-  const keep = (path: string): boolean => kept === 'all' || kept.has(path) || [...kept].some((k) => k.startsWith(path + '/'));
-  const walk = async (rel: string): Promise<void> => {
+  // (a hidden file goes in when the project file held it, by its whole path, and a hidden folder is
+  // walked when such a file is in it: a file inside a hidden folder is hidden too, so one listed
+  // file there never brings in the rest, as packing (si_file.rs files_of_but) keeps them)
+  const under = new Set([...(kept === 'all' ? [] : kept)].flatMap((k) => k.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))));
+  const keep = (path: string, folder: boolean): boolean => kept === 'all' || (folder ? under.has(path) : kept.has(path));
+  const walk = async (rel: string, inHidden: boolean): Promise<void> => {
     for (const e of await p.folder.entries(rel, { hidden: kept === 'all' || kept.size > 0 })) {
       if (count > SNAPSHOT_MAX_FILES) return;
       if (!rel && (SKIP_TOP.has(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
       if (e.name.startsWith('.tmp-') || e.link || e.appData) continue;
-      if (e.name.startsWith('.') && (isAppFile(e.name) || !keep(join(rel, e.name)))) continue;
+      const hidden = inHidden || e.name.startsWith('.');
+      if (e.name.startsWith('.') && isAppFile(e.name)) continue;
+      if (hidden && !keep(join(rel, e.name), e.folder)) continue;
       // (Office's owner files, and the AI keys by any of their names, as packing leaves them out)
       // (the live link's port and key, live-link.json, are left out with the data folder that holds them,
       // which it marks as one: a file of that name elsewhere is the project's own)
@@ -60,11 +65,11 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
       if (e.name.includes('\\')) continue;
       const path = join(rel, e.name);
       count++;
-      if (e.folder) await walk(path);
+      if (e.folder) await walk(path, hidden);
       else { out.push(path); bytes += Math.max(0, e.size ?? 0); }
     }
   };
-  await walk('');
+  await walk('', false);
   return { files: out.sort(), bytes, count };
 }
 
@@ -74,9 +79,10 @@ const KEPT_HIDDEN = '.~hidden-kept';
 /**
  * The hidden files (not the app's own) that saving the project keeps, as a snapshot keeps them
  * too: those the project file it was opened from held (the web version's folder in memory lists
- * them; a desktop working copy lists them in .~hidden-kept, and one made by an earlier version,
- * with no list, keeps every one, as si_file.rs pack_working does). A project folder of the
- * person's own keeps none: a .git or .venv there is no part of the project.
+ * them; a desktop working copy, of a project file or of a .zip opened, lists them in
+ * .~hidden-kept, and one of a project file made by an earlier version, with no list, keeps every
+ * one, as si_file.rs pack_working does). A project folder of the person's own keeps none: a .git
+ * or .venv there is no part of the project.
  */
 async function keptHidden(p: SiProject): Promise<ReadonlySet<string> | 'all'> {
   // (through every wrapper the app puts round the folder: the web version's is
@@ -84,16 +90,28 @@ async function keptHidden(p: SiProject): Promise<ReadonlySet<string> | 'all'> {
   let f: SiFolder = p.folder;
   while ((f as { inner?: SiFolder }).inner) f = (f as unknown as { inner: SiFolder }).inner;
   if (f instanceof MemoryFolder) return f.keptHidden;
-  if (!p.file) return new Set();
   // (a list that is there but can't be read stops the snapshot, as it stops a save in
   // si_file.rs pack_working: never read as "keep every hidden file", which would pack a .env or .git)
+  const unreadable = (why: string) => new SiProjectError(`No snapshot was made: the list of hidden files this project keeps (${KEPT_HIDDEN}) could not be read (${why}). Try again, or close and open the project again.`);
+  // (whether there is one is asked of the folder's listing, so nothing is read when there is none)
+  let listed: { link?: boolean; folder: boolean } | undefined;
+  try {
+    listed = (await p.folder.entries('', { hidden: true })).find((e) => e.name === KEPT_HIDDEN);
+  } catch (e) {
+    throw unreadable(e instanceof Error ? e.message : String(e));
+  }
+  // (a working copy of a project file made by an earlier version, with no list, keeps every one, as
+  // saving it does; a folder with no list and no project file keeps none)
+  if (!listed) return p.file ? 'all' : new Set();
+  // (a link is no list of the app's own, and reading never goes through one: never read as "none there, keep every one")
+  if (listed.link || listed.folder) throw unreadable('it is not an ordinary file');
   let bytes: Uint8Array | null;
   try {
     bytes = await p.folder.readBytes(KEPT_HIDDEN);
   } catch (e) {
-    throw new SiProjectError(`No snapshot was made: the list of hidden files this project keeps (${KEPT_HIDDEN}) could not be read (${e instanceof Error ? e.message : String(e)}). Try again, or close and open the project again.`);
+    throw unreadable(e instanceof Error ? e.message : String(e));
   }
-  if (!bytes) return 'all';
+  if (!bytes) throw unreadable('it could not be found');
   const text = new TextDecoder().decode(bytes);
   return new Set(text.split(text.includes('\0') ? '\0' : /\r?\n/).filter((l) => l && l !== '*'));
 }
