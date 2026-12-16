@@ -50,7 +50,7 @@ import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type
 import { withCompoundParts } from './editor/compound-parts';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
-import { selectionBox, atomsBox, POINTS, type Align, units, moveUnit, joinLoose } from './editor/arrange';
+import { atomsBox, type Align, units, moveUnit, joinLoose } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
@@ -190,7 +190,7 @@ import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
 import { AnimationUI } from './ui/animation-ui';
-import { SlideComments } from './ui/slide-comments';
+import { SlideComments, commentAnchor } from './ui/slide-comments';
 import type { PptxOptions } from './io/pptx-write';
 import { EFFECTS, animName, newAnim, highlightParts } from './deck/animation';
 import { askKeyViews } from './ui/key-views';
@@ -2339,7 +2339,9 @@ async function documentDiagram(contents: Contents | null): Promise<Contents | nu
   const style = docStyle();
   const d = structureDoc(contents ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, style);
   const frame = [...d.shapes.values()].find((s) => s.diagram);
-  const initialStructs = frame ? readDiagramStructures(d, frame.id, POINTS) : undefined;
+  // (structures placed and fitted with their labels as laid out, not by their atoms' centres alone)
+  const m = plainMeasure(d);
+  const initialStructs = frame ? readDiagramStructures(d, frame.id) : undefined;
   let savedStructs: Record<string, Contents> | undefined;
   const got = await askDiagram(frame?.diagram ?? null, {
     drawing: d,
@@ -2352,10 +2354,10 @@ async function documentDiagram(contents: Contents | null): Promise<Contents | nu
   if (!got) return null;
   d.edit(frame ? 'Change Diagram' : 'Diagram', () => {
     if (frame && savedStructs) {
-      applyDiagramStructures(d, frame.id, savedStructs, POINTS, { diagram: got });
+      applyDiagramStructures(d, frame.id, savedStructs, m, { diagram: got });
     } else {
-      const fid = putDiagram(d, POINTS, got, frame ? { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) } : { x: 0, y: 0 }, frame?.id);
-      if (savedStructs && Object.keys(savedStructs).length > 0) applyDiagramStructures(d, fid, savedStructs, POINTS, { fresh: !frame });
+      const fid = putDiagram(d, m, got, frame ? { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) } : { x: 0, y: 0 }, frame?.id);
+      if (savedStructs && Object.keys(savedStructs).length > 0) applyDiagramStructures(d, fid, savedStructs, m, { fresh: !frame });
     }
   });
   return d.contents();
@@ -6337,7 +6339,8 @@ function officePictures(kind: 'pptx' | 'docx'): OfficePictureDeps {
     smiles: drawingSmiles,
     fonts: bundledFaces,
     bakePicture: (p) => fxPng(p, 'baked'),
-    effectsPicture: (p) => fxPng(p),
+    // (the picture an RTF or OpenDocument file keeps, at more than the screen's size; Word and PowerPoint files keep the effects as settings)
+    effectsPicture: (p) => fxPng(p, undefined, { large: true }),
     // (WebP for Word; GIF, BMP and WebP for RTF)
     pictureToPng: bitmapToPng,
     cropPicture: cropToPng,
@@ -6995,11 +6998,8 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
 
 slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
-  anchor: () => {
-    const s = editor.sel;
-    const b = s.atoms.size + s.captions.size + s.arrows.size + s.shapes.size ? selectionBox(doc, s, POINTS) : null;
-    return b ? { x: b.x2 + 4, y: b.y1 } : null;
-  },
+  // (beside the selection as drawn: the editor's box, remembered until the drawing or selection changes)
+  anchor: (fit) => commentAnchor(editor.sel, () => editor.selBox(), fit),
   view: () => renderer.view,
   askName: () => askReviewName(() => storeSettings()),
   flash,
@@ -19128,7 +19128,8 @@ function bondFromMenu(name: string): boolean {
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;
-        doc.updateBond(b.id, { order, display, ...(order !== b.order ? { dpos: 'auto' as const } : {}) });
+        // (an order chosen by hand replaces a ChemDraw order kept from the file, 2.5 shown as double)
+        doc.updateBond(b.id, { order, display, ...(order !== b.order ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
         dropSecondLine(doc, b.id);
         straightenAt(doc, b.id);
       }
