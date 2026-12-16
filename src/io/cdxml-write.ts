@@ -147,8 +147,20 @@ export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const out = opts.cdx || opts.own ? text : withoutCdxOnly(text);
   // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
   // was written, its atoms gone, is not in the file)
-  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !out.includes(` id="${id}"`) ? undefined : id)), kept: doc.kept });
+  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !hasIdAttr(out, id) ? undefined : id)), kept: doc.kept });
   return out;
+}
+
+/**
+ * Does the CDXML text have an element with this id? In either quote style (an unchanged save in
+ * place gives back the file's own text, which may write id='5'), after any white space.
+ */
+function hasIdAttr(text: string, id: string): boolean {
+  for (const q of ['"', "'"]) {
+    const s = `id=${q}${id}${q}`;
+    for (let at = text.indexOf(s); at >= 0; at = text.indexOf(s, at + 1)) if (at > 0 && /\s/.test(text[at - 1])) return true;
+  }
+  return false;
 }
 
 /**

@@ -798,11 +798,34 @@ export class SiProject {
 
   /** A front-matter text (front/cover_text.txt, front/general_information.txt); '' when there is none. */
   async readFrontText(which: 'cover' | 'general'): Promise<string> {
-    return (await this.folder.readText(`front/${which === 'cover' ? 'cover_text' : 'general_information'}.txt`)) ?? '';
+    return this.readGuarded(`front/${which === 'cover' ? 'cover_text' : 'general_information'}.txt`);
   }
   async writeFrontText(which: 'cover' | 'general', text: string): Promise<void> {
     this.checkWritable();
-    await this.folder.writeText(`front/${which === 'cover' ? 'cover_text' : 'general_information'}.txt`, text);
+    const path = `front/${which === 'cover' ? 'cover_text' : 'general_information'}.txt`;
+    this.checkReadable(path);
+    await this.folder.writeText(path, text);
+  }
+
+  /**
+   * A text file read when its page is shown (a section's, a general procedure's, the front
+   * matter's); '' when there is none. One that can't be read is noted, as the compounds' texts
+   * read on opening are, so it is never written over until it is read again.
+   */
+  private async readGuarded(path: string): Promise<string> {
+    try {
+      const text = (await this.folder.readText(path)) ?? '';
+      this.unreadTexts.delete(path.toLowerCase());
+      return text;
+    } catch (e) {
+      this.unreadTexts.add(path.toLowerCase());
+      throw e;
+    }
+  }
+
+  /** Refuses to write over a text file that could not be read (kept in lower case: a disk that ignores case may list Procedure.txt for procedure.txt). */
+  private checkReadable(path: string): void {
+    if (this.unreadTexts.has(path.toLowerCase())) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close whatever has it open or repair it, then reload the project (Project ▸ Reload Project) and try again.`);
   }
 
   async saveSettings(): Promise<void> {
@@ -1091,12 +1114,13 @@ export class SiProject {
 
   /** The text of a Custom section. */
   readSectionText(s: SiSection): Promise<string> {
-    return this.folder.readText(join(s.folder, TEXT_CONTENT_FILE)).then((t) => t ?? '');
+    return this.readGuarded(join(s.folder, TEXT_CONTENT_FILE));
   }
   async writeSectionText(s: SiSection, text: string): Promise<void> {
     this.checkWritable();
     // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
     this.checkThere(s, s.name);
+    this.checkReadable(join(s.folder, TEXT_CONTENT_FILE));
     await this.folder.writeText(join(s.folder, TEXT_CONTENT_FILE), text);
   }
 
@@ -1433,7 +1457,7 @@ export class SiProject {
     return this.generalProcedure(id)?.gp ?? null;
   }
   async readGpText(s: SiSection, gpId: string): Promise<string> {
-    return (await this.folder.readText(join(s.folder, GP_DIR, `${safeFilename(gpId)}.txt`))) ?? '';
+    return this.readGuarded(join(s.folder, GP_DIR, `${safeFilename(gpId)}.txt`));
   }
 
   /** Add a general procedure to a Data section, named after the first free letter ("General Procedure C"). */
@@ -1474,7 +1498,9 @@ export class SiProject {
     this.checkWritable();
     const found = this.generalProcedure(gpId);
     if (!found) return;
-    await this.folder.writeText(join(found.section.folder, GP_DIR, `${safeFilename(gpId)}.txt`), text);
+    const path = join(found.section.folder, GP_DIR, `${safeFilename(gpId)}.txt`);
+    this.checkReadable(path);
+    await this.folder.writeText(path, text);
   }
 
   /**
@@ -2029,7 +2055,13 @@ export class SiProject {
 
   /** The file a compound's text field (procedure, notes…) is kept in. */
   textPath(c: SiCompound, key: string): string {
-    return join(c.folder, key === 'notes' ? NOTES_FILE : `${safeFilename(key)}.txt`);
+    if (key === 'notes') return join(c.folder, NOTES_FILE);
+    // (a field keyed CLOCK$ was kept in CLOCK$.txt before that name was avoided as a Windows
+    // device: a file there is still its own, unless one was since made under the new name)
+    const now = join(c.folder, `${safeFilename(key)}.txt`);
+    const old = join(c.folder, `${key}.txt`);
+    if (/^clock\$$/i.test(key) && this.present.has(old) && !this.present.has(now)) return old;
+    return now;
   }
   /** A compound's text field, as stored (markup.ts). */
   compoundText(c: SiCompound, key: string): string {
@@ -2039,8 +2071,7 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const path = this.textPath(c, key);
-    // (kept in lower case: a disk that ignores case may list Procedure.txt for procedure.txt)
-    if (this.unreadTexts.has(path.toLowerCase())) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close whatever has it open or repair it, then reload the project (Project ▸ Reload Project) and try again.`);
+    this.checkReadable(path);
     if (!text && !this.present.has(path)) return;
     await this.folder.writeText(path, text);
     this.texts.set(path, text);
