@@ -251,8 +251,8 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
   if (!d.atoms.size) return null;
-  const { molblock, unknownLabels } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
-  if (unknownLabels.length) return null;
+  const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
+  if (unknownLabels.length || repeatLeft) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;
 }

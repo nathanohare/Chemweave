@@ -2688,7 +2688,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const mine = ms?.pivots?.find((p) => p.name === got.name);
         if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name))) {
-          const kept = { ...mine, last: mine.last ?? got.last };
+          // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
+          // bigger, so a refresh or Clear All here takes away only the cells that are the report's now,
+          // not those it had when saved here, which can hold what was typed in Excel since). Only the
+          // cells both say are the report's: a location bigger than the report laid out here (a file
+          // saved before a refresh, or a damaged one) does not take in cells beside it, which a refresh
+          // asks about before covering and Clear All would take away without asking
+          const kept = { ...mine, last: sharedReport(got.last, mine.last) };
           if (ourPivotIds.has(mine.id)) { foreignPivots.push(kept); pivotWas.set(kept, { s, id: mine.id }); }
           else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
           pivots.push(kept);
@@ -3347,3 +3353,15 @@ export function wroteOf(v: Value): Wrote {
   return (v as CellError).code;
 }
 
+
+/**
+ * A PivotTable's report as kept from a file it was saved in here: the cells Excel's location and
+ * the report laid out here both cover (Excel may have made it smaller; a location bigger than what
+ * was laid out takes in no cells beside it). Either alone where the other is not known, or where the
+ * two share no cell (the report as laid out here).
+ */
+export function sharedReport(excel: Range | undefined, mine: Range | undefined): Range | undefined {
+  if (!excel || !mine) return excel ?? mine;
+  if (!rangesOverlap(excel, mine)) return mine;
+  return { r1: Math.max(excel.r1, mine.r1), c1: Math.max(excel.c1, mine.c1), r2: Math.min(excel.r2, mine.r2), c2: Math.min(excel.c2, mine.c2) };
+}

@@ -16,7 +16,6 @@ import { respond } from '../src/worker/chem-respond';
 import { structureKeys, type AnalyzeMols } from '../src/chem/compound-numbers';
 import { structureMolfile } from '../src/sheet/structure-doc';
 import { drawingSmilesWith } from '../src/io/office-options';
-import { toMolfile } from '../src/chem/molfile';
 import * as namer from '../src/chem/namer';
 import { ACS_1996 } from '../src/style';
 import { readFileSync } from 'node:fs';
@@ -24,6 +23,8 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { plainMeasure } from '../src/chem/reaction';
 import { nameSig, weighInputs } from '../src/editor/attached';
+import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
+import { REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
 import { allSpecies, placeSpecies } from '../src/chem/species';
 import { molProps } from '../src/chem/props';
 import { Workbook, type ChemHost } from '../src/sheet/workbook';
@@ -311,7 +312,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
       sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc,
       nameOf: async (_s: string, mb: string) => { got = mb; return { kind: 'none', message: '' }; },
       editor: { measure: () => plainMeasure(doc), changed: () => {} }, lookCaption: () => ({}), nameRuns: () => [], placeAttached: () => {},
-      weighInputs, placeSpecies,
+      weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME,
     });
     await go();
     return got;
@@ -330,7 +331,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
       sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc: d,
       nameOf: async () => ({ kind: 'found', name: 'N,N,N-trimethylmethanaminium chloride' }),
       editor: { measure: () => plainMeasure(d), changed: () => {} }, lookCaption: () => ({ x: 0, y: 0, runs: textRuns('x'), justify: 'left' }), nameRuns: () => [],
-      placeAttached: () => { names++; }, weighInputs, placeSpecies,
+      placeAttached: () => { names++; }, weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME,
     });
     await go();
     expect(names).toBe(1);
@@ -342,7 +343,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
       sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc: d,
       nameOf: async () => { edit(); return { kind: 'found', name: 'x' }; },
       editor: { measure: () => plainMeasure(d), changed: () => {} }, lookCaption: () => ({ x: 0, y: 0, runs: textRuns('x'), justify: 'left' }), nameRuns: () => [],
-      placeAttached: () => {}, weighInputs, placeSpecies,
+      placeAttached: () => {}, weighInputs, placeSpecies, drawnOutMolfile, repeatGroups, REPEAT_LEFT_NAME,
     });
     const before = d.captions.size;
     await go();
@@ -384,7 +385,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
     d.edit('Hide', () => d.updateShape(flag.id, { hidden: true }));
     expect(toMolfile(withoutHidden(d), f, '', { enhanced: true }).molblock).not.toMatch(/STERAC/);
     // (Live Link's read writes the selection's molfiles from that drawing)
-    expect(main).toMatch(/const shown = [^\n]*withoutHidden\(doc\)[^\n]*\n\s*const mols = shown \? chosenStructures\(\)[^\n]*toMolfile\(shown, f,/);
+    expect(main).toMatch(/const shown = [^\n]*withoutHidden\(doc\)[^\n]*\n\s*const mols = shown \? chosenStructures\(\)[^\n]*drawnOutMolfile\(shown, f,/);
   });
   it('names a Rac-flagged structure from a molfile with its and group', async () => {
     const d = new Doc();

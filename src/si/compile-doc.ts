@@ -52,6 +52,7 @@ import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, t
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
 import { figureFrame, figureKey, floatOf as placedFloat, placementOf, structureKey, type Placement } from './placement';
+import { checkedSvgText } from '../io/xml';
 
 /** What compiling needs from the app: drawings made from molfiles, their sizes, and the structures' facts. */
 export interface CompileHost {
@@ -719,9 +720,10 @@ class Compiler {
   /** A figure's picture cropped and turned: an SVG here, a photo by the host (null when it can't be). */
   private async editedPicture(name: string, bytes: Uint8Array, e: PictureEdit): Promise<{ bytes: Uint8Array; mime: string } | null> {
     if (/\.svg$/i.test(name)) {
-      const got = editSvg(svgText(bytes), e);
-      // (one that isn't well-formed after the change is printed whole instead)
-      if (got && typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
+      const edited = editSvg(svgText(bytes), e);
+      // (one that isn't well-formed after the change, or is refused for its entities, is printed whole
+      // instead; the text put in is the text checked: checkedSvgText)
+      const got = edited ? checkedSvgText(edited) : null;
       return got ? { bytes: new TextEncoder().encode(got), mime: 'image/svg+xml' } : null;
     }
     return this.host.editPicture ? await this.host.editPicture(name, bytes, e).catch(() => null) : null;

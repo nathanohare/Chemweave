@@ -35,10 +35,15 @@ export function isOtherDocument(bytes: Uint8Array, name: string): boolean {
   return ext === 'rtf' || ext === 'odt' || ext === 'doc' || isRtf(bytes) || isOdt(bytes) || isDoc(bytes);
 }
 
-/** A note after saving in a format that keeps less than .docx. */
-export function documentSaveNote(name: string): string {
+/** A note after saving in a format that keeps less than .docx; what it says of tracked changes only when the document has some (`tracked`). */
+export function documentSaveNote(name: string, tracked: boolean): string {
   const ext = extOf(name);
-  if (ext === 'rtf') return ' (as RTF: any structures are kept as pictures, live fields, citations and comments as their text, and tracked changes are saved accepted; save as .docx to keep everything)';
-  if (ext === 'odt') return ' (as OpenDocument: any structures are kept as pictures, live fields, citations and comments as their text, and tracked changes are saved accepted; save as .docx to keep everything)';
+  // (RTF keeps tracked insertions and deletions of text as revision marks, rtf.ts writeRtf: deleted text is still in the file.
+  // Tracked changes accepted in the writing, other changes in RTF and all of them in OpenDocument, are said by the
+  // writer's own note, RTF_CHANGES_NOTE and ODT_CHANGES_NOTE, only when there are some: not said twice here)
+  if (ext === 'rtf') return tracked
+    ? ' (as RTF: any structures are kept as pictures, and live fields, citations and comments as their text; tracked insertions and deletions of text stay tracked, so deleted text is still in the file, marked as deleted; save as .docx to keep everything)'
+    : ' (as RTF: any structures are kept as pictures, and live fields, citations and comments as their text; save as .docx to keep everything)';
+  if (ext === 'odt') return ' (as OpenDocument: any structures are kept as pictures, and live fields, citations and comments as their text; save as .docx to keep everything)';
   return '';
 }

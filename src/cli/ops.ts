@@ -833,6 +833,27 @@ function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
 }
 
 /**
+ * For each structure set (structureSets, as describe_objects and Compare Drawings list them), the
+ * index of its entry in `structures(doc)`, or -1 for a counterion grouped into a salt listed with
+ * another structure (the salt's facts are given once, on the structure that starts it). Pairing
+ * the two lists by position instead would give a structure after a grouped salt the facts of the
+ * next one.
+ */
+export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(doc)): number[] {
+  const merged = mergeGroupedIons(doc, sets);
+  const of = new Map<number, number>();
+  merged.forEach((m, k) => { for (const id of m) of.set(id, k); });
+  const given = new Set<number>();
+  return sets.map((ids) => {
+    const first = ids.values().next().value;
+    const k = first === undefined ? undefined : of.get(first);
+    if (k === undefined || given.has(k)) return -1;
+    given.add(k);
+    return k;
+  });
+}
+
+/**
  * The structures of a drawing, as the app's Analysis panel would describe them: each connected
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */

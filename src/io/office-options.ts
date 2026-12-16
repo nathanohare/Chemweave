@@ -13,7 +13,7 @@ import { FIGURE_MARGIN } from '../document/figures';
 import { structureDoc } from '../sheet/structure-doc';
 import { writeCdxml } from './cdxml-write';
 import { cdxmlToCdx } from './cdx';
-import { toMolfile } from '../chem/molfile';
+import { drawnOutMolfile } from '../chem/molfile';
 import { allSpecies } from '../chem/species';
 import type { FontSource } from './font-embed';
 import type { PptxOptions } from './pptx-write';
@@ -104,10 +104,14 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
   };
 }
 
-/** A drawing's structures as SMILES (for a picture's alt text), or null when it has none or a label isn't read as chemistry. */
+/**
+ * A drawing's structures as SMILES (for a picture's alt text), or null when it has none, a label
+ * isn't read as chemistry or a numbered repeat group is too large to draw out. Numbered repeat
+ * groups are drawn out (drawnOutMolfile), so CH3–[CH2]4–CH3 is hexane, not the propane drawn.
+ */
 export async function drawingSmilesWith(d: Doc, molToSmiles: (molblock: string) => Promise<string | null>): Promise<string | null> {
   if (!d.atoms.size) return null;
   // (with its and/or stereo groups and Rac or Rel flag: a racemate's alt text is not one enantiomer's)
-  const { molblock, unknownLabels } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d), enhanced: true });
-  return unknownLabels.length ? null : molToSmiles(molblock);
+  const { molblock, unknownLabels, repeatLeft } = drawnOutMolfile(d, d.atoms.keys(), { species: allSpecies(d), enhanced: true });
+  return unknownLabels.length || repeatLeft ? null : molToSmiles(molblock);
 }
