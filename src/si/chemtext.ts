@@ -58,11 +58,11 @@ const FORMULA = notAfter(new RegExp(
 
 const DEUTERATED_NAMES = anyCase('DMSO|DMF|acetone|THF|toluene|benzene|methanol|MeOH|MeOD|MeCN|'
   + 'acetonitrile|pyridine|DCM|dichloromethane|chloroform|dioxane|cyclohexane|nitromethane');
-/** "DMSO-d6", "chloroform-d": group 1 the name, group 2 the digits ('' for chloroform-d). */
-export const DEUTERATED = guarded(new RegExp(`\\b(${DEUTERATED_NAMES})-d(\\d+|)(?![A-Za-z0-9])`, 'g'),
-  (m) => m[2] !== '' || /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM]-d$/.test(m[0]));
+/** "DMSO-d6", "chloroform-d": group 1 the name, group 2 the digits ('' for chloroform-d). (With a hyphen, U+2010 or a non-breaking hyphen, U+2011, as src/text/chemtext.ts reads them.) */
+export const DEUTERATED = guarded(new RegExp(`\\b(${DEUTERATED_NAMES})[-‐‑]d(\\d+|)(?![A-Za-z0-9])`, 'g'),
+  (m) => m[2] !== '' || /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM][-‐‑]d$/.test(m[0]));
 /** "d6-DMSO": group 1 the digits. */
-export const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)-(?=(?:${DEUTERATED_NAMES})\\b)`, 'g'), /[A-Za-z0-9]/);
+export const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-‐‑](?=(?:${DEUTERATED_NAMES})\\b)`, 'g'), /[A-Za-z0-9]/);
 /** A nucleus only before "NMR" or a decoupling brace, so "(m, 2H)" is left alone. */
 export const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=\s*NMR\b|\{|\})/g, /[A-Za-z0-9]/);
 
