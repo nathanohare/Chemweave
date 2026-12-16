@@ -115,7 +115,7 @@ export function propertyValue(name: string, m: MolProps, extra: Value[] = []): V
       const base = formulaCounts(withoutCharge(m.formula, 0));
       if (base) {
         const lab = labeledIon(base, adduct, m.smiles);
-        if (!lab) return ERR.value(`${adduct.label} removes more atoms than the molecule has`);
+        if (!lab) return ERR.value(`${adduct.label} removes every atom of the molecule or more than it has`);
         if (lab.loss === null) return ERR.na('The ion loses atoms of an isotope label that can\'t be weighed');
         return ionMz(m.exact, adduct) - lab.loss / Math.abs(adduct.z);
       }

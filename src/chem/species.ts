@@ -700,6 +700,18 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
 }
 
 /**
+ * The structure an atom is in, with the drawn counterions grouped with it (groupedIonFragments), as
+ * one set in atom-id order: whichever atom of a grouped salt is picked, the set is the same, so what
+ * is built from it in this order (a molfile, the NMR panel's key for a pasted report) does not
+ * change with the pick.
+ */
+export function saltFragment(doc: Doc, atomId: number): Set<number> {
+  const f = doc.fragmentOf(atomId);
+  for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
+  return new Set([...f].sort((x, y) => x - y));
+}
+
+/**
  * Text boxes read as ions, grouped (Format > Group) with these atoms: their counterions,
  * counted with the structure as one salt.
  */

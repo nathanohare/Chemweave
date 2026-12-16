@@ -12,6 +12,7 @@
 // Footnotes and endnotes come in as notes
 // typed into here, and a table of figures (a TOC field for captions) as one worked out here.
 
+import { addUnique } from './add-unique';
 import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/quick-parts';
 import { readDefaultTab, readKeptSettings } from './docx-settings';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
@@ -134,6 +135,7 @@ const EXT_MIME: Record<string, string> = lookup({ wmf: 'image/x-wmf', emf: 'imag
 
 const WARN = {
   links: 'Links were kept as plain text.',
+  damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   cellMarks: 'Index entries and marked citations inside table cells were left out.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
@@ -200,6 +202,45 @@ const KEPT_PPR: Record<string, string> = lookup({
   framePr: 'a', kinsoku: 'c', wordWrap: 'c', overflowPunct: 'c', topLinePunct: 'c', autoSpaceDE: 'c', autoSpaceDN: 'c', bidi: 'c', adjustRightInd: 'c', snapToGrid: 'c',
   mirrorIndents: 'd', suppressOverlap: 'd', textDirection: 'e', textAlignment: 'e', textboxTightWrap: 'e', outlineLvl: 'e',
 });
+
+/** The link on each character of runs (UTF-16 unit), undefined where there is none. */
+function linkChars(runs: TextRun[]): (string | undefined)[] {
+  const out: (string | undefined)[] = [];
+  for (const r of runs) for (let i = 0; i < r.text.length; i++) out.push(r.link);
+  return out;
+}
+
+/**
+ * `model`'s runs with the links `theirs` has (the same text, read from Word, where a link address may have been changed);
+ * null when the links are the same.
+ */
+function relinked(model: TextRun[], theirs: TextRun[]): TextRun[] | null {
+  const want = linkChars(theirs), have = linkChars(model);
+  if (want.length !== have.length || want.every((l, i) => l === have[i])) return null;
+  const out: TextRun[] = [];
+  let at = 0;
+  for (const r of model) {
+    let from = 0;
+    for (let k = 1; k <= r.text.length; k++) {
+      if (k < r.text.length && want[at + k] === want[at + from]) continue;
+      const piece: TextRun = { ...r, text: r.text.slice(from, k) };
+      const l = want[at + from];
+      if (l === undefined) delete piece.link; else piece.link = l;
+      out.push(piece);
+      from = k;
+    }
+    if (!r.text) out.push(r);
+    at += r.text.length;
+  }
+  return out;
+}
+
+/** The bookmarks of paragraphs folded into one (a drawn table's title lines), each name once, in order; none: undefined. */
+function foldedMarks(paras: { ps: ParaStyle }[]): string[] | undefined {
+  const names = new Set<string>();
+  for (const q of paras) for (const n of q.ps.marks ?? []) names.add(n);
+  return names.size ? [...names] : undefined;
+}
 
 /** A paragraph's kept properties (ParaStyle.wpx) with more added. */
 function withKept(wpx: string | undefined, more: Record<string, string>): string {
@@ -370,6 +411,8 @@ class DocxReader {
   private bibMet: string | null = null;
   /** A table's notes, written after it as a paragraph, to leave out when the table comes from our own part. */
   private pendingNotes: string[] | null = null;
+  /** The drawn table (object `id`) whose notes are being read from the lines after it, and the runs of those lines so far. */
+  private notesLinks: { id: number; table: TableData; got: TextRun[] } | null = null;
   private measure: Measure = documentMeasure((t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
   /** How the footnotes and endnotes are numbered, where not Word's own way. */
   private noteFormats: NoteFormats = {};
@@ -434,6 +477,11 @@ class DocxReader {
     const body = root && kid(root, 'body');
     if (!root || !body) throw new Error('This is not a Word document');
     this.W = root.namespaceURI ?? W_NS;
+    // (the properties and the settings are optional: a damaged one, an unclosed comment or an entity, costs them, not the document)
+    for (const path of [pkg.relOfType('', REL.coreProps), pkg.relOfType('', REL.extendedProps), pkg.relOfType(this.main, DOCX_REL.settings)]) {
+      if (!path) continue;
+      try { pkg.xml(path); } catch { pkg.drop(path); this.warn('damagedPart'); }
+    }
     this.readTheme();
     this.readStyles();
     this.readNumbering();
@@ -1014,6 +1062,7 @@ class DocxReader {
       const levels: Level[] = [];
       for (const l of kids(an, 'lvl')) {
         const i = Number(this.a(l, 'ilvl') ?? levels.length);
+        if (!Number.isInteger(i) || i < 0 || i > 8) continue;
         levels[i] = this.readLevel(l);
       }
       this.abstracts.set(id, levels);
@@ -1709,8 +1758,9 @@ class DocxReader {
     const got = this.out;
     if (unplaced.length) {
       const last = got[got.length - 1];
-      if (last) last.ps = cleanPara({ ...last.ps, marks: [...(last.ps.marks ?? []), ...unplaced.filter((n) => !last.ps.marks?.includes(n))] });
-      else this.pendingMarks = [...wait.marks, ...unplaced.filter((n) => !wait.marks.includes(n))];
+      // (each list as a set: very many names in one paragraph are not scanned for each)
+      if (last) { const have = new Set(last.ps.marks); last.ps = cleanPara({ ...last.ps, marks: [...(last.ps.marks ?? []), ...unplaced.filter((n) => !have.has(n))] }); }
+      else { const have = new Set(wait.marks); this.pendingMarks = [...wait.marks, ...unplaced.filter((n) => !have.has(n))]; }
     }
     this.out = out;
     this.breakNext = brk;
@@ -1869,6 +1919,19 @@ class DocxReader {
       if (text === notes[0]) {
         // (each line of its notes is a paragraph: the rest are still to come)
         if (notes.length > 1) this.pendingNotes = notes.slice(1);
+        const nl = this.notesLinks;
+        if (nl) {
+          if (nl.got.length) nl.got.push({ text: '\n' });
+          nl.got.push(...ctx.pieces.flatMap((pc) => pc.runs));
+          if (notes.length === 1) {
+            this.notesLinks = null;
+            const relink = nl.table.notes ? relinked(nl.table.notes, nl.got) : null;
+            if (relink) {
+              const contents = this.deps.tableDrawing?.({ ...nl.table, notes: relink }, this.drawingStyle) ?? this.tableDrawing({ ...nl.table, notes: relink });
+              this.objects[nl.id] = { kind: 'drawing', contents };
+            }
+          }
+        }
         sectionBreak();
         return;
       }
@@ -2997,7 +3060,8 @@ class DocxReader {
 
   /** The bookmarks waiting for a paragraph, with the table's own title's (`carried`), for the table's paragraph: the table is the next thing they begin before. */
   private tableMarks(carried: string[] = []): string[] | undefined {
-    const marks = [...carried, ...this.pendingMarks.filter((n) => !carried.includes(n))];
+    const have = new Set(carried);
+    const marks = [...carried, ...this.pendingMarks.filter((n) => !have.has(n))];
     this.pendingMarks = [];
     return marks.length ? marks : undefined;
   }
@@ -3009,7 +3073,7 @@ class DocxReader {
     if (name && name !== '_GoBack') this.openMarks.set(this.a(el, 'id') ?? name, name);
     if (name) this.allMarks.add(name.toLowerCase());
     // a bookmark links can go to: kept on its paragraph (hidden ones only if a link uses them: see keepUsedMarks)
-    if (name && name !== '_GoBack' && !name.startsWith(BIB_MARK) && !this.pendingMarks.includes(name)) this.pendingMarks.push(name);
+    if (name && name !== '_GoBack' && !name.startsWith(BIB_MARK)) addUnique(this.pendingMarks, name);
     if (name?.startsWith(BIB_MARK)) this.bibOpen = this.bibMet = name;
   }
 
@@ -3726,6 +3790,7 @@ class DocxReader {
 
   private table(tbl: Element): void {
     this.pendingNotes = null;
+    this.notesLinks = null;
     const tblPr = kid(tbl, 'tblPr');
     // a table from Word (or one typed into here) is a table in the text; an ACS table drawn here
     // comes back as its drawing, and a table inside a cell as a drawn table
@@ -3849,7 +3914,7 @@ class DocxReader {
       // print only): Word's text and lines in our table
       // (and content controls put round its text in Word, which the table as made here hasn't, #758)
       const controlled = table.rows.some((row) => row.some((c) => c.runs.some((r) => r.cc) || c.paras?.some((p) => p.cc)));
-      const printed = typeof mine.pr === 'string' && !wordTablePrintMatches(mine.pr, tbl);
+      const printed = typeof mine.pr === 'string' && !wordTablePrintMatches(mine.pr, tbl, (rid) => this.pkg.rels(this.part).get(rid)?.target);
       if ((controlled || printed) && final.rows.length === table.rows.length && final.cols.length === table.cols.length) {
         final.rows = final.rows.map((row, ri) => row.map((c, ci) => {
           const theirs = table.rows[ri][ci];
@@ -3871,7 +3936,10 @@ class DocxReader {
       const above = lines ? this.out.slice(Math.max(0, this.out.length - lines.length)) : [];
       if (lines && above.length === lines.length && above.every((q, i) => !q.table && rt.plainText(q.runs) === lines[i])) {
         this.out.length -= lines.length;
-        carry = { section: above.find((q) => q.ps.section)?.ps.section, pageBreak: above[0].ps.pageBreak, colBreak: above[0].ps.colBreak, marks: above[0].ps.marks };
+        carry = { section: above.find((q) => q.ps.section)?.ps.section, pageBreak: above[0].ps.pageBreak, colBreak: above[0].ps.colBreak, marks: foldedMarks(above) };
+        // (a link address changed in Word in a title line is Word's)
+        const relink = relinked(final.title!, above.flatMap((q, i) => (i ? [{ text: '\n' }, ...q.runs] : q.runs)));
+        if (relink) final.title = relink;
       }
       this.pendingNotes = final.notes?.length ? rt.plainText(final.notes).split('\n') : null;
     }
@@ -3879,7 +3947,9 @@ class DocxReader {
     const contents = this.deps.tableDrawing?.(final, this.drawingStyle) ?? this.tableDrawing(final);
     const normal = mergeR(this.docDefaults.r, this.chain('paragraph', this.defaultPara).r);
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
-    this.emitObject(ctx, { kind: 'drawing', contents }, normal);
+    const drawn = this.emitObject(ctx, { kind: 'drawing', contents }, normal);
+    // (its notes, written after it, are read from the lines after it: a link address changed in Word in one is Word's)
+    if (mine?.table && this.pendingNotes && drawn !== null) this.notesLinks = { id: drawn, table: final, got: [] };
     const np = mergeP(this.docDefaults.p, this.chain('paragraph', this.defaultPara).p);
     this.used.add(this.defaultPara);
     this.out.push({
