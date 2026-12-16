@@ -497,7 +497,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     const usable = !!(cfg.pairs?.length || cfg.shifts?.length || cfg.slides?.length);
     const keptNote = (e: string | undefined) => (e && e === stray && usable ? { kept: true, ...(cfg.exact ? { keptExact: true } : {}) } : {});
     // (a 3-D turn reads only the saved pairs, not shifts or slides: it kept the pairing only when a pair survived)
-    const keptTurn = (e: string | undefined) => (e && e === stray && cfg.pairs?.length ? { kept: true } : {});
+    const keptTurn = (e: string | undefined) => (e && e === stray && cfg.pairs?.length ? { kept: true, ...(cfg.exact ? { keptExact: true } : {}) } : {});
     let flat = false;
     // (what a turn step was tried from, kept even when the first fit fails, so Edit Pairing can measure it again with other pairs)
     let tried: SolidFrom | undefined;

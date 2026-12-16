@@ -369,9 +369,19 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
     const it = find(ref);
     return !!it && (it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked));
   };
-  const steps = all
-    .filter(({ roles }) => isStep(roles) || roles.above.length || roles.below.length)
-    .filter(({ arrow, roles }) => !held.arrows.has(arrow.id) && !(['reactants', 'products', 'above', 'below', 'plusses'] as const).some((k) => (roles[k] ?? []).some(touchesLocked)));
+  const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
+  const partsOf = (roles: StepRoles): Item[] => PARTS.flatMap((k) => (roles[k] ?? []).map((r) => find(r)).filter((it): it is Item => !!it));
+  const laid = all.filter(({ roles }) => isStep(roles) || roles.above.length || roles.below.length);
+  const skipped = new Set(laid.filter(({ arrow, roles }) => held.arrows.has(arrow.id) || PARTS.some((k) => (roles[k] ?? []).some(touchesLocked))));
+  // (a structure or text a skipped step shares with another stays put too: moving it for the other step would leave the
+  // skipped step's arrow behind, so that step is left as it is as well, and so on along the scheme)
+  const fixed = new Set<Item>();
+  for (let grew = true, k = 0; grew && k <= laid.length; k++) {
+    grew = false;
+    for (const s of skipped) for (const it of partsOf(s.roles)) fixed.add(it);
+    for (const s of laid) if (!skipped.has(s) && partsOf(s.roles).some((it) => fixed.has(it))) { skipped.add(s); grew = true; }
+  }
+  const steps = laid.filter((s) => !skipped.has(s));
   if (!steps.length) return null;
 
   const used = new Set<Item>();

@@ -3566,8 +3566,8 @@ export class Editor {
     if (!arrows.length) return 0;
     doc.edit(s ? 'S-Shaped Arrow' : 'Single-Curve Arrow', () => {
       for (const r of arrows) {
-        const from = tailEnd(doc, pushEndAt(doc, m, r.tail, true), r.tail);
-        const to = headEnd(doc, pushEndAt(doc, m, r.head, true), r.head);
+        const from = tailEnd(doc, pushEndAt(doc, m, r.tail, 'tail'), r.tail);
+        const to = headEnd(doc, pushEndAt(doc, m, r.head, 'head'), r.head);
         const side = bendSide(r);
         // snapped where it is drawn between things; between free points the same two ends
         const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id }) : null;
@@ -3979,7 +3979,7 @@ export class Editor {
       for (const id of this.sel.arrows) {
         const r = doc.arrows.get(id);
         if (!r || !isCurved(r) || r.elbow) continue;
-        const pin = pushPins(doc, { tail: r.tail, head: r.head, start: tailEnd(doc, pushEndAt(doc, m, r.tail, true), r.tail), end: headEnd(doc, pushEndAt(doc, m, r.head, true), r.head) });
+        const pin = pushPins(doc, { tail: r.tail, head: r.head, start: tailEnd(doc, pushEndAt(doc, m, r.tail, 'tail'), r.tail), end: headEnd(doc, pushEndAt(doc, m, r.head, 'head'), r.head) });
         if (pin) { doc.updateArrow(id, { pin }); n++; }
       }
       for (const id of this.sel.shapes) {
@@ -6001,6 +6001,13 @@ export class Editor {
     const doc = this.doc;
     const overlaps = (b: Rect) => rects.some((r) => b.x1 <= r.x2 && b.x2 >= r.x1 && b.y1 <= r.y2 && b.y2 >= r.y1);
     for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) if (!this.pickableAtom(at.id)) return true;
+    // (a bond whose middle is in a place, as touching() takes it: a drawn bond stops short of a labelled atom, so the place may hold only its middle)
+    const near = (x: number, y: number) => rects.some((r) => x >= r.x1 - 1 && x <= r.x2 + 1 && y >= r.y1 - 1 && y <= r.y2 + 1);
+    for (const b of doc.bonds.values()) {
+      if (this.pickableHit({ kind: 'bond', id: b.id })) continue;
+      const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
+      if (p && q && near((p.x + q.x) / 2, (p.y + q.y) / 2)) return true;
+    }
     const held = figureHeld(doc).locked;
     for (const c of doc.captions.values()) if ((c.hidden || oleHidden(c) || held.captions.has(c.id)) && overlaps(this.r.captionBox(c))) return true;
     for (const ar of doc.arrows.values()) {
@@ -6986,6 +6993,8 @@ export class Editor {
    * Reaction), or, with no scheme, rows, a column or a grid they clearly sit in, evened out.
    */
   private tidyLayout(): boolean {
+    // (no other structure moves through Lock Structures: a structure Alt+clicked under it is cleaned up on its own)
+    if (this.structuresLocked) return false;
     const picked = this.hasSelection();
     if (!this.doc.arrows.size) return this.autoArrange();
     const steps = picked ? this.selectedSteps() : undefined;
@@ -8057,7 +8066,8 @@ export class Editor {
     else if (a.attach) doc.updateAtom(id, look(id, a.attach === 'Unspecified' || a.attach === 'Diamond' ? a.attachNum : undefined));
     else if (doc.degree(id) <= 1 && !doc.neighbors(id).some((n) => n.attach)) doc.updateAtom(id, { ...plain, ...look(id) });
     else {
-      const t = sprout(doc, id, 1, 'solid', 0);
+      // (never joined to an atom of a locked structure that happens to be where it lands: a new atom there instead)
+      const t = sprout(doc, id, 1, 'solid', 0, undefined, this.pickableAtom);
       doc.updateAtom(t.id, { ...plain, ...look(t.id) });
       return t.id;
     }

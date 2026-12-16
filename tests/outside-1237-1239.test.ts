@@ -245,6 +245,7 @@ describe('Clean Up Reaction and Smart Clean ▸ a locked figure\'s structure and
 describe('Lock messages ▸ commands that work on structures say that they are locked', () => {
   const lockedCommand = (locked: boolean, selected: number, anything = false) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
     editor: { structuresLocked: locked, sel: { atoms: { size: selected } }, hasSelection: () => anything || selected > 0 },
+    doc: { atoms: { size: 6 } },
   });
   it('knows the commands that need atoms selected and would have said something else first', () => {
     const f = lockedCommand(true, 0);
@@ -297,7 +298,7 @@ describe('Smart Clean ▸ with an arrow selected under Lock Structures it says t
     expect((await run(false)).calls).toEqual(['scheme', 'structures']);
   });
   it('a reaction pasted under Lock Structures says it was not tidied', () => {
-    expect(mainBody('async function pasteReaction(')).toContain("if (editor.structuresLocked) flash('Reaction pasted as it came: Lock Structures is on, so it was not tidied.'");
+    expect(mainBody('async function pasteReaction(')).toContain('pastedReactionNote(told, editor.structuresLocked)');
   });
 });
 
@@ -459,7 +460,9 @@ describe('Clean Up Arrow ▸ the wide search is for tails, for electrons, on the
     expect(pushEndAt(doc, m, { x: 100 - 0.3 * L - 12, y: 100 }, true)).toMatchObject({ kind: 'point' });
   });
   it('still reads a head drawn 8 points beyond a lone pair bar as pointing at its atom', () => {
-    const { doc, m, L, o } = pairScene();
+    const { doc, m, L, o, c } = pairScene();
+    // (the other carbon moved off: a head near the middle of oxygen and it points at the bond forming there, outside3-1253)
+    doc.edit('Move', () => doc.moveAtoms([...doc.fragmentOf(c)], 0, 5 * L));
     const r = { tail: { x: 100 - 3 * L, y: 100 - 2 * L }, head: { x: 100 + 0.3 * L + 8, y: 100 }, sweep: 1 };
     expect(cleanUpArrow(doc, m, r)?.end).toMatchObject({ kind: 'atom', id: o });
   });

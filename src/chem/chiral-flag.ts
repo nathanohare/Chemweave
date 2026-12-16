@@ -68,8 +68,8 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
 
 /**
  * Which structure each chiral flag belongs to: by the lowest atom id of the structure, its flag.
- * A flag stuck to an atom belongs to that atom's structure; a loose flag to the nearest structure
- * that has none (within a few bond lengths), the nearest flag first.
+ * A flag stuck to an atom belongs to that atom's structure; a loose flag that is shown to the nearest
+ * structure that has none (within a few bond lengths), the nearest flag first.
  */
 export function flagOwners(doc: Doc): Map<number, Shape> {
   const out = new Map<number, Shape>();
@@ -85,7 +85,9 @@ export function flagOwners(doc: Doc): Map<number, Shape> {
   for (const s of flags) {
     const at = s.pin?.on === 'atom' ? s.pin.ref[0] : undefined;
     if (at !== undefined && doc.atoms.has(at)) { const k = keyOf(at); if (!out.has(k)) out.set(k, s); }
-    else loose.push(s);
+    // (a loose flag that is hidden, in the Layers panel or as a hidden ChemDraw object, is not drawn, so it is no
+    // structure's; one stuck to an atom stays its structure's)
+    else if (!s.hidden && !s.ole?.hidden) loose.push(s);
   }
   if (!loose.length) return out;
   const L = doc.style.bondLength;

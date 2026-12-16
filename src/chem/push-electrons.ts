@@ -11,12 +11,11 @@ import type { Arrow, Atom, Doc, Shape } from '../model';
 import { Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
-import { atomPickable } from '../editor/frames';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
-import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
+import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolAtom, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
@@ -74,7 +73,7 @@ export function arrowEnd(doc: Doc, m: Measure, r: Arrow, which: 'tail' | 'head')
     return b ? { kind: 'bond', id: b.id } : { kind: 'gap', a1, a2 };
   }
   const p = r[which];
-  const e = pushEndAt(doc, m, p, true);
+  const e = pushEndAt(doc, m, p, which);
   if (which === 'head') return headEnd(doc, e, p);
   const t = tailEnd(doc, e, p);
   if (t.kind !== 'pair') return t;
@@ -284,9 +283,9 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
   const out = new Map<number, Shape[]>();
   for (const s of doc.shapes.values()) {
     if (!isAtomSymbol(s) || s.hidden || s.ole?.hidden) continue;
-    // (its pin first, when that atom can be picked; a symbol on an atom of a locked figure is no visible atom's)
-    const pin = s.pin?.on === 'atom' ? s.pin.ref[0] : undefined;
-    const o = pin !== undefined && atoms.has(pin) && atomPickable(doc, pin) ? pin : pairOwner(doc, s);
+    // (the atom it sits on, its pin first, even one of a locked figure, which is drawn and keeps its own symbols in the
+    // next drawing; a symbol on a locked atom is still no visible neighbour's, as the nearest drawn atom is the locked one)
+    const o = symbolAtom(doc, s).id;
     if (o === null || !atoms.has(o)) continue;
     out.set(o, [...(out.get(o) ?? []), s]);
   }
