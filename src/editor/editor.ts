@@ -843,9 +843,7 @@ export class Editor {
       tidyTurnMorph(this.doc, before);
     };
     // what the change let go of changed some frames' contents (a piece of a Smart Scheme's structure kept in it): refitted again
-    doc.afterForget = (before) => {
-      for (const s of this.doc.shapes.values()) if (s.frame?.fit) { refitChangedFrames(this.doc, before, this.measure()); break; }
-    };
+    doc.afterForget = (changed) => refitChangedFrames(this.doc, changed, this.measure());
   }
 
   // ------------------------------------------------------------------ painting
@@ -3253,9 +3251,10 @@ export class Editor {
         if (end.atom) {
           const ex = doc.bondBetween(a.id, end.atom.id);
           if (!ex) doc.addBond(a.id, end.atom.id, t.order, t.display);
-          // (drawn from one end to the other of a bond kept with a ChemDraw order this program has no bond for,
-          // a Double or Triple Bond replaces that order, as a click on it does: clickBond)
-          else if (ex.fileOrder && t.order >= 2) doc.updateBond(ex.id, { order: t.order, display: t.display, fileOrder: undefined, ...(ex.order !== t.order ? { dpos: 'auto' as const } : {}) });
+          // (drawn from one end to the other of a bond it would change, a Double or Triple Bond changes it as
+          // a click on it does: clickBond. One that is already as the tool makes it is left as it is: a click
+          // would turn its second line to another side)
+          else if ((t.order === 2 || t.order === 3) && t.display === 'solid' && (ex.fileOrder || ex.order !== t.order || ex.display !== 'solid' || (t.order === 2 && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
         }
         this.secondLine(t, a.id, to.id);
         this.lastEdited = to.id;

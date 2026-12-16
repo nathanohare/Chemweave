@@ -4085,12 +4085,14 @@ function groupsNumbered(doc: Doc): void {
  * parts take their new group, which says what group each was in.
  */
 function separateOrbitals(doc: Doc, shapes: Shape[]): void {
-  const groupsOf = new Map<number, Set<number | undefined>>();
+  // (an orbital of one shape, in no group, is a group of its own)
+  const where = (sh: Shape) => sh.grp ?? `shape${sh.id}`;
+  const groupsOf = new Map<number, Set<number | string>>();
   for (const sh of shapes) {
     const id = sh.orb?.id;
     if (id === undefined) continue;
     const g = groupsOf.get(id);
-    if (g) g.add(sh.grp); else groupsOf.set(id, new Set([sh.grp]));
+    if (g) g.add(where(sh)); else groupsOf.set(id, new Set([where(sh)]));
   }
   if (![...groupsOf.values()].some((g) => g.size > 1)) return;
   const used: number[] = [];
@@ -4101,8 +4103,8 @@ function separateOrbitals(doc: Doc, shapes: Shape[]): void {
     const id = sh.orb?.id;
     if (id === undefined || groupsOf.get(id)!.size < 2) continue;
     // (the first group keeps the number)
-    if (sh.grp === [...groupsOf.get(id)!][0]) continue;
-    const key = `${sh.grp}|${id}`;
+    if (where(sh) === [...groupsOf.get(id)!][0]) continue;
+    const key = `${where(sh)}|${id}`;
     let n = renumbered.get(key);
     if (n === undefined) renumbered.set(key, (n = next()));
     doc.updateShape(sh.id, { orb: { ...sh.orb!, id: n } });

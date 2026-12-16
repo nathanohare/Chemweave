@@ -52,6 +52,7 @@ import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf } from './min-max';
 import { withoutBook } from '../sheet/chart-box';
+import { ROLE_LISTS } from '../chem/gone-atoms';
 
 /**
  * The drawing's map-number look as the page tag's JSON: saved when the drawing has a look of its
@@ -3896,7 +3897,7 @@ function withoutGoneParts(st: StepRoles | undefined, doc: Doc): StepRoles | unde
   if (!st) return st;
   const gone = (x: unknown) => { const m = typeof x === 'string' ? /^([cs])(\d+)$/.exec(x) : null; return !!m && !(m[1] === 'c' ? doc.captions : doc.shapes).has(Number(m[2])); };
   const out = { ...st } as unknown as Record<string, unknown>;
-  for (const k of ['reactants', 'products', 'above', 'below', 'plusses', 'inside']) {
+  for (const k of ROLE_LISTS) {
     const l = out[k];
     if (Array.isArray(l) && l.some(gone)) out[k] = l.filter((x) => !gone(x));
   }

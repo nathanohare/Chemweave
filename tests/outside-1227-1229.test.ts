@@ -15,7 +15,8 @@ import { POINTS } from '../src/editor/arrange';
 import { newPlate, putPlate } from '../src/design/plates';
 import { moCaptionRoles } from '../src/design/mo';
 import { energyNumber, splitPasteLine } from '../src/ui/energy-dialog';
-import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
+import { soundContents } from '../src/io/clip-check';
+import { ENERGY_DEFAULTS, putEnergy, speciesSig, type EnergyData } from '../src/design/energy';
 import { plainMeasure } from '../src/chem/reaction';
 import { orbitalParts, putOrbital, type OrbitalSpec } from '../src/chem/orbitals';
 import { extractDrawing, insertDrawing } from '../src/io/clipboard';
@@ -47,7 +48,7 @@ function setup(doc: Doc) {
   return { ed, pointer };
 }
 
-describe('Deleting a text in a ChemDraw step keeps the rest of the file\'s step as it was', () => {
+describe('Deleting a text in a step opened from a file keeps the rest of the file\'s step as it was', () => {
   // A step whose starting material is off the arrow's line (a stand-in for any scheme drawn so).
   const frag = (id: number, x: number, y: number) => `<fragment id="${id + 10}"><n id="${id}" p="${x} ${y}"/></fragment>`;
   const file = '<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">' + frag(1, 100, 100) + frag(2, 150, 20) + frag(3, 400, 100)
@@ -67,7 +68,12 @@ describe('Deleting a text in a ChemDraw step keeps the rest of the file\'s step 
 });
 
 describe('Erasing one text of an MO diagram leaves the others named by their own place', () => {
-  it('keeps every other text at its place in the diagram\'s list', () => {
+  /** What each text of the diagram names (a level's name, a column's title), by the text it is. */
+  const roles = (doc: Doc, id: number) => {
+    const sh = doc.shapes.get(id)!;
+    return new Map(moCaptionRoles(sh.plate!.mo!).map((role, i) => [sh.frame!.captions[i], JSON.stringify(role)]));
+  };
+  it('keeps every other text named as it was', () => {
     const doc = new Doc();
     doc.style = { ...ACS_1996 };
     const d = newPlate('mo', doc.style.bondLength);
@@ -76,14 +82,37 @@ describe('Erasing one text of an MO diagram leaves the others named by their own
     const before = [...doc.shapes.get(id)!.frame!.captions];
     expect(before.length).toBeGreaterThan(3);
     expect(moCaptionRoles(doc.shapes.get(id)!.plate!.mo!).length).toBe(before.length);
+    const was = roles(doc, id);
     doc.edit('Delete', () => { doc.removeCaption(before[0]); });
-    const after = doc.shapes.get(id)!.frame!.captions;
-    // (each text that is still there is where it was in the list, so its role is the same)
-    for (let i = 1; i < before.length; i++) expect(after.indexOf(before[i])).toBe(i);
+    const now = roles(doc, id);
+    expect(now.size).toBe(before.length - 1);
+    // (each text that is still there names what it named, in the list as it is now)
+    for (const [c, role] of now) expect(role).toBe(was.get(c));
+    // (and the list is as long as the texts there are, as a file keeps it)
+    expect(doc.shapes.get(id)!.frame!.captions.length).toBe(now.size);
+  });
+  it('names the same texts after the drawing is saved to a CDXML file and opened again', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const d = newPlate('mo', doc.style.bondLength);
+    let id = 0;
+    doc.edit('MO', () => { id = putPlate(doc, POINTS, d, { x: 100, y: 100 }); });
+    const text = (dc: Doc, c: number) => dc.captions.get(c)!.runs.map((r) => r.text).join('');
+    const named = (dc: Doc, sid: number) => {
+      const sh = dc.shapes.get(sid)!, mo = sh.plate!.mo!;
+      return moCaptionRoles(mo).map((role, i) => ({ role: JSON.stringify(role), text: text(dc, sh.frame!.captions[i]) }));
+    };
+    const at = doc.shapes.get(id)!.frame!.captions.indexOf(doc.shapes.get(id)!.frame!.captions[1]);
+    expect(at).toBe(1);
+    doc.edit('Delete', () => { doc.removeCaption(doc.shapes.get(id)!.frame!.captions[1]); });
+    const mine = named(doc, id);
+    const back = readCdxml(writeCdxml(doc, { name: 'mo.cdxml', textMeasure: (t, z) => t.length * z * 0.5 })).doc;
+    const sid = [...back.shapes.values()].find((x) => x.plate?.mo)!.id;
+    expect(named(back, sid)).toEqual(mine);
   });
 });
 
-describe('Double and Triple Bond dragged over a bond kept with a ChemDraw order replace that order', () => {
+describe('Double and Triple Bond dragged over a bond change it the way a click does', () => {
   const run = (tool: string, order: number, fileOrder: string) => {
     const doc = new Doc();
     const ids = doc.edit('Draw', () => {
@@ -109,6 +138,26 @@ describe('Double and Triple Bond dragged over a bond kept with a ChemDraw order 
     expect(b.fileOrder).toBeUndefined();
     expect(b.order).toBe(3);
   });
+
+  /** A bond of the given order (and second line), then the tool clicked on it or dragged over it from one end to the other. */
+  const result = (tool: string, order: number, how: 'click' | 'drag', line2?: 'dash' | 'bold') => {
+    const doc = new Doc();
+    const bond = doc.edit('Draw', () => { const a = doc.addAtom(100, 100).id, b = doc.addAtom(114.4, 100).id; return doc.addBond(a, b, order, 'solid', line2 ? { line2 } : {}).id; });
+    const { ed, pointer } = setup(doc);
+    ed.setTool(tool);
+    if (how === 'click') { pointer('pointerdown', { x: 107.2, y: 100 }); pointer('pointerup', { x: 107.2, y: 100 }); }
+    else { pointer('pointerdown', { x: 100, y: 100 }); pointer('pointermove', { x: 107, y: 100 }); pointer('pointermove', { x: 114.4, y: 100 }); pointer('pointerup', { x: 114.4, y: 100 }); }
+    const b = doc.bonds.get(bond)!;
+    return { order: b.order, display: b.display, line2: b.line2, dpos: b.dpos };
+  };
+  it('gives the same bond as a click when Double or Triple Bond is dragged over a bond of another order', () => {
+    for (const [tool, order, line2] of [['bond-double', 1, undefined], ['bond-triple', 2, undefined], ['bond-triple', 2, 'dash'], ['bond-double-dash', 2, undefined], ['bond-double', 3, undefined]] as const) {
+      expect(result(tool, order, 'drag', line2), `${tool} over order ${order} ${line2 ?? ''}`).toEqual(result(tool, order, 'click', line2));
+    }
+  });
+  it('drops a second line the new order has no use for', () => {
+    expect(result('bond-triple', 2, 'drag', 'dash').line2).toBeUndefined();
+  });
 });
 
 describe('Erasing an atom and a bond together leaves Smart Scheme frames their own species', () => {
@@ -130,7 +179,8 @@ describe('Erasing an atom and a bond together leaves Smart Scheme frames their o
     // A-B-C-D: one frame holds A, another D; B goes and so does the bond C-D
     const { doc, a, frames, bond } = build(4, [0, 3]);
     doc.edit('Erase', () => { doc.removeAtom(a[1]); doc.removeBond(bond(2, 3)); });
-    // (C, held by neither, may stay with both; what each frame holds stays its own)
+    // (C, held by neither, stays with exactly one of them; what each frame holds stays its own)
+    expect([frames[0], frames[1]].filter((f) => atomsOf(doc, f).includes(a[2])).length).toBe(1);
     expect(atomsOf(doc, frames[0])).not.toContain(a[3]);
     expect(atomsOf(doc, frames[1])).not.toContain(a[0]);
     expect(atomsOf(doc, frames[0])).toContain(a[0]);
@@ -185,6 +235,12 @@ describe('Energy Diagram paste ▸ a line mixing commas with and without a space
     expect(splitPasteLine('SM,, 5')).toEqual(['SM', '', '5']);
     expect(splitPasteLine('SM,0, TS, 15')).toEqual(['SM', '0', 'TS', '15']);
   });
+  it('keeps a number written with thousands marks whole', () => {
+    expect(splitPasteLine('SM, 1,234.5')).toEqual(['SM', '1,234.5']);
+  });
+  it('keeps a decimal comma with an exponent whole', () => {
+    expect(splitPasteLine('TS,1,5e-3, 2')).toEqual(['TS', '1,5e-3', '2']);
+  });
   it('still keeps a decimal comma in a cell beside a unit or in a bare number', () => {
     expect(splitPasteLine('TS1, 0,1 Eh')).toEqual(['TS1', '0,1 Eh']);
     expect(splitPasteLine('TS1, 1,5')).toEqual(['TS1', '1,5']);
@@ -196,6 +252,12 @@ describe('Energy Diagram paste ▸ a letter after a number is a unit only after 
   it('splits a compound\'s number such as 1a from the energy beside it', () => {
     expect(splitPasteLine('TS1,1,2a')).toEqual(['TS1', '1', '2a']);
     expect(splitPasteLine('SM,0,1a')).toEqual(['SM', '0', '1a']);
+  });
+  it('keeps a decimal-comma value with the units energies are written in', () => {
+    expect(splitPasteLine('SM,0,1kT')).toEqual(['SM', '0,1kT']);
+    expect(splitPasteLine('SM,0,1cm-1')).toEqual(['SM', '0,1cm-1']);
+    expect(splitPasteLine('SM,0,1a.u.')).toEqual(['SM', '0,1a.u.']);
+    expect(splitPasteLine('SM,0,1 a.u.')).toEqual(['SM', '0,1 a.u.']);
   });
   it('keeps a value with a unit written after a space or against the number', () => {
     expect(splitPasteLine('0,1 kJ')).toEqual(['0,1 kJ']);
@@ -255,6 +317,27 @@ describe('Energy Diagram species ▸ two different drawn structures on the same 
   });
 });
 
+describe('Energy Diagram species ▸ what makes two drawn structures one species', () => {
+  const two = (display: 'solid' | 'dash' | 'wavy' | 'bold', flip: boolean, radical?: 'doublet') => {
+    const d = new Doc();
+    d.edit('draw', () => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0).id; d.updateAtom(a, { radical }); d.addBond(flip ? b : a, flip ? a : b, 1, display); });
+    return d.contents();
+  };
+  it('reads a bond with no direction the same from either end, whatever its look', () => {
+    for (const look of ['dash', 'wavy', 'bold'] as const) expect(speciesSig(two(look, false)), look).toBe(speciesSig(two(look, true)));
+  });
+  it('tells a radical from an atom without one', () => {
+    expect(speciesSig(two('solid', false, 'doublet'))).not.toBe(speciesSig(two('solid', false)));
+  });
+  it('does not mix up atom labels holding commas and bars with separate atoms', () => {
+    // (one atom labeled "x:0:0,6:0:0:y" and two atoms labeled "x" and "y": the same text once written without care)
+    const at = (id: number, label: string, x: number) => ({ id, x, y: 0, z: 6, charge: 0, label }) as never;
+    const one = { atoms: [at(1, 'x:0:0,6:0:0:y', 0)], bonds: [] };
+    const sep = { atoms: [at(1, 'x', 0), at(2, 'y', 0)], bonds: [] };
+    expect(speciesSig(one)).not.toBe(speciesSig(sep));
+  });
+});
+
 describe('Energy Diagram species ▸ a file geometry never hides a drawn structure, whichever pathway comes first', () => {
   const two = (() => { const d = new Doc(); d.edit('draw', () => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0).id; d.addBond(a, b, 1); }); return d.contents(); })();
   const three = (() => { const d = new Doc(); d.edit('draw', () => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0).id, c = d.addAtom(28.8, 0).id; d.addBond(a, b, 1); d.addBond(b, c, 1); }); return d.contents(); })();
@@ -279,6 +362,112 @@ describe('Energy Diagram species ▸ a file geometry never hides a drawn structu
     const bare = count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }, { label: 'SM', g: 0 }));
     expect(bare.atoms).toBe(5);
     expect(count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }, { label: 'SM', g: 0, geom }))).toEqual(bare);
+  });
+});
+
+describe('Energy Diagram species ▸ a point with no energy before a shared species leaves its column alone', () => {
+  const two = (() => { const d = new Doc(); d.edit('draw', () => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0).id; d.addBond(a, b, 1); }); return d.contents(); })();
+  const geom = [{ el: 'C', x: 0, y: 0, z: 0 }, { el: 'C', x: 1.5, y: 0, z: 0 }];
+  type Pt = EnergyData['paths'][number]['points'][number];
+  /** Two pathways sharing their second column's species (the same energy and name); one has no energy in its first column. */
+  const make = (withGap: Pt, other: Pt, flip: boolean): EnergyData => {
+    const gapPath = { name: 'G', color: '#000000', points: [{ label: 'N', g: null }, withGap, { label: 'P', g: -5 }] as Pt[] };
+    const fullPath = { name: 'F', color: '#ff0000', points: [{ label: 'X', g: -1 }, other, { label: 'P', g: -6 }] as Pt[] };
+    return { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 140, structures: '2d', paths: flip ? [fullPath, gapPath] : [gapPath, fullPath] };
+  };
+  const count = (d: EnergyData) => {
+    const dc = new Doc();
+    dc.edit('Energy', () => { putEnergy(dc, plainMeasure(dc), d, { x: 0, y: 0 }); });
+    return { atoms: dc.atoms.size, shapes: dc.shapes.size };
+  };
+  for (const flip of [false, true]) {
+    const order = flip ? 'the pathway with the gap second' : 'the pathway with the gap first';
+    it(`draws no geometry beside a structure drawn for the species (${order})`, () => {
+      const SM = { label: 'SM', g: 0 };
+      const bare = count(make({ ...SM }, { ...SM, drawn: two }, flip));
+      expect(bare.atoms).toBe(2);
+      expect(count(make({ ...SM, geom }, { ...SM, drawn: two }, flip))).toEqual(bare);
+      expect(count(make({ ...SM, drawn: two }, { ...SM, geom }, flip))).toEqual(bare);
+    });
+    it(`keeps a copy put on the diagram by hand over the drawn one through a redraw (${order})`, () => {
+      const SM = { label: 'SM', g: 0 };
+      const doc = new Doc();
+      const m = plainMeasure(doc);
+      const d = make({ ...SM, drawn: two }, { ...SM, drawn: two }, flip);
+      const id = doc.edit('Energy', () => putEnergy(doc, m, d, { x: 0, y: 0 }));
+      expect(doc.atoms.size).toBe(2);
+      // (the same structure laid over the drawn one, as a copy put on by hand)
+      const copy = doc.edit('Copy', () => { const a = doc.addAtom(0.05, 0.05, 6), b = doc.addAtom(14.45, 0.05, 6); doc.addBond(a.id, b.id, 1); return [a.id, b.id]; });
+      // (moved to where the drawn one is)
+      const drawn = [...doc.atoms.values()].filter((x) => !copy.includes(x.id));
+      doc.edit('Place', () => { for (const [i, c] of copy.entries()) doc.updateAtom(c, { x: drawn[i].x + 0.05, y: drawn[i].y + 0.05 }); const f = doc.shapes.get(id)!.frame!; doc.updateShape(id, { frame: { ...f, atoms: [...f.atoms, copy[0]] } }); });
+      doc.edit('Redraw', () => { putEnergy(doc, m, doc.shapes.get(id)!.energy!, { x: 0, y: 0 }, id); });
+      expect(copy.every((c) => doc.atoms.has(c))).toBe(true);
+      expect(doc.atoms.size).toBe(4);
+    });
+  }
+});
+
+describe('Energy Diagram redraw ▸ only what the diagram drew where it draws is taken for its own', () => {
+  const bonded = (order: number) => {
+    const d = new Doc();
+    d.edit('draw', () => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0).id; d.addBond(a, b, order); });
+    return d.contents();
+  };
+  const withCopy = (order: number, at: { x: number; y: number }, first: boolean, drawnBoth: boolean) => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const x = bonded(1), y = bonded(2);
+    const data: EnergyData = {
+      ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 140,
+      paths: [
+        { name: 'A', color: '#000000', points: [{ label: 'SM', g: 0, drawn: x }, { label: 'P', g: -5 }] },
+        { name: 'B', color: '#ff0000', points: [{ label: 'SM', g: 0, ...(drawnBoth ? { drawn: y } : {}) }, { label: 'P', g: -8 }] },
+      ],
+    };
+    const id = doc.edit('Energy', () => putEnergy(doc, m, data, { x: 0, y: 0 }));
+    // (a copy of the structure put on by hand)
+    const copy = doc.edit('Copy', () => { const a = doc.addAtom(at.x, at.y, 6), b = doc.addAtom(at.x + 14.4, at.y, 6); doc.addBond(a.id, b.id, order); return [a.id, b.id]; });
+    doc.edit('In', () => { const f = doc.shapes.get(id)!.frame!; doc.updateShape(id, { frame: { ...f, atoms: first ? [copy[0], ...f.atoms] : [...f.atoms, copy[0]] } }); });
+    return { doc, m, id, copy, data };
+  };
+  it('keeps a copy put on an older diagram away from where its structure is drawn', () => {
+    // (an older diagram drew one structure for the two pathways' species; the other was put there by hand)
+    const { doc, m, id, copy, data } = withCopy(2, { x: 300, y: 300 }, false, false);
+    doc.edit('Older', () => { doc.updateShape(id, { energy: { ...doc.shapes.get(id)!.energy!, paths: data.paths.map((p, i) => (i ? { ...p, points: p.points.map((q, k) => (k ? q : { ...q, drawn: bonded(2) })) } : p)) } }); });
+    doc.edit('Redraw', () => { putEnergy(doc, m, doc.shapes.get(id)!.energy!, { x: 0, y: 0 }, id); });
+    expect(copy.every((c) => doc.atoms.has(c))).toBe(true);
+  });
+  it('keeps a copy that differs from the drawn structure only in a bond, even listed before it', () => {
+    const { doc, m, id, copy } = withCopy(3, { x: 0.05, y: 0.05 }, true, false);
+    // (laid over the drawn structure: the same atoms, a triple bond for its single one)
+    const drawn = [...doc.atoms.values()].filter((a) => !copy.includes(a.id));
+    doc.edit('Place', () => { for (const [i, c] of copy.entries()) doc.updateAtom(c, { x: drawn[i].x + 0.05, y: drawn[i].y + 0.05 }); });
+    doc.edit('Redraw', () => { putEnergy(doc, m, doc.shapes.get(id)!.energy!, { x: 0, y: 0 }, id); });
+    expect(copy.every((c) => doc.atoms.has(c))).toBe(true);
+  });
+});
+
+describe('A pasted orbital tag with a number a file would not keep keeps the tag', () => {
+  it('leaves the number off and keeps the orbital\'s kind, look and part', () => {
+    const doc = new Doc();
+    doc.edit('Orbital', () => { putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 30 }, { x: 0, y: 0 }, undefined, 3); });
+    for (const bad of [1.5, 0, 2 ** 40, -2]) {
+      const raw = JSON.parse(JSON.stringify(doc.contents()));
+      for (const sh of raw.shapes) if (sh.orb) sh.orb.id = bad;
+      const got = soundContents(raw);
+      expect(got, String(bad)).not.toBeNull();
+      const tagged = got!.shapes.filter((x) => x.orb);
+      expect(tagged.length, String(bad)).toBe(2);
+      for (const sh of tagged) { expect(sh.orb!.id).toBeUndefined(); expect(sh.orb!.kind).toBe('p'); }
+    }
+  });
+  it('keeps a number that is fine', () => {
+    const doc = new Doc();
+    doc.edit('Orbital', () => { putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 30 }, { x: 0, y: 0 }, undefined, 3); });
+    const raw = JSON.parse(JSON.stringify(doc.contents()));
+    for (const sh of raw.shapes) if (sh.orb) sh.orb.id = 2 ** 32 - 1;
+    expect(soundContents(raw)!.shapes.filter((x) => x.orb).every((x) => x.orb!.id === 2 ** 32 - 1)).toBe(true);
   });
 });
 
@@ -397,6 +586,30 @@ describe('Orbitals grouped together in PowerPoint stay two orbitals', () => {
   });
 });
 
+describe('Orbitals of one shape grouped together in PowerPoint stay two orbitals', () => {
+  it('keeps two single-shape orbitals with one orbital number apart when they are grouped', async () => {
+    const p = await deckOf((host) => {
+      const a = putOrbital(host, { kind: 's', look: 'outline', angle: 0, size: 20 }, { x: 200, y: 300 });
+      const b = putOrbital(host, { kind: 's', look: 'outline', angle: 0, size: 20 }, { x: 400, y: 300 });
+      expect(a.length + b.length).toBe(2);
+      for (const id of [...a, ...b]) host.updateShape(id, { orb: { ...host.shapes.get(id)!.orb!, id: 1 } });
+    });
+    const xml = strFromU8(p[SLIDE2]);
+    // (each orbital is a picture of its own on the slide, its drawing in the picture's tag)
+    const first = xml.indexOf('<p:pic>'), last = xml.lastIndexOf('</p:pic>') + '</p:pic>'.length;
+    expect((xml.match(/<p:pic>/g) ?? []).length).toBe(2);
+    const frame = '<a:off x="0" y="0"/><a:ext cx="9144000" cy="6858000"/><a:chOff x="0" y="0"/><a:chExt cx="9144000" cy="6858000"/>';
+    const outer = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="900" name="Group 900"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>${frame}</a:xfrm></p:grpSpPr>${xml.slice(first, last)}</p:grpSp>`;
+    const regrouped = xml.slice(0, first) + outer + xml.slice(last);
+    const back = new Doc();
+    const shapes = [...readPptx(zipSync({ ...p, [SLIDE2]: new Uint8Array(strToU8(regrouped)) })).slides[1].contents.shapes.values()].filter((x) => x.orb);
+    back.edit('Read', () => { for (const sh of shapes) { const { id: _id, ...rest } = sh; back.addShape(rest); } });
+    const ids = [...back.shapes.values()].map((x) => x.id);
+    expect(ids.length).toBe(2);
+    expect(orbitalParts(back, ids[0]).map((x) => x.id)).toEqual([ids[0]]);
+  });
+});
+
 describe('Orbitals pinned into a diagram keep their own groups and orbital numbers', () => {
   it('reads two copies of one pinned orbital placed in a drawing as two orbitals', () => {
     const src = new Doc();
@@ -418,27 +631,57 @@ describe('Orbitals pinned into a diagram keep their own groups and orbital numbe
   });
 });
 
-describe('Copying a drawing with many unnumbered grouped orbitals reads each orbital once', () => {
-  it('looks the parts of an orbital up once, not once for each part', () => {
+describe('Brackets placed with a held structure pair with their own other half', () => {
+  it('gives a copy\'s two brackets a pair number of their own', async () => {
+    const src = new Doc();
+    src.edit('Structure', () => {
+      const a = src.addAtom(0, 0).id;
+      src.addShape({ kind: 'bracket', x1: -5, y1: -5, x2: 0, y2: 5, bracketPair: 1, pin: { on: 'atom', ref: [a], at: { x: 0, y: 0 }, hand: 1, was: { x: -2, y: 0 } } } as never);
+      src.addShape({ kind: 'bracket', x1: 5, y1: -5, x2: 10, y2: 5, bracketPair: 1, pin: { on: 'atom', ref: [a], at: { x: 0, y: 0 }, hand: 1, was: { x: 7, y: 0 } } } as never);
+    });
+    const contents = src.contents();
+    expect(contents.shapes.filter((x) => x.bracketPair === 1).length).toBe(2);
+    const { placeContents } = await import('../src/design/energy');
     const doc = new Doc();
-    const n = 120;
+    let one: { shapes: number[] } = { shapes: [] }, two: { shapes: number[] } = { shapes: [] };
+    doc.edit('Place', () => { one = placeContents(doc, contents, 0, 0, true); two = placeContents(doc, contents, 100, 0, true); });
+    const pairOf = (ids: number[]) => new Set(ids.map((i) => doc.shapes.get(i)!.bracketPair));
+    expect(one.shapes.length).toBe(2);
+    expect(pairOf(one.shapes).size).toBe(1);
+    expect([...pairOf(one.shapes)][0]).not.toBe([...pairOf(two.shapes)][0]);
+  });
+});
+
+describe('Copying a drawing with many unnumbered grouped orbitals reads each orbital once', () => {
+  const build = (n: number) => {
+    const doc = new Doc();
     const all: number[] = [];
     doc.edit('Orbitals', () => {
       for (let i = 0; i < n; i++) {
-        for (const id of putOrbital(doc, orbSpec(0), { x: i * 70, y: 0 }, undefined, i + 1)) {
+        for (const id of putOrbital(doc, orbSpec(0), { x: i * 70, y: 0 }, undefined, i % 3 + 1)) {
           const { id: _gone, ...rest } = doc.shapes.get(id)!.orb!;
           doc.updateShape(id, { orb: rest });
           all.push(id);
         }
       }
     });
-    // (each lookup of an orbital's parts goes through every shape of the drawing once)
+    return { doc, all };
+  };
+  it('goes through the drawing\'s shapes a few times, however many orbitals there are', () => {
+    const { doc, all } = build(1000);
     const real = doc.shapes.values.bind(doc.shapes);
     let walks = 0;
-    doc.shapes.values = (() => { if (++walks > 4 * n) throw new Error('too many walks'); return real(); }) as never;
+    // (throws once past a generous bound, so the old way fails at once rather than running on)
+    doc.shapes.values = (() => { if (++walks > 20) throw new Error('too many walks'); return real(); }) as never;
     const copy = extractDrawing(doc, noSel(all));
-    expect(walks).toBeLessThanOrEqual(2 * n);
+    expect(walks).toBeLessThanOrEqual(20);
     expect(copy.shapes.size).toBe(all.length);
+  });
+  it('numbers each orbital as its own, as before', () => {
+    const { doc, all } = build(12);
+    const copy = extractDrawing(doc, noSel(all));
+    const ids = [...copy.shapes.values()].map((x) => x.orb!.id!);
+    expect(new Set(ids).size).toBe(12);
   });
 });
 
@@ -462,5 +705,20 @@ describe('A Smart Scheme frame is fitted again to what it holds after a piece is
     const x = doc.atoms.get(a[2])!.x;
     expect(Math.min(box.x1, box.x2)).toBeLessThanOrEqual(x);
     expect(Math.max(box.x1, box.x2)).toBeGreaterThanOrEqual(x);
+  });
+  it('says which frames it gave other contents to', () => {
+    const doc = new Doc();
+    const a: number[] = [];
+    let frame = 0;
+    doc.edit('build', () => {
+      for (let i = 0; i < 3; i++) a.push(doc.addAtom(i * 40, 0, 6).id);
+      for (let i = 0; i < 2; i++) doc.addBond(a[i], a[i + 1], 1);
+      frame = doc.addShape({ kind: 'rect', x1: -10, y1: -30, x2: 90, y2: 10, smart: { species: [] }, frame: { atoms: [a[0]], captions: [], arrows: [], shapes: [], padX: 6, padY: 6, fit: true } } as never).id;
+    });
+    let told: unknown[] = [];
+    doc.afterForget = (changed) => { told = [...changed]; };
+    const bond = [...doc.bonds.values()].find((b) => b.a1 === a[1] && b.a2 === a[2])!.id;
+    doc.edit('Erase', () => { doc.removeBond(bond); });
+    expect(told).toEqual([frame]);
   });
 });

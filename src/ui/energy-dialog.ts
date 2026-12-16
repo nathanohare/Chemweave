@@ -81,7 +81,7 @@ export function looksNumeric(s: string): boolean {
 /**
  * Whether a piece of a pasted line is one energy written with a decimal comma that nothing else in it
  * could be read differently: a digit on each side of the one comma, and either a unit after the number
- * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol") or thousands
+ * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol", "0,1 a.u.", "0,1kT", "0,1cm-1"), an exponent ("1,5e-3") or thousands
  * marks before the comma ("1.234,5", "1 234,5"). A bare "1,5" is no such value here (it may be two cells:
  * "12,15" after a name), and "1,234.5" and "1,234,567" write their commas as thousands marks.
  */
@@ -94,9 +94,11 @@ function commaValue(s: string): boolean {
   if (!unit) {
     // (after a space, or one of the units tables write against the number: "0,1kJ"; a letter right after
     // the digits is no unit, as in "1,2a", a compound's number)
-    const m = /^([+\-−–]?[\d.,\s]*\d)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·\s^\-−–⁻¹0-9]*$/.exec(text);
+    const m = /^([+\-−–]?[\d.,\s]*\d)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.|kT|cm-1|cm⁻¹)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·.\s^\-−–⁻¹0-9]*$/.exec(text);
     if (m) { text = m[1]; unit = true; }
   }
+  // (an exponent is written only by a number: "1,5e-3" is one energy)
+  if (!unit && /^[+\-−–]?\d+,\d+e[+\-−–]?\d+$/i.test(text)) return true;
   if ((text.match(/,/g) ?? []).length !== 1 || !/\d,\d/.test(text) || text.lastIndexOf(',') < text.lastIndexOf('.') || energyNumber(text) === null) return false;
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
 }
@@ -125,7 +127,8 @@ export function splitPasteLine(ln: string): string[] {
     const parts = clean.split(/,\s+/).map((s) => s.trim());
     if (parts.length >= 2 && parts.some(isValue)) {
       return parts.flatMap((p) => {
-        if (!p.includes(',') || whole(p)) return [p];
+        // (a part that is a number as it stands, "1,234.5" with thousands marks, stays whole)
+        if (!p.includes(',') || whole(p) || energyNumber(p) !== null) return [p];
         const cells = splitPasteLine(p);
         return cells.length > 1 ? cells : p.split(',').map((c) => c.trim());
       });

@@ -6,7 +6,7 @@ import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
-import { orbitalIdSource, orbitalParts } from '../chem/orbitals';
+import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
@@ -60,6 +60,7 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
     const nextOrb = orbitalIdSource(usedOrbs);
     // (each part's number, found once for all the parts of its orbital)
     const numbered = new Map<number, number>();
+    const partsOf = orbitalPartsOf(doc);
     for (const id of [...ids.shapes].sort((a, b) => a - b)) {
       const s = doc.shapes.get(id);
       // a placeholder for a picture from ChemDraw has no picture in it to copy
@@ -74,7 +75,7 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
         let n = numbered.get(id);
         if (n === undefined) {
           n = nextOrb();
-          for (const x of orbitalParts(doc, id)) numbered.set(x.id, n);
+          for (const x of partsOf(id)) numbered.set(x.id, n);
           numbered.set(id, n);
         }
         copy.orb = { ...copy.orb, id: n };
