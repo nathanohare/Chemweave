@@ -7,20 +7,25 @@
 // proton masses (CODATA 2018: e 0.000548579909065 u, p 1.007276466621 u):
 //   methyl benzoate C8H8O2 (PubChem CID 7150), M = 96 + 8.0626003 + 31.9898292 = 136.0524295
 //   [M]+• (EI)   136.0524295 − 0.0005486 = 136.0519
+//   [M]−• (EI, negative ion)   136.0524295 + 0.0005486 = 136.0530
 //   [M+H]+       136.0524295 + 1.0072765 = 137.0597
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { MemoryFolder, type FolderEntry, type SiFolder } from '../src/si/folder';
-import { SiProject, type SiSection } from '../src/si/project';
+import { SiProject, valuesOf, type SiSection } from '../src/si/project';
 import { listTrash } from '../src/si/trash';
-import { editorData, findBox, markAsCompound, setBoxStructure, unlinkBox } from '../src/si/scheme-edit';
+import { editorData, findBox, markAsCompound, removeBox, removeStep, setBoxStructure, unlinkBox } from '../src/si/scheme-edit';
 import { addManuscriptFile, MANUSCRIPT_DIR } from '../src/si/ms-check';
 import { snapshotFiles } from '../src/si/snapshot';
+import { JournalFolder } from '../src/si/journal';
+import { ChangeCounter } from '../src/si/packed';
 import { parseReportText } from '../src/si/ms-reports';
 import { defaultAdduct, hrmsAdduct } from '../src/si/fields';
 import { molFacts } from '../src/si/chem';
 import { compoundHrms, printedIonLabel } from '../src/si/checks';
 import { hrmsSentence } from '../src/si/blocks';
+import * as I from '../src/si/si-import';
+import * as Rd from '../src/si/si-import-read';
 
 /** A folder in memory whose writes to the paths `fail` picks are refused (as a file open in another program). */
 class FailingFolder extends MemoryFolder {
@@ -66,6 +71,30 @@ describe("a box's own files from before go to the Trash only once the change is 
     expect(await listTrash(p)).toHaveLength(1);
   });
 
+  it('Remove Structure (and removing its step) that can\'t save the scheme page leaves the box and its files where they were', async () => {
+    const [p, s, f] = await project();
+    const k = await p.addScheme(s.id);
+    const box = editorData(k).steps[0].products[0];
+    const id = String(box.id);
+    await setBoxStructure(p, k, id, MOL);
+    const own = `${k.folder}/${String(findBox(k, id)!.box.structure)}`;
+    f.fail = (rel) => rel === `${k.folder}/scheme.json`;
+    await expect(removeBox(p, k, id)).rejects.toThrow(/could not write/);
+    expect(await listTrash(p)).toHaveLength(0);
+    expect(await p.folder.exists(own)).toBe(true);
+    expect(findBox(k, id)).not.toBeNull();
+    const step = String(editorData(k).steps[0].id);
+    await expect(removeStep(p, k, step)).rejects.toThrow(/could not write/);
+    expect(await listTrash(p)).toHaveLength(0);
+    expect(findBox(k, id)).not.toBeNull();
+    // and saved, they go
+    f.fail = null;
+    await removeBox(p, k, id);
+    expect(findBox(k, id)).toBeNull();
+    expect(await p.folder.exists(own)).toBe(false);
+    expect(await listTrash(p)).toHaveLength(1);
+  });
+
   it('moving the compound out of the scheme page, when the move can\'t be saved, leaves them where they were', async () => {
     const [p, s, f] = await project();
     const { own, c } = await markedBox(p, s);
@@ -100,7 +129,9 @@ describe('a manuscript file added again', () => {
 
 describe('Save Snapshot and hidden files', () => {
   it('keeps the hidden files the project file it was opened from held (web version), and no others', async () => {
-    const [p, , f] = await project();
+    // (the folder wrapped as the web version wraps it, src/main.ts: JournalFolder(ChangeCounter(folder in memory)))
+    const f = new FailingFolder('P');
+    const p = await SiProject.create(new JournalFolder(new ChangeCounter(f)), 'P');
     f.files.set('notes/.kept.txt', new Uint8Array([1]));
     f.files.set('.config/settings.txt', new Uint8Array([2]));
     f.files.set('.git/config', new Uint8Array([3]));
@@ -111,6 +142,11 @@ describe('Save Snapshot and hidden files', () => {
     expect(got).toContain('.config/settings.txt');
     expect(got).not.toContain('.git/config');
     expect(got.some((x) => x.includes('.lock'))).toBe(false);
+    // (the same with the project file's name known: still the list in memory, never "keep all")
+    p.file = 'P.chemsi';
+    const named = await snapshotFiles(p);
+    expect(named).toContain('notes/.kept.txt');
+    expect(named).not.toContain('.git/config');
   });
 
   /** A desktop folder as entries() and readBytes() see it: name → its entries, and the files' bytes. */
@@ -135,6 +171,15 @@ describe('Save Snapshot and hidden files', () => {
     // (a working copy from an earlier version, with no list, keeps every one but the app's own, as saving it does)
     expect(await snapshotFiles(desktop(tree, {}, '/work/P.chemsi'))).toEqual(['.venv/cfg', 'notes/.kept.txt', 'notes/a.md', 'project.json']);
   });
+
+  it('makes no snapshot when a desktop working copy\'s list can\'t be read, rather than keep every hidden file', async () => {
+    const p = desktop(tree, {}, '/work/P.chemsi');
+    (p.folder as { readBytes: (rel: string) => Promise<Uint8Array | null> }).readBytes = async (rel) => {
+      if (rel === '.~hidden-kept') throw new Error('Permission denied (os error 13)');
+      return null;
+    };
+    await expect(snapshotFiles(p)).rejects.toThrow(/hidden files.*could not be read/);
+  });
 });
 
 describe('an HRMS report read as text', () => {
@@ -148,6 +193,24 @@ describe('an HRMS report read as text', () => {
     expect(both.calculated).toEqual([137.0597]);
     expect(both.mz).toEqual([137.0599]);
   });
+
+  it('a lone heading takes only the numbers right under it: a peak list further down is still offered as found', () => {
+    // methyl benzoate [M+H]+ 137.0597 (PubChem CID 7150; NIST masses, top of the file); the peak list's values
+    // are made up (no source needed: made-up readings), 137.0601 the found [M+H]+
+    const r = parseReportText('Calculated m/z\n137.0597\nRetention time 2.31 min\nBase peak 105.0335\nPeak list\n77.0386\n105.0335\n137.0601\n', 'PDF report');
+    expect(r.calculated).toEqual([137.0597]);
+    expect(r.mz).toContain(137.0601);
+    expect(r.mz).not.toContain(137.0597);
+  });
+
+  it('reads "Calculated m/z (Da)" and "Calcd for C8H9O2" alone on a line as headings of a calculated value', () => {
+    // methyl benzoate [M+H]+ 137.0597, C8H9O2+ as an ion (PubChem CID 7150; NIST masses, top of the file)
+    for (const head of ['Calculated m/z (Da)', 'Calcd for C8H9O2', 'Calcd for C8H9O2+:', 'Calcd for [M+H]+ C8H9O2']) {
+      const r = parseReportText(`${head}\n137.0597\n`, 'PDF report');
+      expect(r.calculated, head).toEqual([137.0597]);
+      expect(r.mz, head).toEqual([]);
+    }
+  });
 });
 
 describe('an HRMS item with no adduct', () => {
@@ -157,9 +220,27 @@ describe('an HRMS item with no adduct', () => {
     expect(defaultAdduct('EI−')).toBe('[M]−•');
     expect(defaultAdduct('ESI')).toBe('[M+H]+');
     expect(defaultAdduct('')).toBe('[M+H]+');
+    // (EI however it is written: HREIMS, or spelled out; HRESIMS is electrospray)
+    for (const ion of ['HREIMS', 'electron ionization', 'Electron impact, 70 eV', 'electron-ionisation']) expect(defaultAdduct(ion), ion).toBe('[M]+•');
+    expect(defaultAdduct('HRESIMS')).toBe('[M+H]+');
+    expect(defaultAdduct('electron ionization, negative ion')).toBe('[M]−•');
     expect(hrmsAdduct({ ionization: 'EI', adduct: '' })).toBe('[M]+•');
     // (one typed is always kept)
     expect(hrmsAdduct({ ionization: 'EI', adduct: '[M+H]+' })).toBe('[M+H]+');
+  });
+
+  it('Import SI reads a negative EI result with no adduct and no charge printed as the page reads it, [M]−•', () => {
+    const para = (t: string) => Rd.newPara([{ text: t }] as never, {} as never);
+    const hrms = (t: string) => (I.parseCompound('1', 'methyl benzoate', [para(t)]).values as Record<string, Record<string, string>>).hrms;
+    // (calcd: methyl benzoate's M, C8H8O2, 136.05243 (NIST masses, top of the file) plus an electron, 0.00055 (CODATA),
+    // for [M]−•, and less one for [M]+•; the found values are made up)
+    for (const ion of ['EI, negative ion', 'EI−']) {
+      const got = hrms(`HRMS (${ion}) calcd for C8H8O2 136.0530, found 136.0527.`);
+      expect(got.adduct, ion).toBe('[M]−•');
+      expect(got.adduct, ion).toBe(defaultAdduct(got.ionization));
+    }
+    // (and EI spelled out as the page reads it)
+    expect(hrms('HRMS (electron ionization) calcd for C8H8O2 136.0519, found 136.0517.').adduct).toBe('[M]+•');
   });
 
   /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -181,5 +262,24 @@ describe('an HRMS item with no adduct', () => {
     const [r, problem] = compoundHrms(p, c, facts);
     expect(problem).toBe('');
     expect(Math.abs(r!.ppm!)).toBeLessThan(1);
+  });
+
+  it('a new item typed by hand, its ionization set to EI, prints [M]+•; an adduct typed is kept', async () => {
+    const [p, s] = await project();
+    const c = await p.addCompound(s.id, undefined, 'methyl benzoate');
+    // methyl benzoate, PubChem CID 7150
+    await p.setStructure(c, RDKit.get_mol('COC(=O)c1ccccc1').get_molblock());
+    if (!('hrms' in valuesOf(c))) await p.addField(c, { key: 'hrms' });
+    // (as the page's boxes do: the ionization and the found m/z typed, the adduct box left as it came)
+    await p.setPart(c, 'hrms', 'ionization', 'EI');
+    await p.setPart(c, 'hrms', 'found', '136.0519');
+    const facts = molFacts(RDKit, await p.readStructure(c));
+    const text = () => hrmsSentence(p, c, facts).map((r) => r.text).join('');
+    expect(text()).toContain('136.0519');      // [M]+• of C8H8O2 (NIST masses, top of the file)
+    expect(text()).not.toContain('137.0597');  // [M+H]+ of C8H8O2 (NIST masses, top of the file)
+    expect(compoundHrms(p, c, facts)[1]).toBe('');
+    // (one typed by hand wins over the ionization's)
+    await p.setPart(c, 'hrms', 'adduct', '[M+H]+');
+    expect(compoundHrms(p, c, facts)[1]).not.toBe('');
   });
 });

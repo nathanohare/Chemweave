@@ -13,6 +13,7 @@
 
 import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
+import { eiIonization, negativeIonization } from './fields';
 import * as chem from './chem';
 import { parseAdduct as hrmsAdduct } from '../chem/hrms';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
@@ -815,15 +816,17 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     let f: string;
     // (electron ionization with no adduct printed gives the radical cation, M⁺•: an empty adduct would be read as
     // [M+H]+, printed so and with a protonated calculated mass beside an EI measurement)
-    // (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "70 eV, EI"; not ESI or negative-ion "EI−")
+    // (EI read as an HRMS item's ionization is: "EI", "GC-EI", "HREIMS", "electron ionization"…; fields.ts eiIonization)
     const ion = value.ionization ?? '';
-    // (nor a negative ion said otherwise: "negative", "NI", or a formula printed with a minus, C6F6−; "EI-70 eV" is no sign)
+    // (a negative ion said so, "EI−", "negative", "NI", or a formula printed with a minus, C6F6−; "EI-70 eV" is no sign)
     const signed = (formula ?? '').replace(/[•·]+$/, '').slice(-1);
-    const negative = /(?:^|[^A-Za-z])EI\s*[-−–⁻](?![A-Za-z\d])/.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion) || (!!signed && '-−'.includes(signed));
-    // (a negative EI ion printed with its charge, C6F6−, is the radical anion, M⁻•, the electron taken on)
-    if (!value.adduct && /(?:^|[^A-Za-z])EI(?![a-z])/.test(ion)) {
+    const negative = negativeIonization(ion) || (!!signed && '-−'.includes(signed));
+    // (a negative EI ion, said so or printed with its charge, C6F6−, is the radical anion, M⁻•, the electron
+    // taken on, as an HRMS item with no adduct is read (fields.ts defaultAdduct); only a formula printed with a
+    // plus, against the ionization, is left to the formula below)
+    if (!value.adduct && eiIonization(ion)) {
       if (!negative) value.adduct = '[M]+•';
-      else if (signed && '-−'.includes(signed)) value.adduct = '[M]−•';
+      else if (signed !== '+') value.adduct = '[M]−•';
     }
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).

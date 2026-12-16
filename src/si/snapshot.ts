@@ -11,7 +11,6 @@ import { slugify } from './ids';
 import { SiProjectError, type SiProject } from './project';
 import { besideFolderOf, isSnapshotDocx } from './snapshot-docx';
 import { MemoryFolder, isAppFile, type SiFolder } from './folder';
-import { JournalFolder } from './journal';
 
 export const SNAPSHOTS_DIR = 'snapshots';
 const SKIP_TOP = new Set(['build', SNAPSHOTS_DIR]);
@@ -80,11 +79,20 @@ const KEPT_HIDDEN = '.~hidden-kept';
  * person's own keeps none: a .git or .venv there is no part of the project.
  */
 async function keptHidden(p: SiProject): Promise<ReadonlySet<string> | 'all'> {
+  // (through every wrapper the app puts round the folder: the web version's is
+  // JournalFolder(ChangeCounter(MemoryFolder)), each holding the next as `inner`)
   let f: SiFolder = p.folder;
-  while (f instanceof JournalFolder) f = f.inner;
+  while ((f as { inner?: SiFolder }).inner) f = (f as unknown as { inner: SiFolder }).inner;
   if (f instanceof MemoryFolder) return f.keptHidden;
   if (!p.file) return new Set();
-  const bytes = await p.folder.readBytes(KEPT_HIDDEN).catch(() => null);
+  // (a list that is there but can't be read stops the snapshot, as it stops a save in
+  // si_file.rs pack_working: never read as "keep every hidden file", which would pack a .env or .git)
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await p.folder.readBytes(KEPT_HIDDEN);
+  } catch (e) {
+    throw new SiProjectError(`No snapshot was made: the list of hidden files this project keeps (${KEPT_HIDDEN}) could not be read (${e instanceof Error ? e.message : String(e)}). Try again, or close and open the project again.`);
+  }
   if (!bytes) return 'all';
   const text = new TextDecoder().decode(bytes);
   return new Set(text.split(text.includes('\0') ? '\0' : /\r?\n/).filter((l) => l && l !== '*'));

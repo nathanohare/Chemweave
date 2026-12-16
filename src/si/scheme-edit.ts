@@ -195,32 +195,55 @@ async function trashSuperseded(p: SiProject, k: SiScheme, box: Json, own: { pict
   await p.trashFiles(files, 'scheme_box', `earlier structure from scheme “${text(k.data.name)}”`, { scheme_id: k.id, scheme_name: text(k.data.name), where, box: old, files: kept });
 }
 
-/** Take a box out of the scheme: its own files go to the Trash (one item SI Assistant restores into its step); a compound it showed stays a compound of the page. */
-export async function removeBox(p: SiProject, k: SiScheme, id: string): Promise<void> {
+/**
+ * Take a box out of the scheme: its own files go to the Trash (one item SI Assistant restores into
+ * its step), once the scheme is saved without it; a compound it showed stays a compound of the page.
+ * With `after`, nothing is saved: the files are left for the caller to trash once it has saved.
+ */
+export async function removeBox(p: SiProject, k: SiScheme, id: string, after?: (() => Promise<void>)[]): Promise<void> {
   const f = findBox(k, id);
   if (!f) return;
   const own = await ownFiles(p, k, f.box);
   const files = [...own.picture, ...own.structure];
+  const later = after ?? [];
   if (files.length) {
     const kept: Json = {};
     if (own.picture.length) kept.picture = own.picture[0].slice(own.picture[0].lastIndexOf('/') + 1);
     if (own.structure.length) kept.structure = own.structure[0].slice(own.structure[0].lastIndexOf('/') + 1);
     const box = Object.fromEntries(Object.entries(f.box).filter(([key]) => key !== 'compound'));
-    await p.trashFiles(files, 'scheme_box', `structure from scheme “${text(k.data.name)}”`, { scheme_id: k.id, scheme_name: text(k.data.name), where: f.where, box, files: kept });
+    const where = f.where;
+    later.push(async () => { await p.trashFiles(files, 'scheme_box', `structure from scheme “${text(k.data.name)}”`, { scheme_id: k.id, scheme_name: text(k.data.name), where, box, files: kept }); });
   }
+  const before = after ? null : cloneJson(k.data.editor);
   f.list.splice(f.list.indexOf(f.box), 1);
   syncChildren(k);
-  await p.saveScheme(k);
+  if (after) return;
+  await saveOrPutBack(p, k, before);
+  await runAfter(later);
 }
 
-/** Take a step (its arrow, conditions and products) out of the scheme. */
+/** Save the scheme page; when it can't be, its boxes are put back as they were (`before`) and the error given. */
+async function saveOrPutBack(p: SiProject, k: SiScheme, before: unknown): Promise<void> {
+  try {
+    await p.saveScheme(k);
+  } catch (e) {
+    k.data.editor = before as Json;
+    syncChildren(k);
+    throw e;
+  }
+}
+
+/** Take a step (its arrow, conditions and products) out of the scheme: its boxes' files go to the Trash once it is saved. */
 export async function removeStep(p: SiProject, k: SiScheme, id: string): Promise<void> {
   const st = findStep(k, id);
   if (!st) return;
-  for (const b of [...st.products]) await removeBox(p, k, text(b.id));
+  const before = cloneJson(k.data.editor);
+  const after: (() => Promise<void>)[] = [];
+  for (const b of [...st.products]) await removeBox(p, k, text(b.id), after);
   const steps = editorData(k).steps;
   steps.splice(steps.indexOf(st), 1);
-  await p.saveScheme(k);
+  await saveOrPutBack(p, k, before);
+  await runAfter(after);
 }
 
 /** A free name in the scheme's editor/ folder for `stem` with `ext`, clear of pictures of the same name. */

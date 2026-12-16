@@ -111,5 +111,8 @@ describe('Smart Scheme arrows when its first arrow was drawn backwards', () => {
     expect(forwardHeads({ headStyle: 'full', tailStyle: 'none' })).toEqual({ headStyle: 'full', tailStyle: 'none' });
     expect(forwardHeads({ headStyle: 'full', tailStyle: 'full' })).toEqual({ headStyle: 'full', tailStyle: 'full' });
     expect(forwardHeads({ headStyle: 'none', tailStyle: 'none' })).toEqual({ headStyle: 'none', tailStyle: 'none' });
+    // (a half head's side is taken from the way it points (renderer arrowHead: perp of its own direction), and
+    // the head moved to the head end points the same way, forward: so its barb keeps its side, not swapped)
+    expect(forwardHeads({ headStyle: 'none', tailStyle: 'halfLeft' })).toEqual({ headStyle: 'halfLeft', tailStyle: 'none' });
   });
 });

@@ -166,10 +166,10 @@ export function hrmsSpecies(facts: MolFacts | null, value: Json): HrmsSpecies | 
   // [M−Br]+ and the like for a salt drawn with its counter-ion: M is the whole salt as drawn, which
   // loses that drawn piece (never an atom of the compound itself: the aryl Br of a
   // 4-bromobenzylpyridinium bromide stays)
-  if (drawnCounterIonLoss(facts, partText(value.adduct))) {
+  if (drawnCounterIonLoss(facts, hrmsAdduct(value))) {
     // (a neutral piece drawn beside the salt that is neither the compound nor the counter-ion taken
     // away, such as the water of a hydrate, is left out of M: the ion seen has none)
-    const extra = saltExtras(facts, partText(value.adduct));
+    const extra = saltExtras(facts, hrmsAdduct(value));
     if (!extra.size) automatic = choices[0];
     else {
       const counts: chem.Counts = new Map(facts.info.counts);
@@ -580,13 +580,13 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     if (unreadable !== null) out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
     const [, problem] = compoundHrms(project, c, facts);
     if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
-    const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, partText(value.adduct));
-    if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(partText(value.adduct))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
+    const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
+    if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {
       const hint = chargedAdductHint(sp.info, hrmsAdduct(value));
       if (hint) out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
       // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
-      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, partText(value.adduct))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(partText(value.adduct))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose [M]⁺.`, 'hrms:chosen-piece', f, old));
+      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose [M]⁺.`, 'hrms:chosen-piece', f, old));
       if (sp.manual && info) {
         let auto: HrmsSpecies | null = null;
         try { auto = hrmsSpecies(facts, { ...value, formula: '' }); } catch { auto = null; }

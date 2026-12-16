@@ -6037,6 +6037,16 @@ export class SiMode {
       wrap.append(cell);
     }
     body.append(wrap);
+    // (an HRMS adduct left empty is read by the ionization, EI as [M]+•: the empty box shows which, as typed now)
+    if (def.key === 'hrms') {
+      const ion = wrap.querySelector<HTMLInputElement>('[data-part="ionization"] input');
+      const adduct = wrap.querySelector<HTMLInputElement>('[data-part="adduct"] input');
+      if (ion && adduct) {
+        const auto = (): void => { adduct.placeholder = `auto: ${hrmsAdduct({ ionization: ion.value, adduct: '' })}`; };
+        auto();
+        ion.addEventListener('input', auto);
+      }
+    }
     // a name filled in from PubChem says so, while it is unchanged
     const nv = valuesOf(c)[def.key];
     const from = def.key === 'name' && nv && typeof nv === 'object' && !Array.isArray(nv) ? (nv as Json).from_pubchem : null;

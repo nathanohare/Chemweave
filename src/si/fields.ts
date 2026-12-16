@@ -24,6 +24,11 @@ export interface Part {
   choices?: readonly string[];
   choiceLabels?: Record<string, string>;
   default?: string;
+  /**
+   * The default is not stored when the field is added: the part is left empty and worked out when
+   * read (the HRMS adduct, by the ionization: hrmsAdduct). A stored default still reads as not typed.
+   */
+  defaultNotStored?: boolean;
   placeholder?: string;
   /** Shown after the box, such as "°C". */
   suffix?: string;
@@ -124,7 +129,8 @@ export const CORE_FIELDS: readonly FieldDef[] = [
   { key: 'nmr', label: 'NMR peak reports', kind: 'nmr' },
   { key: 'hrms', label: 'HRMS', kind: 'parts', parts: [
     { key: 'ionization', label: 'Ionization', kind: 'combo', choices: IONIZATION_METHODS, default: 'ESI' },
-    { key: 'adduct', label: 'Adduct', kind: 'combo', choices: ADDUCTS, default: '[M+H]+' },
+    // (left empty on a new item, so it follows the ionization: EI is read as [M]+•; earlier versions stored [M+H]+)
+    { key: 'adduct', label: 'Adduct', kind: 'combo', choices: ADDUCTS, default: '[M+H]+', defaultNotStored: true },
     num('found', 'Found m/z', { htmlLabel: 'Found <i>m</i>/<i>z</i>', placeholder: '188.1073' }),
   ], filledParts: ['found'] },
   { key: 'spectra', label: 'Spectra', kind: 'attachments', subdir: 'spectra', itemParts: [
@@ -221,7 +227,7 @@ export const KNOWN_COMPOUND_SENTENCE = 'Spectral data matched those reported in 
 
 /** What a newly added field holds (null: nothing is stored for it). */
 export function emptyValue(def: FieldDef): unknown {
-  if (def.kind === 'parts') return Object.fromEntries((def.parts ?? []).map((p) => [p.key, p.default ?? '']));
+  if (def.kind === 'parts') return Object.fromEntries((def.parts ?? []).map((p) => [p.key, (!p.defaultNotStored && p.default) || '']));
   if (def.kind === 'citations') return { text: KNOWN_COMPOUND_SENTENCE, refs: [] };
   if (def.kind === 'nmr' || def.kind === 'attachments' || def.kind === 'private') return [];
   return null;
@@ -239,18 +245,22 @@ export function partText(value: unknown): string {
   return '';
 }
 
-// (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "70 eV, EI"; not ESI. Kept in step with si-import.ts)
-const EI_ION = /(?:^|[^A-Za-z])EI(?![a-z])/;
-// (a negative ion said so: "EI−", "negative", "NI"; "EI-70 eV" is no sign)
-const negativeIon = (ion: string): boolean => /(?:^|[^A-Za-z])EI\s*[-−–⁻](?![A-Za-z\d])/.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+// (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "HREIMS", "70 eV, EI", or spelled out,
+// "electron ionization" or "electron impact"; not ESI or HRESIMS. Import SI reads its ionization so too)
+const EI_WORD = /(?:^|[^A-Za-z]|HR)EI(?![a-z])/;
+const EI_SPELLED = /\belectron[\s-]+(?:ioni[sz]ation|impact)\b/i;
+/** Whether an HRMS ionization is electron ionization (EI). */
+export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SPELLED.test(ion);
+/** Whether an HRMS ionization says its ion is negative: "EI−", "negative", "NI" ("EI-70 eV" is no sign). */
+export const negativeIonization = (ion: string): boolean => /(?:^|[^A-Za-z]|HR)EI\s*[-−–⁻](?![A-Za-z\d])/.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
 
 /**
  * The adduct an HRMS item with none typed is read as, by its ionization: electron ionization (EI)
  * gives the radical ion, [M]+• (or [M]−• for a negative ion said so); anything else [M+H]+.
  */
 export function defaultAdduct(ionization: string): string {
-  if (!EI_ION.test(ionization)) return '[M+H]+';
-  return negativeIon(ionization) ? '[M]−•' : '[M]+•';
+  if (!eiIonization(ionization)) return '[M+H]+';
+  return negativeIonization(ionization) ? '[M]−•' : '[M]+•';
 }
 
 /** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct). */
