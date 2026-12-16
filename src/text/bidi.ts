@@ -118,7 +118,10 @@ export function visualOrder(dirs: readonly (Dir | 'B' | null)[], rtl: boolean): 
 function byLevels(levels: readonly number[]): number[] {
   const n = levels.length;
   const order = Array.from({ length: n }, (_, i) => i);
-  for (let lv = Math.max(0, ...levels); lv >= 1; lv--) {
+  // (the highest level by a loop: Math.max(...levels) spreads every level as an argument, too many for a long text)
+  let top = 0;
+  for (const l of levels) if (l > top) top = l;
+  for (let lv = top; lv >= 1; lv--) {
     for (let i = 0; i < n;) {
       if (levels[order[i]] < lv) { i++; continue; }
       let j = i;

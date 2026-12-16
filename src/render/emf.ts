@@ -28,6 +28,21 @@ const SYSTEM_FONT = 0x8000000d;
 /** ExtTextOut's option for text that runs right to left (MS-EMF 2.1.11). */
 const ETO_RTLREADING = 0x80;
 
+/**
+ * The character set a piece's font asks for (LogFont's CharSet, MS-WMF 2.1.1.5 CharacterSet: DEFAULT_CHARSET 1,
+ * HEBREW_CHARSET 0xB1, ARABIC_CHARSET 0xB2): Hebrew or Arabic for a piece with those letters, so ETO_RTLREADING,
+ * which Windows applies only "if ... a Hebrew or Arabic font is selected into the device context" (ExtTextOutA/W,
+ * ETO_RTLREADING, Microsoft Learn), takes effect; the default otherwise.
+ */
+export function emfCharset(text: string): number {
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if ((c >= 0x0590 && c <= 0x05ff) || (c >= 0xfb1d && c <= 0xfb4f)) return 0xb1;
+    if ((c >= 0x0600 && c <= 0x06ff) || (c >= 0x0750 && c <= 0x077f) || (c >= 0x08a0 && c <= 0x08ff) || (c >= 0xfb50 && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfeff)) return 0xb2;
+  }
+  return 1;
+}
+
 /** A growing little-endian byte buffer. */
 class Bytes {
   private buf = new Uint8Array(4096);
@@ -240,14 +255,15 @@ export function itemsToEmf(items: Item[], box: EmfBox, pictures?: (it: ImageItem
       // drawing functions that add to the path)
       const hollow = !!it.stroke;
       const height = Math.round(it.size * UNIT);
-      use('font', `${it.family}/${height}/${it.bold}/${it.italic}/${it.angle ?? 0}`, (slot) => {
+      const charset = emfCharset(it.text);
+      use('font', `${it.family}/${height}/${it.bold}/${it.italic}/${it.angle ?? 0}/${charset}`, (slot) => {
         begin(EMR.EXTCREATEFONTINDIRECTW);
         out.u32(slot);
         // LOGFONTW
         out.i32(-height); out.i32(0); out.i32(Math.round((it.angle ?? 0) * 10)); out.i32(Math.round((it.angle ?? 0) * 10)); // height, width, escapement, orientation
         out.i32(it.bold ? 700 : 400);
         out.u8(it.italic ? 1 : 0); out.u8(0); out.u8(0);
-        out.u8(1); // DEFAULT_CHARSET
+        out.u8(charset); // DEFAULT_CHARSET, or Hebrew's or Arabic's (emfCharset)
         out.u8(4); // OUT_TT_PRECIS
         out.u8(0); out.u8(0); // default clipping and quality
         out.u8(0x22); // variable pitch, Swiss family

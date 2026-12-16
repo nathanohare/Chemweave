@@ -4,9 +4,10 @@
 // Only what the picture shows goes inside. Things hidden from it (Selection Pane, Layers panel) are
 // drawn nowhere in the picture, so they are not in the drawing kept inside it either: anyone with the
 // picture file can read that drawing. This is the one place that decides it (the maintainer's
-// choice; it is easy to take out: make embedDrawingOf return a copy of the drawing as it is). A picture of the selection holds only the selection; a picture of the whole
-// drawing holds everything but what is hidden, with its page setup, guides and kept ChemDraw
-// source, so it opens as the file would except for the hidden things.
+// recommendation, to be confirmed; it is easy to take out: make embedDrawingOf return a copy of
+// the drawing as it is). A picture of the selection holds only the selection; a picture of the
+// whole drawing holds everything but what is hidden, with its page setup, guides and kept
+// ChemDraw source, so it opens as the file would except for the hidden things.
 //
 // Used where the file is a picture: Export Picture, Export PDF, Copy as SVG, Batch Convert, the
 // metafile's own copy of the drawing on a Ctrl+C copy and in a Word object's picture, and a Slides

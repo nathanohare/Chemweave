@@ -126,6 +126,55 @@ describe('only what the picture shows goes inside it', () => {
     expect(out).not.toContain('ExactMass');
   });
 
+  it('drops a kept ChemDraw object whose names all point at things the drawing has not got, when something is hidden', () => {
+    const d = drawing();
+    // (a property naming atom 99 and caption 98, neither in the drawing: it can't be told apart from hidden content)
+    d.kept = [{ xml: '<dangling/>', refs: { 5: 'a99', 6: 'c98' } }, { xml: '<names-ethanol/>', refs: { 8: 'frag:a1', 9: 'a99' } }];
+    expect(embedDrawingOf(d).kept.map((k) => k.xml)).toEqual(['<names-ethanol/>']);
+  });
+
+  it('leaves out of a picture\'s drawing an id-less ChemDraw property that names a structure hidden there, in a file read from CDXML', () => {
+    // as the test above, the hidden structure's property (ChemDraw writes chemicalproperty with an id, but CDXML does not
+    // need one) with no id of its own
+    const cdxml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">
+      <fragment id="10"><n id="11" p="100 100"/></fragment>
+      <fragment id="20"><n id="21" p="200 100"/></fragment>
+      <t id="30" p="100 130"><s font="3" size="10" face="0">CH4 shown</s></t>
+      <t id="40" p="200 130"><s font="3" size="10" face="0">CH4 hidden</s></t>
+      <chemicalproperty id="50" ChemicalPropertyDisplayID="30" BasisObjects="10" ChemicalPropertyType="Formula"/>
+      <chemicalproperty ChemicalPropertyDisplayID="40" BasisObjects="20" ChemicalPropertyType="ExactMass"/>
+    </page></CDXML>`;
+    const d = readCdxml(cdxml).doc;
+    expect(d.kept.length).toBe(2);
+    const hid = [...d.atoms.values()].find((a) => a.x > 150)!;
+    d.bulk(() => d.updateAtom(hid.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never));
+    const out = writeCdxml(embedDrawingOf(d), { name: 'Picture.cdxml', own: true });
+    expect(out).toContain('ChemicalPropertyType="Formula"');
+    expect(out).not.toContain('ExactMass');
+    // (with nothing hidden, the file is written as it was read: both kept)
+    const all = writeCdxml(readCdxml(cdxml).doc, { name: 'Picture.cdxml', own: true });
+    expect(all).toContain('ExactMass');
+  });
+
+  it('Copy As CDXML of a selection leaves out a kept ChemDraw object that names a shown atom and a hidden one', () => {
+    const d = drawing();
+    d.bulk(() => {
+      // methane, part of a ChemDraw object hidden in PowerPoint's Selection Pane
+      const m = d.addAtom(0, 300);
+      d.updateAtom(m.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never);
+    });
+    const ole = [...d.atoms.values()].find((a) => a.ole)!.id;
+    d.kept = [{ xml: '<names-both/>', refs: { 6: 'a1', 7: `a${ole}` } }, { xml: '<names-ethanol/>', refs: { 8: 'frag:a1' } }];
+    const sel = { atoms: new Set([1, 2, 3]), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+    expect(embedDrawingOf(d, sel).kept.map((k) => k.xml)).toEqual(['<names-ethanol/>']);
+    // the drawing's own Copy As CDXML takes a selection through embedDrawingOf (the whole drawing through withoutHidden),
+    // and a sheet cell's and a Document's picked drawing through withoutHidden
+    expect(fnSource('function copyCdxmlText(')).toContain('sel ? embedDrawingOf(doc, sel) : extractDrawing(withoutHidden(doc), null)');
+    const cells = main.split("'copy-cdxml': () => {").slice(1, 3).map((x) => x.slice(0, x.indexOf('\n  },')));
+    expect(cells.length).toBe(2);
+    for (const c of cells) expect(c).toContain('writeCdxml(withoutHidden(d),');
+  });
+
   it('forgets a hidden label in a frame drawn from data, in its labels, its data and its member list', () => {
     const d = drawing();
     const hid = hiddenCaption(d), shown = [...d.captions.values()].find((c) => !c.hidden)!;

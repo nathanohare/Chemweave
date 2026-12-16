@@ -571,8 +571,11 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const reorder = (options & 0x1000) === 0 && (rtlReading || hasRtl(chars.join('')));
     if (reorder && dx.length) {
       const seen = visualText(chars.join(''), adv, rtlReading);
-      chars.splice(0, chars.length, ...seen.text);
-      adv.splice(0, adv.length, ...seen.widths);
+      // (by index, not spread: a long piece would be too many arguments)
+      const letters = [...seen.text];
+      letters.forEach((c, i) => { chars[i] = c; });
+      seen.widths.forEach((w, i) => { adv[i] = w; });
+      chars.length = letters.length; adv.length = seen.widths.length;
     }
     const em = (f.height < 0 ? -f.height : f.height > 0 ? f.height * 0.9 : 12);
     const sxLen = Math.hypot(T[0], T[1]) || 1, syLen = Math.hypot(T[2], T[3]) || 1;
@@ -599,7 +602,12 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       let x = start;
       xs = chars.map((_, i) => { const v = num(x); x += adv[i] * sxLen; return v; }).join(' ');
     }
-    const anchor = hasDx || h === 0 ? '' : ` text-anchor="${h === 6 ? 'middle' : 'end'}"`;
+    // (a piece that runs right to left with no advances, ordered by the SVG's reader: direction="rtl" makes its spaces,
+    // punctuation and numbers fall as Windows puts them, and its anchor is turned round with it, so the reference point
+    // is still its left edge for TA_LEFT and its right edge for TA_RIGHT: SVG 1.1, 10.9.1 text-anchor, start and end
+    // follow the direction)
+    const rtlBare = rtlReading && (options & 0x1000) === 0 && !hasDx;
+    const anchor = hasDx ? '' : rtlBare ? ` text-anchor="${h === 6 ? 'middle' : h === 2 ? 'start' : 'end'}" direction="rtl"` : h === 0 ? '' : ` text-anchor="${h === 6 ? 'middle' : 'end'}"`;
     const deco = [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].filter(Boolean).join(' ');
     // (the face's name quoted: a name with an apostrophe or a comma stays one name)
     const family = [...new Set([symbol ? 'Arial' : f.face || 'Arial', 'Arial', 'Helvetica'])].map(cssFamily).concat('sans-serif').join(', ');

@@ -12,6 +12,7 @@ import type { Item } from '../src/render/vector';
 import { itemsToEmf } from '../src/render/emf';
 import { emfToSvg } from '../src/render/emf-read';
 import { itemsToEps } from '../src/render/eps';
+import { visualText } from '../src/text/bidi';
 
 const BOX = { x1: 0, y1: 0, x2: 200, y2: 100 };
 const WORD = 'שלום';
@@ -59,6 +60,48 @@ describe('right-to-left text in an EMF picture', () => {
     const el = /<text[^>]*>([^<]*)<\/text>/.exec(svg)!;
     expect(el[1]).toBe('NaCl (aq)');
     expect(el[0]).not.toContain('bidi-override');
+  });
+});
+
+describe('right-to-left text in an EMF picture: fonts, advances and long text', () => {
+  /** The character set (LogFont's CharSet, byte 23 of the LOGFONTW) of each font an EMF makes (EMR_EXTCREATEFONTINDIRECTW, type 82). */
+  function charsets(emf: Uint8Array): number[] {
+    const dv = new DataView(emf.buffer, emf.byteOffset, emf.byteLength);
+    const out: number[] = [];
+    for (let o = 0; o + 8 <= emf.length;) {
+      const type = dv.getUint32(o, true), size = dv.getUint32(o + 4, true);
+      if (type === 82) out.push(emf[o + 12 + 23]);
+      if (type === 14 || size < 8) break;
+      o += size;
+    }
+    return out;
+  }
+
+  it('gives a Hebrew or Arabic piece a Hebrew or Arabic font, so Windows runs it right to left, and others the default', () => {
+    // (MS-WMF 2.1.1.5 CharacterSet: DEFAULT_CHARSET 1, HEBREW_CHARSET 0xB1, ARABIC_CHARSET 0xB2; ExtTextOut applies
+    // ETO_RTLREADING only with a Hebrew or Arabic font. "salam" U+0633 U+0644 U+0627 U+0645 is a plain Arabic word)
+    const emf = itemsToEmf([text(`${WORD} 123`, true), text('سلام', true), text('NaCl', false), text('NaCl', true)], BOX);
+    expect(charsets(emf)).toEqual([0xb1, 0xb2, 1]);
+  });
+
+  it('runs a right-to-left piece with no advances right to left, its left edge kept at the reference point', () => {
+    // an ExtTextOutW record with ETO_RTLREADING and no advances (offDx 0), as another program may write it, made from
+    // this program's own record
+    const emf = itemsToEmf([text(`${WORD} 123`, true)], BOX);
+    const dv = new DataView(emf.buffer, emf.byteOffset, emf.byteLength);
+    for (let o = 0; o + 8 <= emf.length; o += dv.getUint32(o + 4, true)) {
+      if (dv.getUint32(o, true) === 84) { dv.setUint32(o + 52, 0x80, true); dv.setUint32(o + 72, 0, true); break; }
+    }
+    const el = /<text[^>]*>/.exec(emfToSvg(emf)!.svg)![0];
+    // (SVG 1.1 text-anchor: with direction rtl, "end" is the left edge, where TA_LEFT puts the reference point)
+    expect(el).toContain('direction="rtl"');
+    expect(el).toContain('text-anchor="end"');
+  });
+
+  it('orders a very long right-to-left text without running out of room', () => {
+    const long = `${WORD} `.repeat(40000);
+    const got = visualText(long, [...long].map(() => 1), true);
+    expect([...got.text].length).toBe([...long].length);
   });
 });
 

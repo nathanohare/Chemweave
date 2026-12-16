@@ -3255,13 +3255,27 @@ class CdxmlWriter {
       if (j === undefined) added.push({ k, i });
       else els[i] = heldEls?.[j] ?? null;
     });
-    // One the file holds that the drawing no longer has (a paste saved, then undone) is taken out,
-    // where its element is known.
-    const gone = new Set([...inFile.values()].flat().map((j) => heldEls?.[j]).filter((id): id is string => !!id));
-    if (gone.size) {
+    // One the file holds that the drawing no longer has (a paste saved, then undone; one left out of a picture's drawing
+    // with a hidden thing it names, withoutHidden) is taken out: found by its id, or, an element with no id of its own,
+    // by its XML as it was read (CDXML's chemical properties and bracketed groups need no id)
+    const left = [...inFile.values()].flat();
+    const gone = new Set(left.map((j) => heldEls?.[j]).filter((id): id is string => !!id));
+    const bare = new Map<string, number>();
+    for (const j of left) if (!heldEls?.[j]) { const xml = held[j].split('\u0000')[0]; bare.set(xml, (bare.get(xml) ?? 0) + 1); }
+    const tags = new Set([...bare.keys()].map((x) => /^<([^\s/>]+)/.exec(x)?.[1]));
+    if (gone.size || bare.size) {
+      const ser = bare.size ? new XMLSerializer() : null;
       for (const e of descendants(this.page)) {
-        if (!gone.has(e.getAttribute('id') ?? '') || !e.parentNode) continue;
-        gone.delete(e.getAttribute('id')!);
+        if (!e.parentNode) continue;
+        const id = e.getAttribute('id');
+        if (id && gone.has(id)) {
+          gone.delete(id);
+        } else if (ser && !id && tags.has(e.nodeName)) {
+          const xml = ser.serializeToString(e);
+          const n = bare.get(xml);
+          if (!n) continue;
+          if (n > 1) bare.set(xml, n - 1); else bare.delete(xml);
+        } else continue;
         e.parentNode.removeChild(e);
         this.changed = true;
       }

@@ -4,6 +4,7 @@
 
 import { Doc, frozenStereo } from '../model';
 import { figureHeld } from '../editor/frames';
+import { holdsRef } from '../io/extract-drawing';
 
 /** Hidden in the Selection Pane or Layers panel: its own Hide, or the ChemDraw object from PowerPoint it is part of (OleMark). */
 export const isHidden = (x: { hidden?: boolean; ole?: { hidden?: boolean } }): boolean => !!x.hidden || !!x.ole?.hidden;
@@ -39,18 +40,12 @@ export function withoutHidden(d: Doc): Doc {
   out.onlyHighlights = d.onlyHighlights;
   out.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
   // (a kept ChemDraw object, not drawn here, goes only with the shown things it names: one that names something
-  // left out is only meaningful with it, and one that names nothing here can't be told apart from hidden content)
+  // left out is only meaningful with it, and one that names nothing shown here (no names, or only names of things
+  // the drawing hasn't got) can't be told apart from hidden content)
   out.kept = out.kept.filter((k) => {
     const refs = Object.values(k.refs);
-    return refs.length > 0 && !refs.some((r) => holds(d, r) && !holds(out, r));
+    return refs.some((r) => holdsRef(out, r)) && !refs.some((r) => holdsRef(d, r) && !holdsRef(out, r));
   });
   return out;
 }
 
-/** Whether a drawing has the thing a kept ChemDraw object's reference names ("a12", "c3", "frag:a12": Doc.kept). */
-function holds(d: Doc, ref: string): boolean {
-  const bare = ref.startsWith('frag:') ? ref.slice(5) : ref;
-  const id = Number(bare.slice(1));
-  const m = ({ a: d.atoms, b: d.bonds, c: d.captions, r: d.arrows, s: d.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
-  return !!m?.has(id);
-}

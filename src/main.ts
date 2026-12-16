@@ -5734,9 +5734,10 @@ function copyMolfile(): Promise<void> {
 
 /** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
 function copyCdxmlText(): Promise<void> | void {
-  // (with nothing picked, what is shown: not a hidden figure or other hidden thing, as Copy As Molfile, withoutHidden)
+  // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
+  // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
   const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
-  const part = extractDrawing(sel ? doc : withoutHidden(doc), sel);
+  const part = sel ? embedDrawingOf(doc, sel) : extractDrawing(withoutHidden(doc), null);
   if (isEmpty(part)) { flash(WHY.copy); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
@@ -11346,7 +11347,8 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'copy-cdxml': () => {
     const d = activeStructureDoc();
     if (!d) { flash('Select a cell with a structure in it.'); return; }
-    return copyText(writeCdxml(d, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
+    // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out)
+    return copyText(writeCdxml(withoutHidden(d), { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {
     const d = activeStructureDoc();
@@ -13215,7 +13217,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'copy-cdxml': () => {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first, then Copy as CDXML Text.'); return; }
-    return copyText(writeCdxml(d, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
+    // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out)
+    return copyText(writeCdxml(withoutHidden(d), { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {
     const d = pickedFigureDoc();
