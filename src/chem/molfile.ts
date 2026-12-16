@@ -3,9 +3,9 @@
 // formula, mass and stereo come out right; "R"-type labels become dummy atoms.
 
 import { attachCode } from './attach-codes';
-import { Doc, isMetalAtom, joinValence, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
+import { Doc, isMetalAtom, joinValence, otherIsMetal, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
@@ -371,6 +371,26 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
 }
 
 /**
+ * Elements whose hydrogens the chemistry engine (RDKit) works out otherwise than a label states
+ * them: tin, whose first valence there is 2 (SnH4 read as SnH2), and the elements with no
+ * hydrogen rule here (hasImplicitH), lead, aluminium and the rest.
+ */
+const STATED_H = (z: number): boolean => z === 50 || (!hasImplicitH(z) && z !== 1);
+
+/**
+ * The valence to write for a label's atom that states its hydrogens (the H4 of PbH4) on an element
+ * whose hydrogens the engine works out otherwise (STATED_H): its bonds in the label (`used`) and
+ * those hydrogens; undefined for any other atom, one with no hydrogens written, or a count past the
+ * element's highest valence (left to the engine, which says what is wrong with it).
+ */
+function statedValence(ga: { z: number; hCount?: number; charge: number }, used: number, charge = ga.charge): number | undefined {
+  if (!ga.hCount || !STATED_H(ga.z)) return undefined;
+  const val = Math.round(used) + ga.hCount;
+  const max = maxValence(ga.z, charge);
+  return max !== undefined && val > max ? undefined : val;
+}
+
+/**
  * The valence to write for a bonded atom labelled with its element and the hydrogens it shows (N,
  * NH, CH on a structure) when the valence rule would give it another number of hydrogens: its
  * bonds and those hydrogens (`label` without a charge typed at its end, whose charge is in `charge`).
@@ -379,7 +399,14 @@ function labelZ(g: MiniGraph, z: number | undefined): number | undefined {
  */
 export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>): number | undefined {
   const shown = labelHydrogens(label, z);
-  if (shown === null || !hasImplicitH(z) || z === 1) return undefined;
+  if (shown === null || z === 1) return undefined;
+  // (tin, lead, aluminium: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
+  if (STATED_H(z) && shown) {
+    const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => b.order);
+    if (orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
+    return statedValence({ z, hCount: shown, charge }, orders.reduce((t, o) => t + o, 0));
+  }
+  if (!hasImplicitH(z)) return undefined;
   // (a ChemDraw file's label with no hydrogen count of its own: its hydrogens are the rule's, as ChemDraw reads it)
   const self = doc.atoms.get(id);
   if (self?.fileLabel && self.hByRule) return undefined;
@@ -518,7 +545,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     // (a dative bond takes none of the atom's valence, any other its order)
-    const k = L && i ? labelAtomAt(L.label, L.ext, i, dative.has(b.id) ? 0 : joinValence(b)) : null;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, dative.has(b.id) ? 0 : joinValence(b), otherIsMetal(doc, b, id)) : null;
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
@@ -909,11 +936,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (files && label && owner >= 0 && asGroup(g, label, labelZ(g, doc.atoms.get(owner)?.z))) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label });
     g.atoms.forEach((ga, k) => {
       const missing = ga.hCount !== undefined && hasImplicitH(ga.z) ? implicitHydrogens(ga.z, used[k], ga.charge) - ga.hCount : 0;
+      // (hydrogens written on an element the engine counts otherwise, PbH4 or SnH4: kept by its valence)
+      const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k]) : undefined;
       const ang = k * 2.4, r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       atoms.push({
         sym, x: laid ? laid[k].x : x0 + r * Math.cos(ang), y: laid ? laid[k].y : y0 + r * Math.sin(ang), charge: ga.charge, iso: ga.iso ?? 0, rad: missing === 1 ? 2 : missing === 2 ? 1 : 0,
-        ...(missing > 0 ? { val: Math.round(used[k]) + ga.hCount! } : {}), ...(k === 0 && map0 ? { map: map0 } : {}),
+        ...(missing > 0 ? { val: Math.round(used[k]) + ga.hCount! } : stated !== undefined ? { val: stated } : {}), ...(k === 0 && map0 ? { map: map0 } : {}),
       });
       map.push(k === 0 ? owner : -1);
       if (owner < 0 || g.atoms.length > 1) inLabel.push(base + k);
@@ -1034,7 +1063,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // the atom's valence is written (V2000 vvv, V3000 VAL=), and for the engine, as for a text box
     // read as chemistry, the hydrogens it lacks as a carbene (two) or radical (one).
     const fixed = new Map<number, { val: number; rad: number }>();
-    if (g.atoms.length > 1 && (a.group || NICKNAMES[a.label!])) {
+    const abbreviation = !!(a.group || NICKNAMES[a.label!]);
+    if (g.atoms.length > 1 && (abbreviation || g.atoms.some((ga) => ga.hCount && STATED_H(ga.z)))) {
       const used = g.atoms.map((_, k) => (k === 0 ? own : 0));
       // (a bond that meets another atom of the label, by its BeginAttach or EndAttach, counts on
       // that atom, not the first: F–CH2SiH2–Cl keeps both of the SiH2's hydrogens)
@@ -1044,9 +1074,18 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         const k = endOf(id, xb) - base;
         if (k > 0 && k < g.atoms.length) { const v = valenceOfBonds([kekule.get(xb.id) ?? xb.order]); used[0] -= v; used[k] += v; }
       }
-      for (const kb of kekulize(g)) { used[kb.a] += kb.order; used[kb.b] += kb.order; }
+      // (a coordination bond, order 9 in a saved file, takes none of either atom's valence)
+      const coordAt = g.atoms.map(() => 0);
+      for (const kb of kekulize(g)) { used[kb.a] += kb.order; used[kb.b] += kb.order; if (kb.order === 9) { coordAt[kb.a] += 9; coordAt[kb.b] += 9; } }
       g.atoms.forEach((ga, k) => {
-        if (ga.hCount === undefined || ga.dummy || !hasImplicitH(ga.z)) return;
+        if (ga.hCount === undefined || ga.dummy) return;
+        if (!hasImplicitH(ga.z) || ga.z === 50) {
+          // (hydrogens written on an element the engine counts otherwise, the SnH2 or PbH2 of a label: kept by its valence)
+          const v = statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0));
+          if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
+          if (!hasImplicitH(ga.z)) return;
+        }
+        if (!abbreviation) return;
         const missing = implicitHydrogens(ga.z, used[k], ga.charge + (k === qAt ? q : 0)) - ga.hCount;
         if (missing > 0) fixed.set(k, { val: Math.round(used[k]) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });

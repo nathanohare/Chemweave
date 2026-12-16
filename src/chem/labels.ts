@@ -2225,9 +2225,10 @@ export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGr
  * counted element (which of CF3's three F, or of a carboxylate's O2, can't be told either) and for
  * anything else (abbreviations, rings such as C6H5, a label read backwards), where the caller
  * keeps the label's first atom. `takes`: the valence the bond takes (0 for a dative bond); an atom
- * with no room for it is no answer either.
+ * with no room for it is no answer either. `toMetal`: the bond's other end is a metal (a P or S is
+ * then not held to its lowest valence: SOFT_DONORS).
  */
-export function labelAtomAt(label: string, ext: number, at: number, takes = 1): number | null {
+export function labelAtomAt(label: string, ext: number, at: number, takes = 1, toMetal = false): number | null {
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
   // (the graph first: it is null for a label too big to read, so the text is never spelled out past it)
   const g = labelGraph(label, ext);
@@ -2293,14 +2294,22 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1): 
   // (an atom with no room for the bond, the F of CF3 or the =O of CO2Me, takes none: the first atom does, as before)
   if (k > 0) {
     const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
-    const max = maxValence(g.atoms[k].z, g.atoms[k].charge);
+    // (a neutral P or S at its lowest valence is full, as a phosphine's P or a thioether's S: a bond drawn to
+    // the S of CH2SCH3 is not a sulfonium with an H more, it joins the first atom, as before; an S already
+    // past it, the SO2 of a sulfone, has room by its highest; a metal's line is left as it was: SOFT_DONORS)
+    const z = g.atoms[k].z;
+    const low = lowestValence(z);
+    const soft = SOFT_DONORS.has(z) && !g.atoms[k].charge && takes > 0 && !toMetal && low !== undefined && used <= low;
+    const max = soft ? low : maxValence(z, g.atoms[k].charge);
     if (max !== undefined && used + takes > max) return null;
   }
   return k;
 }
 
-/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O). (P and S have room for more bonds by maxValence, so a line to them stays their own bond.) */
+/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O). (P and S: SOFT_DONORS.) */
 const FULL_DONORS = new Set([7, 8]);
+/** Elements whose neutral atom is full at its lowest valence for a bond drawn to a later atom of a label (labelAtomAt): a phosphine's P, a thioether's S. (Only at or below that valence: the S of a sulfone has room by its highest. A metal's line to one is left as it was, its own bond: whether it is the lone pair given, as for N and O, is the maintainer's to decide.) */
+const SOFT_DONORS = new Set([15, 16]);
 
 /**
  * Which atom of a label a bond that meets its character `at` joins (labelAtomAt), and whether the
@@ -2320,7 +2329,7 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
       if (atom && FULL_DONORS.has(atom.z) && !atom.charge && labelAtomAt(label, ext - 1, at, 1) === null) return { k: d, gives: true };
     }
   }
-  return { k: labelAtomAt(label, ext, at, takes), gives: false };
+  return { k: labelAtomAt(label, ext, at, takes, toMetal), gives: false };
 }
 
 const groupGraphs = new Map<string, MiniGraph>();
