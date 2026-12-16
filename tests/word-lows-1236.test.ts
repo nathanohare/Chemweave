@@ -244,16 +244,17 @@ describe('wordShapePaths: a shape with more paths than are read', () => {
     const got = wordShapePaths(shape(tris(1) + big), 10, 10, { w: 100, h: 100 });
     expect(got?.length).toBe(2);
     expect(got![0].closed).toBe(true);
-    expect(got![1].closed).toBe(false);
+    // (it was to be closed: cut, and still closed, so a fill-only shape shows)
+    expect(got![1].closed).toBe(true);
     expect(got?.cut).toBe(true);
   });
   const hugePath = '<a:moveTo><a:pt x="0" y="0"/></a:moveTo>' + Array.from({ length: 40000 }, (_, i) => `<a:lnTo><a:pt x="${i % 100}" y="${(i * 7) % 100}"/></a:lnTo>`).join('') + '<a:close/>';
-  it('keeps a single path with more points than are read, cut after a whole segment and left open', () => {
+  it('keeps a single path with more points than are read, cut after a whole segment and kept closed', () => {
     const got = wordShapePaths(shape(hugePath), 10, 10, { w: 100, h: 100 });
     expect(got).not.toBeNull();
     expect(got!.length).toBe(1);
     expect(got!.cut).toBe(true);
-    expect(got![0].closed).toBe(false);
+    expect(got![0].closed).toBe(true);
     const n = got![0].pts.length;
     expect(n).toBeLessThanOrEqual(MAX_PATH_POINTS);
     expect(n).toBeGreaterThan(MAX_PATH_POINTS - 3);
@@ -278,7 +279,8 @@ describe('Word shapes read in a group: warnings and fills', () => {
     const shape = `<wps:wsp><wps:cNvPr id="3" name="Freeform 3"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 40, 30)}<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>`
       + `<a:path w="100" h="100"><a:moveTo><a:pt x="0" y="100"/></a:moveTo><a:lnTo><a:pt x="50" y="0"/></a:lnTo><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path><a:path w="100" h="100">${big}</a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>`;
     const { doc, warnings } = await readDocx(wordFile(inGroup(shape)), deps);
-    expect(boxes(doc.objects)).toHaveLength(1);
+    // (the triangle, and the closed path that was cut)
+    expect(boxes(doc.objects)).toHaveLength(2);
     expect(warnings.some((w) => w.includes('more detail than can be kept'))).toBe(true);
   });
 
@@ -287,7 +289,9 @@ describe('Word shapes read in a group: warnings and fills', () => {
     const line = '<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>';
     const shape = `<wps:wsp><wps:cNvPr id="3" name="Freeform 3"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 40, 30)}<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="100" h="100">${big}</a:path></a:pathLst></a:custGeom>${line}</wps:spPr><wps:bodyPr/></wps:wsp>`;
     const { doc, warnings } = await readDocx(wordFile(inGroup(shape)), deps);
-    expect(Object.values(doc.objects).some((o) => o.kind === 'drawing')).toBe(true);
+    // (closed, so a shape of its own, with the outline it has)
+    expect(boxes(doc.objects)).toHaveLength(1);
+    expect(boxes(doc.objects)[0].look?.frame).toBeGreaterThan(0);
     expect(warnings.some((w) => w.includes('more detail than can be kept'))).toBe(true);
   });
 
@@ -335,6 +339,8 @@ describe('Word shapes read in a group: the shape style\'s fill and line', () => 
   const shape = (words: string, prst: string, props: string, style: string) => `<wps:wsp><wps:cNvPr id="5" name="Shape 5"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 100, 40)}<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>${props}</wps:spPr>${style}`
     + `${words ? `<wps:txbx><w:txbxContent><w:p><w:r><w:t>${words}</w:t></w:r></w:p></w:txbxContent></wps:txbx>` : ''}<wps:bodyPr/></wps:wsp>`;
   const said = (w: string[]) => w.some((x) => x.includes('drawn shapes were left out'));
+  // (a freeform kept without the fill it asks for says so another way: it was not left out)
+  const saidUnfilled = (w: string[]) => w.some((x) => x.includes('had a fill that could not be read'));
 
   // the closed freeform
   it('reads no fill from a style reference with no index, and a line it has none of its own from none either', async () => {
@@ -353,7 +359,8 @@ describe('Word shapes read in a group: the shape style\'s fill and line', () => 
   it('leaves a freeform unfilled, and says so, when its style fill is one of the theme\'s background fills (index 1001 and up)', async () => {
     const { doc, warnings } = await readDocx(wordFile(inGroup(tri(3, 10, 10, '<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>', sty(' idx="1"', ' idx="1001"')))), deps);
     expect(boxes(doc.objects)[0].fill).toBeUndefined();
-    expect(said(warnings)).toBe(true);
+    expect(saidUnfilled(warnings)).toBe(true);
+    expect(said(warnings)).toBe(false);
   });
   it('says a freeform that is gone, as its fill is one that can not be read and it has no outline, was left out', async () => {
     const { doc, warnings } = await readDocx(wordFile(inGroup(tri(3, 10, 10, '<a:ln><a:noFill/></a:ln>', sty(' idx="0"', ' idx="1003"')))), deps);
