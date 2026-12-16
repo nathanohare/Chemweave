@@ -4,8 +4,9 @@
 
 import { groupFormula } from './group-formula';
 import { givenPairs } from './given-pairs';
-import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
-import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
+import { isMetalAtom, joinValence, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { valenceOfBonds } from './elements';
 import { graphSmilesOf } from './group-smiles';
 
 import { ligandByAbbr } from './ligands';
@@ -116,7 +117,14 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   const toMetal = (b: Bond) => { const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1); return !!o && isMetalAtom(o); };
   const others = bonds.filter((b) => !toMetal(b)).length;
   const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
-  const ext = bonds.map((b) => (donor && toMetal(b) ? 0 : b.order === 4 ? 1 : b.order));
+  // (a metal's line to a later atom of the label that gives its lone pair, the N of a chelating
+  // H2NCH2CH2: none of the label's valence, as the molfile writer and the valence check read it)
+  const all = valenceOfBonds(bonds.map((b) => (b.order === 4 ? 1 : b.order)));
+  const gives = (b: Bond) => {
+    const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    return !!at && !!a.label && !a.group && toMetal(b) && labelJoinAt(a.label, all, at, joinValence(b), true).gives;
+  };
+  const ext = bonds.map((b) => ((donor || gives(b)) && toMetal(b) ? 0 : b.order === 4 ? 1 : b.order));
   if (ext.length) return ext;
   // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)

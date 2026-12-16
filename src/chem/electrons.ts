@@ -20,7 +20,7 @@
 
 import { Doc, isMetalAtom, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
 import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, labelDonates, nameStandsForGroup, sameDonorAtoms } from './labels';
+import { NICKNAMES, atomLabelGraph, labelDonates, labelHeadGraph, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -602,8 +602,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0 }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
         continue;
       }
-      // (a contracted label is read by the group it keeps, not its text)
-      const g = atomLabelGraph(a, 0);
+      // (a contracted label is read by the group it keeps, not its text; a label written with its
+      // joining atom last, H2NCH2CH2 or HOCH2, from that atom, as labelDonates reads it: its C shares
+      // an electron, X, and a chelate's second line is the N's lone pair, L)
+      const g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(a.label, others);
       if (labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
       const head = g?.atoms[0];
       const low = head && !head.dummy ? lowestValence(head.z, (head.charge ?? 0) + a.charge) : undefined;

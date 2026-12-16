@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // Labels drawn out keep the stereo of the groups in them, and labels read in another order than
 // written join a bond where its character says. Coordinators #795 (from #190 and #1233).
 // Drawings are made up here in code. SMILES stereo is read by the OpenSMILES rules (OpenSMILES
@@ -8,10 +10,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { addNicknames, labelAtomAt, labelDonates, removeNickname } from '../src/chem/labels';
-import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { addNicknames, labelAtomAt, labelDonates, labelGraph, removeNickname, type MiniGraph } from '../src/chem/labels';
+import { expandSmiles, expandWithMolblock, miniSmiles, oneBondSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { writeMolFile } from '../src/io/chem-formats';
+import { groupStereoLoss, selectedGroup } from '../src/chem/group-smiles';
+import { countElectrons } from '../src/chem/electrons';
+import { labelTipBonds } from '../src/chem/label-tip';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -100,7 +107,8 @@ function ptPartners(doc: Doc): string[] {
   const atoms: { z?: number }[] = j.molecules[0].atoms.map((a: { z?: number }) => a);
   const z = (i: number) => atoms[i].z ?? 6;
   const pt = atoms.findIndex((a) => a.z === 78);
-  return (j.molecules[0].bonds as { atoms: number[] }[]).filter((b) => b.atoms.includes(pt)).map((b) => (z(b.atoms[0] === pt ? b.atoms[1] : b.atoms[0]) === 6 ? 'C' : z(b.atoms[0] === pt ? b.atoms[1] : b.atoms[0]) === 7 ? 'N' : 'O')).sort();
+  const sym: Record<number, string> = { 6: 'C', 7: 'N', 8: 'O', 15: 'P', 16: 'S', 17: 'Cl' };
+  return (j.molecules[0].bonds as { atoms: number[] }[]).filter((b) => b.atoms.includes(pt)).map((b) => sym[z(b.atoms[0] === pt ? b.atoms[1] : b.atoms[0])] ?? '?').sort();
 }
 
 describe('a label read from its last atom (H2NCH2CH2, HOCH2, MeOCH2CH2) joins a bond where its character says', () => {
@@ -170,5 +178,197 @@ describe('a label read from its last atom (H2NCH2CH2, HOCH2, MeOCH2CH2) joins a 
   // what gives a lone pair as written still does: ammonia, water, triethylamine written Et3N
   it('still reads NH3, H2O and Et3N on a metal as lone pairs given', () => {
     for (const label of ['NH3', 'H2O', 'Et3N', 'H2NCH2CH2NH2']) expect(labelDonates(label, 0)).toBe(true);
+  });
+});
+
+describe('review fixes: E/Z of a group inside a label', () => {
+  // (Z)-styryl, (Z)-phenylazo and (Z)-2-(2-furyl)vinyl, and (E)-styryl: an aryl on a double bond's end
+  // carries the bond's / or \ (OpenSMILES 3.9.4), so ClCH2 and the aryl are cis in the Z ones
+  const nicks: Record<string, string> = { Xzs: '/C=C\\c1ccccc1', Xes: '/C=C/c1ccccc1', Xaz: '/N=N\\c1ccccc1', Xfu: '/C=C\\c1ccco1', Xd: 'C/C=C/C=C\\C', Xcd: '/C=C\\C=C/C', Xcc: '/C(/C=C/C)=C/C', Xri: 'C/C=C1/CCC/C1=C/C' };
+  beforeAll(() => { addNicknames(nicks); });
+  afterAll(() => { for (const n of Object.keys(nicks)) removeNickname(n); });
+
+  for (const [label, wanted] of [['CH2Xzs', 'ClC/C=C\\c1ccccc1'], ['CH2Xes', 'ClC/C=C/c1ccccc1'], ['CH2Xaz', 'ClC/N=N\\c1ccccc1'], ['CH2Xfu', 'ClC/C=C\\c1ccco1']] as const) {
+    it(`draws ${label} on Cl out as ${wanted}`, () => {
+      const { doc, lab } = onCl(label);
+      expand(doc, lab);
+      expect(engine(doc).smiles).toBe(canon(wanted));
+    });
+  }
+
+  // The label's atoms in any order, and written from any of them (as oneBondSmiles writes a label
+  // joined at a later atom), give the same E and Z: each written SMILES compared, by the engine, with
+  // the group written by hand. A fixed seed, so a failure can be run again.
+  it('writes the same E/Z however the label\'s atoms are numbered and wherever its SMILES starts', () => {
+    let seed = 795;
+    const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const shuffled = (g: MiniGraph, keepFirst: boolean): MiniGraph => {
+      const perm = g.atoms.map((_, i) => i).slice(keepFirst ? 1 : 0);
+      for (let i = perm.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
+      const order = keepFirst ? [0, ...perm] : perm;
+      const at = new Map(order.map((old, i) => [old, i]));
+      return { atoms: order.map((i) => g.atoms[i]), bonds: g.bonds.map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) };
+    };
+    // (the CH2 the label joins by written as [CH2] when the SMILES starts elsewhere: no bond to the Cl)
+    for (const [label, joined, alone] of [
+      ['CH2Xd', 'ClCC/C=C/C=C\\C', '[CH2]C/C=C/C=C\\C'], ['CH2Xcd', 'ClC/C=C\\C=C/C', '[CH2]/C=C\\C=C/C'],
+      ['CH2Xcc', 'ClC/C(/C=C/C)=C/C', '[CH2]/C(/C=C/C)=C/C'], ['CH2Xri', 'ClCC/C=C1/CCC/C1=C/C', '[CH2]C/C=C1/CCC/C1=C/C'],
+      ['CH2Xzs', 'ClC/C=C\\c1ccccc1', '[CH2]/C=C\\c1ccccc1'],
+    ] as const) {
+      const g = labelGraph(label, 1)!;
+      const bad: string[] = [];
+      for (let t = 0; t < 200; t++) {
+        const first = miniSmiles(shuffled(g, true));
+        if (canon('Cl' + first) !== canon(joined)) bad.push(first);
+        const any = miniSmiles(shuffled(g, false));
+        if (canon(any) !== canon(alone)) bad.push(any);
+      }
+      expect([label, bad.slice(0, 3)]).toEqual([label, []]);
+    }
+  });
+});
+
+describe('review fixes: Contract Label and Define Abbreviation refuse a label whose group has stereo', () => {
+  const nicks: Record<string, string> = { Xpa: '[C@@H](C)c1ccccc1', Xvb: '/C=C\\C' };
+  beforeAll(() => { addNicknames(nicks); });
+  afterAll(() => { for (const n of Object.keys(nicks)) removeNickname(n); });
+
+  // Cl–C–(label): the drawn C and the label selected, the group the two commands would fold into
+  // one label, whose SMILES (selectedGroup) has no stereo marks
+  const group = (label: string) => {
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.edit('d', () => {
+      const cl = doc.addAtom(0, 0, 17), c = doc.addAtom(20, 0, 6), l = doc.addAtom(40, 0, 6, { label });
+      doc.addBond(cl.id, c.id, 1, 'solid');
+      doc.addBond(c.id, l.id, 1, 'solid');
+      ids = [c.id, l.id];
+    });
+    return { doc, ids };
+  };
+  it('refuses a group holding CH2Xpa, OXpa or Xvb, and still contracts CH2Ph', () => {
+    for (const label of ['CH2Xpa', 'OXpa', 'Xvb']) {
+      const { doc, ids } = group(label);
+      expect('error' in selectedGroup(doc, ids)).toBe(false);
+      expect(groupStereoLoss(doc, ids)).toMatch(/stereochemistry/);
+    }
+    // (a contracted label whose own group has stereo, from a file: the same)
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.edit('d', () => {
+      const cl = doc.addAtom(0, 0, 17), c = doc.addAtom(20, 0, 6), l = doc.addAtom(40, 0, 6, { label: 'Y', group: '[C@H](C)c1ccccc1' });
+      doc.addBond(cl.id, c.id, 1, 'solid'); doc.addBond(c.id, l.id, 1, 'solid');
+      ids = [c.id, l.id];
+    });
+    expect(groupStereoLoss(doc, ids)).toMatch(/stereochemistry/);
+    const plain = group('CH2Ph');
+    expect(groupStereoLoss(plain.doc, plain.ids)).toBeNull();
+  });
+});
+
+describe('review fixes: labels on a metal written with the joining atom last', () => {
+  /** A Pt with a label joined by one line per attach character (undefined: no character given). */
+  const onPt = (label: string, attach: (number | undefined)[]) => {
+    const doc = new Doc();
+    let pt = 0, lab = 0;
+    doc.edit('d', () => {
+      const p = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label });
+      for (const at of attach) doc.addBond(p.id, l.id, 1, 'solid', at !== undefined ? { endAttach: at } : {});
+      pt = p.id; lab = l.id;
+    });
+    return { doc, pt, lab };
+  };
+
+  // The rule: a single line to a heteroatom that is full with the label's own bonds and hydrogens
+  // (the N of H2NCH2CH2, the Cl of ClCH2CH2, the S of MeSCH2) joins the label at the carbon it is read
+  // from, so 2-aminoethyl, 2-chloroethyl and (methylthio)methyl are σ-alkyls: one X ligand, Pt(I),
+  // 11 electrons by either count (Crabtree, The Organometallic Chemistry of the Transition Metals,
+  // 6th ed., section 2.4, covalent and ionic counting). Exact masses from the IUPAC atomic masses
+  // (C 12, H 1.007825, N 14.003074, O 15.994915, S 31.972071, Cl 34.968853, Pt 194.964792):
+  // C2H6NPt 239.0148, CH3OPt 225.9832, CH3SPt 241.9603, C2H4ClPt 257.9649, C2H5SPt 255.9760.
+  it('counts a single line to H2NCH2CH2, HOCH2, H3CO, H3CS, ClCH2CH2, MeSCH2 or H2N(CH2)2 as one X', () => {
+    for (const [label, at, partner, mass] of [
+      ['H2NCH2CH2', undefined, 'C', 239.0148], ['H2NCH2CH2', 2, 'C', 239.0148], ['H2N(CH2)2', undefined, 'C', 239.0148],
+      ['HOCH2', undefined, 'C', 225.9832], ['H3CO', undefined, 'O', 225.9832], ['H3CS', undefined, 'S', 241.9603],
+      ['ClCH2CH2', undefined, 'C', 257.9649], ['ClCH2CH2', 1, 'C', 257.9649], ['MeSCH2', 2, 'C', 255.9760],
+    ] as const) {
+      const { doc, pt, lab } = onPt(label, [at]);
+      const c = countElectrons(doc, pt)[0];
+      expect([label, at, c.oxidation, c.electrons, c.l, c.x]).toEqual([label, at, 1, 11, 0, 1]);
+      expect([label, ptPartners(doc)]).toEqual([label, [partner]]);
+      expect(engine(doc).mass).toBeCloseTo(mass, 3);
+      expect(labelTipBonds(doc, doc.atoms.get(lab)!)).toEqual([1]);
+    }
+  });
+
+  // Chelates: the CH2's own bond (X) and the donor's lone pair (L), Pt(I), 13 electrons (Crabtree,
+  // 6th ed., sections 2.4 and 4.2: amines, phosphines and thioethers are L donors). Masses as above
+  // with P 30.973762: C2H6NPt 239.0148, C14H14PPt 408.0481, C13H12PPt 394.0325, C3H7SPt 269.9916;
+  // with a hydrogen on the P or S they would be 409.0559 and 270.9995.
+  it('counts and writes a chelating H2NCH2CH2, H2N(CH2)2, Ph2PCH2CH2, CH2PPh2 or MeSCH2CH2 as X and L', () => {
+    for (const [label, cAt, dAt, donor, mass] of [
+      ['H2NCH2CH2', 7, 2, 'N', 239.0148], ['H2N(CH2)2', 8, 2, 'N', 239.0148], ['Ph2PCH2CH2', 7, 3, 'P', 408.0481],
+      ['CH2PPh2', 0, 3, 'P', 394.0325], ['MeSCH2CH2', 6, 2, 'S', 269.9916],
+    ] as const) {
+      // (attach 0 is read as no character given, the label's first atom: so for CH2PPh2 the C line has none)
+      const { doc, pt, lab } = onPt(label, [cAt || undefined, dAt]);
+      const c = countElectrons(doc, pt)[0];
+      expect([label, c.oxidation, c.electrons, c.l, c.x]).toEqual([label, 1, 13, 1, 1]);
+      expect([label, ptPartners(doc)]).toEqual([label, ['C', donor].sort()]);
+      expect(engine(doc).mass).toBeCloseTo(mass, 3);
+      expect([label, labelTipBonds(doc, doc.atoms.get(lab)!)]).toEqual([label, [1, 0]]);
+    }
+  });
+
+  // benzyloxy written PhCH2O, a line drawn at its C: read from its O, the CH2's hydrogens are not on
+  // the atom that character shows, so the line stays on the O (C7H7OPt, 302.0145), never a
+  // 1-phenylethanol skeleton
+  it('keeps a line at the C of PhCH2O on its O', () => {
+    expect(labelAtomAt('PhCH2O', 1, 2, 1)).toBeNull();
+    const { doc } = onPt('PhCH2O', [2]);
+    const m = RDKit.get_mol(writeMolFile(doc).text);
+    const r = { smiles: m.get_smiles(), mass: JSON.parse(m.get_descriptors()).exactmw };
+    m.delete();
+    expect(r.smiles).toBe(canon('[Pt]OCc1ccccc1'));
+    expect(r.mass).toBeCloseTo(302.0145, 3);
+  });
+
+  // isocyanides, R–N≡C, however written, are L ligands by their terminal C (Crabtree, 6th ed.,
+  // section 4.1); an isocyanomethyl or cyanomethyl group (CH2NC, NCCH2) and cyanide are X
+  it('reads every isocyanide label as giving a lone pair', () => {
+    for (const label of ['CH3NC', 'H3CNC', 'MeNC', 'C2H5NC', 'EtNC', 'Me3SiNC', 'PhNC', 'tBuNC', 'CyNC', 'CNMe', 'CNCH3', 'CNPh', 'CNtBu']) expect([label, labelDonates(label, 0)]).toEqual([label, true]);
+    for (const label of ['CH2NC', 'NCCH2', 'CN', 'NC']) expect([label, labelDonates(label, 0)]).toEqual([label, false]);
+  });
+});
+
+describe('review fixes: edge cases of the stereo kept in a label', () => {
+  const nicks: Record<string, string> = { Xva: '/C=C/C', Xq: '[C@@H](C)c1ccccc1' };
+  beforeAll(() => { addNicknames(nicks); });
+  afterAll(() => { for (const n of Object.keys(nicks)) removeNickname(n); });
+
+  // a label with no bond: the / on the bond it would join by has nothing to stand on and is taken off
+  it('takes the mark on the joining bond off a label with no bond', () => {
+    const doc = new Doc();
+    let lab = 0;
+    doc.edit('d', () => { lab = doc.addAtom(0, 0, 6, { label: 'Xva' }).id; });
+    const smi = expandSmiles(doc, lab, oneBondSmiles(doc, doc.atoms.get(lab)!)!);
+    expect(smi.startsWith('/')).toBe(false);
+    expect(canon(smi)).toBe(canon('C=CC'));
+  });
+
+  // a contracted label from a file whose group has stereo: the note says what is kept (Expand Label
+  // draws it) and what isn't (saved files while it stays a label), and Expand Label draws it
+  it('notes a file\'s abbreviation with stereo as drawn out by Expand Label', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const cl = doc.addAtom(0, 0, 17), l = doc.addAtom(20, 0, 6, { label: 'Xq', group: '[C@@H](C)c1ccccc1' });
+      doc.addBond(cl.id, l.id, 1, 'solid');
+    });
+    const back = readCdxml(writeCdxml(doc));
+    const note = (back.stats.notes ?? []).find((n) => n.includes('Xq'));
+    expect(note).toMatch(/Expand Label draws it out with its R\/S and E\/Z/);
+    const lab = [...back.doc.atoms.values()].find((a) => a.label === 'Xq')!.id;
+    expand(back.doc, lab);
+    expect(engine(back.doc).smiles).toBe(canon('Cl[C@@H](C)c1ccccc1'));
   });
 });

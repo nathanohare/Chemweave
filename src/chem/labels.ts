@@ -81,22 +81,55 @@ export const L_LIGAND_NAMES = L_LIGANDS;
 export function labelDonates(label: string, others = 0, graph?: MiniGraph | null): boolean {
   // (`graph`: what the label stands for when that isn't read from its text, a contracted label's own group)
   if (!graph && L_LIGANDS.has(label)) return true;
-  let g = graph ?? labelGraph(label, 0);
-  // A label written with its joining atom last, read from there once bonded (H2NCH2CH2 and HOCH2 from
-  // their C, H3CO from its O): read on its own its first atom is another one (the N, the O, the C)
-  // and a later atom is left short of bonds, so the label is a group joined at that end, and the atom
-  // that end reads first is the one that gives the pair or not (coordinators #795, from #1233)
-  if (!graph && g) {
-    const joined = labelGraph(label, others + 1);
-    const a0 = g.atoms[0], j0 = joined?.atoms[0];
-    if (joined && a0 && j0 && (a0.z !== j0.z || (a0.hCount ?? 0) !== (j0.hCount ?? 0)) && shortLater(g, buildLabel(label, 0).written)) g = joined;
-  }
+  // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
+  // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
+  if (!graph && isocyanideLabel(label)) return true;
+  const g = graph ?? labelHeadGraph(label, others);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy) return false;
   const low = lowestValence(head.z, head.charge);
   if (low === undefined) return false;
   const orders = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
   return valenceOfBonds(orders, head.z) + (head.hCount ?? 0) + others >= low;
+}
+
+/**
+ * A label's graph read from the atom it joins a metal by (labelDonates, the electron count): as
+ * written, or, for a label written with its joining atom last, read from there once bonded
+ * (H2NCH2CH2 and HOCH2 from their C, H3CO from its O). Read on its own such a label's first atom is
+ * another one (the N, the O, the C) and a later atom is left short of bonds, so the label is a group
+ * joined at that end, and the atom that end reads first is the one that gives a pair or shares an
+ * electron (coordinators #795, from #1233). `others`: the label's bonds to atoms that aren't metals.
+ */
+export function labelHeadGraph(label: string, others = 0): MiniGraph | null {
+  const g = labelGraph(label, 0);
+  if (!g) return g;
+  const joined = labelGraph(label, others + 1);
+  const a0 = g.atoms[0], j0 = joined?.atoms[0];
+  return joined && a0 && j0 && (a0.z !== j0.z || (a0.hCount ?? 0) !== (j0.hCount ?? 0)) && shortLater(g, buildLabel(label, 0).written) ? joined : g;
+}
+
+/**
+ * Is the label an isocyanide, R–N≡C, written with its C last (MeNC, H3CNC, C2H5NC, Me3SiNC, PhNC)
+ * or first (CNMe, CNPh): an N then a C with nothing on it, and a whole alkyl, aryl or silyl group R
+ * on the N's other side (not CH2NC, an isocyanomethyl group joined by its CH2)? Its terminal C gives
+ * a metal its lone pair (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed.,
+ * section 4.1: isocyanides, CNR, are L ligands like CO).
+ */
+export function isocyanideLabel(label: string): boolean {
+  const m = /^(.+)NC$/.exec(label) ?? /^CN(.+)$/.exec(label);
+  const r = m?.[1];
+  if (!r || /[+\-−]|^H\d*$/.test(r)) return false;
+  const g = labelGraph(r, 1);
+  const head = g?.atoms[0];
+  if (!g || !head || head.dummy || (head.z !== 6 && head.z !== 14)) return false;
+  // (R whole: its first atom, written as an element, full with the bond to the N, and no atom written
+  // in it left short; an abbreviation's atoms, Me or Ph, take the hydrogens their SMILES gives them)
+  const written = buildLabel(r, 1).written;
+  const low = lowestValence(head.z, head.charge);
+  const own = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), head.z) + (head.hCount ?? 0) + 1;
+  if (written?.has(0) && !head.aromatic && (low === undefined || own < low)) return false;
+  return !shortLater(g, written);
 }
 
 /**
@@ -2427,7 +2460,12 @@ function asRead(label: string, ext: number, at: number, toks: Token[]): number |
   const t = toks[hit];
   if (!pos || !t || t.kind !== 'el' || t.at === undefined) return null;
   const i = pos.get(t.at);
-  return i === undefined || i < 0 ? null : i;
+  if (i === undefined || i < 0) return null;
+  // (an element whose hydrogens, written after it or at the label's start before it, went on another
+  // atom as the label was read, PhCH2O read from its O, is not the atom its character shows: none)
+  const hs = [toks[hit + 1], hit === 1 ? toks[0] : undefined];
+  for (const h of hs) if (t.text !== 'H' && h && h.kind === 'el' && h.text === 'H' && h.at !== undefined && pos.get(h.at) !== i) return null;
+  return i;
 }
 
 /** labelAtomAt for a label read as written, atom for atom in the order of its text: the atom, or null. */
@@ -2491,15 +2529,24 @@ function asSpelled(at: number, g: MiniGraph, toks: Token[]): number | null {
   return k < 0 ? null : k;
 }
 
-/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O). (P and S have room for more bonds by maxValence, so a line to them stays their own bond.) */
+/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O). */
 const FULL_DONORS = new Set([7, 8]);
+/**
+ * P and S have room for more bonds by maxValence, but a neutral P with its three bonds (a phosphine's)
+ * or S with its two (a thioether's) on a chelate's arm gives a metal its lone pair along a line drawn
+ * to it, as an amine's N does (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th
+ * ed., section 4.2: phosphines; thioethers are L ligands too): the P of Ph2PCH2CH2 or the S of
+ * MeSCH2CH2 joined to the metal by its CH2 too.
+ */
+const PAIR_DONORS = new Map([[15, 3], [16, 2]]);
 
 /**
  * Which atom of a label a bond that meets its character `at` joins (labelAtomAt), and whether the
  * bond gives a metal that atom's lone pair. A single line from a metal to a later N or O that is full
  * with the label's own bonds and hydrogens, the N of CH2NH2 or the O of CH2O, is the atom's lone pair
  * given to the metal (Miessler, Inorganic Chemistry, 5th ed., ch. 9: amines and carbonyl O are
- * σ-donors): it takes none of the label's valence, so the label is read without it (`ext` less one).
+ * σ-donors), and on a chelate's arm a later P with three bonds or S with two (PAIR_DONORS): it takes
+ * none of the label's valence, so the label is read without it (`ext` less one).
  * `ext`: the label's valence with this bond; `takes`: the valence the bond takes (0 for a dative one);
  * `toMetal`: the bond's other end is a metal and the label's own first atom isn't one (a metal-first
  * label, CuNH2, joins a metal at its metal, as the molfile writer joins it).
@@ -2508,8 +2555,15 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
   if (toMetal && takes === 1 && ext >= 1) {
     const d = labelAtomAt(label, ext - 1, at, 0);
     if (d) {
-      const atom = labelGraph(label, ext - 1)?.atoms[d];
-      if (atom && FULL_DONORS.has(atom.z) && !atom.charge && labelAtomAt(label, ext - 1, at, 1) === null) return { k: d, gives: true };
+      const g = labelGraph(label, ext - 1);
+      const atom = g?.atoms[d];
+      const full = (z: number) => {
+        const n = PAIR_DONORS.get(z);
+        // (only as a chelate's arm, the label joined by another bond too: a lone line to the S of
+        // CH2SCH3 stays the S's own bond, as the label's first atom would be left short without it)
+        return n !== undefined && ext >= 2 && !atom!.aromatic && valenceOfBonds(g!.bonds.filter((b) => b.a === d || b.b === d).map((b) => b.order), z) + (atom!.hCount ?? 0) === n;
+      };
+      if (atom && !atom.charge && ((FULL_DONORS.has(atom.z) && labelAtomAt(label, ext - 1, at, 1) === null) || full(atom.z))) return { k: d, gives: true };
     }
   }
   return { k: labelAtomAt(label, ext, at, takes), gives: false };

@@ -273,17 +273,20 @@ function doubleBondMarks(g: MiniGraph, nbrs: { to: number; order: number }[][], 
     const written = parent[n] === a ? side : -side;
     marks.set(parent[n] === a ? `${a}-${n}` : `${n}-${a}`, written > 0 ? '/' : '\\');
   };
+  // each end's neighbours that a mark can go on: single bonds written parent to child (not ring
+  // closures, and not a bond between two aromatic atoms), or the first atom's joining bond; an aryl
+  // on a double bond's end takes one (the phenyl of a styryl, /C=C\\c1ccccc1)
+  const ends = (at: number, other: number): (number | 'ext')[] => {
+    const out: (number | 'ext')[] = nbrs[at].filter((x) => x.to !== other && x.order === 1 && !(g.atoms[at].aromatic && g.atoms[x.to].aromatic) && (parent[x.to] === at || parent[at] === x.to)).map((x) => x.to);
+    if (at === root && parent[at] < 0) out.push('ext');
+    return out;
+  };
+  // the double bonds with their two ends (a, b) and the neighbours (x of a, y of b) their E/Z names
+  const todo: { a: number; b: number; x: number | 'ext'; y: number | 'ext'; same: boolean; ea: (number | 'ext')[]; eb: (number | 'ext')[] }[] = [];
   for (let a = 0; a < g.atoms.length; a++) {
     for (const d of g.atoms[a].dbl ?? []) {
       const b = nbrs[a].find((x) => x.order === 2 && g.atoms[x.to].sid === d.to)?.to;
       if (b === undefined) continue;
-      // each end's neighbours that a mark can go on: single bonds written parent to child (not ring
-      // closures), or the first atom's joining bond
-      const ends = (at: number, other: number): (number | 'ext')[] => {
-        const out: (number | 'ext')[] = nbrs[at].filter((x) => x.to !== other && x.order === 1 && !g.atoms[x.to].aromatic && (parent[x.to] === at || parent[at] === x.to)).map((x) => x.to);
-        if (at === root && parent[at] < 0) out.push('ext');
-        return out;
-      };
       // (the bond the group joins by: its one neighbour from outside the group's SMILES, or for the first atom the bond the label joins by)
       const find = (at: number, r: StereoRef): number | 'ext' | null => {
         if (r === 'H') return null;
@@ -295,20 +298,44 @@ function doubleBondMarks(g: MiniGraph, nbrs: { to: number; order: number }[][], 
       if (x === null || y === null) continue;
       const ea = ends(a, b), eb = ends(b, a);
       if (!ea.length || !eb.length) continue;
-      // the side of x: from a mark already on one of a's bonds (a conjugated diene's middle bond), else set
-      // (a neighbour other than x is on x's other side)
-      const sideAt = (at: number, list: (number | 'ext')[], ref: number | 'ext'): number => {
-        for (const n of list) { const s = sideOf(at, n); if (s) return n === ref ? s : -s; }
-        return 0;
-      };
-      let sx = sideAt(a, ea, x);
-      if (!sx) { sx = 1; const n = ea.includes(x) ? x : ea[0]; setSide(a, n, n === x ? sx : -sx); }
-      const want = d.same ? sx : -sx;
-      // (a clash with a mark already there, round a ring or a cross-conjugated system, is left as it is)
-      if (sideAt(b, eb, y)) continue;
-      const n = eb.includes(y) ? y : eb[0];
-      setSide(b, n, n === y ? want : -want);
+      todo.push({ a, b, x, y, same: d.same, ea, eb });
     }
+  }
+  // the side of neighbour ref of atom at, from a mark already on one of at's bonds (a conjugated
+  // diene's middle bond); a neighbour other than ref is on ref's other side
+  const sideAt = (at: number, list: (number | 'ext')[], ref: number | 'ext'): number => {
+    for (const n of list) { const s = sideOf(at, n); if (s) return n === ref ? s : -s; }
+    return 0;
+  };
+  const put = (at: number, list: (number | 'ext')[], ref: number | 'ext', side: number) => {
+    const n = list.includes(ref) ? ref : list[0];
+    setSide(at, n, n === ref ? side : -side);
+  };
+  for (const t of todo) {
+    const sx = sideAt(t.a, t.ea, t.x), sy = sideAt(t.b, t.eb, t.y);
+    // (an end already marked by another double bond, in a conjugated system, gives the other end its side)
+    if (sx && !sy) put(t.b, t.eb, t.y, t.same ? sx : -sx);
+    else if (!sx && sy) put(t.a, t.ea, t.x, t.same ? sy : -sy);
+    else if (!sx && !sy) { put(t.a, t.ea, t.x, 1); put(t.b, t.eb, t.y, t.same ? 1 : -1); }
+  }
+  // Every double bond read back from the marks as written: one that comes out other than its E or Z
+  // (marks that clash round a ring or a cross-conjugated system, or two marks on one atom's bonds on
+  // the same side) means none are written: the group is drawn with its double bonds' E/Z unknown, never wrong
+  const sides = (at: number, list: (number | 'ext')[]): Map<number | 'ext', number> => {
+    const m = new Map<number | 'ext', number>();
+    for (const n of list) { const s = sideOf(at, n); if (s) m.set(n, s); }
+    return m;
+  };
+  const sideFrom = (m: Map<number | 'ext', number>, ref: number | 'ext'): number | null => {
+    if (!m.size) return 0;
+    const vals = [...m.values()];
+    if (vals.length > 1 && new Set(vals).size < vals.length) return null;
+    const [n, s] = [...m.entries()][0];
+    return n === ref ? s : m.has(ref) ? m.get(ref)! : -s;
+  };
+  for (const t of todo) {
+    const sx = sideFrom(sides(t.a, t.ea), t.x), sy = sideFrom(sides(t.b, t.eb), t.y);
+    if (sx === null || sy === null || !sx || !sy || (t.same ? sx !== sy : sx !== -sy)) return { marks: new Map(), lead: '' };
   }
   return { marks, lead };
 }
