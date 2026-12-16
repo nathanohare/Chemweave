@@ -73,7 +73,7 @@ import { pageTotals, paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -7757,7 +7757,7 @@ async function matchFocalPoints(): Promise<void> {
   // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
   const frags = (picked.size ? doc.fragments() : editor.wholeDrawingFragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
-  if (!picked.size && editor.structuresLocked) { flash(WHY.locked); return; }
+  if (!picked.size && editor.structuresLocked) { flash(LOCKED_WHY); return; }
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
   const ref = focalReference(doc, own)!;
   const others = frags.filter((f) => f !== ref);

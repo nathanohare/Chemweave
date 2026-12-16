@@ -114,7 +114,7 @@ import { BEND, BRUSH, ROTATE, handleCursor, turnedHandleCursor, pointerFor } fro
 import { flatten, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
 import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '../chem/perspective';
 import type { TextEditing } from '../text/editing';
-import { WHY } from './can-run';
+import { WHY, LOCKED_WHY } from './can-run';
 
 export type Tool =
   /** `lasso`: drag round what to select, freehand, instead of a box. */
@@ -7454,7 +7454,7 @@ export class Editor {
     // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
     const ids = this.sel.atoms.size ? this.sel.atoms : this.shownAtoms();
     // (an empty list would mean every atom, the hidden ones too)
-    if (!this.sel.atoms.size && this.structuresLocked) return WHY.locked;
+    if (!this.sel.atoms.size && this.structuresLocked) return LOCKED_WHY;
     if (!this.sel.atoms.size && ![...ids].length) return 'No chain ends here: a chain end is a plain carbon with one bond.';
     this.doc.edit('Show/Hide Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, ids, this.options.methylStyle); });
     if (!r.count) return 'No chain ends here: a chain end is a plain carbon with one bond.';
@@ -7480,7 +7480,7 @@ export class Editor {
     // (nothing selected: the structures that are shown, never one hidden in the Selection Pane; an empty list would mean every atom)
     const picked = this.sel.atoms.size > 0;
     const ids = picked ? [...this.sel.atoms] : this.shownAtoms();
-    if (!ids.length) return this.structuresLocked && !picked ? WHY.locked : WHY.hydrogens;
+    if (!ids.length) return this.structuresLocked && !picked ? LOCKED_WHY : WHY.hydrogens;
     let r = { removed: 0, added: 0 };
     // (with nothing selected only the H atoms that don't matter are hidden, as before: none are drawn)
     this.doc.edit('Show/Hide Explicit Hydrogens', () => {
