@@ -189,6 +189,14 @@ export interface Cell {
    * formula in the cell makes it an ordinary one.
    */
   array?: { rows: number; cols: number };
+  /**
+   * A picture placed in the cell in an Excel file (or another of Excel's rich values): the cell's
+   * pointer (vm) to it in the workbook's kept rich values, and what the cell held when read
+   * (`input`), saved back with the cell while it still holds that (or, read with a formula, a
+   * formula). It goes with the cell as the cell moves or is formatted; anything typed, pasted or
+   * filled in is a new cell without it (xlsx-rich.ts).
+   */
+  rich?: { vm: number; input?: string };
 }
 
 /** A property column: every row from `firstRow` down to the end of the table works out this formula. */
@@ -352,7 +360,7 @@ function sameCell(a: Cell | undefined, b: Cell | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   return (a.input || undefined) === (b.input || undefined) && a.structure === b.structure && a.link === b.link && a.compound === b.compound && sameStyle(a.style, b.style) && sameRuns(a.runs, b.runs)
-    && a.array?.rows === b.array?.rows && a.array?.cols === b.array?.cols;
+    && a.array?.rows === b.array?.rows && a.array?.cols === b.array?.cols && a.rich === b.rich;
 }
 
 /** Two styles merged, the second's settings winning. */

@@ -403,13 +403,6 @@ export interface RingLayout {
   guessed?: Set<number>;
 }
 
-/**
- * The bonds as a chair or boat drew them wavy, to show a group whose face was not given (each
- * bond object as the drawing holds it: one changed since, or a wavy bond drawn by hand, is not
- * here). Drawn flat again, these are plain bonds again.
- */
-const shapeWavies = new WeakSet<Bond>();
-
 const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
 
 /**
@@ -432,6 +425,13 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
   // face by facesOf): plain now, its group's bond or the shape shows it. Only where a group's
   // plain single bond can show that face as a wedge (the flat drawing, and what the engine is
   // shown for a chair): a thiane S-oxide's =O can't, so its ring bond keeps showing it.
+  // A ring drawn as a chair or boat redrawn flat (as the engine is shown it) reads such an atom by
+  // its =O's face too, which the shape shows (and a turn in 3-D keeps): the ring bond's stereo
+  // bond, drawn for the flat ring and kept on the shape, can read the other way there (a boat's
+  // bow atom has its three bonds in a fan), so it is drawn again for the flat ring from the face
+  // (coordinators #795, from #393).
+  const fromShape = view === 'flat' && shownAs(doc, vr) !== null;
+  const redrawn = new Set<number>();
   for (const bid of ringBonds(doc, vr.ring)) {
     const b = doc.bonds.get(bid)!;
     const at = stereoAnchor(doc, b);
@@ -439,9 +439,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     const shown = vr.subs.some((x) => {
       if (x.at !== at || (faces.get(x.first) ?? 0) === 0) return false;
       const sb = doc.bonds.get(x.bond)!;
-      return sb.order === 1 && !outsideValence(sb);
+      return (sb.order === 1 || (fromShape && !sb.faceGuessed)) && !outsideValence(sb);
     });
-    if (shown) bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 });
+    if (shown) { bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 }); redrawn.add(bid); }
   }
   if (view === 'flat') {
     vr.ring.forEach((_, i) => ringAt.push({ x: centre.x + L * HEXAGON[pos[i]].x, y: centre.y + L * HEXAGON[pos[i]].y }));
@@ -464,7 +464,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         const f = b.order === 1 && !outsideValence(b) && real.has(id) ? faces.get(x.first) ?? 0 : 0;
         // (a wavy bond the chair or boat put on a group of no given face is a plain bond again on
         // the flat ring, which says the same; one drawn wavy by hand stays wavy)
-        const shapeWavy = b.display === 'wavy' && shapeWavies.has(b);
+        const shapeWavy = wavyFromShape(b);
         const display: BondDisplay = f === 0 ? (wedgeFrom(doc, b, id) || shapeWavy ? 'solid' : b.display) : f * nz > 0 ? 'wedge' : 'hashWedge';
         // a wedge that starts at the substituent shows the substituent's own stereocentre: it is
         // moved to another of that centre's bonds (below, once the atoms are placed) so this bond
@@ -491,7 +491,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       for (const [j, k] of [[(i + 1) % n, (i + n - 1) % n], [(i + n - 1) % n, (i + 1) % n]]) {
         const rb = ringBondTo(j);
         // (a single bond whose far end shows no centre of its own with it)
-        if (!rb || rb.order !== 1 || outsideValence(rb) || bonds.has(rb.id) || wedgeFrom(doc, rb, vr.ring[j])) continue;
+        if (!rb || rb.order !== 1 || outsideValence(rb) || (bonds.has(rb.id) && !redrawn.has(rb.id)) || wedgeFrom(doc, rb, vr.ring[j])) continue;
         // the O toward the viewer (w = 1) or away, with the ring in the page, has the handedness
         // of ring atom j toward the viewer (v = 1) or away with the O in the page when
         // v · (B × O) = w · (A × B), A and B the two ring neighbours (all from the ring atom)
@@ -683,10 +683,9 @@ function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: Bon
 /** Put a layout into the drawing. Call inside an edit. */
 export function applyLayout(doc: Doc, lay: RingLayout): void {
   for (const [id, m] of lay.moves) doc.updateAtom(id, { x: m.x, y: m.y, depth: m.depth });
-  for (const [id, { wavyFromShape, ...b }] of lay.bonds) {
-    doc.updateBond(id, b);
-    if (wavyFromShape) { const now = doc.bonds.get(id); if (now) shapeWavies.add(now); }
-  }
+  // (a wavy bond the shape drew is marked on the bond, so undo, copy and a save keep it: drawn flat
+  // again after any of them it is a plain bond again; coordinators #795, from #393)
+  for (const [id, { wavyFromShape: fromShape, ...b }] of lay.bonds) doc.updateBond(id, fromShape ? { ...b, shapeWavy: true } : b);
   // (kept on the bond, so a recolor, undo, copy or save keeps it; review of PR #1083)
   for (const id of lay.guessed ?? []) if (doc.bonds.get(id) && !doc.bonds.get(id)!.faceGuessed) doc.updateBond(id, { faceGuessed: true });
 }
@@ -1103,7 +1102,7 @@ export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { di
 }
 
 /** Was this bond drawn wavy by a chair or boat (and is it still as it drew it)? */
-export const wavyFromShape = (b: Bond): boolean => b.display === 'wavy' && shapeWavies.has(b);
+export const wavyFromShape = (b: Bond): boolean => b.display === 'wavy' && !!b.shapeWavy;
 
 /**
  * Wedges that show the engine the configuration of each atom of structures with shaped rings that stay as drawn
@@ -1289,4 +1288,38 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
   const lay = layoutRing(doc, vr, view, pos, faces, L, centre, key);
   if (lay) applyLayout(doc, lay);
   return view;
+}
+
+/**
+ * Is this atom in a six-membered ring of single bonds that is puckered in 3-D, as a chair or boat
+ * is (a flat ring stays flat however it is turned)? Read from the atoms' depths; false where any
+ * ring atom has none. `cache` keeps the answers by atom for one drawing as it is.
+ */
+export function puckeredSixRing(doc: Doc, id: number, cache?: Map<number, boolean>): boolean {
+  let got = cache?.get(id);
+  if (got !== undefined) return got;
+  got = false;
+  const at3 = (k: number): V3 | null => { const a = doc.atoms.get(k); return a && a.depth !== undefined ? [a.x, a.y, a.depth] : null; };
+  for (const bid of doc.adj.get(id) ?? []) {
+    if (got) break;
+    for (const r of ringsThroughBond(doc, bid, 6, (e) => e.order === 1 && !outsideValence(e))) {
+      const p = r.map(at3);
+      if (r.length !== 6 || p.some((v) => !v)) continue;
+      const pts = p as V3[];
+      const c = [0, 1, 2].map((k) => pts.reduce((t, v) => t + v[k], 0) / 6);
+      // the ring's mean plane (Newell's normal), and how far its atoms stand off it against its bonds
+      const nrm = [0, 0, 0];
+      let bond = 0;
+      pts.forEach((v, i) => {
+        const w = pts[(i + 1) % 6];
+        nrm[0] += (v[1] - w[1]) * (v[2] + w[2]); nrm[1] += (v[2] - w[2]) * (v[0] + w[0]); nrm[2] += (v[0] - w[0]) * (v[1] + w[1]);
+        bond += Math.hypot(v[0] - w[0], v[1] - w[1], v[2] - w[2]) / 6;
+      });
+      const ln = Math.hypot(...nrm);
+      if (!ln || !bond) continue;
+      if (pts.some((v) => Math.abs((v[0] - c[0]) * nrm[0] + (v[1] - c[1]) * nrm[1] + (v[2] - c[2]) * nrm[2]) / ln > 0.1 * bond)) { got = true; break; }
+    }
+  }
+  cache?.set(id, got);
+  return got;
 }

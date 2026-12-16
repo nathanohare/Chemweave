@@ -13,6 +13,7 @@ import type { DocObject } from './document';
 import { cleanRef, type Reference } from './references';
 import { ownCopy } from '../text/own-copy';
 import { soundChart, soundContents } from '../io/clip-check';
+import { withoutBook, type ChartBox } from '../sheet/chart-box';
 
 /** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
 export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string }
@@ -104,7 +105,7 @@ const embed = obj({
 const pictureSrc: Spec = { make: (v) => (typeof v === 'string' && v.length <= MAX_DATA && /^data:image\//i.test(v) ? v : undefined) };
 const picture = obj({
   kind: oneOf('picture'), src: pictureSrc, w: num(1), h: num(1), px: size, scale: num(0.01, 100), look: figureLook, float,
-  chart: { make: (v) => (soundChart(v) ? v : undefined) }, crop, fx, embed, alt: 'str', rot: num(-360, 360), flipH: 'bool', flipV: 'bool',
+  chart: { make: (v) => (soundChart(v) ? withoutBook(v as ChartBox) : undefined) }, crop, fx, embed, alt: 'str', rot: num(-360, 360), flipH: 'bool', flipV: 'bool',
 }, 'kind', 'src', 'w', 'h');
 /** What a structure made from a picture (Make Editable) keeps of it (FromPicture). */
 const fromPicture = obj({

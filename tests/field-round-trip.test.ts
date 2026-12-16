@@ -233,6 +233,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     ignoreWarnings: { v: true },
     spokes: { v: true },
     faceGuessed: { v: true, with: { order: 2 } },
+    shapeWavy: { v: true, with: { display: 'wavy' } },
     showStereo: { v: true, with: { order: 2 } },
     stereoLabel: { v: { ...STEREO, text: '(E)' }, with: { order: 2 } },
     highlight: { v: '#ffff00' },
@@ -570,6 +571,7 @@ const NOT_WALKED: Record<string, Record<string, string>> = {
   Cell: {
     structure: 'a structure in a cell: its drawing is walked by the xlsx-drawing column',
     style: 'walked field by field as CellStyle',
+    rich: "points at an in-cell picture's rich value kept from an Excel file, so it needs that file's rich-value parts: round trips in tests/sheet-files-1215.test.ts",
   },
   CellStyle: {
     excel: "Excel's own look as read from a file, written back as read (tests/xlsx-font-kept.test.ts, tests/xlsx.test.ts)",

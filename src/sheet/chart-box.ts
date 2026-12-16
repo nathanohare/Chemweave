@@ -17,6 +17,48 @@ export interface ChartBox {
   cells: string[][];
   /** The data sheet's name, when it is not Sheet1 (a chart from Word or PowerPoint may name another). */
   sheet?: string;
+  /**
+   * The data workbook a Word or PowerPoint chart came with (base64 of its .xlsx), saved back as it
+   * was while the chart's data and references are still the ones it was read with (`key`,
+   * boxBookKey): its formulas, other sheets and formatting are kept, not remade from the numbers
+   * the chart cached. Changing the data or what the chart charts makes a new one from the cells.
+   * (In a file's own kept copy of the chart, `xlsx` is empty: the file has the workbook embedded.)
+   */
+  book?: { xlsx: string; key: string };
+}
+
+/**
+ * What a box's kept workbook (ChartBox.book) has to still match: the data sheet's name, its cells
+ * (as a sheet keeps them, trailing blanks off: the chart pane's grid gives them back that way) and
+ * every reference the chart makes.
+ */
+export function boxBookKey(b: ChartBox): string {
+  return JSON.stringify([boxSheetName(b), trimmedCells(b.cells), chartRefs(b.chart)]);
+}
+
+/** A box's cells as a sheet keeps them: the blank cells at the end of each row, and the empty rows at the end, left off. */
+export function trimmedCells(cells: string[][]): string[][] {
+  const out = cells.map((r) => { const x = [...r]; while (x.length && x[x.length - 1] === '') x.pop(); return x; });
+  while (out.length && !out[out.length - 1].length) out.pop();
+  return out;
+}
+
+/**
+ * A box without its kept workbook (ChartBox.book): what goes anywhere but a Word or PowerPoint
+ * file (a drawing's file, the clipboard), and what is taken from them (a pasted workbook is not
+ * one a file came with).
+ */
+export function withoutBook(b: ChartBox): ChartBox {
+  if (!('book' in b)) return b;
+  const { book: _book, ...rest } = b;
+  return rest;
+}
+
+/** Every reference a chart makes (its series' names, categories, values, sizes and error amounts), in order. */
+export function chartRefs(c: Chart): string[] {
+  const refs: string[] = [];
+  mapChartRefs(c, (f) => { refs.push(f); return f; });
+  return refs;
 }
 
 /** The data sheet's name. */

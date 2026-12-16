@@ -9,6 +9,11 @@ import { withoutDoctype } from './xml';
 export const EMU = 12700;
 export const emu = (pt: number): number => Math.round(pt * EMU);
 export const fromEmu = (v: string | number | null | undefined): number => emuOf(v) / EMU;
+/** Points from a length in EMU, or `dflt` when it isn't a length (text, or past ST_Coordinate's range: emuOf's NaN), so it never carries NaN into a position or size. */
+export const fromEmuOr = (v: string | number | null | undefined, dflt = 0): number => { const n = fromEmu(v); return Number.isFinite(n) ? n : dflt; };
+
+/** The largest coordinate or length (ST_Coordinate's and ST_PositiveCoordinate's limit, ECMA-376 Part 1, 20.1.10.16 and 20.1.10.42): past it a number is not a length. */
+export const MAX_COORD = 27273042316900;
 
 /** EMU per unit of a universal measure (ECMA-376 Part 1, 22.9.2.15 ST_UniversalMeasure). */
 const PER_UNIT: Record<string, number> = { mm: 36000, cm: 360000, in: 914400, pt: 12700, pc: 152400, pi: 152400 };
@@ -19,10 +24,15 @@ const PER_UNIT: Record<string, number> = { mm: 36000, cm: 360000, in: 914400, pt
  * programs may write it in any file), though PowerPoint writes EMU. NaN for anything else.
  */
 export function emuOf(v: string | number | null | undefined): number {
-  if (typeof v === 'number') return v;
+  // (a number too big to be one, hundreds of digits in a damaged or hostile file, is no length: NaN, as any other text that isn't one,
+  // not Infinity, which would carry into group offsets and sizes; callers place such a one as none, fromEmuOr)
+  // (and one past ST_Coordinate's range is none either: MAX_COORD)
+  const fin = (n: number): number => (Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : NaN);
+  if (typeof v === 'number') return fin(v);
   const t = (v ?? '0').trim();
-  const m = /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/.exec(t);
-  return m ? Math.round(Number(m[1]) * PER_UNIT[m[2]]) : Number(t);
+  // (a leading plus is allowed: xsd:long and xsd:decimal, which these lengths are of, take one)
+  const m = /^([+-]?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/.exec(t);
+  return fin(m ? Math.round(Number(m[1]) * PER_UNIT[m[2]]) : Number(t));
 }
 
 export const NS = {
