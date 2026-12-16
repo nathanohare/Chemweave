@@ -11,6 +11,8 @@ import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf } from './min-max';
+import { hyperlinkParts } from './field-link';
+import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
 
@@ -489,7 +491,7 @@ class DocReader {
     const size = this.u32(t, at + 1);
     at += 5;
     // (a damaged file can give any sizes: no more pieces than the table holds, no more text than the stream)
-    const count = Math.min((size - 4) / 12, Math.max(0, (Math.min(end, t.length) - at - 4) / 12));
+    const count = Math.floor(Math.min((size - 4) / 12, Math.max(0, (Math.min(end, t.length) - at - 4) / 12)));
     n = Math.min(n, wd.length);
     const out: { ch: string; fc: number }[] = [];
     for (let i = 0; i < count && out.length < n; i++) {
@@ -769,7 +771,7 @@ class DocReader {
     if (row.length) rows.push(row);
     flushTable();
     const pictures = this.pictures;
-    if (pictures) this.warnings.add(`${pictures} picture${pictures === 1 ? ' and shape was' : 's and shapes were'} left out: open the file in Word and save it as .docx to keep them.`);
+    if (pictures) this.warnings.add(`${pictures} picture${pictures === 1 ? ' or shape was' : 's or shapes were'} left out: open the file in Word and save it as .docx to keep ${pictures === 1 ? 'it' : 'them'}.`);
   }
 }
 
@@ -778,23 +780,10 @@ class DocReader {
  * (#bookmark); other switches (\\o tool tip, \\t target frame, \\h, \\m, \\n) are skipped.
  */
 export function hyperlinkOf(code: string): string | undefined {
-  const m = /^\s*HYPERLINK\b(.*)$/is.exec(code);
-  if (!m) return undefined;
-  let url = '', place = '';
-  const re = /\\([a-z])\s*(?:"([^"]*)"|(\S+))?|"([^"]*)"|(\S+)/gi;
-  for (let k: RegExpExecArray | null; (k = re.exec(m[1]));) {
-    if (k[1]) {
-      const sw = k[1].toLowerCase(), arg = k[2] ?? k[3] ?? '';
-      if (sw === 'l') place = arg;
-      // switches without an argument take none: a word after them is the address
-      else if ((sw === 'h' || sw === 'm' || sw === 'n') && k[3] && !url) url = k[3];
-      continue;
-    }
-    if (!url) url = k[4] ?? k[5] ?? '';
-  }
-  url = url.trim();
-  if (!url && !place) return undefined;
-  return place ? `${url}#${place}` : url;
+  const got = hyperlinkParts(code);
+  if (!got) return undefined;
+  const url = got.file.trim() ? linkFromTarget(got.file) : '';
+  return got.mark ? `${url}#${got.mark}` : url;
 }
 
 /** Open an old Word document (.doc) as a document. */

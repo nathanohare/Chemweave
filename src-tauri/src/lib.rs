@@ -66,7 +66,9 @@ fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Res
 /// Whether a file is there already (File > Save Workspace, so it doesn't write over one).
 #[tauri::command]
 fn path_exists(path: String) -> bool {
-    std::path::Path::new(&path).exists()
+    // (on Windows a device's name, "aux.cdxml", is "there" in every folder: it is no file, and saving
+    // under it fails, so it is not there; an SI project renamed as it was unpacked asks too)
+    !(cfg!(windows) && windows_device_path(&path)) && std::path::Path::new(&path).exists()
 }
 
 /// Whether a file is there, as path_exists, but a place that can't be looked at (a network
@@ -223,6 +225,17 @@ pub(crate) fn windows_device_path(path: &str) -> bool {
     const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"];
     let numbered = |s: &str, base: &str| s.strip_prefix(base).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"));
     RESERVED.contains(&stem) || numbered(stem, "COM") || numbered(stem, "LPT")
+}
+
+/// Whether any folder or the file a path names is a Windows device's name ("C:\\x\\NUL\\a.txt"), as
+/// `windows_device_path` asks of the last name only: a folder made or moved there would be refused,
+/// or reach the device. A verbatim path ("\\\\?\\C:\\NUL") is used as it is written, as there.
+pub(crate) fn windows_device_part(path: &str) -> bool {
+    let p = path.replace('/', "\\");
+    if windows_device_path(&p) {
+        return true;
+    }
+    !p.starts_with("\\\\?\\") && p.split('\\').any(|part| !part.is_empty() && windows_device_path(part))
 }
 
 fn too_large(path: &std::path::Path, max: u64) -> String {
@@ -609,7 +622,7 @@ static WAS_MAXIMISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 #[cfg(test)]
 mod tests {
-    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, user_file_size, watches_maximised, windows_device_path};
+    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, user_file_size, watches_maximised, windows_device_part, windows_device_path};
 
     /// Windows reports pipes and devices as files: they are known by their paths and names instead.
     #[test]
@@ -619,6 +632,17 @@ mod tests {
         }
         for p in [r"C:\Users\jdoe\Scheme 1.cdxml", r"\\?\C:\Users\jdoe\a.cdx", r"\\?\UNC\server\share\a.cdx", r"\\server\share\a.cdx", r"C:\x\console.txt", r"C:\x\COM10.cdx", r"C:\x\aux-data.csv", r"\\?\C:\x\CON", r"\\?\C:\x\nul.txt", "C:CONTENTS.cdx"] {
             assert!(!windows_device_path(p), "{p}");
+        }
+    }
+
+    /// A folder made or moved to: a device's name anywhere in the path counts, not only the last name (coordinators #1243).
+    #[test]
+    fn knows_a_device_name_anywhere_in_a_path() {
+        for p in [r"C:\Users\jdoe\NUL\a.txt", r"C:\x\aux\b", "proj/CLOCK$/x.md", "proj\\com\u{b9}", r"\\.\pipe\x", r"C:\x\CON"] {
+            assert!(windows_device_part(p), "{p}");
+        }
+        for p in [r"C:\Users\jdoe\_NUL\a.txt", r"\\?\C:\NUL\a.txt", r"C:\x\console\b", "proj/sections/s-1_aux-data", r"\\server\share\a"] {
+            assert!(!windows_device_part(p), "{p}");
         }
     }
 

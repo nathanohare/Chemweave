@@ -11,6 +11,7 @@ import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { embedDrawingOf, snapshotOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
+import { isDeviceName } from '../si/ids';
 import { cxLeftOutNote } from '../chem/reaction-io';
 import { addQueryCounts, chemFormatOf, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { allSpecies } from '../chem/species';
@@ -85,11 +86,6 @@ export function splitSmilesList(text: string): { name: string; smiles: string }[
     .filter((x) => !/^smiles$/i.test(x.smiles));
 }
 
-/**
- * Names Windows keeps for devices, whatever follows them after a dot (Microsoft, "Naming Files,
- * Paths, and Namespaces": CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9).
- */
-const RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 /** For each set of names used, the next number to try for each name (so many equal names don't each count up from 2). */
 const nextNumber = new WeakMap<Set<string>, Map<string, number>>();
 
@@ -97,7 +93,8 @@ const nextNumber = new WeakMap<Set<string>, Map<string, number>>();
 export function uniqueName(stem: string, ext: string, used: Set<string>): string {
   // (cut to length first, so no dot or space is left at the end; a device name gets a _ before it; review F534)
   let clean = stem.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120).replace(/[. ]+$/, '') || 'structure';
-  if (RESERVED.test(clean.split('.')[0].trim())) clean = `_${clean}`;
+  // (Windows' device names, as an SI project's: CLOCK$, CONIN$, COM¹ and the rest, si/ids.ts)
+  if (isDeviceName(clean.trimStart())) clean = `_${clean}`;
   let name = `${clean}.${ext}`;
   const key = name.toLowerCase();
   let next = nextNumber.get(used);

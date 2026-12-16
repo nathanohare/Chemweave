@@ -93,6 +93,14 @@ export function hasImplicitH(z: number): boolean {
   return z in VALENCES;
 }
 
+/**
+ * Elements whose hydrogens the chemistry engine (RDKit) works out otherwise than a label states
+ * them: tin, whose first valence there is 2 (SnH4 read as SnH2), and the elements with no
+ * hydrogen rule here (hasImplicitH), lead, aluminium and the rest. A label on one keeps its
+ * hydrogens written (the molfile writer saves them by the atom's valence).
+ */
+export const statedH = (z: number): boolean => z === 50 || (!hasImplicitH(z) && z !== 1);
+
 /** Group of a main-group element used to adjust valence for charge. */
 function isPnictogenOrChalcogen(z: number): boolean {
   return [7, 8, 15, 16, 33, 34, 51, 52].includes(z);

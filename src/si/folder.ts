@@ -148,6 +148,8 @@ export class MemoryFolder implements SiFolder {
   keptHidden = new Set<string>();
   /** Files given another name when a project file was unpacked ("sections/aux.cdxml → sections/_aux.cdxml"). */
   renamed: string[] = [];
+  /** The project's own folder in that file ("" at its top, or the one folder there): the paths in `renamed` start above it. */
+  renamedRoot = '';
   constructor(readonly where = 'memory') {}
   private async ask(rel: string): Promise<void> { if (this.beforeChange && !unguarded(rel)) await this.beforeChange(rel); }
 

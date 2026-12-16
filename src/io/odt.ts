@@ -37,6 +37,7 @@ const NS = {
   xlink: 'http://www.w3.org/1999/xlink',
   svg: 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0',
   meta: 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0',
+  dc: 'http://purl.org/dc/elements/1.1/',
   manifest: 'urn:oasis:names:tc:opendocument:xmlns:manifest:1.0',
   xml: 'http://www.w3.org/XML/1998/namespace',
 };
@@ -201,7 +202,9 @@ class OdtReader {
     }
     const page = { ...this.b.doc.page, ...this.page };
     const hf = this.masterHf(stylesDoc, content, body);
-    return { doc: this.b.finish({ page, hf, ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
+    // the document's title (dc:title in meta.xml, ODF 1.3 Part 3, 4.3.1; saved the same way)
+    const title = parse('meta.xml')?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
+    return { doc: this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
   }
 
   /**
@@ -640,10 +643,15 @@ class OdtReader {
     const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(look.text) };
     const runs: TextRun[] = [];
     if (!into) for (const f of this.pageFrames.splice(0)) this.frame(f, base, runs, false);
+    // (a note or text box in it has paragraphs with bookmarks of their own)
+    const outerMarks = this.marks;
+    this.marks = [];
     this.inline(el, base, runs, undefined, !!into);
+    if (this.marks.length) ps.marks = this.marks;
+    this.marks = outerMarks;
     // a line break (text:line-break) starts the paragraph's next line: a soft paragraph of its own
     const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
-    const { pageBreak: _pb, startAt: _sa, restart: _rs, ...rest } = ps;
+    const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, ...rest } = ps;
     // (in a list, the next line is in the same item: no number or bullet of its own)
     const softPs: ParaStyle = { ...rest, soft: true, ...(ps.list ? { cont: true } : {}) };
     if (into) {
@@ -664,6 +672,9 @@ class OdtReader {
     this.pending.clear();
     this.b.endPara(cur);
   }
+
+  /** The bookmarks met in the paragraph being read. */
+  private marks: string[] = [];
 
   /** Frames anchored to the page met outside a paragraph, waiting for the next one. */
   private pageFrames: Element[] = [];
@@ -724,7 +735,9 @@ class OdtReader {
           this.holdObject({ kind: 'field', code: c.localName === 'page-number' ? 'page' : 'numpages' }, out, look, cell, link);
           break;
         }
-        case 'bookmark': case 'bookmark-start': case 'bookmark-end': case 'reference-mark': case 'reference-mark-start': case 'reference-mark-end': case 'soft-page-break': case 'annotation': case 'annotation-end': case 'change-start': case 'change-end': case 'change': break;
+        // a bookmark (text:bookmark, or where one starts: ODF 1.3 Part 3, 6.2.1) is a bookmark of its paragraph, where links to it (#name) go
+        case 'bookmark': case 'bookmark-start': { const name = attr(c, 'text', 'name'); if (name && !this.marks.includes(name)) this.marks.push(name); break; }
+        case 'bookmark-end': case 'reference-mark': case 'reference-mark-start': case 'reference-mark-end': case 'soft-page-break': case 'annotation': case 'annotation-end': case 'change-start': case 'change-end': case 'change': break;
         default:
           // fields (page numbers, dates, references) and anything else: the text they show
           this.inline(c, look, out, link, cell);
@@ -1144,6 +1157,11 @@ function odText(t: string): string {
  * text:start-value (ODF 1.3 Part 3, 5.3.3 text:list-item). `info` is each paragraph's number as the
  * program counts it.
  */
+/** A paragraph's bookmarks (ParaStyle.marks), where links to them (#name) go: text:bookmark at its start (ODF 1.3 Part 3, 6.2.1). */
+function bookmarksXml(ps: ParaStyle): string {
+  return (ps.marks ?? []).map((m) => `<text:bookmark text:name="${esc(m)}"/>`).join('');
+}
+
 class ListState {
   private open: ('bullet' | 'number')[] = [];
   private nat: (number | undefined)[] = [];
@@ -1546,7 +1564,7 @@ class OdtWriter {
       const h = /^Heading(\d)$/.exec(ps.style ?? '');
       const parent = h ? `Heading_20_${h[1]}` : ps.style === 'Title' ? 'Title' : ps.style === 'Caption' ? 'Caption' : 'Standard';
       const name = this.paraStyle(ps, parent);
-      const inner = await this.lines(g, runsOf);
+      const inner = bookmarksXml(ps) + await this.lines(g, runsOf);
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
@@ -1564,7 +1582,7 @@ class OdtWriter {
   private async paragraphs(paras: TextRun[][], ps: ParaStyle[], tag: (ps: ParaStyle) => string): Promise<string> {
     const lists = new ListState(listInfo(ps));
     let out = '';
-    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${await this.lines(g, paras)}</text:p>`;
+    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${bookmarksXml(ps[g[0]])}${await this.lines(g, paras)}</text:p>`;
     return out + lists.close();
   }
 

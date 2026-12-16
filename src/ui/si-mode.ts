@@ -72,7 +72,7 @@ import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLa
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
-import { LiveSiError, READ_ONLY_LIVE, changeLabel, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
+import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { SiRichBox } from './si-rich';
 import { SiTableEditor } from './si-table';
@@ -845,7 +845,7 @@ const RIBBON = `
       <button class="rb-big" data-si="project-settings" title="The project's title and journal style, and the HRMS tolerance"><span class="rb-icon">⚙</span>Project Settings…</button>
       <div class="rb-col">
         <button data-si="snapshot" title="Save Snapshot: a zipped copy of the whole project, kept in a “Snapshots” folder beside the project file, for milestones such as the submitted version">Save Snapshot…</button>
-        <button data-si="save-snapshot-docx" title="Save Word Snapshot: the whole SI compiled and saved now as “(project title) (Snapshot).docx” beside the project file, a backup you can open in Word if the project can't be opened. It is also saved every 5 minutes while the project changes, and when the project closes">Save Word Snapshot</button>
+        <button data-si="save-snapshot-docx" title="Save Word Snapshot: the whole SI compiled and saved now as “(project file name) (Snapshot).docx” beside the project file, a backup you can open in Word if the project can't be opened. It is also saved every 5 minutes while the project changes, and when the project closes">Save Word Snapshot</button>
         <button data-si="reload" data-ic="refresh-all" title="Reload the project file as last saved (for example, after cloud sync brought external changes); asks before discarding unsaved changes">Reload Project</button>
       </div>
     </div><div class="rb-label">Manage</div></div>
@@ -7829,10 +7829,14 @@ export class SiMode {
       molblock = m.molblock;
       molNotes = m.notes ?? [];
     } else if (got.kind === 'text' && got.text.includes('M  END')) {
+      // (an atom list is a query with no formula, refused as the Live Link refuses one; other query
+      // features the reader narrows are said after it is in)
+      const q = pastedMolfileQueries(got.text);
+      if (q.refused) { this.host.flash(q.refused, 8000); return; }
       const contents = this.host.contentsOf(got.text);
       const m = contents ? this.host.molfileOf(contents) : null;
       molblock = m?.molblock ?? null;
-      molNotes = m?.notes ?? [];
+      molNotes = [...q.notes, ...(m?.notes ?? [])];
     }
     if (!molblock) { this.host.flash('The clipboard has no structure. Copy one in ChemDraw or Chemweave first, then paste.', 6000); return; }
     if (p.hasStructure(c)) {

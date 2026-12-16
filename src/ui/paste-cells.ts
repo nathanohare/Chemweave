@@ -9,7 +9,10 @@
  * makes it cells.
  */
 export function isCellBlock(text: string): boolean {
-  return /[\t\n]/.test(text.replace(/^[^\S\t]+/, '').replace(/[ \r\n]+$/, ''));
+  // (the end trimmed by a loop, not an end-anchored pattern, which retries from each space of a long run)
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\r' || text[end - 1] === '\n')) end--;
+  return /[\t\n]/.test(text.slice(0, end).replace(/^[^\S\t]+/, ''));
 }
 
 /**

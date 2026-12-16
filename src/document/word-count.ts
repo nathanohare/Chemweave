@@ -26,7 +26,8 @@ const WORD = /\p{L}|\p{N}/u;
 /** The counts of a piece of plain text (figures and other objects left out). */
 export function countText(text: string): TextCounts {
   const clean = text.split(OBJECT_CHAR).join('');
-  const words = clean.split(/\s+/).filter((w) => WORD.test(w)).length;
+  // (a figure between two words parts them, as a space does)
+  const words = text.split(/[\s\uFFFC]+/).filter((w) => WORD.test(w)).length;
   const lines = clean.split('\n');
   const body = lines.join('');
   return {
@@ -39,7 +40,6 @@ export function countText(text: string): TextCounts {
 
 export const addCounts = (a: TextCounts, b: TextCounts): TextCounts => ({ words: a.words + b.words, chars: a.chars + b.chars, charsWithSpaces: a.charsWithSpaces + b.charsWithSpaces, paras: a.paras + b.paras });
 
-const textOf = (runs: TextRun[], view?: ReviewView) => runs.map((r) => (r.obj !== undefined || (view && goneInView(r, view)) ? '' : r.text)).join('');
 
 /**
  * The text as counted: figures and other objects left out, and each table cell's text (of
@@ -52,11 +52,17 @@ function countedText(runs: TextRun[], objects: DocText['objects'], view: ReviewV
     if (view && goneInView(r, view)) continue;
     if (r.obj === undefined) { out += r.text; continue; }
     const o = objects[r.obj];
-    if (o?.kind !== 'table' || seen.has(r.obj)) continue;
+    // (a figure is kept as its mark, which parts the words either side and counts as no character)
+    if (o?.kind !== 'table' || seen.has(r.obj)) { out += OBJECT_CHAR; continue; }
     seen.add(r.obj);
     for (const row of o.table.rows) for (const c of row) out += `\n${countedText(c.runs, objects, view, seen)}\n`;
   }
   return out;
+}
+
+/** The document's text as Word Count counts it (tables' text on lines of their own, objects left out): for the status bar's count. */
+export function countedDocText(t: Pick<DocText, 'runs' | 'objects'>, view?: ReviewView): string {
+  return countedText(t.runs, t.objects, view);
 }
 
 /**
@@ -66,23 +72,41 @@ function countedText(runs: TextRun[], objects: DocText['objects'], view: ReviewV
  * or No Markup, inserted text in Original) is left out, as Word's Word Count does.
  */
 export function countDocument(t: Pick<DocText, 'runs' | 'objects'>, extras: boolean, range?: [number, number], view?: ReviewView): TextCounts {
-  let out: TextCounts;
-  if (range) {
-    let text = '', at = 0;
-    for (const r of t.runs) {
-      const a = Math.max(range[0], at), b = Math.min(range[1], at + r.text.length);
-      if (b > a && !(view && goneInView(r, view))) text += r.text.slice(a - at, b - at);
-      at += r.text.length;
-    }
-    out = countText(text);
-  } else out = countText(countedText(t.runs, t.objects, view));
-  if (!extras || range) return out;
+  if (range) return countText(rangeText(t, range, view));
+  return countText(documentText(t, extras, view));
+}
+
+/**
+ * The text of a range of runs as counted: text the markup view hides left out, and a table in the
+ * range counted with its cells' text, as Word's does. `t.objects`: the document's objects (a text
+ * box's or cell's runs can hold tables too).
+ */
+export function rangeText(t: Pick<DocText, 'runs' | 'objects'>, range: [number, number], view?: ReviewView): string {
+  const picked: TextRun[] = [];
+  let at = 0;
+  for (const r of t.runs) {
+    if (at >= range[1]) break;
+    const a = Math.max(range[0], at), b = Math.min(range[1], at + r.text.length);
+    if (b > a) picked.push(a === at && b === at + r.text.length ? r : { ...r, text: r.text.slice(a - at, b - at) });
+    at += r.text.length;
+  }
+  return countedText(picked, t.objects, view);
+}
+
+/**
+ * The whole document's text as Word Count counts it: its text and its tables' (each cell on
+ * lines of its own), with the text of its text boxes and notes (and their tables) when `extras`
+ * is on, each on lines of its own.
+ */
+export function documentText(t: Pick<DocText, 'runs' | 'objects'>, extras: boolean, view?: ReviewView): string {
+  let out = countedText(t.runs, t.objects, view);
+  if (!extras) return out;
   // (those still in the document: one whose place was deleted is gone from it, though kept until saving)
   const hidden = new Set(view ? t.runs.filter((r) => r.obj !== undefined && goneInView(r, view)).map((r) => r.obj) : []);
   for (const id of usedObjects(t)) {
     if (hidden.has(id)) continue;
     const o = t.objects[id];
-    if (o?.kind === 'textbox' || o?.kind === 'note') out = addCounts(out, countText(textOf(o.runs, view)));
+    if (o?.kind === 'textbox' || o?.kind === 'note') out += `\n${countedText(o.runs, t.objects, view)}\n`;
   }
   return out;
 }

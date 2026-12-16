@@ -313,8 +313,8 @@ export function validFocalSpot(doc: Doc, ids: readonly number[]): boolean {
 /**
  * The structure whose focal point the others take: of the structures given, the leftmost of the top
  * row (those starting no more than two bond lengths below the highest), as a scheme is read. It
- * doesn't depend on the order they are given in; one starting at the same place as another goes
- * by its lowest atom number.
+ * doesn't depend on the order they are given in; one starting at the same x as another goes by its
+ * top, then by its lowest atom number.
  */
 export function focalReference(doc: Doc, frags: readonly Set<number>[]): Set<number> | null {
   if (!frags.length) return null;
@@ -326,7 +326,10 @@ export function focalReference(doc: Doc, frags: readonly Set<number>[]): Set<num
   const spots = frags.map((f) => ({ f, ...at(f) }));
   const top = Math.min(...spots.map((s) => s.y));
   const row = spots.filter((s) => s.y <= top + doc.style.bondLength * 2);
-  return row.reduce((p, q) => (q.x < p.x || (q.x === p.x && q.low < p.low) ? q : p)).f;
+  // (two starting at the same x, as after Align Left: the higher one, then the lowest atom number)
+  // (x within a thousandth of a bond counts as the same: Align Left's move can leave a rounding error)
+  const near = doc.style.bondLength * 1e-3;
+  return row.reduce((p, q) => (q.x < p.x - near || (Math.abs(q.x - p.x) <= near && (q.y < p.y || (q.y === p.y && q.low < p.low))) ? q : p)).f;
 }
 
 /** One atom, two bonded atoms, or exactly the atoms of one ring. */
