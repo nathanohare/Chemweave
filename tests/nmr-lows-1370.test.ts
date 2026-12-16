@@ -53,7 +53,7 @@ describe('Pasted NMR report ▸ the key does not follow the picked atom', () => 
     const doc = new Doc();
     const ids = doc.edit('p', () => [0, 1, 2, 3].map((k) => doc.addAtom(k * 20, 0, 6).id));
     doc.edit('b', () => { for (let k = 0; k < 3; k++) doc.addBond(ids[k], ids[k + 1], 1); });
-    const from = (id: number) => [...doc.fragmentOf(id)];
+    const from = (id: number) => [...doc.fragmentInOrder(id)];
     expect(from(ids[3])).toEqual(from(ids[0]));
     expect(from(ids[2])).toEqual([...ids].sort((a, b) => a - b));
   });

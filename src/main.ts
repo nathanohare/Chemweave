@@ -18154,7 +18154,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   const counted = new Set<number>();
   for (const r of roots) {
     if (seen.has(r)) continue;
-    const f = doc.fragmentOf(r);
+    const f = doc.fragmentInOrder(r);
     // drawn counterions grouped with a charged structure count with it as one salt
     for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
     for (const x of f) seen.add(x);

@@ -158,7 +158,7 @@ export function predictCouplings(g: JGraph): Coupling[] {
   // H-F: 19F only (100% of natural F, spin 1/2); an F drawn as another isotope (18F) is left out
   // (an F counted with the others on its carbon only when it couples: 19F, not an 18F)
   const isF19 = (y: number) => at[y].el === 'F' && (!at[y].iso || at[y].iso === 19);
-  at.forEach((f, fi) => {
+  at.forEach((_f, fi) => {
     if (!isF19(fi)) return;
     for (const p of nbs[fi]) {
       // Geminal H–F: 46.4 Hz in CH3F (Pretsch, Bühlmann, Badertscher, Structure Determination of

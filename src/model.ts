@@ -3232,9 +3232,16 @@ export class Doc {
         if (!seen.has(m) && this.atoms.has(m)) { seen.add(m); stack.push(m); }
       }
     }
-    // (in id order, whichever atom it started from: what is built from the structure in this order,
-    // a molfile or the NMR panel's key for a pasted report, doesn't change with the atom picked)
-    return new Set([...seen].sort((x, y) => x - y));
+    return seen;
+  }
+
+  /**
+   * The same atoms as fragmentOf, in id order whichever atom the walk starts from. What is built
+   * from the structure in this order (a molfile, the NMR panel's key for a pasted report) then
+   * doesn't change with the atom that was picked.
+   */
+  fragmentInOrder(atomId: number): Set<number> {
+    return new Set([...this.fragmentOf(atomId)].sort((x, y) => x - y));
   }
 
   /** All structures as sets of atom ids. */
