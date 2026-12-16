@@ -8,7 +8,7 @@ import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
 import { enhancedGroupsFor, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
-import { mirrorRule } from './stereo';
+import { mirrorRule, turnedHDot } from './stereo';
 import { atomDrawn } from '../editor/frames';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
 import { elementNumber, SYMBOLS } from './elements';
@@ -39,7 +39,7 @@ function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad
 /** A template atom's H-Dot or H-Dash as placed: turned over (dot for dash) when the template is placed as its mirror image, so it is the same molecule. */
 export function placedHDot(more: TemplateAtomMore | undefined, mirror: boolean): 'dot' | 'dash' | undefined {
   const hd = moreOf(more).hDot;
-  return hd && mirror ? (hd === 'dot' ? 'dash' : 'dot') : hd;
+  return hd && mirror ? turnedHDot(hd) : hd;
 }
 /** The two atoms, the bond order, and how it is drawn when not plain. */
 export type TemplateBond = [number, number, number, BondDisplay?];
@@ -330,6 +330,9 @@ export function crowdingOf(doc: Doc, t: Template, pl: Placement, ignore: Set<num
   return c;
 }
 
+/** The templates whose one-bond carbons are bond ends (axial and equatorial, up and down, a sawhorse's), not methyls. */
+const BOND_END_TEMPLATE = /-(ae|subs)(-\d+)?$|^sawhorse-/;
+
 export interface PlaceOptions {
   /** Template atom index → atom already in the drawing that it becomes. */
   existing?: Map<number, number>;
@@ -349,7 +352,8 @@ export interface PlaceOptions {
 
 /**
  * Add a template to the drawing. Atoms that land on atoms already there are shared. Returns
- * the drawing's atom for each template atom. Call inside an edit.
+ * the drawing's atom for each template atom (for a bond end left out, the atom it hangs from, so
+ * the list stays one per template atom). Call inside an edit.
  */
 export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}): number[] {
   const pts = templatePoints(t, pl);
@@ -364,7 +368,9 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale * (pl.mirror ? -1 : 1)) : undefined);
   for (const [id, d] of opts.atomDepth ?? []) if (doc.atoms.get(id)?.depth === undefined) doc.updateAtom(id, { depth: d });
   // (a saved template's AND and OR groups get numbers of their own, so its &1 doesn't join a drawn &1)
-  const groupFor = enhancedGroupsFor(doc, t.atoms.map((a) => moreOf(a[5]).enhStereo));
+  // (read only when the template has some: it is a pass over the whole drawing, on every hover preview)
+  const tEs = t.atoms.map((a) => moreOf(a[5]).enhStereo);
+  const groupFor = tEs.some((e) => e && e.type !== 'abs') ? enhancedGroupsFor(doc, tEs) : (_t: 'and' | 'or', g: number) => g;
   // which drawn atom each template atom lands on (shared), worked out before any is made
   const at: (number | undefined)[] = t.atoms.map((_, i) => {
     let id = opts.existing?.get(i);
@@ -380,11 +386,13 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   // four bonds. Each shared atom's own bonds, and the template's ring bonds to it, are counted
   // first (aromatic.ts takesBonds, as noRoom below).
   const skip = new Set<number>();
+  const bondEnds = !!t.z && BOND_END_TEMPLATE.test(t.id);
   const tDegree = t.atoms.map(() => 0);
   for (const [p, q] of t.bonds) { tDegree[p]++; tDegree[q]++; }
-  // (only a template drawn in perspective, a conformer, has such bond ends: elsewhere a carbon on one
-  // bond is a methyl of the structure)
-  const stubOf = (k: number, from: number) => !!t.z && at[k] === undefined && tDegree[k] === 1 && t.atoms[k][2] === 'C' && !t.atoms[k][3] && !t.atoms[k][4] && !t.atoms[k][5]
+  // (only a ring drawn in perspective with its bonds, axial and equatorial or up and down, or a
+  // sawhorse has such bond ends: elsewhere, a steroid's or camphor's too, a carbon on one bond is a
+  // methyl of the structure, kept, and the valence check shows an atom it overfills)
+  const stubOf = (k: number, from: number) => bondEnds && at[k] === undefined && tDegree[k] === 1 && t.atoms[k][2] === 'C' && !t.atoms[k][3] && !t.atoms[k][4] && !t.atoms[k][5]
     && t.bonds.some(([p, q, o, d]) => ((p === k && q === from) || (q === k && p === from)) && o === 1 && (!d || d === 'solid'));
   t.atoms.forEach((_, i) => {
     const sid = at[i];
@@ -414,14 +422,19 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       ids.push(at[p === i ? q : p]!);
       return;
     }
+    const m = moreOf(more), hDot = placedHDot(more, pl.mirror);
+    const es = m.enhStereo && m.enhStereo.type !== 'abs' ? { type: m.enhStereo.type, group: groupFor(m.enhStereo.type, m.enhStereo.group ?? 1) } : m.enhStereo;
     if (id !== undefined) {
       shared.add(id);
       if (opts.move?.has(i)) doc.updateAtom(id, { x: pts[i].x, y: pts[i].y, ...(depth ? { depth: depth[i] } : {}) });
       else if (depth && doc.atoms.get(id)!.depth === undefined) doc.updateAtom(id, { depth: depth[i] });
+      // (a shared atom keeps its own H mark and enhanced stereo; one with none takes the
+      // template's, as placed: a saved trans-decalin fused onto a drawn ring keeps its fusion H's)
+      const own = doc.atoms.get(id)!;
+      if (hDot && !own.hDot) doc.updateAtom(id, { hDot });
+      if (es && !own.enhStereo) doc.updateAtom(id, { enhStereo: es });
     } else {
       const z = elementNumber(el) ?? 6;
-      const m = moreOf(more), hDot = placedHDot(more, pl.mirror);
-      const es = m.enhStereo && m.enhStereo.type !== 'abs' ? { type: m.enhStereo.type, group: groupFor(m.enhStereo.type, m.enhStereo.group ?? 1) } : m.enhStereo;
       id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...m, ...(hDot ? { hDot } : {}), ...(es ? { enhStereo: es } : {}), ...(depth ? { depth: depth[i] } : {}) }).id;
     }
     used.add(id);

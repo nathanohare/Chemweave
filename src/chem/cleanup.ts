@@ -336,7 +336,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     // (the stand-in has no depths: a double bond whose E or Z the depths give, seen edge-on or
     // beside the chair or boat, is read here, from the drawing, and kept so; review of #795)
     const ids = [...f], index = new Map(ids.map((id, i) => [id, i]));
-    const given = new Map(doubleBondReadings(doc, ids, index, neighbourIndexes(doc, ids, index), ids.map((id) => doc.atoms.get(id)!))
+    const given = new Map(doubleBondReadings(doc, ids, index, covalentIndexes(doc, ids, index), ids.map((id) => doc.atoms.get(id)!))
       .filter((r) => r.deep).map((r) => [r.bid, r.was]));
     return cleanUpOptions(copy, f, seeds, false, given).map((o) => ({ ...o, ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
   }
@@ -501,6 +501,20 @@ function neighbourIndexes(doc: Doc, ids: number[], index: Map<number, number>): 
 }
 
 /**
+ * Each atom's neighbours by its covalent bonds only, by index in `ids`: no dative, hydrogen, ionic or
+ * partial bond (outsideValence), which the molfile leaves out, so none of them closes a ring across a
+ * double bond or counts as one of its groups for E and Z.
+ */
+function covalentIndexes(doc: Doc, ids: number[], index: Map<number, number>): number[][] {
+  return ids.map((id) => (doc.adj.get(id) ?? []).flatMap((bid) => {
+    const b = doc.bonds.get(bid)!;
+    if (outsideValence(b)) return [];
+    const j = index.get(b.a1 === id ? b.a2 : b.a1);
+    return j === undefined ? [] : [j];
+  }));
+}
+
+/**
  * Whether the neighbours ri (of i) and rj (of j) are on the same side of the bond i–j in the page:
  * 1 cis, −1 trans, 0 can't tell (either within a twentieth of the bond's length of its line). Worked
  * out along the bond's direction, not by the squared length, which runs out of range on a very
@@ -516,7 +530,8 @@ function sideSense(i: number, j: number, ri: number, rj: number, pos: Vec[]): nu
 }
 
 /**
- * The double bonds among `ids` that can be cis or trans (one or two other neighbours at each end),
+ * The double bonds among `ids` that can be cis or trans (one or two other neighbours at each end, in
+ * `nbr`: covalentIndexes, so a hydrogen-bonded or dative partner is not one of its groups),
  * each with which way round it is drawn (`was`: 1 cis, −1 trans, 0 not told, for the
  * lowest-numbered neighbour at each end), read as the molfile for the chemistry engine reads it
  * (keepDepthDoubles): from the atoms' depths (x, y and depth) where the picture can't tell (the
@@ -576,15 +591,11 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     if (nbr[i].length <= 4) return nbr[i];
     return (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return outsideValence(b) ? undefined : index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined);
   });
-  // (the sides of a double bond, and the rings through it, by its covalent bonds: a hydrogen or
-  // ionic bond drawn across it closes no ring in the molecule, as the molfile has it, so an alkene
-  // with an H-bond from one end's group to the other's is still put right by mirroring)
-  const cov = ids.map((id) => (doc.adj.get(id) ?? []).flatMap((bid) => {
-    const b = doc.bonds.get(bid)!;
-    if (b.display === 'hydrogen' || b.display === 'ionic') return [];
-    const j = index.get(b.a1 === id ? b.a2 : b.a1);
-    return j === undefined ? [] : [j];
-  }));
+  // (the sides of a double bond, the rings through it and its groups, by its covalent bonds: a
+  // hydrogen, ionic, dative or partial bond drawn across it closes no ring in the molecule, as the
+  // molfile has it, so an alkene with such a bond from one end's group to the other's is still put
+  // right by mirroring)
+  const cov = covalentIndexes(doc, ids, index);
   const sideOf = (from: number, to: number) => {
     const seen = new Set([from, to]);
     const out = [to];
@@ -593,7 +604,7 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
   };
   // cis/trans: the lowest-numbered neighbour at each end, on the same side or not (as drawn, or
   // as `given`: read from the drawing a flat stand-in was made from)
-  for (const { bid, i, j, ni, nj, was: drawnWas } of doubleBondReadings(doc, ids, index, nbr, before)) {
+  for (const { bid, i, j, ni, nj, was: drawnWas } of doubleBondReadings(doc, ids, index, cov, before)) {
     const ri = Math.min(...ni), rj = Math.min(...nj);
     const was = given?.has(bid) ? given.get(bid)! : drawnWas, now = sideSense(i, j, ri, rj, after);
     if (!now || was === now) continue;

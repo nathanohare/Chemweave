@@ -271,9 +271,10 @@ export function readPlaced(g: ReadGraph): { atoms: ReadAtom[]; bonds: ReadBond[]
     return s;
   });
   if (missed.size) problems.push('A stereocenter was read with too few bonds; check its bonds.');
-  // (a stereocentre read as one, [C@H] or [C@@H], with no wedge or hash read on any of its bonds
-  // is drawn flat: its configuration would be lost without a word, so it is reported)
-  const wedged = new Set(bonds.flatMap((b) => (b.display === 'solid' ? [] : [b.a, b.b])));
+  // (a stereocentre read as one, [C@H] or [C@@H], with no wedge or hash of its own (one whose
+  // narrow end, `a`, is on it: the wide end of a neighbour's wedge gives it no configuration) is
+  // drawn flat: its configuration would be lost without a word, so it is reported)
+  const wedged = new Set(bonds.flatMap((b) => (b.display === 'solid' ? [] : [b.a])));
   const flat = atoms.some((a, i) => a.centre && !wedged.has(i) && !missed.has(i));
   if (flat) problems.push('A stereocenter was read without a wedge or hash bond, so it is drawn without its stereochemistry; check it.');
   return { atoms, bonds, stated, problems };
