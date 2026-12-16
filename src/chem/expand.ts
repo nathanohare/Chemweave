@@ -423,8 +423,13 @@ interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?
 function readMolblock(mb: string): RawMol {
   const lines = mb.split(/\r?\n/);
   // (the engine writes V3000 for a molecule with a dative bond, a metal label's ligand given as a
-  // lone pair: read when it has one; any other V3000 is left unread, as before)
-  if (/V3000/.test(lines[3] ?? '') && lines.some((l) => /^M {2}V30 \d+ 9 \d+ \d+/.test(l))) return readV3000(lines);
+  // lone pair: read when it has one; any other V3000 is left unread, as before, and so is one with
+  // what readV3000 doesn't read, stereo groups (a collection) or a radical (RAD=), so neither is lost)
+  if (/V3000/.test(lines[3] ?? '')) {
+    const dative = lines.some((l) => /^M {2}V30 \d+ 9 \d+ \d+/.test(l));
+    const more = lines.some((l) => /^M {2}V30 BEGIN COLLECTION/.test(l) || /^M {2}V30 \d+ .*\bRAD=/.test(l));
+    return dative && !more ? readV3000(lines) : { atoms: [], bonds: [] };
+  }
   // (only the atom and bond lines the file has, however many its counts line claims)
   const table = v2000Lines(lines) ?? { atoms: [], bonds: [] };
   const atoms: RawMol['atoms'] = [];
@@ -744,6 +749,9 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
   const smi = labelSmiles(a, deg);
+  // (nor one drawn as more than one molecule, a side-on ligand left free beside its metal (cod): its
+  // free atoms would be placed on the head, review)
+  if (smi?.includes('.')) return null;
   // (a contracted label is read by the group it keeps, as labelSmiles reads it, not by its text)
   const g = smi ? atomLabelGraph(a, deg) : null;
   if (!smi || !g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;

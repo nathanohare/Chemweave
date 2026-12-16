@@ -160,7 +160,7 @@ export type StereoGroupProblem = 'mixed' | 'unmatched';
  * descriptors given so the first is R, as P-93.1.3 cites them. The prefix goes on the word that
  * holds the descriptors, so a salt is "sodium rac-(2R)-…", not "rac-sodium …".
  * The name as it is when the SMILES has no such group, when the structure is its own mirror image
- * (`achiral`: a meso compound, a cis/trans ring, pseudoasymmetric r/s centres: P-93.1.3 uses rac-
+ * and its one group holds every centre (`achiral`: a meso compound, a cis/trans ring, pseudoasymmetric r/s centres: P-93.1.3 uses rac-
  * and rel- with R and S, and such a name already says the configuration), or, when `achiral` isn't
  * known, when the name has no R or S to put them on (cis/trans, r/s), as before rac- was added.
  * Pseudoasymmetric r and s are kept as they are: a mirror image doesn't change them (P-92.1.4).
@@ -170,7 +170,9 @@ export type StereoGroupProblem = 'mixed' | 'unmatched';
 export function stereoGroupNaming(name: string, smiles: string, achiral?: boolean): { name: string } | { problem: StereoGroupProblem } {
   const groups = cxStereoGroups(smiles);
   if (!groups.some((g) => g.kind !== 'a')) return { name };
-  if (achiral) return { name };
+  // (its own mirror image as a whole only when one group holds every centre: a meso diol with one
+  // centre racemic is the meso compound and a chiral diastereomer, which its plain name isn't)
+  if (achiral && groups.length === 1 && stereoAtoms(smiles).every((i) => groups[0].atoms.includes(i))) return { name };
   if (groups.some((g) => g.kind === 'a')) return { problem: 'mixed' };
   const sets = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs](?:,(?:\d+[a-z]?[′″']*)?[RSEZrs])*)\)/g;
   const letters: number[] = [];
@@ -184,7 +186,7 @@ export function stereoGroupNaming(name: string, smiles: string, achiral?: boolea
       if (c === 'R' || c === 'S') { letters.push(start + i); if (first < 0) first = m.index; } else if (c === 'r' || c === 's') pseudo++;
     }
   }
-  if (!letters.length) return achiral === false ? { problem: 'unmatched' } : { name };
+  if (!letters.length) return achiral === undefined ? { name } : { problem: 'unmatched' };
   if (groups.length !== 1) return { problem: 'unmatched' };
   const size = groups[0].atoms.length;
   // (centres the name describes beyond the group's are absolute ones)
@@ -195,6 +197,21 @@ export function stereoGroupNaming(name: string, smiles: string, achiral?: boolea
   const at = name.lastIndexOf(' ', first) + 1;
   const flipped = out.join('');
   return { name: `${flipped.slice(0, at)}${groups[0].kind === '&' ? 'rac' : 'rel'}-${flipped.slice(at)}` };
+}
+
+/**
+ * The atoms of a SMILES (its CXSMILES part left off) with a tetrahedral @ or @@, by their index
+ * in the SMILES's atom order, which CXSMILES atom lists use (Daylight SMILES theory; ChemAxon
+ * CXSMILES): bracket atoms and the organic subset, Cl and Br before C and B.
+ */
+export function stereoAtoms(smiles: string): number[] {
+  const out: number[] = [];
+  let i = 0;
+  for (const m of smiles.split(' ')[0].matchAll(/\[[^\]]*\]|Cl|Br|[BCNOPSFIbcnops*]/g)) {
+    if (m[0].startsWith('[') && /@/.test(m[0])) out.push(i);
+    i++;
+  }
+  return out;
 }
 
 /** stereoGroupNaming's name, or null when it can't be given. */
@@ -222,10 +239,13 @@ export async function namedWithStereoGroups(name: string, smiles: string, tools:
   if (!cxStereoGroups(smiles).some((g) => g.kind !== 'a')) return { name };
   const plain = smiles.split(' ')[0];
   let achiral: boolean | undefined;
-  try {
-    const [a, b] = await Promise.all([tools.canonical(plain), tools.canonical(mirrorSmiles(plain))]);
-    if (a && b) achiral = a === b;
-  } catch { /* not known */ }
+  // (a centre of another class, @SP1 or @TB1, isn't mirrored by swapping @ and @@: not known)
+  if (!/@(?:TH|AL|SP|TB|OH)\d/.test(plain)) {
+    try {
+      const [a, b] = await Promise.all([tools.canonical(plain), tools.canonical(mirrorSmiles(plain))]);
+      if (a && b) achiral = a === b;
+    } catch { /* not known */ }
+  }
   return stereoGroupNaming(name, smiles, achiral);
 }
 

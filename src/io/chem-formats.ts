@@ -1976,7 +1976,8 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
  */
 export function balancingIons(doc: Doc, plain?: string): ReturnType<typeof allSpecies> {
   const ids = [...doc.atoms.keys()];
-  if (!ids.length) return [];
+  // (no text box, so no typed ion: the molfile isn't written and read back for nothing, review)
+  if (!ids.length || !doc.captions.size) return [];
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
   // ions taken balance what is written, not a count of our own that could differ from it)
   const left = (readMolfile(plain ?? molfileToKeep(doc, ids), { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);

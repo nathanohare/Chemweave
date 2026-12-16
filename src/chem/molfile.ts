@@ -1319,6 +1319,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // any-atom query and drops its MASS, but keeps the MASS of an "R" atom, a dummy atom to it too:
   // checked with RDKit 2026.09.1. So every keyed generic atom goes as R, or two keys would merge.)
   if (opts.genericKeys && v3) for (const [i] of genericAt) if (atoms[i].sym === '*') atoms[i] = { ...atoms[i], sym: 'R' };
+  // (an attachment point's kind is its MASS too, so in V3000 it goes as R the same way: a HAMMETT
+  // cell with a Rac flag beside its wavy bond)
+  if (opts.attachKinds && v3) for (let i = 0; i < atoms.length; i++) if (atoms[i].sym === '*' && atoms[i].iso) atoms[i] = { ...atoms[i], sym: 'R' };
   if (files && v3 && mixedAbs) {
     let nextAnd = 0;
     for (const t of atoms) if (t.enh?.type === 'and') nextAnd = Math.max(nextAnd, t.enh.group ?? 1);

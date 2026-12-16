@@ -220,12 +220,22 @@ export function drawnComplex(g: MiniGraph, body: string, ext = 0): MiniGraph | u
   const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
   // (a metal a ligand's name holds written apart, dppf's Fe²⁺ between its two Cp⁻ rings, as the engine
   // has ferrocene, may stay unbonded: the ligand is bonded by both its P, givenPairs' chelate pass)
-  const ownMetals = new Map<number, number>();
+  // (counted through the parentheses as tokenStarts reads them, so Pd(dppf)2 holds two Fe)
+  const counts: Map<number, number>[] = [new Map()];
+  const add = (into: Map<number, number>, z: number, n: number) => into.set(z, (into.get(z) ?? 0) + n);
   for (const t of tokenize(body)) {
+    if (t.kind === 'other' && t.text === '(') { counts.push(new Map()); continue; }
+    if (t.kind === 'other' && t.text === ')' && counts.length > 1) {
+      const inner = counts.pop()!;
+      for (const [z, n] of inner) add(counts[counts.length - 1], z, n * (t.explicit ? t.count : 1));
+      continue;
+    }
     const smi = t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) ? NICKNAMES[t.text] : undefined;
     if (!smi?.includes('.')) continue;
-    for (const a of parseSmiles(smi).atoms) if (isMetal(a.z)) ownMetals.set(a.z, (ownMetals.get(a.z) ?? 0) + Math.max(1, t.count));
+    for (const a of parseSmiles(smi).atoms) if (isMetal(a.z)) add(counts[counts.length - 1], a.z, Math.max(1, t.count));
   }
+  while (counts.length > 1) { const inner = counts.pop()!; for (const [z, n] of inner) add(counts[counts.length - 1], z, n); }
+  const ownMetals = counts[0];
   const loose = d.atoms.map((_, i) => i).filter((i) => metal(i) && !bonded.has(i)).filter((i) => {
     const n = ownMetals.get(d.atoms[i].z) ?? 0;
     if (n > 0) { ownMetals.set(d.atoms[i].z, n - 1); return false; }

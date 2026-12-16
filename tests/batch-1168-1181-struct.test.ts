@@ -23,11 +23,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { plainMeasure } from '../src/chem/reaction';
-import { drawnGraphSig, stereoSig, weighInputs } from '../src/editor/attached';
+import { nameSig, weighInputs } from '../src/editor/attached';
 import { allSpecies, placeSpecies } from '../src/chem/species';
 import { molProps } from '../src/chem/props';
 import { Workbook, type ChemHost } from '../src/sheet/workbook';
 import { CellError } from '../src/sheet/values';
+import { removeDuplicates } from '../src/sheet/data-tools';
 import { structureAltText } from '../src/io/ooxml';
 
 const L = 14.4;
@@ -97,7 +98,7 @@ describe('a spreadsheet structure cell is weighed as drawn and typed', () => {
 });
 
 describe('a spreadsheet tells a racemate from its enantiomer', () => {
-  // alanine (PubChem CID 5950; L-alanine CID 5950 is (2S), D-alanine CID 71080 (2R), DL-alanine CID 602):
+  // alanine (PubChem: L-alanine CID 5950 is (2S), D-alanine CID 71080 (2R), DL-alanine CID 602):
   // a racemate (&1, Daylight / ChemAxon CXSMILES) is not either enantiomer, however it is drawn
   const chem = (): ChemHost => ({
     smiles: (text) => { const r = molProps(RDKit, text); return 'error' in r ? new CellError('#VALUE!') : r; },
@@ -117,6 +118,51 @@ describe('a spreadsheet tells a racemate from its enantiomer', () => {
     expect(sh.value(0, 1)).toBe('A3');
     expect(sh.value(1, 1)).toBe('');
   });
+  it('DUPLICATE finds the same racemate typed with other atom-map numbers', () => {
+    const wb = new Workbook();
+    wb.chem = chem();
+    const sh = wb.sheet;
+    wb.edit('Enter', () => {
+      sh.setInput(0, 0, 'C[C@H:1](N)C(=O)O |&1:1|'); // A1: DL-alanine, its centre mapped 1
+      sh.setInput(1, 0, 'C[C@H:2](N)C(=O)O |&1:1|'); // A2: the same, mapped 2
+      sh.setInput(0, 1, '=DUPLICATE(A1,A1:A2)');
+    });
+    expect(sh.value(0, 1)).toBe('A2');
+  });
+  it('Remove Duplicates tells apart racemates whose SMILES differ only in capitals', () => {
+    // rac-2-phenylpyrrolidine and rac-2-cyclohexylpyrrolidine as CXSMILES (ChemAxon CXSMILES; c is
+    // aromatic carbon, C aliphatic: Daylight SMILES theory): different compounds, so both stay
+    const wb = new Workbook();
+    wb.edit('Type', () => {
+      wb.sheet.setInput(0, 0, 'Compound');
+      wb.sheet.setInput(1, 0, 'c1ccc([C@H]2CCCN2)cc1 |&1:4|');
+      wb.sheet.setInput(2, 0, 'C1CCC([C@H]2CCCN2)CC1 |&1:4|');
+      wb.sheet.setInput(3, 0, 'c1ccc([C@H]2CCCN2)cc1 |&1:4|');
+    });
+    let got = { removed: 0, kept: 0 };
+    wb.edit('Remove', () => { got = removeDuplicates(wb.sheet, { r1: 0, c1: 0, r2: 3, c2: 0 }, [0], true); });
+    expect(got).toEqual({ removed: 1, kept: 2 });
+  });
+  it('finds a wavy attachment point for HAMMETT in a cell that also holds a Rac-flagged structure', async () => {
+    const { hammettSites } = await import('../src/chem/hammett-match');
+    // a 4-methoxyphenyl group with a wavy bond on its ring carbon (OCH3 para: Hansch, Leo and Taft,
+    // Chem. Rev. 1991, 91, 165), beside Rac-flagged alanine, which makes the molfile V3000
+    const d = new Doc();
+    d.edit('Draw', () => {
+      const ring = Array.from({ length: 6 }, (_, i) => d.addAtom(Math.cos((i * Math.PI) / 3) * L, Math.sin((i * Math.PI) / 3) * L));
+      ring.forEach((a, i) => d.addBond(a.id, ring[(i + 1) % 6].id, i % 2 ? 2 : 1));
+      const wavy = d.addAtom(2 * L, 0, 0, { attach: 'Wavy' });
+      d.addBond(ring[0].id, wavy.id);
+      const o = d.addAtom(-2 * L, 0, 8);
+      d.addBond(ring[3].id, o.id);
+      d.addBond(o.id, d.addAtom(-3 * L, 0).id);
+    });
+    alanine(d, 0, 6 * L, 'Racemic');
+    const mb = structureMolfile(d.contents(), ACS_1996, { attachKinds: true }).molblock!;
+    expect(mb).toMatch(/V3000/);
+    const r = hammettSites(RDKit, mb, 'wavy');
+    expect('error' in r ? r.error : r.sites.map((x) => x.place)).toEqual(['para']);
+  });
   it('gives a Rac-flagged structure cell the SMILES of the racemate', () => {
     const d = new Doc();
     alanine(d, 0, 0, 'Racemic');
@@ -130,6 +176,10 @@ describe('a racemate\'s name and alt text say it is racemic', () => {
     expect(structureAltText('C[C@H](N)C(=O)O |&1:1|')).toBe('Chemical structure (SMILES): C[C@H](N)C(=O)O, racemic');
     expect(structureAltText('C[C@H](N)C(=O)O |o1:1|')).toBe('Chemical structure (SMILES): C[C@H](N)C(=O)O, relative configuration');
     expect(structureAltText('CCO')).toBe('Chemical structure (SMILES): CCO');
+    // (two groups, or a centre outside the group, isn't one racemate: butane-2,3-diol, CID 220010)
+    expect(structureAltText('C[C@@H](O)[C@H](C)O |&1:1,&2:3|')).toBe('Chemical structure (SMILES): C[C@@H](O)[C@H](C)O, with some stereocenters racemic or relative');
+    expect(structureAltText('C[C@@H](O)[C@H](C)O |&1:3|')).toBe('Chemical structure (SMILES): C[C@@H](O)[C@H](C)O, with some stereocenters racemic or relative');
+    expect(structureAltText('C[C@@H](O)[C@H](C)O |&1:1,3|')).toBe('Chemical structure (SMILES): C[C@@H](O)[C@H](C)O, racemic');
   });
   it('writes a Rac-flagged structure\'s alt-text SMILES with its and group', async () => {
     const d = new Doc();
@@ -162,12 +212,33 @@ describe('a racemate\'s name and alt text say it is racemic', () => {
   it('puts rac- on the part of a salt that has the stereocenters (IUPAC 2013, P-93.1.3)', () => {
     expect(namer.stereoGroupName('sodium (2S)-2-aminopropanoate', '[Na+].C[C@H](N)C(=O)[O-] |&1:2|')).toBe('sodium rac-(2R)-2-aminopropanoate');
   });
+  it('gives a structure that is its own mirror image no name when only some of its centres are racemic', async () => {
+    const canonical = async (smi: string) => { const m = RDKit.get_mol(smi); try { return m?.is_valid() ? m.get_smiles() as string : null; } finally { m?.delete(); } };
+    // meso-butane-2,3-diol (PubChem CID 220010) drawn, only C3 in an and group: C2 stays as drawn, so
+    // it is the meso diol and (2R,3R)-butane-2,3-diol (CID 225936) together, which neither name says
+    expect(await namer.namedWithStereoGroups('(2R,3S)-butane-2,3-diol', 'C[C@@H](O)[C@H](C)O |&1:3|', { canonical })).toEqual({ problem: 'mixed' });
+    // (each centre in a group of its own: all three stereoisomers)
+    expect(await namer.namedWithStereoGroups('(2R,3S)-butane-2,3-diol', 'C[C@@H](O)[C@H](C)O |&1:1,&2:3|', { canonical })).toEqual({ problem: 'unmatched' });
+    // trans-1,4-dimethylcyclohexane with one centre racemic is cis and trans together
+    expect(await namer.namedWithStereoGroups('trans-1,4-dimethylcyclohexane', 'C[C@H]1CC[C@@H](C)CC1 |&1:1|', { canonical })).toEqual({ problem: 'unmatched' });
+    expect(namer.stereoAtoms('C[C@@H](O)[C@H](C)Cl.[Na+]')).toEqual([1, 3]);
+    // (a square-planar centre, @SP1, isn't mirrored by swapping @ and @@: whether the whole is its own
+    // mirror image isn't known, so an engine that calls it so isn't believed and the racemate gets rac-)
+    const same = async () => 'X';
+    expect(await namer.namedWithStereoGroups('(2S)-2-aminopropanoic acid', 'C[C@H](N)C(=O)O.F[Pt@SP1](F)(F)F |&1:1|', { canonical: same })).toEqual({ name: 'rac-(2R)-2-aminopropanoic acid' });
+  });
   it('says why a racemate has no name: absolute centres beside racemic ones, or a group it can\'t match', () => {
     expect(namer.stereoGroupNaming('(2S,3R)-2-amino-3-hydroxybutanoic acid', 'C[C@@H](O)[C@H](N)C(=O)O |a:1,&1:3|')).toEqual({ problem: 'mixed' });
     expect(namer.stereoGroupNaming('(2S,3R)-2-amino-3-hydroxybutanoic acid', 'C[C@@H](O)[C@H](N)C(=O)O |&1:1,&2:3|')).toEqual({ problem: 'unmatched' });
   });
   it('sets rac in italics, as IUPAC writes it (P-93.1.3)', () => {
     expect(namer.nameRuns('rac-(2R)-2-aminopropanoic acid').filter((r) => r.italic).map((r) => r.text)).toEqual(['rac', 'R']);
+  });
+  it('keeps rac- and rel- lower case and italic when an SI Project capitalizes a name (IUPAC 2013, P-93.1.3)', async () => {
+    const { capitalizeName, italicSpans } = await import('../src/si/chem-names');
+    expect(capitalizeName('rac-(2R)-2-aminopropanoic acid')).toBe('rac-(2R)-2-Aminopropanoic acid');
+    expect(capitalizeName('rel-(1R,2S)-2-methylcyclohexan-1-ol')).toBe('rel-(1R,2S)-2-Methylcyclohexan-1-ol');
+    expect(italicSpans('rac-(2R)-2-aminopropanoic acid')).toContainEqual([0, 3]);
   });
 });
 
@@ -203,6 +274,13 @@ describe('dppf written in a formula is bonded to its metal by both phosphorus at
     expect((complex.match(/<-/g) ?? []).length).toBe(2);
     expect((complex.match(/P(?!d)/g) ?? []).length).toBe(2);
   });
+  it('bonds both dppf of Pd(dppf)2 by their P, the 2 after the parenthesis counting each ligand\'s iron', async () => {
+    const { readSpecies, speciesSmiles } = await import('../src/chem/species');
+    const smi = speciesSmiles(readSpecies('Pd(dppf)2')!);
+    const complex = smi.split('.').find((p) => p.includes('[Pd]')) ?? '';
+    // (two chelating dppf: four P, each bonded to Pd by a dative bond)
+    expect((complex.match(/<-/g) ?? []).length).toBe(4);
+  });
   it('writes the label PdCl2(dppf) to a file with a coordination bond from each P, and reads it back as the label', async () => {
     const { readMolfile } = await import('../src/io/chem-formats');
     const d = new Doc();
@@ -230,7 +308,7 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
     let got = '';
     const go = runnable<() => Promise<void>>(body('async function structureToName('), 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: '' }, flash: () => {}, chem: { ready: true, molToSmiles: async () => 'C' }, toMolfile,
-      sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc,
+      sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc,
       nameOf: async (_s: string, mb: string) => { got = mb; return { kind: 'none', message: '' }; },
       editor: { measure: () => plainMeasure(doc), changed: () => {} }, lookCaption: () => ({}), nameRuns: () => [], placeAttached: () => {},
       weighInputs, placeSpecies,
@@ -249,13 +327,64 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
     let names = 0;
     const go = runnable<() => Promise<void>>(body('async function structureToName('), 'structureToName', {
       chosenStructures: () => [d.fragmentOf(n), d.fragmentOf(cl)], WHY: { name: '' }, flash: () => {}, chem: { ready: true, molToSmiles: async () => 'C[N+](C)(C)C.[Cl-]' }, toMolfile,
-      sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc: d,
+      sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc: d,
       nameOf: async () => ({ kind: 'found', name: 'N,N,N-trimethylmethanaminium chloride' }),
       editor: { measure: () => plainMeasure(d), changed: () => {} }, lookCaption: () => ({ x: 0, y: 0, runs: textRuns('x'), justify: 'left' }), nameRuns: () => [],
       placeAttached: () => { names++; }, weighInputs, placeSpecies,
     });
     await go();
     expect(names).toBe(1);
+  });
+  /** Structure to Name on `frag`, with `edit` made to the drawing while the namer runs; the captions it added. */
+  const nameEdited = async (d: Doc, frag: Set<number>, edit: () => void): Promise<number> => {
+    const go = runnable<() => Promise<void>>(body('async function structureToName('), 'structureToName', {
+      chosenStructures: () => [frag], WHY: { name: '' }, flash: () => {}, chem: { ready: true, molToSmiles: async () => 'C' }, toMolfile,
+      sameDrawing: () => ({ left: () => false }), namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc: d,
+      nameOf: async () => { edit(); return { kind: 'found', name: 'x' }; },
+      editor: { measure: () => plainMeasure(d), changed: () => {} }, lookCaption: () => ({ x: 0, y: 0, runs: textRuns('x'), justify: 'left' }), nameRuns: () => [],
+      placeAttached: () => {}, weighInputs, placeSpecies,
+    });
+    const before = d.captions.size;
+    await go();
+    return d.captions.size - before;
+  };
+  it('gives no name when a grouped counterion, a chiral flag or a stereo group is changed while the namer runs', async () => {
+    // tetramethylammonium tetrafluoroborate, its anion typed as text and grouped with it; retyped as BF4− → Cl−
+    const salt = () => {
+      const d = new Doc();
+      let n = 0, c = 0;
+      d.edit('salt', () => {
+        n = d.addAtom(0, 0, 7, { charge: 1, label: 'NMe4', grp: 1 }).id;
+        c = d.addCaption({ x: 40, y: 0, runs: textRuns('BF4−'), justify: 'left', grp: 1 }).id;
+      });
+      return { d, n, c };
+    };
+    const s1 = salt();
+    expect(await nameEdited(s1.d, s1.d.fragmentOf(s1.n), () => {})).toBe(1);
+    const s2 = salt();
+    expect(await nameEdited(s2.d, s2.d.fragmentOf(s2.n), () => s2.d.edit('Cl', () => s2.d.updateCaption(s2.c, { runs: textRuns('Cl−') })))).toBe(0);
+    // a Rac flag made Abs: the name would say rac- of a single enantiomer
+    const d3 = new Doc();
+    const f3 = alanine(d3, 0, 0, 'Racemic');
+    const flag = [...d3.shapes.values()].find((x) => x.kind === 'symbol')!;
+    expect(await nameEdited(d3, f3, () => d3.edit('Abs', () => d3.updateShape(flag.id, { symbol: 'Absolute' })))).toBe(0);
+    // an atom's and group taken off
+    const d4 = new Doc();
+    const f4 = alanine(d4, 0, 0);
+    const ca = Math.min(...f4);
+    d4.edit('and', () => d4.updateAtom(ca, { enhStereo: { type: 'and', group: 1 } }));
+    expect(await nameEdited(d4, f4, () => d4.edit('abs', () => d4.updateAtom(ca, { enhStereo: { type: 'abs' } })))).toBe(0);
+  });
+  it('sends Live Link the selected SMILES of the drawing as shown, without a chiral flag the person hid', async () => {
+    const { withoutHidden } = await import('../src/live/visible');
+    const d = new Doc();
+    const f = alanine(d, 0, 0, 'Racemic');
+    const flag = [...d.shapes.values()].find((x) => x.kind === 'symbol')!;
+    expect(toMolfile(withoutHidden(d), f, '', { enhanced: true }).molblock).toMatch(/STERAC1/);
+    d.edit('Hide', () => d.updateShape(flag.id, { hidden: true }));
+    expect(toMolfile(withoutHidden(d), f, '', { enhanced: true }).molblock).not.toMatch(/STERAC/);
+    // (Live Link's read writes the selection's molfiles from that drawing)
+    expect(main).toMatch(/const shown = [^\n]*withoutHidden\(doc\)[^\n]*\n\s*const mols = shown \? chosenStructures\(\)[^\n]*toMolfile\(shown, f,/);
   });
   it('names a Rac-flagged structure from a molfile with its and group', async () => {
     const d = new Doc();
@@ -272,6 +401,36 @@ describe('Structure to Name names a salt and a racemate as drawn', () => {
     });
     const rd = RDKit.get_mol(await namedMolfile(d, d.fragmentOf(n)));
     try { expect(JSON.parse(rd.get_descriptors()).NumHeavyAtoms).toBe(10); } finally { rd.delete(); }
+  });
+});
+
+describe('Expand Label leaves a label whose molfile holds what it can\'t draw out', () => {
+  it('keeps the label when the engine\'s V3000 molfile has a stereo group or a radical beside its dative bond', async () => {
+    const { expandWithMolblock } = await import('../src/chem/expand');
+    // (a racemic centre, &1, and a radical CH2: neither would survive being drawn out from the atom lines alone)
+    for (const smi of ['*C[C@H](O)CN->[Pt] |&1:2|', '*C([CH2])CN->[Pt]']) {
+      const m = RDKit.get_mol(smi);
+      const mb = m.get_v3Kmolblock() as string;
+      m.delete();
+      expect(mb, smi).toMatch(/ 9 \d+ \d+/);
+      const d = new Doc();
+      let x = 0;
+      d.bulk(() => { const me = d.addAtom(0, 0, 6); x = d.addAtom(30, 0, 6, { label: 'Lbl' }).id; d.addBond(me.id, x, 1); });
+      let added: number[] = [];
+      d.edit('Expand Label', () => { added = expandWithMolblock(d, x, mb); });
+      expect(added, smi).toEqual([]);
+      expect(d.atoms.get(x)?.label, smi).toBe('Lbl');
+    }
+  });
+});
+
+describe('Expand Label in place leaves a label it would draw as more than one molecule', () => {
+  it('keeps a two-bond Sn(PPh3)(cod) label, whose cod is drawn free (Hartwig, ch. 2: cod binds side-on)', async () => {
+    const { inPlaceSmiles } = await import('../src/chem/expand');
+    const d = new Doc();
+    let x = 0;
+    d.bulk(() => { const m1 = d.addAtom(0, 0, 6), m2 = d.addAtom(60, 0, 6); x = d.addAtom(30, 0, 6, { label: 'Sn(PPh3)(cod)' }).id; d.addBond(m1.id, x, 1); d.addBond(m2.id, x, 1); });
+    expect(inPlaceSmiles(d, d.atoms.get(x)!)).toBeNull();
   });
 });
 

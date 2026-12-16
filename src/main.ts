@@ -86,7 +86,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
@@ -3838,7 +3838,7 @@ function nameOf(smiles: string, molblock: string): Promise<NameState> {
       const named = r.ok ? await namedWithStereoGroups(r.name, smiles, nameTools) : null;
       state = !r.ok ? { kind: 'none', message: r.message }
         : named && 'name' in named ? { kind: 'found', name: named.name }
-        : { kind: 'none', message: named?.problem === 'mixed' ? 'The namer can\'t yet name a structure with both racemic or relative and absolute stereocenters.' : 'The namer can\'t yet say this structure\'s racemic or relative stereochemistry in its name.' };
+        : { kind: 'none', message: named?.problem === 'mixed' ? 'The namer can\'t yet name a structure that has absolute stereocenters beside racemic or relative ones.' : 'The namer can\'t yet name this structure\'s racemic or relative stereocenters.' };
     } catch (e) {
       // the namer couldn't start: let the button try again
       nameStates.delete(smiles);
@@ -3876,10 +3876,11 @@ async function structureToName(): Promise<void> {
   const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
   let unreadable = '';
   const here = sameDrawing('The name');
-  // a structure as it is named: its atoms and what each is bonded to, and its stereochemistry (not
-  // where it is), so one edited while the name is worked out (an element changed, a methyl moved
-  // along the chain, a wedge flipped) doesn't get the old name
-  const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}`;
+  // a structure as it is named (nameSig: its atoms, bonds and stereochemistry with its grouped
+  // counterions, their text, its stereo groups and chiral flag; not where it is), so one edited while
+  // the name is worked out (an element changed, a wedge flipped, a counterion retyped, a Rac flag
+  // made Abs) doesn't get the old name
+  const sigOf = (f: Set<number>) => nameSig(doc, f, editor.measure());
   const m0 = editor.measure();
   // (atoms already named as part of an earlier chosen structure's salt: a cation and its grouped
   // anion both chosen get one name, under the first)
@@ -4422,7 +4423,9 @@ const liveHost: LiveHost = {
     // (what the person hid in the Selection Pane or Layers panel is not sent)
     const cdxml = writeCdxml(withoutHidden(d), { name: t.name, textMeasure: measureText });
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
-    const mols = d === doc && t === focusTab() && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '', { enhanced: true })).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
+    // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either)
+    const shown = d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
+    const mols = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size).map((f) => toMolfile(shown, f, '', { enhanced: true })).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
     const selected: string[] = [];
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
