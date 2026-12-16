@@ -90,6 +90,8 @@ export interface DocxDeps {
   fonts?: FontSource;
   /** Each paragraph's page number as laid out here, for the contents (without it Word works them out when the file opens). */
   pages?(t: DocText): string[] | undefined;
+  /** How many pages the text has as laid out here (what NUMPAGES fields show in the saved file); without it, counted from where `pages` says each paragraph's page changes. */
+  pageCount?(t: DocText): number | undefined;
   /** A drawing as CDX, ChemDraw's own format, for a ChemDraw object (null when it can't be written). */
   cdx?(contents: Contents, style: DocStyle, notes?: string[]): Uint8Array | null;
   /**
@@ -222,8 +224,42 @@ export function wordTheme(d: DocDesign | undefined): WorkbookTheme | null {
   return { name: d.theme ?? f?.name ?? c?.name ?? 'Chemweave', major: f?.heading ?? office.major, minor: f?.body ?? office.minor, colors };
 }
 
+/** The paragraph before paragraph `i` that ListCounter counts from: the one before it, past the continuation paragraphs of a list item (which leave the count as it is). */
+function itemBefore(ps: readonly (ParaStyle | undefined)[], i: number): ParaStyle | undefined {
+  let j = i - 1;
+  while (j > 0 && ps[j]?.list && ps[j]?.cont) j--;
+  return ps[j];
+}
+
 export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise<Uint8Array> {
-  return new DocxWriter(pruneObjects(t), deps, deps.pages?.(t)).write(title);
+  // (both asked about the document as given: what they know it by is not the copy the writer works on)
+  return new DocxWriter(pruneObjects(t), deps, deps.pages?.(t), deps.pageCount?.(t)).write(title);
+}
+
+/**
+ * `change` applied to the parts of Word XML outside its text boxes' contents (w:txbxContent, also
+ * where one is in another): what is in a text box is not the XML round it.
+ */
+function outsideBoxes(xmlText: string, change: (part: string) => string): string {
+  const OPEN = '<w:txbxContent', CLOSE = '</w:txbxContent>';
+  let out = '', at = 0;
+  while (at < xmlText.length) {
+    const open = xmlText.indexOf(OPEN, at);
+    if (open < 0) break;
+    // (the box's end, past any box inside it)
+    let depth = 0, end = open;
+    for (let i = open; i < xmlText.length;) {
+      const o = xmlText.indexOf(OPEN, i), c = xmlText.indexOf(CLOSE, i);
+      if (c < 0) { end = xmlText.length; break; }
+      if (o >= 0 && o < c) { depth++; i = o + OPEN.length; continue; }
+      depth--;
+      i = c + CLOSE.length;
+      if (depth === 0) { end = i; break; }
+    }
+    out += change(xmlText.slice(at, open)) + xmlText.slice(open, end);
+    at = end;
+  }
+  return out + change(xmlText.slice(at));
 }
 
 /** Word XML of a table (or other paragraphs) with `start` after its first paragraph's properties and `end` before its last paragraph's end. */
@@ -313,9 +349,30 @@ class DocxWriter {
     return this.nums.length;
   }
 
-  /** A new numbered list, counting from 1 (or from its first item's own number). */
-  private newList(key: string, start?: number): number {
-    return this.addNum(key, true, start !== undefined ? { level: 0, value: start } : undefined);
+  /** A new numbered list, counting from 1 (or from its first item's own number, at `level`). */
+  private newList(key: string, start?: number, level = 0): number {
+    return this.addNum(key, true, start !== undefined ? { level, value: start } : undefined);
+  }
+
+  /**
+   * The Word list of paragraph `p` (`cur` the one before it): a new one where its numbers start again
+   * (at its start number), one on the same levels for an item with its own number (the list carries on
+   * in a Word list that starts that level again from it, and an item that starts its level again at 1,
+   * Restart Numbering on a level further in, is a start override of 1), and a new one for a list that
+   * begins at a level further in (Word keeps counting such a level on from the list before).
+   */
+  private numberedList(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
+    if (p.list !== 'number') return cur;
+    const key = `n${p.scheme ?? ''}`;
+    const level = Math.max(0, Math.min(8, p.level ?? 0));
+    if (info?.start) return this.newList(key, p.startAt);
+    if (p.cont || info?.n !== (p.startAt ?? 1)) return cur;
+    if ((p.startAt !== undefined || p.restart) && cur > 0 && this.numKeys[cur - 1] === key) return this.addNum(key, false, { level, value: p.startAt ?? 1 });
+    // a level further in that starts counting here, with the item before it not a numbered one of this list (a bullet, other text,
+    // another kind of number): Word would go on counting that level from where the list left it, while ListCounter counts it afresh;
+    // after a numbered item of this list (any level) the two agree, Word starts the levels further in again after each item of an outer one
+    if (level > 0 && !(before?.list === 'number' && (before.scheme ?? '') === (p.scheme ?? '') && ((before.level ?? 0) < level || (before.numType ?? '') === (p.numType ?? '')))) return this.newList(key, p.startAt ?? 1, level);
+    return cur;
   }
 
   private sharedNum(key: string): number {
@@ -409,10 +466,13 @@ class DocxWriter {
     return id;
   }
 
-  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[]) {
+  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
-    this.shown = fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, pages ? Math.max(1, maxOf(pages.map((x) => Number(x) || 0))) : undefined);
+    // (the page numbers are labels, as the numbers are formatted: "iii", "S-3": without the count, the changes of label, or a
+    // plain number's own value where a paragraph spans pages and so skips some, whichever is more)
+    const counted = pageCount ?? (pages ? Math.max(pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0) : undefined);
+    this.shown = fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted));
     this.charStyles = charStylesOf(t);
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels)) this.tocTargets.add(e.para);
@@ -582,7 +642,7 @@ class DocxWriter {
         return `<w:font w:name="${xml(family)}"><w:charset w:val="00"/><w:family w:val="auto"/><w:pitch w:val="variable"/>${parts.map((p) => p.xml).join('')}</w:font>`;
       });
       const table = own
-        ? own.xml.replace(/<\/w:fonts>\s*$/, `${fonts.join('')}</w:fonts>`)
+        ? own.xml.replace(/<\/w:fonts>\s*$/, () => `${fonts.join('')}</w:fonts>`)
         : `${HEAD}<w:fonts xmlns:w="${W_NS}" xmlns:r="${NS.r}">${fonts.join('')}</w:fonts>`;
       pkg.add(FT, table, DOCX_CT.fontTable);
       if (embed.length || own?.embeds) pkg.add('word/settings.xml', settings(true), DOCX_CT.settings);
@@ -664,12 +724,7 @@ class DocxWriter {
       // holding Word's clearing break (docx-read.ts isClearPara; not before a table, which Word can't clear so)
       if (ps.clear && p > 0) { out.push(CLEAR_PARA); lastWasTable = false; plain = null; }
       // numbered lists: a new Word list where our numbers start again
-      if (ps.list === 'number' && lists[p].start) listNum = this.newList(`n${ps.scheme ?? ''}`, ps.startAt);
-      // an item further in with its own number: the list carries on in a Word list of the same levels that starts that level again from it
-      // (and an item that starts its level again at 1, Restart Numbering on a level further in: a start override of 1)
-      else if (ps.list === 'number' && !ps.cont && (ps.startAt !== undefined || ps.restart) && lists[p].n === (ps.startAt ?? 1) && listNum > 0 && this.numKeys[listNum - 1] === `n${ps.scheme ?? ''}`) {
-        listNum = this.addNum(`n${ps.scheme ?? ''}`, false, { level: Math.max(0, Math.min(8, ps.level ?? 0)), value: ps.startAt ?? 1 });
-      }
+      listNum = this.numberedList(ps, lists[p], itemBefore(paras, p), listNum);
       // the number shown here, which an item of a list kept from the file must get from Word too (G2-13)
       this.shownN = ps.list === 'number' && !ps.cont ? lists[p]?.n : undefined;
       // a bibliography: its entries as paragraphs of their own, with any text round it in paragraphs before and after
@@ -789,8 +844,9 @@ class DocxWriter {
     // moved text: Word's moveTo and moveFrom (whose text stays w:t)
     if (v.move && run && this.moved.has(run)) return `<w:${v.kind === 'del' ? 'moveFrom' : 'moveTo'} ${this.revAttrs(rev!)}>${body}</w:${v.kind === 'del' ? 'moveFrom' : 'moveTo'}>`;
     if (v.kind === 'ins') return `<w:ins ${this.revAttrs(rev!)}>${body}</w:ins>`;
-    const del = body.replace(/<w:t( [^>]*)?>/g, '<w:delText$1>').replace(/<\/w:t>/g, '</w:delText>')
-      .replace(/<w:instrText( [^>]*)?>/g, '<w:delInstrText$1>').replace(/<\/w:instrText>/g, '</w:delInstrText>');
+    // (the run's own text only: a text box in it keeps its own paragraphs' w:t, which are no part of the deletion)
+    const del = outsideBoxes(body, (x) => x.replace(/<w:t( [^>]*)?>/g, '<w:delText$1>').replace(/<\/w:t>/g, '</w:delText>')
+      .replace(/<w:instrText( [^>]*)?>/g, '<w:delInstrText$1>').replace(/<\/w:instrText>/g, '</w:delInstrText>'));
     return `<w:del ${this.revAttrs(rev!)}>${del}</w:del>`;
   }
 
@@ -1056,7 +1112,7 @@ class DocxWriter {
     // (an equation changed with Track Changes on is two: the one before, deleted, and the one after, inserted)
     const isMath = (r: TextRun) => r.obj !== undefined && this.t.objects[r.obj]?.kind === 'math';
     const display = shownRuns.length > 0 && shownRuns.every(isMath) && (shownRuns.length === 1 || shownRuns.every((r) => parseRev(r.rev)));
-    const firstMath = display ? shownRuns[0] : undefined, lastMath = display ? shownRuns[shownRuns.length - 1] : undefined;
+    const lastMath = display ? shownRuns[shownRuns.length - 1] : undefined;
     // other programs' content controls round runs (Chem4Word's structures, a form's fields): links go inside them
     let control: string | undefined;
     const controlTo = (cc: string | undefined) => {
@@ -1068,7 +1124,13 @@ class DocxWriter {
       if (want !== undefined) out.push(this.sdtStart(this.t.controls![want]));
     };
     this.noteWordGroups(runs);
+    // a display equation's paragraph (m:oMathPara) is open: the links, controls and comment marks that end or begin between its
+    // equations go outside it (it is closed before them and opened again after), so no tag crosses another
+    let mathPara = false;
+    const mathTail: string[] = [];
     for (const r of runs) {
+      if (mathPara && !isMath(r)) { out.push('</m:oMathPara>', ...mathTail.splice(0)); mathPara = false; }
+      const startAt = out.length;
       controlTo(this.unlinkedControl(r.cc, [r.obj]) ? undefined : r.cc);
       linkTo(r.link);
       const move = this.moveEdges.get(r);
@@ -1094,7 +1156,17 @@ class DocxWriter {
           .replace(/<m:([A-Za-z]+)>(?:<m:\1Pr>([\s\S]*?)<\/m:\1Pr>)?/g, (all, name: string, pr: string | undefined) => !STRUCTURES.has(name) ? all
             : `<m:${name}><m:${name}Pr>${pr ?? ''}<m:ctrlPr><w:${v.kind} ${this.revAttrs(r.rev!)}><w:rPr/></w:${v.kind}></m:ctrlPr></m:${name}Pr>`) : plain;
         const m = `<m:oMath>${omml}</m:oMath>`;
-        out.push(r === firstMath ? '<m:oMathPara>' : '', m, r === lastMath ? '</m:oMathPara>' : '', this.cmtAfter(r), ...moveEnds.splice(0));
+        if (display) {
+          const gap = [...mathTail.splice(0), ...out.splice(startAt)].join('');
+          if (mathPara && gap) { out.push('</m:oMathPara>'); mathPara = false; }
+          if (gap) out.push(gap);
+          if (!mathPara) { out.push('<m:oMathPara>'); mathPara = true; }
+          out.push(m);
+          const after = [this.cmtAfter(r), ...moveEnds.splice(0)];
+          if (r === lastMath) { out.push('</m:oMathPara>', ...after); mathPara = false; } else mathTail.push(...after);
+          continue;
+        }
+        out.push(m, this.cmtAfter(r), ...moveEnds.splice(0));
         continue;
       }
       const mark = this.bookmarks.has(r.obj) && isCompound(r.obj) ? this.bookmarkId++ : null;
@@ -1291,6 +1363,7 @@ class DocxWriter {
     const t = this.t;
     const st = noteStyle(t);
     let settings = '';
+    let dropped = 0;
     for (const end of [false, true]) {
       const tag = end ? 'endnote' : 'footnote';
       const mine = [...this.noteIds].filter(([id]) => { const o = t.objects[id]; return o?.kind === 'note' && !!o.end === end; });
@@ -1314,9 +1387,11 @@ class DocxWriter {
           // its text, and its citations (note styles put them in footnotes)
           const cite = (r: TextRun) => { const c = r.obj !== undefined ? t.objects[r.obj] : undefined; return c?.kind === 'cite' ? c : null; };
           // (with other programs' content controls round its text, #758)
+          // (a picture or other object in a note is left out: said so, once for all of them)
+          for (const r of runsOf[i] ?? []) if (r.obj !== undefined && !cite(r)) dropped++;
           const body = this.linkedRuns(`word/${tag}s.xml`, (runsOf[i] ?? []).filter((r) => r.obj === undefined || cite(r)), (r) => {
             const c = cite(r);
-            return c ? this.citeXml(c, this.runProps(r, st, { cs: this.charStyleOf(r) }), this.shown.get(r.obj!) ?? '') : this.tracked(r.rev, this.textRuns(r, st, runsOf[i]));
+            return c ? this.tracked(r.rev, this.citeXml(c, this.runProps(r, st, { cs: this.charStyleOf(r) }), this.shown.get(r.obj!) ?? ''), r) : this.tracked(r.rev, this.textRuns(r, st, runsOf[i]));
           }, p.cc);
           return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${body}</w:p>`, body };
         });
@@ -1338,6 +1413,7 @@ class DocxWriter {
       this.pkg.add(`word/${name}`, `${HEAD}<w:${tag}s ${PART_NS}>${out.join('')}</w:${tag}s>`, end ? DOCX_CT.endnotes : DOCX_CT.footnotes);
       settings += `<w:${tag}Pr><w:${tag} w:id="-1"/><w:${tag} w:id="0"/></w:${tag}Pr>`;
     }
+    if (dropped) this.deps.warn?.(`${dropped} ${dropped === 1 ? 'picture or object in footnotes or endnotes was' : 'pictures or objects in footnotes or endnotes were'} left out: Word notes keep only text and citations here.`);
     return settings;
   }
 
@@ -1513,7 +1589,8 @@ class DocxWriter {
       if (ids.length < 2) continue;
       const all = Object.values(this.t.objects).filter((o) => floatOf(o)?.group === g);
       const fls = ids.map((id) => floatOf(this.t.objects[id])!);
-      const same = fls.every((f) => !f.hidden && f.wrap === fls[0].wrap && f.side === fls[0].side && (f.xFrom ?? 'margin') === (fls[0].xFrom ?? 'margin') && (f.yFrom ?? 'para') === (fls[0].yFrom ?? 'para'));
+      // (a picture lined up on the page, centered or on the right, is placed by that, not by where it is in the group)
+      const same = fls.every((f) => !f.hidden && !f.align && f.wrap === fls[0].wrap && f.side === fls[0].side && (f.xFrom ?? 'margin') === (fls[0].xFrom ?? 'margin') && (f.yFrom ?? 'para') === (fls[0].yFrom ?? 'para'));
       if (all.length === ids.length && same) for (const id of ids) out.set(id, ids);
     }
     return out;
@@ -1584,11 +1661,7 @@ class DocxWriter {
     const info = listInfo(ps);
     let cur = 0;
     return ps.map((p, i) => {
-      const key = `n${p.scheme ?? ''}`;
-      if (p.list === 'number' && info[i]?.start) cur = this.newList(key, p.startAt);
-      else if (p.list === 'number' && !p.cont && (p.startAt !== undefined || p.restart) && info[i]?.n === (p.startAt ?? 1) && cur > 0 && this.numKeys[cur - 1] === key) {
-        cur = this.addNum(key, false, { level: Math.max(0, Math.min(8, p.level ?? 0)), value: p.startAt ?? 1 });
-      }
+      cur = this.numberedList(p, info[i], itemBefore(ps, i), cur);
       return { num: cur, n: p.list === 'number' && !p.cont ? info[i]?.n : undefined };
     });
   }
@@ -1690,7 +1763,9 @@ class DocxWriter {
     if (!ext || ext === 'svg') {
       if (mime !== 'image/svg+xml' || !this.deps.svgToPng) return '';
       const k = 300 / 72;
-      bytes = await this.deps.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
+      const png = await this.svgPng(bytes, size, k);
+      if (!png) return '';
+      bytes = png;
       ext = 'png';
     }
     let part: ReturnType<typeof embeddedPart>;
@@ -1701,6 +1776,16 @@ class DocxWriter {
     }
     const img = this.media(main, bytes, ext);
     return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
+  }
+
+  /** An SVG picture as a PNG `size` big at `k` pixels a point; null (said so) where it can't be drawn, so that one picture is left out and the file is saved without it. */
+  private async svgPng(svg: Uint8Array, size: { w: number; h: number }, k: number): Promise<Uint8Array | null> {
+    try {
+      return await this.deps.svgToPng!(new TextDecoder().decode(svg), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
+    } catch {
+      this.deps.warn?.('A picture that could not be drawn was left out.');
+      return null;
+    }
   }
 
   /**
@@ -1833,7 +1918,8 @@ class DocxWriter {
         // Word shows the SVG; older versions the PNG beside it
         if (!this.deps.svgToPng) return '';
         const k = 300 / 72;
-        const png = await this.deps.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
+        const png = await this.svgPng(bytes, size, k);
+        if (!png) return '';
         blip = this.media(main, png, 'png');
         if (!baked) svgId = this.media(main, bytes, 'svg');
       } else blip = this.media(main, bytes, ext);
@@ -2038,11 +2124,7 @@ class DocxWriter {
             continue;
           }
           const cps = { ...ps[i], align: ps[i]?.align ?? ca };
-          const key = `n${cps.scheme ?? ''}`;
-          if (cps.list === 'number' && shownHere[i]?.start) cellList = this.newList(key, cps.startAt);
-          else if (cps.list === 'number' && !cps.cont && (cps.startAt !== undefined || cps.restart) && shownHere[i]?.n === (cps.startAt ?? 1) && cellList > 0 && this.numKeys[cellList - 1] === key) {
-            cellList = this.addNum(key, false, { level: Math.max(0, Math.min(8, cps.level ?? 0)), value: cps.startAt ?? 1 });
-          }
+          cellList = this.numberedList(cps, shownHere[i], itemBefore(ps, i), cellList);
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
           if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
           else paras.push(await this.paragraph(main, cps, pr, cellList));
@@ -2064,7 +2146,16 @@ class DocxWriter {
       const trPr = rowHeightXml(tab.rowH?.[r]) + (r < tab.head && !tab.noRepeat ? '<w:tblHeader/>' : '');
       rows.push(`<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}${cells.join('')}</w:tr>`);
     }
-    return `<w:tbl>${tblPr}${gridXml}${rows.join('')}</w:tbl>`;
+    // a title kept from another program's file (an OpenDocument table's) is a paragraph just above the table, and its notes one just below
+    const caption = async (runs: TextRun[] | undefined): Promise<string> => {
+      if (!runs?.length) return '';
+      const parts = this.splitParas(runs);
+      const ps = fitParas(undefined, parts.length);
+      let out = '';
+      for (let i = 0; i < parts.length; i++) out += await this.paragraph(main, { ...ps[i], align: 'left' }, parts[i], 0);
+      return out;
+    };
+    return `${await caption(tab.title)}<w:tbl>${tblPr}${gridXml}${rows.join('')}</w:tbl>${await caption(tab.notes)}`;
   }
 
   // ---------------------------------------------------------------- page, header and footer
@@ -2250,7 +2341,7 @@ class DocxWriter {
       if (!first.startsWith('<w:p')) out.unshift(`<w:p>${wm}</w:p>`);
       // (after the paragraph's own properties, which come first in it: a '</w:pPr>' further on can
       // be a paragraph's inside a text box in it)
-      else out[0] = /^<w:p(?: [^>]*)?><w:pPr[ >]/.test(first) ? first.replace('</w:pPr>', `</w:pPr>${wm}`) : first.replace(/^<w:p( [^>]*)?>/, (m) => m + wm);
+      else out[0] = /^<w:p(?: [^>]*)?><w:pPr[ >]/.test(first) ? first.replace('</w:pPr>', () => `</w:pPr>${wm}`) : first.replace(/^<w:p( [^>]*)?>/, (m) => m + wm);
     }
     const tag = kind === 'header' ? 'hdr' : 'ftr';
     const vml = wm ? ` xmlns:v="${V_NS}" xmlns:o="${O_NS}" xmlns:w10="${W10_NS}"` : '';
@@ -2328,12 +2419,16 @@ class DocxWriter {
       `<w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>`);
     out.push(`<w:style w:type="numbering" w:default="1" w:styleId="NoList"><w:name w:val="No List"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/></w:style>`);
     // the file's styles that aren't styles here (a journal template's unused ones, character and
-    // table styles nothing uses), as Word had them, unless one of the same kind and id is written above
+    // table styles nothing uses), as Word had them, unless one with the same id is written above
     const written = new Set([...out.join('').matchAll(/<w:style\b[^>]*?\bw:type="([^"]+)"[^>]*?\bw:styleId="([^"]+)"/g)].map((m) => `${m[1]}:${unxml(m[2])}`));
     const paraIds = new Set([...written].filter((k) => k.startsWith('paragraph:')).map((k) => k.slice(10)));
     for (const k of t.kept?.styles ?? []) if (k.type === 'paragraph' && !written.has(`paragraph:${k.id}`)) paraIds.add(k.id);
+    // (a style id is one style's whatever its kind: Word reads a second style with the id of another as damage)
+    const writtenIds = new Set([...written].map((k) => k.slice(k.indexOf(':') + 1)));
     for (const k of t.kept?.styles ?? []) {
-      if (written.has(`${k.type}:${k.id}`)) continue;
+      if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) continue;
+      // (and two kept styles with one id are one: the first is written)
+      writtenIds.add(k.id);
       const lk = k.type === 'character' ? /<w:link w:val="([^"]*)"\/>/.exec(k.xml) : null;
       const x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
       out.push(keptStyleXml(x, this.keptNumIds));

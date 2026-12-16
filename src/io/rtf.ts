@@ -24,6 +24,7 @@ import { turnOf } from '../document/arrange';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { linkFromTarget, officeTarget } from '../links';
+import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
@@ -227,38 +228,10 @@ const FORMAT_NFC: Record<NumFormat, number> = { decimal: 0, upperRoman: 1, lower
  * after a # ("#name" alone for a bookmark here); null for any other field.
  */
 export function hyperlinkOf(inst: string): string | undefined {
-  const t = inst.trim();
-  if (t.slice(0, 9).toUpperCase() !== 'HYPERLINK') return undefined;
-  const words: { text: string; quoted: boolean }[] = [];
-  let i = 9;
-  while (i < t.length) {
-    if (t[i] === ' ' || t[i] === '\t') { i++; continue; }
-    if (t[i] === '"') {
-      const end = t.indexOf('"', i + 1);
-      const stop = end < 0 ? t.length : end;
-      // (a backslash in the address is doubled in the field code)
-      words.push({ text: t.slice(i + 1, stop).split('\\\\').join('\\'), quoted: true });
-      i = stop + 1;
-    } else {
-      let j = i;
-      while (j < t.length && t[j] !== ' ' && t[j] !== '\t') j++;
-      words.push({ text: t.slice(i, j), quoted: false });
-      i = j;
-    }
-  }
-  let file = '', mark = '';
-  for (let k = 0; k < words.length; k++) {
-    const w = words[k];
-    if (!w.quoted && w.text.startsWith('\\')) {
-      const sw = w.text.slice(1).toLowerCase();
-      // \l: a place in the file; \o, \t: tip and frame (each with a word of its own); \m, \n: no word
-      if (sw === 'l') mark = words[++k]?.text ?? '';
-      else if (sw === 'o' || sw === 't') k++;
-    } else if (!file) file = w.text;
-  }
-  if (!file && !mark) return undefined;
-  const address = file ? linkFromTarget(file) : '';
-  return mark ? `${address}#${mark}` : address;
+  const got = hyperlinkParts(inst, true);
+  if (!got) return undefined;
+  const address = got.file ? linkFromTarget(got.file) : '';
+  return got.mark ? `${address}#${got.mark}` : address;
 }
 
 /** A section as read (see RtfReader.first): where it starts (its first paragraph), how, and its own settings. */
@@ -395,7 +368,7 @@ class RtfReader {
       else {
         let j = this.i;
         while (j < s.length && !'{}\\\r\n'.includes(s[j])) j++;
-        this.chars(s.slice(this.i, j));
+        this.chars(this.literal(s.slice(this.i, j)));
         this.i = j;
       }
     }
@@ -522,8 +495,7 @@ class RtfReader {
         this.i += 2;
         while (s.startsWith('\\\'', this.i)) { bytes.push(parseInt(s.slice(this.i + 2, this.i + 4), 16)); this.i += 4; }
         // the text's code page is its font's character set's, else the file's
-        const cp = this.st.dest === 'text' ? this.fontCp.get(this.st.font ?? this.defaultFont) ?? this.cp : this.cp;
-        this.chars(fromCodePage(bytes.map((b) => (Number.isNaN(b) ? 0x3f : b)), cp));
+        this.chars(fromCodePage(bytes.map((b) => (Number.isNaN(b) ? 0x3f : b)), this.codePage()));
       } else if (c === '\\' || c === '{' || c === '}') this.chars(c);
       else if (c === '\n' || c === '\r') this.par();
       else if (SYMBOLS[c] !== undefined) this.chars(SYMBOLS[c]);
@@ -539,6 +511,17 @@ class RtfReader {
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);
+  }
+
+  /** The code page of the bytes being read: the text's font's character set's, else the file's. */
+  private codePage(): number {
+    return this.st.dest === 'text' ? this.fontCp.get(this.st.font ?? this.defaultFont) ?? this.cp : this.cp;
+  }
+
+  /** Text as it stands in the file, one character to a byte: its 8-bit bytes (a character past ASCII written as itself, not as \'hh) in the code page, as \'hh's are. */
+  private literal(t: string): string {
+    if (!/[\u0080-\u00ff]/.test(t) || this.st.dest === 'pict') return t;
+    return fromCodePage(Array.from(t, (c) => c.charCodeAt(0) & 0xff), this.codePage());
   }
 
   private chars(t: string): void {
@@ -592,6 +575,16 @@ class RtfReader {
     });
   }
 
+  /**
+   * The look of the text round a note, text box or picture that is ending: its group's own character
+   * formatting (a note's smaller size, say) is not the look of the anchor it leaves in the text.
+   */
+  private outerLook(): rt.RunStyle {
+    const inner = this.st;
+    this.st = this.stack[this.stack.length - 1] ?? inner;
+    try { return this.look(); } finally { this.st = inner; }
+  }
+
   private paraStyle(body = false): ParaStyle {
     const p = this.ps;
     const named = p.style !== undefined ? styleIdOf(this.styles.get(p.style)) : undefined;
@@ -627,11 +620,13 @@ class RtfReader {
       const key = lv.restart ? `ls${ls}` : `list${lv.listId}`;
       const level = out.level ?? 0;
       const seen = this.wordCount.get(key) ?? [];
-      const want = seen[level] === undefined ? lv.start : seen[level]! + 1;
+      const began = seen[level] === undefined;
+      const want = began ? lv.start : seen[level]! + 1;
       seen[level] = want;
       seen.length = level + 1;
       this.wordCount.set(key, seen);
-      if (this.counter.clone().step(out).n !== want) out.startAt = want;
+      // (an item that begins a list or a level begins the count again, even where it has the start the item before had: Restart Numbering)
+      if (this.counter.clone().step(out).n !== want) { out.startAt = want; if (began) out.restart = true; }
     }
     this.counter.step(out);
   }
@@ -853,7 +848,8 @@ class RtfReader {
       case 'line': this.par(true); return;
       case 'tab': this.chars('\t'); return;
       // a page break after a table goes before the next paragraph, so the table is closed first
-      case 'page': if (st.dest === 'text') { if (this.b.hasText) this.par(); if (!this.ps.intbl) this.flushTable(); this.b.pendingBreak = true; } return;
+      // (in a note, a text box or a table cell it ends the paragraph but starts no page of the body: like \sect)
+      case 'page': if (st.dest === 'text') { if (this.b.hasText) this.par(); if (!this.ps.intbl) this.flushTable(); if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
         if (st.dest === 'text' && !this.note && !this.ps.intbl) {
@@ -1143,7 +1139,7 @@ class RtfReader {
     const w = fullW * (cut ? 1 - crop.l - crop.r : 1) * (p.scaleX ?? 1), h = fullH * (cut ? 1 - crop.t - crop.b : 1) * (p.scaleY ?? 1);
     const r4 = (v: number) => Math.round(v * 10000) / 10000;
     const o: DocObject = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(p.w && p.h ? { px: { w: p.w, h: p.h } } : {}), ...(cut ? { crop: { l: r4(crop.l), t: r4(crop.t), r: r4(crop.r), b: r4(crop.b) } } : {}) };
-    this.place(o, this.look());
+    this.place(o, this.outerLook());
   }
 
   /** An object in the text where it is read: in the note or text box being read, else the table cell, else the body. */
@@ -1178,7 +1174,7 @@ class RtfReader {
       ...(sh?.yFrom === 'page' || sh?.yFrom === 'margin' ? { yFrom: sh.yFrom } : {}),
     };
     const o: DocObject = { kind: 'textbox', runs: runs.length ? runs : [{ ...this.look(), text: '' }], w: sh && sh.r > sh.l ? boxLen(Math.round((sh.r - sh.l) / TWIP * 100) / 100, 1, 144) : 144, ...(sh && sh.b > sh.t ? { h: boxLen(Math.round((sh.b - sh.t) / TWIP * 100) / 100, 1, 72) } : {}), float, ...(clean.some((p) => Object.keys(p).length) ? { paras: clean } : {}) };
-    this.place(o, this.look());
+    this.place(o, this.outerLook());
   }
 
   /** A page number or number-of-pages field in the header or footer being read. */
@@ -1345,7 +1341,7 @@ class RtfReader {
     const count = paraCount(rt.plainText(runs));
     const after = count > 1 ? n.paras.slice(0, n.paras.length - (text.length === rt.plainText(runs).length ? 0 : 1)).slice(-(count - 1)) : [];
     const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: fitParas([{}, ...after], count), ...(n.end ? { end: true } : {}) };
-    this.place(o, { ...this.look(), sup: undefined });
+    this.place(o, { ...this.outerLook(), sup: undefined });
   }
 
   private endCell(): void {
@@ -1736,7 +1732,7 @@ class RtfWriter {
         cur = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map() };
         this.lists.push(cur);
       }
-      if (!cur.levels.has(level)) cur.levels.set(level, { kind: ps.list, bullet: ps.list === 'bullet' ? m.marker : undefined, start: ps.list === 'number' && ps.startAt && ps.startAt > 1 ? Math.round(ps.startAt) : 1 });
+      if (!cur.levels.has(level)) cur.levels.set(level, { kind: ps.list, bullet: ps.list === 'bullet' ? m.marker : undefined, start: ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 && ps.startAt !== 1 ? Math.round(ps.startAt) : 1 });
       return { no: cur.no, marker: m.marker };
     };
   }
