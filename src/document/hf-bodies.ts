@@ -238,10 +238,12 @@ export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>
 }
 
 /**
- * Fields whose text changes (with the day, the save, the pages, the place on the page, the
- * bookmarked text, the file's name): as plain text they would stop changing.
+ * Fields whose text stays as it is while the document is worked on (its properties, the day it
+ * was made), so plain text may show it. Every other one changes (with the day, the save, the
+ * pages, the place on the page, the bookmarked text, the file's name; a Word field kept as Word's,
+ * such as a running title's STYLEREF or SECTIONPAGES): as plain text it would stop changing.
  */
-const CHANGING = new Set(['date', 'time', 'printdate', 'savedate', 'numpages', 'pageref', 'abovebelow', 'ref', 'filename']);
+const STAYS = new Set(['createdate', 'author', 'title', 'subject', 'keywords', 'company', 'hidden']);
 
 /**
  * Header & Footer ▸ Plain Text: every header and footer of `hf` as plain left, centre and right
@@ -263,7 +265,10 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
     const exact = bodyAsZones(body, t, out, key, textW);
     if (exact) { out = exact; continue; }
     const parts = ['', '', ''];
-    let zone = 0, field = -1;
+    // (one paragraph centered or right-aligned with no tabs: its text is the center or right part)
+    const align = body.paras?.[0]?.align;
+    const tabbed = body.runs.some((r) => r.obj === undefined && r.text.includes('\t'));
+    let zone = tabbed ? 0 : align === 'center' ? 1 : align === 'right' ? 2 : 0, field = -1;
     // (past the one line of three parts: a new paragraph, or a tab after the right part)
     let past = false;
     const prefix = out.prefix ?? '';
@@ -278,12 +283,14 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
         if (o.code === 'page') {
           if (field >= 0) return null;
           field = zone;
-          // (the text put before a page number goes with it)
+          // (the text put before a page number goes with it: the prefix at the start or after a space,
+          // not the end of a word, "JACS" before a page number with the prefix S)
           const p = parts[zone];
-          parts[zone] = (prefix && p.endsWith(prefix) ? p.slice(0, p.length - prefix.length) : p).replace(/ $/, '');
+          const cut = prefix && p.endsWith(prefix) && (p.length === prefix.length || /\s$/.test(p.slice(0, p.length - prefix.length)));
+          parts[zone] = (cut ? p.slice(0, p.length - prefix.length) : p).replace(/ $/, '');
           continue;
         }
-        if (CHANGING.has(o.code)) return null;
+        if (!STAYS.has(o.code)) return null;
         if (field === zone) return null;
         parts[zone] += hfFieldText(o, t, '1', 1);
         continue;

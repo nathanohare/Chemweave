@@ -18,6 +18,7 @@ import { ReferencesDialog, chooseReferences, editReference, type RefHolder } fro
 import { blankRef, type Reference } from '../src/document/references';
 import { newDocument } from '../src/document/document';
 import { citeFormat } from '../src/document/cite-styles';
+import { writeCite } from '../src/document/live-cites';
 
 (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal = function (this: HTMLDialogElement) { this.open = true; };
 (HTMLDialogElement.prototype as unknown as { close: () => void }).close = function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); };
@@ -285,6 +286,18 @@ describe('Edit Reference on a reference from a reference manager', () => {
   });
   it('stays linked when the DOI is the same', async () => {
     expect((await edit(managed(), '10.1000/OLD1')).live?.id).toBe('1234');
+  });
+  it('is saved for Zotero as the new paper, not with the citation\'s kept code for the old item (numbered style: its text is still "1")', async () => {
+    const was = managed();
+    const code = `ITEM CSL_CITATION ${JSON.stringify({ citationID: 'c1', properties: { formattedCitation: '1', plainCitation: '1', noteIndex: 0 }, citationItems: [{ id: 1234, uris: was.live!.uris, itemData: { id: 1234, title: 'Old article' } }], schema: 'x' })}`;
+    const live = { app: 'zotero' as const, code, text: '1', for: 'a' };
+    // unchanged, the citation keeps Zotero's own code
+    expect(writeCite('zotero', [was], live, '1').instr).toBe(` ADDIN ZOTERO_${code} `);
+    const now = await edit(managed(), '10.1000/new2');
+    const out = writeCite('zotero', [now], live, '1').instr;
+    expect(out).not.toContain('ABCD1234');
+    const json = JSON.parse(out.replace(/^ ADDIN ZOTERO_ITEM CSL_CITATION /, ''));
+    expect(json.citationItems[0]).toMatchObject({ id: 'a', itemData: { DOI: '10.1000/new2' } });
   });
 });
 

@@ -933,9 +933,16 @@ export class DocLayouter {
       const before = () => (hasContent || pageIdx === 0 ? ps.spaceBefore ?? 0 : 0) + (bRoom?.above[p] ?? 0);
       // a heading moves to the next page when the start of the paragraph after it won't fit beside it
       // (nor the figures that float below that paragraph's top)
+      // (a table whose first row starts a vertically merged cell: the rows that cell spans, which go
+      // to the next page together, unless taller than a page)
+      const keptRows = (ls: LaidLine[], h: number[]): number => {
+        const to = ls[0]?.block !== undefined ? tables.get(ls[0].block)?.keepTo?.[0] : undefined;
+        const need = to === undefined ? 0 : sum(h.slice(0, to));
+        return need <= textH ? need : 0;
+      };
       if (ps.keepNext && hasContent && p + 1 < n) {
         const next = laid[p + 1].lines;
-        const nextNeed = (paras[p + 1].spaceBefore ?? 0) + Math.max(next.slice(0, Math.min(2, next.length)).reduce((a, l) => a + heightOf(l), 0), floatsBelow(p + 1));
+        const nextNeed = (paras[p + 1].spaceBefore ?? 0) + Math.max(next.slice(0, Math.min(2, next.length)).reduce((a, l) => a + heightOf(l), 0), keptRows(next, next.map(heightOf)), floatsBelow(p + 1));
         const need = before() + sum(hs) + (ps.spaceAfter ?? 0) + nextNeed;
         if (cursor + need > room() + 0.01 && need <= textH) nextColumn();
       }
@@ -948,7 +955,9 @@ export class DocLayouter {
       // a paragraph's first line isn't left alone at the bottom of a page; and a paragraph whose
       // figures (floating from it, text above and below or round them) would run off the page goes
       // to the next one with them, as Word moves it
-      const firstNeed = Math.max(sum(hs.slice(0, pl.length >= 2 ? 2 : 1)), floatsBelow(p));
+      // (and a table whose rows must stay together goes before its top is set, so its place, as the
+      // contents and a bookmark see it, is the page it is on)
+      const firstNeed = Math.max(sum(hs.slice(0, pl.length >= 2 ? 2 : 1)), keptRows(pl, hs), floatsBelow(p));
       if (hasContent && cursor + before() + firstNeed > room() + 0.01) nextColumn();
       cursor += before();
       paraTops.push({ y: pageTop(pageIdx) + page.top + cursor, page: pageIdx });
@@ -1063,6 +1072,13 @@ export class DocLayouter {
       paraStart += (paraRuns[p] ?? []).reduce((a, r) => a + r.text.length, 0) + 1;
     }
 
+    // every paragraph left out of view (Outline showing a level no heading has): one empty line at
+    // the end of the text, so the caret still has a place to be (above the notes put after the text)
+    if (!lines.length) {
+      const size = N.size;
+      lines.push({ para: Math.max(0, n - 1), start: text.length, end: text.length, y: pageTop(pageIdx) + page.top + cursor + size, ascent: size, descent: size * 0.25, size, left: ox + page.left, room: textW, x: ox + page.left, width: 0, pieces: [], last: true });
+      cursor += size * 1.25;
+    }
     // endnotes after the text, in the order of their numbers, each kept whole on a page (in the
     // views without pages, the footnotes too, before them), under a short line
     // (a note whose number a tracked change took out of this view is left out, as at the foot of a page)
@@ -1084,12 +1100,6 @@ export class DocLayouter {
         cursor += putNote(id, ox + page.left + colX[col], pageTop(pageIdx) + page.top + cursor, textW, lastLine);
         hasContent = true;
       }
-    }
-    // every paragraph left out of view (Outline showing a level no heading has): one empty line at
-    // the end of the text, so the caret still has a place to be
-    if (!lines.length) {
-      const size = N.size;
-      lines.push({ para: Math.max(0, n - 1), start: text.length, end: text.length, y: pageTop(pageIdx) + page.top + size, ascent: size, descent: size * 0.25, size, left: ox + page.left, room: textW, x: ox + page.left, width: 0, pieces: [], last: true });
     }
     placeFeet();
     pages[pageIdx].end = lines.length;

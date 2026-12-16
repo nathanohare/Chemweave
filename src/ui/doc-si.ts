@@ -43,6 +43,8 @@ export interface DocSiHost {
   reveal?(): void;
   /** Stop typing into the table cell or text box (what was typed stays), before the document is changed under it. */
   stopBox?(): void;
+  /** In a table cell: its typing starts again from here, so what was typed so far is the document's step of Undo. */
+  cellAgain?(): void;
 }
 
 const short = (s: string, n = 48): string => (s.length > n ? s.slice(0, n - 2).trimEnd() + '…' : s);
@@ -256,8 +258,14 @@ export class DocSiUI {
       this.host.insertObject({ kind: 'ref', target: seq }, 'Insert Compound Number', { bold: true });
       // (the editor typed into after it: in a table cell, putting the number in starts the cell's typing again with a new one)
       const ed = this.host.ed();
-      if (letters) { ed.setStyle({ bold: true }); ed.type(letters); }
-      ed.setStyle({ bold: style.bold });
+      if (letters) {
+        ed.setStyle({ bold: true });
+        ed.type(letters);
+        // (and again after the letter: typed into the cell's own Undo, the first Undo would take back
+        // only the letter, and the next drop the step with the number in it)
+        this.host.cellAgain?.();
+      }
+      this.host.ed().setStyle({ bold: style.bold });
     });
   }
 

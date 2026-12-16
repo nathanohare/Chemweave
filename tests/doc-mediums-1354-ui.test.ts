@@ -57,6 +57,18 @@ describe('a compound number\'s letter put in a table cell', () => {
     expect(after.text).toBe('Cell \uFFFCa');
     expect(before.text).toBe('Cell ');
   });
+  it('is one step of Undo with the number, in the document window (outside review)', async () => {
+    const table = { cols: [100, 100], head: 0, rows: [[{ runs: [{ text: 'Cell ' }] }, { runs: [{ text: 'B' }] }]] };
+    const { dm, f } = await docMode({ runs: [{ text: 'Body\n' }, objectRun(2, {})], paras: [{}, {}], objects: { 2: { kind: 'table', table } } as never });
+    (dm as never as Private).startCell(2, 0, 0);
+    f.textEd.setCaret(5);
+    (dm.siUi as unknown as { mention(seq: number, letters: string, key: string, link: boolean): void }).mention(1, 'a', 'k', false);
+    expect(rt.plainText(cellRuns(f.t, 2, 0, 0))).toBe('Cell \uFFFCa');
+    dm.run('undo');
+    expect(rt.plainText(cellRuns(f.t, 2, 0, 0))).toBe('Cell ');
+    dm.run('redo');
+    expect(rt.plainText(cellRuns(f.t, 2, 0, 0))).toBe('Cell \uFFFCa');
+  }, 60000);
 });
 
 describe('Plain Text for headers and footers', () => {
@@ -199,6 +211,63 @@ describe('Cut and Paste in a header (review of the fix)', () => {
     await dm.paste(null);
     const id = f.box!.ed.t.runs.find((r) => r.obj !== undefined)?.obj;
     expect(id === undefined ? undefined : f.t.objects[id]?.kind).toBe('picture');
+  }, 60000);
+
+  it('Paste from the menu does not put this window\'s copy in place of another copy of the same text (another window\'s logo) (outside review)', async () => {
+    let clip: { text?: string; html?: string } = {};
+    const { dm, f, ta } = await withLogo({ readPaste: async () => clip });
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const cut = clipEvent('cut');
+    ta.dispatchEvent(cut.e);
+    // another window's copy of a header with the same words and another picture: the same plain text, its own HTML
+    clip = { text: cut.set['text/plain'], html: '<div data-chemweave-copy="otherwindow"><p>Logo  Lab</p></div>' };
+    await dm.paste(null);
+    expect(f.box!.ed.t.runs.some((r) => r.obj !== undefined)).toBe(false);
+    // this window's own copy, read back with its HTML: the picture comes back
+    f.box!.ed.select(0, f.box!.ed.text.length);
+    clip = { text: cut.set['text/plain'], html: `<meta charset="utf-8">${cut.set['text/html']}` };
+    await dm.paste(null);
+    const id = f.box!.ed.t.runs.find((r) => r.obj !== undefined)?.obj;
+    expect(id === undefined ? undefined : f.t.objects[id]?.kind).toBe('picture');
+  }, 60000);
+
+  it('puts the text a field shows on the clipboard for other programs, not a stand-in character (outside review)', async () => {
+    const { f, ta } = await withLogo();
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const copy = clipEvent('copy');
+    ta.dispatchEvent(copy.e);
+    expect(copy.set['text/plain']).toBe('Logo  Lab');
+    expect(copy.set['text/html']).not.toContain('\uFFFC');
+  }, 60000);
+});
+
+describe('Cut and Paste in a note (outside review of the fix)', () => {
+  it('is one step of Undo: Undo takes the pasted citation out of the note and the document, and Redo puts it back', async () => {
+    const { blankRef } = await import('../src/document/references');
+    const { dm, f, ta } = await docMode({
+      runs: [{ text: 'Body' }, objectRun(3, { sup: true })], paras: [{}], references: [blankRef('article', 'r-a')],
+      objects: { 3: { kind: 'note', runs: [{ text: 'See ' }, objectRun(4, { sup: true })] }, 4: { kind: 'cite', refs: ['r-a'] } } as never,
+    });
+    expect((dm as never as Private).startBox(3)).toBe(true);
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const copy = clipEvent('copy');
+    ta.dispatchEvent(copy.e);
+    f.box!.ed.setCaret(f.box!.ed.text.length);
+    const objectsBefore = Object.keys(f.t.objects).length;
+    ta.dispatchEvent(clipEvent('paste', copy.set).e);
+    const noteRuns = () => (f.t.objects[3] as { runs: TextRun[] }).runs;
+    const cites = () => noteRuns().filter((r) => r.obj !== undefined).length;
+    await vi.waitFor(() => expect(cites()).toBe(2));
+    expect(Object.keys(f.t.objects).length).toBe(objectsBefore + 1);
+    dm.run('undo');
+    expect(cites()).toBe(1);
+    expect(Object.keys(f.t.objects).length).toBe(objectsBefore);
+    dm.run('redo');
+    expect(cites()).toBe(2);
+    expect(Object.keys(f.t.objects).length).toBe(objectsBefore + 1);
   }, 60000);
 });
 

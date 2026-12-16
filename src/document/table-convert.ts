@@ -8,6 +8,7 @@ import { cleanPara, fitParas, paraCount, paraRange, splitParagraphs } from '../t
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, styleOf, type DocObject, type DocText } from './document';
 import type { CellBlock } from './table-styles';
+import { linkedHf, sectionsOf } from './sections';
 
 /** What separates the cells in the text: tabs, commas, semicolons, each paragraph its own cell, or another character. */
 export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string };
@@ -109,10 +110,18 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const inside = paras.slice(first + 1, last + 1).map((p) => p.section).filter((x) => !!x);
   if (inside.length) {
     const at = first + 1;
+    // (what those sections had from the breaks before them goes with it too: the page setup the
+    // last of them had, the headers and footers it showed with its own Different First Page, and
+    // where the page numbers started again)
+    const secs = sectionsOf(t);
+    const was = secs.find((x) => x.first <= last && last < x.end) ?? secs[secs.length - 1];
     const ownHf = [...inside].reverse().find((x) => x.hf)?.hf;
+    const restart = [...inside].reverse().find((x) => x.restart !== undefined)?.restart;
     const next = out[at]?.section;
-    if (!next) out[at] = { ...(out[at] ?? N), section: { ...inside[inside.length - 1], ...(ownHf ? { hf: ownHf } : {}) } };
-    else if (!next.hf && ownHf) out[at] = { ...out[at], section: { ...next, hf: ownHf } };
+    if (!next) {
+      const br = inside[inside.length - 1];
+      out[at] = { ...(out[at] ?? N), section: { ...br, page: was.page, ...(restart !== undefined ? { restart } : {}), ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg) } : {}) } };
+    } else out[at] = { ...out[at], section: { ...next, page: next.page ?? was.page, ...(!next.hf && ownHf ? { hf: linkedHf(ownHf, next.titlePg) } : {}) } };
   }
   return { t: { ...t, runs, paras: out, objects: { ...t.objects, [id]: { kind: 'table', table } } }, id };
 }

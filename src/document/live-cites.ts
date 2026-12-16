@@ -398,7 +398,9 @@ export function writeCite(app: CiteManager, refs: Reference[], live: CiteLive | 
   // Zotero's own code, while the citation cites what it did when Zotero set it
   // (and shows what it says it shows: Zotero takes a citation whose text is not its plainCitation
   // for one changed by hand); found before any reference is written out, which it doesn't need
-  if (app === 'zotero' && live?.app === 'zotero' && live.code && /^ITEM\b/.test(live.code) && live.for === refs.map((r) => r.id).join(' ') && zoteroPlain(live.code) === shown) return { instr: ` ADDIN ZOTERO_${live.code} ` };
+  // (and still names the library items the references are linked to: a reference whose link was
+  // dropped, given another paper's DOI, would otherwise go back to Zotero as the old item)
+  if (app === 'zotero' && live?.app === 'zotero' && live.code && /^ITEM\b/.test(live.code) && live.for === refs.map((r) => r.id).join(' ') && zoteroPlain(live.code) === shown && sameItems(live.code, refs.map((r) => own(r)?.id ?? r.id))) return { instr: ` ADDIN ZOTERO_${live.code} ` };
   const citationItems = refs.map((r) => {
     const l = own(r);
     return { ...extra(r), id: l?.id ?? r.id, ...(l?.uris?.length ? { uris: l.uris } : {}), itemData: { ...cslFromRef(r), id: l?.id ?? r.id } };
@@ -414,6 +416,15 @@ export function writeCite(app: CiteManager, refs: Reference[], live: CiteLive | 
   const cid = citationID.startsWith('MENDELEY_CITATION_') ? citationID : `MENDELEY_CITATION_${citationID}`;
   const json = { citationID: cid, properties: { noteIndex: 0 }, isEdited: false, manualOverride: { isManuallyOverridden: false, citeprocText: shown, manualOverrideText: '' }, citationItems: citationItems.map((c) => ({ ...c, isTemporary: false })) };
   return { instr: '', tag: `MENDELEY_CITATION_v3_${toBase64(JSON.stringify(json))}` };
+}
+
+/** Does a Zotero citation's code cite the items `ids`, in order? (A code that lists no items says nothing against them.) */
+function sameItems(code: string, ids: string[]): boolean {
+  const m = /^ITEM\s+(?:CSL_CITATION\s+)?(\{[\s\S]*\})\s*$/.exec(code.trim());
+  const j = m ? parseJson(m[1]) as { citationItems?: unknown } | null : null;
+  const items = Array.isArray(j?.citationItems) ? j.citationItems as { id?: unknown }[] : [];
+  if (!items.length) return true;
+  return items.length === ids.length && items.every((it, i) => it && typeof it === 'object' && String(it.id) === ids[i]);
 }
 
 /** The text a Zotero citation's code says it shows (its plainCitation), or undefined. */

@@ -10,6 +10,7 @@ import { TextEditing } from '../src/text/editing';
 import { askLink } from '../src/ui/links-ui';
 import { tocMark } from '../src/document/toc';
 import { chargeDigitEdits, chargeNote } from '../src/text/charge-digits';
+import { findIssues, type CharLook } from '../src/text/chemtext';
 import { plainHf } from '../src/document/hf-bodies';
 import { caretPos, placeAt } from '../src/text/layout';
 import { hiddenParas, newOutline } from '../src/document/doc-views';
@@ -71,6 +72,25 @@ describe('changing a link\'s text with Track Changes on', () => {
     expect(ed.text).toBe('See here');
     expect(rt.plainText(decide(ed.t, false).runs)).toBe('See ');
   });
+  it('after a tracked change of the link\'s text, is judged against the text as it reads (outside review)', () => {
+    const changed = () => {
+      const ed = make('');
+      const L = { link: 'https://example.org/a' };
+      ed.t = { ...ed.t, runs: [{ text: 'Add ' }, { ...L, text: 'A', rev: rev('del') }, { ...L, text: 'B', rev: rev('ins') }, { text: ' now' }] };
+      ed.select(4, 6);
+      return ed;
+    };
+    // asked for the deleted and new text run together: that is a change of what it reads
+    const a = changed();
+    a.setLink('https://example.org/b', 'AB');
+    expect(rt.plainText(decide(a.t, true).runs)).toBe('Add AB now');
+    // asked for the text as it reads: only the address changes, the tracked change kept
+    const b = changed();
+    b.setLink('https://example.org/b', 'B');
+    expect(rt.plainText(decide(b.t, false).runs)).toBe('Add A now');
+    expect(rt.plainText(decide(b.t, true).runs)).toBe('Add B now');
+    expect(b.t.runs.find((r) => r.text === 'B')?.link).toBe('https://example.org/b');
+  });
 });
 
 describe('Convert Text to Table over a section break', () => {
@@ -90,6 +110,43 @@ describe('Convert Text to Table over a section break', () => {
     expect(secs).toHaveLength(2);
     expect(secs[1].page.w).toBe(842);
     expect(secs[1].hf.header[1]).toBe('Landscape part');
+  });
+  it('keeps what a later break in the text had from an earlier one: page setup, page numbers starting again, its own Different First Page (outside review)', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const wide = { ...d.page, w: 842, h: 595 };
+    const hf = { ...d.hf, header: ['', 'Landscape part', ''] as [string, string, string] };
+    const t: DocText = {
+      ...d, runs: [{ ...n, text: 'Intro\nA\tB\nC\tD\nE\tF\nAfter' }],
+      paras: [N, N, { ...N, section: { kind: 'nextPage', page: wide, hf, restart: 5 } }, { ...N, section: { kind: 'continuous', titlePg: true } }, N],
+    };
+    const before = sectionsOf(t)[2];
+    expect(before.page.w).toBe(842);
+    const secs = sectionsOf(textToTable(t, 1, 3, { sep: 'tab', width: 400 }).t);
+    expect(secs).toHaveLength(2);
+    expect(secs[1].page.w).toBe(842);
+    expect(secs[1].restart).toBe(5);
+    expect(secs[1].hf.header[1]).toBe('Landscape part');
+    expect(secs[1].hf.firstPage).toBe(before.hf.firstPage);
+    expect(secs[1].hf.firstPage).toBe(true);
+  });
+  it('gives a break just after the text the page setup and headers it had from the break inside (outside review)', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const wide = { ...d.page, w: 842, h: 595 };
+    const hf = { ...d.hf, header: ['', 'Landscape part', ''] as [string, string, string] };
+    const t: DocText = {
+      ...d, runs: [{ ...n, text: 'Intro\nA\tB\nC\tD\nAfter' }],
+      paras: [N, N, { ...N, section: { kind: 'nextPage', page: wide, hf } }, { ...N, section: { kind: 'nextPage', titlePg: true } }],
+    };
+    const before = sectionsOf(t)[2];
+    const secs = sectionsOf(textToTable(t, 1, 2, { sep: 'tab', width: 400 }).t);
+    expect(secs).toHaveLength(2);
+    expect(secs[1].page.w).toBe(842);
+    expect(secs[1].hf.header[1]).toBe('Landscape part');
+    expect(secs[1].hf.firstPage).toBe(before.hf.firstPage);
   });
 });
 
@@ -116,6 +173,32 @@ describe('a vertically merged table cell near the foot of a page', () => {
     }
     expect(split).toBe(0);
   });
+  it('takes its place and a Keep with Next caption above it to the page it goes to (outside review)', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const caption: ParaStyle = { ...N, keepNext: true };
+    const table: TableData = {
+      cols: [120, 120], head: 0, lines: 'grid',
+      rows: [
+        [{ runs: [{ text: 'Merged line one\nline two\nline three\nline four\nline five\nline six' }], rowSpan: 3 }, { runs: [{ text: 'a' }] }],
+        [{ runs: [] }, { runs: [{ text: 'b' }] }],
+        [{ runs: [] }, { runs: [{ text: 'c' }] }],
+      ],
+    };
+    let moved = 0;
+    for (let k = 20; k < 60; k++) {
+      const runs: TextRun[] = [{ ...n, text: 'Filler\n'.repeat(k) + 'Table 1\n' }, objectRun(1, n), { ...n, text: '\nAfter' }];
+      const t: DocText = { ...d, runs: rt.normalizeRuns(runs), paras: [...Array(k).fill(N), caption, N, N], objects: { 1: { kind: 'table', table } } };
+      const lay = layouter().layout(t);
+      const rowPage = lay.tables.get(1)!.rows[0].page;
+      if (rowPage > 0) moved++;
+      // the table's paragraph is on the page its first row is, and its caption with it
+      expect(lay.paraTops[k + 1].page).toBe(rowPage);
+      expect(lay.paraTops[k].page).toBe(rowPage);
+    }
+    expect(moved).toBeGreaterThan(0);
+  });
 });
 
 describe('Outline view showing a level no heading has', () => {
@@ -130,6 +213,17 @@ describe('Outline view showing a level no heading has', () => {
     expect(lay.text.lines.length).toBeGreaterThan(0);
     expect(() => caretPos(lay.text, 3)).not.toThrow();
     expect(() => placeAt(lay.text, 10, 10)).not.toThrow();
+  });
+  it('puts that line above the endnotes listed after the text, not over their line (outside review)', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const t: DocText = { ...d, runs: rt.normalizeRuns([{ ...n, text: 'Body one' }, objectRun(1, { ...n, sup: true }), { ...n, text: '\nBody two' }]), paras: [N, N], objects: { 1: { kind: 'note', end: true, runs: [{ ...runStyleOf(noteStyle(d)), text: 'An endnote.' }] } } };
+    const hidden = hiddenParas(t, { ...newOutline(), level: 1 });
+    const lay = layouter().layout(t, { hidden, notesAtEnd: true });
+    expect(lay.noteRules.length).toBe(1);
+    const line = lay.text.lines[0];
+    expect(line.y + line.descent).toBeLessThanOrEqual(lay.noteRules[0].y);
   });
 });
 
@@ -213,6 +307,27 @@ describe('Plain Text for a header with a picture and fields (review of the fix a
     const end = doc([objectRun(7, {}), { text: 'A\tB\tC\t\n' }], {});
     expect(plainHf(end.hf, end, 400)!.header).toEqual(['A', 'B', 'C']);
   });
+  it('is not made plain when it would freeze a Word field kept as Word\'s (a running title, the section\'s pages) (outside review)', () => {
+    for (const instr of ['STYLEREF "Heading 1"', 'SECTIONPAGES']) {
+      const t = doc([objectRun(7, {}), objectRun(1, {})], { 1: { kind: 'field', code: 'word', instr, text: 'Results' } });
+      expect(plainHf(t.hf, t, 400), instr).toBeNull();
+    }
+  });
+  it('keeps a centered or right-aligned header with no tabs in the center or right (outside review)', () => {
+    const t = doc([objectRun(7, {}), { text: 'Example Lab' }], {});
+    t.hf.bodies!.header!.paras = [{ align: 'right' }];
+    expect(plainHf(t.hf, t, 400)!.header).toEqual(['', '', 'Example Lab']);
+    t.hf.bodies!.header!.paras = [{ align: 'center' }];
+    expect(plainHf(t.hf, t, 400)!.header).toEqual(['', 'Example Lab', '']);
+  });
+  it('keeps a word ending in the page numbers\' prefix before the page number whole (outside review)', () => {
+    const t = doc([objectRun(7, {}), { text: '\t\tJACS' }, objectRun(1, {})], { 1: { kind: 'field', code: 'page' } });
+    t.hf = { ...t.hf, prefix: 'S' };
+    expect(plainHf(t.hf, t, 400)!.header).toEqual(['', '', 'JACS']);
+    const spaced = doc([objectRun(7, {}), { text: '\t\tJACS S' }, objectRun(1, {})], { 1: { kind: 'field', code: 'page' } });
+    spaced.hf = { ...spaced.hf, prefix: 'S' };
+    expect(plainHf(spaced.hf, spaced, 400)!.header).toEqual(['', '', 'JACS']);
+  });
 });
 
 describe('Raise Charge Digits and a count ending in 1, typed with a charge digit 1 (review of the fix above)', () => {
@@ -222,5 +337,15 @@ describe('Raise Charge Digits and a count ending in 1, typed with a charge digit
     expect(chargeDigitEdits('NO31- and SO41-', () => false)).toEqual([]);
     expect(chargeNote.text).toContain('NO31-');
     expect(chargeNote.text).toContain('SO41-');
+  });
+  it('leaves a charge digit 1 the person raised by hand raised: the formula check lowers only the count (outside review)', () => {
+    // (nitrate, NO3-: PubChem CID 943; written NO₃¹⁻ with Superscript on the 1 and the sign)
+    const text = 'NO31-';
+    const look = (i: number): CharLook => ({ pos: i === 2 ? 'sub' : i >= 3 ? 'sup' : 'base', italic: false });
+    const edits = findIssues(text, look).flatMap((x) => x.edits);
+    expect(edits.filter((e) => e.start <= 3 && 3 < e.end && e.pos === 'sub')).toEqual([]);
+    // the count typed plain still gets its subscript
+    const plainCount = (i: number): CharLook => ({ pos: i >= 3 ? 'sup' : 'base', italic: false });
+    expect(findIssues(text, plainCount).flatMap((x) => x.edits).filter((e) => e.pos === 'sub').map((e) => e.start)).toEqual([2]);
   });
 });

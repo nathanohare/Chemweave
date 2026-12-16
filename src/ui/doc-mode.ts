@@ -229,6 +229,9 @@ export interface DocPaste {
   text?: string;
 }
 
+/** The attribute that marks the HTML of a copy made in a header, note or text box as this window's copy (see clip.stamp). */
+const OWN_STAMP = 'data-chemweave-copy';
+
 /** Two clicks this close together are a double-click (Windows' own setting is 500 ms out of the box). */
 const DOUBLE_CLICK_MS = 500;
 /** The rectangle two corners make. */
@@ -440,7 +443,7 @@ export class DocumentMode {
     return hits;
   }
   /** The last copy made here: pasting the same text back brings its figures and fields too (and the references its citations cite). */
-  private clip: (OwnCopy & { text: string }) | null = null;
+  private clip: (OwnCopy & { text: string; /** Copied in a box: the mark its HTML carries (OWN_STAMP). */ stamp?: string }) | null = null;
   /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
   private clipJson: string | null = null;
   /** The pixel size of a picture copied here on its own (it goes out as a PNG): pasted back, it is the copy above. */
@@ -583,6 +586,7 @@ export class DocumentMode {
       si: () => this.host.si?.() ?? null,
       reveal: () => this.host.revealSide?.(),
       stopBox: () => this.stopBox(),
+      cellAgain: () => this.cellAgain(),
     });
     this.siPanel = new DocSiPanel($('#msi-section'), $('#msi-body'), this.siUi, {
       file: () => this.file,
@@ -2345,14 +2349,27 @@ export class DocumentMode {
       const sel = shownOnly(picked, f.review);
       // (other programs get the numbers a list shows here, copied from partway down too)
       const shown = shownOnly({ runs: picked.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], picked.paras) }, f.review);
-      const plain = richToPlain(shown);
+      // (its fields as the text they show, its pictures left out, as the document's text is copied)
+      const texts = sel.runs.some((r) => r.obj !== undefined) ? fieldTexts(f.t) : null;
+      const asText = (r: TextRun): TextRun => (r.obj === undefined ? r : { ...r, obj: undefined, text: ((x) => (x === SEQ_HIDDEN_TEXT ? '' : x))(texts?.get(r.obj) ?? '') });
+      const flat = { runs: shown.runs.map(asText), paras: shown.paras };
+      const plain = richToPlain(flat);
       e.clipboardData.setData('text/plain', plain);
-      e.clipboardData.setData('text/html', richToHtml(shown, { defaultSize: 11, ownParas: sel.paras }));
+      const html = richToHtml(flat, { defaultSize: 11, ownParas: sel.paras });
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
-      if (sel.runs.some((r) => r.obj !== undefined)) this.keepOwnCopy(f, sel, plain, e.clipboardData, this.boxKind(f)!);
-      // (else no own copy: an older one, of the same words copied elsewhere, isn't what a paste of these means)
-      else { this.clip = null; this.clipJson = null; }
+      if (texts) {
+        this.keepOwnCopy(f, sel, plain, e.clipboardData, this.boxKind(f)!);
+        // (marked in its HTML as this copy, so the ribbon's Paste, which has no own type to read,
+        // tells it from another copy of the same text, another window's logo say)
+        const stamp = Math.random().toString(36).slice(2, 12);
+        if (this.clip) this.clip.stamp = stamp;
+        e.clipboardData.setData('text/html', `<div ${OWN_STAMP}="${stamp}">${html}</div>`);
+      } else {
+        e.clipboardData.setData('text/html', html);
+        // (else no own copy: an older one, of the same words copied elsewhere, isn't what a paste of these means)
+        this.clip = null; this.clipJson = null;
+      }
       if (cut) ed.replaceSelection([], undefined, 'cut');
       return;
     }
@@ -2502,9 +2519,16 @@ export class DocumentMode {
       if (refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
       const box = f.box;
       const read = e ? null : await this.host.readPaste(null);
-      if (f.box !== box) return;
-      // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V finds it)
-      if (!own && !e && !plain && this.clip && read?.text && read.text.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
+      // (another document shown, or another box typed in, while the clipboard was read: nowhere)
+      if (this.file !== f || f.box !== box) return;
+      // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V
+      // finds it; a copy made in a box is known by the mark in its HTML, when the clipboard gives the
+      // HTML, as another copy of the same text is not this one)
+      if (!own && !e && !plain && this.clip) {
+        const c = this.clip;
+        if (c.stamp && read?.html) { if (read.html.includes(`${OWN_STAMP}="${c.stamp}"`)) own = c; }
+        else if (read?.text && read.text.replace(/\r\n?/g, '\n') === c.text) own = c;
+      }
       // this window's own copy with figures or fields in it, copied in a box of this kind (a header's
       // logo or page number cut): with them (copied in the text, it comes as its text, below, as
       // a header takes no citation and a note no picture)
@@ -2634,12 +2658,29 @@ export class DocumentMode {
     const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
     const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
+    const was = f.t;
     f.ed.update({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, 'paste');
+    // (refused, in a protected document: nothing pasted, rather than text whose figures were never put in)
+    if (f.t === was) return;
     // (the box's text joins the paste's step of Undo)
     b.recorded = true;
     b.ed.replace(b.ed.start, b.ed.end, rt.normalizeRuns(runs), own.paras.length > 1 ? own.paras : undefined, 'edit');
-    // (a header's typing goes on in the same step, as after Insert; a note's or text box's in its own)
-    if (!b.hf) b.recorded = false;
+    // a header's typing goes on in the same step, as after Insert; a note's or text box's starts
+    // again from here, so the paste is the document's step of Undo alone (not also one of the
+    // box's own, whose Undo would leave the figures behind and make a step over the paste)
+    if (!b.hf) this.boxAgain();
+  }
+
+  /** As cellAgain, for the note or text box typed into: its typing starts again from here. */
+  private boxAgain(): void {
+    const f = this.file;
+    const b = f?.box;
+    if (!f || !b || b.cell || b.hf) return;
+    const { id } = b;
+    const { start, end } = b.ed;
+    f.endBox();
+    if (!this.startBox(id)) return;
+    f.box?.ed.select(start, end);
   }
 
   /** Paste text copied in a document here, with new ids for its figures and fields. */
@@ -5034,7 +5075,7 @@ export class DocumentMode {
     if (!sec.hf.bodies) { this.host.flash('This section\'s header and footer are plain text already.'); return; }
     // (the text typed into each is kept: only pictures, tables and formatting are taken out)
     const hf = plainHf(sec.hf, f.t, Math.max(36, sec.page.w - sec.page.left - sec.page.right));
-    if (!hf) { this.host.flash('The header and footer were left as they are: as plain text (one line of left, center and right text) they would lose a date, the number of pages, a field that changes (Above or Below, Bookmark Text, File Name), a second line, text after the page number or where a page number goes. Take those out first, or type the text in their place.', 9000); return; }
+    if (!hf) { this.host.flash('The header and footer were left as they are: as plain text (one line of left, center and right text) they would lose a second line, text after the page number, a second page number, a page number on the first or even pages in another place than on the others, or a field that changes (a date or time, the number of pages, a page reference, Above or Below, Bookmark Text, File Name, or another Word field such as a running title). Take those out first, or type the text in their place.', 9000); return; }
     this.setSection({ hf }, 'Plain Header and Footer');
   }
 

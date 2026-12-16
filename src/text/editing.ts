@@ -582,13 +582,17 @@ export class TextEditing {
     // tracked deletion), as typing it would be
     const who = this.track?.();
     const newText = start === end ? text || link.replace(/^mailto:/i, '') : text;
-    if (who && newText !== undefined && newText !== this.text.slice(start, end)) {
+    // (compared with the text as it reads: a tracked deletion in it is not its text)
+    const reads = start === end ? '' : rt.plainText(rt.sliceRuns(this.t.runs, start, end).filter((r) => !(r.rev && parseRev(r.rev)?.kind === 'del')));
+    if (who && newText !== undefined && newText !== reads) {
       const style = start === end ? { ...this.typingStyle(), link: undefined } : rt.typingStyle(this.t.runs, start, end, {});
       const got = trackedReplace(this.t, start, end, newText ? [{ ...style, link, ...LINK_LOOK, text: newText }] : [], undefined, who);
       this.keptLast = got.kept;
       this.commit('link', got.t, start === end || this.collapsed ? got.caret : got.caret - newText.length, got.caret);
       return;
     }
+    // (the text as it reads, asked for again: only the address changes, the tracked change kept)
+    if (who && start !== end && text === reads) text = undefined;
     if (start === end) {
       const shown = text || link.replace(/^mailto:/i, '');
       const style = { ...this.typingStyle(), link: undefined };
