@@ -101,6 +101,13 @@ export function formatDate(d: Date, picture: string): string {
 }
 
 /**
+ * What a caption number that Word counts but doesn't show (a SEQ field with \h, or in hidden text)
+ * has as its text: a zero width space. A DocObject seq with an empty text shows the number it counts
+ * to, so a number shown as nothing is this one invisible character, which still counts in its sequence.
+ */
+export const SEQ_HIDDEN_TEXT = '\u200b';
+
+/**
  * Whether a SEQ field's switches (after its name) show a number other than this program's own
  * caption numbers, so the field keeps the text it showed: \c (the last number again), a number
  * format other than arabic (\* ALPHABETIC, \* roman…; \* CHARFORMAT and MERGEFORMAT only keep the

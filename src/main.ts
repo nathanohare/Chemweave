@@ -6337,7 +6337,8 @@ function officePictures(kind: 'pptx' | 'docx'): OfficePictureDeps {
     smiles: drawingSmiles,
     fonts: bundledFaces,
     bakePicture: (p) => fxPng(p, 'baked'),
-    effectsPicture: (p) => fxPng(p),
+    // (the picture an RTF or OpenDocument file keeps, at more than the screen's size; Word and PowerPoint files keep the effects as settings)
+    effectsPicture: (p) => fxPng(p, undefined, { large: true }),
     // (WebP for Word; GIF, BMP and WebP for RTF)
     pictureToPng: bitmapToPng,
     cropPicture: cropToPng,

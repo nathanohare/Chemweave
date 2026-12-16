@@ -1584,7 +1584,7 @@ class DocxWriter {
       const all = Object.values(this.t.objects).filter((o) => floatOf(o)?.group === g);
       const fls = ids.map((id) => floatOf(this.t.objects[id])!);
       // (a picture lined up on the page, centered or on the right, is placed by that, not by where it is in the group)
-      const same = fls.every((f) => !f.hidden && !f.align && f.wrap === fls[0].wrap && f.side === fls[0].side && (f.xFrom ?? 'margin') === (fls[0].xFrom ?? 'margin') && (f.yFrom ?? 'para') === (fls[0].yFrom ?? 'para'));
+      const same = fls.every((f) => !f.align && f.wrap === fls[0].wrap && f.side === fls[0].side && (f.xFrom ?? 'margin') === (fls[0].xFrom ?? 'margin') && (f.yFrom ?? 'para') === (fls[0].yFrom ?? 'para'));
       if (all.length === ids.length && same) for (const id of ids) out.set(id, ids);
     }
     return out;
@@ -1602,7 +1602,7 @@ class DocxWriter {
       const o = this.t.objects[id];
       const fl = floatOf(o);
       if (!o || !fl) return null;
-      // (each picture in the group without a name or hidden mark of its own: the group has them)
+      // (each picture in the group without a name of its own written here: it goes on the picture's cNvPr below; its hidden mark too)
       const one = await this.picture(main, id, { ...o, float: undefined, wordPr: undefined } as DocObject, '');
       const ext = /<wp:extent cx="(\d+)" cy="(\d+)"\/>/.exec(one);
       const docPr = /<wp:docPr id="(\d+)"[^>]*?(?: descr="([^"]*)")?\/>/.exec(one);
@@ -1616,7 +1616,8 @@ class DocxWriter {
       let was: string | undefined;
       pic = pic.replace(/<pic:cNvPr id="0" name="([^"]*)"\/>/, (_, n: string) => {
         was = n;
-        return `<pic:cNvPr id="${docPr[1]}" name="${fl.name ? xmlAttr(fl.name) : n}"${docPr[2] !== undefined ? ` descr="${docPr[2]}"` : ''}/>`;
+        // (hidden on its own cNvPr, as the Selection Pane's eye in Word: one member hidden leaves the others shown)
+        return `<pic:cNvPr id="${docPr[1]}" name="${fl.name ? xmlAttr(fl.name) : n}"${docPr[2] !== undefined ? ` descr="${docPr[2]}"` : ''}${fl.hidden ? ' hidden="1"' : ''}/>`;
       });
       if (fl.name) (this.model.floats ??= {})[Number(docPr[1])] = { name: fl.name, ...(was !== undefined ? { was } : {}) };
       items.push({ pic, blip: blip[1], id, x: emu(fl.x + l), y: emu(fl.y + t), cx: Number(ext[1]), cy: Number(ext[2]), e });
