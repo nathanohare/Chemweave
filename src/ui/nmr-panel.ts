@@ -805,7 +805,7 @@ export class NmrPanel {
 
   /** What the paste box has: the lists read from the text. */
   private readNote(st: CheckState): string {
-    const text = parsePeakLists(st.text).map((l) => `${nucLabel(l.nuc)} list · ${l.peaks.length} peak${l.peaks.length === 1 ? '' : 's'}${l.solvent ? ` · ${solventLabel(l.solvent)}` : ''}`);
+    const text = parsePeakLists(st.text).map((l) => `${nucLabel(l.nuc)} list · ${l.peaks.length} peak${l.peaks.length === 1 ? '' : 's'}${l.solvent ? ` · ${subscripted(l.solvent)}` : ''}`);
     const all = text;
     return all.length ? all.join(', ') : st.text.trim() ? 'No peaks read yet' : 'Paste a ¹H or ¹³C peak or multiplet report';
   }

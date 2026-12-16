@@ -63,7 +63,8 @@ function split(runs: readonly Run[], find: (text: string) => Found[], make: (m: 
 const J = notAfter(J_ITALIC, /[A-Za-z]/);
 /** The unit as it is written: Hz or MHz, whatever case the text has. */
 const unitCase = (u: string): string => (u.toLowerCase() === 'mhz' ? 'MHz' : 'Hz');
-const HZ = after(/(Hz|MHz)\b/gi, /\d/);
+// (MHz in any case but "mHz", millihertz, which stays as typed; see chem/nmr/frequency.ts)
+const HZ = after(/([Hh][Zz]|(?!mHz)[Mm][Hh][Zz])\b/g, /\d/);
 
 /** Words to print as written (the project's dictionary.txt): formulas among them are not subscripted. */
 export interface Leave { words: ReadonlySet<string> }

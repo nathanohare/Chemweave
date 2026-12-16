@@ -61,7 +61,23 @@ export function isMultiplicityPart(x: string): boolean {
   const m = MULT_WORD.exec(x);
   if (!m) return /^br\b/i.test(x);
   const after = x.slice(m[0].length);
+  // (two signals joined, "s + d", "d & t", "s / d", "s or d": no one multiplicity)
+  if (/^\s*(?:[+&/]|(?:and|or)\b)/i.test(after)) return false;
   return !/^[-–—‐‑]/.test(after) && !(/^\d+[-–—‐‑A-IK-Za-z]/.test(after) && !/^\d+(?:\.\d+)?\s*[HC]\b/.test(after));
+}
+
+/** Text cut at its commas and semicolons that stand outside round brackets. */
+function commaParts(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0, from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if ((ch === ',' || ch === ';') && !depth) { out.push(text.slice(from, i)); from = i + 1; }
+  }
+  out.push(text.slice(from));
+  return out;
 }
 
 /**
@@ -72,7 +88,9 @@ export function isMultiplicityPart(x: string): boolean {
  * a broad peak with none). With no part a multiplicity, '' ("(t-Bu, 9H)" has none).
  */
 export function peakMultiplicity(details: string): string {
-  const first = details.split(/[,;]/).map((x) => x.trim()).find(isMultiplicityPart) ?? '';
+  // (read as Check NMR Data reads the text: plain spaces, hyphens and digits, so "S−CH2" and "D₂O" are names;
+  // and not across a comma inside round brackets, "J(H,P) = 12 Hz": its P is no multiplicity)
+  const first = commaParts(plainDigits(plainJSpaces(details))).map((x) => x.trim()).find(isMultiplicityPart) ?? '';
   const mm = MULT_WORD.exec(first);
   if (mm) {
     const br = mm[1] && /^br|broad/i.test(mm[1]) ? 'br ' : mm[1] ? 'app ' : '';
@@ -81,6 +99,17 @@ export function peakMultiplicity(details: string): string {
   }
   return /^br\b/i.test(first) ? 'br' : '';
 }
+
+const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/** Superscript and subscript digits as plain ones: "¹³C NMR (101 MHz, CDCl₃)" → "13C NMR (101 MHz,
+ *  CDCl3)", as Copy as SI Text in the NMR pane writes it (src/si/nmr.ts plainChars reads
+ *  subscripts the same way). */
+export const plainDigits = (t: string): string => t
+  // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter or a bracket
+  // (CDCl₃, d₆, (CD₃)₂SO, [D₆]DMSO): a superscript footnote mark after a shift, as in "7.26¹", must not run
+  // into the number)
+  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Z])/g, (r) => [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join(''))
+  .replace(/([A-Za-z)\]-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
 
 /**
  * A peak's brackets with the spaces and hyphens of a J label as plain ones, so the label is read the

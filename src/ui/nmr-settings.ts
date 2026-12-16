@@ -49,6 +49,10 @@ export function nmrRangeMessage(bad: readonly string[], far: readonly string[], 
   }
   return out.join(' ');
 }
+/** How long the note on ranges not kept stays up, in ms: longer when it says more than one sentence (one for each nucleus with a problem). */
+export function nmrRangeNoteMs(bad: readonly string[], far: readonly string[], blank: readonly string[] = []): number {
+  return ['1H', '13C'].filter((nuc) => bad.includes(nuc) || far.includes(nuc) || blank.includes(nuc)).length > 1 ? 9000 : 6000;
+}
 export function setNmrRange(nuc: RangeNucleus, lo: number, hi: number): void {
   const d = DEFAULT_RANGE[nuc];
   lo = Math.max(-MAX_PPM, Math.min(MAX_PPM, lo));

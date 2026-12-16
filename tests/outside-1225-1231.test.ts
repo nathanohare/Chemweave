@@ -7,9 +7,17 @@
 // coordination bond (BIOVIA CTfile Formats, 2020).
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { Doc } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { toMolfile } from '../src/chem/molfile';
+import { parsePeakLists } from '../src/chem/nmr/check';
+import { peakMultiplicity } from '../src/chem/nmr/peak-details';
+import { importedPeaks, looksDeuterated } from '../src/chem/nmr/known-peaks';
+import * as siNmr from '../src/si/nmr';
+import { formatNmr, plain } from '../src/si/format';
+import { solventNote } from '../src/ui/nmr-panel';
+import { nmrRangeMessage } from '../src/ui/nmr-settings';
 import { readMolfile, readMrv, readScene, writeMolFile, writeMrvFile } from '../src/io/chem-formats';
 
 const newDoc = () => { const d = new Doc(); d.style = { ...ACS_1996 }; return d; };
@@ -126,3 +134,137 @@ describe('a contracted dative-joined label does not swallow query atoms or bonds
   });
 });
 
+
+// ---------------------------------------------------------------- PR 1231 (NMR)
+// Peak lists, frequencies and solvents are typed in here; the solvent names are the standard deuterated
+// solvents (Fulmer et al., Organometallics 2010, 29, 2176, Table 1). A frequency of "400.13 MHz" is a
+// proton frequency of a 9.4 T magnet (no source needed: typed-in text). "mHz" is a thousandth of a hertz
+// (SI prefix milli, BIPM SI Brochure, 9th ed., Table 7).
+
+describe('Check NMR Data: a frequency written MHZ or mhz is not read as a decimal shift', () => {
+  const two = (mhz: string) => parsePeakLists(`1H NMR (400.13 ${mhz}, CDCl3) δ 7 (s, 1H). 1H NMR (400.13 ${mhz}, CDCl3) δ 2 (s, 3H).`);
+  it('keeps two reports with whole-number shifts as two lists, in every spelling', () => {
+    for (const mhz of ['MHz', 'MHZ', 'mhz']) expect(two(mhz).map((l) => l.peaks.length), mhz).toEqual([1, 1]);
+  });
+  it('still joins a heading with its list: "1H NMR (400.13 mhz, CDCl3) δH 7.26 (s, 1H)" is one list with its frequency', () => {
+    const lists = parsePeakLists('1H NMR (400.13 mhz, CDCl3) δH 7.26 (s, 1H), 2.10 (s, 3H).');
+    expect(lists).toHaveLength(1);
+    expect(lists[0].sf).toBe(400.13);
+  });
+});
+
+describe('Millihertz is not megahertz', () => {
+  it('Copy as SI Text leaves "500 mHz" and "500mHz" alone, and spaces "500mhz"', () => {
+    expect(plain(formatNmr([{ text: 'δ (500mHz, CDCl3)' }]))).not.toContain('MHz');
+    expect(plain(formatNmr([{ text: 'δ (500mhz, CDCl3)' }]))).toContain('500 MHz');
+  });
+  it('the SI checks and the spectrum captions read no frequency from "400 mHz"', () => {
+    expect(siNmr.frequency('1H NMR (400 mHz, CDCl3) δ 1.0 (s, 3H)')).toBeNull();
+    expect(siNmr.frequency('1H NMR (400 MHZ, CDCl3) δ 1.0 (s, 3H)')).toBe(400);
+  });
+  it('Check NMR Data reads no frequency from "400 mHz"', () => {
+    expect(parsePeakLists('1H NMR (400 mHz, CDCl3) δ 7.26 (s, 1H).')[0].sf).toBeUndefined();
+  });
+});
+
+describe('A decimal-comma frequency is read whole in the SI checks and the spectrum captions', () => {
+  it('reads "400,13 MHZ" as 400.13, not 13', () => {
+    expect(siNmr.frequency('1H NMR (400,13 MHZ, CDCl3) δ 1.0 (s, 3H)')).toBe(400.13);
+    expect(siNmr.frequency('1H NMR (400.13 MHz, CDCl3) δ 1.0 (s, 3H)')).toBe(400.13);
+  });
+  it('the shared reader gives the number with a point, and none after a digit', async () => {
+    const at = '../src/chem/nmr/frequency';
+    const { frequencyWritten } = await import(/* @vite-ignore */ at);
+    expect(frequencyWritten('(400,13 MHZ, CDCl3)')).toBe('400.13');
+    expect(frequencyWritten('a 12345 MHz signal')).toBeNull();
+  });
+  it('the spectrum caption reads the frequency through that reader', () => {
+    expect(readFileSync('src/si/spectra.ts', 'utf8')).not.toMatch(/MHz\/i\.exec/);
+  });
+});
+
+describe('SI coupling reader: a thin or narrow space, or a full-width hyphen, in a J peak', () => {
+  it('takes no proton integral after "HZ" as a coupling when a thin or narrow no-break space precedes the H', () => {
+    expect(siNmr.couplings('(d, J = 7.0 HZ, 24\u2009H)').map((c) => c.value)).toEqual([7]);
+    expect(siNmr.couplings('(d, J = 7.0 Hz, 24\u202fH)').map((c) => c.value)).toEqual([7]);
+  });
+  it('reads a J 19F－1H = 47.4 Hz label with a full-width hyphen as a label, not an integration', () => {
+    expect(siNmr.couplings('(d, J 19F\uFF0D1H = 47.4 Hz, 1H)').map((c) => c.value)).toEqual([47.4]);
+  });
+});
+
+describe('SI multiplicity reader: "s + d" is no singlet', () => {
+  it('reads two joined signals as no multiplicity, and still reads "s", "d" and "s, 2H"', () => {
+    expect(peakMultiplicity('s + d, 2H')).toBe('');
+    expect(peakMultiplicity('d & t, 2H')).toBe('');
+    expect(peakMultiplicity('s, 2H')).toBe('s');
+    expect(peakMultiplicity('2H, d, J = 8 Hz')).toBe('d');
+  });
+});
+
+describe('SI multiplicity reader: pasted Unicode minus and subscript digits are plain ones', () => {
+  it('reads "S\u2212CH2" as a name (no singlet) and "D\u2082O exch., s" as the singlet it names', () => {
+    expect(peakMultiplicity('S\u2212CH2, 2H')).toBe('');
+    expect(peakMultiplicity('D\u2082O exch., s')).toBe('s');
+    expect(peakMultiplicity('D2O exch., s')).toBe('s');
+  });
+});
+
+describe('Peak multiplicity: a comma inside J(H,P) splits nothing', () => {
+  it('reads "(2H, J(H,P) = 12.0 Hz, s)" as a singlet, not a P', () => {
+    expect(peakMultiplicity('2H, J(H,P) = 12.0 Hz, s')).toBe('s');
+    expect(peakMultiplicity('2H, J(H,D) = 2.0 Hz')).toBe('');
+  });
+});
+
+describe('Deuterated names written inside brackets or with a note', () => {
+  it('reads "1H (d6-acetone)", "d-chloroform (1H)" and "(d6-DMSO)" as deuterated', () => {
+    for (const v of ['1H (d6-acetone)', 'd-chloroform (1H)', '1H (d6-DMSO)', ' d-chloroform ']) expect(looksDeuterated(v), v).toBe(true);
+  });
+  it('still reads "D-glucose", "d-limonene" and "1H (acetone)" as no deuterated name', () => {
+    for (const v of ['D-glucose', 'd-limonene', '1H (acetone)', 'd-chloroformate']) expect(looksDeuterated(v), v).toBe(false);
+  });
+  it('treats a Solvent column of d6-DMSO beside columns "1H (d6-DMSO)" and "1H (d6-acetone)" as a column per solvent', () => {
+    // (acetone CH3 in DMSO-d6 is 2.09 ppm, Fulmer et al., Organometallics 2010, 29, 2176, Table 1; the other column's 2.05 is a placeholder)
+    const table = JSON.stringify([{ id: 't', title: 'Example', columns: [
+      { key: 'n', label: 'Compound' }, { key: 's', label: 'Solvent' },
+      { key: 'a', label: '1H (d6-DMSO)', shift: '1H' }, { key: 'b', label: '1H (d6-acetone)', shift: '1H' },
+    ], rows: [{ n: 'Acetone', s: 'd6-DMSO', a: '2.09', b: '2.05' }] }]);
+    // the acetone-d6 column's 2.05 is not offered for DMSO-d6 (it is a column per solvent)
+    expect(importedPeaks(table, 'DMSO-d6', '1H').map((p) => p.shift)).toEqual([2.09]);
+  });
+});
+
+describe('Check NMR Data live readout subscripts a solvent formula', () => {
+  it('writes CD₃NO₂ with subscripts, as the solvent note does', () => {
+    const src = readFileSync('src/ui/nmr-panel.ts', 'utf8');
+    const read = /private readNote\(st: CheckState\): string \{[\s\S]*?\n  \}/.exec(src)![0];
+    expect(read).toContain('subscripted(l.solvent)');
+    expect(read).not.toContain('solventLabel(l.solvent)');
+    expect(solventNote('CD3NO2', 'CDCl3')).toContain('CD₃NO₂');
+  });
+});
+
+describe('The note on NMR ranges not kept stays up for as many sentences as it says', () => {
+  it('stays longer for two nuclei with one problem each, and not for one nucleus with two', async () => {
+    const { nmrRangeNoteMs } = await import(/* @vite-ignore */ '../src/ui/nmr-settings');
+    expect((nmrRangeMessage(['1H', '13C'], []).match(/wasn't changed/g) ?? []).length).toBe(2);
+    expect(nmrRangeNoteMs(['1H', '13C'], [])).toBe(9000);
+    expect(nmrRangeNoteMs(['1H'], ['1H'], ['1H'])).toBe(6000);
+    expect(nmrRangeNoteMs([], [])).toBe(6000);
+    expect(readFileSync('src/main.ts', 'utf8')).toContain('nmrRangeNoteMs(bad, far, blank)');
+  });
+});
+
+describe('What\'s New entry of the NMR lows (the change file itself)', () => {
+  const lines = readFileSync('changes/b-nmr-lows-1305.md', 'utf8').split('\n').filter(Boolean);
+  it('names the button as the app does, with subscripts in formulas and the Settings path', () => {
+    const all = lines.join('\n');
+    expect(all).not.toMatch(/Copy as SI text/);
+    expect(all).not.toMatch(/\bCH3OD\b|\bCD3OD\b|nitromethane-d3|\[D6\]/);
+    expect(all).toContain('Settings ▸ NMR Prediction');
+  });
+  it('says what happens to "400mhz"', () => {
+    expect(lines.find((l) => l.includes('400mhz'))).toMatch(/"400mhz" is written "400 MHz"/);
+  });
+});
