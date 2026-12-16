@@ -15,6 +15,8 @@ import { POINTS } from '../src/editor/arrange';
 import { newPlate, putPlate } from '../src/design/plates';
 import { moCaptionRoles } from '../src/design/mo';
 import { energyNumber, splitPasteLine } from '../src/ui/energy-dialog';
+import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
+import { plainMeasure } from '../src/chem/reaction';
 
 beforeAll(() => {
   (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
@@ -202,5 +204,72 @@ describe('Energy Diagram paste ▸ a long number followed by a letter is read at
     energyNumber('1'.repeat(40000) + 'x');
     splitPasteLine('TS,' + '1'.repeat(40000) + 'x');
     expect(performance.now() - t0).toBeLessThan(1500);
+  });
+});
+
+describe('Energy Diagram species ▸ two different drawn structures on the same points are two species', () => {
+  /** Two carbons 14.4 apart joined by a bond of the given order and look: a stand-in for any drawn structure. */
+  const bonded = (order: number, display: 'solid' | 'wedge' = 'solid', flip = false) => {
+    const d = new Doc();
+    d.edit('draw', () => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0).id; d.addBond(flip ? b : a, flip ? a : b, order, display); });
+    return d.contents();
+  };
+  const data = (x: ReturnType<typeof bonded>, y: ReturnType<typeof bonded>): EnergyData => ({
+    ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 200, h: 120,
+    paths: [
+      { name: 'A', color: '#000000', points: [{ label: 'SM', g: 0, drawn: x }, { label: 'P', g: -5 }] },
+      { name: 'B', color: '#ff0000', points: [{ label: 'SM', g: 0, drawn: y }, { label: 'P', g: -8 }] },
+    ],
+  });
+  const atomsOf = (d: EnergyData, redraw = false) => {
+    const doc = new Doc();
+    let id = 0;
+    doc.edit('Energy', () => { id = putEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }); });
+    if (redraw) doc.edit('Redraw', () => { putEnergy(doc, plainMeasure(doc), d, { x: 0, y: 0 }, id); });
+    return doc.atoms.size;
+  };
+  it('draws both when only the bond order differs', () => {
+    expect(atomsOf(data(bonded(1), bonded(2)))).toBe(4);
+    expect(atomsOf(data(bonded(1), bonded(2)), true)).toBe(4);
+  });
+  it('draws both when only a wedge\'s direction differs (the two ways round a stereocenter)', () => {
+    expect(atomsOf(data(bonded(1, 'wedge'), bonded(1, 'wedge', true)))).toBe(4);
+  });
+  it('draws a shared structure once', () => {
+    expect(atomsOf(data(bonded(2), bonded(2)))).toBe(2);
+  });
+  it('tells atoms by label and isotope too', () => {
+    const labeled = (label: string | null, isotope = 0) => {
+      const d = new Doc();
+      d.edit('draw', () => { const a = d.addAtom(0, 0).id; d.addAtom(14.4, 0); d.updateAtom(a, { label, isotope }); });
+      return d.contents();
+    };
+    expect(atomsOf(data(labeled(null), labeled('X')))).toBe(4);
+    expect(atomsOf(data(labeled(null), labeled(null, 13)))).toBe(4);
+  });
+});
+
+describe('Energy Diagram species ▸ a file geometry never hides a drawn structure, whichever pathway comes first', () => {
+  const two = (() => { const d = new Doc(); d.edit('draw', () => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0).id; d.addBond(a, b, 1); }); return d.contents(); })();
+  const three = (() => { const d = new Doc(); d.edit('draw', () => { const a = d.addAtom(0, 0).id, b = d.addAtom(14.4, 0).id, c = d.addAtom(28.8, 0).id; d.addBond(a, b, 1); d.addBond(b, c, 1); }); return d.contents(); })();
+  const geom = [{ el: 'C', x: 0, y: 0, z: 0 }, { el: 'C', x: 1.5, y: 0, z: 0 }];
+  type Pt = EnergyData['paths'][number]['points'][number];
+  const make = (...firsts: Pt[]): EnergyData => ({
+    ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 200, h: 120, structures: '2d',
+    paths: firsts.map((q, i) => ({ name: 'P' + i, color: '#000000', points: [q, { label: 'P', g: -5 - i }] })),
+  });
+  const count = (d: EnergyData) => {
+    const dc = new Doc();
+    dc.edit('Energy', () => { putEnergy(dc, plainMeasure(dc), d, { x: 0, y: 0 }); });
+    return { atoms: dc.atoms.size, shapes: dc.shapes.size };
+  };
+  it('draws both hand-drawn structures when a geometry comes first', () => {
+    const drawnOnly = count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }));
+    expect(drawnOnly.atoms).toBe(5);
+    expect(count(make({ label: 'SM', g: 0, geom }, { label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }))).toEqual(drawnOnly);
+  });
+  it('draws the same when the geometry comes last', () => {
+    const drawnOnly = count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }));
+    expect(count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }, { label: 'SM', g: 0, geom }))).toEqual(drawnOnly);
   });
 });
