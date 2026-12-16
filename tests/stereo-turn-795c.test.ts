@@ -32,7 +32,7 @@ import { addMolfile } from '../src/io/chem-formats';
 import { stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
 import { anglesTurn } from '../src/chem/perspective';
 import { buildPose } from '../src/chem/pose3d';
-import { prepareTurn, sheetTurn, structuresOf, type PerspectiveHost } from '../src/editor/perspective';
+import { prepareTurn, sheetTurn, structureKey, structuresOf, type PerspectiveHost } from '../src/editor/perspective';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { extractDrawing } from '../src/io/extract-drawing';
@@ -116,6 +116,7 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
     const doc = drawn('C/C=C/C1CCC(C)CC1');
     shaped(doc, 'chair');
     turned(doc, 0, 80, 0);
+    // ((E)-1-methyl-4-(prop-1-en-1-yl)cyclohexane; E/Z: IUPAC 2013 recommendations, P-93.4.2.1)
     expect(smilesOf(doc)).toBe(canonical('C/C=C/C1CCC(C)CC1'));
   });
   for (const smi of ['C/C=C/C', 'C/C=C\\C', 'F/C=C\\Cl', 'OCC/C=C\\CC1CCCCC1', 'FC/C=C\\C\\C(F)=C/C1CCCCC1']) {
@@ -178,6 +179,7 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
     for (const [x, y, z] of [[0, 75, 0], [0, 45, 0], [75, 0, 0]] as const) {
       const doc = drawn('C/C=C/CC');
       turned(doc, x, y, z);
+      // ((E)-pent-2-ene; E/Z: IUPAC 2013 recommendations, P-93.4.2.1)
       expect(smilesOf(doc)).toBe(canonical('C/C=C/CC'));
       // the methyl on C2 mirrored across the double bond's line in the page (its depth as it was)
       const dbl = [...doc.bonds.values()].find((b) => b.order === 2)!;
@@ -188,6 +190,7 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
       const l = Math.hypot(F.x - E.x, F.y - E.y), ux = (F.x - E.x) / l, uy = (F.y - E.y) / l;
       const vx = M.x - E.x, vy = M.y - E.y, t = vx * ux + vy * uy;
       doc.edit('Move', () => doc.updateAtom(me, { x: E.x + 2 * t * ux - vx, y: E.y + 2 * t * uy - vy }));
+      // ((Z)-pent-2-ene; E/Z: IUPAC 2013 recommendations, P-93.4.2.1)
       expect(smilesOf(doc), `${x},${y},${z}`).toBe(canonical('C/C=C\\CC'));
     }
   });
@@ -223,6 +226,81 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
       }
     }
   }, 60_000);
+  it('Clean Up of a double bond beside a chair redrawn flat for the engine keeps its E or Z (outside review of #795)', () => {
+    // (a ring whose chair shows a configuration, or none, is cleaned up from its flat stand-in,
+    // which has no depths: the E or Z the depths give is read from the drawing first)
+    for (const [smi, x, y] of [['F/C=C/C1CCCCC1', 120, 120], ['C/C=C/C1CCC(C)CC1', 300, 60], ['C/C=C\\C1CCC(C)CC1', 120, 30], ['C/C=C\\C1CCC(C)CC1', 300, 150]] as const) {
+      const doc = drawn(smi);
+      shaped(doc, 'chair');
+      turned(doc, x, y, 0);
+      expect(smilesOf(doc)).toBe(canonical(smi));
+      const ed = editorOf(doc);
+      for (const o of cleanUpOptions(doc, doc.fragments()[0]).slice(0, 2)) {
+        ed.applyCleanUp([o]);
+        expect(smilesOf(doc), `${smi} ${x},${y} ${o.label}`).toBe(canonical(smi));
+        doc.undo();
+      }
+    }
+  }, 60_000);
+  it('a group dragged across a double bond beside a chair changes its E or Z as the picture shows, and keeps it when turned (outside review of #795)', () => {
+    // (E)-1-methyl-4-(prop-1-en-1-yl)cyclohexane on a chair, its alkene's methyl dragged across
+    // the double bond's line in the page: it reads as the picture then shows, (Z) or (E), whatever
+    // depth the turn left the methyl at, and a later turn keeps that
+    const E = canonical('C/C=C/C1CCC(C)CC1'), Z = canonical('C/C=C\\C1CCC(C)CC1');
+    for (const [x, y] of [[0, 60], [0, 100], [20, 60], [40, 60], [0, 0]] as const) {
+      const doc = drawn('C/C=C/C1CCC(C)CC1');
+      shaped(doc, 'chair');
+      if (x || y) turned(doc, x, y, 0);
+      expect(smilesOf(doc)).toBe(E);
+      const dbl = [...doc.bonds.values()].find((b) => b.order === 2)!;
+      const e = [dbl.a1, dbl.a2].find((k) => doc.neighbors(k).some((a) => doc.degree(a.id) === 1))!, f = e === dbl.a1 ? dbl.a2 : dbl.a1;
+      const me = doc.neighbors(e).find((a) => a.id !== f)!, other = doc.neighbors(f).find((a) => a.id !== e)!;
+      const P = doc.atoms.get(e)!, Q = doc.atoms.get(f)!;
+      const l = Math.hypot(Q.x - P.x, Q.y - P.y), ux = (Q.x - P.x) / l, uy = (Q.y - P.y) / l;
+      const vx = me.x - P.x, vy = me.y - P.y, t = vx * ux + vy * uy;
+      doc.edit('Move', () => doc.moveAtoms([me.id], P.x + 2 * t * ux - vx - me.x, P.y + 2 * t * uy - vy - me.y));
+      // (cis, Z, where the methyl and the ring are now on one side of the bond's line in the page)
+      const side = (a: { x: number; y: number }) => Math.sign((Q.x - P.x) * (a.y - P.y) - (Q.y - P.y) * (a.x - P.x));
+      const want = side(doc.atoms.get(me.id)!) === side(other) ? Z : E;
+      expect(want, `${x},${y}`).toBe(Z);
+      expect(smilesOf(doc), `${x},${y}`).toBe(want);
+      for (const [x2, y2] of [[0, 30], [30, 0], [0, 60]] as const) {
+        if (turned(doc, x2, y2, 0)) expect(smilesOf(doc), `${x},${y} then ${x2},${y2}`).toBe(want);
+        doc.undo();
+      }
+      doc.undo();
+      expect(smilesOf(doc)).toBe(E);
+    }
+  });
+  it('a double bond with a long branch seen exactly end-on keeps its E or Z (outside review of #795)', () => {
+    // (E)-hex-2-ene with its double bond drawn level, turned a quarter about the vertical: its two
+    // carbons fall one over the other
+    const s3 = Math.sqrt(3) / 2;
+    const pts = [[-0.5, s3], [0, 0], [1, 0], [1.5, -s3], [2.5, -s3], [3, 0]];
+    const mol = ['', '  test', '', '  6  5  0  0  0  0  0  0  0  0999 V2000',
+      ...pts.map(([px, py]) => `${px.toFixed(4).padStart(10)}${py.toFixed(4).padStart(10)}    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0`),
+      '  1  2  1  0', '  2  3  2  0', '  3  4  1  0', '  4  5  1  0', '  5  6  1  0', 'M  END', ''].join('\n');
+    for (const [x, y] of [[0, 90], [0, 270]] as const) {
+      const doc = new Doc();
+      doc.bulk(() => addMolfile(doc, mol, 200, 200));
+      // ((E)-hex-2-ene; E/Z: IUPAC 2013 recommendations, P-93.4.2.1)
+      expect(smilesOf(doc)).toBe(canonical('C/C=C/CCC'));
+      turned(doc, x, y, 0);
+      expect(smilesOf(doc), `${x},${y}`).toBe(canonical('C/C=C/CCC'));
+    }
+  });
+  it('two shapes with a twisted double bond a little either way round are kept apart (outside review of #795)', () => {
+    // but-2-ene with its methyls at about 76° and 104° round the bond (cosines +0.24 and −0.24)
+    const key = (tz: number) => {
+      const doc = new Doc();
+      doc.bulk(() => {
+        const [a, b, c, d] = [[-0.5, 1, 0], [0, 0, 0], [1, 0, 0], [1.5, tz, 0.97]].map(([px, py, pz]) => doc.addAtom(200 + 14.4 * px, 200 + 14.4 * py, 6, { depth: 14.4 * pz }).id);
+        doc.addBond(a, b, 1); doc.addBond(b, c, 2); doc.addBond(c, d, 1);
+      });
+      return structureKey(doc, doc.atoms.keys());
+    };
+    expect(key(0.24)).not.toBe(key(-0.24));
+  });
   it('a molfile saved or copied keeps E or Z seen edge-on, V2000 and V3000 alike (review of #795)', () => {
     for (const smi of ['C/C=C/C', 'C/C=C/C1CCCCC1']) {
       const was = labels(drawn(smi));
@@ -241,6 +319,7 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
     const doc = drawn('C/C=C\\C1CCC(C)CC1');
     const prep = await prepareTurn(doc, structuresOf(doc, doc.atoms.keys()), true, host);
     doc.bulk(() => { prep.turn.apply(doc, anglesTurn(0, 150, 0), true); });
+    // ((Z)-1-methyl-4-(prop-1-en-1-yl)cyclohexane; E/Z: IUPAC 2013 recommendations, P-93.4.2.1)
     expect(smilesOf(doc)).toBe(canonical('C/C=C\\C1CCC(C)CC1'));
   }, 120_000);
 });
@@ -264,6 +343,7 @@ describe('a thiane S-oxide drawn as a chair or boat keeps its sulfur when turned
     const doc = drawn('C[C@H]1CC[S@](=O)CC1');
     shaped(doc, 'boat', 16);
     turned(doc, 0, 0, 0);
+    // (4-methylthiane 1-oxide, its sulfur a centre as written (OpenSMILES 3.8); IUPAC 2013 recommendations, P-93.5.1)
     expect(smilesOf(doc)).toBe(canonical('C[C@H]1CC[S@](=O)CC1'));
   });
 });
@@ -279,6 +359,7 @@ describe('a chair\'s wavy bonds are its own after an undo, a copy and a save (#7
   };
   const flatHasWavy = (doc: Doc) => {
     shaped(doc, 'flat');
+    // (1,4-dimethylcyclohexane, cis or trans not given; IUPAC 2013 recommendations, P-93.5.1)
     expect(smilesOf(doc)).toBe(canonical('CC1CCC(C)CC1'));
     return [...doc.bonds.values()].some((b) => b.display === 'wavy');
   };

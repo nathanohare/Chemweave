@@ -277,9 +277,10 @@ export const CIS_TRANS_CLEAR = 0.3;
  * Which side of a double bond p=q two of its neighbours are on, read in 3-D (x, y and depth): r
  * bonded to p, t to q. 'c' together, 't' across, '' when it can't be told (a neighbour in line
  * with the bond, or the two at about right angles round it, as a twisted bond would be). A turn
- * doesn't change it, as it does the drawing's 2-D picture of a bond seen edge-on.
+ * doesn't change it, as it does the drawing's 2-D picture of a bond seen edge-on. `clear`: the
+ * cosine past which it says cis or trans (0: any side at all, for telling two shapes apart).
  */
-export function cisTrans3d(p: V3, q: V3, r: V3, t: V3): 'c' | 't' | '' {
+export function cisTrans3d(p: V3, q: V3, r: V3, t: V3, clear = CIS_TRANS_CLEAR): 'c' | 't' | '' {
   const axis: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
   const ll = axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2;
   if (!ll) return '';
@@ -295,5 +296,5 @@ export function cisTrans3d(p: V3, q: V3, r: V3, t: V3): 'c' | 't' | '' {
   // line only by a rounding residue, which says nothing; review of #795)
   if (!(lu > IN_LINE_SINE * du) || !(lw > IN_LINE_SINE * dw)) return '';
   const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (lu * lw);
-  return cos > CIS_TRANS_CLEAR ? 'c' : cos < -CIS_TRANS_CLEAR ? 't' : '';
+  return cos > clear ? 'c' : cos < -clear ? 't' : '';
 }

@@ -76,7 +76,9 @@ function cisTrans(doc: Doc, set: Set<number>, a1: number, a2: number): string {
   const n1 = other(a1, a2), n2 = other(a2, a1);
   const p = at(a1), q = at(a2), r = n1 !== undefined ? at(n1) : null, t = n2 !== undefined ? at(n2) : null;
   if (!p || !q || !r || !t) return '';
-  return cisTrans3d(p, q, r, t);
+  // (by the sign alone, so two shapes with their neighbours a little either way round a twisted
+  // bond don't share a key, and one's pose is never used for the other; review of #795)
+  return cisTrans3d(p, q, r, t, 0);
 }
 
 /** Shapes built (or being built), by document and structure: built once, used for every turn after. */
