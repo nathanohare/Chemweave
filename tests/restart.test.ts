@@ -306,6 +306,24 @@ describe('a restart that goes wrong', () => {
     for (const t of second.tabs) expect(store.files.has(`restart/${t.copy}`)).toBe(true);
   });
 
+  it('an earlier list that is there but can’t be read is never written over, and the copies it names are not deleted', async () => {
+    const { store, ws } = await oneUnsaved();
+    expect(await keepForRestart(ws, store, hooks(), 1000)).toEqual([]);
+    const listBytes = (await store.get('restart/tabs.json'))!;
+    const first = parseRestart(new TextDecoder().decode(listBytes))!;
+    expect(store.files.has(`restart/${first.tabs[0].copy}`)).toBe(true);
+    // (the desktop store reads a file it can't read as missing with get; getChecked throws then)
+    const locked = Object.assign(store, {
+      get: async (key: string) => (key === 'restart/tabs.json' ? null : store.files.get(key)?.data.slice() ?? null),
+      getChecked: async (key: string) => { if (key === 'restart/tabs.json') throw new Error('The process cannot access the file'); return store.files.get(key)?.data.slice() ?? null; },
+    });
+    await expect(keepForRestart(ws, locked, hooks(), 2000)).rejects.toThrow(/couldn’t be read/);
+    // nothing written over it, nothing deleted, no copies of this attempt left
+    expect(store.files.get('restart/tabs.json')!.data).toEqual(listBytes);
+    expect(store.files.has(`restart/${first.tabs[0].copy}`)).toBe(true);
+    expect([...store.files.keys()].filter((k) => k.startsWith('restart/t1jk-'))).toEqual([]);
+  });
+
   it('gives up on a list after several starts that didn’t finish it (a file that stops the app as it opens)', async () => {
     const { store, ws } = await oneUnsaved();
     await keepForRestart(ws, store, hooks());

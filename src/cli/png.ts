@@ -90,8 +90,8 @@ export async function picturePng(p: Picture, o: PngOptions = {}): Promise<{ png:
   }
 }
 
-/** An SVG picture as a PNG, up to the requested width and within the bitmap limits. */
-export async function svgPng(svg: string, w: number): Promise<Uint8Array> {
+/** An SVG picture as a PNG, up to the requested width (and height, when given: it fits both) and within the bitmap limits. */
+export async function svgPng(svg: string, w: number, h?: number): Promise<Uint8Array> {
   await start();
   const fitted = fitFonts(svg);
   const font = { fontBuffers: fitted.fonts, defaultFontFamily: fitted.defaultFamily, sansSerifFamily: fitted.defaultFamily };
@@ -103,13 +103,21 @@ export async function svgPng(svg: string, w: number): Promise<Uint8Array> {
     try { size = svgSize(source.toString()); } finally { source.free(); }
   }
   if (!size || !Number.isFinite(size.h / size.w)) throw new Error('The SVG picture has no usable size.');
-  const requested = Math.max(1, Math.round(w));
   const ratio = size.h / size.w;
+  // (a height asked for too: the width is turned down only when the picture's own shape, at the width asked for,
+  // would be more than a pixel taller; a picture too tall for even one pixel of width is made to the height instead, unless that would be less than half a pixel wide, which cannot be drawn)
+  const limit = h !== undefined && h > 0 && Number.isFinite(h) ? h : undefined;
+  let requested = Math.max(1, Math.round(w));
+  let byHeight = false;
+  if (limit !== undefined && requested * ratio > limit + 1) {
+    const fit = Math.floor(limit / ratio);
+    if (fit >= 1) requested = fit; else { requested = 1; byHeight = limit / ratio >= 0.5; }
+  }
   const width = Math.floor(requested * bitmapScale(requested, requested * ratio, 72, EXPORT_MAX_SIDE, CLI_MAX_PIXELS));
   // Leave room for the rasterizer to round up the second dimension.
   const maxHeight = Math.min(EXPORT_MAX_SIDE, Math.floor(CLI_MAX_PIXELS / Math.max(1, width)));
   const cappedWidth = Math.min(width, Math.floor(maxHeight / ratio));
-  const fitTo = cappedWidth >= 1 ? { mode: 'width' as const, value: cappedWidth } : { mode: 'height' as const, value: maxHeight };
+  const fitTo = byHeight ? { mode: 'height' as const, value: Math.max(1, Math.min(maxHeight, Math.floor(limit!))) } : cappedWidth >= 1 ? { mode: 'width' as const, value: cappedWidth } : { mode: 'height' as const, value: maxHeight };
   const r = new Resvg(fitted.svg, { fitTo, font });
   try {
     const img = r.render();

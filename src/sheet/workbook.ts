@@ -27,7 +27,7 @@ import { unitEntry } from './units';
 /** Typing that starts as a number (the only kind that can carry a unit). */
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
-import { MolProps } from './properties';
+import { MolProps, molIdentity } from './properties';
 import { formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
@@ -4349,7 +4349,7 @@ export class Workbook {
             // a structure, or text that reads as SMILES (a heading doesn't, and counts as none)
             const m = h!.molecule({ sheet: s.name, row, col });
             failure ??= m instanceof ChemistryEngineError ? m : s.chemistryFailureAt(keyOf(row, col));
-            line.push(m === null ? null : isError(m) ? (m.code === '#BUSY!' ? m : null) : m.inchikey || m.smiles);
+            line.push(m === null ? null : isError(m) ? (m.code === '#BUSY!' ? m : null) : molIdentity(m));
           }
           out.push(line);
         }

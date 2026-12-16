@@ -942,7 +942,7 @@ function smilesPieces(t: string): string[] | null {
  * or a ring-closure digit right after an atom (c1ccccc1, C1CCCCC1, C=O, [Na+])?
  */
 function smilesSignal(t: string): boolean {
-  const pieces = smilesPieces(t);
+  const pieces = smilesPieces(cxPlain(t) ?? t);
   if (!pieces) return false;
   return pieces.some((p, i) => p.startsWith('[') || p === '=' || p === '#' || p.includes('@')
     || (/^(?:\d|%\d\d)$/.test(p) && i > 0 && /^(?:\[|[A-Za-z])/.test(pieces[i - 1]) && /[A-Za-z\]]$/.test(pieces[i - 1])));
@@ -951,6 +951,11 @@ function smilesSignal(t: string): boolean {
 /** Not-available marks that say nothing about what a column holds. */
 const PLACEHOLDERS = new Set(['n/a', 'na', 'none', '-', '--', '\u2014', '\u2013', '?', 'nd', 'n.d.', 'tbd']);
 
+/** The SMILES of a CXSMILES (SMILES, a space, then |…|: ChemAxon CXSMILES), or null for other text. */
+function cxPlain(t: string): string | null {
+  return /^(\S+) \|[^|]*\|$/.exec(t)?.[1] ?? null;
+}
+
 /**
  * Could this entry be a molecule if its column holds molecules: SMILES (CCO, c1ccccc1) or a
  * formula (CO, Co, CoCl2, Ca(OH)2)? Never a single letter, a word in capitals (BOOK), a common
@@ -958,6 +963,10 @@ const PLACEHOLDERS = new Set(['n/a', 'na', 'none', '-', '--', '\u2014', '\u2013'
  * an email): those compare as Excel compares text.
  */
 function moleculeLike(t: string): boolean {
+  // a CXSMILES (a racemate's SMILES as a structure cell gives it: C[C@H](N)C(=O)O |&1:1|; ChemAxon
+  // CXSMILES) is a molecule if its SMILES is, so c1ccc… |&1:4| isn't matched to C1CCC… |&1:4|
+  const cx = cxPlain(t);
+  if (cx !== null) return cx.length >= 2 && !!smilesPieces(cx);
   if (t.length < 2 || WORDS.has(t.toLowerCase())) return false;
   if (!/\s/.test(t) && smilesPieces(t)) return true;
   return readsAsFormula(t) && !/^[A-Z]{4,}$/.test(t);

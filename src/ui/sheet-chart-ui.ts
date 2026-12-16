@@ -12,7 +12,7 @@ import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, parseCellRef, type Range } fr
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
+  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -530,6 +530,10 @@ export class SheetCharts {
         }
         out.push(row('Grid lines', check(p === 'y' ? a.grid !== false : !!a.grid, (v) => set({ grid: v }))));
         if (c.kind !== 'radar') out.push(row('Reverse', check(!!a.reverse, (v) => set({ reverse: v || undefined }))));
+        // (the category axis of a chart whose categories have outer levels: Excel's Format Axis ▸ Multi-level Category Labels)
+        if (p === (c.kind === 'bar' ? 'y' : 'x') && showsLevels(c.kind) && c.series.some((s) => s.xLevels && s.xLevels !== s.x)) {
+          out.push(row('Multi-level Category Labels', check(!c.oneLevel, (v) => this.patch((x) => clean({ ...x, oneLevel: v ? undefined : true }), 'Multi-level Category Labels'))));
+        }
       };
       if (c.kind !== 'radar') axis('x', c.kind === 'bar' ? 'Value axis (across)' : 'Horizontal axis');
       axis('y', c.kind === 'bar' ? 'Category axis (down)' : c.kind === 'radar' ? 'Values (along the spokes)' : 'Vertical axis');

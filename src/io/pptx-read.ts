@@ -13,7 +13,7 @@ import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
 import type { Measure, Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
-import { followIds, READING_IDS, remapField, REF_FIELDS, type RefKind } from './remap-refs';
+import { followIds, READING_IDS, remapField, REF_FIELDS, wellFormedField, type RefKind } from './remap-refs';
 import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
@@ -79,8 +79,8 @@ import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } fr
 import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
-import { depthCentres } from '../chem/ring-views';
-import { possibleStereocentres, stereoAnchor, stereoSense } from '../chem/stereo';
+import { GROUP_LIMIT, groupNumberSource, newGroupNumber } from '../group-numbers';
+import { chiralShown } from '../chem/shown-configuration';
 import { plainMeasure } from '../chem/reaction';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
@@ -191,36 +191,6 @@ const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
 const BOX_WARNING = 'Some shapes and pictures had a position or size that could not be read, and were put in a default place and size.';
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
-/** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
-function chiralShown(doc: Doc, before: number): boolean {
-  for (const b of doc.bonds.values()) {
-    if (b.a1 < before || b.a2 < before) continue;
-    // (only on a single bond, or a 1½ one the molfile writer writes single: a wedge on a double bond says nothing of a configuration, stereoSense)
-    if ((b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') && stereoSense(b) !== null) return true;
-  }
-  // (a plain bold or dashed bond is a line weight, unless the engine reads it for a centre: a
-  // Haworth ring's front edge, #321 on #1148)
-  let centres: Set<number> | null = null;
-  for (const b of doc.bonds.values()) {
-    if (b.a1 < before || b.a2 < before || (b.display !== 'bold' && b.display !== 'dash')) continue;
-    const at = stereoAnchor(doc, b);
-    if (at === null) continue;
-    centres ??= possibleStereocentres(doc, [...doc.atoms.keys()].filter((id) => id >= before));
-    if (centres.has(at)) return true;
-  }
-  for (const a of doc.atoms.values()) if (a.id >= before && a.hDot) return true;
-  // (or by a ring drawn in perspective: a chair's configuration is in its shape and depths, its
-  // bonds plain, #321 on #1148)
-  const seen = new Set<number>();
-  for (const a of doc.atoms.values()) {
-    if (a.id < before || seen.has(a.id)) continue;
-    const f = doc.fragmentOf(a.id);
-    for (const x of f) seen.add(x);
-    if (f.size >= 6 && depthCentres(doc, f).size) return true;
-  }
-  return false;
-}
-
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
 function boxOf(xfrmEl: Element | null, t: Xf, onBad?: () => void): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
   if (!xfrmEl) return null;
@@ -271,26 +241,42 @@ function unwrapAlt(list: Element[], depth = 0): Element[] {
   const out: Element[] = [];
   for (const k of list) {
     if (k.localName !== 'AlternateContent' || depth > 8) { out.push(k); continue; }
-    const choices = kids(k, 'Choice');
-    const fb = kids(k, 'Fallback')[0];
-    const branch = choices.find((c) => c.getElementsByTagNameNS(NS_A14, 'm').length) ?? (fb && kids(fb).length ? fb : choices[0]);
-    out.push(...unwrapAlt(kids(branch), depth + 1));
+    out.push(...unwrapAlt(kids(altBranch(k)), depth + 1));
   }
   return out;
 }
 
 /**
- * Whether an element is in an mc:Fallback whose mc:Choice holds the equation (the picture for programs
- * that don't know the choice; its text is the choice's again). Text in a Fallback beside a Choice with
- * no equation in it is the only text there is, and counts.
+ * A run's size in points from its sz (hundredths of a point): 1 to 4000 points (ECMA-376 Part 1, 21.1.2.3.9 sz);
+ * 18 for one that is 0, negative or not a number.
  */
-function inFallback(el: Element): boolean {
+function runSizePt(sz: string | null | undefined): number {
+  const n = Number(sz) / 100;
+  return Number.isFinite(n) && n > 0 ? Math.min(4000, Math.max(1, n)) : 18;
+}
+
+/** The branch of an mc:AlternateContent that is read: the choice that holds an equation (a14:m), else the fallback, else the first choice. */
+function altBranch(k: Element): Element {
+  const choices = kids(k, 'Choice');
+  const fb = kids(k, 'Fallback')[0];
+  return choices.find((c) => c.getElementsByTagNameNS(NS_A14, 'm').length) ?? (fb && kids(fb).length ? fb : choices[0]);
+}
+
+/**
+ * Whether an element is in the branch of each mc:AlternateContent around it that unwrapAlt reads (the same
+ * choice, down to the same depth): text in the other branch is the picture's or a copy of the chosen
+ * one's, not text there is. The mc:Choice of an equation's paragraph, an empty one, and a Fallback beside
+ * a Choice with no equation (the only text there is) are all as unwrapAlt takes them.
+ */
+function inChosen(el: Element): boolean {
+  const chain: Array<[Element, Element]> = [];
   let child: Element = el;
   for (let p = el.parentElement, n = 0; p && n < 10000; child = p, p = p.parentElement, n++) {
-    if (p.localName !== 'AlternateContent' || child.localName !== 'Fallback') continue;
-    return kids(p).some((c) => c.localName === 'Choice' && c.getElementsByTagNameNS(NS_A14, 'm').length > 0);
+    if (p.localName === 'AlternateContent' && (child.localName === 'Choice' || child.localName === 'Fallback')) chain.push([p, child]);
   }
-  return false;
+  // (outermost first: unwrapAlt picks a branch for the first nine levels, and leaves deeper ones as they are)
+  chain.reverse();
+  return chain.every(([ac, branch], i) => i > 8 || altBranch(ac) === branch);
 }
 
 /**
@@ -806,7 +792,7 @@ class Reader {
     const tx = kid(part.doc.documentElement, 'txStyles');
     const title = lvlOf(kid(tx, 'titleStyle'), 0), body = lvlOf(kid(tx, 'bodyStyle'), 0);
     const tR = kid(title, 'defRPr'), bR = kid(body, 'defRPr');
-    const size = (r: Element | null) => (r?.getAttribute('sz') ? Number(r.getAttribute('sz')) / 100 : undefined);
+    const size = (r: Element | null) => (r?.getAttribute('sz') ? runSizePt(r.getAttribute('sz')) : undefined);
     const bg = this.background(part);
     return {
       titleFont: this.font(kid(tR, 'latin')?.getAttribute('typeface') ?? null, true),
@@ -1694,18 +1680,19 @@ class Reader {
     const one = eqs.length === 1;
     const made = eqs.map(({ m, tex: fromFile }) => {
       const rPr = m.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null;
-      const sz = Number(rPr?.getAttribute('sz'));
+      const sz = runSizePt(rPr?.getAttribute('sz'));
+      const hasSz = Number.isFinite(Number(rPr?.getAttribute('sz'))) && Number(rPr?.getAttribute('sz')) > 0;
       // the LaTeX typed here, unless PowerPoint's copy says something else now (only one equation is saved here in a box)
       const same = one && !!ours?.tex && texOfOmml(ours.tex) === fromFile;
       const math: ShapeMath = {
         tex: same ? ours!.tex : fromFile,
-        size: same ? ours!.size : sz > 0 ? sz / 100 : 18,
+        size: same ? ours!.size : sz,
         // (a slide on another master: that master's text color and font)
         color: this.color(kid(rPr, 'solidFill')) ?? (typeof ours?.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(ours.color) ? ours.color : undefined) ?? (this.slideMaster && this.masterLook(this.slideMaster).textColor) ?? slideColours(this.masterOut, this.curLayout ?? 'title-content').textColor,
         font: ours?.font ?? (this.slideMaster && this.masterLook(this.slideMaster).bodyFont) ?? this.masterOut.bodyFont,
       };
       const nat = shapeMathSize(math, arialMeasure);
-      const k = sz > 0 ? sz / 100 / math.size : 1;
+      const k = hasSz ? sz / math.size : 1;
       return { m, math, nat, w: nat.w * k, h: nat.h * k, same };
     });
     // saved here: the box it had; made or changed in PowerPoint: the equation's own size at its text size, in the middle of its text box
@@ -1720,19 +1707,19 @@ class Reader {
     });
     // text typed beside an equation in the same box ("+c" after it): the box comes in as text,
     // with room left where each equation is, and the equation goes in that room
-    const words = Array.from(sp.getElementsByTagNameNS(NS.a, 't')).filter((x) => !x.closest('oMath, oMathPara') && !inFallback(x) && (x.textContent ?? '').trim());
+    const words = Array.from(sp.getElementsByTagNameNS(NS.a, 't')).filter((x) => !x.closest('oMath, oMathPara') && inChosen(x) && (x.textContent ?? '').trim());
     const beside = words.length > 0 && made.every((e) => inTxBody(e.m));
     // (the turn the text has beside the equations, when that is not the box's: set below)
     let tilt: number | undefined;
     if (beside) {
       this.inlineMath = { list: made.map((e) => ({ w: e.w, h: e.h, m: e.m })), at: made.map(() => null) };
       this.shape(s, layout, sp, t, doc);
-      const at = this.inlineMath.at;
+      const at = this.inlineMath.at, across = !!this.inlineMath.across;
       this.inlineMath = null;
       // (in a turned box the text is turned about the box's middle, so its places are too: ECMA-376 Part 1, 20.1.7.6 xfrm)
       // (and text running down or up is a quarter turn more: the box it is read in is turned that much, as the caption's is)
       const vert = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
-      const quarter = vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
+      const quarter = across ? 0 : vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
       const boxRot = normDegrees((turn(frame).rot ?? 0) + quarter);
       if (quarter) tilt = boxRot;
       made.forEach((e, i) => {
@@ -1764,7 +1751,7 @@ class Reader {
    * An equation with text beside it in one PowerPoint text box, while that box's text is read:
    * its size, and where its middle-left comes on the slide (set once the text is laid out).
    */
-  private inlineMath: { list: { w: number; h: number; m: Element }[]; at: ({ x: number; y: number } | null)[] } | null = null;
+  private inlineMath: { list: { w: number; h: number; m: Element }[]; at: ({ x: number; y: number } | null)[]; /** The text was read as a design shape's (geoShape), whose text is read across whatever way the box says it runs. */ across?: boolean } | null = null;
 
   /** The invisible frame of a diagram saved here, round the shapes its group brought in, keeping its text (with any words changed in PowerPoint). */
   private diagramFrame(tag: string, off: Element, ext: Element, t: Xf, doc: Doc, hadShapes: Set<number>, hadArrows: Set<number>): void {
@@ -1976,7 +1963,9 @@ class Reader {
     } catch { kept = null; }
     const pr = kept?.pr;
     if (kept) delete kept.pr;
-    const ours = kept?.chart && Array.isArray(kept.cells) && sameBoxData(kept, got.box) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
+    // (a chart with points past the most read was edited in PowerPoint, whose own save here never writes them: the points past the cut
+    // were not compared, so it must not read as unchanged and hide the note about the cut)
+    const ours = kept?.chart && Array.isArray(kept.cells) && !got.cut && sameBoxData(kept, got.box) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
     // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
     const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, w, h);
     // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
@@ -2172,6 +2161,7 @@ class Reader {
     const blip = kid(pic, 'blipFill', 'blip');
     const got = readPictureFx(blip, kid(pic, 'spPr'));
     if (got.dropped) this.warnings.add('Some picture effects (artistic effects, saturation, color temperature) were left off.');
+    if (got.reshaped) this.warnings.add("Some pictures are cut to a shape (Crop to Shape) that Chemweave doesn't draw, so they show as rectangles.");
     // ours: the original kept beside the picture, named by the tag with what was worked in
     let t: { tol?: unknown; orig?: unknown; fx?: { bg?: unknown; sharpen?: unknown }; print?: unknown } = {};
     try { if (tag) t = JSON.parse(tag) ?? {}; } catch { /* not ours */ }
@@ -2514,7 +2504,7 @@ class Reader {
       // are read as what they are below: #702)
             const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
       if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
-        if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
+        if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) { if (this.inlineMath) this.inlineMath.across = true; return; }
       }
     }
     // (design shapes are mirrored as PowerPoint flips them; what else comes in here isn't: said so,
@@ -3570,7 +3560,7 @@ class Reader {
         // (an equation's size is its own runs')
         const rPr = first?.localName === 'm' ? first.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(first, 'rPr');
         const v = inherit(rPr, chain, lvl, (e) => e.getAttribute('sz'), true) ?? kid(p, 'endParaRPr')?.getAttribute('sz') ?? null;
-        return (v ? Number(v) / 100 : 18) * scale;
+        return runSizePt(v) * scale;
       })();
       // space before and after: in points, or in lines of the paragraph's first size (a line being 1.2 sizes)
       const pts = (names: string[]) => {
@@ -3599,11 +3589,11 @@ class Reader {
         if (mathTex !== null) this.warnings.add(this.inCell ? 'Equations in PowerPoint table cells came in as plain text.' : 'Some equations in PowerPoint text came in as plain text.');
         if (k.localName === 'm' && mathTex === null) {
           // the equation's room: en spaces as wide as it (it is drawn over them)
-          const size = Math.round(firstSize * 10) / 10;
+          const size = Math.max(0.1, Math.round(firstSize * 10) / 10);
           const i = this.inlineMath!.list.findIndex((e) => e.m === k);
           if (i < 0) continue;
           mathAt.push({ at: runs.reduce((n, r) => n + r.text.length, 0), i });
-          runs.push({ text: '\u2002'.repeat(Math.max(1, Math.ceil(this.inlineMath!.list[i].w / (size / 2)))), size });
+          runs.push({ text: '\u2002'.repeat(Math.min(10000, Math.max(1, Math.ceil(this.inlineMath!.list[i].w / (size / 2))))), size });
           continue;
         }
         const rPr = mathTex !== null ? k.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(k, 'rPr');
@@ -3613,7 +3603,7 @@ class Reader {
         const ftype = k.localName === 'fld' ? k.getAttribute('type') ?? '' : '';
         if (/^(slidenum|datetime\d*)$/.test(ftype)) r.field = ftype;
         const sz = get('sz');
-        r.size = (sz ? Number(sz) / 100 : 18) * scale;
+        r.size = runSizePt(sz) * scale;
         r.size = Math.round(r.size * 10) / 10;
         if (get('b') === '1' || get('b') === 'true') r.bold = true;
         if (get('i') === '1' || get('i') === 'true') r.italic = true;
@@ -4064,7 +4054,7 @@ function bulletChar(ch: string, font: string): string {
  * file's tags may keep, ids being held below 2^31); groupsNumbered gives each its real number.
  * A number a tag keeps is a whole number from 1 up to this one (savedGroup); any other is dropped.
  */
-const FRESH_GROUP = 2 ** 30;
+const FRESH_GROUP = GROUP_LIMIT;
 const savedGroup = (g: unknown): g is number => typeof g === 'number' && Number.isInteger(g) && g >= 1 && g < FRESH_GROUP;
 
 /** The provisional numbers handed out so far on each drawing being read, and the next one (a counter: a number from a tag can be too large to add 1 to). */
@@ -4081,13 +4071,13 @@ function groupsNumbered(doc: Doc): void {
   const maps = [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[];
   const given = provisional.get(doc);
   const kinds = ['a', 'c', 'r', 's'];
-  let top = 0;
+  const used = new Set<number>();
   const fresh = new Set<number>();
   const drop: [number, number][] = [];
   maps.forEach((m, k) => {
     for (const e of m.values()) {
       if (e.grp === undefined) continue;
-      if (savedGroup(e.grp)) { if (e.grp > top) top = e.grp; } else if (given?.given.has(e.grp) && given.things.has(kinds[k] + e.id)) fresh.add(e.grp); else drop.push([k, e.id]);
+      if (savedGroup(e.grp)) used.add(e.grp); else if (given?.given.has(e.grp) && given.things.has(kinds[k] + e.id)) fresh.add(e.grp); else drop.push([k, e.id]);
     }
   });
   for (const [k, id] of drop) {
@@ -4098,7 +4088,9 @@ function groupsNumbered(doc: Doc): void {
   }
   provisional.delete(doc);
   if (!fresh.size) return;
-  const to = new Map([...fresh].sort((p, q) => p - q).map((g, i) => [g, top + 1 + i] as const));
+  // (after the highest saved number; when that would reach FRESH_GROUP, which the next read drops, in the free numbers from 1 up)
+  const next = groupNumberSource(used);
+  const to = new Map([...fresh].sort((p, q) => p - q).map((g) => [g, next()] as const));
   const mine = (e: { grp?: number }) => (e.grp === undefined ? undefined : to.get(e.grp));
   for (const a of [...doc.atoms.values()]) { const g = mine(a); if (g !== undefined) doc.updateAtom(a.id, { grp: g }); }
   for (const c of [...doc.captions.values()]) { const g = mine(c); if (g !== undefined) doc.updateCaption(c.id, { grp: g }); }
@@ -4201,9 +4193,7 @@ function ownGroupsAlone(doc: Doc, groups: { grp: number; from: number; to: numbe
   for (const g of groups) {
     const inside = (id: number) => id >= g.from && id < g.to;
     if (!maps.some((m) => [...m.values()].some((e) => e.grp === g.grp && !inside(e.id)))) continue;
-    let top = 0;
-    for (const m of maps) for (const e of m.values()) if (e.grp !== undefined && e.grp > top) top = e.grp;
-    const grp = top + 1;
+    const grp = newGroupNumber(doc);
     for (const a of [...doc.atoms.values()]) if (a.grp === g.grp && inside(a.id)) doc.updateAtom(a.id, { grp });
     for (const c of [...doc.captions.values()]) if (c.grp === g.grp && inside(c.id)) doc.updateCaption(c.id, { grp });
     for (const r of [...doc.arrows.values()]) if (r.grp === g.grp && inside(r.id)) doc.updateArrow(r.id, { grp });
@@ -4392,22 +4382,29 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   let list: unknown;
   try { list = JSON.parse(tag); } catch { return; }
   if (!Array.isArray(list)) return;
-  const idOf = (k: RefKind, id: number) => saved[k]?.get(id);
+  // (only the kinds of thing there are: a damaged tag naming 'constructor' or another name every
+  // object has is skipped, not read as one)
+  const idOf = (k: RefKind, id: number) => (Object.hasOwn(saved, k) ? saved[k].get(id) : undefined);
   for (const e of list as { k?: unknown; id?: unknown; f?: unknown }[]) {
-    if (!e || typeof e !== 'object' || typeof e.id !== 'number' || typeof e.k !== 'string' || !(e.k in REF_FIELDS) || !e.f || typeof e.f !== 'object') continue;
+    if (!e || typeof e !== 'object' || typeof e.id !== 'number' || typeof e.k !== 'string' || !Object.hasOwn(REF_FIELDS, e.k) || !e.f || typeof e.f !== 'object') continue;
     const k = e.k as RefKind;
     const id = idOf(k, e.id);
     if (id === undefined) continue;
-    const patch: Record<string, unknown> = {};
-    for (const [f, v] of Object.entries(e.f as Record<string, unknown>)) {
-      if (!REF_FIELDS[k].includes(f)) continue;
-      // (what is gone, deleted in PowerPoint, drops out: a frame keeps the members still there)
-      // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
-      // which something new on the slide can have by now)
-      patch[f] = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
-    }
-    if (!Object.keys(patch).length) continue;
-    if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);
+    // (an entry that still can't be read, whatever is damaged in it, is skipped: the rest of the slide is read)
+    try {
+      const patch: Record<string, unknown> = {};
+      for (const [f, v] of Object.entries(e.f as Record<string, unknown>)) {
+        // (a field of the wrong type, in a damaged file, names nothing: the thing keeps what it has,
+        // such as the reaction step its step tag gave it)
+        if (!REF_FIELDS[k].includes(f) || !wellFormedField(k, f, v)) continue;
+        // (what is gone, deleted in PowerPoint, drops out: a frame keeps the members still there)
+        // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
+        // which something new on the slide can have by now)
+        patch[f] = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
+      }
+      if (!Object.keys(patch).length) continue;
+      if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);
+    } catch { /* skipped */ }
   }
 }
 

@@ -30,6 +30,7 @@ import { pathKey, samePath } from './io/same-path';
 import { networkPath } from './io/path-name';
 import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
+import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
   FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
@@ -1462,8 +1463,10 @@ export class Workspace {
       // the contents' page numbers come from the printed pages, whatever view shows
       tab.document!.printLayout();
       const notes: string[] = [];
-      const data = await this.hooks.documents.write(tab.document!.t, name, notes);
-      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name) + notes.map((n) => ` ${n}`).join(''), ...pictureNoteOf(notes) };
+      // (the note is of the text written: the person may edit it while it is being written)
+      const text = tab.document!.t;
+      const data = await this.hooks.documents.write(text, name, notes);
+      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name, hasChangesAnywhere(text)) + notes.map((n) => ` ${n}`).join(''), ...pictureNoteOf(notes) };
     }
     const exchange = ext === 'json' && tab.ketJson && name === tab.name ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);

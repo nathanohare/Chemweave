@@ -293,8 +293,13 @@ export class JournalFolder implements SiFolder {
     for (const c of step.changes) {
       if (c.kind === 'write') expect.set(c.path, c.after);
       else {
-        for (const k of [...expect.keys()]) if (under(k, c.from)) expect.delete(k);
-        expect.set(c.to, true);
+        // (a file the step wrote, then moved, as a new copy written under a passing name and moved
+        // into place: its bytes are checked where it went, not only that something is there)
+        const moved: [string, string | true][] = [];
+        for (const k of [...expect.keys()]) if (under(k, c.from)) { moved.push([c.to + k.slice(c.from.length), expect.get(k)!]); expect.delete(k); }
+        for (const k of [...expect.keys()]) if (under(k, c.to)) expect.delete(k);
+        for (const [k, v] of moved) if (v !== true) expect.set(k, v);
+        if (!expect.has(c.to)) expect.set(c.to, true);
       }
     }
     const out: string[] = [];

@@ -142,20 +142,21 @@ async function readList(store: KeepStore): Promise<RestartList | null> {
  * Copies left from an earlier restart that couldn't be opened then are kept, at the end.
  */
 export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: RestartHooks, now = Date.now()): Promise<string[]> {
-  // Reading for display can treat an unavailable list as absent. Replacing it cannot:
-  // tidy would delete the only copies of tabs that an earlier restart failed to open.
-  const previous = await getChecked(store, `${FOLDER}/${LIST}`);
+  // Reading for display can treat an unavailable list as absent. Replacing it cannot: tidy would
+  // delete the only copies of tabs that an earlier restart failed to open, so a list that is there
+  // but can't be read (locked, a disk error) stops the update and nothing is written or deleted.
+  // (said after “The update didn’t install: ”, as the other reasons are: lowercase, no full stop)
+  const unread = 'the list of tabs kept from an earlier restart couldn’t be read, so nothing was written over them. Install again later';
+  let previous: Uint8Array | null;
+  try { previous = await getChecked(store, `${FOLDER}/${LIST}`); } catch { throw new Error(unread); }
   const earlier = previous ? parseRestart(new TextDecoder().decode(previous)) : null;
   // A list that was read but is damaged (an empty file, broken JSON) can't be read at a later try
   // either: it and every copy beside it go into a folder of their own, as a list tried too often
   // does, and this update goes on (said at the next start).
   const damaged = previous !== null && !earlier ? await setAsideDamaged(store, previous, now).catch(() => {
-    throw new Error('the list of tabs kept from an earlier restart couldn’t be read. Install again');
+    throw new Error(unread);
   }) : undefined;
-  if (!earlier && !damaged && (await store.list(FOLDER)).some((f) => f.name === LIST)) {
-    // (said after “The update didn’t install: ”, as the other reasons are: lowercase, no full stop)
-    throw new Error('the list of tabs kept from an earlier restart couldn’t be read. Install again');
-  }
+  if (!earlier && !damaged && (await store.list(FOLDER)).some((f) => f.name === LIST)) throw new Error(unread);
   ws.noteChange(); // (the tab showing: its unsaved mark as it is now)
   const lost: string[] = [];
   const tabs: RestartTab[] = [];

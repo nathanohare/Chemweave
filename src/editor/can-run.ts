@@ -40,10 +40,15 @@ export interface Picked {
  * can-run reason: Lock Structures never turns a command off, it only leaves structures out). */
 export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to edit them.';
 
+/** Said when a copy finds nothing to take although something was asked for (an empty drawing for Copy As
+ * Molfile Text, a selection of only pictures that can't be copied). Not a can-run reason: Copy, Copy As CDXML
+ * Text and Copy As SVG say `WHY.copySelect` with nothing selected. */
+export const NOTHING_TO_COPY = 'There is nothing to copy.';
+
 /** The reasons, once each: the commands' own messages use these too. */
 export const WHY = {
   cut: 'Select something to cut.',
-  copy: 'There is nothing to copy.',
+  copySelect: 'Select something to copy.',
   copySmiles: 'There is no structure to copy.',
   noStep: 'No reaction step found: draw the starting materials, an arrow and the products.',
   goTo: 'Select something first, then Go to Selection brings it into view.',
@@ -131,9 +136,9 @@ export const NEEDS: Record<string, [Need, Why]> = {
   cut: [any, 'cut'],
   // (Copy and its Copy As CDXML and SVG copy only what is selected: with nothing selected they copy
   // nothing and leave the clipboard as it was, as the maintainer decided)
-  copy: [any, 'copy'],
-  'copy-cdxml': [any, 'copy'],
-  'copy-svg': [any, 'copy'],
+  copy: [any, 'copySelect'],
+  'copy-cdxml': [any, 'copySelect'],
+  'copy-svg': [any, 'copySelect'],
   'copy-smiles': [(p) => p.drawnAtoms > 0, 'copySmiles'],
   'copy-reaction-smiles': [(p) => p.drawnArrows > 0, 'noStep'],
   'copy-rxn': [(p) => p.drawnArrows > 0, 'noStep'],

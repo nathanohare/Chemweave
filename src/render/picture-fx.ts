@@ -17,6 +17,12 @@ export const WASHOUT = { bright: 0.7, contrast: -0.7 };
 /** How near a colour counts for Remove Background unless chosen. */
 export const BG_TOL = 0.12;
 
+/** Adjust values as they are kept (a:gd with a plain name and a `val` number): nothing else is written into a file. */
+const ADJUST_GD = /^(<a:gd name="[A-Za-z0-9]{1,24}" fmla="val -?\d{1,10}"\/>){1,12}$/;
+
+/** Is this text adjust values as `readAdjustGd` keeps them (safe to write)? */
+export const isAdjustGd = (gd: unknown): gd is string => typeof gd === 'string' && ADJUST_GD.test(gd);
+
 /** Settings worth showing: none of them left at their resting value. */
 export function tidyFx(fx: PictureFx | undefined): PictureFx | undefined {
   if (!fx) return undefined;
@@ -34,6 +40,9 @@ export function tidyFx(fx: PictureFx | undefined): PictureFx | undefined {
   const bg = soundBg(fx.bg);
   if (bg) out.bg = bg;
   if (typeof fx.shape === 'string' && fx.shape && fx.shape !== 'rect') out.shape = fx.shape;
+  // (its adjust values, only for the shape they were read for, and only as plain `val` guides: they are written into a file)
+  const adj = fx.shapeAdj;
+  if (out.shape && adj && typeof adj === 'object' && adj.prst === out.shape && isAdjustGd(adj.gd)) out.shapeAdj = { prst: adj.prst, gd: adj.gd };
   return Object.keys(out).length ? out : undefined;
 }
 

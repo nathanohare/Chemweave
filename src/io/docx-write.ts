@@ -23,6 +23,7 @@ import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
+import { RepeatCache, textKey } from './repeat-cache';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
 import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
@@ -273,6 +274,21 @@ function cmtWrap(tbl: string, start: string, end: string): string {
   if (!first || last < 0) return tbl;
   const at = first.index + first[0].length;
   return tbl.slice(0, at) + start + tbl.slice(at, last) + end + tbl.slice(last);
+}
+
+/** The longest drawing (its contents as text) worth fingerprinting for a repeat. */
+const MAX_KEY = 2_000_000;
+
+/**
+ * What a drawing is, to tell the same structure used again (a copy pasted twice) from another: a fingerprint of its
+ * contents and frame, which with the document's style are all its picture and ChemDraw data are made from. Null for
+ * one too long to be worth comparing (it is made each time, as before).
+ */
+function drawingKey(contents: Contents, frame?: unknown): string | null {
+  try {
+    const k = JSON.stringify([contents, frame ?? null]);
+    return k.length <= MAX_KEY ? textKey(k) : null;
+  } catch { return null; }
 }
 
 class DocxWriter {
@@ -1817,7 +1833,10 @@ class DocxWriter {
   private async makeDrawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
     let pic: Awaited<ReturnType<DocxDeps['picture']>> = null;
     try {
-      pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
+      // (a structure repeated in the document, its contents and frame the same, is drawn once for this save: the pictures
+      // and the EMF are a function of them and the style; each use still gets its own part and relationships. A picture
+      // that failed is not kept: it is asked for again)
+      pic = (await this.drawn.get(drawingKey(o.contents, o.frame), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame))) ?? null;
     } catch { pic = null; }
     if (pic) return pic;
     // (a figure still waiting for its structures has nothing to show)
@@ -1877,7 +1896,13 @@ class DocxWriter {
     let cdx: Uint8Array | null = null;
     const notes: string[] = [];
     try {
-      cdx = this.deps.cdx?.(o.contents, t.drawingStyle, notes) ?? null;
+      // (the ChemDraw data of a repeated structure is made once for this save, and its notes said again for each use)
+      const made = await this.cdxMade.get(drawingKey(o.contents), () => {
+        const own: string[] = [];
+        const data = this.deps.cdx?.(o.contents, t.drawingStyle, own) ?? null;
+        return data ? { cdx: data, notes: own } : (notes.push(...own), null);
+      });
+      if (made) { cdx = made.cdx; notes.push(...made.notes); }
     } catch {
       cdx = null;
     }
@@ -1894,6 +1919,9 @@ class DocxWriter {
   }
 
   private oleCount = 0;
+  /** The pictures and ChemDraw data made so far for this save, by what a drawing holds (drawingKey). */
+  private drawn = new RepeatCache<NonNullable<Awaited<ReturnType<DocxDeps['picture']>>>>((p) => p.png.length + (p.emf?.length ?? 0) + (p.svg?.length ?? 0));
+  private cdxMade = new RepeatCache<{ cdx: Uint8Array; notes: string[] }>((m) => m.cdx.length);
   /**
    * Whether the theme written is the one read (not one made from a Design choice here): only then do
    * runs and styles keep their links to its colours and fonts (review F2-R03).

@@ -18,7 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
-import { avoidDeviceName } from './ids';
+import { avoidDeviceName, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
 import { eeWithUnit, partText } from './fields';
@@ -143,8 +143,8 @@ const safeName = (name: string): string => {
 /**
  * Copy a file into manuscript/ (a second file of the same name gets " (2)"). `replace`: a file of
  * that name already there is the same document as it was before (an open document added again):
- * it is moved to the project Trash (restorable) and this one takes its place, so the check does
- * not read both. The name it was stored under.
+ * once this one is written, it is moved to the project Trash (restorable) and this one takes its
+ * place, so the check does not read both. The name it was stored under.
  */
 export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8Array, replace = false): Promise<string> {
   if (p.readOnly) throw new Error('This SI project is open read-only.');
@@ -153,11 +153,34 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
   const dot = base.lastIndexOf('.');
   const stem = dot > 0 ? base.slice(0, dot) : base, ext = dot > 0 ? base.slice(dot) : '';
   let pick = base;
+  let trashed: string | null = null;
   if (replace && !OWN_FILES.includes(pick) && (await p.folder.exists(join(MANUSCRIPT_DIR, pick)))) {
-    await p.trashFiles([join(MANUSCRIPT_DIR, pick)], 'manuscript_file', pick, {});
+    // (the new one is written first, under a hidden name the check never reads: when it can't be,
+    // the old one stays where it was; only then does the old one go to the Trash)
+    const passing = join(MANUSCRIPT_DIR, `.incoming-${newId('t').slice(2)}`);
+    await p.folder.writeBytes(passing, bytes);
+    try {
+      trashed = await p.trashFiles([join(MANUSCRIPT_DIR, pick)], 'manuscript_file', pick, {});
+    } catch (e) {
+      await p.setAside(passing).catch(() => {});
+      throw e;
+    }
+    try {
+      await p.folder.move(passing, join(MANUSCRIPT_DIR, pick));
+      return pick;
+    } catch {
+      // (written again below, by name)
+      await p.setAside(passing).catch(() => {});
+    }
   }
   for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = `${stem} (${n})${ext}`;
-  await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
+  try {
+    await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
+  } catch (e) {
+    // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
+    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, base)).catch(() => false);
+    throw e;
+  }
   return pick;
 }
 
