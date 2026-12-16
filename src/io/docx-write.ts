@@ -24,7 +24,7 @@ import { fieldInstr } from '../document/fields';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
-import { fragment, wordTablePrint } from './native-print';
+import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
@@ -475,6 +475,8 @@ class DocxWriter {
   /** How many pages the document has as laid out here: what a header's or footer's NUMPAGES field shows in the saved file (1 when not laid out). */
   private pageTotal = 1;
 
+  /** The count each caption number reached (a hidden one with no cached number is written as this). */
+  private seqCounts = new Map<number, number>();
   constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
@@ -482,7 +484,7 @@ class DocxWriter {
     // plain number's own value where a paragraph spans pages and so skips some, whichever is more)
     const counted = pageTotalOf(pages, pageCount);
     this.pageTotal = counted === undefined ? 1 : Math.max(1, counted);
-    this.shown = fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted));
+    this.shown = fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted), undefined, this.seqCounts);
     this.charStyles = charStylesOf(t);
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels)) this.tocTargets.add(e.para);
@@ -1096,10 +1098,13 @@ class DocxWriter {
     const out: string[] = contMark ? [contMark] : [];
     // the end of a move's range, put after the run it ends with
     const moveEnds: string[] = [];
-    let open: { id: number; seq: number } | null = null;
-    if (seqs.length) {
-      open = { id: this.bookmarkId++, seq: seqs[0] };
-      out.push(`<w:bookmarkStart w:id="${open.id}" w:name="${this.bookmarks.get(seqs[0])}"/>`);
+    // (each number a reference points at is bookmarked from the start of the paragraph to its own number, as rtf.ts does a line: a second one's bookmark
+    // holds the text before it, which is what its reference shows; they overlap, which Word allows)
+    const open = new Map<number, number>();
+    for (const seq of new Set(seqs)) {
+      const id = this.bookmarkId++;
+      open.set(seq, id);
+      out.push(`<w:bookmarkStart w:id="${id}" w:name="${this.bookmarks.get(seq)}"/>`);
     }
     // the paragraph's bookmarks (Insert > Document > Bookmark), round the whole paragraph
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
@@ -1184,7 +1189,8 @@ class DocxWriter {
       if (mark !== null) out.push(`<w:bookmarkStart w:id="${mark}" w:name="${this.bookmarks.get(r.obj)}"/>`);
       out.push(this.tracked(r.rev, await this.objectRun(main, r, st), r));
       if (mark !== null) out.push(`<w:bookmarkEnd w:id="${mark}"/>`);
-      if (open && r.obj === open.seq) { out.push(`<w:bookmarkEnd w:id="${open.id}"/>`); open = null; }
+      const closing = open.get(r.obj);
+      if (closing !== undefined) { out.push(`<w:bookmarkEnd w:id="${closing}"/>`); open.delete(r.obj); }
       out.push(this.cmtAfter(r), ...moveEnds.splice(0));
     }
     controlTo(undefined);
@@ -1475,6 +1481,8 @@ class DocxWriter {
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
       // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
+      // (a hidden one, which Word counts but does not show: hidden text (w:vanish) holding its cached number, so Update Field keeps it hidden)
+      if (o.hidden) return field(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), ` SEQ ${xml(name)} ${o.switches !== undefined ? `${xml(o.switches)} ` : '\\* ARABIC \\* CHARFORMAT '}`, o.text || String(this.seqCounts.get(id) ?? ''));
       return field(rPr, ` SEQ ${xml(name)} ${o.switches !== undefined ? `${xml(o.switches)} ` : '\\* ARABIC \\* CHARFORMAT '}`, shown);
     }
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
@@ -2092,7 +2100,12 @@ class DocxWriter {
     const tbl = `<w:tbl>${tblPr}${grid}${rows.join('')}</w:tbl>`;
     // with a print of how its text looks as written, to tell whether Word changed it (native-print.ts)
     const el = fragment(tbl);
-    if (el) entry.pr = wordTablePrint(el, true, (rid) => this.pkg.targetOf(main, rid));
+    if (el) {
+      const linkOf = (rid: string) => this.pkg.targetOf(main, rid);
+      const scan = wordTableScan(el, true, linkOf);
+      entry.pr = scan.print;
+      entry.cp = scan.cells;
+    }
     return `${titlePara}${tbl}${notesPara}`;
   }
 

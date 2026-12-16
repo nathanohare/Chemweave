@@ -50,7 +50,7 @@ import { coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin,
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
-import { wordTablePrintMatches, chartPrintMatches } from './native-print';
+import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
 import { citationNumbers, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
 import { retypedDiagram } from '../design/diagrams';
@@ -62,7 +62,7 @@ import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction } from './dml-color';
+import { applyColorMods, dmlFraction, themeColorHex } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -143,6 +143,7 @@ const WARN = {
   cmtLost: 'Comments on empty paragraphs in a file with no text were left out.',
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
+  fills: 'Some Word shapes had a fill that could not be read, so they came in unfilled or white.',
   boxes: 'Some Word shapes came in as boxes.',
   upright: 'Rotated or flipped text boxes and shapes in this file were automatically aligned upright.',
   nestedTurn: 'A group inside a Word group has its own turn or flip, which was left out: what is in it came in where and as it was before that turn.',
@@ -298,7 +299,7 @@ interface WStyle { id: string; type: string; name: string; basedOn?: string; nex
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** The number's own bold and italic (w:lvl/w:rPr). */ r?: { bold?: boolean; italic?: boolean } }
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
-interface Field { instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
@@ -356,6 +357,49 @@ class DocxReader {
   private theme = { major: '', minor: '' };
   /** The theme's colours, for showing charts in them (read when the first chart is; null without a theme). */
   private chartTheme: Record<string, string> | null | undefined;
+  /** Whether the theme has been looked for (a file with none is looked through once, not for each cell or chart). */
+  private themeTried = false;
+  private colorMap: Record<string, string> | null | undefined;
+
+  /** The document's theme colors (null without a theme part), found once. */
+  private themeColors(): Record<string, string> | null {
+    if (!this.themeTried) { this.themeTried = true; this.chartTheme = themeColorsOf(this.pkg, this.main); }
+    return this.chartTheme ?? null;
+  }
+
+  /** The document's color map (settings.xml's w:clrSchemeMapping: bg1, t1, bg2, t2, the accents and the links, each on one of the theme's colors), read once. */
+  private schemeMap(): Record<string, string> {
+    if (this.colorMap === undefined) {
+      this.colorMap = null;
+      const path = this.pkg.relOfType(this.main, DOCX_REL.settings);
+      const el = path ? this.pkg.xml(path)?.getElementsByTagNameNS('*', 'clrSchemeMapping')[0] : null;
+      if (el) {
+        const map: Record<string, string> = {};
+        for (const k of ['bg1', 't1', 'bg2', 't2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hyperlink', 'followedHyperlink']) { const v = this.a(el, k); if (v) map[k] = v; }
+        this.colorMap = Object.keys(map).length ? map : null;
+      }
+    }
+    return this.colorMap ?? {};
+  }
+  private dmlMap: Record<string, string> | undefined;
+
+  /**
+   * The document's color map as DrawingML's scheme color names (tx1, bg1, accent1, hlink…) on the theme's own (dk1, lt1, accent1, hlink…), for themeColorHex:
+   * Word's text and background colors are the theme's dark 1, light 1, dark 2 and light 2 unless the map says other, and a map's value may be any theme color.
+   */
+  private schemeNames(): Record<string, string> {
+    if (!this.dmlMap) {
+      const word = this.schemeMap();
+      const theme = new Map([['dark1', 'dk1'], ['light1', 'lt1'], ['dark2', 'dk2'], ['light2', 'lt2'], ['hyperlink', 'hlink'], ['followedHyperlink', 'folHlink']]);
+      const out: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' };
+      for (const [dml, key] of [['bg1', 'bg1'], ['tx1', 't1'], ['bg2', 'bg2'], ['tx2', 't2'], ['accent1', 'accent1'], ['accent2', 'accent2'], ['accent3', 'accent3'], ['accent4', 'accent4'], ['accent5', 'accent5'], ['accent6', 'accent6'], ['hlink', 'hyperlink'], ['folHlink', 'followedHyperlink']] as const) {
+        const v = Object.hasOwn(word, key) ? word[key] : undefined;
+        if (v) out[dml] = theme.get(v) ?? v;
+      }
+      this.dmlMap = out;
+    }
+    return this.dmlMap;
+  }
   private wstyles = new Map<string, WStyle>();
   private defaultPara = 'Normal';
   /** Word's default table style (the one a table that names none is in), if the file has one. */
@@ -397,6 +441,9 @@ class DocxReader {
   /** Every bookmark's name (lower case), for fields that refer to them. */
   private allMarks = new Set<string>();
   private markSeq = new Map<string, number>();
+  /** Each open bookmark's caption numbers so far, and the one that ends the text read so far (none once other text follows it): a bookmark ending right after a number is that number's. */
+  private markSeqAll = new Map<string, number[]>();
+  private endSeq: number | null = null;
   private refs: { id: number; mark: string; text: string; above?: boolean; page?: boolean }[] = [];
   /** The section the next paragraph starts (after a section break). */
   private breakNext: SectionBreak | null = null;
@@ -610,19 +657,23 @@ class DocxReader {
   }
 
   /**
-   * The colour a shading element (w:shd) fills with, as six hex digits, or null: its theme colour
-   * (w:themeFill, with w:themeFillTint or w:themeFillShade: ECMA-376 Part 1, 17.3.4, which wins over
-   * w:fill when given) from the document's theme, else w:fill. The tint and shade are worked as
-   * DrawingML's, which Word's own colours agree with closely; Word writes w:fill beside them as well.
+   * The color a shading element (w:shd) fills with, as six hex digits, or null: w:fill when it is
+   * a color (Word writes the color it worked out there, beside the theme's), else its theme color
+   * (w:themeFill, with w:themeFillTint or w:themeFillShade: ECMA-376 Part 1, 17.3.4; text and background
+   * colors through the document's w:clrSchemeMapping) from the document's theme. The tint and shade are worked as
+   * DrawingML's, which Word's own colors agree with closely; Word writes w:fill beside them as well.
    */
   private shadeFill(shd: Element | null | undefined): string | null {
     if (!shd) return null;
     const ok = (v: string | null | undefined) => (v && /^[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
     const tf = this.a(shd, 'themeFill');
-    if (tf) {
-      const theme = (this.chartTheme ??= themeColorsOf(this.pkg, this.main));
-      const name = ({ dark1: 'dk1', light1: 'lt1', dark2: 'dk2', light2: 'lt2', text1: 'dk1', background1: 'lt1', text2: 'dk2', background2: 'lt2', hyperlink: 'hlink', followedHyperlink: 'folHlink' } as Record<string, string>)[tf] ?? tf;
-      const base = ok(theme?.[name]);
+    // (Word writes the color it worked out in w:fill beside the theme's, tint and shade done, and the document's color map: it is what Word shows)
+    const explicit = ok(this.a(shd, 'fill'));
+    if (tf && !explicit) {
+      const theme = this.themeColors();
+      // (text and background colors, the accents and the links go through the document's color map: w:clrSchemeMapping; dark and light colors are the theme's own)
+      const named = new Map([['dark1', 'dk1'], ['light1', 'lt1'], ['dark2', 'dk2'], ['light2', 'lt2'], ['text1', 'tx1'], ['background1', 'bg1'], ['text2', 'tx2'], ['background2', 'bg2'], ['hyperlink', 'hlink'], ['followedHyperlink', 'folHlink']]);
+      const base = theme ? ok(themeColorHex(theme, named.get(tf) ?? tf, this.schemeNames())) : null;
       if (base) {
         const mods: { localName: string; getAttribute(n: string): string | null }[] = [];
         for (const [attr, op] of [['themeFillTint', 'tint'], ['themeFillShade', 'shade']] as const) {
@@ -632,7 +683,7 @@ class DocxReader {
         return applyColorMods(base, mods).toLowerCase().replace(/^#/, '');
       }
     }
-    return ok(this.a(shd, 'fill'));
+    return explicit;
   }
 
   /** A switch (bold, keep with next): on unless it says 0, false or off. */
@@ -745,8 +796,8 @@ class DocxReader {
         case 'highlight': { const v = this.a(c) ?? 'none'; out.highlight = WORD_HIGHLIGHTS[v] ?? null; break; }
         case 'shd': {
           // shading behind the text: kept as a highlight unless a real highlight is set too
-          const v = this.a(c, 'fill') ?? 'auto';
-          if (out.highlight === undefined || out.highlight === null) out.highlight = /^[0-9a-f]{6}$/i.test(v) && this.a(c) !== 'nil' ? `#${v.toLowerCase()}` : null;
+          const f = this.a(c) === 'nil' ? null : this.shadeFill(c);
+          if (out.highlight === undefined || out.highlight === null) out.highlight = f ? `#${f}` : null;
           // a patterned or theme shading (17.3.2.32, 17.18.78): shown as its fill, written back as
           // it was while that is the run's colour behind the text (TextRun.wrx 'shd')
           const pattern = this.a(c) ?? 'clear';
@@ -859,8 +910,8 @@ class DocxReader {
         case 'shd': {
           // (w:val nil or none: no shading at all, whatever its fill says)
           const val = this.a(c);
-          const fill = val === 'nil' || val === 'none' ? undefined : this.a(c, 'fill');
-          out.shade = fill && /^[0-9a-f]{6}$/i.test(fill) ? `#${fill.toLowerCase()}` : null;
+          const fill = val === 'nil' || val === 'none' ? null : this.shadeFill(c);
+          out.shade = fill ? `#${fill}` : null;
           break;
         }
         case 'tabs': {
@@ -2125,7 +2176,10 @@ class DocxReader {
       props = { ...r, font: ctx.base.font };
     }
     if (shown && (top?.ref || top?.form !== undefined || top?.kept !== undefined) && top.phase === 'result') top.text += text;
+    // (a caption number kept as Word had it, its result in hidden text: the number it cached is kept, and it stays hidden)
+    if (r.hidden && top?.kept !== undefined && top.phase === 'result' && this.objects[top.kept]?.kind === 'seq') { top.text += text; top.hid = true; }
     if (this.swallowing()) { this.tocLook(text, r, ctx.base); return; }
+    this.endSeq = null;
     // (hidden text in a manager's bibliography being gathered is left out, as before)
     if (r.hidden) { if (!this.capture) this.hiddenText(ctx, text, props); return; }
     const run: TextRun = { ...this.runStyle(props), ...(this.rev ? { rev: this.rev } : {}), ...(this.fmt ? { fmt: this.fmt } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), text };
@@ -2432,6 +2486,7 @@ class DocxReader {
 
   private emitObject(ctx: Ctx, o: DocObject, r: RProps, keepPos = false): number | null {
     if (ctx.cell) { if (o.kind !== 'seq' && o.kind !== 'ref') this.warn('cellObjects'); return null; }
+    this.endSeq = null;
     const id = this.nextId++;
     // the first drawing in a Chem4Word content control is its structure: linked to the CML, to write afresh if changed here
     if (o.kind === 'drawing' && this.c4w && !this.c4w.done) {
@@ -2719,7 +2774,9 @@ class DocxReader {
   /** A field kept as Word had it: what it showed is its result. */
   private keptEnded(f: Field): void {
     const o = f.kept !== undefined ? this.objects[f.kept] : undefined;
-    if ((o?.kind === 'field' && o.code === 'word') || o?.kind === 'si' || (o?.kind === 'seq' && o.switches !== undefined)) o.text = f.text;
+    if ((o?.kind === 'field' && o.code === 'word') || o?.kind === 'si' || (o?.kind === 'seq' && o.switches !== undefined)) o.text = o.kind === 'seq' ? f.text.trim() : f.text;
+    // (a hidden result: it counts and shows nothing; the number Word cached for it is its text, which a plain one has not otherwise)
+    if (o?.kind === 'seq' && f.hid) { o.hidden = true; o.text = f.text.trim(); }
   }
 
   /**
@@ -2851,16 +2908,25 @@ class DocxReader {
     if (this.swallowing(true)) return;
     const ins = f.instr.trim();
     const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))(.*)$/i.exec(ins);
-    // (one hidden (\h) keeps the text Word showed; one starting again (\r, \s), repeating the last number (\c), not in
-    // arabic numbers or with a numeric picture is kept as Word had it, showing that text and still counting, as rtf.ts does)
-    if (seq && !/\\h\b/i.test(seq[3])) {
+    // (one starting again (\r, \s), repeating the last number (\c), not in arabic numbers or with a numeric picture is kept
+    // as Word had it, showing that text and still counting, as rtf.ts does; one hidden (\h, or whose result is hidden text) is
+    // counted and shown as nothing, keeping the number Word cached for it)
+    const hid = seq ? /\\h\b/i.test(seq[3]) : false;
+    if (seq && !(hid && ctx.cell)) {
       const other = /\\[rs](?![a-z])/i.test(seq[3]) || seqShowsOther(seq[3]);
       if (ctx.cell) return;
-      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
+      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other || hid ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
       if (id === null) return;
-      for (const name of this.openMarks.values()) if (!this.markSeq.has(name)) this.markSeq.set(name, id);
+      for (const name of this.openMarks.values()) {
+        if (!this.markSeq.has(name)) this.markSeq.set(name, id);
+        const all = this.markSeqAll.get(name);
+        if (all) all.push(id); else this.markSeqAll.set(name, [id]);
+      }
+      this.endSeq = id;
       f.swallow = true;
-      if (other) f.kept = id;
+      // (every caption number gathers its result, to tell whether it is hidden text)
+      f.kept = id;
+      if (hid) f.hid = true;
       return;
     }
     // an index entry or a citation marked for a table of authorities: kept on its paragraph
@@ -3080,6 +3146,9 @@ class DocxReader {
   private markEnd(el: Element): void {
     const id = this.a(el, 'id') ?? '';
     if (this.openMarks.get(id)?.startsWith(BIB_MARK)) this.bibOpen = null;
+    // (a bookmark that ends right after a caption number, which others began with it, is that number's: the label and number a reference shows)
+    const name = this.openMarks.get(id);
+    if (name !== undefined && this.endSeq !== null && this.markSeqAll.get(name)?.includes(this.endSeq)) this.markSeq.set(name, this.endSeq);
     this.openMarks.delete(id);
   }
 
@@ -3182,11 +3251,10 @@ class DocxReader {
     let hex: string | null = null;
     if (c.localName === 'sysClr') hex = ok(c.getAttribute('lastClr'));
     else if (c.localName === 'schemeClr') {
-      const theme = (this.chartTheme ??= themeColorsOf(this.pkg, this.main));
+      const theme = this.themeColors();
       const v = c.getAttribute('val') ?? '';
-      // (the text and background names stand for the theme's dark and light colours, as Word maps them by default)
-      const name = ({ tx1: 'dk1', bg1: 'lt1', tx2: 'dk2', bg2: 'lt2' } as Record<string, string>)[v] ?? v;
-      hex = ok(theme?.[name]);
+      // (the text and background names stand for the theme's dark and light colors as the document's color map has them, Word's own by default)
+      hex = theme ? ok(themeColorHex(theme, v, this.schemeNames())) : null;
     }
     return hex ? applyColorMods(hex, kids(c)).toLowerCase() : null;
   }
@@ -3214,7 +3282,7 @@ class DocxReader {
     if (!pic && chartEl) {
       // a chart: Word's own (its numbers come from what Word cached), or ours when it charts the same numbers
       const path = this.relTarget(rAttr(chartEl, 'id'));
-      const got = path ? readChart(this.pkg, path, shown.w, shown.h, (this.chartTheme ??= themeColorsOf(this.pkg, this.main))) : null;
+      const got = path ? readChart(this.pkg, path, shown.w, shown.h, this.themeColors()) : null;
       if (!got) { this.warn('shapes'); return; }
       const mine = new RegExp(`^${CHART_NAME} (\\d+)$`).exec(name);
       const kept = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
@@ -3223,7 +3291,7 @@ class DocxReader {
       const ours = !!kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
       // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
       const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, shown.w, shown.h);
-      if (ours) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
+      if (ours) rethemed(chosen.chart, this.themeColors());
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');
       if (!ours && got.cut) this.warn('chartCut');
@@ -3284,6 +3352,8 @@ class DocxReader {
       const fillClr = this.solidFillOf(spPr);
       const grad = gradOf(kid(spPr, 'gradFill'));
       const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill) ?? st.fill ?? undefined;
+      // (a fill it asks for that can't be read here, its own or its style's: the box comes in unfilled, or white where its own color was no color, and that is said)
+      if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
       const float = place(look);
       const { runs, paras, cmtLeft } = this.boxText(content, true);
       let geo = this.shapeGeo(spPr, name);
@@ -3331,6 +3401,7 @@ class DocxReader {
     const fillClr = this.solidFillOf(spPr);
     const grad = gradOf(kid(spPr, 'gradFill'));
     const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill) ?? st.fill ?? undefined;
+    if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
     const float = place(look);
     // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
     if (upright(groupTurn) || looksTurned(groupTurn, bareGeo)) this.warn('upright');
@@ -3356,6 +3427,19 @@ class DocxReader {
   }
 
   /**
+   * Whether a shape asks for a fill this reader can't give: the style's unreadable one (shapeStyle's fillLost), or its own (a pattern or picture, one it
+   * couldn't read, or the group's, which isn't read: a:grpFill).
+   */
+  private asksFill(spPr: Element | null, st: { fillLost: boolean }): boolean {
+    return st.fillLost || ['solidFill', 'gradFill', 'pattFill', 'blipFill', 'grpFill'].some((n) => kid(spPr, n));
+  }
+
+  /** Whether a shape that is kept came in without the fill it asks for: none (asksFill), or white for its own solid fill whose color could not be read. */
+  private fillUnread(spPr: Element | null, st: { fillLost: boolean }, fill: string | null | undefined, fillClr: string | null): boolean {
+    return (!fill && this.asksFill(spPr, st)) || (!fillClr && !kid(spPr, 'noFill') && !!kid(spPr, 'solidFill'));
+  }
+
+  /**
    * A line, connector or shape of its own geometry of Word's (wordShapePaths): each open path an
    * arrow (with Word's line ends, color, width and dashes) in a figure of its own, each closed one a
    * freeform shape with its fill and outline. False (nothing added) when it is none of these.
@@ -3372,7 +3456,7 @@ class DocxReader {
     // the fill, when the shape gives none of its own: the shape style's (a:fillRef)
     const styleFill = st.fill;
     // (a fill it asks for, its own or the style's, that can't be read here: said where a shape is left unfilled or gone for it)
-    const asksFill = st.fillLost || ['solidFill', 'gradFill', 'pattFill', 'blipFill'].some((n) => kid(spPr, n));
+    const asksFill = this.asksFill(spPr, st);
     const width = ln?.getAttribute('w') ? fromEmuOr(ln.getAttribute('w'), 0.75) : 0.75;
     const dash = kid(ln, 'prstDash')?.getAttribute('val');
     const dashed = !!dash && dash !== 'solid';
@@ -3387,7 +3471,8 @@ class DocxReader {
         if (box.x2 - box.x1 < 0.01 || box.y2 - box.y1 < 0.01) continue;
         const closed = p.closed;
         const fill = closed && p.filled ? this.solidFillOf(spPr) ?? (kid(spPr, 'gradFill') ? gradOf(kid(spPr, 'gradFill'))?.fill : undefined) ?? styleFill ?? undefined : undefined;
-        if (closed && p.filled && !fill && asksFill) this.warn('shapes');
+        // (one kept for its outline is unfilled, and said so; one left out for having nothing else to show is said to be left out)
+        if (closed && p.filled && !fill && asksFill) this.warn(lineClr ? 'fills' : 'shapes');
         if (!fill && !lineClr) continue;
         const look: FigureLook = { ...(lineClr ? { frame: round(width) } : {}), ...(lineClr && lineClr !== '#000000' ? { frameColor: lineClr } : {}), ...(shadow ? { shadow } : {}) };
         const fl = place(look);
@@ -3914,9 +3999,15 @@ class DocxReader {
       // print only): Word's text and lines in our table
       // (and content controls put round its text in Word, which the table as made here hasn't, #758)
       const controlled = table.rows.some((row) => row.some((c) => c.runs.some((r) => r.cc) || c.paras?.some((p) => p.cc)));
-      const printed = typeof mine.pr === 'string' && !wordTablePrintMatches(mine.pr, tbl, (rid) => this.pkg.rels(this.part).get(rid)?.target);
+      const linkOf = (rid: string) => this.pkg.rels(this.part).get(rid)?.target;
+      const printed = typeof mine.pr === 'string' && !wordTablePrintMatches(mine.pr, tbl, linkOf);
+      // (with a print for each cell: only the cells Word changed are Word's, the others stay as made here, with what Word's text lacks)
+      // (content controls Word put round text are in the cells they are in: the other cells are Word's only where its print of them changed)
+      const changed = (printed || controlled) && typeof mine.pr === 'string' ? wordChangedCells(mine.pr, mine.cp, tbl, linkOf) : null;
+      const ccIn = (c: TableCell) => c.runs.some((r) => r.cc) || !!c.paras?.some((p) => p.cc);
       if ((controlled || printed) && final.rows.length === table.rows.length && final.cols.length === table.cols.length) {
         final.rows = final.rows.map((row, ri) => row.map((c, ci) => {
+          if (changed && changed[ri]?.[ci] === false && !ccIn(table.rows[ri][ci])) return c;
           const theirs = table.rows[ri][ci];
           const out: TableCell = { ...c, runs: theirs.runs };
           if (theirs.paras) out.paras = theirs.paras; else delete out.paras;
@@ -4082,7 +4173,7 @@ class DocxReader {
           if (va === 'center' || va === 'bottom') cell.valign = va;
           const mar = readMargins(kid(tcPr, 'tcMar'), this.a.bind(this));
           if (vm !== 'continue' && Object.keys(mar).length) cell.pad = mar;
-          row.push({ cell, span, borders: kid(tcPr, 'tcBorders'), vm, ...(tableFill && vm !== 'continue' && (tableFill !== 'ffffff' || styleShades) ? { tfill: tableFill } : {}) });
+          row.push({ cell, span, borders: kid(tcPr, 'tcBorders'), vm, ...(tableFill && vm !== 'continue' && (tableFill !== 'ffffff' || styleShades || outerShaded) ? { tfill: tableFill } : {}) });
         }
         grid.push(row);
       }
@@ -4540,6 +4631,8 @@ class DocxReader {
       const pPr = kid(p, 'pPr');
       const { p: props } = this.paraProps(pPr);
       let zone = props.align === 'center' ? 1 : props.align === 'right' ? 2 : 0;
+      // a list item keeps its marker, which only its paragraph says
+      if (props.numId && props.numId !== '0') rich = true;
       // tab stops other than the centre and right ones the three places use, or text that looks other than they show it
       // (Normal's font and size, plain): kept as Word's paragraphs, where they show
       if (kids(kid(pPr, 'tabs'), 'tab').some((t) => !['center', 'right'].includes(t.getAttributeNS(this.W, 'val') ?? t.getAttribute('w:val') ?? ''))) rich = true;
