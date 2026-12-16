@@ -49,7 +49,11 @@ jobs:
         with:
           path: .cache/ooxml-schemas
           key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
-      - run: node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs
+          # (a cache made for an earlier version of the script is as good: the schemas themselves don't
+          # change, and a pull request only sees caches made by its own runs or on the default branch)
+          restore-keys: ooxml-schemas-
+      # (a longer wait between tries than the default: Ecma's site was unreachable for several minutes at a time on 2026-12-16)
+      - run: node scripts/retry.mjs --waits 20,60,120,240 -- node scripts/fetch-ooxml-schemas.mjs
       # with the schemas required, a missing download fails here instead of skipping the check
       # (the count of parts comes from the matrix, so the two can't disagree and leave files out)
       - run: npx vitest run --shard=${{ matrix.part }}/${{ strategy.job-total }}

@@ -64,15 +64,18 @@ export function fileKey(path: string): string {
  * write over each other's change. Shared by every Versions in this window (two Keepers of the same
  * files wait for each other too); another window of the app has its own, and isn't waited for.
  */
+const TOO_LATE = 'Version History took too long to answer';
 const chains = new Map<string, Promise<unknown>>();
 
 /** Run `f` after the changes to the same list started before it, waiting `ms` at most for each one. */
-function serial<T>(id: string, f: () => Promise<T>, ms: number): Promise<T> {
+function serial<T>(id: string, f: (live: () => boolean) => Promise<T>, ms: number): Promise<T> {
   // (one that never ends, a store call that hangs, fails after `ms`, so it doesn't hold every later save)
   const run = (): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Version History took too long to answer')), ms); });
-    return Promise.race([f(), late]).finally(() => clearTimeout(timer));
+    // (one that has given up must not write its list when its store call finally answers: a later change has gone ahead since)
+    let live = true;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { live = false; reject(new Error('Version History took too long to answer')); }, ms); });
+    return Promise.race([f(() => live), late]).finally(() => clearTimeout(timer));
   };
   const p = (chains.get(id) ?? Promise.resolve()).then(run, run);
   const tail = p.catch(() => {});
@@ -93,7 +96,7 @@ export class Versions {
   }
 
   /** Run `f` after the changes to the same file's list started before it (`id`: the file's folder name). */
-  private serial<T>(id: string, f: () => Promise<T>): Promise<T> {
+  private serial<T>(id: string, f: (live: () => boolean) => Promise<T>): Promise<T> {
     return serial(`${FOLDER}/${id}`, f, Versions.waitMs);
   }
 
@@ -151,10 +154,10 @@ export class Versions {
   async add(path: string, data: Uint8Array, how: VersionKind, opts: { keep: number; days: number; every?: number; ext: string }): Promise<boolean> {
     if (how === 'saved' || how === 'autosaved') this.seen.add(fileKey(path));
     if (opts.keep <= 0) return false;
-    return this.serial(fileKey(path), () => this.addNow(path, data, how, opts));
+    return this.serial(fileKey(path), (live) => this.addNow(path, data, how, opts, live));
   }
 
-  private async addNow(path: string, data: Uint8Array, how: VersionKind, opts: { keep: number; days: number; every?: number; ext: string }): Promise<boolean> {
+  private async addNow(path: string, data: Uint8Array, how: VersionKind, opts: { keep: number; days: number; every?: number; ext: string }, live: () => boolean = () => true): Promise<boolean> {
     const idx = await this.index(path, true);
     const now = this.now();
     const newest = idx.versions.reduce<Version | null>((a, v) => (!a || v.at > a.at ? v : a), null);
@@ -168,7 +171,7 @@ export class Versions {
     for (let n = 2; idx.versions.some((v) => v.file === file); n++) file = `${stamp}-${how}-${n}.${keyPart(opts.ext.toLowerCase())}`;
     await this.store.put(`${this.folder(path)}/${file}`, data);
     idx.versions.push({ file, at: now, how, size: data.length, hash });
-    await this.prune(idx, opts);
+    await this.prune(idx, opts, live);
     return true;
   }
 
@@ -178,10 +181,12 @@ export class Versions {
   }
 
   remove(path: string, v: Version): Promise<void> {
-    return this.serial(fileKey(path), async () => {
+    return this.serial(fileKey(path), async (live) => {
       const idx = await this.index(path, true);
       idx.versions = idx.versions.filter((x) => x.file !== v.file);
+      if (!live()) throw new Error(TOO_LATE);
       await this.store.remove(`${this.folder(path)}/${keyPart(v.file)}`);
+      if (!live()) throw new Error(TOO_LATE);
       await this.writeIndex(idx);
     });
   }
@@ -193,13 +198,13 @@ export class Versions {
     const now = this.now();
     for (const e of await this.store.list(FOLDER)) {
       if (!e.folder) continue;
-      await this.serial(e.name, async () => {
+      await this.serial(e.name, async (live) => {
         let r: Index | null = null;
         try { r = JSON.parse((await getText(this.store, `${FOLDER}/${e.name}/${INDEX}`)) ?? 'null'); } catch { /* left as it is */ }
         if (!r || typeof r.path !== 'string' || fileKey(r.path) !== e.name) return;
         // (the list just read, not read again: a second read that failed would look like an empty list, and the folder would go)
         const idx = this.indexFrom(r.path, r);
-        if (idx.versions.length) await this.prune(idx, opts);
+        if (idx.versions.length) await this.prune(idx, opts, live);
         // unlisted copies (a copy kept before a failed list write, or a damaged list set aside)
         // stay until they are `days` old (when the folder can't be listed, it stays)
         const there = await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
@@ -220,11 +225,16 @@ export class Versions {
     }
   }
 
-  private async prune(idx: Index, opts: { keep: number; days: number }): Promise<void> {
+  private async prune(idx: Index, opts: { keep: number; days: number }, live: () => boolean = () => true): Promise<void> {
     const now = this.now();
     const sorted = idx.versions.slice().sort((a, b) => b.at - a.at);
     const keep = sorted.filter((v, i) => i < opts.keep && (!opts.days || now - v.at <= opts.days * 86_400_000));
-    for (const v of sorted) if (!keep.includes(v)) await this.store.remove(`${this.folder(idx.path)}/${v.file}`);
+    for (const v of sorted) {
+      if (!live()) throw new Error(TOO_LATE);
+      if (!keep.includes(v)) await this.store.remove(`${this.folder(idx.path)}/${v.file}`);
+    }
+    // (an operation that was given up on writes nothing: its list was read before later changes)
+    if (!live()) throw new Error(TOO_LATE);
     idx.versions = keep;
     await this.writeIndex(idx);
   }

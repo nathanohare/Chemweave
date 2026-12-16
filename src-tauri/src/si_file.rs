@@ -823,6 +823,28 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
     if files.len() > max_entries {
         return Err(format!("{} holds too many files ({}, more than {max_entries}) to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), files.len(), file.display()));
     }
+    // (the depth and folder-path limits `unpack` opens with: a project it would refuse is not written)
+    let mut plan_chars: usize = 0;
+    let mut plan_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (rel, _) in &files {
+        let parts: Vec<&str> = rel.split('/').collect();
+        if parts.len() > MAX_NAME_PARTS {
+            return Err(format!("{} has a file nested {MAX_NAME_PARTS} or more folders deep, too deep to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), file.display()));
+        }
+        let mut key = String::new();
+        for (d, p) in parts.iter().enumerate() {
+            if d > 0 {
+                key.push('/');
+            }
+            key.push_str(&p.to_lowercase());
+            if d + 1 == parts.len() || plan_dirs.insert(key.clone()) {
+                plan_chars += key.len();
+            }
+        }
+        if plan_chars > MAX_PLAN_CHARS {
+            return Err(format!("{} holds too many deeply nested folders to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), file.display()));
+        }
+    }
     let mut planned: u64 = 0;
     for (_, path) in &files {
         planned = planned.saturating_add(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));

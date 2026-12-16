@@ -2,7 +2,7 @@
 // asked, never over the file being read (even when asked), each output name used once per run,
 // and the same rules for converting a file wherever the request came from.
 
-import { readFile, writeFile, mkdir, realpath, stat } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, realpath, stat, rename, unlink, chmod } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { uniqueName } from '../io/batch-convert';
 import { readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
@@ -48,6 +48,26 @@ async function isInput(path: string, inputs: Inputs): Promise<boolean> {
 }
 
 /**
+ * Write over a file (or make it) so that a write that fails part way leaves the old file as it was:
+ * the new contents go to a temporary file beside it, which then takes its place (the file a link
+ * points to, when it is one, with its permissions).
+ */
+export async function replaceFile(path: string, data: Uint8Array | string): Promise<void> {
+  const target = await realpath(path).catch(() => path);
+  const old = await stat(target).catch(() => null);
+  if (!old || !old.isFile()) { await writeFile(target, data, { flag: 'w' }); return; }
+  const temp = join(dirname(target), `.${basename(target)}.${process.pid}.${Date.now().toString(36)}.tmp`);
+  try {
+    await writeFile(temp, data, { flag: 'wx' });
+    await chmod(temp, old.mode & 0o7777).catch(() => {});
+    await rename(temp, target);
+  } catch (e) {
+    await unlink(temp).catch(() => {});
+    throw e;
+  }
+}
+
+/**
  * Write a file, making its folder. Refuses to write over any of `inputs` (the files being read in this run, by any name),
  * and over any other file already there unless `overwrite`: the check and the write are one step
  * (the "wx" flag), so a file made in between is not replaced either.
@@ -57,7 +77,8 @@ export async function writeNew(path: string, data: Uint8Array | string, o: { ove
   if ((inputs.ids.size || inputs.paths.size) && (await isInput(path, inputs))) throw new Error(`${path} is the file being read; write to another file.`);
   await mkdir(dirname(resolve(path)), { recursive: true });
   try {
-    await writeFile(path, data, { flag: o.overwrite ? 'w' : 'wx' });
+    if (o.overwrite) await replaceFile(path, data);
+    else await writeFile(path, data, { flag: 'wx' });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new FileExists(`${path} already exists.`);
     throw e;

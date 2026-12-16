@@ -225,6 +225,16 @@ export interface WorkspaceHooks {
 const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json', 'rtf', 'odt']);
 
 /** What each kind of tab saves as (the first is the default). */
+/**
+ * The extension a copy of a tab is written with: its own when the file type can be saved, else the mode's
+ * first type; a workbook with macros (a macro-enabled template, .xltm) falls to .xlsm, which keeps them.
+ */
+export function copyExtension(mode: Mode, name: string, macros: boolean): string {
+  const own = extensionOf(name);
+  if (SAVE_TYPES[mode].some((x) => x.extension === own)) return own;
+  return mode === 'sheet' && macros ? XLSM.extension : SAVE_TYPES[mode][0].extension;
+}
+
 const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXCHANGE], slides: [PPTX], design: [PPTX], sheet: [XLSX, XLSM, CSV, SDF], document: [DOCX, RTF, ODT], si: [] };
 
 /** What each chemistry format is called in messages. */
@@ -1652,7 +1662,7 @@ export class Workspace {
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
-        const ext = SAVE_TYPES[t.mode].some((x) => x.extension === extensionOf(t.name)) ? extensionOf(t.name) : SAVE_TYPES[t.mode][0].extension;
+        const ext = copyExtension(t.mode, t.name, !!t.book?.macros);
         let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
         while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
         taken.add(name);

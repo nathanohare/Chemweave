@@ -315,8 +315,21 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
     rename_retrying(&f, &t).map_err(|e| format!("Could not move {from}: {e}"))?;
     // (the move is done: a list that can't be updated must not make it look failed, as the page and
     // its Undo would then take a moved file as still where it was)
-    if let Err(e) = crate::si_file::move_kept_hidden(project, &f, &t) {
-        eprintln!("SI project: the kept hidden files list was not updated after moving {from}: {e}");
+    // (tried a few times: the list can fail to write for a moment, a virus scanner or a sync tool holding it,
+    // and hidden files under the old path are not packed once the list is behind the move)
+    let mut tried = 0;
+    loop {
+        match crate::si_file::move_kept_hidden(project, &f, &t) {
+            Ok(()) => break,
+            Err(e) if tried >= 3 => {
+                eprintln!("SI project: the kept hidden files list was not updated after moving {from}: {e}");
+                break;
+            }
+            Err(_) => {
+                tried += 1;
+                std::thread::sleep(std::time::Duration::from_millis(60 * tried));
+            }
+        }
     }
     Ok(())
 }

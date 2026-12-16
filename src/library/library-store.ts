@@ -234,14 +234,23 @@ export class Library {
     const find = (p: LibraryPlace, name: string) => (p.findFile ? p.findFile(name) : p.readFile(name));
     const failed: string[] = [];
     const names = new Set(this.data.references.map((r) => r.pdf).filter(isAttachmentName));
+    // (what the new place's own library says of each reference: a PDF kept there for a reference changed here since is older than this one)
+    const newerHere = new Set<string>();
+    try {
+      const theirs = new Map(parseLibrary(await place.read()).references.map((r) => [r.id, r.modified] as const));
+      for (const r of this.data.references) {
+        const t = theirs.get(r.id);
+        if (isAttachmentName(r.pdf) && t !== undefined && r.modified > t) newerHere.add(r.pdf);
+      }
+    } catch { /* a new place, or one that can't be read (read again below) */ }
     for (const name of names) {
       try {
         const bytes = await find(from, name);
         // (one not here already is not lost by the move)
         if (!bytes) continue;
         const there = await find(place, name);
-        if (there && there.length && !isStartOf(there, bytes)) continue;
-        if (there && there.length === bytes.length) continue;
+        if (there && there.length && !newerHere.has(name) && !isStartOf(there, bytes)) continue;
+        if (there && there.length === bytes.length && !newerHere.has(name)) continue;
         await place.writeFile(name, bytes);
       } catch {
         failed.push(name);
