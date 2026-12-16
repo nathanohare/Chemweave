@@ -1633,7 +1633,7 @@ class LabelBuilder {
       const oxoNext = !!next && 'tok' in next && next.tok.kind === 'el' && next.tok.text === 'O';
       // (the same halogen twice in a row, as in OFF, is written F2 in a formula, so it is no label)
       const twiceNext = !!next && 'tok' in next && next.tok.kind === 'el' && next.tok.text === t.text;
-      if (t.kind === 'generic' && /^R\d$/.test(t.text) && !t.rNum && prev && 'tok' in prev && prev.tok.kind === 'el') {
+      if (t.kind === 'generic' && /^R\d$/.test(t.text) && !t.rNum && rCountedAfter((j) => { const x = items[j]; return x && 'tok' in x ? x.tok : null; }, k)) {
         // NR2, SiR3: R groups counted, not the R2 of a numbered set (OR², CO₂R², SO₂R³; see rNumberDigits)
         n = Number(t.text[1]);
         name = 'R';
@@ -2017,6 +2017,22 @@ function hydrogensFirst(items: Item[], ext: number): Item[] | null {
   if (!swapped || (swapped[0] && isH(swapped[0]))) return null;
   const read = (ext > 0 ? reversedItems(swapped, ext) : null) ?? swapped;
   return over(read) ? null : read;
+}
+
+/**
+ * Whether the R2 or R3 at `k` of a label's tokens (`tokAt`: the token there, null for a bracketed
+ * group or a bond) is R counted two or three times on an element (NR2, SiR3), not a numbered R:
+ * after an element, or after abbreviations and hydrogens on one, which end their branch so what
+ * follows bonds to that element (the R2 of NMeR2 and NHPhR2+, the R3 of PPhR3+ as PhPR3+ is read
+ * with its P first, leadingGroupsFirst). The label reader and the R-group table (rgroup.ts) both ask this.
+ */
+export function rCountedAfter(tokAt: (j: number) => Token | null | undefined, k: number): boolean {
+  const prev = tokAt(k - 1);
+  if (prev?.kind === 'el') return true;
+  let j = k - 1;
+  for (let t = tokAt(j); t && (t.kind === 'nick' || (t.kind === 'el' && t.text === 'H')); t = tokAt(--j));
+  const t = j < k - 1 && j >= 0 ? tokAt(j) : null;
+  return !!t && t.kind === 'el' && t.text !== 'H';
 }
 
 /**
