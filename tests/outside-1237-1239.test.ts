@@ -178,16 +178,16 @@ describe('Salt grouping ▸ the whole structure\'s group is read, not the group 
 // ---------------------------------------------------------------- Clean Up and Lock Structures
 
 describe('Clean Up Reaction and Smart Clean ▸ a locked figure\'s structure and every structure under Lock Structures stay put', () => {
-  /** A free two-atom reactant, a reaction arrow, and a ring product in a locked figure (far to the right, unevenly spaced). */
+  /** A free two-atom reactant, a reaction arrow, and a ring product in a locked figure, spaced so that Clean Up Reaction would move the ring. */
   function scheme() {
     const doc = new Doc();
     let ring: number[] = [];
     doc.edit('Draw', () => {
       const a = doc.addAtom(0, 100).id, b = doc.addAtom(14, 100).id;
       doc.addBond(a, b, 1);
-      ring = hexagon(doc, 400, 100, doc.style.bondLength);
-      doc.addArrow({ step: { reactants: ['a' + a], products: ['a' + ring[0]], above: [], below: [] }, tail: { x: 90, y: 100 }, head: { x: 130, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
-      doc.addShape({ kind: 'rect', x1: 350, y1: 50, x2: 450, y2: 150, energy: {} as never, locked: true, frame: frameOf(ring) } as never);
+      ring = hexagon(doc, 110, 100, doc.style.bondLength);
+      doc.addArrow({ tail: { x: 35, y: 100 }, head: { x: 72, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
+      doc.addShape({ kind: 'rect', x1: 90, y1: 50, x2: 130, y2: 150, energy: {} as never, locked: true, frame: frameOf(ring) } as never);
     });
     const where = () => ring.map((id) => { const a = doc.atoms.get(id)!; return [a.x, a.y]; });
     return { doc, ring, where };
