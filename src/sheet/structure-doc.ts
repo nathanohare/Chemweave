@@ -4,6 +4,7 @@
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { toMolfile } from '../chem/molfile';
+import { balancingIons } from '../io/chem-formats';
 
 /** A document holding a cell's drawing (new things drawn in it get ids of their own). */
 export function structureDoc(contents: Contents, style: DocStyle): Doc {
@@ -40,11 +41,15 @@ export function isBlankDrawing(c: Contents): boolean {
   return !c.atoms.length && !c.captions.length && !c.arrows.length && !c.shapes.length;
 }
 
-/** A cell's drawing as one molfile (all its molecules together), or why it can't be. */
+/** A cell's drawing as one molfile (all its molecules together, and its typed counterions), or why it can't be. */
 export function structureMolfile(contents: Contents, style: DocStyle, opts: { attachKinds?: boolean } = {}): { molblock: string | null; problem?: string } {
   if (!contents.atoms.length) return { molblock: null, problem: 'There is no structure in this cell' };
   const d = structureDoc(contents, style);
-  const m = toMolfile(d, d.atoms.keys(), '', opts.attachKinds ? { attachKinds: true } : {});
+  // (with the counterions typed as text that balance its charge, as an SI compound's structure keeps
+  // them, and its drawn and/or stereo groups and Rac or Rel flag: DUPLICATE, INCHIKEY, the formula
+  // and the weight are the salt's, and a racemate is not its enantiomer)
+  const species = balancingIons(d);
+  const m = toMolfile(d, d.atoms.keys(), '', { enhanced: true, ...(species.length ? { species } : {}), ...(opts.attachKinds ? { attachKinds: true } : {}) });
   if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}` };
   return { molblock: m.molblock };
 }

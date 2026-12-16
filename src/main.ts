@@ -86,7 +86,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
@@ -316,7 +316,7 @@ import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle } f
 import { groupWarnings } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
-import { StructureNamer, confirmedName, nameRuns, type NameTools } from './chem/namer';
+import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
@@ -3832,7 +3832,13 @@ function nameOf(smiles: string, molblock: string): Promise<NameState> {
     let state: NameState;
     try {
       const r = await confirmedName(molblock, nameTools);
-      state = r.ok ? { kind: 'found', name: r.name } : { kind: 'none', message: r.message };
+      // (a racemate or a relative configuration, whose SMILES names its and/or group: rac- or rel-
+      // before the name of the enantiomer drawn, the name as it is for one that is its own mirror
+      // image, or no name when the groups can't be said so)
+      const named = r.ok ? await namedWithStereoGroups(r.name, smiles, nameTools) : null;
+      state = !r.ok ? { kind: 'none', message: r.message }
+        : named && 'name' in named ? { kind: 'found', name: named.name }
+        : { kind: 'none', message: named?.problem === 'mixed' ? 'The namer can\'t yet name a structure that has absolute stereocenters beside racemic or relative ones.' : 'The namer can\'t yet name this structure\'s racemic or relative stereocenters.' };
     } catch (e) {
       // the namer couldn't start: let the button try again
       nameStates.delete(smiles);
@@ -3870,13 +3876,24 @@ async function structureToName(): Promise<void> {
   const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
   let unreadable = '';
   const here = sameDrawing('The name');
-  // a structure as it is named: its atoms and what each is bonded to, and its stereochemistry (not
-  // where it is), so one edited while the name is worked out (an element changed, a methyl moved
-  // along the chain, a wedge flipped) doesn't get the old name
-  const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}`;
+  // a structure as it is named (nameSig: its atoms, bonds and stereochemistry with its grouped
+  // counterions, their text, its stereo groups and chiral flag; not where it is), so one edited while
+  // the name is worked out (an element changed, a wedge flipped, a counterion retyped, a Rac flag
+  // made Abs) doesn't get the old name
+  const sigOf = (f: Set<number>) => nameSig(doc, f, editor.measure());
+  const m0 = editor.measure();
+  // (atoms already named as part of an earlier chosen structure's salt: a cation and its grouped
+  // anion both chosen get one name, under the first)
+  const named = new Set<number>();
   for (const f of frags) {
+    if ([...f].some((id) => named.has(id))) continue;
+    // (named as the Analysis panel weighs it: with the counterions drawn or typed as text and grouped
+    // with it, so a salt isn't named as its cation, and its and/or stereo groups and Rac or Rel flag,
+    // so a racemate isn't named as one enantiomer: nameOf gives it its rac- or rel-)
+    const salt = weighInputs(doc, f, m0);
+    for (const id of salt.atoms) named.add(id);
     const sig = sigOf(f);
-    const ex = toMolfile(doc, f, '');
+    const ex = toMolfile(doc, salt.atoms, '', { species: placeSpecies(doc, salt.ions, m0), enhanced: true });
     if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; continue; }
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
@@ -4239,7 +4256,8 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const tab = focusTab(), key = doc.contentsKey;
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
   const smilesOf = async (atoms: Set<number>): Promise<string | null> => {
-    const ex = toMolfile(doc, atoms, '');
+    // (with its and/or stereo groups and Rac or Rel flag: a racemate is sent as one, &1, not as an enantiomer)
+    const ex = toMolfile(doc, atoms, '', { enhanced: true });
     return ex.generic.length ? null : chem.molToSmiles(ex.molblock).catch(() => null);
   };
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
@@ -4409,7 +4427,9 @@ const liveHost: LiveHost = {
     // (what the person hid in the Selection Pane or Layers panel is not sent)
     const cdxml = writeCdxml(withoutHidden(d), { name: t.name, textMeasure: measureText });
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
-    const mols = d === doc && t === focusTab() && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
+    // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either)
+    const shown = d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
+    const mols = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size).map((f) => toMolfile(shown, f, '', { enhanced: true })).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
     const selected: string[] = [];
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
@@ -8960,7 +8980,8 @@ const findHost = {
     // (said above the Find in Files window, never under its backdrop)
     if (r.notes.length) noteOnTop('Note: ' + r.notes.join(' '));
     const d = structureDoc(r.contents, ACS_1996);
-    const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys()).molblock]);
+    // (as the files' structures are written (saltMolfile): its and/or stereo groups too, so a typed racemate finds racemates)
+    const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys(), '', { enhanced: true }).molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
   },
   deps: {
