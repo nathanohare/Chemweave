@@ -27,7 +27,7 @@ import type { ContentControl, KeptParts } from '../io/kept-parts';
 import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
-import { fieldText, needsPages, type DocProps, type FieldObj } from './fields';
+import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldObj } from './fields';
 
 /** The character that stands for a figure, table or field in the text (Unicode's object replacement character). */
 export const OBJECT_CHAR = '￼';
@@ -537,6 +537,11 @@ export type DocObject =
      * its sequence, as in Word (seqStep), so the numbers after it stay Word's.
      */
     switches?: string; text?: string;
+    /**
+     * Counted but shown as nothing (a \h field, or one whose result is hidden text): `text` is still the number Word cached
+     * for it, which a \s or \r after it reads, and what is drawn is a zero width space (SEQ_HIDDEN_TEXT).
+     */
+    hidden?: boolean;
   }
   /** A reference to a caption ("see Figure 2"), which follows its number. */
   | { kind: 'ref'; target: number }
@@ -1383,8 +1388,9 @@ function romanValue(text: string): number | null {
  * "label and number" does: the caption's text from its start up to the number ("Figure S3").
  * A reference to a compound shows just its number. A citation shows the numbers of the
  * references it cites (in the order references are first cited).
+ * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs;
@@ -1416,8 +1422,9 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     if (o?.kind !== 'seq') continue;
     const n = seqStep(o, counts.get(o.name) ?? 0);
     counts.set(o.name, n);
-    // (one kept as Word had it but with no result in its file: the number it counts to)
-    shown.set(id, o.text || String(n));
+    numbers?.set(id, n);
+    // (one kept as Word had it but with no result in its file: the number it counts to; a hidden one shows nothing but its cached number stays in its text)
+    shown.set(id, o.hidden ? SEQ_HIDDEN_TEXT : o.text || String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
     const lined = flatRuns({ runs: top, objects: t.objects }, true);
@@ -1464,7 +1471,7 @@ export function objectParas(t: Pick<DocText, 'runs' | 'objects'>): Map<number, n
 /** What a form field shows: its entry (five wide spaces when empty, as in Word), its box ticked or not, its item chosen. */
 export function formShown(o: Extract<DocObject, { kind: 'form' }>): string {
   if (o.type === 'check') return o.checked ? '\u2612' : '\u2610';
-  if (o.type === 'drop') return o.value || o.items?.[0] || EMPTY_FORM;
+  if (o.type === 'drop') return o.value || (o.value === '' && o.items?.includes('') ? EMPTY_FORM : o.items?.[0] || EMPTY_FORM);
   return o.value || EMPTY_FORM;
 }
 

@@ -179,7 +179,7 @@ export interface DocxModel {
    * looks the same).
    */
   /** `shd`: its cells' shading was written as Word's (files saved before that kept it only here). */
-  tables: Record<number, { table: TableData; text: string; pr?: string; shd?: boolean }>;
+  tables: Record<number, { table: TableData; text: string; pr?: string; /** The print of each cell by row and grid column (native-print.ts wordCellPrints), to tell which cells Word changed. */ cp?: string[][]; shd?: boolean }>;
   /** The document's references and citation style (citations are ADDIN fields naming them). */
   references?: Reference[];
   /** The SI project the document is linked to (its compounds' IDs and labels are SI_FIELD fields). */

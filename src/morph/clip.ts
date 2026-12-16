@@ -495,6 +495,8 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     const usable = !!(cfg.pairs?.length || cfg.shifts?.length || cfg.slides?.length);
     const keptNote = (e: string | undefined) => (e && e === stray && usable ? { kept: true } : {});
     let flat = false;
+    // (what a turn step was tried from, kept even when the first fit fails, so Edit Pairing can measure it again with other pairs)
+    let tried: SolidFrom | undefined;
     if (kind === 'turn') {
       // the same molecule redrawn: turned in 3-D when poses say how (or the drawings carry their own
       // coordinates), else carried atom for atom from one drawing to the other
@@ -503,6 +505,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       if (solid) {
         try {
           const from: SolidFrom = { Bdrawn, SA, SB };
+          tried = from;
           const { B, map, opt, turn } = solidTurn(A, from, cfg);
           out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}), ...keptNote(error) });
           prev = B;
@@ -538,7 +541,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null,
       flip: reflectionAxis(A, B, map.nmap),
     };
-    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...keptNote(error), ...(flat ? { flat: true } : {}) });
+    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...keptNote(error), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });
     prev = B;
   }
   return out;

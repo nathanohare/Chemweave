@@ -74,16 +74,24 @@ export function tidyTurnMorph(doc: Doc, before: ReadonlyMap<string, unknown>): n
     jobs.push({ m, near });
   }
   let moved = 0;
+  const size = (m: MorphStep | undefined) => (m?.pairs?.length ?? 0) + (m?.shifts?.length ?? 0) + (m?.slides?.length ?? 0);
   for (const j of jobs) {
+    // (the pairs, shifts and slides naming an atom that is gone go: they could not be resolved, and an animation would only say so)
+    const live = turnMorphFor(j.m, (id) => (doc.atoms.has(id) ? id : undefined));
+    const pruned = size(live) !== size(j.m);
+    const tidy = () => { if (pruned && j.from !== undefined) doc.updateAtom(j.from, { turnMorph: live }); };
     const lands = (j.m.pairs ?? []).map((p) => p[1]).filter((id) => doc.atoms.has(id));
     const start = lands[0] ?? j.near.find((id) => doc.atoms.has(id));
-    if (start === undefined) continue;
+    if (start === undefined) { tidy(); continue; }
     const frag = doc.fragmentOf(start);
-    if (j.from !== undefined && frag.has(j.from)) continue;
+    if (j.from !== undefined && frag.has(j.from)) { tidy(); continue; }
     const holder = turnHolder(doc, frag);
-    if (holder === undefined || holder === j.from) continue;
+    if (holder === undefined || holder === j.from) { tidy(); continue; }
     if (j.from !== undefined) doc.updateAtom(j.from, { turnMorph: undefined });
-    doc.updateAtom(holder, { turnMorph: j.m });
+    // (nothing left to keep: the holder, which may have a pairing of its own, is not written to)
+    const keep = pruned ? live : j.m;
+    if (!keep) continue;
+    doc.updateAtom(holder, { turnMorph: keep });
     moved++;
   }
   return moved;
