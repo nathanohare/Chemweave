@@ -1,2 +1,2 @@
-Fixed: Canvas: deleting a text, arrow or shape takes it out of the frames and reaction steps that listed it, so a saved file no longer keeps pointers to things that are gone.
-Fixed: Canvas: a bond opened from a ChemDraw file with an order Chemweave has no bond for (such as 2.5, shown as a double bond) becomes a plain double or triple bond when you choose Double or Triple for it, even the order it is already shown as.
+Fixed: Canvas: deleting a text, arrow or shape, or a structure with its label or ring fill, takes it out of the frames and reaction steps that listed it.
+Fixed: Canvas: a bond opened from a ChemDraw file with an order Chemweave has no bond for (such as 2.5, shown as a double bond) becomes a plain double or triple bond when you choose Double or Triple for it from the Bond tools, the bond keys or the right-click menu, even the order it is already shown as.

@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
+import { bondTo } from '../src/chem/chemgeom';
 
 (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
 
@@ -60,6 +61,27 @@ describe('a deleted text, arrow or shape is let go of by frames and reaction ste
   });
 });
 
+describe('a structure deleted with its label and ring fill', () => {
+  it('lets the frame and the reaction step go of the label and the ring fill too', () => {
+    const doc = new Doc();
+    const ids = doc.edit('Draw', () => {
+      const ring = [doc.addAtom(100, 100).id, doc.addAtom(120, 100).id, doc.addAtom(110, 117).id];
+      ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 3], 1));
+      const label = doc.addCaption({ x: 110, y: 140, runs: [{ text: '1' }], justify: 'left', attach: { atoms: [ring[0]], dx: 0, dy: 30 } } as never).id;
+      const fill = doc.addShape({ kind: 'ring', ring, x1: 100, y1: 100, x2: 120, y2: 117 } as never).id;
+      const r = doc.addArrow({ tail: { x: 160, y: 100 }, head: { x: 240, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5,
+        step: { reactants: ['a' + ring[0]], products: [], above: ['c' + label], below: [], inside: ['s' + fill] } } as never).id;
+      const f = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 300, y2: 300, frame: { atoms: ring, captions: [label], arrows: [r], shapes: [fill], padX: 4, padY: 4, fit: false } } as never).id;
+      return { ring, label, fill, r, f };
+    });
+    doc.edit('Delete', () => { for (const id of ids.ring) doc.removeAtom(id); });
+    expect(doc.captions.has(ids.label)).toBe(false);
+    expect(doc.shapes.has(ids.fill)).toBe(false);
+    expect(doc.shapes.get(ids.f)!.frame!).toEqual(expect.objectContaining({ captions: [], shapes: [] }));
+    expect(doc.arrows.get(ids.r)!.step!).toEqual(expect.objectContaining({ above: [], inside: [] }));
+  });
+});
+
 describe('a bond kept with a ChemDraw order it has no bond for, given an order by hand', () => {
   const kept = (order: number, fileOrder: string) => {
     const doc = new Doc();
@@ -84,6 +106,13 @@ describe('a bond kept with a ChemDraw order it has no bond for, given an order b
     doc.edit('Click', () => clicker(ed)(id, { kind: 'bond', order: 2, display: 'solid' }, { x: 107, y: 100 }));
     expect(doc.bonds.get(id)!.fileOrder).toBeUndefined();
     expect(doc.bonds.get(id)!.order).toBe(2);
+  });
+
+  it('is a plain double bond when a Double Bond is drawn over it', () => {
+    const { doc, id } = kept(2, '2.5');
+    const b = doc.bonds.get(id)!;
+    doc.edit('Draw', () => bondTo(doc, doc.atoms.get(b.a1)!, { ...doc.atoms.get(b.a2)! }, 2));
+    expect(doc.bonds.get(id)!.fileOrder).toBeUndefined();
   });
 
   it('is a plain triple bond when clicked with the Triple Bond tool', () => {
