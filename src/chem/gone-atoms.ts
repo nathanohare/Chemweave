@@ -32,11 +32,17 @@ interface Piece { size: number; lowest: number; atoms: Set<number> }
  */
 export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>): void {
   const gone = new Set<number>();
+  // texts, arrows and shapes the change took away (frames and reaction steps let go of them too)
+  const goneOther = { c: new Set<number>(), r: new Set<number>(), s: new Set<number>() };
   for (const [key, was] of before) {
-    if (key[0] !== 'a' || !was) continue;
+    if (!was) continue;
     const id = Number(key.slice(1));
-    if (!doc.atoms.has(id)) gone.add(id);
+    if (key[0] === 'a') { if (!doc.atoms.has(id)) gone.add(id); }
+    else if (key[0] === 'c') { if (!doc.captions.has(id)) goneOther.c.add(id); }
+    else if (key[0] === 'r') { if (!doc.arrows.has(id)) goneOther.r.add(id); }
+    else if (key[0] === 's') { if (!doc.shapes.has(id)) goneOther.s.add(id); }
   }
+  if (goneOther.c.size || goneOther.r.size || goneOther.s.size) forgetGoneParts(doc, goneOther);
   if (!gone.size) return;
   // what joined a gone atom to the rest of its structure (taken away with it): its bonds, and a
   // multicentre point's atoms (η-bonded rings), as fragmentOf follows them
@@ -207,3 +213,26 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
   }
 }
 
+
+/**
+ * Texts, arrows and shapes a change took away let go of by what lists them: a frame's captions,
+ * arrows and shapes, and a reaction step's 'c<id>' and 's<id>' roles (chem/reaction.ts), so a file
+ * saved after Delete doesn't keep ids of things that are gone (coordinators #1065, from #1058).
+ */
+function forgetGoneParts(doc: Doc, gone: { c: Set<number>; r: Set<number>; s: Set<number> }): void {
+  const keep = (l: number[], g: Set<number>) => (g.size && l.some((id) => g.has(id)) ? l.filter((id) => !g.has(id)) : l);
+  for (const sh of [...doc.shapes.values()]) {
+    const f = sh.frame;
+    if (!f) continue;
+    const captions = keep(f.captions, gone.c), arrows = keep(f.arrows, gone.r), shapes = keep(f.shapes, gone.s);
+    if (captions !== f.captions || arrows !== f.arrows || shapes !== f.shapes) doc.updateShape(sh.id, { frame: { ...f, captions, arrows, shapes } });
+  }
+  const goneRef = (x: string) => (x[0] === 'c' && gone.c.has(Number(x.slice(1)))) || (x[0] === 's' && gone.s.has(Number(x.slice(1))));
+  for (const r of [...doc.arrows.values()]) {
+    const st = r.step;
+    if (!st || !ROLE_LISTS.some((k) => st[k]?.some(goneRef))) continue;
+    const next: StepRoles = { ...st };
+    for (const k of ROLE_LISTS) { const l = st[k]; if (l) (next as unknown as Record<string, string[]>)[k] = l.filter((x) => !goneRef(x)); }
+    doc.updateArrow(r.id, { step: next });
+  }
+}
