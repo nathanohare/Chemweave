@@ -16,7 +16,10 @@ const toNum = (s: string) => Number(s.replace('−', '-').replace(/,/g, ''));
 
 const TEMPERATURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*[−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
 const DENSITY = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(g(?:m|rams?)?\s*\/\s*(?:cu\s*-?\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m|L\b|l\b)|g\s*\/\s*(?:L|l|liter|litre)\b)/gi;
-const RELATIVE_DENSITY = /(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d]*:?\s*([−-]?\d+(?:\.\d+)?)/i;
+// a unit of mass per volume written anywhere in a clause: a mass unit before a "/", or a volume
+// unit after one ("g/L", "mg/mL", "lb/gal", "kg/dm3", "1.2/L"); "20 °C/4 °C" is neither
+export const OTHER_DENSITY_UNIT = /(?:\b(?:[mkµμu]?g|gm|grams?|lbs?|oz)\s*\/)|(?:\/\s*(?:[mµμud]?[lL]|liters?|litres?|gal|cu\s*-?\s*(?:ft|in|cm|m)|(?:ft|in|[dcm]?m)(?:3|³))(?![a-z]))/i;
+const RELATIVE_DENSITY =/(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d]*:?\s*([−-]?\d+(?:\.\d+)?)/i;
 const PRESSURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
 // what marks a value as a gas's or vapor's density: in its own clause, before it ("vapor density",
 // "Gas: 1.2") or right after it ("(GAS)", "(cold gas)", "(VAPOR)", "(gaseous)", "(relative gas
@@ -79,7 +82,9 @@ export function readDensity(texts: string[]): number | null {
       // "0.98 at 20 °C/4 °C", "1.434 @ 20 °C (LIQ)", "0.98 to 0.99"; a range's first number), not a
       // percentage or a number with another unit
       const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,|\/|deg\b))/.exec(t);
-      if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || isGas(t, 0, bare[0].length)) continue;
+      // (nor a number whose clause writes a unit of mass per volume the reading above doesn't take,
+      // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL)
+      if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || OTHER_DENSITY_UNIT.test(t) || isGas(t, 0, bare[0].length)) continue;
       const v = Number(bare[1]);
       if (v > 0.3 && v < 25) return v;
     }

@@ -493,11 +493,27 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
   if (tAt >= 0 && tAt !== eAt) {
     const t = parts[tAt];
-    out.enthalpy = t.enthalpy; out.free = t.free; out.imaginary = t.imaginary;
+    // The frequency job's enthalpy and free energy hold its own electronic energy (Gaussian's "Sum
+    // of electronic and thermal …", ORCA's "Final Gibbs free energy"), so they are paired with the
+    // energy taken by their thermal corrections: H = E_high + (H_low − E_low), G = E_high + (G_low −
+    // E_low), the usual pairing of a single point with another level's frequencies (the thermal
+    // corrections as J. W. Ochterski, "Thermochemistry in Gaussian", Gaussian, Inc., 2000, defines
+    // them: G_corr = G − E, added to an electronic energy). A composite method's own (0 K) energy
+    // already holds its zero-point energy, so its free energy gives no such correction: none is used.
+    const corr = (x: number | null) => (x !== null && t.scf !== null && e.scf !== null ? e.scf + (x - t.scf) : null);
+    const composite = /\(0 K\)$/.test(t.energyFrom ?? '');
+    out.imaginary = t.imaginary;
+    if (composite || t.scf === null || e.scf === null) {
+      out.enthalpy = composite ? null : t.enthalpy; out.free = composite ? null : t.free;
+    } else {
+      out.enthalpy = corr(t.enthalpy); out.free = corr(t.free);
+    }
     const what = e.energyFrom ?? 'electronic';
-    if (t.theory !== e.theory) {
+    if (t.theory !== e.theory || composite) {
       out.theory = `${e.theory}//${t.theory}`;
-      out.note = `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}); the enthalpy and free energy are from job ${no(tAt)} (${t.theory || 'its route'}).`;
+      out.note = composite
+        ? `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}); job ${no(tAt)}'s enthalpy and free energy are its own composite method's, so they are not used.`
+        : `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}); the enthalpy and free energy add job ${no(tAt)}'s thermal corrections (${t.theory || 'its route'}) to it.`;
     }
   }
   // (another job's correlated energy, at another level, that isn't the one taken)

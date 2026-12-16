@@ -4,7 +4,7 @@
 
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
-import { readPressureAt } from '../chem/bench';
+import { OTHER_DENSITY_UNIT, readPressureAt } from '../chem/bench';
 
 /** A value as its source gives it, with the source's short name. */
 export interface Sourced { text: string; source: string }
@@ -343,6 +343,9 @@ export function densityCell(text: string | undefined): ValueNote | null {
     // an equals sign ("5,6-double bond" is not one)
     if (!m[3] && !/^[\s(]*(?:(?:density|specific gravity|sp\.? ?gr\.?|relative density|liquid|solid)[^0-9]{0,24})?(?:[<>~≈≤≥]|approx\w*\.?|about|greater than|less than)?\s*$/i.test(t.slice(start, at)) && !/(?:^\s*\([^)]*\)|[:=])\s*$/.test(t.slice(start, at))) continue;
     if (/air\s*=|relative gas density|vapou?r density|bulk density|\(gas\b|\bgas:|\bgas\)/.test(seg)) continue;
+    // (a number with no unit read, in a part that writes a unit of mass per volume this reading
+    // doesn't take, "1.2 g/dL", "1.2 (g/L)": that is the number's unit, not g/mL)
+    if (!m[3] && OTHER_DENSITY_UNIT.test(t.slice(start, segEnd))) continue;
     const unit = (m[3] ?? '').toLowerCase().replace(/\s+/g, '');
     // g/L is a gas's unit, but sources also write it for a liquid's g/mL ("1.368 g/L at 242 °C"):
     // which one can't be told, so the value is left to the note

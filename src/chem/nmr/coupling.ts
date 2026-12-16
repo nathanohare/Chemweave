@@ -6,6 +6,7 @@
 // Phase 4 replaces the free-rotation average with Karplus values from 3D conformers.
 
 import { groupKeys, ringInfo, type EnvGraph } from './env';
+import { elementNumber } from '../elements';
 
 export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
 export interface JBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
@@ -13,7 +14,12 @@ export interface JGraph { atoms: JAtom[]; bonds: JBond[] }
 
 /** A coupling between the hydrogens on heavy atom a and those on heavy atom b (a === b: geminal),
  *  or (b an F atom) between the hydrogens on a and that fluorine. */
-export interface Coupling { a: number; b: number; j: number; kind: string }
+export interface Coupling {
+  a: number; b: number; j: number; kind: string;
+  /** For a coupling of ONE proton of a terminal =CH2 (H–C=C–F): which of its two protons, 0 the
+   *  one trans to the H across the bond (the 'trans' H–H coupling's), 1 the other. */
+  hk?: 0 | 1;
+}
 
 interface Nb { n: number; o: number; bond: number }
 
@@ -170,6 +176,7 @@ export function predictCouplings(g: JGraph): Coupling[] {
         }
         if (!at[q.n].h) continue;
         if (at[q.n].arom && at[p.n].arom) add(q.n, fi, 8.8, 'HF-ortho');
+        else if (q.o === 2 && !at[q.n].arom) vinylHF(fi, p.n, q);
         else if (p.o === 2 || q.o === 2) add(q.n, fi, 20, 'HF-vic-sp2');
         else {
           // H-C-C-F through a carbon with no H: CF3 12.8 Hz to a CH3 (CH3CF3) and 8.4-10.8 to a CH2
@@ -191,6 +198,38 @@ export function predictCouplings(g: JGraph): Coupling[] {
   });
   return dedupe(out);
 
+  /**
+   * H–C=C–F: the proton cis or trans to the fluorine across the double bond. Vinyl fluoride: 3J(H,F)
+   * cis 20.1 Hz, trans 52.4 Hz (Emsley, Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc.
+   * 1976, 10, 83, section 4.3.2). A terminal =CH2 has one proton of each: proton 0 is cis to the
+   * fluorine (on a CF2= carbon, cis to the first F and trans to the second), proton 0 being the
+   * one trans to the H across the bond (see spectrum.ts). One H takes its side from the bond's E/Z
+   * label (CIP: the fluorine outranks H, C, N and O, not Cl, Br, I, S, P or Si) or, in a small
+   * ring, is cis; with neither, the mean of the two.
+   */
+  function vinylHF(fi: number, c: number, q: Nb): void {
+    const CIS = 20.1, TRANS = 52.4;
+    const fs = nbs[c].filter((x) => at[x.n].el === 'F' && (!at[x.n].iso || at[x.n].iso === 19)).map((x) => x.n).sort((x, y) => x - y);
+    const first = fs.indexOf(fi) <= 0;
+    if (at[q.n].h === 2) {
+      // (fs.length 2: the first F is cis to proton 0, the second trans to it)
+      out.push({ a: Math.min(q.n, fi), b: Math.max(q.n, fi), j: first ? CIS : TRANS, kind: 'HF-cis', hk: 0 });
+      out.push({ a: Math.min(q.n, fi), b: Math.max(q.n, fi), j: first ? TRANS : CIS, kind: 'HF-trans', hk: 1 });
+      return;
+    }
+    if (fs.length === 2) { add(q.n, fi, first ? CIS : TRANS, first ? 'HF-cis' : 'HF-trans'); return; }
+    const r = ring.bond[q.bond];
+    if (r && r <= 7) { add(q.n, fi, CIS, 'HF-cis'); return; }
+    const ez = g.bonds[q.bond].ez;
+    if (ez !== 'E' && ez !== 'Z') { add(q.n, fi, (CIS + TRANS) / 2, 'HF-vic-sp2'); return; }
+    // the fluorine is its carbon's higher-ranked substituent unless the other is heavier than F
+    const other = nbs[c].find((x) => x.n !== fi && x.n !== q.n);
+    const fTop = !other || (elementNumber(at[other.n].el) ?? 0) < 9;
+    // (the H's own carbon: its other substituent always outranks the H)
+    const cisToH = (ez === 'E') === fTop;
+    add(q.n, fi, cisToH ? CIS : TRANS, cisToH ? 'HF-cis' : 'HF-trans');
+  }
+
   function firstRingHetero(i: number): string {
     // atom i is a 3/4-position carbon of a 5-ring: find the ring heteroatom two bonds away
     for (const p of nbs[i]) for (const q of nbs[p.n]) if (at[q.n].arom && at[q.n].el !== 'C') return at[q.n].el;
@@ -201,7 +240,7 @@ export function predictCouplings(g: JGraph): Coupling[] {
 function dedupe(cs: Coupling[]): Coupling[] {
   const seen = new Set<string>();
   return cs.filter((c) => {
-    const k = `${c.a},${c.b},${c.kind}`;
+    const k = `${c.a},${c.b},${c.kind},${c.hk ?? ''}`;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
@@ -260,15 +299,20 @@ export function protonPartners(g: JGraph, cs: Coupling[], rep: number, same: Set
     if (other === rep) { partners.push([c.j, 1]); continue; } // geminal / vinyl pair partner
     if (same.has(other) && g.atoms[other].el !== 'F') continue; // equivalent protons do not split each other
     if (only && (c.kind === 'cis' || c.kind === 'trans') && c.kind !== only) continue;
+    // (one proton's coupling to a fluorine across the bond: proton 0 is the 'trans' one)
+    if (only && c.hk !== undefined && c.hk !== (only === 'trans' ? 0 : 1)) continue;
     partners.push([c.j, partnerCount(g, c, other)]);
   }
   return partners;
 }
 
 /** A terminal =CH2 at atom i: two protons, one trans and one cis to an H across the double bond
- *  that is not one of its own equivalent protons (`same`; ethylene's four are one group). */
+ *  that is not one of its own equivalent protons (`same`; ethylene's four are one group), or to a
+ *  fluorine there. */
 export function isVinylCH2(g: JGraph, cs: Coupling[], i: number, same: Set<number> = new Set([i])): boolean {
   if (g.atoms[i].h !== 2) return false;
+  // (or one with a fluorine cis to one of its protons and trans to the other: CH2=CF–R)
+  if (cs.some((c) => c.hk !== undefined && (c.a === i || c.b === i))) return true;
   const kinds = new Set(cs.filter((c) => (c.a === i) !== (c.b === i) && (c.kind === 'cis' || c.kind === 'trans') && !same.has(c.a === i ? c.b : c.a)).map((c) => c.kind));
   return kinds.size === 2;
 }

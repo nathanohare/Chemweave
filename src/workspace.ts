@@ -559,8 +559,10 @@ export class Workspace {
    * View > Document > New Window: the document (or workbook) showing in another tab too, each with its own view and
    * place in the text. Typing in either shows in both; Save in either saves the one file.
    */
-  newWindow(): Tab | null {
-    const from = this.active;
+  newWindow(of?: Tab): Tab | null {
+    // (`of`: a window of that tab's document, made behind the tab showing, as the tabs reopened
+    // after an update are; else of the tab showing, and shown)
+    const from = of ?? this.active;
     const doc = this.shared(from);
     if (!doc) return null;
     const main = this.mainOf(from);
@@ -573,7 +575,8 @@ export class Workspace {
     // after the last window of this document
     const last = Math.max(...this.tabs.map((x, i) => (this.shared(x) === doc ? i : -1)));
     this.tabs.splice(last + 1, 0, t);
-    this.activate(t, true);
+    if (!of) this.activate(t, true);
+    else this.hooks.changed();
     return t;
   }
 
@@ -766,19 +769,22 @@ export class Workspace {
    * again while it is still being read (a sheet, a document, a 3-D molfile the engine lays out)
    * waits for that and goes to its tab, so one file never gets two tabs.
    */
-  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name, stamp?: FileStamp | null): Promise<boolean> {
+  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name, stamp?: FileStamp | null, o: { behind?: boolean } = {}): Promise<boolean> {
+    // (`behind`: the tab opened goes behind the tab showing without coming to the front, as the
+    // tabs reopened after an update do, so none is drawn, recalculated or analyzed until it shows)
+    const at = (): OpenAt => ({ behind: !!o.behind });
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
-    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp);
+    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp, at());
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
       // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settled = await Promise.race([run.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); })]);
       clearTimeout(timer);
-      return settled ? this.openBytes(bytes, name, ref, file, stamp) : this.openBytesNow(bytes, name, ref, file, stamp);
+      return settled ? this.openBytes(bytes, name, ref, file, stamp, o) : this.openBytesNow(bytes, name, ref, file, stamp, at());
     }
-    const run = this.openBytesNow(bytes, name, ref, file, stamp);
+    const run = this.openBytesNow(bytes, name, ref, file, stamp, at());
     this.opening.set(ref.path, run);
     try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
   }
@@ -876,6 +882,24 @@ export class Workspace {
     // to the front would end it into that tab, so the copy stays behind and is refused)
     if (!at.behind && at.keepBehind?.()) at.kept = true;
     else if (!at.behind) this.activate(t, true);
+  }
+
+  /** The tab showing, when it is new and untouched (tabs opened behind it then take its place: dropUntouched). */
+  spareShowing(): Tab | null {
+    return this.spare();
+  }
+
+  /**
+   * Take away `t`, the new and untouched tab that was showing (spareShowing) while tabs were
+   * opened behind it, now that another tab shows: as a file opened in front takes its place.
+   * `changes`: its change count when it was found untouched; any change since keeps it.
+   */
+  dropUntouched(t: Tab, changes: number): boolean {
+    if (t === this.active || t === this.pane || !this.tabs.includes(t) || this.held.includes(t) || t.dirty || t.changes !== changes) return false;
+    if (this.tabs.some((x) => x.windowOf === t)) return false;
+    if (t.mode === 'sheet' ? t.book?.edits !== 0 : t.mode === 'document' ? t.document?.edits !== 0 : t.mode !== 'drawing' && t.deck?.edits !== 0) return false;
+    this.drop(t);
+    return true;
   }
 
   /** The tab showing (or `t`), when it is new and untouched (an opened file takes its place). */
@@ -1022,7 +1046,7 @@ export class Workspace {
    * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking;
    * when that tab was closed while the copy was read, or `still` says no, the copy is not kept.
    */
-  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; stampUnknown?: boolean; replace?: Tab; still?: () => boolean; behind?: boolean }): Promise<Tab | null> {
+  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; stampUnknown?: boolean; replace?: Tab; still?: () => boolean; behind?: boolean; background?: boolean }): Promise<Tab | null> {
     const rep = as.replace ? this.mainOf(as.replace) : undefined;
     if (as.replace && (!this.tabs.includes(as.replace) || !this.tabs.includes(rep!))) return null;
     // (a structure for a figure or cell is being drawn into it: refused before opening anything, since opening
@@ -1031,7 +1055,9 @@ export class Workspace {
     // (`behind`: a tab replaced behind the one showing, as a file reloaded from disk, is opened
     // without coming to the front, so the tab showing is never left (its typing, Outline View or
     // notes kept as they are), and an untouched new tab showing stays open)
-    const at: OpenAt = { behind: !!as.behind && !!rep && rep !== this.active };
+    // (`background`: a new tab, replacing none, opened behind the tab showing, as the tabs reopened
+    // after an update are)
+    const at: OpenAt = { behind: (!!as.behind && !!rep && rep !== this.active) || (!!as.background && !rep) };
     if (rep) at.keepBehind = () => this.tabs.includes(rep) && this.drawnOver(rep);
     const before = this.active;
     if (!(await this.openBytesNow(bytes, as.name, { kind: 'none' }, file, undefined, at))) return null;
