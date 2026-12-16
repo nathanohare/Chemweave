@@ -228,7 +228,7 @@ const FORMAT_NFC: Record<NumFormat, number> = { decimal: 0, upperRoman: 1, lower
  * after a # ("#name" alone for a bookmark here); null for any other field.
  */
 export function hyperlinkOf(inst: string): string | undefined {
-  const got = hyperlinkParts(inst);
+  const got = hyperlinkParts(inst, true);
   if (!got) return undefined;
   const address = got.file ? linkFromTarget(got.file) : '';
   return got.mark ? `${address}#${got.mark}` : address;

@@ -1666,8 +1666,15 @@ class DocxReader {
     this.c4w = null;
     if (!cell) this.cellRoom = null;
     let cmtLeft: number[] = [];
-    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
+    // (bookmarks still waiting for a paragraph at the end of the box: put on its last one, not dropped)
+    let unplaced: string[] = [];
+    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
     const got = this.out;
+    if (unplaced.length) {
+      const last = got[got.length - 1];
+      if (last) last.ps = cleanPara({ ...last.ps, marks: [...(last.ps.marks ?? []), ...unplaced.filter((n) => !last.ps.marks?.includes(n))] });
+      else this.pendingMarks = [...wait.marks, ...unplaced.filter((n) => !wait.marks.includes(n))];
+    }
     this.out = out;
     this.breakNext = brk;
     this.page = page;
@@ -2949,6 +2956,13 @@ class DocxReader {
     }
   }
 
+  /** The bookmarks waiting for a paragraph, with the table's own title's (`carried`), for the table's paragraph: the table is the next thing they begin before. */
+  private tableMarks(carried: string[] = []): string[] | undefined {
+    const marks = [...carried, ...this.pendingMarks.filter((n) => !carried.includes(n))];
+    this.pendingMarks = [];
+    return marks.length ? marks : undefined;
+  }
+
   private markStart(el: Element): void {
     const name = this.a(el, 'name');
     // (this program's own marks, read where they are: paragraph, table)
@@ -3775,7 +3789,7 @@ class DocxReader {
     const np = mergeP(this.docDefaults.p, this.chain('paragraph', this.defaultPara).p);
     this.used.add(this.defaultPara);
     this.out.push({
-      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: np.before, spaceAfter: np.after, ...carry, section: carry.section ?? this.takeBreak() }),
+      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: np.before, spaceAfter: np.after, ...carry, marks: this.tableMarks(carry.marks), section: carry.section ?? this.takeBreak() }),
       runs: ctx.pieces[0].runs, mark: this.runStyle(normal), style: 'Normal', contextual: false, table: true, ...this.takeCellNums(),
     });
   }
@@ -4035,7 +4049,7 @@ class DocxReader {
     this.emitObject(ctx, { kind: 'table', table }, normal);
     this.used.add(this.defaultPara);
     this.out.push({
-      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: 0, spaceAfter: 0, section: this.takeBreak() }),
+      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: 0, spaceAfter: 0, marks: this.tableMarks(), section: this.takeBreak() }),
       runs: ctx.pieces[0].runs, mark: this.runStyle(normal), style: 'Normal', contextual: false, table: true, ...this.takeCellNums(),
     });
     this.cellNums = outerNums;

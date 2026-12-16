@@ -223,8 +223,16 @@ export function wordTheme(d: DocDesign | undefined): WorkbookTheme | null {
   return { name: d.theme ?? f?.name ?? c?.name ?? 'Chemweave', major: f?.heading ?? office.major, minor: f?.body ?? office.minor, colors };
 }
 
+/** The paragraph before paragraph `i` that ListCounter counts from: the one before it, past the continuation paragraphs of a list item (which leave the count as it is). */
+function itemBefore(ps: readonly (ParaStyle | undefined)[], i: number): ParaStyle | undefined {
+  let j = i - 1;
+  while (j > 0 && ps[j]?.list && ps[j]?.cont) j--;
+  return ps[j];
+}
+
 export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise<Uint8Array> {
-  return new DocxWriter(pruneObjects(t), deps, deps.pages?.(t)).write(title);
+  // (both asked about the document as given: what they know it by is not the copy the writer works on)
+  return new DocxWriter(pruneObjects(t), deps, deps.pages?.(t), deps.pageCount?.(t)).write(title);
 }
 
 /**
@@ -359,7 +367,10 @@ class DocxWriter {
     if (info?.start) return this.newList(key, p.startAt);
     if (p.cont || info?.n !== (p.startAt ?? 1)) return cur;
     if ((p.startAt !== undefined || p.restart) && cur > 0 && this.numKeys[cur - 1] === key) return this.addNum(key, false, { level, value: p.startAt ?? 1 });
-    if (level > 0 && !before?.list) return this.newList(key, p.startAt ?? 1, level);
+    // a level further in that starts counting here, with the item before it not a numbered one of this list (a bullet, other text,
+    // another kind of number): Word would go on counting that level from where the list left it, while ListCounter counts it afresh;
+    // after a numbered item of this list (any level) the two agree, Word starts the levels further in again after each item of an outer one
+    if (level > 0 && !(before?.list === 'number' && (before.scheme ?? '') === (p.scheme ?? '') && ((before.level ?? 0) < level || (before.numType ?? '') === (p.numType ?? '')))) return this.newList(key, p.startAt ?? 1, level);
     return cur;
   }
 
@@ -454,11 +465,12 @@ class DocxWriter {
     return id;
   }
 
-  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[]) {
+  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
-    // (the page numbers are labels, as the numbers are formatted: "iii", "S-3": the count is not the largest of them)
-    const counted = deps.pageCount?.(t) ?? (pages ? pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length : undefined);
+    // (the page numbers are labels, as the numbers are formatted: "iii", "S-3": without the count, the changes of label, or a
+    // plain number's own value where a paragraph spans pages and so skips some, whichever is more)
+    const counted = pageCount ?? (pages ? Math.max(pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0) : undefined);
     this.shown = fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted));
     this.charStyles = charStylesOf(t);
     for (const o of Object.values(t.objects)) {
@@ -629,7 +641,7 @@ class DocxWriter {
         return `<w:font w:name="${xml(family)}"><w:charset w:val="00"/><w:family w:val="auto"/><w:pitch w:val="variable"/>${parts.map((p) => p.xml).join('')}</w:font>`;
       });
       const table = own
-        ? own.xml.replace(/<\/w:fonts>\s*$/, `${fonts.join('')}</w:fonts>`)
+        ? own.xml.replace(/<\/w:fonts>\s*$/, () => `${fonts.join('')}</w:fonts>`)
         : `${HEAD}<w:fonts xmlns:w="${W_NS}" xmlns:r="${NS.r}">${fonts.join('')}</w:fonts>`;
       pkg.add(FT, table, DOCX_CT.fontTable);
       if (embed.length || own?.embeds) pkg.add('word/settings.xml', settings(true), DOCX_CT.settings);
@@ -711,7 +723,7 @@ class DocxWriter {
       // holding Word's clearing break (docx-read.ts isClearPara; not before a table, which Word can't clear so)
       if (ps.clear && p > 0) { out.push(CLEAR_PARA); lastWasTable = false; plain = null; }
       // numbered lists: a new Word list where our numbers start again
-      listNum = this.numberedList(ps, lists[p], paras[p - 1], listNum);
+      listNum = this.numberedList(ps, lists[p], itemBefore(paras, p), listNum);
       // the number shown here, which an item of a list kept from the file must get from Word too (G2-13)
       this.shownN = ps.list === 'number' && !ps.cont ? lists[p]?.n : undefined;
       // a bibliography: its entries as paragraphs of their own, with any text round it in paragraphs before and after
@@ -1400,7 +1412,7 @@ class DocxWriter {
       this.pkg.add(`word/${name}`, `${HEAD}<w:${tag}s ${PART_NS}>${out.join('')}</w:${tag}s>`, end ? DOCX_CT.endnotes : DOCX_CT.footnotes);
       settings += `<w:${tag}Pr><w:${tag} w:id="-1"/><w:${tag} w:id="0"/></w:${tag}Pr>`;
     }
-    if (dropped) this.deps.warn?.(`${dropped} picture${dropped === 1 ? ' or object was' : 's or objects were'} in footnotes or endnotes left out: Word notes keep only text and citations here.`);
+    if (dropped) this.deps.warn?.(`${dropped} ${dropped === 1 ? 'picture or object in footnotes or endnotes was' : 'pictures or objects in footnotes or endnotes were'} left out: Word notes keep only text and citations here.`);
     return settings;
   }
 
@@ -1648,7 +1660,7 @@ class DocxWriter {
     const info = listInfo(ps);
     let cur = 0;
     return ps.map((p, i) => {
-      cur = this.numberedList(p, info[i], ps[i - 1], cur);
+      cur = this.numberedList(p, info[i], itemBefore(ps, i), cur);
       return { num: cur, n: p.list === 'number' && !p.cont ? info[i]?.n : undefined };
     });
   }
@@ -2111,7 +2123,7 @@ class DocxWriter {
             continue;
           }
           const cps = { ...ps[i], align: ps[i]?.align ?? ca };
-          cellList = this.numberedList(cps, shownHere[i], ps[i - 1], cellList);
+          cellList = this.numberedList(cps, shownHere[i], itemBefore(ps, i), cellList);
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
           if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
           else paras.push(await this.paragraph(main, cps, pr, cellList));
@@ -2414,6 +2426,8 @@ class DocxWriter {
     const writtenIds = new Set([...written].map((k) => k.slice(k.indexOf(':') + 1)));
     for (const k of t.kept?.styles ?? []) {
       if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) continue;
+      // (and two kept styles with one id are one: the first is written)
+      writtenIds.add(k.id);
       const lk = k.type === 'character' ? /<w:link w:val="([^"]*)"\/>/.exec(k.xml) : null;
       const x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
       out.push(keptStyleXml(x, this.keptNumIds));

@@ -12,6 +12,7 @@ import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf } from './min-max';
 import { hyperlinkParts } from './field-link';
+import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
 
@@ -781,7 +782,7 @@ class DocReader {
 export function hyperlinkOf(code: string): string | undefined {
   const got = hyperlinkParts(code);
   if (!got) return undefined;
-  const url = got.file.trim();
+  const url = got.file.trim() ? linkFromTarget(got.file) : '';
   return got.mark ? `${url}#${got.mark}` : url;
 }
 

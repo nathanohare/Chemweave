@@ -5,23 +5,27 @@
  * The address and the place in it of a HYPERLINK field's code (Word's field reference, HYPERLINK:
  * the address in quotes or not, \l's place in it, \o's screen tip and \t's frame each with a word of
  * their own, \h, \m and \n with none), or undefined for any other field or a link that goes nowhere.
- * A backslash in a quoted word is doubled in the code and is one here.
+ * Quoted words are kept as they are (a UNC path, "\\server\share", keeps both backslashes), except in
+ * RTF (`rtf`), which doubles a backslash in the code and so reads each pair as one. A switch may have
+ * its quoted word attached (\l"Results"), and words are split on any whitespace.
  */
-export function hyperlinkParts(inst: string): { file: string; mark: string } | undefined {
+export function hyperlinkParts(inst: string, rtf = false): { file: string; mark: string } | undefined {
   const t = inst.trim();
-  if (t.slice(0, 9).toUpperCase() !== 'HYPERLINK') return undefined;
+  if (t.slice(0, 9).toUpperCase() !== 'HYPERLINK' || /\w/.test(t[9] ?? '')) return undefined;
   const words: { text: string; quoted: boolean }[] = [];
   let i = 9;
   while (i < t.length) {
-    if (t[i] === ' ' || t[i] === '\t') { i++; continue; }
+    if (/\s/.test(t[i])) { i++; continue; }
     if (t[i] === '"') {
       const end = t.indexOf('"', i + 1);
       const stop = end < 0 ? t.length : end;
-      words.push({ text: t.slice(i + 1, stop).split('\\\\').join('\\'), quoted: true });
+      const inner = t.slice(i + 1, stop);
+      words.push({ text: rtf ? inner.split('\\\\').join('\\') : inner, quoted: true });
       i = stop + 1;
     } else {
       let j = i;
-      while (j < t.length && t[j] !== ' ' && t[j] !== '\t') j++;
+      // (a switch's quoted word may follow it with no space: \l"Results")
+      while (j < t.length && !/\s/.test(t[j]) && !(t[i] === '\\' && t[j] === '"')) j++;
       words.push({ text: t.slice(i, j), quoted: false });
       i = j;
     }
