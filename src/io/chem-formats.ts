@@ -1615,6 +1615,12 @@ export function queryNotes(s: QueryCounts): string[] {
   ];
 }
 
+/** queryNotes as one sentence ('' when there is nothing to say), as a cell's reading says it. */
+export function queryNoteText(s: QueryCounts): string {
+  const told = queryNotes(s);
+  return told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+}
+
 // ---------------------------------------------------------------- scene → drawing
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };

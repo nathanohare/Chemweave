@@ -183,12 +183,13 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools): Pro
     // the compound), when the drawing has a labeled or neutral structure; in a drawing of only unlabeled
     // ions it is a counter-ion when a larger ion of the opposite charge takes it: that one is the compound)
     const others = structures.some((s) => !!s.label || (!s.charge && s.atoms > 1));
-    const ions = structures.filter((s) => !s.listed && s.charge && !s.label && (others || structures.some((o) => o !== s && o.charge * s.charge < 0 && o.atoms > s.atoms)));
+    // (an ion with an element list is a counter-ion too: the salt it joins is then a query, not taken)
+    const ions = structures.filter((s) => s.charge && !s.label && (others || structures.some((o) => o !== s && o.charge * s.charge < 0 && o.atoms > s.atoms)));
     const used = new Set<Structure>();
     const mains: [string, string, boolean][] = [];
     for (const s of structures) {
       if (ions.includes(s) || (s.atoms <= 1 && !s.charge)) continue;   // (a counter-ion, or a lone atom: a label read as carbon)
-      let molblock = s.molblock;
+      let molblock = s.molblock, listed = !!s.listed;
       if (s.charge && !s.listed) {   // join the nearest unlabeled ions of the opposite charge
         let need = s.charge;
         const frags = [...s.frags];
@@ -197,10 +198,11 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools): Pro
           frags.push(...ion.frags);
           used.add(ion);
           need += ion.charge;
+          if (ion.listed) listed = true;   // (its counter-ion is a query: the salt is not taken, rather than its cation alone)
         }
-        if (frags.length > 1) molblock = molOf(frags, tools) ?? molblock;
+        if (frags.length > 1 && !listed) molblock = molOf(frags, tools) ?? molblock;
       }
-      mains.push([molblock, s.label, !!s.listed]);
+      mains.push([listed ? '' : molblock, s.label, listed]);
     }
     // its picture only for a drawing of just this one structure, with no text or arrows
     const plain = mains.length === 1 && isPlain(cdxml);
@@ -239,12 +241,14 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
     const cands = byLabel.get(c.cid) ?? [];
     let chosen: Drawn | null = null, note = '';
     if (cands.length) {
-      const rank = (d: Drawn): [number, number, number] => [fits(d, want) ? 0 : 1, own.has(d.drawing) ? 0 : 1, d.drawing];
-      chosen = [...cands].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
+      // (a drawing with an element list comes last: a drawn structure with the label is taken before it)
+      const rank = (d: Drawn): [number, number, number, number] => [d.listed ? 1 : 0, fits(d, want) ? 0 : 1, own.has(d.drawing) ? 0 : 1, d.drawing];
+      chosen = [...cands].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3]; })[0];
       note = `from the ChemDraw drawing labeled “${c.cid}”`;
       const others = new Set(cands.map((d) => d.key));
       others.delete(chosen.key);
-      if (others.size) c.warnings.push(`“${c.cid}” labels ${others.size + 1} different structures in the SI's drawings; the one that fits its HRMS formula (or is next to its text) was taken. Check it.`);
+      // (none was taken when the one chosen has an element list: the warning below says so)
+      if (others.size && !chosen.listed) c.warnings.push(`“${c.cid}” labels ${others.size + 1} different structures in the SI's drawings; the one that fits its HRMS formula (or is next to its text) was taken. Check it.`);
     } else {
       const mine = drawn.filter((d) => own.has(d.drawing) && (!d.label || d.label === c.cid));
       if (mine.length === 1 && mine[0].alone) { chosen = mine[0]; note = 'from the ChemDraw drawing next to its text'; }

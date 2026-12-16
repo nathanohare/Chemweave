@@ -899,15 +899,16 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
 /**
  * `sel` with the text tied to a structure that goes whole with it: Delete takes such text with its
  * structure (refitAttached), so Cut copies it too, and Paste brings it back with the structure.
- * Text tied to a structure that keeps some of its atoms stays, as Delete leaves it.
+ * Text tied to a structure that keeps some of its atoms stays, as Delete leaves it: also the atoms
+ * `kept`, which Delete keeps though they are selected (a bond Shift+clicked out of the selection).
  */
-export function withTiedText(doc: Doc, sel: Selection): Selection {
+export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number>): Selection {
   if (!sel.atoms.size) return sel;
   let out: Selection | null = null;
   for (const c of doc.captions.values()) {
     if (!c.attach || sel.captions.has(c.id)) continue;
     const atoms = attachedAtoms(doc, c.attach);
-    if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id))) continue;
+    if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !kept?.has(id))) continue;
     out ??= { atoms: sel.atoms, bonds: sel.bonds, captions: new Set(sel.captions), arrows: sel.arrows, shapes: sel.shapes };
     out.captions.add(c.id);
   }

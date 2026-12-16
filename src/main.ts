@@ -359,7 +359,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToSave, molNoteSentences, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -1524,7 +1524,8 @@ async function cut(): Promise<void> {
   // (with every part of a compound object in it, a diagram's structures and their linked text
   // too, tied text and a Smart Scheme species' steps: what Delete takes, so nothing is deleted
   // that wasn't copied; coordinators #796, from #350; editor.cutTargets)
-  const picked = editor.sel;
+  // (the selection as it is now: a Shift+click while the copy is made changes editor.sel in place)
+  const now = editor.sel, picked = { atoms: new Set(now.atoms), bonds: new Set(now.bonds), captions: new Set(now.captions), arrows: new Set(now.arrows), shapes: new Set(now.shapes) };
   const { took: s, smart } = editor.cutTargets();
   // (Smart Scheme species none of which can go: Delete says why)
   if (smart && !s.atoms.size && !s.captions.size && !s.shapes.size && !s.arrows.size) { editor.deleteSelection(); return; }
@@ -1552,8 +1553,13 @@ async function cut(): Promise<void> {
   if (smart) {
     // (taken out as Delete takes them: the scheme joins up)
     editor.selectWithNotes({ atoms: keep(picked.atoms, doc.atoms), bonds: keep(picked.bonds, doc.bonds), captions: keep(picked.captions, doc.captions), arrows: new Set(), shapes: keep(picked.shapes, doc.shapes) }, null);
-    editor.deleteSelection();
-    flash(msg.replace(/^Copied/, 'Cut') + kept);
+    // (only when Remove Species now takes nothing that wasn't copied: the scheme can change while the copy is made)
+    const again = editor.cutTargets();
+    const within = (['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const).every((k) => [...again.took[k]].every((id) => took[k].has(id)));
+    if (!again.smart || !within) { flash(CUT_KEPT_TEXT.changed, 6000); return; }
+    // (with why a species stayed, said after what was cut rather than replaced by it)
+    const why = editor.cutSpecies();
+    flash(msg.replace(/^Copied/, 'Cut') + kept + (why ? ` ${why}` : ''), why ? 6000 : undefined);
     return;
   }
   editor.selectWithNotes({ atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) }, notes);
@@ -1624,7 +1630,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     editor.changed();
     await keepPasteInside();
     // (a picture with its drawing inside: the message offers the picture itself, where the drawing went; not when another tab has come to the front meanwhile)
-    if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, done.note);
+    if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);
   } else if (got.kind === 'text') await pasteText(got.text, got.html);
   else if (got.kind === 'picture') placePicture(got.bytes, got.mime, null);
   else if (got.kind === 'table') pasteTable(got.rows);
@@ -1634,7 +1640,8 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
 /** A structure pasted into a Smart Scheme's dashed species box: a drawing, a SMILES string or a molfile. */
 async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
   let drawing: Doc | null = null, leftOutNote = '';
-  if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { fitPasted(got.doc, doc.style); drawing = got.doc; }
+  // (a ChemDraw copy's element lists are said, as a paste elsewhere on the page says them)
+  if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { leftOutNote = pastedElementListNote(got.doc); fitPasted(got.doc, doc.style); drawing = got.doc; }
   else if (got.kind === 'text') {
     const here = sameDrawing('The structure');
     // (an engine that stopped, or a structure too big for it, is said; the box is left as it was)
@@ -5549,10 +5556,12 @@ const nameDialog = new NameDialog(async (name, closed) => {
   if (here.left() || closed()) return null;
   if ('error' in got) return got;
   const c = pasteCentre();
+  // (a typed molfile's atom lists and query bonds are said, as a spreadsheet cell says them)
+  const query: QueryCounts = {};
   try {
     let ids: number[] = [];
     doc.edit('Structure from Name or SMILES', () => {
-      ids = addNamed(got, c.x, c.y);
+      ids = addNamed(got, c.x, c.y, doc, query);
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
@@ -5560,7 +5569,9 @@ const nameDialog = new NameDialog(async (name, closed) => {
   } catch (err) {
     return { error: String(err) };
   }
-  if (got.warnings.length) flash('Note: ' + got.warnings.join(' '), 9000);
+  const told = queryNoteText(query);
+  const said = told ? [...got.warnings, told] : got.warnings;
+  if (said.length) flash('Note: ' + said.join(' '), 9000);
   return null;
 }, () => !namesReady);
 
@@ -10894,7 +10905,7 @@ function noteOnTop(m: string, win?: Element): void {
 }
 
 /** A SMILES string, molfile or name as a drawing, for a cell. */
-async function textToStructure(text: string, style: DocStyle, smilesOnly = false): Promise<{ contents: Contents; notes: string[] } | { error: string }> {
+async function textToStructure(text: string, style: DocStyle, smilesOnly = false): Promise<{ contents: Contents; notes: string[]; query?: { counts: QueryCounts; note: string } } | { error: string }> {
   const t = text.trim();
   if (!t) return { error: 'Type a name or SMILES.' };
   if (!chem.ready) return { error: engineDownText() };
@@ -10921,8 +10932,9 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   } catch (err) {
     return { error: String(err) };
   }
-  const told = queryNotes(query);
-  return { contents: d.contents(), notes: told.length ? [...got.warnings, `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.`] : got.warnings };
+  // (with the counts and their note apart, for a column of names to add up: sheet-mode.ts)
+  const note = queryNoteText(query);
+  return { contents: d.contents(), notes: note ? [...got.warnings, note] : got.warnings, ...(note ? { query: { counts: query, note } } : {}) };
 }
 
 // the New Spreadsheet window's pictures draw their example SMILES as structures
@@ -18648,8 +18660,10 @@ function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; tex
   // (not what is hidden: the person can't see it, so it isn't counted or gone to)
   return shownProblems(doc, list);
 }
-/** How many problems were chosen to be ignored (not counting those on what is hidden, as drawingProblems doesn't). */
-const ignoredProblems = (): number => shownProblems(doc, [...checks.ignored(), ...[...doc.captions.values()].filter((c) => c.ignoreWarnings).map((c) => ({ kind: 'caption' as const, id: c.id }))]).length;
+/** The problems chosen to be ignored (not those on what is hidden, as drawingProblems leaves them out). */
+const ignoredShown = () => shownProblems(doc, [...checks.ignored(), ...[...doc.captions.values()].filter((c) => c.ignoreWarnings).map((c) => ({ kind: 'caption' as const, id: c.id }))]);
+/** How many problems were chosen to be ignored (not counting those on what is hidden). */
+const ignoredProblems = (): number => ignoredShown().length;
 
 /** The Warnings panel and the tip shown when pointing at a problem. Runs after each paint. */
 function updateWarnings(): void {
@@ -18725,10 +18739,14 @@ function updateWarnings(): void {
     });
   }
   $('#w-unignore')?.addEventListener('click', () => {
+    // (only those counted: what is hidden keeps being ignored, as it is left out of the count)
+    const which = ignoredShown();
     doc.edit('Show Ignored Warnings', () => {
-      for (const id of checks.atoms.keys()) if (doc.atoms.get(id)?.ignoreWarnings) doc.updateAtom(id, { ignoreWarnings: false });
-      for (const id of checks.bonds.keys()) if (doc.bonds.get(id)?.ignoreWarnings) doc.updateBond(id, { ignoreWarnings: false });
-      for (const c of doc.captions.values()) if (c.ignoreWarnings) doc.updateCaption(c.id, { ignoreWarnings: undefined });
+      for (const w of which) {
+        if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: false });
+        else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: false });
+        else doc.updateCaption(w.id, { ignoreWarnings: undefined });
+      }
     });
     editor.changed();
   });
@@ -18753,7 +18771,10 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
     let n = 0;
     for (const id of usedObjects(t.document.t)) {
       const o = t.document.t.objects[id];
-      if (o?.kind === 'drawing' && o.contents.atoms.length) out.push({ where: `Drawing ${++n}`, doc: docFor(o.contents, t.document.t.drawingStyle) });
+      // (not a drawing hidden in the Selection Pane: the person can't see it; the others keep their numbers)
+      if (o?.kind !== 'drawing' || !o.contents.atoms.length) continue;
+      const k = ++n;
+      if (!o.float?.hidden) out.push({ where: `Drawing ${k}`, doc: docFor(o.contents, t.document.t.drawingStyle) });
     }
   } else if (t.book) {
     for (const sh of t.book.sheets) for (const [key, c] of sh.cells) if (c.structure) out.push({ where: `${sh.name}!${cellName(rowOf(key), colOf(key))}`, doc: docFor(c.structure.contents, t.book.drawingStyle) });

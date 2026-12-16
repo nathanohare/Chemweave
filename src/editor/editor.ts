@@ -92,7 +92,8 @@ import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './a
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
-import { withCompoundParts } from './compound-parts';
+import { pinnedTo, withCompoundParts } from './compound-parts';
+import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
@@ -1776,8 +1777,13 @@ export class Editor {
             if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) what.atoms.add(a);
           }
           d.stay = new Set(doc.atoms.keys());
-          // (with the text tied to those structures, a label or caption, as Cut takes it)
-          const part = extractDrawing(this.doc, withTiedText(doc, what));
+          // (with everything the copy takes, a frame's members too, and what is stuck to those atoms:
+          // a circled charge sign, lone pair or pinned arrow, and the text tied to those structures,
+          // a label or caption, as Cut takes it)
+          const ids = copiedIds(doc, what), pinned = pinnedTo(doc, ids.atoms);
+          for (const id of pinned.shapes) ids.shapes.add(id);
+          for (const id of pinned.arrows) ids.arrows.add(id);
+          const part = extractDrawing(this.doc, withTiedText(doc, ids));
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
         }
@@ -6191,19 +6197,12 @@ export class Editor {
     const s0 = this.sel, alone = s0.arrows.size === 1 && !s0.atoms.size && !s0.bonds.size && !s0.captions.size && !s0.shapes.size;
     if (a && alone && a.i % 3 === 0 && this.removeBend(a.r.id, a.i)) return;
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
-    if (this.deleteSmartSpecies()) return;
+    if (this.deleteSmartSpecies() !== null) return;
     const doc = this.doc;
     const picked = this.sel, s = asIs ? picked : withCompoundParts(doc, picked);
     // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
     // still selected through their other bonds (those go), unless an atom was picked on its own
-    const kept = new Set<number>();
-    if (this.selNotes?.sel === picked) {
-      for (const id of this.selNotes.out) {
-        const b = doc.bonds.get(id);
-        if (!b || s.bonds.has(id)) continue;
-        for (const a of [b.a1, b.a2]) if (!this.selNotes.own.has(a)) kept.add(a);
-      }
-    }
+    const kept = this.keptByNotes(picked, s);
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
@@ -6217,20 +6216,41 @@ export class Editor {
     this.changed();
   }
 
+  /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
+  private keptByNotes(picked: Selection, s: Selection): Set<number> {
+    const kept = new Set<number>();
+    if (this.selNotes?.sel !== picked) return kept;
+    for (const id of this.selNotes.out) {
+      const b = this.doc.bonds.get(id);
+      if (!b || s.bonds.has(id)) continue;
+      for (const a of [b.a1, b.a2]) if (!this.selNotes.own.has(a)) kept.add(a);
+    }
+    return kept;
+  }
+
   /**
    * Delete with whole species of a Smart Scheme selected (and nothing else): each goes with its
    * step, the arrows join up behind it and the scheme is laid out again, as × in the species list
    * does. A species that can't go (one of the last two, or one other steps join at) stays, with a word why.
    */
-  private deleteSmartSpecies(): boolean {
+  private deleteSmartSpecies(tell = true): string | null {
     const plan = this.smartSpeciesPicked();
-    if (!plan) return false;
+    if (!plan) return null;
     let got = { done: 0, kept: '' };
     this.doc.edit('Remove Species', () => { got = this.removeSpecies(this.doc, this.fullMeasure(), plan.id, plan.refs); });
-    if (got.kept) this.onNotice(got.kept, 6000);
+    if (got.kept && tell) this.onNotice(got.kept, 6000);
     if (got.done) { this.sel = emptySel(); this.sel.shapes.add(plan.id); }
     this.changed();
-    return true;
+    return got.kept;
+  }
+
+  /**
+   * Cut's delete for whole Smart Scheme species selected: Remove Species, as Delete does, giving why
+   * a species stayed ('' when none did) for Cut to say with its own message, or null when the
+   * selection is not such species (nothing is deleted).
+   */
+  cutSpecies(): string | null {
+    return this.deleteSmartSpecies(false);
   }
 
   /** The Smart Scheme whose whole species are selected (and nothing else), with those species, as Delete takes them out (deleteSmartSpecies); null otherwise. */
@@ -6280,9 +6300,16 @@ export class Editor {
       scratch.edit('Remove Species', () => { this.removeSpecies(scratch, this.pageMeasure(scratch), plan.id, plan.refs); });
       const gone = <T>(m: Map<number, T>, there: Map<number, unknown>) => new Set([...m.keys()].filter((k) => !there.has(k)));
       const took: Selection = { atoms: gone(doc.atoms, scratch.atoms), bonds: gone(doc.bonds, scratch.bonds), captions: gone(doc.captions, scratch.captions), arrows: gone(doc.arrows, scratch.arrows), shapes: gone(doc.shapes, scratch.shapes) };
+      // (a Smart Cycle's reagent arrow of a step that stays is drawn again under a new id: it isn't cut)
+      for (const id of [...took.arrows]) {
+        const step = doc.arrows.get(id)?.reagentFor;
+        if (step !== undefined && scratch.arrows.has(step)) took.arrows.delete(id);
+      }
       return { took: withTiedText(doc, took), smart: true };
     }
-    return { took: withTiedText(doc, withCompoundParts(doc, this.sel)), smart: false };
+    // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
+    const all = withCompoundParts(doc, this.sel);
+    return { took: withTiedText(doc, all, this.keptByNotes(this.sel, all)), smart: false };
   }
 
   private erase(h: NonNullable<Hit>): void {
