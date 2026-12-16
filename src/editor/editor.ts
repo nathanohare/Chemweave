@@ -6547,9 +6547,15 @@ export class Editor {
   private gridUnits(): ReturnType<typeof units> {
     const doc = this.doc, m = this.measure();
     const none = !this.hasSelection();
-    // (nothing picked: everything that can be picked, so hidden and locked things stay where they are)
+    // (nothing picked: everything that can be picked, as Select All picks it, so hidden and locked
+    // things stay where they are: a hidden ChemDraw object's structure, or a hidden or locked figure's)
+    const held = none ? figureHeld(doc).locked.atoms : new Set<number>();
     const sel = none
-      ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
+      ? {
+        atoms: new Set(this.structuresLocked ? [] : [...doc.atoms.values()].filter((a) => !oleHidden(a) && !held.has(a.id)).map((a) => a.id)),
+        bonds: new Set(this.structuresLocked ? [] : [...doc.bonds.values()].filter((b) => !bondOleHidden(doc, b) && !held.has(b.a1) && !held.has(b.a2)).map((b) => b.id)),
+        captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)),
+      }
       : this.sel;
     const chosen = joinGroups(doc, units(doc, sel, m));
     // numbers under the chosen structures come along, picked or not
@@ -6714,7 +6720,10 @@ export class Editor {
   /** The structures Clean Up works on: the selected ones, or all of them when no atom is selected. */
   cleanUpTargets(): Set<number>[] {
     const doc = this.doc;
-    const frags = this.sel.atoms.size ? doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : doc.fragments();
+    // (nothing picked: every structure that can be picked, as Select All has it, so a hidden or
+    // locked figure's structure and a hidden ChemDraw object's stay as they are)
+    const held = this.sel.atoms.size ? null : figureHeld(doc).locked.atoms;
+    const frags = held ? doc.fragments().filter((f) => ![...f].some((id) => held.has(id) || oleHidden(doc.atoms.get(id)!))) : doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id)));
     return frags.filter((f) => f.size > 1);
   }
 
@@ -8003,9 +8012,9 @@ export class Editor {
     if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
     // (Esc in a ribbon group dropped down from its button puts the group away, not the selection)
     if (e.key === 'Escape' && target?.closest?.('.rb-popped, .rb-folded')) return;
-    // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down or the
-    // Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
-    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar')) return;
+    // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down, a ribbon
+    // fly-out menu (Align), a ribbon group dropped down from its button or the Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
+    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar, .rb-fly-menu, .rb-popped')) return;
     const chord = chordOf(e);
     if (!chord) return;
     if (this.focalPicking && chord === 'Escape') { e.preventDefault(); this.stopFocalPick(); return; }

@@ -153,8 +153,15 @@ export function sayInWindow(d: Element, text: string, ms = 5000): void {
   const n = note;
   noteTimers.set(n, setTimeout(() => n.remove(), ms));
 }
-/** (a browser that doesn't know :modal: an open window is taken to be modal) */
-const isModal = (d: Element): boolean => { try { return d.matches(':modal'); } catch { return true; } };
+/**
+ * A window opened with showModal(): modal-guard marks every one (is-modal), and :modal says so where
+ * the browser knows it. A tool window opened with show() is not one, even in a browser that doesn't
+ * know :modal (as the keeper's modalOpen reads it).
+ */
+const isModal = (d: Element): boolean => {
+  if (d.classList.contains('is-modal')) return true;
+  try { return d.matches(':modal'); } catch { return false; }
+};
 
 /**
  * Where a point of the window is in `el`, measured now (a file dropped before may have opened a tab

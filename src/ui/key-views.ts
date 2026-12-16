@@ -151,8 +151,13 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       drawStrip();
     });
     form.querySelector('[data-act=home]')!.addEventListener('click', () => { picked = null; void glide(view, SAME_VIEW); drawStrip(); });
+    // the time typed: 0 is the shortest, 0.2 s; one left empty or not a number keeps the last
+    const typedDur = (): number => {
+      const typed = $<HTMLInputElement>('input[name=dur]').value.trim(), n = Number(typed);
+      return Math.max(0.2, Math.min(20, typed !== '' && Number.isFinite(n) ? n : o.dur));
+    };
     form.querySelector('[data-act=play]')!.addEventListener('click', async () => {
-      const secs = Math.max(0.2, Number($<HTMLInputElement>('input[name=dur]').value) || o.dur);
+      const secs = typedDur();
       view = SAME_VIEW;
       show();
       const run = ++playing;
@@ -197,7 +202,7 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       d.close();
-      finish({ views, dur: Math.max(0.2, Math.min(20, Number($<HTMLInputElement>('input[name=dur]').value) || o.dur)), real });
+      finish({ views, dur: typedDur(), real });
     });
     d.showModal();
     requestAnimationFrame(() => { show(); drawStrip(); canvas.focus(); });
