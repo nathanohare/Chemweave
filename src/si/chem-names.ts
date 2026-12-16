@@ -22,8 +22,8 @@ const LOCANT = `[NOSP]${PRIMES}`;
 const RULES: RegExp[] = [
   // N-, N,N-, N,O-, N′-: each letter of the list (the list must end in a hyphen)
   guardedAt(new RegExp(`${LOCANT}(?:,${LOCANT})*(?=-)`, 'g'), startsPrefix),
-  // tert-, sec-, cis-, trans-, o-, m-, p- (in lower case)
-  guardedAt(/(?:tert|sec|cis|trans|o|m|p)(?=-)/g, startsPrefix),
+  // tert-, sec-, cis-, trans-, rac-, rel- (IUPAC 2013, P-93.1.3), o-, m-, p- (in lower case)
+  guardedAt(/(?:tert|sec|cis|trans|rac|rel|o|m|p)(?=-)/g, startsPrefix),
 ];
 /** Brackets of stereodescriptors only: (E), (2E,4Z), (1R,2S), (R*,S*), (S,E), (1r,4r), and locants with a letter or primes: (3aR,7aS), (1′R,2S). */
 const STEREO = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs]\*?(?:,(?:\d+[a-z]?[′″']*)?[RSEZrs]\*?)*)\)/g;
@@ -136,7 +136,8 @@ export function nameItalicStars(name: string): Set<number> {
 /**
  * A systematic name with its first word capitalized, as a compound's title is written:
  * "1-(4-chlorophenyl)ethan-1-ol" → "1-(4-Chlorophenyl)ethan-1-ol", "tert-butyl…" →
- * "tert-Butyl…", "(R)-1-phenyl…" → "(R)-1-Phenyl…". Locants, stereodescriptors and italic
+ * "tert-Butyl…", "(R)-1-phenyl…" → "(R)-1-Phenyl…", "rac-(2R)-2-aminopropanoic acid" →
+ * "rac-(2R)-2-Aminopropanoic acid". Locants, stereodescriptors and italic
  * prefixes stay as they are.
  */
 export function capitalizeName(name: string): string {

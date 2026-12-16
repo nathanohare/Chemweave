@@ -107,6 +107,7 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
 /** A drawing's structures as SMILES (for a picture's alt text), or null when it has none or a label isn't read as chemistry. */
 export async function drawingSmilesWith(d: Doc, molToSmiles: (molblock: string) => Promise<string | null>): Promise<string | null> {
   if (!d.atoms.size) return null;
-  const { molblock, unknownLabels } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) });
+  // (with its and/or stereo groups and Rac or Rel flag: a racemate's alt text is not one enantiomer's)
+  const { molblock, unknownLabels } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d), enhanced: true });
   return unknownLabels.length ? null : molToSmiles(molblock);
 }

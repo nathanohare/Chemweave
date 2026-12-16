@@ -96,7 +96,7 @@ describe('the drawing checks (G5-28, R03)', () => {
     expect(whyNot('crop', { ...plenty, pictures: 2 })).toBe(WHY.cropOne);
     // Arrange works on the whole drawing when nothing is selected; Copy copies nothing then (the
     // maintainer's decision, 2026-12-16)
-    expect(whyNot('copy', { ...nothing, empty: false })).toBe(WHY.copy);
+    expect(whyNot('copy', { ...nothing, empty: false })).toBe(WHY.copySelect);
     expect(whyNot('arrange-grid', { ...nothing, empty: false })).toBeNull();
     expect(whyNot('arrange-grid', { ...plenty, count: 1 })).toBe(WHY.grid);
     // a command with no check here

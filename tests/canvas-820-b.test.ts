@@ -201,7 +201,7 @@ describe('undo names', () => {
     // (scratch drawings that are never undone: an R group or polymer expanded, a format favorite's sample)
     const SCRATCH = new Set(['r', 'expand', 'look']);
     // (Excel's own name for the command, hyphen and all)
-    const OFFICE = new Set(['Pick From Drop-down List']);
+    const OFFICE = new Set(['Pick From Drop-down List', 'Multi-level Category Labels']);
     // the calls that take an undo name, and where: doc.edit('…', …), a sheet's editSheet(s, '…', …), a
     // document's ed.update(t, '…'), insertObject(o, '…'), setTable(id, t, '…'), the Style panel's
     // set('…', …) and so on; anywhere in src, or (for names this short) only in src/ui
