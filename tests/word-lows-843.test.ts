@@ -6,14 +6,19 @@
 // Part 1 (w:vanish 17.3.2.41, w:numPr 17.9.18) and its field reference (HYPERLINK, NUMPAGES); RTF's
 // are RTF 1.9.1 (\page, \ansicpgN, \levelstartatN).
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
+
+// (loaded when the tests run: the shared field reader is new, and this file must load on the code before it)
+let hyperlinkParts: typeof import('../src/io/field-link')['hyperlinkParts'];
+const FIELD_LINK = '../src/io/field-link';
+/** The shared field reader, loaded in the describe blocks that use it. */
+const loadFieldLink = async () => { hyperlinkParts = ((await import(/* @vite-ignore */ FIELD_LINK)) as typeof import('../src/io/field-link')).hyperlinkParts; };
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import { hyperlinkOf, readDoc } from '../src/io/doc-binary';
 import { hyperlinkOf as rtfHyperlinkOf } from '../src/io/rtf';
-import { hyperlinkParts } from '../src/io/field-link';
 import { woffToSfnt } from '../src/io/font-embed';
 import { readFileSync } from 'node:fs';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
@@ -331,7 +336,23 @@ describe('HYPERLINK fields: switches in any order', () => {
   });
 });
 
+describe('HYPERLINK fields: through each reader', () => {
+  it('RTF and .docx: a longer word that only starts with HYPERLINK is no link', async () => {
+    expect(rtfHyperlinkOf('HYPERLINK2 "https://example.org/a"')).toBeUndefined();
+    const field = (instr: string, text: string) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${instr} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${text}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const { doc } = await readDocx(docxFile(`<w:p>${field('HYPERLINKS "https://example.org/a"', 'Not a link')}</w:p>`));
+    expect(doc.runs.find((r) => r.text === 'Not a link')?.link).toBeUndefined();
+  });
+  it('RTF and .docx: a field split over lines is read', async () => {
+    expect(rtfHyperlinkOf('HYPERLINK\r\n"https://example.org/a"')).toBe('https://example.org/a');
+    const field = `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">HYPERLINK\n\\l\n"Results"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Split</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const { doc } = await readDocx(docxFile(`<w:p>${field}</w:p>`));
+    expect(doc.runs.find((r) => r.text === 'Split')?.link).toBe('#Results');
+  });
+});
+
 describe('HYPERLINK fields: reading the code', () => {
+  beforeAll(loadFieldLink);
   it('splits words on any whitespace, a line break included', () => {
     expect(hyperlinkParts('HYPERLINK\r\n"https://example.org/a"\r\n\\l\n"Results"')).toEqual({ file: 'https://example.org/a', mark: 'Results' });
     expect(hyperlinkOf('HYPERLINK\n\\o\r"A tip"\n"https://example.org/a"')).toBe('https://example.org/a');
