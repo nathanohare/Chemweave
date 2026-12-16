@@ -383,17 +383,15 @@ export function percentData(data: SeriesData[]): SeriesData[] {
 }
 
 /**
- * A 100% stacked chart's value axis: in percent unless given a format of its own, its bounds and
- * unit kept only where they are shares (0 to 1, as Excel keeps them): one set for the values
- * before the chart was made 100% would squash it.
+ * A 100% stacked chart's value axis: in percent unless given a format of its own, each of its
+ * bounds and unit kept only where it is a share (0 to 1, as Excel keeps them): one set for the
+ * values before the chart was made 100% would squash it. The same axis is drawn here and saved
+ * (xlsx-chart.ts chartXml).
  */
 export function percentAxis(a: ChartAxis): ChartAxis {
-  const share = (v: number | undefined) => v === undefined || Math.abs(v) <= 1 + 1e-9;
+  const share = (v: number | undefined): v is number => v !== undefined && Math.abs(v) <= 1 + 1e-9;
   const { min, max, step, ...rest } = a;
-  return {
-    ...rest, numFmt: a.numFmt ?? '0%',
-    ...(share(min) && share(max) && share(step) ? { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), ...(step !== undefined ? { step } : {}) } : {}),
-  };
+  return { ...rest, numFmt: a.numFmt ?? '0%', ...(share(min) ? { min } : {}), ...(share(max) ? { max } : {}), ...(share(step) ? { step } : {}) };
 }
 
 /**

@@ -142,12 +142,11 @@ export class SheetCharts {
 
   setKind(k: ChartKind): void {
     this.patch((c) => {
-      // (stacked and 100% stacked only where the new kind stacks: a line is drawn and saved unstacked)
-      const out: Chart = canStack(k) ? { ...c, kind: k } : withStacking({ ...c, kind: k }, false, false);
+      const out = withKind(c, k);
       if (k === 'pie' && c.legend === 'none') out.legend = 'right';
       if (k !== 'pie' && c.kind === 'pie' && c.series.length === 1) out.legend = 'none';
       // (a pie has no axes, so its grid setting is left as it was and comes back with the next kind)
-      out.y = { ...c.y, grid: c.y.grid ?? true };
+      out.y = { ...out.y, grid: out.y.grid ?? true };
       return out;
     }, 'Chart Type');
   }
@@ -656,6 +655,19 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
   const k = c.kind === 'bar' ? 'x' : 'y';
   const { min: _min, max: _max, step: _step, ...axis } = out[k];
   return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' ? undefined : axis.numFmt }) };
+}
+
+/**
+ * A chart made another kind, stacked and 100% stacked only where the new kind stacks (a line is
+ * drawn and saved unstacked). A 100% stacked chart's value axis is set again (withStacking) where
+ * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
+ * the other axis (bars made columns, or columns bars).
+ */
+export function withKind(c: Chart, k: ChartKind): Chart {
+  if (!canStack(k)) return { ...withStacking(c, false, false), kind: k };
+  const pct = !!c.stacked && !!c.percent;
+  if (!pct || (c.kind === 'bar') === (k === 'bar')) return { ...c, kind: k };
+  return withStacking({ ...withStacking(c, true, false), kind: k }, true, true);
 }
 
 /**

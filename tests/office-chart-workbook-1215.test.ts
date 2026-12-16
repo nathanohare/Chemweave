@@ -25,6 +25,7 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { checkedOwn } from '../src/document/own-clip';
 import { withFileBook } from '../src/io/office-chart';
+import { nativeDrawing, nativeDrawingText } from '../src/io/clipboard';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
 const deps: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
@@ -195,6 +196,25 @@ describe('a chart\'s kept workbook goes only into Word and PowerPoint files (rev
     const again = [...readCdxml(planted).doc.shapes.values()].find((x) => x.chart);
     expect(again?.chart).toBeDefined();
     expect(again?.chart?.book).toBeUndefined();
+  });
+
+  // (review: a drawing's copy carried the workbook, up to 32 MB, and took one back from what was pasted)
+  it('is not put on the clipboard with a drawing, nor taken from a drawing pasted from it', async () => {
+    const box = await keptBox();
+    const doc = new Doc();
+    doc.edit('chart', () => doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 300, y2: 300, src: 'data:image/png;base64,AA==', chart: box }));
+    const text = nativeDrawingText(doc);
+    // (an .xlsx is a zip: its base64 starts UEsDB)
+    expect(text).not.toContain('UEsDB');
+    expect([...nativeDrawing(text)!.shapes.values()].find((x) => x.chart)?.chart?.cells).toEqual(box.cells);
+    // and a clipboard text that has one (written by hand) does not bring it in
+    const j = JSON.parse(text) as { contents: { shapes: { chart?: object }[] } };
+    j.contents.shapes = j.contents.shapes.map((x) => (x.chart ? { ...x, chart: { ...x.chart, book: { xlsx: 'UEsDBAo=', key: 'x' } } } : x));
+    const planted = [...nativeDrawing(JSON.stringify(j))!.shapes.values()].find((x) => x.chart);
+    expect(planted?.chart?.cells).toEqual(box.cells);
+    expect(planted?.chart && 'book' in planted.chart).toBe(false);
+    // (nor does the drawing itself lose it)
+    expect([...doc.shapes.values()].find((x) => x.chart)?.chart?.book?.xlsx).toBeTruthy();
   });
 
   it('is not taken from a document copy pasted from the clipboard', async () => {

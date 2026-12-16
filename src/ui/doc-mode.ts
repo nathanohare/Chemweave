@@ -2361,9 +2361,10 @@ export class DocumentMode {
     // (comments stay with the words they are on: a copy doesn't bring them)
     const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
     const from = this.docKey(f);
-    this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
-    // (a chart's kept workbook stays in this window's copy: the clipboard's is without it, withoutBook)
-    const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart?.book ? { ...o, chart: withoutBook(o.chart) } : o]));
+    // (a chart's kept workbook is left off the copy, withoutBook: a pasted chart is the same however
+    // it is pasted, from the clipboard's text, this window's copy or its picture)
+    const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
+    this.clip = { text: plain, runs, paras: sel.paras, objects: posted, references, from };
     this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from });
     try { e.clipboardData.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes

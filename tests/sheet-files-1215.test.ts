@@ -284,8 +284,52 @@ describe('100% stacked charts (coordinators #774)', () => {
     const on = withStacking(set, true, true);
     expect([on.y.min, on.y.max, on.y.step]).toEqual([undefined, undefined, undefined]);
     // (and drawing one that has them leaves them out; shares, as Excel keeps them, stay)
-    expect(percentAxis({ min: 0, max: 60 })).toEqual({ numFmt: '0%' });
+    expect(percentAxis({ min: 0.2, max: 60 })).toEqual({ min: 0.2, numFmt: '0%' });
     expect(percentAxis({ min: 0, max: 0.8, numFmt: '0.0%' })).toEqual({ min: 0, max: 0.8, numFmt: '0.0%' });
+  });
+
+  // (review: only the bound that is not a share is left out, the others kept)
+  it('drops only the axis bounds that are not shares', () => {
+    expect(percentAxis({ min: 0, max: 100, step: 0.25 })).toEqual({ min: 0, step: 0.25, numFmt: '0%' });
+    expect(percentAxis({ min: -5, max: 1, step: 10 })).toEqual({ max: 1, numFmt: '0%' });
+  });
+
+  // (review: a maximum of 100 was written as it was, and Excel ran the shares' axis to 10000%)
+  it('writes for Excel the value axis it draws, without bounds that are not shares', () => {
+    const { wb, chart } = stackedBook();
+    const pct: Chart = { ...chart, percent: true, y: { ...chart.y, min: 0, max: 100, step: 20 } };
+    const out = chartXml(pct, chartData(wb, wb.sheet, pct));
+    const valAx = out.slice(out.indexOf('<c:valAx>'), out.indexOf('</c:valAx>'));
+    expect(valAx).toContain('<c:min val="0"/>');
+    expect(valAx).not.toContain('<c:max ');
+    expect(valAx).not.toContain('<c:majorUnit ');
+    // (shares stay, as Excel keeps them)
+    const shares: Chart = { ...pct, y: { ...chart.y, max: 0.8, step: 0.2 } };
+    const out2 = chartXml(shares, chartData(wb, wb.sheet, shares));
+    expect(out2).toContain('<c:max val="0.8"/>');
+    expect(out2).toContain('<c:majorUnit val="0.2"/>');
+    // (a chart that is not 100% stacked keeps its bounds as they are)
+    expect(chartXml({ ...pct, percent: undefined }, chartData(wb, wb.sheet, pct))).toContain('<c:max val="100"/>');
+  });
+
+  // (review: the value axis's percent settings stayed when 100% went with a change of chart type,
+  // and a bar chart's, on its x axis, were looked for on the new kind's axis)
+  it('sets the value axis again when a change of chart type takes 100% away', () => {
+    const { wb, chart } = stackedBook();
+    const col = settings({ ...chart, percent: true, y: { ...chart.y, numFmt: '0%', min: 0, max: 1, grid: false } }, wb);
+    col.charts.setKind('line');
+    expect([col.chart.y.min, col.chart.y.max, col.chart.y.numFmt]).toEqual([undefined, undefined, undefined]);
+    expect(col.chart.y.grid).toBe(false);
+    const bar = settings({ ...chart, kind: 'bar', percent: true, x: { ...chart.x, numFmt: '0%', min: 0, max: 1 }, y: { ...chart.y, min: 5, max: 50 } }, wb);
+    bar.charts.setKind('line');
+    expect([bar.chart.x.min, bar.chart.x.max, bar.chart.x.numFmt]).toEqual([undefined, undefined, undefined]);
+    expect([bar.chart.y.min, bar.chart.y.max]).toEqual([5, 50]);
+    // (bars made columns stay 100%: the percent settings move from the x axis to the y axis's own)
+    const bc = settings({ ...chart, kind: 'bar', percent: true, x: { ...chart.x, numFmt: '0%', min: 0, max: 1 }, y: { ...chart.y, min: 5, max: 50 } }, wb);
+    bc.charts.setKind('column');
+    expect(bc.chart.percent).toBe(true);
+    expect([bc.chart.x.min, bc.chart.x.max, bc.chart.x.numFmt]).toEqual([undefined, undefined, undefined]);
+    expect([bc.chart.y.min, bc.chart.y.max]).toEqual([undefined, undefined]);
   });
 
   it('tells Excel its value axis is in percent', () => {

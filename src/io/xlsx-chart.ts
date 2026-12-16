@@ -10,7 +10,7 @@ import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
-import { textRuns } from '../render/chart-draw';
+import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
 export const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -240,9 +240,10 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   const sizePt = (c.fontSize ?? 12) * 0.75;
   const all = (k: SerKind) => c.series.map((s, i) => serXml(c, s, i, data[i], k)).join('');
   const grouping = c.stacked ? (c.percent ? 'percentStacked' : 'stacked') : c.kind === 'column' || c.kind === 'bar' ? 'clustered' : 'standard';
-  // (a 100% stacked chart's value axis in percent, as drawn here, unless it has a format of its own:
-  // with the source's format Excel would show the shares as 0 to 1)
-  const pctAxis = (a: ChartAxis): ChartAxis => (c.stacked && c.percent && (c.kind === 'column' || c.kind === 'bar' || c.kind === 'area') && !a.numFmt ? { ...a, numFmt: '0%' } : a);
+  // (a 100% stacked chart's value axis as drawn here, percentAxis: in percent unless it has a format
+  // of its own, as with the source's format Excel would show the shares as 0 to 1; and bounds only
+  // where they are shares, as a maximum of 100 would run Excel's axis to 10000%)
+  const pctAxis = (a: ChartAxis): ChartAxis => (percentStacked(c) ? percentAxis(a) : a);
   const ax = `${v('axId', 101)}${v('axId', 102)}`;
   let plot = '';
   switch (c.kind) {
