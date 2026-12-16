@@ -9,6 +9,9 @@ import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin }
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
+// (design/diagrams imports this file too: only its functions are used here, when called, so the
+// cycle is harmless)
+import { diagramContents } from '../design/diagrams';
 
 export interface Selection {
   atoms: Set<number>;
@@ -120,7 +123,7 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
   for (const id of sel.shapes) {
     const s = doc.shapes.get(id);
     if (!s?.frame?.fit || carried.shapes.has(id)) continue;
-    const mem = frameMembers(doc, s.frame);
+    const mem = heldBy(doc, s);
     let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
     // a frame round some of another's contents (one nested in another by hand) is one object with
     // it, so what they share moves once
@@ -372,15 +375,31 @@ export interface Snapshot {
 }
 
 /**
+ * What a frame holds: its members, and for a diagram the structures sitting in its items too,
+ * found by where they are (a frame read from a file may not list them), as Move, Copy, Cut and
+ * Delete take them (withCompoundParts).
+ */
+export function heldBy(doc: Doc, s: Shape): Selection {
+  const mem = frameMembers(doc, s.frame!);
+  if (s.diagram) {
+    for (const a of diagramContents(doc, s)) {
+      if (mem.atoms.has(a)) continue;
+      for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
+    }
+  }
+  return mem;
+}
+
+/**
  * The selection with what its auto-fit frames hold, so a flip, rotation or scaling takes a
  * frame's contents with it (and the frame fits round them again after, still following them).
  */
 export function withFrameContents(doc: Doc, sel: Selection): Selection {
-  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)?.frame).filter((f) => f?.fit);
+  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s?.frame?.fit);
   if (!fits.length) return sel;
   const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   for (const f of fits) {
-    const mem = frameMembers(doc, f!);
+    const mem = heldBy(doc, f);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) all[k].add(id);
   }
   return all;

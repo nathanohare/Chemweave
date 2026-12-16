@@ -1,7 +1,8 @@
 // Project ▸ Save Snapshot in the SI Project tab: the whole project zipped, as Chem SI Assistant saves
 // snapshots, for milestones such as "submitted version": snapshots/<date>_<time>_<label>.zip
 // inside the project, holding the project folder (by its own name) without build/, snapshots/,
-// the .lock or other hidden files, or the Word snapshot (snapshot-docx.ts: it is made again from
+// the .lock or other hidden files (but with those a project file opened here held, as saving it
+// keeps them), or the Word snapshot (snapshot-docx.ts: it is made again from
 // the project, and can be large). Files that are compressed already (PDFs, pictures, zips) are
 // stored as they are, which is much faster.
 
@@ -9,6 +10,8 @@ import { zipSync, type Zippable } from 'fflate';
 import { slugify } from './ids';
 import { SiProjectError, type SiProject } from './project';
 import { besideFolderOf, isSnapshotDocx } from './snapshot-docx';
+import { MemoryFolder, isAppFile, type SiFolder } from './folder';
+import { JournalFolder } from './journal';
 
 export const SNAPSHOTS_DIR = 'snapshots';
 const SKIP_TOP = new Set(['build', SNAPSHOTS_DIR]);
@@ -40,11 +43,15 @@ export async function snapshotFiles(p: SiProject): Promise<string[]> {
 async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: number; count: number }> {
   const out: string[] = [];
   let bytes = 0, count = 0;
+  const kept = await keptHidden(p);
+  // (a hidden file or folder goes in when the project file held it, or a folder with one such in it)
+  const keep = (path: string): boolean => kept === 'all' || kept.has(path) || [...kept].some((k) => k.startsWith(path + '/'));
   const walk = async (rel: string): Promise<void> => {
-    for (const e of await p.folder.entries(rel)) {
+    for (const e of await p.folder.entries(rel, { hidden: kept === 'all' || kept.size > 0 })) {
       if (count > SNAPSHOT_MAX_FILES) return;
       if (!rel && (SKIP_TOP.has(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
-      if (e.name.startsWith('.tmp-') || e.name.startsWith('.') || e.link || e.appData) continue;
+      if (e.name.startsWith('.tmp-') || e.link || e.appData) continue;
+      if (e.name.startsWith('.') && (isAppFile(e.name) || !keep(join(rel, e.name)))) continue;
       // (Office's owner files, and the AI keys by any of their names, as packing leaves them out)
       // (the live link's port and key, live-link.json, are left out with the data folder that holds them,
       // which it marks as one: a file of that name elsewhere is the project's own)
@@ -60,6 +67,27 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
   };
   await walk('');
   return { files: out.sort(), bytes, count };
+}
+
+/** Where a desktop working copy lists the hidden files its project file held (si_file.rs KEPT_HIDDEN). */
+const KEPT_HIDDEN = '.~hidden-kept';
+
+/**
+ * The hidden files (not the app's own) that saving the project keeps, as a snapshot keeps them
+ * too: those the project file it was opened from held (the web version's folder in memory lists
+ * them; a desktop working copy lists them in .~hidden-kept, and one made by an earlier version,
+ * with no list, keeps every one, as si_file.rs pack_working does). A project folder of the
+ * person's own keeps none: a .git or .venv there is no part of the project.
+ */
+async function keptHidden(p: SiProject): Promise<ReadonlySet<string> | 'all'> {
+  let f: SiFolder = p.folder;
+  while (f instanceof JournalFolder) f = f.inner;
+  if (f instanceof MemoryFolder) return f.keptHidden;
+  if (!p.file) return new Set();
+  const bytes = await p.folder.readBytes(KEPT_HIDDEN).catch(() => null);
+  if (!bytes) return 'all';
+  const text = new TextDecoder().decode(bytes);
+  return new Set(text.split(text.includes('\0') ? '\0' : /\r?\n/).filter((l) => l && l !== '*'));
 }
 
 /**

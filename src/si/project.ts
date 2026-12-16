@@ -2310,9 +2310,11 @@ export class SiProject {
       c.folder = dest;
       moved = true;
     }
+    // (the boxes' own files from before go to the Trash only once all is saved: `after`)
+    const after: (() => Promise<void>)[] = [];
     if (src.scheme && src.scheme !== dst.scheme) {
       try {
-        await E.compoundLeaving(this, src.scheme, c.id);
+        await E.compoundLeaving(this, src.scheme, c.id, true, after);
       } catch (e) {
         if (moved && await this.folder.move(c.folder, was).then(() => true, () => false)) { this.renameKnown(c.folder, was); c.folder = was; }
         throw e;
@@ -2326,6 +2328,7 @@ export class SiProject {
     if (dst.scheme) E.syncChildren(dst.scheme);
     if (src.list !== dst.list) await this.saveContainer(src);
     await this.saveContainer(dst);
+    await E.runAfter(after);
   }
 
   /** A compound page made a scheme page (Change to Reaction Scheme…): the new scheme page takes its place, with the compound as the product of its one step (its data and ID kept). */

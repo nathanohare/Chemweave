@@ -13,7 +13,7 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
-import { fieldDef, nucleusLabel, partText, NUCLEI, SPECTRUM_TYPES } from './fields';
+import { defaultAdduct, fieldDef, hrmsAdduct, nucleusLabel, partText, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
 import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
@@ -349,7 +349,7 @@ export function saltIonLabel(facts: MolFacts | null, value: Json, adduct: string
 export function printedIonLabel(settings: Json | null | undefined, facts: MolFacts | null, value: Json): string {
   const typed = partText(value[ION_LABEL_KEY]).trim();
   if (typed) return typed;
-  const adduct = partText(value.adduct).trim() || '[M+H]+';
+  const adduct = hrmsAdduct(value);
   return saltLabelStyle(settings) === 'whole' ? saltIonLabel(facts, value, adduct) ?? adduct : adduct;
 }
 
@@ -386,7 +386,7 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
   let sp: HrmsSpecies | null;
   try { sp = hrmsSpecies(facts, value); } catch (e) { if (e instanceof StructureError) return [null, e.message]; if (e instanceof ChemError) return [null, `HRMS formula: ${e.message}`]; throw e; }
   if (!sp) return [null, ''];
-  const adduct = partText(value.adduct);
+  const adduct = hrmsAdduct(value);
   // (typed with its charge, or the drawn compound's own formula without one)
   const main = facts?.pieces.length ? facts.pieces[chem.mainSpecies(facts.pieces)] : null;
   if (sp.manual && (sp.info.charge || (main && chem.sameFormula(sp.info.counts, main.info.counts))) && drawnCounterIonLoss(facts, adduct)) {
@@ -396,7 +396,7 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
     return [r, `${TYPED_CATION} (${chem.speciesLabel(sp.info)}) is the compound without its counter-ion, but ${chem.adductDisplay(adduct)} takes the counter-ion away from M. Clear the M formula box (the structure's own counter-ion is then used), or choose [M]⁺.`];
   }
   let r: HrmsResult;
-  try { r = hrmsCalc(sp.info, partText(value.adduct), partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (e instanceof ChemError) return [null, e.message]; throw e; }
+  try { r = hrmsCalc(sp.info, adduct, partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (e instanceof ChemError) return [null, e.message]; throw e; }
   if (outOfTolerance(r)) return [r, `HRMS error ${pySigned1(r.ppm!)} ppm is outside the ±${pyG(r.tolerance)} ppm tolerance.`];
   return [r, ''];
 }
@@ -427,7 +427,7 @@ function asRead(holder: Json, key: string): unknown {
 }
 
 function hrmsFp(smiles: string, value: Json, tolerance: unknown): () => string {
-  return later(smiles, pyStrOf(value.formula).trim(), pyStrOf(value.species), pyStrOf(value.adduct) || '[M+H]+', pyStrOf(value.found).trim(), tolerance);
+  return later(smiles, pyStrOf(value.formula).trim(), pyStrOf(value.species), pyStrOf(value.adduct) || defaultAdduct(pyStrOf(value.ionization).trim()), pyStrOf(value.found).trim(), tolerance);
 }
 
 /** The placeholders of a general procedure's sentence, as written, in order, once each. */
@@ -583,7 +583,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, partText(value.adduct));
     if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(partText(value.adduct))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {
-      const hint = chargedAdductHint(sp.info, partText(value.adduct));
+      const hint = chargedAdductHint(sp.info, hrmsAdduct(value));
       if (hint) out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
       // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
       if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, partText(value.adduct))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(partText(value.adduct))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose [M]⁺.`, 'hrms:chosen-piece', f, old));

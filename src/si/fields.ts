@@ -239,6 +239,25 @@ export function partText(value: unknown): string {
   return '';
 }
 
+// (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "70 eV, EI"; not ESI. Kept in step with si-import.ts)
+const EI_ION = /(?:^|[^A-Za-z])EI(?![a-z])/;
+// (a negative ion said so: "EI−", "negative", "NI"; "EI-70 eV" is no sign)
+const negativeIon = (ion: string): boolean => /(?:^|[^A-Za-z])EI\s*[-−–⁻](?![A-Za-z\d])/.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+
+/**
+ * The adduct an HRMS item with none typed is read as, by its ionization: electron ionization (EI)
+ * gives the radical ion, [M]+• (or [M]−• for a negative ion said so); anything else [M+H]+.
+ */
+export function defaultAdduct(ionization: string): string {
+  if (!EI_ION.test(ionization)) return '[M+H]+';
+  return negativeIon(ionization) ? '[M]−•' : '[M]+•';
+}
+
+/** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct). */
+export function hrmsAdduct(value: Record<string, unknown>): string {
+  return partText(value.adduct).trim() || defaultAdduct(partText(value.ionization).trim());
+}
+
 /**
  * Whether a field counts as filled in (for "9 / 9 required"). `text` is a rich-text field's
  * stored text; for a structure, `value` is true when there is one. A value of the wrong

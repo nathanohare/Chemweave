@@ -955,6 +955,15 @@ function textResult(kind: string, measured: number[], calculated: number[], plai
   return data(kind, { mz: values, intensity: values.map((v) => intensity?.get(v) ?? NaN), measured: new Set(measured.map(r6)), calculated: [...new Set(calculated)] });
 }
 
+/** "calc" or "meas" for a line that is only one mass heading ("Calculated m/z", "Found mass:"), else null. */
+function loneHeading(line: string): 'calc' | 'meas' | null {
+  const t = line.trim().replace(/\s*:$/, '');
+  if (!t) return null;
+  const ms = massNames(t);
+  if (ms.length !== 1 || ms[0][0] !== 0 || ms[0][1] !== t.length) return null;
+  return ms[0][2] === 'calc' || ms[0][2] === 'meas' ? ms[0][2] : null;
+}
+
 /** The m/z values in a report's text: table rows by their header's columns, labeled numbers in running text, and other plausible m/z values. */
 export function parseReportText(text: string, kind = 'text report'): ReportData {
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
@@ -964,6 +973,10 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
   for (const line of text.split(/\r\n?|\n/)) {
     const head = headerColumns(line);
     if (head) { columns = head; kinds = headerKinds(line, head); idle = 0; continue; }
+    // (a line that is only a heading, "Calculated m/z" or "Found m/z", over the values under it: the
+    // numbers below are of its kind, so a calculated value is never taken for a found m/z)
+    const lone = loneHeading(line);
+    if (lone) { columns = [lone]; kinds = null; idle = 0; continue; }
     const numbers = [...line.matchAll(MZ_TEXT)].map((m): [number, number] => [m.index ?? 0, Number(m[1])]).filter(([, v]) => inRange(v));
     if (!numbers.length) { if (line.trim() && ++idle > 3) { columns = null; kinds = null; } continue; }
     idle = 0;

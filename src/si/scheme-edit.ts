@@ -17,6 +17,7 @@ import type { Json, SiCompound, SiProject, SiScheme } from './project';
 
 const valuesOfCompound = (c: SiCompound): Json => (isObj(c.data.values) ? c.data.values : (c.data.values = {}));
 import { newId } from './ids';
+import { cloneJson } from './pyjson';
 import { parseMarkup, STRUCT } from './markup';
 import { SCHEME_DEFAULTS, schemeLayout, type SchemeLayout } from './scheme-draw';
 
@@ -355,9 +356,26 @@ export async function unlinkBox(p: SiProject, k: SiScheme, id: string): Promise<
   const f = findBox(k, id);
   const c = f ? boxCompound(k, f.box) : null;
   if (!f || !c) return;
-  await takeCompoundFiles(p, k, f.box, c);
+  // (the box's own files from before go to the Trash only once the scheme is saved without them;
+  // when it can't be, the box shows the compound again, its copies put aside)
+  const before = cloneJson(k.data.editor);
+  const after: (() => Promise<void>)[] = [];
+  const copies = await takeCompoundFiles(p, k, f.box, c, after);
   syncChildren(k);
-  await p.saveScheme(k);
+  try {
+    await p.saveScheme(k);
+  } catch (e) {
+    k.data.editor = before;
+    syncChildren(k);
+    for (const x of copies) await p.setAside(x).catch(() => {});
+    throw e;
+  }
+  await runAfter(after);
+}
+
+/** Send what `takeCompoundFiles` left for later to the Trash (a file that can't go stays in the scheme's folder, unused). */
+export async function runAfter(after: (() => Promise<void>)[]): Promise<void> {
+  for (const f of after) await f().catch(() => { /* (the file stays in the scheme's folder, unused) */ });
 }
 
 const PICTURE_ORIGINALS = ['.emf', '.pdf', '.cdxml'];
@@ -406,17 +424,24 @@ export async function takeCompoundFiles(p: SiProject, k: SiScheme, box: Json, c:
   return written;
 }
 
-/** A compound leaves this scheme page (moved out, or deleted): each box that showed it keeps a copy of its structure and picture. Saves the scheme unless `save` is false. */
-export async function compoundLeaving(p: SiProject, k: SiScheme, compoundId: string, save = true, after?: (() => Promise<void>)[]): Promise<string[]> {
+/**
+ * A compound leaves this scheme page (moved out, or deleted): each box that showed it keeps a copy
+ * of its structure and picture. Saves the scheme unless `save` is false. The boxes' own files from
+ * before go to the Trash after that save, or (given `after`) are left there for the caller to send
+ * once all it does has been saved.
+ */
+export async function compoundLeaving(p: SiProject, k: SiScheme, compoundId: string, save = true, given?: (() => Promise<void>)[]): Promise<string[]> {
   if (!isObj(k.data.editor)) return [];  // (a scheme from before the scheme editor: no boxes)
   const boxes = allBoxes(k).map(([b]) => b).filter((b) => text(b.compound) === compoundId);
   const c = k.children.find((x) => x.id === compoundId) ?? null;
   const written: string[] = [];
+  const after = given ?? [];
   for (const b of boxes) {
     if (c) written.push(...await takeCompoundFiles(p, k, b, c, after));
     else delete b.compound;
   }
   if (boxes.length && save) await p.saveScheme(k);
+  if (!given) await runAfter(after);
   return written;
 }
 

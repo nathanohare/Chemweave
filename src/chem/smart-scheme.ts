@@ -16,7 +16,7 @@ import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
 import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
-import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
+import { applyArrange, forwardHeads, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { arrowFrame, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
@@ -665,10 +665,10 @@ export function insertSlot(doc: Doc, m: Measure, frameId: number, after: number,
 /** An equilibrium arrow, as the arrow tool draws one (and as it is kept in files). */
 const EQUILIBRIUM: Partial<Arrow> = { headStyle: 'halfLeft', tailStyle: 'halfLeft', equilibrium: true };
 
-/** The look of a scheme's new arrows: its first arrow's (an equilibrium arrow's half heads aside). */
+/** The look of a scheme's new arrows: its first arrow's (an equilibrium arrow's half heads aside), pointing forward even when it was drawn backwards. */
 function arrowLike(doc: Doc, like: Arrow | undefined): Partial<Arrow> {
   return like
-    ? { headStyle: like.equilibrium ? 'full' : like.headStyle, tailStyle: like.equilibrium ? 'none' : like.tailStyle, headType: like.headType, line: like.line, headLength: like.headLength, headWidth: like.headWidth, ...(like.color ? { color: like.color } : {}), ...(like.lineWidth ? { lineWidth: like.lineWidth } : {}) }
+    ? { ...(like.equilibrium ? { headStyle: 'full' as const, tailStyle: 'none' as const } : forwardHeads(like)), headType: like.headType, line: like.line, headLength: like.headLength, headWidth: like.headWidth, ...(like.color ? { color: like.color } : {}), ...(like.lineWidth ? { lineWidth: like.lineWidth } : {}) }
     : { headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5 };
 }
 
