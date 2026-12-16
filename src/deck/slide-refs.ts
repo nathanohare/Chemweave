@@ -8,7 +8,7 @@
 // with the first author in front, or the style's full entry, as the person picks.
 
 import { citeFormat, preferredStyle, type CiteFormat } from '../document/cite-styles';
-import { bibLabel, cleanRef, findDuplicate, formatReference, newRefId, type CiteStyle, type Piece, type Reference } from '../document/references';
+import { bibLabel, cleanRef, findDuplicate, formatReference, newRefId, normaliseDoi, type CiteStyle, type Piece, type Reference } from '../document/references';
 
 /** How each reference is written on a slide: the short form, the first author and the short form, or the style's full entry. */
 export type RefForm = 'short' | 'author' | 'full';
@@ -387,7 +387,8 @@ export function fitEntries(entries: RefEntry[], width: number, height: number, s
  * References copied into a list (independent copies): those already in it (the same DOI, or the
  * same title and year) are not added again, and each new one gets an id the list doesn't use.
  * `ids` maps each copied reference's id to its id in the list (the one already there or the new copy).
- * With `update` (another version of the same file: Compare's Accept), one already there takes the
+ * With `update` (another version of the same file: Compare's Accept), one already there (or one
+ * under the same id with the same DOI or title, its year or DOI corrected) takes the
  * copied one's details (a corrected year, say), keeping its id and its link to a library item; those
  * are in `updated`.
  */
@@ -400,7 +401,12 @@ export function mergeReferences(into: Reference[], from: Reference[], update = f
   const details = (x: Reference) => { const { id: _id, live: _live, ...rest } = x; return JSON.stringify(rest, Object.keys(rest).sort()); };
   for (const raw of from) {
     const r = cleanRef(structuredClone(raw));
-    const same = findDuplicate(list, r);
+    // (another version of the same file: a reference under the same id with the same DOI or title
+    // is the same one, its year or DOI corrected)
+    const sameId = update ? list.find((x) => x.id === r.id) : undefined;
+    const kin = (x: Reference) => (!!x.doi && !!r.doi && normaliseDoi(x.doi).toLowerCase() === normaliseDoi(r.doi).toLowerCase())
+      || (!!r.title.trim() && x.title.trim().toLowerCase() === r.title.trim().toLowerCase());
+    const same = findDuplicate(list, r) ?? (sameId && kin(sameId) ? sameId : null);
     if (same) {
       ids.set(raw.id, same.id);
       if (update && details(cleanRef(structuredClone(same))) !== details(r)) {

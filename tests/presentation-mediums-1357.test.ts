@@ -426,6 +426,26 @@ describe('Compare Presentations', () => {
     pane.close();
   });
 
+  it('Accept corrects the year of a reference with no DOI, and a DOI, in the other version of the file', () => {
+    // (the other version of the same file: the reference keeps its id there)
+    for (const [mine, theirs] of [
+      [{ ...clayden, id: 'r-aaaaaa', year: '2001' }, { ...clayden, id: 'r-aaaaaa' }],
+      [{ ...fulmer, id: 'r-aaaaaa', doi: '10.1021/om100106' }, { ...fulmer, id: 'r-aaaaaa' }],
+    ] as Reference[][]) {
+      const a = deckOf(['Intro'], {}, true), b = deckOf(['Intro']);
+      a.setRefs({ list: [mine] });
+      a.setSlideRefs([0], [mine.id]);
+      b.setRefs({ list: [theirs] });
+      b.setSlideRefs([0], [theirs.id]);
+      const pane = new SlideComparePane({ deck: () => a, flash: () => {}, changed: () => {} });
+      expect(pane.start(a, b, 'Reviewer.pptx')).toBe(1);
+      (document.querySelector('.sc-pane:not([hidden]) .sc-bar button') as HTMLButtonElement).click();
+      expect(a.references.map((r) => [r.id, r.year, r.doi])).toEqual([['r-aaaaaa', theirs.year, theirs.doi]]);
+      expect(slideDifferences(viewsOf(a)[0], viewsOf(b)[0])).toEqual([]);
+      pane.close();
+    }
+  });
+
   it('lists a reference added to the deck as a change of a References slide that lists them all', () => {
     const make = (refs: Reference[]) => {
       const d = deckOf(['Intro']);
