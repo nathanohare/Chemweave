@@ -29,6 +29,15 @@ export function nmrRangeProblem(lo: string, hi: string): 'order' | 'far' | null 
   if (lo.trim() === '' || hi.trim() === '' || !Number.isFinite(a) || !Number.isFinite(b) || a >= b) return 'order';
   return Math.abs(a) > MAX_PPM || Math.abs(b) > MAX_PPM ? 'far' : null;
 }
+/** What NMR Settings says about the ranges it didn't keep (by nucleus: 'order' or 'far' from
+ *  nmrRangeProblem): one sentence for each kind of problem, so neither hides the other; '' for none. */
+export function nmrRangeMessage(bad: readonly string[], far: readonly string[]): string {
+  const nucs = (list: readonly string[]) => list.map((n) => (n === '1H' ? '¹H' : '¹³C')).join(' and ');
+  const out: string[] = [];
+  if (bad.length) out.push(`The ${nucs(bad)} range wasn't changed: the first number must be lower than the second.`);
+  if (far.length) out.push(`The ${nucs(far)} range wasn't changed: each end must be within ${MAX_PPM} ppm of 0.`);
+  return out.join(' ');
+}
 export function setNmrRange(nuc: RangeNucleus, lo: number, hi: number): void {
   const d = DEFAULT_RANGE[nuc];
   lo = Math.max(-MAX_PPM, Math.min(MAX_PPM, lo));

@@ -6326,6 +6326,8 @@ export class SiMode {
         // (whether a file was changed, not whether one was tried: a first write that failed changed nothing)
         const before = j?.written;
         step = j?.openStep ?? null;
+        // (taken back if it fails part way: the person's Redo history is then given back)
+        if (step) j?.mayTakeBack(step);
         try {
           await planned.write();
           // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
