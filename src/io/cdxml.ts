@@ -1256,6 +1256,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     try { look = own ? JSON.parse(own) : {}; } catch { look = {}; }
     // heads, dashes or weight changed in ChemDraw since we wrote it: its own bits win, and only what
     // they can't say (head shape and size) comes from our tag
+    // (the no-go mark and dipole stroke only the tag holds: kept whatever ChemDraw changed)
+    const marks = look as { noGo?: unknown; noGoKind?: unknown; dipole?: unknown };
+    const noGo = marks.noGo === true, noGoHash = marks.noGoKind === 'hash', dipole = marks.dipole === true;
     const seen = (look as { seen?: { curveType?: unknown } }).seen;
     if (seen && typeof seen.curveType === 'number' && seen.curveType !== type) look = { headType: look.headType, headLength: look.headLength, headWidth: look.headWidth };
     // the head's size or shape changed there: the curve's own (read below) win over the tag's
@@ -1265,7 +1268,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       id: idFor(c), tail, head,
       headStyle: type & 8 ? 'full' : type & 32 ? 'halfLeft' : 'none',
       tailStyle: type & 16 ? 'full' : type & 64 ? 'halfLeft' : 'none',
-      headType: 'solid', line: type & 2 ? 'dashed' : type & 4 ? 'bold' : 'solid', noGo: false, equilibrium: false, sweep: 0,
+      headType: 'solid', line: type & 2 ? 'dashed' : type & 4 ? 'bold' : 'solid', noGo, ...(noGo && noGoHash ? { noGoKind: 'hash' as const } : {}), ...(dipole ? { dipole: true } : {}), equilibrium: false, sweep: 0,
       headLength: lw * 10, headWidth: lw * 2.5, color: color(c),
       bez: path.slice(1, -1).map((p) => chordLocal(tail, head, p)),
     };

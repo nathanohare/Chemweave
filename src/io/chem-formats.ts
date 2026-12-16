@@ -1715,6 +1715,9 @@ function multicentres(m: FMol): Map<number, { ends: number[]; variable: boolean 
   return out;
 }
 
+/** The usual valence of an atom of an η³ chain toMolfile writes out (haptoRings): C, Si, Ge, N, P, As, Sb, O, S, Se, Te. */
+const CHAIN_VALENCE: Record<string, number> = { C: 4, Si: 4, Ge: 4, N: 3, P: 3, As: 3, Sb: 3, O: 2, S: 2, Se: 2, Te: 2 };
+
 /**
  * A hapto ring written out Kekulé exactly as this program writes a Cp drawn with a circle (an odd
  * ring of carbons, all of it one hapto bond's ends, one carbon stated with valence 3 and the
@@ -1741,10 +1744,13 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
       const chain = indicesAt(ends).map((k) => mol.bonds[k]).filter((b) => ends.has(b.a) && ends.has(b.b));
       const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
       if (chain.length !== 2 || chain.some((b) => b.stereo) || !['1,2', '1,3'].includes([...chain.map((b) => b.order)].sort().join()) || stated.length !== 1) continue;
-      if (c.ends.some((k) => mol.atoms[k].sym !== 'C' || mol.atoms[k].charge)) continue;
+      // (an end or middle may be an N, P, O or S as well as a carbon, as toMolfile writes them: a
+      // 1-azaallyl C–C–N, a cyanomethyl N≡C–CH2, a carboxylate's O–C–O; the stated atom has its
+      // usual valence less one, 3 for a carbon, 2 for an N, 1 for an O)
+      if (c.ends.some((k) => CHAIN_VALENCE[mol.atoms[k].sym] === undefined || mol.atoms[k].charge)) continue;
       const s0 = stated[0];
       const own = chain.filter((b) => b.a === s0 || b.b === s0);
-      if (own.length !== 1 || own[0].order !== 1 || mol.atoms[s0].hCount! + Math.ceil(bondSum(indicesAt([s0]).map((k) => mol.bonds[k]), s0) - 1e-6) !== 3) continue;
+      if (own.length !== 1 || own[0].order !== 1 || mol.atoms[s0].hCount! + Math.ceil(bondSum(indicesAt([s0]).map((k) => mol.bonds[k]), s0) - 1e-6) !== CHAIN_VALENCE[mol.atoms[s0].sym] - 1) continue;
       if (mol === m) mol = { ...m, atoms: m.atoms.slice(), bonds: m.bonds.slice() };
       const { hCount: _h, ...atom } = mol.atoms[s0];
       mol.atoms[s0] = atom;

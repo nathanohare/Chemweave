@@ -734,8 +734,10 @@ class CdxmlWriter {
     for (const n of now) if (!was.has(n.id)) return true;
     for (const bid of this.doc.adj.get(a.id) ?? []) {
       const ob = this.orig<Bond>('b', bid);
-      // a bond that is new, or of another order, changes the hydrogens the label shows
-      if (!ob || ob.order !== this.doc.bonds.get(bid)?.order) return true;
+      // a bond that is new, or of another order, changes the hydrogens the label shows; so does one
+      // made dative, hydrogen, ionic or partial, or back (it takes none of the atom's valence)
+      const b = this.doc.bonds.get(bid);
+      if (!ob || !b || ob.order !== b.order || outsideValence(ob) !== outsideValence(b)) return true;
     }
     return false;
   }
@@ -1360,6 +1362,8 @@ class CdxmlWriter {
         id, p: pt(p),
         Element: m.dummy || m.z === 6 ? null : m.z,
         Charge: m.charge || null,
+        // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom)
+        Isotope: !m.dummy && m.iso ? m.iso : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,
       }));
@@ -1540,6 +1544,15 @@ class CdxmlWriter {
     const same = (o: Element, m: Element) => attrs(o) === attrs(m) && graphics(o) === graphics(m) && [...crossings(o)].every((c) => crossings(m).has(c));
     const left = [...made];
     if (old.length === made.length && old.every((o) => { const i = left.findIndex((m) => same(o, m)); if (i < 0) return false; left.splice(i, 1); return true; })) return;
+    // (what ChemDraw keeps on a group that isn't edited here, its head-to-tail or head-to-head pattern
+    // and flip type, carried over from the file's group with the same brackets or the same atoms)
+    const objects = (e: Element) => (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ');
+    const sharesGraphic = (o: Element, m: Element) => { const g = new Set(graphics(o).split(' ').filter(Boolean)); return graphics(m).split(' ').some((x) => g.has(x)); };
+    for (const m of made) {
+      const o = old.find((x) => sharesGraphic(x, m)) ?? old.find((x) => objects(x) === objects(m));
+      if (!o || m.getAttribute('BracketUsage') !== 'SRU') continue;
+      for (const k of ['PolymerRepeatPattern', 'PolymerFlipType']) { const v = o.getAttribute(k); if (v !== null) m.setAttribute(k, v); }
+    }
     for (const e of old) e.parentNode?.removeChild(e);
     for (const e of made) {
       e.setAttribute('id', this.id());
@@ -2085,7 +2098,10 @@ class CdxmlWriter {
       })) this.set(el, k, v);
       // (with the CurveType and head written beside it: heads, dashes or head sizes changed in
       // ChemDraw win over the tag)
-      const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth, seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
+      // (and its no-go cross or hash and dipole stroke, which a ChemDraw curve has no attribute for)
+      const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth,
+        ...(r.noGo ? { noGo: true, ...(r.noGoKind === 'hash' ? { noGoKind: 'hash' } : {}) } : {}), ...(r.dipole ? { dipole: true } : {}),
+        seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
       el.appendChild(this.el('objecttag', { TagType: 'String', Name: CURVE_ARROW_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     } else {
       this.fillArrow(el, r);
@@ -2990,9 +3006,21 @@ class CdxmlWriter {
     const steps: { arrow: Element; roles: StepRoles }[] = [];
     for (const r of doc.arrows.values()) {
       const e = this.source('r', r.id, ['arrow', 'curve']) ?? this.findArrow(r.id);
-      if (!e || !isStepArrow(doc, r)) continue;
+      if (!e) continue;
       const old = stepOf.get(e);
       const o = this.orig<Arrow>('r', r.id);
+      if (!isStepArrow(doc, r)) {
+        // (a reaction arrow made a plain or mechanism one here (Arrow Type): its step goes, so it
+        // doesn't read back as a reaction step; a file's step on an arrow read as no step is left)
+        if (old && o && isStepArrow(doc, o)) {
+          const sc = old.parentElement;
+          old.parentNode?.removeChild(old);
+          // (and its scheme, when that was its only step)
+          if (sc?.nodeName === 'scheme' && !kids(sc).length) sc.parentNode?.removeChild(sc);
+          this.changed = true;
+        }
+        continue;
+      }
       // a step from the file whose roles weren't changed stays exactly as ChemDraw wrote it
       // (and that reads no more now: a starting material or product drawn in line since is saved too)
       // (only for one added to what the file's step names, so a file's step is never rewritten otherwise)

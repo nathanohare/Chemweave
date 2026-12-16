@@ -387,6 +387,19 @@ function statedValence(ga: { z: number; hCount?: number; charge: number }, used:
 }
 
 /**
+ * The valence to write for an unlabelled atom of an element whose hydrogens the engine works out
+ * otherwise than the app's rule (STATED_H with a rule of its own: tin): its bonds as written and the
+ * rule's hydrogens. Undefined for any other atom, a radical, or one beside a 1½ or partial bond.
+ */
+function unlabelledStatedValence(doc: Doc, id: number, a: { z: number; charge: number; radical?: string | null }, dative: Set<number>, kekule: ReadonlyMap<number, number>, extraCharge: number): number | undefined {
+  if (!STATED_H(a.z) || !hasImplicitH(a.z) || a.radical) return undefined;
+  const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => kekule.get(b.id) ?? b.order);
+  if (orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
+  const h = implicitHydrogens(a.z, doc.valenceSum(id), a.charge);
+  return statedValence({ z: a.z, hCount: h, charge: a.charge + extraCharge }, orders.reduce((t, o) => t + o, 0));
+}
+
+/**
  * The valence to write for a bonded atom labelled with its element and the hydrogens it shows (N,
  * NH, CH on a structure) when the valence rule would give it another number of hydrogens: its
  * bonds and those hydrogens (`label` without a charge typed at its end, whose charge is in `charge`).
@@ -989,11 +1002,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const rad = a.radical === 'singlet' || carbene.has(id) ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0;
       const sym = dummyLabel ? generic : SYMBOLS[a.z] || generic;
       if (sym === generic) genericAt.push([atoms.length, (a.label ?? '').trim()]);
+      // (an unlabelled tin, typed Sn or from the periodic table, has the hydrogens the app's rule
+      // gives it, CH3SnH3 and SnH4, which the engine would count otherwise (its first valence for Sn
+      // is 2): its valence is written, as for a label that states them; coordinators #1173)
+      const stated = !a.label && !hapticValence.has(id) ? unlabelledStatedValence(doc, id, a, dative, kekule, charged.get(id) ?? 0) : undefined;
       const iso = opts.attachKinds && a.attach ? attachCode(a.attach, a.attachNum) : a.isotope;
       // an R group numbered as drawn (R1) is an R# atom with its number (BIOVIA CTfile: M  RGP, RGROUPS=)
       const rg = files && dummyLabel ? /^R(\d+)$/.exec(a.label!) : null;
       atoms.push({
-        sym: rg ? 'R#' : sym, x, y, charge: a.charge + (charged.get(id) ?? 0), iso, rad, ...(opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(hapticValence.has(id) ? { val: hapticValence.get(id)! } : {}),
+        sym: rg ? 'R#' : sym, x, y, charge: a.charge + (charged.get(id) ?? 0), iso, rad, ...(opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(hapticValence.has(id) ? { val: hapticValence.get(id)! } : stated !== undefined ? { val: stated } : {}),
         ...(rg ? { rg: +rg[1] } : aliases && dummyLabel ? { alias: a.label! } : {}), ...((files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}),
       });
       map.push(id);

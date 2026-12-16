@@ -3064,7 +3064,27 @@ export class Doc {
       // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
       if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
+    // An O or S at the end of a chain bonded η³ to a metal through its middle (a carboxylate's or
+    // dithiocarboxylate's O–C–O, CpFe(η³-O2CH)) is one end of the anion's π-system: it carries no
+    // hydrogen, as the molfile writer writes it (one O the anion, the other C=O), so it shows O, not OH.
+    if (a && own === 1 && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenEnd(atomId)) own += 1;
     return own + toMetal + rad;
+  }
+
+  /** Is the atom an O, S, Se or Te with one single bond that ends an odd η-bonded chain on a metal (valenceSum)? */
+  private haptoChalcogenEnd(atomId: number): boolean {
+    const a = this.atoms.get(atomId)!;
+    if (![8, 16, 34, 52].includes(a.z)) return false;
+    const centres = this.centresOf.get(atomId);
+    if (!centres) return false;
+    const own = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b));
+    if (own.length !== 1 || own[0].order !== 1) return false;
+    const next = own[0].a1 === atomId ? own[0].a2 : own[0].a1;
+    return centres.some((cid) => {
+      const c = this.atoms.get(cid);
+      if (!c?.multi || c.variable || c.multi.length < 3 || c.multi.length % 2 === 0 || !c.multi.includes(next)) return false;
+      return (this.adj.get(cid) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return isMetalAtom(this.atoms.get(b.a1 === cid ? b.a2 : b.a1)); });
+    });
   }
 
   /**
