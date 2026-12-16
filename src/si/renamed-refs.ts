@@ -61,6 +61,43 @@ export function workingRenamedRoot(working: string, root: string): string {
  * reports from hrms/ and its private files from private/; a table's cell pictures from the folder of the section the table is in, the
  * one above tables/ (compile-doc.ts table cells).
  */
+/**
+ * For a compound.json, the folder its fields read each string from, in the order the strings are
+ * written (a spectrum's file from its field's folder, spectra/ unless the field says another, an
+ * HRMS report's from hrms/, a private file's from the private folder, any other field's from its
+ * own folder or files/), as attachmentDir reads them: one list per string, as the same name may be
+ * written for two fields; null for any other JSON file.
+ */
+function namesReadFrom(path: string, text: string): Map<string, string[]> | null {
+  if (path.slice(path.lastIndexOf('/') + 1) !== 'compound.json') return null;
+  let data: unknown;
+  try { data = JSON.parse(text); } catch { return null; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const rec = data as Record<string, unknown>;
+  // (keys that look like numbers come first in a parsed object, not where they were written: the
+  // order can't be told then, and every folder is tried as before)
+  const numeric = (o: object): boolean => Object.keys(o).some((k) => /^\d+$/.test(k));
+  if (numeric(rec)) return null;
+  const subdirs = new Map<string, string>();
+  for (const e of Array.isArray(rec.fields) ? rec.fields : []) {
+    const d = e && typeof e === 'object' ? fieldDef(e as { key?: unknown; custom?: unknown }) : null;
+    if (d?.key && d.subdir && plainPath(d.subdir)) subdirs.set(d.key, d.subdir);
+  }
+  const out = new Map<string, string[]>();
+  let ok = true;
+  const walk = (v: unknown, dir: string, depth: number): void => {
+    if (depth > 40) { ok = false; return; }
+    if (typeof v === 'string') { const list = out.get(v) ?? []; list.push(dir); out.set(v, list); return; }
+    if (Array.isArray(v)) { for (const x of v) walk(x, dir, depth + 1); return; }
+    if (v && typeof v === 'object') { if (numeric(v)) ok = false; for (const x of Object.values(v)) walk(x, dir, depth + 1); }
+  };
+  for (const [key, v] of Object.entries(rec)) {
+    const dir = key === 'fields' ? '' : subdirs.get(key) ?? (key === 'spectra' ? 'spectra' : key === 'hrms' ? 'hrms' : key === 'private_files' ? PRIVATE_DIR : 'files');
+    walk(v, dir, 0);
+  }
+  return ok ? out : null;
+}
+
 function alsoReadFrom(path: string, text: string): string[] {
   const name = path.slice(path.lastIndexOf('/') + 1);
   const dir = dirOf(path);
@@ -104,7 +141,7 @@ function movedPath(path: string, moves: ReadonlyMap<string, string>): { from: st
  * part of one is changed: a key, a web address or a caption with a "//" or a "./" in it is never
  * changed, nor a string whose only move is the JSON file's own folder.
  */
-export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<string, string>, back: ReadonlyMap<string, string>, extra: readonly string[] = [], stays: (path: string) => boolean = () => false): string | null {
+export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<string, string>, back: ReadonlyMap<string, string>, extra: readonly string[] = [], stays: (path: string) => boolean = () => false, readFrom?: ReadonlyMap<string, readonly string[]>): string | null {
   try { JSON.parse(text); } catch { return null; }
   const dirNow = dirOf(path);
   // (the folder it is in, by the name it had in the project file)
@@ -116,15 +153,19 @@ export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<s
   // (the folders a name is also read from, as the project reads it: `extra`, each a folder in the
   // JSON file's own (a compound's spectra/ for a spectrum named alone) or ".." for the folder above
   // (a table's cell pictures, read from its section's folder); with its name now)
-  const bases = [{ was: dirWas, now: dirNow }, ...extra.map((x) => {
+  const bases = [{ was: dirWas, now: dirNow, dir: '' }, ...extra.map((x) => {
     const was = x === '..' ? dirOf(dirWas) : dirWas ? `${dirWas}/${x}` : x;
-    return { was, now: movedPath(was, moves)?.now ?? was };
+    return { was, now: movedPath(was, moves)?.now ?? was, dir: x };
   })];
   let changed = false;
+  // (how many times each string has been met, to find its field's folder in `readFrom`)
+  const met = new Map<string, number>();
   const out = text.replace(/"(?:[^"\\\n]|\\.)*"(\s*:)?/g, (token, key: string | undefined) => {
     if (key) return token;
     let s: unknown;
     try { s = JSON.parse(token); } catch { return token; }
+    const nth = typeof s === 'string' ? met.get(s) ?? 0 : 0;
+    if (typeof s === 'string') met.set(s, nth + 1);
     if (typeof s !== 'string' || !plainPath(s)) return token;
     // (a name alone, with no folder, only when it has an extension: an id or a word such as "aux" is no file's name)
     if (!s.includes('/') && !/\.[^.]+$/.test(s)) return token;
@@ -134,17 +175,22 @@ export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<s
     // (nor one that still names a file, not moved, in another of those folders: files/trace.pdf
     // renamed while spectra/trace.pdf stayed is no reason to change the spectrum's name; `stays`
     // says whether a path is still there; outside review of PR #1208)
-    let found: string | null = null, kept = false;
+    // (a name the file's fields say where they read it from, a spectrum's from spectra/, an
+    // additional file's from files/ (`readFrom`), only from those folders)
+    const dir = readFrom?.get(s)?.[nth];
+    let found: string | null = null;
+    const unmoved: string[] = [];
     for (const [i, b] of bases.entries()) {
+      if (i > 0 && dir !== undefined && b.dir !== dir) continue;
       const near = movedPath(b.was ? `${b.was}/${s}` : s, moves);
-      if (near === null || near.from.length <= b.was.length) { if (stays(b.now ? `${b.now}/${s}` : s)) kept = true; continue; }
+      if (near === null || near.from.length <= b.was.length) { if (i > 0) unmoved.push(b.now ? `${b.now}/${s}` : s); continue; }
       if (b.now && !near.now.startsWith(b.now + '/')) { if (i === 0) return token; continue; }
       const next = b.now ? near.now.slice(b.now.length + 1) : near.now;
       if (i === 0) { if (next === s) return token; changed = true; return JSON.stringify(next); }
       if (found !== null && found !== next) return token;
       found = next;
     }
-    if (found !== null && kept) return token;
+    if (found !== null && unmoved.some((p) => stays(p))) return token;
     if (found !== null && found !== s) { changed = true; return JSON.stringify(found); }
     const top = s.includes('/') ? movedPath(s, moves) : null;
     if (top !== null && top.now !== s) { changed = true; return JSON.stringify(top.now); }
@@ -178,12 +224,13 @@ export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly Renam
     const text = await folder.readText(path);
     if (text === null) continue;
     const extra = alsoReadFrom(path, text);
+    const from = namesReadFrom(path, text) ?? undefined;
     // (first the paths it would ask about, then whether each is still there, then the change)
     const asked = new Set<string>();
-    if (rewriteJsonRefs(path, text, live, back, extra, (p) => { asked.add(p); return false; }) === null) continue;
+    if (rewriteJsonRefs(path, text, live, back, extra, (p) => { asked.add(p); return false; }, from) === null) continue;
     const there = new Set<string>();
     for (const p of asked) if (!live.has(p) && await folder.exists(p).catch(() => false)) there.add(p);
-    const next = rewriteJsonRefs(path, text, live, back, extra, (p) => there.has(p));
+    const next = rewriteJsonRefs(path, text, live, back, extra, (p) => there.has(p), from);
     if (next !== null) { await folder.writeText(path, next); changed.push(path); }
   }
   return changed;

@@ -44,8 +44,9 @@ describe('renamed attachments and table pictures', () => {
     expect(json(f, 'sections/s-1/compounds/c-1/compound.json')).toEqual({ id: 'c-1', hrms: { reports: [{ file: '_prn.txt' }] }, private_files: ['_aux.zip'] });
   });
 
-  it('leaves a name alone that two attachment folders would give different new names', async () => {
-    // (spectra/ab:c.pdf and files/ab:c.pdf, where files/ also holds ab_c.pdf, so the two get different new names)
+  it('gives a spectrum the new name its own folder gave it when two attachment folders gave different ones', async () => {
+    // (spectra/ab:c.pdf and files/ab:c.pdf, where files/ also holds ab_c.pdf, so the two get different
+    // new names; the spectrum is read from spectra/, so it takes that folder's; outside review of PR #1208)
     const compound = { id: 'c-1', spectra: [{ file: 'ab:c.pdf' }] };
     const f = await opened({
       'Example/project.json': JSON.stringify({ title: 'Example SI' }),
@@ -54,9 +55,8 @@ describe('renamed attachments and table pictures', () => {
       'Example/sections/s-1/compounds/c-1/files/ab_c.pdf': '%PDF',
       'Example/sections/s-1/compounds/c-1/files/ab:c.pdf': '%PDF',
     });
-    // (spectra/ab:c.pdf is now spectra/ab_c.pdf, files/ab:c.pdf files/_ab_c.pdf: which one the bare name meant isn't known here)
     expect(f.files.has('sections/s-1/compounds/c-1/spectra/ab_c.pdf') && f.files.has('sections/s-1/compounds/c-1/files/_ab_c.pdf')).toBe(true);
-    expect(json(f, 'sections/s-1/compounds/c-1/compound.json')).toEqual(compound);
+    expect(json(f, 'sections/s-1/compounds/c-1/compound.json')).toEqual({ id: 'c-1', spectra: [{ file: 'ab_c.pdf' }] });
   });
 
   it('leaves a spectrum\'s name alone when only an additional file of that name was renamed (outside review of PR #1208)', async () => {
@@ -73,6 +73,24 @@ describe('renamed attachments and table pictures', () => {
     expect(f.files.has('sections/s-1/compounds/c-1/spectra/trace.pdf')).toBe(true);
     expect([...f.files.keys()].filter((k) => k.includes('/files/')).length).toBe(2);
     expect(json(f, 'sections/s-1/compounds/c-1/compound.json')).toEqual(compound);
+  });
+
+  it('renames a spectrum by its own folder when an additional file of the same name stays (outside review of PR #1208)', async () => {
+    // (the mirror case: spectra/Trace.pdf and spectra/trace.pdf fold to one name, files/trace.pdf doesn't move)
+    const compound = { id: 'c-1', spectra: [{ type: '1H', file: 'trace.pdf' }], files: [{ file: 'trace.pdf' }] };
+    const f = await opened({
+      'Example/project.json': JSON.stringify({ title: 'Example SI' }),
+      'Example/sections/s-1/compounds/c-1/compound.json': JSON.stringify(compound),
+      'Example/sections/s-1/compounds/c-1/spectra/Trace.pdf': '%PDF',
+      'Example/sections/s-1/compounds/c-1/spectra/trace.pdf': '%PDF',
+      'Example/sections/s-1/compounds/c-1/files/trace.pdf': '%PDF',
+    });
+    const spectra = [...f.files.keys()].filter((k) => k.includes('/spectra/')).map((k) => k.slice(k.lastIndexOf('/') + 1));
+    const moved = spectra.find((n) => n !== 'Trace.pdf' && n !== 'trace.pdf');
+    const got = json(f, 'sections/s-1/compounds/c-1/compound.json') as typeof compound;
+    expect(got.files).toEqual([{ file: 'trace.pdf' }]);
+    // (the spectrum follows whichever of its two files was renamed, if the lowercase one was)
+    expect(got.spectra[0].file).toBe(spectra.includes('trace.pdf') ? 'trace.pdf' : moved);
   });
 
   it('gives a table cell\'s picture, named from the section\'s folder, its new name', async () => {
