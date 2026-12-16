@@ -480,7 +480,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     gap: { v: 9, with: { w: 150, align: 'left', wrap: 'square' } },
   },
   PicFill: { px: { v: { w: 1, h: 1 } } },
-  PictureFx: { recolor: { v: { kind: 'sepia' } }, shape: { v: 'ellipse' } },
+  // (the adjust values belong to the preset they were read for: a star's depth is written back only while the picture is still cut to a star)
+  PictureFx: { recolor: { v: { kind: 'sepia' } }, shape: { v: 'ellipse' }, shapeAdj: { v: { prst: 'star5', gd: '<a:gd name="adj" fmla="val 30000"/>' }, with: { shape: 'star5' } } },
   // (a plain mark is kept only to carry a Selection Pane name or Hide: set with a name)
   OleMark: { id: { v: 3, label: true }, prog: { v: 'ChemDraw.Document.6.0' }, plain: { v: true, with: { name: 'Reactant' } } },
   Media: { src: { v: 'data:video/mp4;base64,AAAA' } },

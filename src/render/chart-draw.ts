@@ -355,6 +355,11 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined }];
 }
 
+/** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
+function pairedXs(d: SeriesData): number[] {
+  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]));
+}
+
 /** The fitted line of each series (worked out once and shared by the drawing and the side panel). */
 export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
   return chart.series.map((s, i) => {
@@ -510,9 +515,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const growX = (v: number) => { if (Number.isFinite(v) && (v > 0 || !chart.x.log)) { if (v < xlo) xlo = v; if (v > xhi) xhi = v; } };
   // a bar whose end is an exact power of ten would sit on the log axis's lowest tick and have no height: when the axis
   // minimum is automatic (not set by hand) it starts a power of ten lower, as Excel's does, so the bar shows
-  const startBelowPower = () => {
-    const lowest = lim.l[0], set = (horizontal ? chart.x : chart.y).min;
-    if (logSide.l && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) growY(lowest / 10);
+  const startBelowPower = (side: 'l' | 'r' = 'l') => {
+    const lowest = lim[side][0], set = side === 'r' ? chart.y2?.min : (horizontal ? chart.x : chart.y).min;
+    if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
   if (stackable) {
@@ -530,9 +535,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
-      d.ys.forEach((v, j) => { grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
-    });    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule)
-    if (kind === 'column' || kind === 'bar') startBelowPower();
+      // (an XY point with no x of its own isn't drawn, so it doesn't stretch the value axis either)
+      d.ys.forEach((v, j) => { if (xy && !Number.isFinite(d.xs[j])) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
+    });
+    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a histogram's
+    // bins and a combo chart's columns, on whichever value axis they are measured)
+    if (kind === 'column' || kind === 'bar' || kind === 'histogram') startBelowPower();
+    else if (combo) for (const side of ['l', 'r'] as const) if (data.some((_, i) => isBar(i) && (onRight(i) ? 'r' : 'l') === side)) startBelowPower(side);
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
@@ -565,7 +574,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i];
     if (!f || !s.fit) return;
-    const xs = xy ? data[i].xs.filter(Number.isFinite) : data[i].ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
     growY(fitAt(f, a)); growY(fitAt(f, b));
@@ -591,11 +600,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (yTitle) left += fs * 1.5 + 2;
   if (y2Title) right -= fs * 1.5 + 2;
   const tickFs = fs * 0.92;
-  const cats = boxes ? boxes.cats : data[0]?.cats ?? [];
+  // (an axis set to show one level, Chart.oneLevel: each label is its outer groups' labels and its own on one line, "2019 Jan",
+  // the outermost first, each group's label over every category it covers; the outer levels draw no groups of their own)
+  const cats = boxes ? boxes.cats : chart.oneLevel && !xy ? oneLineCats(data[0]?.cats ?? [], data[0]?.levels) : data[0]?.cats ?? [];
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
   // (a level with no labels, such as one left out past the budget, takes no room)
-  const outer = boxes || xy ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
-  const outerW = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
+  const outer = boxes || xy || chart.oneLevel ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
+  const outerWide = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
+  // (all the levels together take no more than a quarter of the width, each label cut to its share: several
+  // long levels' widths added up pushed the plot past the chart's right edge)
+  const outerRoom = Math.max(0, w * 0.25 - outer.length * 8), outerSum = outerWide.reduce((t, x) => t + x, 0);
+  const outerW = outerSum > outerRoom ? outerWide.map((x) => (x * outerRoom) / outerSum) : outerWide;
   const leftLabels = horizontal ? cats.slice(0, ncat) : vAxis.ticks.map(vAxis.label);
   const leftW = leftLabels.reduce((m, l) => Math.max(m, measure(ctx, l, opt(tickFs, { plain: true }))), 0);
   left += Math.min(leftW, w * 0.35) + 6;
@@ -893,7 +908,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i], d = data[i];
     if (!f || !s.fit || !d) return;
-    const xs = xy ? d.xs.filter(Number.isFinite) : d.ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     const a = least(xs), b = most(xs);
     for (let k = 0; k <= 40; k++) {
       const x = a + ((b - a) * k) / 40, y = fitAt(f, x);
@@ -904,7 +919,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i], d = data[i];
     if (!f || !s.fit || !d) return;
-    const xs = xy ? d.xs.filter(Number.isFinite) : d.ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     let a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (f.kind === 'log' || f.kind === 'power') a = Math.max(a, least(xs.filter((x) => x > 0)) * 0.01);
     const toX = (x: number) => (xAxis ? X(xAxis.frac(x)) : catAt(x - 1));
@@ -990,7 +1005,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     else {
       const widest = cats.slice(0, ncat).reduce((m, c) => Math.max(m, measure(ctx, c, tick)), 1);
       labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, l, p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
-      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, t, tick) + 8, (t, p) => text(ctx, t, p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' })));
+      // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
+      // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
+      const fits = (t: string) => fitText(ctx, t, Math.max(10, w - 2 * pad), tick);
+      const inside = (t: string, p: number) => { const half = measure(ctx, fits(t), tick) / 2; return Math.min(Math.max(p, pad + half), w - pad - half); };
+      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, fits(t), tick) + 8,
+        (t, p) => text(ctx, fits(t), p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' }), inside));
     }
   }
 
@@ -1005,17 +1025,29 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 }
 
 /**
+ * Category labels with their outer levels' labels in front of them on one line, the outermost first and a space between
+ * (the labels of an axis set to show one level, c:noMultiLvlLbl). A group's label, given where the group starts, is
+ * carried over the categories it covers; a level with no label there adds nothing.
+ */
+function oneLineCats(cats: string[], levels: string[][] | undefined): string[] {
+  if (!levels?.length) return cats;
+  const carried = levels.map((l) => { let now = ''; return cats.map((_, j) => (now = l[j] || now)); });
+  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c].filter(Boolean).join(' '));
+}
+
+/**
  * Label the groups of an outer level of categories: each label in the middle of the categories it
  * covers, from where it is given to the next label given (as Excel's multi-level category axis);
  * one that would overlap the label before (`size`: its room along the axis) is left off, as labelCats does.
  */
-function labelGroups(labels: string[], at: (j: number) => number, size: (label: string) => number, draw: (label: string, pos: number) => void): void {
+function labelGroups(labels: string[], at: (j: number) => number, size: (label: string) => number, draw: (label: string, pos: number) => void, place?: (label: string, pos: number) => number): void {
   let last: { pos: number; size: number } | null = null;
   for (let j = 0; j < labels.length; j++) {
     if (!labels[j]) continue;
     let end = j;
     while (end + 1 < labels.length && !labels[end + 1]) end++;
-    const pos = (at(j) + at(end)) / 2, room = size(labels[j]);
+    // (`place`: where the label can be drawn, kept inside the chart: the overlap is judged from that, not from the middle of its group)
+    const mid = (at(j) + at(end)) / 2, pos = place ? place(labels[j], mid) : mid, room = size(labels[j]);
     if (!last || Math.abs(pos - last.pos) >= (room + last.size) / 2) { draw(labels[j], pos); last = { pos, size: room }; }
     j = end;
   }

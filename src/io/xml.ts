@@ -60,10 +60,23 @@ export function wellFormed(text: string): string {
 /**
  * XML text without its DOCTYPE, internal subset included, so a file can neither fetch a DTD
  * nor declare entities that swell into a huge text. A DOCTYPE that can't be cut out cleanly
- * (so might still declare something) is refused.
+ * (so might still declare something) is refused. Each internal subset cut out is added to
+ * `subsets`, when given.
  */
-export function withoutDoctype(text: string): string {
-  const refuse = () => new Error('This file declares XML entities, which are not allowed.');
+export function withoutDoctype(text: string, subsets?: string[]): string {
+  const got = cutDoctypes(text, subsets);
+  // (the text either side of a DOCTYPE cut out, joined, must not make one: "<!DOC" + "<!DOCTYPE x>" +
+  // "TYPE svg [...]" would. A file with only its own DOCTYPE has none left to find; one scan more,
+  // never one for each DOCTYPE)
+  if (got !== text && cutDoctypes(got) !== got) throw doctypeRefused();
+  return got;
+}
+
+const doctypeRefused = () => new Error('This file declares XML entities, which are not allowed.');
+
+/** The text with each DOCTYPE cut out (withoutDoctype), once over. */
+function cutDoctypes(text: string, subsets?: string[]): string {
+  const refuse = doctypeRefused;
   // A scan by hand, each character looked at once: a regular expression for the internal subset
   // backtracked over the rest of the text at every unclosed "<!DOCTYPE[", so a crafted file froze
   // the app before it was refused (review F626).
@@ -83,13 +96,17 @@ export function withoutDoctype(text: string): string {
     if (/^entity/i.test(text.slice(lt + 2, lt + 8))) throw refuse();
     if (!/^doctype/i.test(text.slice(lt + 2, lt + 9))) { at = lt + 2; continue; }
     parts.push(text.slice(from, lt));
-    let i = lt + 9, inSubset = false, end = -1;
+    let i = lt + 9, inSubset = false, end = -1, subsetAt = -1;
     while (i < text.length) {
       const c = text[i];
       if (inSubset) {
-        if (c === ']') inSubset = false;
+        if (c === ']') { inSubset = false; subsets?.push(text.slice(subsetAt, i)); }
         else if (c === '"' || c === "'") { const q = text.indexOf(c, i + 1); if (q < 0) throw refuse(); i = q; }
-      } else if (c === '[') inSubset = true;
+        // (a comment or processing instruction in the subset is stepped over whole: a quote or "]" in
+        // one is its text)
+        else if (text.startsWith('<!--', i)) { const q = text.indexOf('-->', i + 4); if (q < 0) throw refuse(); i = q + 2; }
+        else if (text.startsWith('<?', i)) { const q = text.indexOf('?>', i + 2); if (q < 0) throw refuse(); i = q + 1; }
+      } else if (c === '[') { inSubset = true; subsetAt = i + 1; }
       else if (c === '>') { end = i; break; }
       i++;
     }
@@ -110,6 +127,87 @@ export function parseNoDoctype(text: string, type: DOMParserSupportedType = 'app
   let cut: string;
   try { cut = withoutDoctype(text); } catch { cut = '<parsererror/>'; }
   return new DOMParser().parseFromString(cut, type);
+}
+
+/** XML's predefined entities (XML 1.0 §4.6), never written in from a file's declaration. */
+const PREDEFINED = new Set(['lt', 'gt', 'amp', 'apos', 'quot']);
+
+/** The most characters an SVG's own entities may add to it when expanded (an Illustrator file adds a few hundred). */
+const MOST_ENTITY_TEXT = 1_000_000;
+
+/**
+ * SVG text with its DOCTYPE cut out and the entities it declares written in, so a drawing program's
+ * SVG still reads (Adobe Illustrator declares its namespaces as entities and writes
+ * xmlns:x="&ns_extend;") while a file whose entities swell into a huge text is refused before any
+ * parser sees it. Only plain entities are written in: ones declared in the file itself whose text
+ * holds no reference of its own (no & or %, but for character references such as &#169;, which
+ * can't name an entity) and no markup (<), adding at most 1 MB in all. Element, attribute-list and
+ * notation declarations add no text and are cut out with the DOCTYPE (an attribute's default value
+ * declared there is then not given). A DOCTYPE declaring anything else (parameter or external
+ * entities, references to parameter entities) is refused, as is one that can't be cut out cleanly.
+ * Throws when refused.
+ */
+export function withSvgEntities(text: string): string {
+  const refuse = () => new Error('This picture declares XML entities that are not allowed.');
+  const subsets: string[] = [];
+  const cut = withoutDoctype(text, subsets);
+  if (!subsets.length) return cut;
+  const values = new Map<string, string>();
+  // (each declaration matched in one pass: its quoted strings, where a > is text, stepped over whole)
+  // (a quoted part may hold a %, as an attribute's default "50%" does: a parameter entity is not
+  // read inside one, XML 1.0 §2.8 WFC PEs in Internal Subset; outside one a % is refused)
+  const decl = /\s+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!(?:ELEMENT|ATTLIST|NOTATION)\s[^<>"'%]*(?:(?:"[^"]*"|'[^']*')[^<>"'%]*)*>|<!ENTITY\s+([A-Za-z_][\w.-]*)\s*("[^"]*"|'[^']*')\s*>/y;
+  for (const subset of subsets) {
+    decl.lastIndex = 0;
+    while (decl.lastIndex < subset.length) {
+      const m = decl.exec(subset);
+      if (!m) throw refuse();
+      if (!m[1]) continue;
+      const value = m[2].slice(1, -1);
+      // (a character reference, XML 1.0 §4.1, names a character, never an entity: it can't nest. It is
+      // written in as it is, so the parser reads it in the picture's text as that character: "&#60;g/&#62;"
+      // shows as the text "<g/>", where a reader that expands it when the entity is declared, §4.5,
+      // would draw a group. Safe, and only different in such a rare file)
+      if (/[&%<]/.test(value.replace(/&#(?:[0-9]{1,7}|x[0-9A-Fa-f]{1,6});/g, ''))) throw refuse();
+      // (the five predefined names, §4.6, keep their own meaning)
+      if (PREDEFINED.has(m[1])) continue;
+      // (the first declaration of a name is the one that counts, XML 1.0 §4.2; the quotes are written
+      // as references, as the text may go into an attribute value)
+      if (!values.has(m[1])) values.set(m[1], value.replace(/"/g, '&quot;').replace(/'/g, '&apos;'));
+    }
+  }
+  if (!values.size) return cut;
+  let added = 0;
+  // (written in where the parser would read a reference, in text and attribute values: a comment,
+  // CDATA section or processing instruction keeps its text as it is, so a value can't end one early
+  // either, nor counts toward the limit there; each is closed, as withoutDoctype has checked)
+  const out = cut.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|&([A-Za-z_][\w.-]*);/g, (ref, name: string | undefined) => {
+    if (name === undefined) return ref;
+    const v = values.get(name);
+    if (v === undefined) return ref;
+    if ((added += v.length) > MOST_ENTITY_TEXT) throw refuse();
+    return v;
+  });
+  return out;
+}
+
+/**
+ * SVG text as it is checked, to be saved or passed on in place of the text given: its DOCTYPE cut
+ * out and its plain entities written in (withSvgEntities), so what is kept is what was checked and
+ * no later reader expands anything; null when refused or (where there is a parser) not well-formed.
+ */
+export function checkedSvgText(text: string): string | null {
+  let got: string;
+  try { got = withSvgEntities(text); } catch { return null; }
+  if (typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
+  return got;
+}
+
+/** SVG text parsed with only its plain entities written in (withSvgEntities); a parser error when refused. */
+export function parseSvgText(text: string): Document {
+  let got: string;
+  try { got = withSvgEntities(text); } catch { got = '<parsererror/>'; }
+  return new DOMParser().parseFromString(got, 'image/svg+xml');
 }
 
 /**

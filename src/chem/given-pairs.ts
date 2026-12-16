@@ -151,7 +151,10 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     return { atoms: part.map((x) => ({ ...d.atoms[x] })), bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) };
   }
 
-  /** A ligand's atoms off the metal, from atom `i`. */
+  /**
+   * A ligand's atoms off the metal, from atom `i`; for a ligand whose name stands for molecules
+   * written apart (dppf: [Fe+2] and its two Cp⁻ rings), all of them, so both of its P are found.
+   */
   function ligandPart(i: number): number[] {
     const part = [i];
     for (let k = 0; k < part.length; k++) {
@@ -161,10 +164,86 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
         if (!metal(n) && !part.includes(n)) part.push(n);
       }
     }
+    const whole = dottedLigand(i);
+    if (whole) for (const x of whole) if (!part.includes(x)) part.push(x);
     return part;
+  }
+
+  /** The atoms of the written L ligand with molecules apart (dppf) that atom `i` is in, or null. */
+  function dottedLigand(i: number): number[] | null {
+    if (!starts) return null;
+    const firsts = [...starts.keys()].sort((p, q) => p - q);
+    let from = -1;
+    for (const f of firsts) if (f <= i) from = f;
+    if (from < 0) return null;
+    const t = starts.get(from)!;
+    const smiles = t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) ? NICKNAMES[t.text] : undefined;
+    if (!smiles?.includes('.')) return null;
+    const n = parseSmiles(smiles).atoms.length;
+    if (from + n > g.atoms.length) return null;
+    return Array.from({ length: n }, (_, k) => from + k);
   }
 }
 
+
+/**
+ * A metal formula as drawn (Species.drawn): each neutral ligand's lone pairs given to its metal kept
+ * as coordination bonds, from the atoms its drawing bonds to a metal (givenPairs with files, as a
+ * label's file has them: one N of pyrazine, both P and the N of a PNP pincer). A π ligand's bond
+ * (cod, nbd, dba: a bond from one atom would misstate it; only carbon monoxide's C is a lone-pair
+ * donor) is left out, so it is drawn free beside the metal, as before. Undefined, so the formula is
+ * drawn as its salt and free ligands, when nothing is left bonded or a ligand holds a metal of its
+ * own written apart (dppf's iron, which would be left as a lone ion). `ext`: as for givenPairs, a
+ * label's bond orders to the structure (Expand Label).
+ */
+export function drawnComplex(g: MiniGraph, body: string, ext = 0): MiniGraph | undefined {
+  const d = givenPairs(g, body, { files: true, ext });
+  if (!d) return undefined;
+  const metal = (i: number) => isMetal(d.atoms[i].z) && !d.atoms[i].dummy;
+  // each ligand's atoms: joined without passing a metal
+  const part = d.atoms.map((_, i) => i);
+  const find = (i: number): number => (part[i] === i ? i : (part[i] = find(part[i])));
+  for (const b of d.bonds) if (b.order !== 9 && !metal(b.a) && !metal(b.b)) part[find(b.a)] = find(b.b);
+  const names = new Map<string, string>();
+  for (const t of tokenize(body)) if (t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]) names.set(groupFormula(parseSmiles(NICKNAMES[t.text]), 0), t.text);
+  const sideOn = new Set<number>();
+  for (const b of d.bonds) {
+    if (b.order !== 9 || sideOn.has(find(b.a))) continue;
+    const atoms = d.atoms.map((_, i) => i).filter((i) => !metal(i) && find(i) === find(b.a));
+    const at = new Map(atoms.map((x, k) => [x, k]));
+    const name = names.get(groupFormula({ atoms: atoms.map((x) => d.atoms[x]), bonds: d.bonds.filter((e) => e.order !== 9 && at.has(e.a) && at.has(e.b)).map((e) => ({ ...e, a: at.get(e.a)!, b: at.get(e.b)! })) }, 0));
+    if (name && (ALKENE_LIGANDS.has(name) || ligandBonding(name)?.pi)) sideOn.add(find(b.a));
+  }
+  // (and any other bond from a carbon that isn't carbon monoxide's)
+  d.bonds = d.bonds.filter((b) => b.order !== 9 || (!sideOn.has(find(b.a)) && (LONE_PAIR.has(d.atoms[b.a].z) || (d.atoms[b.a].z === 6 && d.atoms[b.a].charge === -1))));
+  if (!d.bonds.some((b) => b.order === 9)) return undefined;
+  const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
+  // (a metal a ligand's name holds written apart, dppf's Fe²⁺ between its two Cp⁻ rings, as the engine
+  // has ferrocene, may stay unbonded: the ligand is bonded by both its P, givenPairs' chelate pass)
+  // (counted through the parentheses as tokenStarts reads them, so Pd(dppf)2 holds two Fe)
+  const counts: Map<number, number>[] = [new Map()];
+  const add = (into: Map<number, number>, z: number, n: number) => into.set(z, (into.get(z) ?? 0) + n);
+  for (const t of tokenize(body)) {
+    if (t.kind === 'other' && t.text === '(') { counts.push(new Map()); continue; }
+    if (t.kind === 'other' && t.text === ')' && counts.length > 1) {
+      const inner = counts.pop()!;
+      for (const [z, n] of inner) add(counts[counts.length - 1], z, n * (t.explicit ? t.count : 1));
+      continue;
+    }
+    const smi = t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) ? NICKNAMES[t.text] : undefined;
+    if (!smi?.includes('.')) continue;
+    for (const a of parseSmiles(smi).atoms) if (isMetal(a.z)) add(counts[counts.length - 1], a.z, Math.max(1, t.count));
+  }
+  while (counts.length > 1) { const inner = counts.pop()!; for (const [z, n] of inner) add(counts[counts.length - 1], z, n); }
+  const ownMetals = counts[0];
+  const loose = d.atoms.map((_, i) => i).filter((i) => metal(i) && !bonded.has(i)).filter((i) => {
+    const n = ownMetals.get(d.atoms[i].z) ?? 0;
+    if (n > 0) { ownMetals.set(d.atoms[i].z, n - 1); return false; }
+    return true;
+  });
+  if (loose.length && d.atoms.filter((_, i) => metal(i)).length > 1) return undefined;
+  return d;
+}
 
 /**
  * The written part (an element or an abbreviation) whose first atom each atom of a formula's graph is, when

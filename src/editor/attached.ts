@@ -5,13 +5,14 @@
 
 import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
-import { POINTS, rememberingMeasure, selectionBox, type Measure } from './arrange';
+import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons } from '../chem/species';
 import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
 import { defaultDescriptors } from '../chem/analysis-prefs';
+import { flagsByAtom } from '../chem/chiral-flag';
 
 /** The name of the tag that saves a caption's tie in a CDXML file. */
 export const ATTACH_TAG = 'Chem Illustrator attached';
@@ -555,6 +556,23 @@ export function weighInputs(doc: Doc, atoms: Set<number>, m?: Measure, groups: R
   return { atoms: f, ions: groupedIons(doc, f, m), groups };
 }
 
+/**
+ * A structure as Structure to Name names it, so one edited while its name is worked out doesn't
+ * get the old name: its atoms and bonds and its stereochemistry with the counterions drawn and
+ * grouped with it (weighInputs), the text of the ion text boxes grouped with it, each atom's and/or
+ * stereo group and the chiral flag of each of its structures (Rac, Rel, Abs), which the name says
+ * too (rac-, rel-). Where it is isn't part of it.
+ */
+export function nameSig(doc: Doc, atoms: Set<number>, m?: Measure): string {
+  const w = weighInputs(doc, atoms, m);
+  const enh = [...w.atoms].sort((a, b) => a - b).flatMap((id) => {
+    const e = doc.atoms.get(id)?.enhStereo;
+    return e ? [`${id}:${e.type}${e.group ?? ''}`] : [];
+  });
+  const flags = [...new Set([...flagsByAtom(doc, w.atoms).values()].map((x) => `${x.frag}:${x.flag}`))].sort();
+  return [drawnGraphSig(doc, w.atoms), stereoSig(doc, w.atoms), ...w.ions.map((c) => `ion:${chemText(c.runs)}`).sort(), `enh:${enh.join(',')}`, `flags:${flags.join(',')}`].join('/');
+}
+
 /** Does a descriptor caption show the structure's name (its own choice, or Settings ▸ Analysis for new ones)? */
 export function showsName(a: Pick<Attachment, 'show'>): boolean {
   return (a.show ?? defaultDescriptors()).includes('name');
@@ -894,4 +912,23 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
     if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m, undefined, showsName(c.attach)) } : {}) } });
     else doc.updateCaption(c.id, { attach: undefined });
   }
+}
+
+/**
+ * `sel` with the text tied to a structure that goes whole with it: Delete takes such text with its
+ * structure (refitAttached), so Cut copies it too, and Paste brings it back with the structure.
+ * Text tied to a structure that keeps some of its atoms stays, as Delete leaves it: also the atoms
+ * `kept`, which Delete keeps though they are selected (a bond Shift+clicked out of the selection).
+ */
+export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number>): Selection {
+  if (!sel.atoms.size) return sel;
+  let out: Selection | null = null;
+  for (const c of doc.captions.values()) {
+    if (!c.attach || sel.captions.has(c.id)) continue;
+    const atoms = attachedAtoms(doc, c.attach);
+    if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !kept?.has(id))) continue;
+    out ??= { atoms: sel.atoms, bonds: sel.bonds, captions: new Set(sel.captions), arrows: sel.arrows, shapes: sel.shapes };
+    out.captions.add(c.id);
+  }
+  return out ?? sel;
 }

@@ -789,6 +789,11 @@ export async function withLeftUnits(
   if (problem) return { r: { ...r, formula: '', smiles: '', error: problem } };
   const weighed = await weighLeftUnits(doc, ex, ex.left, fragments, stale);
   if (!weighed) return null;
+  // (a group whose unit couldn't be cut out and weighed, one with no bond across its brackets round the
+  // whole molecule, would otherwise be left out: the numbers of one unit, given as the whole, as the
+  // command line refuses them too)
+  const lost = ex.left.find((g, k) => !weighed[k] && g.count !== 1);
+  if (lost) return { r: { ...r, formula: '', smiles: '', error: `This structure has a ${lost.count === null ? '' : 'numbered '}repeat group that can't be ${lost.count === null ? '' : 'drawn out or '}weighed unit by unit (no bond crosses its brackets, or its unit can't be cut out), so its formula, mass and SMILES aren't given.` } };
   const w = withRepeats(r, weighed.filter((u): u is RepeatUnit => !!u));
   if (w.polymer) return wild ? { r: { ...w.r, partial: true }, polymer: { ...w.polymer, wildEnds: true } } : w;
   const numbered = ex.left.some((g) => g.count !== null && g.count > 1);

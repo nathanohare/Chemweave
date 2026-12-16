@@ -27,10 +27,18 @@ function paint(attr: 'fill' | 'stroke', colour: string): string {
   return `${attr}="${hex}"${a < 1 ? ` ${attr}-opacity="${n(Math.max(0, a))}"` : ''}`;
 }
 
-let clipCount = 0;
+/**
+ * A clip's name from its own outline (a hash of it): the same outline always has the same name, so a drawing's SVG is the
+ * same each time it is made, and two pictures put on one page never share a name for different outlines.
+ */
+function clipName(prefix: string, outline: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < outline.length; i++) h = Math.imul(h ^ outline.charCodeAt(i), 0x01000193);
+  return `${prefix}${(h >>> 0).toString(36)}`;
+}
 
-/** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image). */
-function svgImage(item: ImageItem): string {
+/** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image); `defined` holds the clips already written. */
+function svgImage(item: ImageItem, defined: Set<string>): string {
   // a Windows metafile goes in as its SVG copy (an SVG viewer can't show EMF)
   const it = { ...item, src: showableSrc(item.src) ?? item.src };
   const c = it.crop;
@@ -40,15 +48,20 @@ function svgImage(item: ImageItem): string {
   }
   const k = c ?? { l: 0, t: 0, r: 0, b: 0 };
   const W = it.w / cropFraction(k.l, k.r), H = it.h / cropFraction(k.t, k.b);
-  const id = `crop${++clipCount}`;
-  return `<clipPath id="${id}"><rect x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}"${rx}/></clipPath>` +
+  const rect = `<rect x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}"${rx}/>`;
+  const id = clipName('crop', rect);
+  // (a clip is written once, however many pictures use it)
+  const clip = defined.has(id) ? '' : `<clipPath id="${id}">${rect}</clipPath>`;
+  defined.add(id);
+  return clip +
     `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
 }
 
 /**
  * The items with each cropped picture cut down to the part shown, for an SVG file someone else
  * gets: SVG crops with a clip, which leaves the whole picture in the file for anyone to uncrop.
- * A cropped picture whose pixels can't be read is left out (`missed`), rather than written whole.
+ * A cropped picture whose pixels can't be read, or that is too big to cut, is left out (`missed`), rather
+ * than written whole.
  */
 export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>): Promise<{ items: Item[]; missed: number }> {
   let missed = 0;
@@ -57,19 +70,58 @@ export async function cropPicturesForSvg(items: Item[], pixels: (src: string) =>
     const c = it.kind === 'image' ? it.crop : undefined;
     if (it.kind !== 'image' || !c || !(c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) { out.push(it); continue; }
     const px = await pixels(it.src).catch(() => null);
-    // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
-    // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
-    const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
-    if (!got) { missed++; continue; }
-    const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
-    let bin = '';
-    for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
-    const rest: ImageItem = { ...it, src: `data:image/png;base64,${btoa(bin)}` };
+    // (one too big to cut or to write as a PNG, past what the browser can hold, is left out too, never
+    // the whole printout or file lost for it)
+    let src: string | null = null;
+    try {
+      // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
+      // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
+      const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
+      if (got) {
+        const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
+        let bin = '';
+        for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
+        src = `data:image/png;base64,${btoa(bin)}`;
+      }
+    } catch { src = null; }
+    if (!src) { missed++; continue; }
+    const rest: ImageItem = { ...it, src };
     delete rest.crop;
     delete rest.px;
     out.push(rest);
   }
   return { items: out, missed };
+}
+
+/**
+ * Each page's cropped pictures cut down to the part shown (cropPicturesForSvg), in place, for a PDF
+ * or a printout someone else gets; how many cropped pictures couldn't be read and were left out.
+ * Each picture is read once, however many pages it is on, and let go after its last cropped copy: a
+ * deck of different large photos never holds all their pixels at once.
+ */
+export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: string) => Promise<EmfPixels | null>): Promise<number> {
+  const cropped = (it: Item) => it.kind === 'image' && !!it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0);
+  const uses = new Map<string, number>();
+  for (const p of pages) for (const it of p.items) if (it.kind === 'image' && cropped(it)) uses.set(it.src, (uses.get(it.src) ?? 0) + 1);
+  const read = new Map<string, Promise<EmfPixels | null>>();
+  const pixelsOnce = (src: string) => {
+    let got = read.get(src);
+    if (!got) got = pixels(src);
+    const left = (uses.get(src) ?? 1) - 1;
+    uses.set(src, left);
+    if (left > 0) read.set(src, got); else read.delete(src);
+    // (and no more than a few at once: a picture used again much later is read again then)
+    while (read.size > 3) read.delete(read.keys().next().value!);
+    return got;
+  };
+  let missed = 0;
+  for (const p of pages) {
+    if (!p.items.some(cropped)) continue;
+    const cut = await cropPicturesForSvg(p.items, pixelsOnce);
+    p.items = cut.items;
+    missed += cut.missed;
+  }
+  return missed;
 }
 
 /** An SVG file showing the items, one point to one SVG unit, sized in points. */
@@ -78,6 +130,7 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}pt" height="${n(H)}pt" viewBox="${n(box.x1)} ${n(box.y1)} ${n(W)} ${n(H)}">`];
   // an item cut off by a rectangle (a table row of exact height) goes in a group cut to it, one clipPath for each rectangle
   const clips = new Map<string, string>();
+  const clipsDone = new Set<string>();
   for (const it of items) {
     const at = out.length;
     if (it.kind === 'path') {
@@ -91,7 +144,7 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
       // turned about its middle, and flipped about it (Arrange ▸ Flip) before turning, as the PDF has it
       const cx = n(it.x + it.w / 2), cy = n(it.y + it.h / 2);
       const turn = [it.rot ? `rotate(${n(it.rot)} ${cx} ${cy})` : '', it.flipH || it.flipV ? `translate(${cx} ${cy}) scale(${it.flipH ? -1 : 1} ${it.flipV ? -1 : 1}) translate(${n(-(it.x + it.w / 2))} ${n(-(it.y + it.h / 2))})` : ''].filter(Boolean).join(' ');
-      out.push(turn ? `<g transform="${turn}">${svgImage(it)}</g>` : svgImage(it));
+      out.push(turn ? `<g transform="${turn}">${svgImage(it, clipsDone)}</g>` : svgImage(it, clipsDone));
     } else {
       const family = /^(sans-serif|system-ui|helvetica)$/i.test(it.family) ? 'Arial' : it.family;
       // right-to-left text (a right-to-left piece of a document's line): its letters in the order they
@@ -110,9 +163,10 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
       const drawn = out.splice(at);
       let id = clips.get(rect);
       if (!id) {
-        id = `cut${++clipCount}`;
+        id = clipName('cut', rect);
         clips.set(rect, id);
-        out.push(`<clipPath id="${id}"><rect ${rect}/></clipPath>`);
+        if (!clipsDone.has(id)) out.push(`<clipPath id="${id}"><rect ${rect}/></clipPath>`);
+        clipsDone.add(id);
       }
       out.push(`<g clip-path="url(#${id})">`, ...drawn, '</g>');
     }

@@ -20,7 +20,7 @@ import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type 
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, type PathStep } from '../objects';
+import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
@@ -2335,12 +2335,21 @@ export class Renderer {
     } else {
       shaft(r.tail, r.head, r.headStyle, r.tailStyle);
     }
-    const d = sub(r.head, r.tail), L = len(d);
-    if ((r.noGo || r.dipole) && L > 0.1 && !r.elbow) {
+    const d = sub(r.head, r.tail);
+    // the line as drawn: an elbow connector's legs, or a Bézier arrow's curve as short straight pieces
+    // (so a cross or a dipole's stroke sits on the line, not on the straight chord from tail to head)
+    // (only for an arrow with a cross or a dipole stroke: it is worked out on every paint)
+    const marks = r.noGo || r.dipole;
+    const elbowed = r.elbow && !r.equilibrium && !r.shaftSpacing;
+    const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
+    const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
+    const L = route ? polylineLength(route) : len(d);
+    if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
-      const arc = r.sweep && !r.bez?.length && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
-      let u = mul(d, 1 / L), n = perp(u);
+      const arc = r.sweep && !route && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
+      let u = mul(d, 1 / Math.max(len(d), 1e-9)), n = perp(u);
       const at = (t: number) => {
+        if (route) { const q = polylineAt(route, t); u = q.dir; n = perp(u); return q.at; }
         if (!arc) return add(r.tail, mul(d, t));
         const ang = angleOf(sub(r.tail, arc.center)) + r.sweep * t;
         u = mul(fromAngle(ang + Math.PI / 2, 1), Math.sign(r.sweep)); n = perp(u);
