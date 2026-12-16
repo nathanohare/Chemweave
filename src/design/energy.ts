@@ -20,6 +20,8 @@ import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm
 import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
+import { minOf } from '../io/min-max';
+import { freshGroups } from '../editor/groups';
 
 /** A species at one column: its name and energy (null: this pathway has nothing in that column). */
 export interface EnergyPoint {
@@ -553,14 +555,14 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       && !ink.some((q) => q.x > r.x1 && q.x < r.x2 && q.y > r.y1 && q.y < r.y2);
     // (one structure per species: two pathways' species in one column at different energies, or
     // named differently, each get theirs; review F061)
-    const done = new Map<string, Set<string>>();
+    const first = speciesTracker(d.paths);
     d.paths.forEach((p) => {
       const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
       shown.forEach(({ q, k }, i) => {
         const drawn = q.drawn?.atoms.length ? q.drawn : null;
         // (a species pathways share is the same column, energy and name; review F061. Two pathways that drew
         // different structures for it each get theirs: coordinators #1164, from #1145)
-        if ((!drawn && (!d.structures || !q.geom?.length)) || !firstOfSpecies(done, k, q)) return;
+        if ((!drawn && (!d.structures || !q.geom?.length)) || !first(k, q)) return;
         const prev = shown[i - 1]?.q.g ?? -Infinity, next = shown[i + 1]?.q.g ?? -Infinity;
         const up = place === 'above' ? -1 : place === 'below' ? 1 : q.g! > prev && q.g! > next ? -1 : 1;
         const yy = y(q.g!);
@@ -1191,14 +1193,16 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // structures drawn for species are drawn again; ones put on the diagram by hand stay
     // (a structure of several separate molecules is found as all of them, each where it sits
     // from the others, so a lone ion put on by hand isn't taken for one of them; review F062)
-    const frags: { atoms: number[]; first: number; sig: string; corner: Vec }[] = [];
+    const frags: { atoms: number[]; first: number; sig: string; spec: string; corner: Vec }[] = [];
     const seen = new Set<number>();
     for (const a of f.atoms) {
       if (!doc.atoms.has(a) || seen.has(a)) continue;
       const atoms = [...doc.fragmentOf(a)];
       for (const x of atoms) seen.add(x);
       const placed = atoms.map((x) => doc.atoms.get(x)!);
-      frags.push({ atoms, first: a, sig: drawnSig(placed), corner: cornerOf(placed) });
+      const inside = new Set(atoms);
+      const bondsOf = [...doc.bonds.values()].filter((bd) => inside.has(bd.a1) && inside.has(bd.a2));
+      frags.push({ atoms, first: a, sig: drawnSig(placed), spec: speciesSig({ atoms: placed, bonds: bondsOf }, false), corner: cornerOf(placed) });
     }
     const drawnFor = new Set<number>();
     // Each species drawn on the diagram took one structure: the old diagram's species (the new
@@ -1207,22 +1211,37 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // species put on the diagram by hand stays (coordinators #796, from #339).
     // Only the species drawEnergy drew: one with an energy, and once for a species pathways share
     // (the same column, energy and name), so a second pathway's point doesn't take the copy.
-    const drewOnce = new Map<string, Set<string>>();
     const before = old.energy ?? d;
+    const first = speciesTracker(before.paths);
+    // (where drawEnergy puts a structure: its box centered on its column, over or under its level, moved
+    // on up to 10 bond lengths to be clear of the text; a copy put anywhere else is by hand, and stays)
+    const L = doc.style.bondLength, mg = before.margins;
+    const geo = mg ? energyPlotGeometry(before, { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
+    const nearSpot = (q: EnergyPoint, k: number, boxX1: number, boxTop: number): boolean => {
+      if (!geo) return true;
+      const bb = contentsBox(q.drawn!, L), bw = bb.x2 - bb.x1, bh = bb.y2 - bb.y1, yy = geo.yOf(q.g!), gap = 0.25 * L;
+      return Math.abs(boxX1 - ((geo.cols[k] ?? boxX1 + bw / 2) - bw / 2)) < 0.3 * L && boxTop > yy - gap - bh - 10.3 * L && boxTop < yy + gap + 10.3 * L;
+    };
     const drew = before.paths.flatMap((p) => p.points.flatMap((q, k) => {
+      if (q.g === null || !isFinite(q.g)) return [];
       const drawn = !!q.drawn?.atoms.length;
-      if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || !firstOfSpecies(drewOnce, k, q)) return [];
-      return drawn ? [q] : [];
+      if ((!drawn && (!before.structures || !q.geom?.length)) || !first(k, q)) return [];
+      return drawn ? [{ q, k }] : [];
     }));
-    for (const q of drew) {
-      const pieces = drawnPieces(q.drawn!).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
+    for (const { q, k } of drew) {
+      const pieces = drawnPieces(q.drawn!).map((ps) => {
+        const own = new Set(ps.map((a) => a.id));
+        return { sig: drawnSig(ps), spec: speciesSig({ atoms: ps, bonds: q.drawn!.bonds.filter((bd) => own.has(bd.a1) && own.has(bd.a2)) }, false), corner: cornerOf(ps) };
+      });
+      const bb = contentsBox(q.drawn!, L);
       const [lead, ...rest] = pieces;
       for (const f0 of frags) {
-        if (drawnFor.has(f0.first) || f0.sig !== lead.sig) continue;
+        if (drawnFor.has(f0.first) || f0.sig !== lead.sig || f0.spec !== lead.spec) continue;
         const dx = f0.corner.x - lead.corner.x, dy = f0.corner.y - lead.corner.y;
+        if (!nearSpot(q, k, dx + bb.x1, dy + bb.y1)) continue;
         const found = [f0];
         for (const pc of rest) {
-          const hit = frags.find((g) => !found.includes(g) && !drawnFor.has(g.first) && g.sig === pc.sig
+          const hit = frags.find((g) => !found.includes(g) && !drawnFor.has(g.first) && g.sig === pc.sig && g.spec === pc.spec
             && Math.abs(g.corner.x - pc.corner.x - dx) < 0.15 && Math.abs(g.corner.y - pc.corner.y - dy) < 0.15);
           if (!hit) break;
           found.push(hit);
@@ -1561,6 +1580,11 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, wit
     if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
     out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
   }
+  // (a copy's groups and orbitals are its own, as a paste's are: two items holding the same structure
+  // would otherwise share a group number and an orbital number, and read as one orbital)
+  if ([...out.atoms.map((id) => doc.atoms.get(id)), ...out.captions.map((id) => doc.captions.get(id)), ...out.shapes.map((id) => doc.shapes.get(id))].some((e) => e && ('orb' in e && e.orb ? true : e.grp !== undefined || ('bracketPair' in e && e.bracketPair !== undefined)))) {
+    freshGroups(doc, { atoms: new Set(out.atoms), bonds: new Set(), captions: new Set(out.captions), arrows: new Set(), shapes: new Set(out.shapes) });
+  }
   return out;
 }
 
@@ -1592,26 +1616,61 @@ function cornerOf(atoms: { x: number; y: number }[]): Vec {
 }
 
 /**
- * Whether a point is the first of its species, noted in `seen` (kept for the pathways of one diagram). Points with
- * the same column, energy and name are one species, unless both have a structure drawn and those differ (two
- * pathways that drew a structure each for it): a point with none drawn is the species an earlier point drew,
- * whatever its drawn structure, and not another copy of it.
+ * Tells, point by point (`k` is the point's column: its place among all the pathway's points, shown or not), whether a point
+ * is the first of its species, kept for the pathways of one diagram. Points with the same column,
+ * energy and name are one species, unless both have a structure drawn and those differ (two pathways
+ * that drew a structure each for it). A structure drawn by hand always shows, wherever its pathway
+ * comes; a point with none drawn is the species another point drew (whichever pathway is first), or
+ * else the species an earlier point had a file geometry for, and not another copy of it.
  */
-function firstOfSpecies(seen: Map<string, Set<string>>, k: number, q: EnergyPoint): boolean {
-  const base = `${k}|${q.g}|${q.label}`;
-  const sig = q.drawn?.atoms.length ? drawnSig(q.drawn.atoms) : '';
-  const had = seen.get(base);
-  if (!had) { seen.set(base, new Set([sig])); return true; }
-  // (no structure drawn here, or none drawn at an earlier one: the same species; a drawn one that differs is another)
-  if (!sig || had.has(sig) || had.has('')) return false;
-  had.add(sig);
-  return true;
+function speciesTracker(paths: { points: EnergyPoint[] }[]): (k: number, q: EnergyPoint) => boolean {
+  const baseOf = (k: number, q: EnergyPoint) => `${k}|${q.g}|${q.label}`;
+  const hasDrawn = (q: EnergyPoint) => !!q.drawn?.atoms.length;
+  const drawnAt = new Set<string>();
+  for (const p of paths) p.points.forEach((q, k) => { if (q.g !== null && isFinite(q.g) && hasDrawn(q)) drawnAt.add(baseOf(k, q)); });
+  const seen = new Map<string, Set<string>>();
+  return (k, q) => {
+    const base = baseOf(k, q);
+    const sig = hasDrawn(q) ? speciesSig(q.drawn!) : '';
+    const had = seen.get(base);
+    if (!sig && drawnAt.has(base)) return false;
+    if (!had) { seen.set(base, new Set([sig])); return true; }
+    // (no structure drawn here: the species an earlier point had geometry for; a drawn one that differs is another)
+    if (!sig || had.has(sig)) return false;
+    had.add(sig);
+    return true;
+  };
+}
+
+/** Bond looks whose two ends are not alike (a wedge's narrow end, a dative bond's donor); every other look reads the same from either end. */
+const DIRECTED = new Set(['wedge', 'hashWedge', 'hash', 'hollowWedge', 'wavyWedge', 'dative']);
+
+/**
+ * What makes one drawn structure another species than a second: its atoms (element, charge, isotope,
+ * radical, label) and where they sit from its corner, and its bonds (order and look, a wedge's
+ * direction), so ethane and ethene, or the two ways round a stereocenter, drawn on the same points
+ * differ. With `labels` false the labels are left out (finding a structure in a drawing again: a file
+ * may write OH for an oxygen left unlabeled).
+ */
+export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'>, labels = true): string {
+  if (!c.atoms.length) return '';
+  const x0 = minOf(c.atoms.map((a) => a.x)), y0 = minOf(c.atoms.map((a) => a.y));
+  // (the label is written with its length, so a ',' or '|' in it can't run into the next field)
+  const key = (a: Contents['atoms'][number]) => `${a.z}:${a.charge ?? 0}:${a.isotope ?? 0}:${a.radical ?? ''}:${labels ? `${(a.label ?? '').length}=${a.label ?? ''}` : ''}:${Math.round((a.x - x0) * 10)}:${Math.round((a.y - y0) * 10)}`;
+  const at = new Map(c.atoms.map((a) => [a.id, key(a)]));
+  const bonds = c.bonds.flatMap((b) => {
+    const p = at.get(b.a1), q = at.get(b.a2);
+    if (p === undefined || q === undefined) return [];
+    const ends = !DIRECTED.has(b.display) && p > q ? `${q}>${p}` : `${p}>${q}`;
+    return [`${ends}:${b.order}:${b.display}`];
+  });
+  return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',');
 }
 
 /** A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner (so it is found again to be drawn anew). */
 export function drawnSig(atoms: { x: number; y: number; z: number; charge?: number }[]): string {
   if (!atoms.length) return '';
-  const x0 = Math.min(...atoms.map((a) => a.x)), y0 = Math.min(...atoms.map((a) => a.y));
+  const x0 = minOf(atoms.map((a) => a.x)), y0 = minOf(atoms.map((a) => a.y));
   // (not labels: a file may write OH for an oxygen we leave unlabelled)
   return atoms.map((a) => `${a.z}:${a.charge ?? 0}:${Math.round((a.x - x0) * 10)}:${Math.round((a.y - y0) * 10)}`).sort().join(',');
 }

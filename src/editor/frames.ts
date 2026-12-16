@@ -70,6 +70,20 @@ export function refitFrames(doc: Doc, before: ReadonlyMap<string, Entity | null>
   }
 }
 
+/**
+ * After what lists atoms and things the change took away has let go of them (forgetGoneAtoms), the
+ * frames it gave other contents to, such as a piece of a Smart Scheme's structure kept in the scheme,
+ * are fitted to what they hold now: refitFrames ran before and did not see it.
+ */
+export function refitChangedFrames(doc: Doc, changed: ReadonlySet<number>, m: Measure): void {
+  for (const id of changed) {
+    const s = doc.shapes.get(id), f = s?.frame;
+    if (!s || !f?.fit) continue;
+    const b = frameBox(doc, f, m);
+    if (b && !same(b, shapeBox(s))) doc.updateShape(s.id, b);
+  }
+}
+
 /** The structures, text, arrows and shapes lying wholly inside a box (a frame's contents when it is read from a file or made from a box). */
 export function thingsInside(doc: Doc, r: Rect, m: Measure, skip?: number): Pick<Frame, 'atoms' | 'captions' | 'arrows' | 'shapes'> {
   const all: Selection = {
