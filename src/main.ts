@@ -124,7 +124,7 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -7560,7 +7560,7 @@ async function reuseSlides(): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') return;
   finishTyping();
-  const f = await openBytesDialog('PowerPoint presentations', [PPTX], SLIDES_OPEN_ONLY).catch(async (e) => { await showError(String(e)); return null; });
+  const f = await openBytesDialog(SLIDES_PICK.label, SLIDES_PICK.types, SLIDES_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
   if (!f) return;
   let got: ReturnType<typeof import('./io/pptx-read').readPptx>;
   try {
@@ -11455,10 +11455,11 @@ function loadDocMode(): Promise<DocumentMode> {
         return ws.tabs.filter((t) => t.mode === 'document' && t.document && !seen.has(t.document) && seen.add(t.document)).map((t) => ({ name: ws.label(t), t: t.document!.t }));
       },
       pickDocument: async () => {
-        const f = await openBytesDialog('Word documents', [DOCX]).catch(async (e) => { await showError(String(e)); return null; });
+        const f = await openBytesDialog(WORD_PICK.label, WORD_PICK.types, WORD_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
         if (!f) return null;
         try {
-          const { doc, warnings } = await (await import('./io/docx-read')).readDocx(f.bytes, docRead);
+          // (read as File ▸ Open reads it: a macro-enabled file or a template is the same package as a .docx, and the kinds of file are told apart)
+          const { doc, warnings } = await (await import('./io/doc-files')).readDocumentFile(f.bytes, f.name, docRead);
           if (warnings.length) flash(`${f.name}: ${warnings.join(' ')}`, 8000);
           return { name: f.name, t: doc };
         } catch (e) {
@@ -13557,7 +13558,7 @@ async function compareSlides(): Promise<void> {
   let theirs: Deck;
   let name: string;
   if (pick === 'file') {
-    const f = await openBytesDialog('PowerPoint presentations', [PPTX]).catch(async (e) => { await showError(String(e)); return null; });
+    const f = await openBytesDialog(SLIDES_PICK.label, SLIDES_PICK.types, SLIDES_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
     if (!f) return;
     try {
       // (with its sections and settings: the references its slides cite are in them, and Accept takes them along)

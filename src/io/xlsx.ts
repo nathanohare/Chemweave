@@ -58,6 +58,7 @@ import { dataUrlBytes, bytesDataUrl, seenObjectId } from '../sheet/sheet-objects
 import { dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
 import { type PivotTable, seenPivotId, newPivotId } from '../sheet/pivot';
+import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
 import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme } from './xlsx-view';
 import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs } from './xlsx-view';
@@ -1250,7 +1251,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
             const key = `${cell.structure.id}|${JSON.stringify(box)}`;
             let target = pictureFor.get(key);
             if (!target) {
-              const png = await deps.picture(cell.structure, book.drawingStyle, box);
+              // (a structure whose picture can't be made is left out, said so, and the rest of the workbook is saved)
+              let png: Uint8Array | null = null;
+              try { png = await deps.picture(cell.structure, book.drawingStyle, box); } catch { png = null; if (opts.notes && !opts.notes.includes(PICTURE_LOST_NOTE)) opts.notes.push(PICTURE_LOST_NOTE); }
               if (png) {
                 imageNo++;
                 target = `../media/image${imageNo}.png`;

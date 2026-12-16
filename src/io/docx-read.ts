@@ -1690,6 +1690,9 @@ class DocxReader {
     const cc = { block: this.ccBlock, run: this.ccRun, c4w: this.c4w };
     // (bookmarks and a clearing paragraph waiting for the next paragraph are the text's, not the box's or cell's)
     const wait = { marks: this.pendingMarks, clear: this.clearNext };
+    // (and so are a drawn table's notes waiting to be told from the paragraphs after it: a text box's own lines are not them)
+    const notesWait = this.pendingNotes;
+    this.pendingNotes = null;
     this.pendingMarks = [];
     this.clearNext = false;
     this.out = [];
@@ -1702,7 +1705,7 @@ class DocxReader {
     let cmtLeft: number[] = [];
     // (bookmarks still waiting for a paragraph at the end of the box: put on its last one, not dropped)
     let unplaced: string[] = [];
-    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
+    try { this.blocks(kids(content)); } finally { this.pendingNotes = notesWait; this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
     const got = this.out;
     if (unplaced.length) {
       const last = got[got.length - 1];
@@ -2836,10 +2839,12 @@ class DocxReader {
         if (checked && this.on(checked)) o.checked = true;
       } else if (type === 'drop') {
         const dd = kid(ff, 'ddList');
-        const items = kids(dd, 'listEntry').map((x) => this.a(x) ?? '').filter(Boolean);
+        // (w:result is the index into the list as written, ECMA-376 Part 1, ddList: its result element counted before any empty entry is left out of the items kept)
+        const entries = kids(dd, 'listEntry').map((x) => this.a(x) ?? '');
+        const items = entries.filter(Boolean);
         const at = Number(this.a(kid(dd, 'result')) ?? this.a(kid(dd, 'default')) ?? 0) || 0;
         o.items = items;
-        if (items[at]) o.value = items[at];
+        if (entries[at]) o.value = entries[at];
       }
       const id = this.emitObject(ctx, o, f.props);
       if (id !== null) { f.swallow = true; if (type === 'text') f.form = id; }
