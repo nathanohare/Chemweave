@@ -657,6 +657,9 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const rid = idOf(r, i), text = textOf(r, i);
     const solvent = nmr.solventOf(text);
     const nucleus = String(r.nucleus ?? '');
+    // (the note about an assumed solvent, for a report of any nucleus; kept under the impurity check, which turns off with the solvent peaks)
+    const assumed = nmr.solventAssumption(text);
+    if (assumed) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: ${assumed}`, `solvent:${rid}`, later(text)));
     if (!solvent || (nucleus !== '1H' && nucleus !== '13C')) return;
     for (const p of nmr.peaks(text)) {
       if (p.end !== null) continue;
