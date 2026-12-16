@@ -66,25 +66,29 @@ export function isMultiplicityPart(x: string): boolean {
   return !/^[-–—‐‑]/.test(after) && !(/^\d+[-–—‐‑A-IK-Za-z]/.test(after) && !/^\d+(?:\.\d+)?\s*[HC]\b/.test(after));
 }
 
-/** Text cut at its commas and semicolons that stand outside round and square brackets ("J(H,P)", "J[H,P]"). A bracket
- *  never closed cuts nothing: the text is then cut at every comma. */
+/** Text cut at its commas and semicolons that stand outside round, square and curly brackets ("J(H,P)", "J[H,P]",
+ *  "J_{H,P}"). Only a bracket that closes counts: one never closed cuts nothing, so its own commas are cut, while a
+ *  closed one before it keeps its commas ("2H, J(H,P) = 12.0 Hz, s (broad"; outside review of PR #1244). */
 function commaParts(text: string): string[] {
-  const cut = (nested: boolean): { parts: string[]; open: number } => {
-    const parts: string[] = [];
-    let round = 0, square = 0, from = 0;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (ch === '(') round++;
-      else if (ch === ')' && round > 0) round--;
-      else if (ch === '[') square++;
-      else if (ch === ']' && square > 0) square--;
-      else if ((ch === ',' || ch === ';') && (!nested || (!round && !square))) { parts.push(text.slice(from, i)); from = i + 1; }
-    }
-    parts.push(text.slice(from));
-    return { parts, open: round + square };
-  };
-  const read = cut(true);
-  return read.open ? cut(false).parts : read.parts;
+  // (how many closed pairs each place lies in, from where each opens to where it closes: one pass with a stack for
+  // each kind of bracket, so the text is read in linear time)
+  const depth = new Int32Array(text.length + 1);
+  const open: Record<string, number[]> = { '(': [], '[': [], '{': [] };
+  const opener: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (open[ch]) open[ch].push(i);
+    else if (opener[ch] && open[opener[ch]].length) { depth[open[opener[ch]].pop()!]++; depth[i + 1]--; }
+  }
+  const parts: string[] = [];
+  let from = 0, inside = 0;
+  for (let i = 0; i < text.length; i++) {
+    inside += depth[i];
+    const ch = text[i];
+    if ((ch === ',' || ch === ';') && !inside) { parts.push(text.slice(from, i)); from = i + 1; }
+  }
+  parts.push(text.slice(from));
+  return parts;
 }
 
 /**
@@ -115,7 +119,9 @@ export const plainDigits = (t: string): string => t
   // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter or a bracket
   // (CDCl₃, d₆, (CD₃)₂SO, [D₆]DMSO): a superscript footnote mark after a shift, as in "7.26¹", must not run
   // into the number)
-  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Z])/g, (r) => [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join(''))
+  // (each run matched once and the character after it looked at here, not by a lookahead tried again from every
+  // digit of a long run that no capital follows; outside review of PR #1244)
+  .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (r: string, at: number, all: string) => (/[A-Z]/.test(all[at + r.length] ?? '') ? [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join('') : r))
   .replace(/([A-Za-z)\]-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
 
 /**
@@ -145,11 +151,15 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   const text = plainDigits(plainJSpaces(details)).trimStart();
   // (the nuclei a coupling is between, J(13C,19F) or J(1H,1H), name no count of atoms)
   // (nor do mass numbers in a J's label, J1H-1H, J13C–19F or JF-1H)
-  const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J')
+  // (a label in square brackets, J[13C,19F], as in round ones; outside review of PR #1244)
+  const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J').replace(/J\s*\[[^[\]]*\]/g, 'J')
     .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/,][ \t\u00a0]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J')
     // (and a label written after a space, "J 1H–19F = 47.4 Hz" or "J 1H–F 7.5 Hz", when the first nucleus has its mass
     // number and a dash or slash is between them: "J 7Hz, 2H" and "J 2H" keep their counts)
-    .replace(/J[ \t\u00a0]{1,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?(?![a-z])/g, 'J');
+    .replace(/J[ \t\u00a0]{1,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?(?![a-z])/g, 'J')
+    // (and one with a comma between two nuclei that both have their mass numbers, "J 1H,19F = 47.4 Hz" (also written
+    // with superscripts, read as plain digits above): "J 7.5, 2H" and "J 7Hz, 2H" keep their counts; outside review of PR #1244)
+    .replace(/J[ \t\u00a0]{1,3}\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3},[ \t\u00a0]{0,3}\d{1,3}[A-Z][a-z]?(?![a-z])/g, 'J');
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
   // (a count written as a product, "128.5 (2 × C)")

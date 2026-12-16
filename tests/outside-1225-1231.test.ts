@@ -137,14 +137,17 @@ describe('a contracted dative-joined label keeps atom-map numbers', () => {
     const m = readMrv(writeMrvFile(d, { maps: true } as never).text)!.mols[0];
     expect(m.atoms.find((a) => a.sym === 'CO2')?.map).toBe(4);
   });
-  it('a Marvin group with no bond out of it gives its label the map number of its first atom, whichever atom is its attachment point', () => {
-    // (no source needed: a made-up group CO2 of the atoms C (map 5), O, O, the last O its attachment point, and a placeholder bonded to nothing)
+  it('a Marvin group with no bond out of it keeps the map number of its first atom on that atom, whichever atom is its attachment point', () => {
+    // (no source needed: a made-up group CO2 of the atoms C (map 5), O, O, the last O its attachment point, and a placeholder bonded to nothing.
+    // The label CO2 on its own is read O, C, O, so a label would put the C's map number on an O: the group stays
+    // drawn out, the map on its C; outside review of PR #1244)
     const mrv = '<cml><MDocument><MChemicalStruct><molecule><atomArray atomID="r1" elementType="R" sgroupRef="sg1" x2="0" y2="0"/>'
       + '<molecule id="sg1" role="SuperatomSgroup" title="CO2"><atomArray atomID="c1 o1 o2" elementType="C O O" x2="0 1 -1" y2="0 -1 -1" mrvMap="5 0 0" sgroupAttachmentPoint="0 0 1"/>'
       + '<bondArray><bond atomRefs2="c1 o1" order="2"/><bond atomRefs2="c1 o2" order="2"/></bondArray></molecule></molecule></MChemicalStruct></MDocument></cml>';
     const m = readMrv(mrv)!.mols[0];
-    expect(m.atoms.map((a) => a.sym)).toEqual(['CO2']);
-    expect(m.atoms[0].map).toBe(5);
+    expect(m.atoms.map((a) => a.sym).sort()).toEqual(['C', 'O', 'O']);
+    expect(m.atoms.find((a) => a.map)?.sym).toBe('C');
+    expect(m.atoms.find((a) => a.map)?.map).toBe(5);
   });
 });
 
@@ -253,7 +256,8 @@ describe('The frequency is read wherever the header puts it', () => {
     expect(siNmr.frequency('13C NMR (CDCl3,100.6 MHz) δ 1.0')).toBe(100.6);
     expect(siNmr.frequency('1H-NMR(CDCl3,500MHz) δ 1.0')).toBe(500);
     expect(siNmr.frequency('1H NMR (400 MHzCDCl3) δ 1.0')).toBe(400);
-    expect(siNmr.frequency('a magnet of 1,400 MHz')).toBe(400);
+    // (a thousands comma: the number whole, 1400, not the 400 after the comma; outside review of PR #1244)
+    expect(siNmr.frequency('a magnet of 1,400 MHz')).toBe(1400);
     expect(siNmr.frequency('1H NMR (400,13 MHz, CDCl3) δ 1.0')).toBe(400.13);
   });
   it('a number of five digits is no frequency', () => {

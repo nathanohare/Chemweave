@@ -63,7 +63,9 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
   if (kg && /^(?:cum|m3)$/.test(v)) return 'kg/m3';
   return 'other';
 }
-const RELATIVE_DENSITY = /(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d(]*:?\s*([−-]?\d+(?:\.\d+)?)(?!\d|[.,]\d)/i;
+// (a decimal comma, "1,25", is not read; a comma after a number with a decimal point is a separator, "1.25,20 °C";
+// outside review of PR #1250)
+const RELATIVE_DENSITY = /(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d(]*:?\s*([−-]?(?:\d+\.\d+(?!\d|\.\d)|\d+(?!\d|[.,]\d)))/i;
 const PRESSURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
 // what marks a value as a gas's or vapor's density: in its own clause, before it ("vapor density",
 // "Gas: 1.2") or right after it ("(GAS)", "(cold gas)", "(VAPOR)", "(gaseous)", "(relative gas
@@ -131,7 +133,9 @@ export function readDensity(texts: string[]): number | null {
       // a bare number that can only be a density: one that starts its clause, on its own ("0.98",
       // "0.98 at 20 °C/4 °C", "1.434 @ 20 °C (LIQ)", "0.98 to 0.99"; a range's first number), not a
       // percentage or a number with another unit
-      const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/.exec(t);
+      // (and a number with a decimal point straight before a comma and a temperature, "0.98,20 °C", whose comma is no
+      // decimal comma; outside review of PR #1250)
+      const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/.exec(t) ?? /^\s*(\d+\.\d+)(?=,\d)/.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || isGas(t, 0, bare[0].length)) continue;

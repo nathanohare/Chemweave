@@ -61,7 +61,12 @@ function solventKey(solvent: string, plain = false, header = false): string | nu
   if (nonAscii(solvent)) return null;
   const s = squash(solvent);
   if (!s) return null;
-  return KEY_OF.get(s) ?? (plain ? PLAIN_KEY_OF.get(s) ?? null : null) ?? (header ? HEADER_KEY_OF.get(s) ?? null : null);
+  const key = KEY_OF.get(s) ?? (plain ? PLAIN_KEY_OF.get(s) ?? null : null) ?? (header ? HEADER_KEY_OF.get(s) ?? null : null);
+  if (key) return key;
+  // (a "d-" before a solvent's name, "d-DMSO", "d-acetone", "d-benzene", is that deuterated solvent, as
+  // looksDeuterated reads it, plain names too; outside review of PR #1244)
+  const d = /^d\d*-\s{0,3}([a-z][a-z0-9]*)$/.exec(norm(solvent).trim());
+  return d ? KEY_OF.get(d[1]) ?? PLAIN_KEY_OF.get(d[1]) ?? null : null;
 }
 /** Each squashed name's key, built once (the first solvent listing a name keeps it). */
 function keysOf(lists: Record<string, string[]>): Map<string, string> {
@@ -158,7 +163,9 @@ function namesOf(solvent: string, plain = false): string[] {
 /** A solvent name compared as text: subscripts, Unicode hyphens, case and outer spaces aside (any script). */
 const asText = (t: string) => norm(t).trim();
 /** Whether a column's label names one of the solvents (a column of one solvent's shifts). */
-export const namesSolvent = (label: string) => Object.values(SOLVENT_NAMES).some((names) => names.some((n) => holdsWord(label, n)));
+// (also a plain name with a note of its deuterium count after it, "1H benzene (d6)", as looksDeuterated reads one;
+// outside review of PR #1244)
+export const namesSolvent = (label: string) => Object.values(SOLVENT_NAMES).some((names) => names.some((n) => holdsWord(label, n))) || notedAfter(norm(label)) !== null;
 
 /** The value in `values` (a column headed Solvent) naming the same NMR solvent as `wanted`
  *  (subscripts, case and aliases aside, plain names too), or null. */
@@ -184,11 +191,23 @@ export function looksDeuterated(v: string): boolean {
   const n = norm(v);
   if (/(?:^|[^a-z0-9])d\d+-|(?:^|[^a-z0-9])d-chloroform(?![a-z])|cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(n)) return true;
   // (a note of the deuterium count after the name, "acetone (d6)", "THF(d8)", "acetone_d6", when the whole is a solvent's name)
-  const after = /([a-z][a-z0-9]*)[\s_]*[([_]?d(\d*)[)\]]?(?![a-z0-9])/.exec(n);
-  if (after && KEY_OF.has(squash(`${after[1]}d${after[2]}`))) return true;
+  if (notedAfter(n)) return true;
   // (a "d-" before a solvent's plain name, "d-acetone", "d-DMSO", "1H (d-CHCl3)", but not "D-glucose")
-  const before = /(?:^|[^a-z0-9])d\d*-([a-z][a-z0-9]*)/.exec(n);
-  return !!before && (D_PREFIXED.has(before[1]) || solventKey(before[1], true) !== null);
+  // (every word tried, not only the first that looks like one: "1H (product(d), acetone(d6))", "1H recorded THF(d8)";
+  // each from the start of a word only, so a long run of letters is read in one pass; outside review of PR #1244)
+  const before = /(?:^|[^a-z0-9])d\d*-([a-z][a-z0-9]*)/g;
+  for (let m: RegExpExecArray | null; (m = before.exec(n));) if (D_PREFIXED.has(m[1]) || solventKey(m[1], true) !== null) return true;
+  return false;
+}
+/** The solvent (SOLVENT_NAMES's key) that a word of `n` (normalized) names with a note of its deuterium count after
+ *  it, "benzene (d6)", "THF(d8)", "acetone_d6", or null. Every word is tried, each from its start only. */
+function notedAfter(n: string): string | null {
+  const after = /(?:^|[^a-z0-9])([a-z][a-z0-9]*)[\s_]*[([_]?d(\d*)[)\]]?(?![a-z0-9])/g;
+  for (let m: RegExpExecArray | null; (m = after.exec(n));) {
+    const k = KEY_OF.get(squash(`${m[1]}d${m[2]}`));
+    if (k) return k;
+  }
+  return null;
 }
 /** The plain names of solvents that a "d-" in front of makes the deuterated solvent. */
 const D_PREFIXED = new Set(['chloroform', 'chcl3', 'dmso', 'dimethylsulfoxide', 'acetone', 'benzene', 'methanol', 'meoh', 'dichloromethane', 'dcm', 'acetonitrile', 'mecn', 'thf', 'tetrahydrofuran', 'toluene', 'pyridine', 'nitromethane']);

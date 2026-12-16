@@ -9,13 +9,36 @@
 /** A frequency with its unit, after no digit or point: "400 MHz", "125.75 MHz", "125,75 MHZ", "(CDCl3,400 MHz)". [1] before it, [2] the number as written. */
 export const FREQUENCY = /(^|[^\d.])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]/;
 
+/**
+ * The number written just before a comma at `comma`, or null when none is: no digit before it, or digits that end
+ * a name ("CDCl3,400 MHz", "DMSO-d6,400 MHz"), whose comma is a separator. Walks back over the digits and points only.
+ */
+function numberBefore(text: string, comma: number): string | null {
+  let j = comma - 1;
+  while (j >= 0 && /[\d.]/.test(text[j])) j--;
+  if (j === comma - 1 || /[A-Za-z]/.test(text[j] ?? '')) return null;
+  return text.slice(j + 1, comma);
+}
+
+/**
+ * A frequency `f` written after a comma, as a number with a point: after a name or with no number before the comma,
+ * `f` itself (its comma a decimal comma, "CDCl3,400,13 MHz" is 400.13); after a thousands group, the whole,
+ * "1,000 MHz" or "1,200 MHz" (`whole`: true); after another number, a shift, "128.45,100 MHz", what follows the
+ * comma up to any other. Outside review of PR #1244.
+ */
+function afterComma(text: string, comma: number, f: string): { value: string; lead: string; whole: boolean } {
+  const lead = numberBefore(text, comma);
+  if (lead === null) return { value: f.replace(',', '.'), lead: '', whole: false };
+  const g = /^(\d{3})(?:[.,](\d+))?$/.exec(f);
+  if (/^\d{1,3}$/.test(lead) && g) return { value: lead + g[1] + (g[2] ? `.${g[2]}` : ''), lead, whole: true };
+  return { value: f.split(',')[0], lead, whole: false };
+}
+
 /** The first frequency a report gives, as digits with a decimal point ("400", "125.75"), or null. */
 export function frequencyWritten(text: string): string | null {
   const m = FREQUENCY.exec(text);
   if (!m) return null;
-  // (after a comma that follows a digit, "1,400,13 MHz", the number is a group's: its comma is no decimal point)
-  const grouped = m[1] === ',' && /\d/.test(text[m.index - 1] ?? '');
-  return grouped ? m[2].split(',')[0] : m[2].replace(',', '.');
+  return m[1] === ',' ? afterComma(text, m.index, m[2]).value : m[2].replace(',', '.');
 }
 
 /** The text with a bracket that holds a frequency, "(400 MHz, CDCl3)", taken out (one level of brackets inside it, as the header is read). */
@@ -23,10 +46,24 @@ export const withoutFrequencyBrackets = (text: string): string => text.replace(/
 
 /** Every frequency outside brackets ("13C NMR, 100.6 MHz, 170.5"), each handed to `found` as a number, and its place left as a space. */
 export function withoutFrequencies(text: string, found?: (mhz: number) => void): string {
-  return text.replace(/(^|[^\d.,])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]\b/g, (_w, pre: string, f: string) => {
-    found?.(Number(f.replace(',', '.')));
-    return `${pre} `;
-  });
+  // (each that FREQUENCY reads: after a comma that follows a name, "CDCl3,100.6 MHz", with a letter straight after
+  // the unit, "100.6 MHzCDCl3", and a thousands group whole, "1,000 MHz", so none is left among the shifts; outside
+  // review of PR #1244. One after a comma that follows a shift, "128.45,100 MHz", is left as it was)
+  const re = /(^|[^\d.])(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz](?![a-z])/g;
+  let out = '', from = 0;
+  for (let m: RegExpExecArray | null; (m = re.exec(text));) {
+    let start = m.index + m[1].length, value = m[2].replace(',', '.');
+    if (m[1] === ',') {
+      const c = afterComma(text, m.index, m[2]);
+      if (c.lead && !c.whole) continue;
+      if (c.whole) start = Math.max(from, m.index - c.lead.length);
+      value = c.value;
+    }
+    found?.(Number(value));
+    out += `${text.slice(from, start)} `;
+    from = m.index + m[0].length;
+  }
+  return out + text.slice(from);
 }
 
 /** A report's header, "(400 MHz, CDCl3)" or "(CDCl3, 400MHz)", with one level of brackets inside it ("(400 MHz, (CD3)2SO)"): [1] the text before the frequency, [2] the frequency as written, [3] the text after it. One reader for Check NMR Data and the SI Project checks. */
@@ -70,7 +107,15 @@ export function reportHeaders(text: string): ReportHeader[] {
     const m = HEADER.exec(text.slice(pos));
     if (!m) break;
     const index = pos + m.index;
-    if (!NOT_HEADER.test(m[0])) out.push({ index, length: m[0].length, before: m[1], freq: m[2], after: m[3], late: SHIFT_AT.test(text.slice(0, index)) });
+    // (not a number of more digits than a frequency has, "(12345 MHz, CDCl3)", whose last four the lazy text before
+    // it would leave: FREQUENCY reads none after a digit or point either; outside review of PR #1244)
+    // (a thousands group, "(1,000 MHz, CDCl3)", is the frequency whole, as frequencyWritten reads it)
+    let before = m[1], freq = m[2];
+    if (before.endsWith(',')) {
+      const c = afterComma(text, index + before.length, freq);
+      if (c.whole) { before = before.slice(0, before.length - c.lead.length - 1); freq = c.value; }
+    }
+    if (!NOT_HEADER.test(m[0]) && !/[\d.]$/.test(m[1])) out.push({ index, length: m[0].length, before, freq, after: m[3], late: SHIFT_AT.test(text.slice(0, index)) });
     pos = index + 1;
   }
   return out;

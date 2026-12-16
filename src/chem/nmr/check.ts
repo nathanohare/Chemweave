@@ -4,7 +4,7 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity } from './peak-details';
+import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
@@ -183,7 +183,9 @@ export function parsePeakLists(text: string): MeasuredList[] {
     const dec = (x: string) => {
       const t = withoutFrequencyBrackets(x);
       const d = t.search(/δ/), colon = t.indexOf(':');
-      return /\d+\.\d+/.test(t) || /\d\s*\(/.test(t.slice(d >= 0 ? d : colon + 1));
+      // (with neither a δ nor a colon, all of it is heading, "… of 3 (major isomer)": a list starts at one; outside review of PR #1244)
+      const from = d >= 0 ? d : colon >= 0 ? colon + 1 : -1;
+      return /\d+\.\d+/.test(t) || (from >= 0 && /\d\s*\(/.test(t.slice(from)));
     };
     if (last) last.dec ??= dec(last.text);
     if (last && last.nuc === m.nuc && (more || !last.dec)) { last.text += part; last.dec = last.dec || dec(part); }
@@ -305,7 +307,9 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // 8.1 Hz", "²JCF", "J₂", "J1,2 3.6 Hz", "J_CF", "J_{CF}", "JF", "JC−F" with a minus sign or a
   // non-breaking hyphen, and with a colon, ≈ or ~, or nothing, before the value: "JC-F: 245 Hz",
   // "J(C–F) 245 Hz". The J stands alone, after no letter)
-  const js = [...s.matchAll(J_READ)].flatMap((m) => [...m[1].matchAll(J_VALUE)].map((v) => Number(v[0].replace(',', '.'))));
+  // (its dashes as plain hyphens first, as the SI Project checks read them: a figure dash or a horizontal bar,
+  // "J 19F‒1H" or "J 19F―1H"; outside review of PR #1244)
+  const js = [...plainJSpaces(s).matchAll(J_READ)].flatMap((m) => [...m[1].matchAll(J_VALUE)].map((v) => Number(v[0].replace(',', '.'))));
   // "J = 15.9 Hz, 7.1 Hz" (or "15.9 Hz and 7.1 Hz", "15.9 Hz & 7.1 Hz": an "and" or "&" after Hz)
   // puts later values outside the first match
   // (a comma between digits is a decimal comma: "J = 7,5 Hz" is one value, "21,1 Hz and 7,9 Hz" two)
