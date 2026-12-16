@@ -157,6 +157,15 @@ export function atomPickable(doc: Doc, id: number): boolean {
   return !!a && !a.ole?.hidden && !figureHeld(doc).locked.atoms.has(id);
 }
 
+/**
+ * Is this atom drawn: not part of a hidden figure nor of a ChemDraw object hidden in PowerPoint? (A locked figure's
+ * is, though it can't be picked: atomPickable.) What a new drawing makes room for, or is refused over, is what is drawn.
+ */
+export function atomDrawn(doc: Doc, id: number): boolean {
+  const a = doc.atoms.get(id);
+  return !!a && !a.ole?.hidden && !figureHeld(doc).hidden.atoms.has(id);
+}
+
 // (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)
 const heldMemo = new WeakMap<Doc, { version: number; restores: number; held: { hidden: FigureParts; locked: FigureParts } }>();
 
