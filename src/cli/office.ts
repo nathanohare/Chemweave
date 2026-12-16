@@ -8,6 +8,7 @@
 import { Doc } from '../model';
 import { ACS_1996, type DocStyle } from '../style';
 import { recordPicture } from '../render/picture';
+import { bakedPart } from '../render/picture-fx';
 import { cliMeasure, cliBundledFaces } from './png-fonts';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml } from '../io/cdx';
@@ -70,10 +71,24 @@ function pictures(o: OfficeOptions): OfficePictureDeps {
   };
 }
 
+/**
+ * What to tell about the pictures in a drawing that have Picture Format settings Office can't work
+ * out itself (a removed background, sharpening: bakedPart): Node has no canvas to work them in (the app
+ * bakes them into the picture PowerPoint and Word show, bakePicture), so such a picture is saved as the
+ * original photo with its settings kept beside it, and shows whole in Office until the file is opened and
+ * saved in the app. The other settings (brightness, contrast, recolor, a shape) are written as Office's
+ * own, and need no note.
+ */
+export function pictureSettingsNotes(doc: Doc): string[] {
+  let n = 0;
+  for (const s of doc.shapes.values()) if (s.kind === 'picture' && bakedPart(s.fx)) n++;
+  return n ? [`${n === 1 ? 'a picture has' : `${n} pictures have`} Picture Format settings (a removed background or sharpening) that the command line cannot work in: ${n === 1 ? 'it is' : 'they are'} saved as the original photo, whole, with the settings kept for Chemweave; open the file in Chemweave and save it again to work them in`] : [];
+}
+
 /** A drawing on one blank wide slide, as a PowerPoint file. */
 async function pptxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const { writePptx } = await import('../io/pptx-write');
-  const notes: string[] = [];
+  const notes: string[] = pictureSettingsNotes(d.doc);
   const box = recordPicture(d.doc, 0, undefined, cliMeasure)?.box;
   if (box && (box.x1 < 0 || box.y1 < 0 || box.x2 > WIDE.w || box.y2 > WIDE.h)) notes.push(`part of the drawing is off the ${WIDE.w} × ${WIDE.h} pt slide; it is saved where it is`);
   // (the slide master's drawing style is the drawing's own, so the slide keeps its bond lengths, fonts and colors)
@@ -90,7 +105,7 @@ async function docxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const para = paraFromStyle(base.styles.Normal, {});
   const { scale, rot, flipH, flipV } = d.figureTransform ?? {};
   const t: DocText = { ...base, drawingStyle: { ...d.doc.style }, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [para], objects: { 1: { kind: 'drawing', contents: d.doc.contents(), scale, rot, flipH, flipV } } };
-  const notes: string[] = [];
+  const notes: string[] = pictureSettingsNotes(d.doc);
   const data = await writeDocx(t, { ...docxDepsWith(pictures(o)), warn: (w) => { if (!notes.includes(w)) notes.push(w); } }, d.name);
   return { data, notes };
 }
