@@ -1,7 +1,9 @@
 // The data behind the Knowledge Base's Hammett table (src/kb/hammett.ts), read from Hansch, Leo and
 // Taft, Chem. Rev. 1991, 91, 165 (doi 10.1021/cr00002a004) and checked against the paper's own
-// equations: F = 1.297σm − 0.385σp + 0.033 (eq 8) and R = σp − F (eq 2) hold for every row to
-// within rounding, apart from the three misprints listed in CORRECTED.
+// equations: F = 1.297σm − 0.385σp + 0.033 (eq 8) and R = σp − F (eq 2) hold for most rows to
+// within rounding. The three misprints listed in CORRECTED are put right. Four more rows (Table I
+// nos. 212, 115, 258 and 263) have an R that differs from σp − F by 0.02 as printed in the source;
+// they are not yet checked against it, and stand as printed.
 // The values are the measurements of the papers cited for each row; the names, SMILES ([*] where
 // the group joins the ring) and the order are Chemweave's.
 

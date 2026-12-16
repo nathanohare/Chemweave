@@ -223,7 +223,8 @@ describe('the SI Word snapshot', () => {
     setSnapshotFolder(p, beside);
     expect(snapshotNameOf(p)).toBe('Reduction B (Snapshot).docx');
     p.file = 'C:\\Users\\jdoe\\Reduction A.CHEMSI';
-    expect(snapshotNameOf(p)).toBe('Reduction A (Snapshot).docx');
+    // (an extension that is not exactly ".chemsi" gets the name mark, so Run.chemsi and Run.CHEMSI differ)
+    expect(snapshotNameOf(p)).toMatch(/^Reduction A [0-9a-z]{6} \(Snapshot\)\.docx$/);
     // (names alike once cut at 80 characters, or once cleaned, still differ)
     const long = 'A long project file name about the reduction of acetophenone with sodium borohydride, batch';
     const names = ['/p/' + long + ' 1.chemsi', '/p/' + long + ' 2.chemsi', '/p/A  B.chemsi', '/p/A B.chemsi', '/p/A?B.chemsi', '/p/A_B.chemsi'].map((f) => { p.file = f; return snapshotNameOf(p); });

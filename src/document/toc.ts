@@ -9,6 +9,7 @@ import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
 import { fitParas, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
 import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
+import { SEQ_HIDDEN_TEXT } from './fields';
 import { parseRev } from './revisions';
 
 export interface TocEntry {
@@ -166,8 +167,9 @@ export function tofEntries(t: DocText, name: string, shown: Map<number, string> 
     });
     if (!seq) return;
     // fields show what they show in the text; figures in the paragraph are left out
-    const text = pr.map((r) => (r.obj === undefined ? r.text : (shown.get(r.obj!) ?? '').repeat(r.text.length))).join('').replace(/\s+/g, ' ').trim();
-    if (text) out.push({ level: 1, text, para: p });
+    const text = pr.map((r) => (r.obj === undefined ? r.text : (shown.get(r.obj!) ?? '').repeat(r.text.length))).join('').split(SEQ_HIDDEN_TEXT).join('').replace(/\s+/g, ' ').trim();
+    // (a paragraph of nothing but zero width characters, as a hidden caption number leaves, is empty)
+    if (text && text.replace(/[\u200b-\u200d\ufeff]/g, '')) out.push({ level: 1, text, para: p });
   });
   return out;
 }
