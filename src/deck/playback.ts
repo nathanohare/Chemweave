@@ -18,7 +18,7 @@ import { drawVeil } from './canvas-look';
 import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shownRect, slidePlace, slideShaped, timedCamera, unionRect, viewBetween, type CameraAt, type CanvasData, type Keyframe } from './canvas';
 import { selectionBox } from '../editor/arrange';
 import { stackItems } from '../editor/stacking';
-import { paintedBox, shapeHit } from '../objects';
+import { paintedBox, shapeBox, shapeHit, shapeMid, shapeTurn } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
 import type { Selection } from '../editor/editor';
@@ -426,13 +426,19 @@ export class SlideFrames {
     const rank = hits.length > 1 ? this.stackRank() : new Map<string, number>();
     const top = hits.sort((a, b) => (rank.get(`shape:${a.id}`) ?? 0) - (rank.get(`shape:${b.id}`) ?? 0)).pop();
     if (!top?.link) return null;
-    const r = { x1: x + Math.min(top.x1, top.x2) * k, y1: y + Math.min(top.y1, top.y2) * k, x2: x + Math.max(top.x1, top.x2) * k, y2: y + Math.max(top.y1, top.y2) * k };
+    // (the box it shows in: a turned shape's turned one, which a zoom grows from)
+    const b = shapeBox(top);
+    const r = { x1: x + b.x1 * k, y1: y + b.y1 * k, x2: x + b.x2 * k, y2: y + b.y2 * k };
     return { link: top.link!, ...(top.zoom ? { zoom: top.zoom } : {}), rect: r };
   }
 
-  /** The shapes showing whose box takes in a point (in points on the slide). */
+  /** The shapes showing whose box takes in a point (in points on the slide), turned with the shape when it is turned. */
   private shapesAt(p: Vec, done: number, fired?: Map<string, { done: number; t: number }>): Shape[] {
-    return [...this.doc.shapes.values()].filter((s) => !s.hidden && this.showing(done, 'shapes', s.id, fired) && p.x >= Math.min(s.x1, s.x2) && p.x <= Math.max(s.x1, s.x2) && p.y >= Math.min(s.y1, s.y2) && p.y <= Math.max(s.y1, s.y2));
+    const inBox = (s: Shape) => {
+      const rot = shapeTurn(s), q = rot ? turnAbout(p, shapeMid(s), -rot) : p;
+      return q.x >= Math.min(s.x1, s.x2) && q.x <= Math.max(s.x1, s.x2) && q.y >= Math.min(s.y1, s.y2) && q.y <= Math.max(s.y1, s.y2);
+    };
+    return [...this.doc.shapes.values()].filter((s) => !s.hidden && this.showing(done, 'shapes', s.id, fired) && inBox(s));
   }
 
   /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>` (worked out once for each version of the slide). */
