@@ -128,9 +128,10 @@ export class DocProofingUI {
     }
     const box = this.countBox;
     const extras = box.body.querySelector<HTMLInputElement>('input[name="extras"]')?.checked ?? true;
-    const ed = f.ed;
-    const sel: [number, number] | undefined = !f.box && !ed.collapsed ? [ed.start, ed.end] : undefined;
-    const c = countDocument(f.t, extras, sel, f.review);
+    // a selection in a text box, a note or a table cell counts as one in the body does (one in a header or footer, the document)
+    const ed = f.textEd;
+    const sel: [number, number] | undefined = !f.box?.hf && !ed.collapsed ? [ed.start, ed.end] : undefined;
+    const c = countDocument(sel && f.box ? { runs: ed.t.runs, objects: f.t.objects } : f.t, extras, sel, f.review);
     const row = (label: string, v: number | string) => `<tr><th scope="row">${label}</th><td>${typeof v === 'number' ? v.toLocaleString() : v}</td></tr>`;
     box.title = sel ? 'Word Count (selection)' : 'Word Count';
     box.body.innerHTML = `<table class="wc-table">

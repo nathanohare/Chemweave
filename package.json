@@ -25,7 +25,8 @@
     "cli": "node dist-cli/chemweave.mjs",
     "tauri": "tauri",
     "desktop": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "smoke:essentials": "node scripts/smoke-essentials.mjs"
   },
   "keywords": [],
   "author": "Nathan O'Hare",
