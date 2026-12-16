@@ -11,6 +11,7 @@
 import { cssFamily } from './css-string';
 import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
+import { rasterSize } from './image-header';
 import { hasRtl, visualText } from '../text/bidi';
 
 export interface EmfSvg {
@@ -119,12 +120,20 @@ export function rgbaToPng(rgba: Uint8Array, w: number, h: number): Uint8Array {
 
 type Bitmap = { kind: 'rgba'; w: number; h: number; rgba: Uint8Array; /** Its rows were stored top first (a negative height). */ topDown?: boolean } | { kind: 'file'; mime: string; bytes: Uint8Array };
 
-/** How many pixels a device-independent bitmap's header says it holds. */
-function dibPixels(bmi: Uint8Array): number {
+/**
+ * How many pixels a device-independent bitmap holds: what its header says, or, for a JPEG or PNG
+ * inside it (BI_JPEG, BI_PNG), what that picture's own header says, which is what is decoded when it
+ * is drawn (a damaged or hostile file can give a small bitmap header to a huge picture).
+ */
+function dibPixels(bmi: Uint8Array, bits: Uint8Array): number {
   if (bmi.length < 12) return 0;
   const dv = new DataView(bmi.buffer, bmi.byteOffset, bmi.byteLength);
   if (dv.getUint32(0, true) === 12) return dv.getUint16(4, true) * Math.abs(dv.getInt16(6, true));
-  return bmi.length < 16 ? 0 : Math.abs(dv.getInt32(4, true) * dv.getInt32(8, true));
+  const said = bmi.length < 16 ? 0 : Math.abs(dv.getInt32(4, true) * dv.getInt32(8, true));
+  const comp = bmi.length >= 20 ? dv.getUint32(16, true) : 0;
+  if (comp !== 4 && comp !== 5) return said;
+  const size = rasterSize(bits, comp === 4 ? 'image/jpeg' : 'image/png');
+  return size ? Math.max(said, size.w * size.h) : said;
 }
 
 /**
@@ -495,7 +504,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     }
     if (bmiOff + bmiSize > size || bitsOff + bitsSize > size) return;
     const bmi = bytes.subarray(off + bmiOff, off + bmiOff + bmiSize), bits = bytes.subarray(off + bitsOff, off + bitsOff + bitsSize);
-    if ((pixels += dibPixels(bmi)) > 50e6) return;
+    if ((pixels += dibPixels(bmi, bits)) > 50e6) return;
     const dib = decodeDib(bmi, bits, !!blend?.perPixel);
     if (!dib) return;
     let href: string;

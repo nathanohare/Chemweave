@@ -2644,7 +2644,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const mine = ms?.pivots?.find((p) => p.name === got.name);
         if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name))) {
-          const kept = { ...mine, last: mine.last ?? got.last };
+          // (where its report is now, as Excel's file says: Excel may have laid it out again, smaller or
+          // bigger, so a refresh or Clear All here takes away only the cells that are the report's now,
+          // not those it had when saved here, which can hold what was typed in Excel since)
+          const kept = { ...mine, last: got.last ?? mine.last };
           if (ourPivotIds.has(mine.id)) { foreignPivots.push(kept); pivotWas.set(kept, { s, id: mine.id }); }
           else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
           pivots.push(kept);

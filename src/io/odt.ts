@@ -18,7 +18,7 @@ import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, Tex
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, SHADOWS, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
+import { BOX_PAD, SHADOWS, defaultHeaderFooter, fieldTextsWithPages, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { bodyEmpty, bodyFromZones, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -1249,6 +1249,10 @@ export interface OdtDeps {
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** An SVG picture as PNG, of this many pixels: a cropped SVG picture is drawn as PNG before it is cut down. */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** The page each paragraph is on, as labelled (PAGE and PAGEREF), as the document was laid out; asked of the document given. */
+  pages?(t: DocText): string[] | undefined;
+  /** How many pages the document has as laid out (NUMPAGES); asked of the document given. */
+  pageCount?(t: DocText): number | undefined;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -1342,8 +1346,8 @@ class OdtWriter {
   /** The frames' names so far (draw:name), each its own. */
   private names = new Set<string>();
 
-  constructor(private t: DocText, private deps: OdtDeps) {
-    this.fields = fieldTexts(t);
+  constructor(private t: DocText, private deps: OdtDeps, pages?: string[], pageCount?: number) {
+    this.fields = fieldTextsWithPages(t, pages, pageCount);
   }
 
   private textStyle(r: TextRun): string | null {
@@ -1792,11 +1796,14 @@ function nsDecl(): string {
 
 /** The document as an OpenDocument text. */
 export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Array> {
+  // (the pages as the document given was laid out: asked before the changes are accepted below)
+  const laid = { pages: deps.pages?.(t), count: deps.pageCount?.(t), paras: t.paras.length };
   // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
   if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
-  const w = new OdtWriter(t, deps);
+  // (each paragraph's page only while the paragraphs are the ones laid out: a paragraph mark's change accepted joins two)
+  const w = new OdtWriter(t, deps, t.paras.length === laid.paras ? laid.pages : undefined, laid.count);
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)
   const master = await w.masterParts();

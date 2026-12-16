@@ -1378,6 +1378,18 @@ function romanValue(text: string): number | null {
 }
 
 /**
+ * What fields show in a file written from a document as laid out: its page labels by paragraph
+ * (`pages`) and its page count. The count is the layout's, or, without one, worked out from the
+ * labels (which are formatted, "iii", "S-3"): the changes of label, or a plain number's own value
+ * where a paragraph spans pages and so skips some, whichever is more. The Word, RTF and ODT writers
+ * all use this, so NUMPAGES and PAGEREF show the same in each.
+ */
+export function fieldTextsWithPages(t: Parameters<typeof fieldTexts>[0], pages?: string[], pageCount?: number): Map<number, string> {
+  const counted = pageCount ?? (pages ? Math.max(pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.reduce((m, x) => Math.max(m, Number(x) || 0), 0)) : undefined);
+  return fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted));
+}
+
+/**
  * What each field shows: a caption's number counts the captions of its name before it (the
  * third Figure caption shows 3); a reference shows its caption's label and number, as Word's
  * "label and number" does: the caption's text from its start up to the number ("Figure S3").

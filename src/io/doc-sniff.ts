@@ -38,7 +38,8 @@ export function isOtherDocument(bytes: Uint8Array, name: string): boolean {
 /** A note after saving in a format that keeps less than .docx. */
 export function documentSaveNote(name: string): string {
   const ext = extOf(name);
-  if (ext === 'rtf') return ' (as RTF: any structures are kept as pictures, live fields, citations and comments as their text, and tracked changes are saved accepted; save as .docx to keep everything)';
+  // (RTF keeps tracked insertions and deletions of text as revision marks, rtf.ts writeRtf: deleted text is still in the file; only other tracked changes are accepted)
+  if (ext === 'rtf') return ' (as RTF: any structures are kept as pictures, and live fields, citations and comments as their text; tracked insertions and deletions of text stay tracked, so deleted text is still in the file until they are accepted, and other tracked changes are saved accepted; save as .docx to keep everything)';
   if (ext === 'odt') return ' (as OpenDocument: any structures are kept as pictures, live fields, citations and comments as their text, and tracked changes are saved accepted; save as .docx to keep everything)';
   return '';
 }

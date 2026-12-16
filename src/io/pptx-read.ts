@@ -77,8 +77,7 @@ import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } fr
 import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
-import { depthCentres } from '../chem/ring-views';
-import { possibleStereocentres, stereoAnchor } from '../chem/stereo';
+import { chiralShown } from '../chem/shown-configuration';
 import { plainMeasure } from '../chem/reaction';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
@@ -187,35 +186,6 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
-
-/** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
-function chiralShown(doc: Doc, before: number): boolean {
-  for (const b of doc.bonds.values()) {
-    if (b.a1 < before || b.a2 < before) continue;
-    if (b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') return true;
-  }
-  // (a plain bold or dashed bond is a line weight, unless the engine reads it for a centre: a
-  // Haworth ring's front edge, #321 on #1148)
-  let centres: Set<number> | null = null;
-  for (const b of doc.bonds.values()) {
-    if (b.a1 < before || b.a2 < before || (b.display !== 'bold' && b.display !== 'dash')) continue;
-    const at = stereoAnchor(doc, b);
-    if (at === null) continue;
-    centres ??= possibleStereocentres(doc, [...doc.atoms.keys()].filter((id) => id >= before));
-    if (centres.has(at)) return true;
-  }
-  for (const a of doc.atoms.values()) if (a.id >= before && a.hDot) return true;
-  // (or by a ring drawn in perspective: a chair's configuration is in its shape and depths, its
-  // bonds plain, #321 on #1148)
-  const seen = new Set<number>();
-  for (const a of doc.atoms.values()) {
-    if (a.id < before || seen.has(a.id)) continue;
-    const f = doc.fragmentOf(a.id);
-    for (const x of f) seen.add(x);
-    if (f.size >= 6 && depthCentres(doc, f).size) return true;
-  }
-  return false;
-}
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
 function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
@@ -4210,9 +4180,11 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   let list: unknown;
   try { list = JSON.parse(tag); } catch { return; }
   if (!Array.isArray(list)) return;
-  const idOf = (k: RefKind, id: number) => saved[k]?.get(id);
+  // (only the kinds of thing there are: a damaged tag naming 'constructor' or another name every
+  // object has is skipped, not read as one)
+  const idOf = (k: RefKind, id: number) => (Object.hasOwn(saved, k) ? saved[k].get(id) : undefined);
   for (const e of list as { k?: unknown; id?: unknown; f?: unknown }[]) {
-    if (!e || typeof e !== 'object' || typeof e.id !== 'number' || typeof e.k !== 'string' || !(e.k in REF_FIELDS) || !e.f || typeof e.f !== 'object') continue;
+    if (!e || typeof e !== 'object' || typeof e.id !== 'number' || typeof e.k !== 'string' || !Object.hasOwn(REF_FIELDS, e.k) || !e.f || typeof e.f !== 'object') continue;
     const k = e.k as RefKind;
     const id = idOf(k, e.id);
     if (id === undefined) continue;

@@ -14,6 +14,8 @@
 
 import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/quick-parts';
 import { readDefaultTab, readKeptSettings } from './docx-settings';
+import { Doc } from '../model';
+import { chiralShown } from '../chem/shown-configuration';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
@@ -162,6 +164,7 @@ const WARN = {
   pictureWatermark: 'A picture watermark was left out (text watermarks are kept).',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
   diagramChanged: 'Some diagrams were changed in Word (a shape\'s fill, outline or geometry, or a shape added or taken out), so they came in as text boxes and shapes, as Word has them.',
+  mirrored: 'Some structures are flipped in Word, so they are shown mirrored, as Word shows them: where one is chiral, the picture shows the other enantiomer of the structure it holds.',
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
@@ -2376,6 +2379,12 @@ class DocxReader {
       this.c4w.done = true;
     }
     this.objects[id] = o;
+    // a structure flipped in Word (on its own, or with a group) is shown mirrored: said where it shows a configuration, as the PowerPoint reader says it
+    if (o.kind === 'drawing' && !!o.flipH !== !!o.flipV && !this.warnings.has(WARN.mirrored)) {
+      const d = new Doc();
+      d.restoreContents(o.contents);
+      if (chiralShown(d)) this.warn('mirrored');
+    }
     const { formula: _f, sub, sup, ...style } = this.runStyle(r);
     // a citation keeps its superscript; caption numbers and references take the text's position
     this.piece(ctx).runs.push({ ...style, ...(keepPos ? rt.cleanStyle({ sub, sup }) : {}), ...(this.rev ? { rev: this.rev } : {}), ...this.cmtMark(ctx), ...(this.link ? { link: this.link } : {}), ...this.ccMark(ctx), obj: id, text: OBJECT_CHAR });
@@ -4333,6 +4342,8 @@ class DocxReader {
     const bodies: NonNullable<HeaderFooter['bodies']> = {};
     const first: HfZones = { header: ['', '', ''], footer: ['', '', ''] }, even: HfZones = { header: ['', '', ''], footer: ['', '', ''] };
     let firstUsed = false, evenUsed = false;
+    /** Even page headers or footers the same as the other pages', kept only where the other of the two has even pages of its own. */
+    const sameEven: (() => void)[] = [];
     /** A first page header or footer of the file's own, under Different First Page, with the other pages' text. */
     let sameText = false;
     for (const kind of ['header', 'footer'] as const) {
@@ -4387,12 +4398,14 @@ class DocxReader {
           // the same as odd pages' (a section without Different Odd & Even Pages, in a document
           // where another section has it): nothing of its own (coordinators #224)
           const same = !e.rich && !('rich' in part && part.rich) && e.zones.join('\u0000') === (hf[kind] ?? []).join('\u0000') && e.page?.zone === part.page?.zone && e.page?.prefix === part.page?.prefix;
-          if (same) continue;
-          evenUsed = true;
           // plain text, with the page number (if any) on the other side from odd pages', as here
           const mirrored = (!e.page && !part.page) || (!!e.page && !!part.page && e.page.zone === 2 - part.page.zone && e.page.prefix === part.page.prefix);
-          if (e.rich || !mirrored) bodies[`even${Kind}`] = this.hfBody(ep);
-          else even[kind] = e.zones;
+          const keep = () => { if (e.rich || !mirrored) bodies[`even${Kind}`] = this.hfBody(ep); else even[kind] = e.zones; };
+          // (kept for later all the same: if the other of header and footer has even pages of its own, these
+          // are shown on even pages too, not left blank there)
+          if (same) { sameEven.push(keep); continue; }
+          evenUsed = true;
+          keep();
         }
       }
     }
@@ -4403,7 +4416,7 @@ class DocxReader {
     // a first page with a header or footer of its own (not just an empty one, which is a page without its number)
     if (titlePg && firstUsed) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
     else if (firstUsed) hf.first = first;
-    if (evenUsed) { hf.oddEven = true; hf.even = even; }
+    if (evenUsed) { for (const keep of sameEven) keep(); hf.oddEven = true; hf.even = even; }
     if (Object.keys(bodies).length) hf.bodies = bodies;
     return { hf, linked: false };
   }
@@ -4471,21 +4484,23 @@ class DocxReader {
       const { p: props } = this.paraProps(pPr);
       let zone = props.align === 'center' ? 1 : props.align === 'right' ? 2 : 0;
       // tab stops other than the centre and right ones the three places use, or text that looks other than they show it
-      // (Normal's font and size, plain): kept as Word's paragraphs, where they show
+      // (Normal's font and size, plain; or hidden, w:vanish, which the three places can't hide): kept as Word's paragraphs, where they show
       if (kids(kid(pPr, 'tabs'), 'tab').some((t) => !['center', 'right'].includes(t.getAttributeNS(this.W, 'val') ?? t.getAttribute('w:val') ?? ''))) rich = true;
+      const { base } = this.paraProps(pPr);
       if (!rich) {
-        const { base } = this.paraProps(pPr);
         for (const r of Array.from(p.getElementsByTagNameNS(this.W, 'r'))) {
           if (!kid(r, 't')) continue;
           const own = mergeR(base, this.readRPr(kid(r, 'rPr')));
           const size = own.size ?? WORD_SIZE;
-          if ((own.font ?? WORD_FONT) !== zoneLook.font || (Math.abs(size - zoneLook.size) > 0.25 && Math.abs(size - zoneLook.normal) > 0.25) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base')) { rich = true; break; }
+          if ((own.font ?? WORD_FONT) !== zoneLook.font || (Math.abs(size - zoneLook.size) > 0.25 && Math.abs(size - zoneLook.normal) > 0.25) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || own.hidden) { rich = true; break; }
         }
       }
       const texts: [string, string, string] = ['', '', ''];
       const fields: { instr: string; result: boolean }[] = [];
+      // (a hidden run's text isn't the three places' text: the header is kept as Word's paragraphs, where it stays hidden)
+      let hiddenRun = false;
       const add = (s: string) => {
-        if (fields.some((f) => !f.result || /^PAGE\b/i.test(f.instr.trim()))) return;
+        if (hiddenRun || fields.some((f) => !f.result || /^PAGE\b/i.test(f.instr.trim()))) return;
         if (page && page.zone === zone) after += s;
         else texts[zone] += s;
       };
@@ -4499,6 +4514,13 @@ class DocxReader {
         for (const c of kids(el)) {
           switch (c.localName) {
             case 'pPr': case 'rPr': break;
+            case 'r': {
+              const was = hiddenRun;
+              hiddenRun = !!mergeR(base, this.readRPr(kid(c, 'rPr'))).hidden;
+              visit(c);
+              hiddenRun = was;
+              break;
+            }
             case 't': add(c.textContent ?? ''); break;
             case 'noBreakHyphen': add('\u2011'); break;
             case 'softHyphen': add('\u00ad'); break;

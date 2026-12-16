@@ -217,8 +217,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
       }
     }
     // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
-    // than one entry each for a typed count of millions)
-    if (!Number.isSafeInteger(n) || ligands.length + n > MAX_LABEL_LIGANDS) return null;
+    // than one entry each for a typed count of millions; a count of 0, as in PdCl0, is no formula either,
+    // as a formula is read elsewhere, and isn't taken as the ligand left out)
+    if (!Number.isSafeInteger(n) || n < 1 || ligands.length + n > MAX_LABEL_LIGANDS) return null;
     for (let k = 0; k < n; k++) { ligands.push(name); orders.push(order); }
     rest = rest.slice(used);
   }

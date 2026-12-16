@@ -8,6 +8,7 @@ import { pictureDpi } from '../si/compile-doc';
 import { PICTURE_MIME } from './si-picture';
 import { ASPECTS, aspectCrop } from './picture-dialog';
 import { addInfo } from './info-tip';
+import { parseSvgText } from '../io/xml';
 
 const PREVIEW_W = 480, PREVIEW_H = 340;
 /** How near a handle a press takes it, in pixels. */
@@ -218,7 +219,7 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
     const got = editSvg(svgText(bytes), e);
     if (!got) return null;
     // (a picture that isn't well-formed after the change is not saved)
-    if (typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
+    if (typeof DOMParser !== 'undefined' && parseSvgText(got).getElementsByTagName('parsererror').length) return null;
     return { bytes: new TextEncoder().encode(got), svg: true, mime: 'image/svg+xml' };
   }
   if (kind !== 'bitmap') return null;

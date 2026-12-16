@@ -9,7 +9,7 @@ import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
-import { COMPOUND, fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, fieldTextsWithPages, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -1615,6 +1615,10 @@ export interface RtfDeps {
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
   cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
+  /** The page each paragraph is on, as labelled (PAGE and PAGEREF), as the document was laid out; asked of the document given. */
+  pages?(t: DocText): string[] | undefined;
+  /** How many pages the document has as laid out (NUMPAGES); asked of the document given. */
+  pageCount?(t: DocText): number | undefined;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -1682,6 +1686,8 @@ export function rtfText(t: string): string {
 
 /** The document as RTF. */
 export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Array> {
+  // (the pages as the document given was laid out: asked before any change is accepted below)
+  const laid = { pages: deps.pages?.(t), count: deps.pageCount?.(t), paras: t.paras.length };
   // tracked insertions and deletions of text are written as RTF's revision marks (\revised, \deleted), in
   // headers and footers as in the body; a changed paragraph mark or object, and formatting changes, which
   // aren't written, are accepted, and said so
@@ -1690,7 +1696,8 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   if (settled.accepted) deps.warn?.(RTF_CHANGES_NOTE);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
-  const w = new RtfWriter(t, deps);
+  // (each paragraph's page only while the paragraphs are the ones laid out: a paragraph mark's change accepted joins two)
+  const w = new RtfWriter(t, deps, t.paras.length === laid.paras ? laid.pages : undefined, laid.count);
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
@@ -1770,8 +1777,8 @@ class RtfWriter {
   private refDone = new Set<number>();
   private isCompound(id: number): boolean { const o = this.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND; }
 
-  constructor(private t: DocText, private deps: RtfDeps) {
-    this.fields = fieldTexts(t);
+  constructor(private t: DocText, private deps: RtfDeps, pages?: string[], pageCount?: number) {
+    this.fields = fieldTextsWithPages(t, pages, pageCount);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
