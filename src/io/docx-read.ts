@@ -56,6 +56,7 @@ import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
+import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
@@ -366,7 +367,7 @@ class DocxReader {
   private bibOpen: string | null = null;
   private bibMet: string | null = null;
   /** A table's notes, written after it as a paragraph, to leave out when the table comes from our own part. */
-  private pendingNotes: string | null = null;
+  private pendingNotes: string[] | null = null;
   private measure: Measure = documentMeasure((t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
   /** How the footnotes and endnotes are numbered, where not Word's own way. */
   private noteFormats: NoteFormats = {};
@@ -1109,7 +1110,7 @@ class DocxReader {
       const counter = new ListCounter();
       ps.forEach((q, i) => {
         const now = counter.clone().step(q).n;
-        if (q.list === 'number' && !q.cont && w[i] !== undefined && w[i]! >= 1 && now !== w[i]) ps[i] = cleanPara({ ...q, startAt: w[i], restart: cellBegan.get(cell)?.has(i) });
+        if (q.list === 'number' && !q.cont && w[i] !== undefined && w[i]! >= 0 && now !== w[i]) ps[i] = cleanPara({ ...q, startAt: w[i], restart: cellBegan.get(cell)?.has(i) });
         counter.step(ps[i]);
       });
     }
@@ -1118,7 +1119,7 @@ class DocxReader {
     const counter = new ListCounter();
     out.forEach((p, i) => {
       const now = counter.clone().step(p.ps).n;
-      if (p.ps.list === 'number' && !p.ps.cont && word[i] !== undefined && word[i]! >= 1 && now !== word[i]) p.ps = cleanPara({ ...p.ps, startAt: word[i], restart: bodyBegan.has(i) });
+      if (p.ps.list === 'number' && !p.ps.cont && word[i] !== undefined && word[i]! >= 0 && now !== word[i]) p.ps = cleanPara({ ...p.ps, startAt: word[i], restart: bodyBegan.has(i) });
       counter.step(p.ps);
     });
   }
@@ -1653,6 +1654,10 @@ class DocxReader {
     // cell's own: its own controls are read in it, as a cell's are)
     const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext, room = this.cellRoom;
     const cc = { block: this.ccBlock, run: this.ccRun, c4w: this.c4w };
+    // (bookmarks and a clearing paragraph waiting for the next paragraph are the text's, not the box's or cell's)
+    const wait = { marks: this.pendingMarks, clear: this.clearNext };
+    this.pendingMarks = [];
+    this.clearNext = false;
     this.out = [];
     this.cmtNext = [];
     this.cellLook = look;
@@ -1661,7 +1666,7 @@ class DocxReader {
     this.c4w = null;
     if (!cell) this.cellRoom = null;
     let cmtLeft: number[] = [];
-    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; }
+    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
     const got = this.out;
     this.out = out;
     this.breakNext = brk;
@@ -1817,7 +1822,12 @@ class DocxReader {
     if (this.pendingNotes !== null) {
       const notes = this.pendingNotes;
       this.pendingNotes = null;
-      if (text === notes) { sectionBreak(); return; }
+      if (text === notes[0]) {
+        // (each line of its notes is a paragraph: the rest are still to come)
+        if (notes.length > 1) this.pendingNotes = notes.slice(1);
+        sectionBreak();
+        return;
+      }
     }
     this.used.add(style);
     const ours = this.idMap.get(style) ?? 'Normal';
@@ -2630,12 +2640,18 @@ class DocxReader {
     return false;
   }
 
+  /** Whether a run's text is hidden (w:vanish, which a val of 0 or false turns off). */
+  private vanished(r: Element): boolean {
+    const v = kid(kid(r, 'rPr'), 'vanish');
+    return !!v && this.on(v);
+  }
+
   /**
    * Whether a field shows some text of its own (its result, after the separator, up to its end in
    * the same paragraph): a field with no result, or an empty one, has none (review).
    */
   private hasResultText(f: Field, simple?: Element): boolean {
-    const shown = (r: Element) => !kid(kid(r, 'rPr'), 'vanish');
+    const shown = (r: Element) => !this.vanished(r);
     if (simple) return kids(simple, 'r').some((r) => shown(r) && kids(r, 't').some((t) => t.textContent?.trim()));
     const sep = f.sep, own = sep?.parentElement;
     if (!sep || !own) return false;
@@ -2665,7 +2681,7 @@ class DocxReader {
       for (const el of els) {
         if (WRAP.has(el.localName)) { const got = scan(kids(el)); if (got !== null) return got; continue; }
         if (el.localName !== 'r') continue;
-        const shown = !kid(kid(el, 'rPr'), 'vanish');
+        const shown = !this.vanished(el);
         const got = scanRun(kids(el), shown);
         if (got !== null) return got;
       }
@@ -2690,7 +2706,7 @@ class DocxReader {
       const ks = kids(el);
       const end = ks.findIndex((k, n) => n >= i && k.localName === 'fldChar' && this.a(k, 'fldCharType') === 'end');
       if (end < 0) continue;
-      const shown = !kid(kid(el, 'rPr'), 'vanish');
+      const shown = !this.vanished(el);
       const got = scanRun(ks.slice(end + 1), shown);
       if (got !== null) return got;
       return scan(after(el)) === true;
@@ -2854,11 +2870,9 @@ class DocxReader {
       return;
     }
     // an older Word's link: HYPERLINK "address" (or \l "bookmark"); the text it shows is the link's
-    const hl = /^HYPERLINK\b(.*)$/i.exec(ins);
-    if (hl) {
-      const url = /^\s*"([^"]*)"/.exec(hl[1])?.[1] ?? /^\s*([^\s\\"]+)/.exec(hl[1])?.[1];
-      const anchor = /\\l\s+"([^"]*)"/i.exec(hl[1])?.[1];
-      const link = url ? linkFromTarget(url) + (anchor ? `#${anchor}` : '') : anchor ? `#${anchor}` : undefined;
+    const hl = hyperlinkParts(ins);
+    if (/^HYPERLINK\b/i.test(ins)) {
+      const link = hl ? (hl.file ? linkFromTarget(hl.file) : '') + (hl.mark ? `#${hl.mark}` : '') : undefined;
       if (link) { f.before = { link: this.link }; this.link = link; }
       return;
     }
@@ -3126,7 +3140,7 @@ class DocxReader {
       return;
     }
     // Word's own group of pictures (pictures kept together, such as a trace over its table): each picture where the group puts it
-    if (!pic && group) { this.wordGroup(group, box, shown, r, ctx); return; }
+    if (!pic && group) { this.wordGroup(group, box, shown, r, ctx, float); return; }
     if (!pic) { this.warn('shapes'); return; }
     this.wordPicture(pic, name, { ...alt, ...wordPr }, shown, r, ctx, look, float);
   }
@@ -3264,8 +3278,9 @@ class DocxReader {
    * placed and grouped the same way (so one of our diagrams changed in Word opens as Word has it),
    * its lines and connectors as arrows; anything else in it is left out (and said so).
    */
-  private wordGroup(group: Element, box: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx): void {
-    const base: Float = (box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null) ?? { wrap: 'topBottom', x: 0, y: 0, gapTop: 0, gapBottom: 0 };
+  private wordGroup(group: Element, box: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx, float: Float | null): void {
+    // (the group's place as the caller read it, once: reading it again would leave the first in the stack with no figure)
+    const base: Float = float ?? { wrap: 'topBottom', x: 0, y: 0, gapTop: 0, gapBottom: 0 };
     // (each picture takes the group's place in the stack, not the group itself)
     const at = this.stack.findIndex((e) => e.fl === base);
     const rh = at >= 0 ? this.stack.splice(at, 1)[0].rh : null;
@@ -3743,14 +3758,14 @@ class DocxReader {
         final.size = table.size;
         if (printed) final.lines = table.lines;
       }
-      // its title was written just before it as a paragraph, and its notes just after
-      const title = final.title?.length ? rt.plainText(final.title) : null;
-      const prev = this.out[this.out.length - 1];
-      if (title !== null && prev && !prev.table && rt.plainText(prev.runs) === title) {
-        this.out.pop();
-        carry = { section: prev.ps.section, pageBreak: prev.ps.pageBreak, colBreak: prev.ps.colBreak, marks: prev.ps.marks };
+      // its title was written just before it as a paragraph for each of its lines, and its notes just after
+      const lines = final.title?.length ? rt.plainText(final.title).split('\n') : null;
+      const above = lines ? this.out.slice(Math.max(0, this.out.length - lines.length)) : [];
+      if (lines && above.length === lines.length && above.every((q, i) => !q.table && rt.plainText(q.runs) === lines[i])) {
+        this.out.length -= lines.length;
+        carry = { section: above.find((q) => q.ps.section)?.ps.section, pageBreak: above[0].ps.pageBreak, colBreak: above[0].ps.colBreak, marks: above[0].ps.marks };
       }
-      this.pendingNotes = final.notes?.length ? rt.plainText(final.notes) : null;
+      this.pendingNotes = final.notes?.length ? rt.plainText(final.notes).split('\n') : null;
     }
     const jc = JUSTIFY[this.a(kid(tblPr, 'jc')) ?? 'left'] ?? 'left';
     const contents = this.deps.tableDrawing?.(final, this.drawingStyle) ?? this.tableDrawing(final);

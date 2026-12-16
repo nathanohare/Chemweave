@@ -29,7 +29,7 @@ export interface TestList { nfc: number; start?: number }
 /** A further list override ([MS-DOC] 2.9.131 LFO) of list `lsid` (from 1), after each list's own: the levels it starts again (LFOLVL with fStartAt, from iStartAt). Its ilfo is the number of lists plus its place, from 1. */
 export interface TestOverride { lsid: number; starts: { ilvl: number; start: number }[] }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; ccpAtn?: number; ccpEdn?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = []): Uint8Array {
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = []): Uint8Array {
   let main = paras.map((p) => p.text).join('');
   const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
   const all = main + ftn + (ftn ? '\r' : '');
@@ -105,8 +105,9 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
   const tb = new Buf();
   const pair = (k: number, fc: number, lcb: number) => { put(fcl + 8 * k, fc); put(fcl + 8 * k + 4, lcb); };
   const clx = tb.length;
-  tb.u8(2).u32(4 + 4 + 8).u32(0).u32(damage.pieceEnd ?? all.length).u16(0).u32(((damage.pieceAt ?? TEXT) * 2) | 0x40000000).u16(0);
-  pair(33, clx, tb.length - clx);
+  tb.u8(2).u32(damage.pieceSize ?? 4 + 4 + 8).u32(0).u32(damage.pieceEnd ?? all.length).u16(0).u32(((damage.pieceAt ?? TEXT) * 2) | 0x40000000).u16(0);
+  // (a damaged size, past the table, leaves room after it: the table stream goes on)
+  pair(33, clx, tb.length - clx + (damage.pieceSize ? 12 : 0));
   const bc = tb.length;
   tb.u32(fcOf(0)).u32(fcOf(all.length)).u32(chpPage);
   pair(12, bc, 12);
