@@ -414,7 +414,15 @@ export function rsStrings(source) {
     const c = src[i];
     if (c === '\n') { line++; continue; }
     if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; i--; continue; }
-    if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); const end = e < 0 ? src.length : e + 2; for (let k = i; k < end; k++) if (src[k] === '\n') line++; i = end - 1; continue; }
+    // (a block comment, which nests in Rust: /* a /* b */ "c" */ is one comment)
+    if (c === '/' && src[i + 1] === '*') {
+      let k = i + 2, open = 1;
+      while (k < src.length && open) {
+        if (src[k] === '/' && src[k + 1] === '*') { open++; k += 2; } else if (src[k] === '*' && src[k + 1] === '/') { open--; k += 2; } else { if (src[k] === '\n') line++; k++; }
+      }
+      i = k - 1;
+      continue;
+    }
     if (c === '#' && src.startsWith('#[cfg(test)]', i)) { if (!depth) pending = true; i += 11; continue; }
     if (c === '{' && (pending || depth)) { pending = false; depth++; continue; }
     if (c === '}' && depth) { depth--; continue; }

@@ -93,8 +93,16 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
       for (const g of groupedIonFragments(doc, atoms)) for (const x of g) atoms.add(x);
       ions = groupedIons(doc, atoms);
     }
+    // (a structure taken into this salt gives it its label when this one has none, compound 2: the
+    // anion's number is not lost because the cation is listed first. Only the label: the first
+    // structure taken in that has one)
+    let whole: P = p;
+    if (atoms.size > p.atoms.length && (p as { label?: string }).label === undefined) {
+      const q = parts.find((o) => o !== p && o.atoms.length && (o as { label?: string }).label !== undefined && o.atoms.every((a) => !taken.has(a) && atoms.has(a)));
+      if (q) whole = { ...p, label: (q as { label?: string }).label };
+    }
     for (const a of atoms) taken.add(a);
-    out.push({ ...p, atoms: [...atoms], ions });
+    out.push({ ...whole, atoms: [...atoms], ions });
   }
   return out;
 }
