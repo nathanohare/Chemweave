@@ -373,6 +373,8 @@ export class Workspace {
 
   private putAway(tab: Tab): void {
     this.hooks.leave(tab);
+    // Leaving can commit the first cell, text or drawing in a supposedly untouched tab.
+    if (tab.fresh && !tab.dirty) this.noteChange(tab);
     this.paneOut();
     if (tab.deck) tab.deck.detach();
     else this.host.swap(tab.stash);
@@ -647,7 +649,7 @@ export class Workspace {
     if (st) t.deck.useDrawingStyle(st);
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -660,7 +662,7 @@ export class Workspace {
     if (st) t.deck.useDrawingStyle(st);
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -676,7 +678,7 @@ export class Workspace {
     if (st) t.book.drawingStyle = { ...st };
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -694,7 +696,7 @@ export class Workspace {
     t.document = new DocFile(start && st ? { ...start, drawingStyle: { ...st } } : start);
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -708,7 +710,7 @@ export class Workspace {
     const spare = this.active.mode === 'drawing' ? this.spare() : null;
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -722,7 +724,7 @@ export class Workspace {
     t.savedEdits = -1;
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     this.noteChange();
     return t;
   }
@@ -899,7 +901,7 @@ export class Workspace {
    * opened behind it, now that another tab shows: as a file opened in front takes its place.
    * `changes`: its change count when it was found untouched; any change since keeps it.
    */
-  dropUntouched(t: Tab, changes: number): boolean {
+  dropUntouched(t: Tab, changes = t.changes): boolean {
     if (t === this.active || t === this.pane || !this.tabs.includes(t) || this.held.includes(t) || t.dirty || t.changes !== changes) return false;
     // (saved since, which sets its file and name but not its change count: kept)
     if (t.ref.kind !== 'none' || !isNewName(t.name)) return false;
@@ -938,7 +940,7 @@ export class Workspace {
     if (fmt === 'ket' && extensionOf(name) === 'json') t.ketJson = true;
     this.place(t, o.at);
     t.seen = this.host.version;
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     const parts = [counted(stats.atoms, 'atom'), counted(stats.bonds, 'bond'), ...(stats.arrows ? [counted(stats.arrows, 'arrow')] : []), ...(stats.texts ? [counted(stats.texts, 'text')] : [])];
     // (atoms the file gives no place are said, not drawn in a heap; review F554)
     const lost = scene.leftOut ? ` ${scene.leftOut} atom${scene.leftOut === 1 ? '' : 's'} with no place in the file ${scene.leftOut === 1 ? 'was' : 'were'} left out.` : '';
@@ -972,7 +974,7 @@ export class Workspace {
     t.stash = doc;
     this.place(t, at);
     t.seen = this.host.version;
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     const sk = skippedText(stats.skipped);
     // (and what was kept as ChemDraw drew it, G1-13)
     const notes = (stats.notes ?? []).map((n) => ` ${n}`).join('');
@@ -1017,7 +1019,7 @@ export class Workspace {
     deck.picKept = got.picKept;
     t.deck = deck;
     this.place(t, at);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     const n = got.slides.length;
     if (got.design) this.hooks.flash(`Opened ${name}.${got.warnings.length ? ' ' + got.warnings.join(' ') : ''}`, got.warnings.length ? 12000 : 3500);
     else this.hooks.flash(`Opened ${name}: ${n} slide${n === 1 ? '' : 's'}.${got.warnings.length ? ' ' + got.warnings.join(' ') : ''}`, got.warnings.length ? 12000 : 3500);
@@ -1030,7 +1032,7 @@ export class Workspace {
     const t = this.makeTab('sheet', name, ref);
     t.book = book;
     this.place(t, at);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     const n = book.sheets.length;
     this.hooks.flash(`Opened ${name}${n > 1 ? `: ${n} sheets` : ''}.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length ? 12000 : 3500);
     return true;
@@ -1042,7 +1044,7 @@ export class Workspace {
     const t = this.makeTab('document', name, ref);
     t.document = new DocFile(doc);
     this.place(t, at);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     this.hooks.flash(`Opened ${name}.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length ? 12000 : 3500);
     return true;
   }
@@ -1190,6 +1192,8 @@ export class Workspace {
       clearTimeout(timer);
       if (!this.tabs.includes(tab)) return true;
       if (tab.windowOf) { this.drop(tab); return true; }
+      if (tab === this.active) this.hooks.closing?.(tab);
+      if (this.heldTyping()) return false;
       this.leavePaneOf(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
@@ -1205,6 +1209,7 @@ export class Workspace {
       if (answer === 'discard') { this.discardedTabs.add(tab); this.hooks.si?.discarded(tab); break; }
       // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
       if (tab === this.active) this.hooks.closing?.(tab);
+      if (this.heldTyping()) return false;
       // (a split screen canvas: a caption typed there while it saved is finished there, so it is counted)
       this.leavePaneOf(tab);
       if (tab.mode === 'si' && this.hooks.si) await this.hooks.si.flush(tab);

@@ -7277,7 +7277,12 @@ host.addEventListener('drop', (e) => {
 /** Slide Master view is open on the deck showing: the slide list's pages are its master and layouts. */
 const masterViewNow = (): Deck | null => { const d = ws.active.mode === 'slides' ? deckNow() : null; return d?.inMasterView ? d : null; };
 const slideListHooks = {
-  go: (i: number) => goSlide(i),
+  go: (i: number) => {
+    const d = masterViewNow();
+    if (!d) return goSlide(i);
+    finishTyping();
+    d.go(i);
+  },
   remove: (ix: number[]) => (masterViewNow() ? void command('delete-layout') : removeSlides(ix)),
   duplicate: (ix: number[]) => { const d = deckNow(); if (!d) return; finishTyping(); if (d.inMasterView) d.duplicateLayout(); else d.duplicate(ix); },
   add: () => (masterViewNow() ? void command('insert-layout') : newSlide()),
@@ -7287,7 +7292,10 @@ const slideListHooks = {
   menu: (x: number, y: number) => showContextMenu(x, y, masterViewNow() ? MASTER_VIEW_MENU : slideListMenu(), { run: (cmd) => void command(cmd), key: commandKey }),
   sectionMenu: (x: number, y: number, id: number) => {
     showContextMenu(x, y, [...sectionItems(), null, { cmd: 'add-section' }], {
-      run: (cmd) => { sectionPicked = id; void command(cmd); },
+      run: (cmd) => {
+        sectionPicked = id;
+        try { command(cmd); } finally { sectionPicked = null; }
+      },
       key: commandKey,
     });
   },
@@ -7317,7 +7325,7 @@ function keyframeMenu(): MenuItem[] {
 // Double-click a slide (or press Enter) to go back to Normal view on it.
 let sorterOn = false;
 const sorterEl = $('#slide-sorter');
-const sorterList = new SlideList(sorterEl, { ...slideListHooks, open: (i) => { goSlide(i); setSorter(false); } }, { grid: true, thumbW: 220 });
+const sorterList = new SlideList(sorterEl, { ...slideListHooks, open: (i) => { slideListHooks.go(i); setSorter(false); } }, { grid: true, thumbW: 220 });
 
 /** Slide Sorter on or off (Normal view). */
 function setSorter(on: boolean): void {
@@ -11775,9 +11783,9 @@ function siJournal(folder: SiFolderT): JournalFolder {
   j.onChange = () => {
     refreshHistory();
     siMode?.folderChanged(j);
-    // (its history changed: the project changed, so its Word snapshot is out of date)
+    // A completed edit invalidates both the Word snapshot and linked manuscripts, even in another tab.
     const si = ws.tabs.find((t) => t.si?.folder === j)?.si;
-    if (si) siSnapshots?.changed(si);
+    if (si) { siChanged(si.key); siSnapshots?.changed(si); }
   };
   return j;
 }
@@ -12679,7 +12687,7 @@ async function copySiWeb(t: Tab): Promise<void> {
     await siMode?.saved(p).catch(() => {});
     const bytes = await packWeb(st);
     const kept = await siWebKept();
-    // (the note first: a copy with no note is taken for a broken one)
+    // Write the display information first. Recovery can still use the project without it.
     await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString(), ...(st.folder.renamed.length ? { renamed: st.folder.renamed } : {}) }));
     await kept.put(`${key}/project.chemsi`, bytes);
     // (saved, discarded or closed while this was being written: the copy is not wanted any more)
@@ -12704,13 +12712,15 @@ async function recoverSiWeb(): Promise<void> {
     // (another tab of this app may be working on it: its copy is not offered)
     if (held.has(e.name) || ws.tabs.some((t) => t.si && siWebStates.get(t.si)?.recoveryId === e.name)) continue;
     const meta = await getText(kept, `si-recovery/${e.name}/meta.json`).then((m) => (m ? JSON.parse(m) as { name?: string; title?: string; renamed?: unknown } : null)).catch(() => null);
-    if (!meta || !(await kept.get(`si-recovery/${e.name}/project.chemsi`))) {
+    const files = await kept.list(`si-recovery/${e.name}`).catch(() => null);
+    if (!files) continue;
+    if (!files.some((f) => !f.folder && f.name === 'project.chemsi')) {
       // (one being written right now has a note and no project yet: left alone for a minute)
       if (Date.now() - e.modified > 60_000) await kept.remove(`si-recovery/${e.name}`).catch(() => {});
       continue;
     }
-    const renamed = Array.isArray(meta.renamed) ? meta.renamed.filter((x): x is string => typeof x === 'string' && !!x) : undefined;
-    found.push({ id: e.name, name: meta.name || 'SI Project.chemsi', title: meta.title || meta.name || 'SI Project', ...(renamed?.length ? { renamed } : {}) });
+    const renamed = Array.isArray(meta?.renamed) ? meta.renamed.filter((x): x is string => typeof x === 'string' && !!x) : undefined;
+    found.push({ id: e.name, name: typeof meta?.name === 'string' && meta.name || 'SI Project.chemsi', title: typeof meta?.title === 'string' && meta.title || typeof meta?.name === 'string' && meta.name || 'SI Project', ...(renamed?.length ? { renamed } : {}) });
   }
   if (!found.length) return;
   const names = found.map((f) => `“${f.title}”`).join(', ');
@@ -12722,7 +12732,7 @@ async function recoverSiWeb(): Promise<void> {
   if (pick === 'discard') { for (const f of found) await kept.remove(`si-recovery/${f.id}`).catch(() => {}); return; }
   if (pick !== 'open') return;
   for (const f of found) {
-    const bytes = await kept.get(`si-recovery/${f.id}/project.chemsi`);
+    const bytes = await kept.get(`si-recovery/${f.id}/project.chemsi`).catch(() => null);
     if (!bytes) continue;
     // (the copy is opened as unsaved: Save asks where to put it, and the copy goes once it is saved or dropped)
     // (the copy stays, and is the recovered project's own from now on: its next copy goes over it, and a save or a drop removes it)
@@ -12786,7 +12796,11 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
 let siAllVersion = 0;
 const siVersions = new Map<string, number>();
 const siVersionOf = (path: string): string => `${siAllVersion}.${siVersions.get(path) ?? 0}`;
-const siBump = (path: string | null): void => { if (path === null) siAllVersion++; else siVersions.set(path, (siVersions.get(path) ?? 0) + 1); };
+const siBump = (path: string | null): void => {
+  if (path === null) { siAllVersion++; return; }
+  siVersions.set(path, (siVersions.get(path) ?? 0) + 1);
+  for (const key of siCompiled.keys()) if (key !== path && samePath(key, path)) siCompiled.delete(key);
+};
 const siCompiled = new Map<string, { version: string; view: Promise<SiView | null> }>();
 /** SI projects linked documents read that aren't open in a tab (read-only), by folder. */
 const siLinked = new Map<string, SiProjectT>();
@@ -18378,7 +18392,7 @@ async function rGroupTable(): Promise<void> {
   placeTable(t, 'R-group table', top);
   const bad = masses.filter((m) => !m).length;
   flash(cols.formula && bad
-    ? `Table created. ${bad} compound${bad === 1 ? '\'s' : 's\''} formula couldn't be determined (an empty or unrecognized group) and shows ?. Double-click the cell to enter it.`
+    ? `Table created. ${bad} compound${bad === 1 ? '\'s' : 's\''} formula couldn't be determined (an empty, unrecognized or unresolved repeat group) and shows ?. Double-click the cell to enter it.`
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.', 8000);
 }
 
@@ -18439,13 +18453,18 @@ async function expandGeneric(): Promise<void> {
   let picks: GenericPick[];
   // each compound's number: the table's own (2a, or one typed in it), lettered on when other sites multiply it
   let numberOf: (k: number) => string = () => '';
-  if (useTable && got.mode === 'table') {
-    const rest = combinations(otherIdx.map((i) => choiceOf(sites[i], i)), EXPAND_MAX);
+  const table = useTable && got.mode === 'table';
+  const indices = table ? otherIdx : sites.map((_, i) => i);
+  const varying = indices.map((i) => sites[i]);
+  const raw = combinations(indices.map((i) => choiceOf(sites[i], i)), EXPAND_MAX * 4);
+  if (raw.length > EXPAND_MAX * 4) { flash('There are too many combinations to check. Give fewer choices and expand again.', 8000); return; }
+  const rest = raw.filter((p) => validPick(varying, p));
+  if (rest.length * (table ? tableRows.length : 1) > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
+  if (table) {
     const tableNums = rowNumbers(tableRows.length, got.prefix);
     const nums: string[] = [];
     picks = [];
     tableRows.forEach((row, ri) => rest.forEach((o, oi) => {
-      if (!validPick(otherIdx.map((i) => sites[i]), o)) return;
       const p: GenericPick = new Array(sites.length);
       rIdx.forEach((i) => { p[i] = row.values[tableCol((sites[i] as { label: string }).label)]; });
       otherIdx.forEach((i, k) => { p[i] = o[k]; });
@@ -18455,10 +18474,8 @@ async function expandGeneric(): Promise<void> {
     }));
     numberOf = (k) => nums[k];
   } else {
-    const raw = combinations(sites.map(choiceOf), EXPAND_MAX * 4);
-    picks = raw.length > EXPAND_MAX * 4 ? raw : raw.filter((p) => validPick(sites, p));
+    picks = rest;
   }
-  if (picks.length > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
   if (picks.every((p) => p.every((v) => v === ''))) { flash('Nothing to expand: type at least one choice.'); return; }
   const variants = picks.map((p) => buildVariant(doc, ids, sites, p));
   // structures that come out the same (Me on either of two equivalent positions) are drawn once
@@ -20942,6 +20959,8 @@ const settingsHost: SettingsHost = {
   snapshot: () => {
     const s = JSON.parse(JSON.stringify(currentSettings())) as Record<string, unknown>;
     for (const k of RUNNING_SETTINGS) delete s[k];
+    // Save in Drawing Style is immediate. Only Apply commits a pending deletion.
+    delete s.myStyles;
     return s;
   },
   restore: (s) => {

@@ -30,6 +30,15 @@ describe('the library file', () => {
     expect(parseLibrary(text).references.map((r) => r.title)).toEqual(['A']);
   });
 
+  it('round-trips tags with commas, semicolons and quotes through the editing box', async () => {
+    const library = await import('../src/library/library');
+    const tags = ['1,2-addition', 'first; second', 'a "quoted" tag', 'review'];
+    const displayed = library.formatTags(tags);
+    expect(parseTags(displayed)).toEqual(tags);
+    expect(parseTags(displayed + ', extra')).toEqual([...tags, 'extra']);
+    expect(parseTags('"1,2-addition", review')).toEqual(['1,2-addition', 'review']);
+  });
+
   it('tidies tags', () => {
     expect(parseTags('ligand, Pd;  ligand ,, review')).toEqual(['ligand', 'Pd', 'review']);
     expect(tagsOf([{ tags: ['a', 'b'] }, { tags: ['b'] }, {}])).toEqual([['b', 2], ['a', 1]]);

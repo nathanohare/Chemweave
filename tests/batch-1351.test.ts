@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { expect, it, vi } from 'vitest';
+import { memoryStore, getText } from '../src/keep/store';
+import { combinations, validPick, splitChoices } from '../src/chem/markush';
+import { rowNumbers, rowsForLabels } from '../src/chem/rgroup';
+
+const source = (file: string) => readFileSync(join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
+const main = source('src/main.ts');
+function between(text: string, first: string, last: string): string {
+  const i = text.indexOf(first);
+  const j = text.indexOf(last, i + first.length);
+  expect(i >= 0 && j > i, first).toBe(true);
+  return text.slice(i, j);
+}
+function run<T>(src: string, result: string, deps: Record<string, unknown>): T {
+  const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  return new Function(...Object.keys(deps), `${js}; return ${result};`)(...Object.values(deps)) as T;
+}
+const fn = (head: string) => between(main, head, '\n}\n') + '\n}';
+
+it('keeps an explicitly saved style when other settings are discarded', () => {
+  let state = { myStyles: ['First'], zoom: 1 };
+  const code = between(main, 'const RUNNING_SETTINGS =', 'const settingsWindow = new SettingsWindow');
+  const host = run<{ snapshot(): object; restore(s: object): void }>(code, 'settingsHost', {
+    currentSettings: () => state, applySettings: (s: typeof state) => { state = s; }, storeSettings: () => {},
+  });
+  const before = host.snapshot();
+  state = { myStyles: ['First', 'Saved'], zoom: 2 };
+  host.restore(before);
+  expect(state).toEqual({ myStyles: ['First', 'Saved'], zoom: 1 });
+});
+
+it('reports failed Windows clipboard writes before Cut can remove the selection', () => {
+  const win = source('src-tauri/src/clipboard.rs');
+  const write = between(win, 'pub fn write(owner:', 'fn read_ids(');
+  expect(write).toMatch(/if unsafe \{ EmptyClipboard\(\) \} == 0 \{ return Err/);
+  expect(write.match(/if SetClipboardData\([^\n]+\.is_null\(\) \{\s*(?:GlobalFree|DeleteEnhMetaFile)\([^)]+\);\s*return Err/g)).toHaveLength(3);
+  expect(write).toMatch(/if id == 0 \{\s*return Err/);
+});
+
+it('stops SI packing on a directory entry or file type error', () => {
+  const si = source('src-tauri/src/si_file.rs');
+  const list = between(si, 'fn files_of_but(', 'pub(crate) fn pack(');
+  expect(list).not.toContain('entries.flatten()');
+  expect(list).toMatch(/let e = e\.map_err\([^\n]+\?;/);
+  expect(list).toMatch(/let kind = e\.file_type\(\)\.map_err\([^\n]+\?;/);
+});
+
+const hooks = between(main, 'const slideListHooks =', 'const slideList = new SlideList');
+it('clears a section menu target before the next ribbon command', () => {
+  const removeSection = vi.fn(() => true);
+  const deck = { sections: [{ id: 1 }, { id: 2 }], current: { section: 2 }, foldAll: vi.fn(), removeSection };
+  const code = fn('let sectionPicked:') + '\n' + fn('function sectionCommand(') + '\nconst command = sectionCommand;\n' + hooks;
+  const api = run<{ menu(x: number, y: number, id: number): void; command(name: string): void }>(code, '({ menu: slideListHooks.sectionMenu, command })', {
+    ws: { active: { mode: 'slides' } }, deckNow: () => deck, finishTyping: () => {}, sectionItems: () => [], commandKey: () => '',
+    showContextMenu: (_x: number, _y: number, _items: unknown, o: { run(c: string): void }) => o.run('collapse-sections'),
+  });
+  api.menu(0, 0, 1);
+  api.command('remove-section-slides');
+  expect(removeSection).toHaveBeenCalledWith(2, true);
+});
+
+it('selects a layout thumbnail without navigating to an ordinary slide', () => {
+  const go = vi.fn();
+  const ordinary = vi.fn();
+  const select = run<(i: number) => void>(hooks, 'slideListHooks.go', {
+    masterViewNow: () => ({ go }), finishTyping: () => {}, goSlide: ordinary,
+  });
+  select(3);
+  expect(go).toHaveBeenCalledWith(3);
+  expect(ordinary).not.toHaveBeenCalled();
+});
+
+it('invalidates the linked SI for the project whose journal changed', () => {
+  const siChanged = vi.fn();
+  const ws = { tabs: [] as { si: { folder: unknown; key: string } }[] };
+  const make = run<() => { onChange(): void }>(fn('function siJournal('), 'siJournal', {
+    JournalFolder: class {}, ws, refreshHistory: () => {}, siMode: null, siSnapshots: null, siChanged,
+  });
+  const folder = make();
+  ws.tabs.push({ si: { folder: {}, key: 'Other.chemsi' } }, { si: { folder, key: 'Example.chemsi' } });
+  folder.onChange();
+  expect(siChanged).toHaveBeenCalledWith('Example.chemsi');
+});
+
+it('offers a web SI recovery project even when its display information is damaged', async () => {
+  const store = memoryStore(() => 1);
+  const bytes = new Uint8Array([1, 2, 3]);
+  await store.put('si-recovery/old/project.chemsi', bytes);
+  await store.put('si-recovery/old/meta.json', new TextEncoder().encode('{'));
+  const openSiWeb = vi.fn();
+  const recover = run<() => Promise<void>>(fn('async function recoverSiWeb('), 'recoverSiWeb', {
+    isTauri: () => false, keepPrefs: { recoveryMinutes: 1 }, siWebKept: async () => store, getText,
+    heldRecoveries: async () => new Set(), ws: { tabs: [] }, askChoice: async () => 'open', openSiWeb,
+  });
+  await recover();
+  expect(openSiWeb.mock.calls[0]?.[0]).toEqual(bytes);
+  expect(await store.get('si-recovery/old/project.chemsi')).toEqual(bytes);
+});
+
+it('checks positional assignments beyond the first 201 combinations of a table row', async () => {
+  const ring = [1, 2, 3, 4];
+  const sites = [{ kind: 'rgroup', label: 'R1', atoms: [1] }, ...ring.map((sub) => ({ kind: 'position', point: 5, sub, ring, order: 1, hydrogens: [1, 1, 1, 1] }))];
+  const buildVariant = vi.fn(() => ({ atoms: new Map() }));
+  const expand = run<() => Promise<void>>(fn('async function expandGeneric('), 'expandGeneric', {
+    editor: { sel: { atoms: new Set([1]) } }, sameDrawing: () => ({ left: () => false }),
+    doc: { atoms: new Map(ring.map((i) => [i, {}])), fragmentOf: () => ring, topStep: 1 },
+    genericSites: () => sites, combinations, validPick, splitChoices, buildVariant, EXPAND_MAX: 200,
+    rGroupLast: { rows: [{ values: ['Me'] }], labels: ['R1'], prefix: '' },
+    ask: async () => ({ mode: 'table', prefix: '', dedupe: 'false' }), flash: vi.fn(),
+    rowNumbers, rowsForLabels,
+  });
+  await expand();
+  // Four distinct positions assigned once each give 4! permutations.
+  expect(buildVariant).toHaveBeenCalledTimes(24);
+});

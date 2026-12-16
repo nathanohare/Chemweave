@@ -411,6 +411,14 @@ describe('Make Editable: boxes round structures, and formulas as the text reader
     expect(findFrames(p)).toHaveLength(0);
   });
 
+  it('keeps punctuation after hydrogen chloride while repairing dichloromethane', () => {
+    // PubChem CID 313, hydrogen chloride (HCl), and CID 6344, dichloromethane (CH2Cl2).
+    expect(chemWord('HCl,')).toBe('HCl,');
+    expect(chemWord('HCI,')).toBe('HCl,');
+    expect(chemWord('CH,Cl,')).toBe('CH2Cl2');
+    expect(chemWord('CH,Cl,,')).toBe('CH2Cl2,');
+  });
+
   it('puts formulas right: subscripts read as commas, Cl read as CI, O read as a nought', () => {
     const cases: [string, string][] = [
       ['CO,Me', 'CO2Me'], ['Et,0', 'Et2O'], ['H,0', 'H2O'], ['CH,Cl,', 'CH2Cl2'], ['LiBH,', 'LiBH4'], ['CICO,Et', 'ClCO2Et'],

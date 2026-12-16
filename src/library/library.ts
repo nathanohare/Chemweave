@@ -148,9 +148,22 @@ export function stableId(prefix: string, raw: unknown): string {
   return `${prefix}-${a.toString(16).padStart(8, '0')}${b.toString(16).padStart(8, '0')}`;
 }
 
-/** Tags typed as "a, b; c" (commas or semicolons), tidied: no blanks, no repeats. */
+/** Quote tags that contain separators so they survive an edit, including a collection-only edit. */
+export function formatTags(tags: readonly string[]): string {
+  return tags.map((t) => /[,;"\r\n]/.test(t) || t.trim() !== t ? JSON.stringify(t) : t).join(', ');
+}
+
+/** Commas, semicolons and newlines separate tags outside quoted text. */
 export function parseTags(text: string): string[] {
-  return uniq(text.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean));
+  const fields = text.match(/[ \t]*"(?:[^"\\]|\\.)*"[ \t]*(?=[,;\n]|$)|[^,;\n]+/g) ?? [];
+  return uniq(fields.map((field) => {
+    const t = field.trim();
+    if (t.startsWith('"') && t.endsWith('"')) {
+      try { return JSON.parse(t) as string; }
+      catch { /* Keep an unfinished or malformed quoted tag as typed. */ }
+    }
+    return t;
+  }).filter(Boolean));
 }
 
 /** A library reference from anything (a damaged file, a reference from a document). */

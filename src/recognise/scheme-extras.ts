@@ -317,7 +317,7 @@ export function chemWord(w: string): string {
     const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after);
     // ...or ending a formula's group (LiBH, CH,Cl, (OMe), but not THF, or 23,)
     // (a real comma may follow it: CH,Cl,, rt and Br,, Ph3P)
-    const last = (!after || after === ',') && /(BH|AlH|[a-z]?H\d*Cl|\((OMe|OEt)\)|^Br|^I|\dCO)$/.test(before) && /[A-Z]/.test(before);
+    const last = (!after || after === ',') && /(BH|AlH|CH2Cl|\((OMe|OEt)\)|^Br|^I|\dCO)$/.test(before) && /[A-Z]/.test(before);
     if (c === ',' && (inner || last)) out += /\dCO$/.test(before) ? '3' : sub(before, after);
     else if (c === ';' && (inner || /(O|Ph)$/.test(before))) out += sub(before, after);
     else out += c;

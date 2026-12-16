@@ -169,6 +169,23 @@ describe('Expand Generic Structure: review cases', () => {
     expect(genericSites(sub('[Pd]'), sub('[Pd]').atoms.keys())).toEqual([]);
   });
 
+  it('keeps an explicit hydrogen on a metal when expanding R = H', () => {
+    // IUPAC Periodic Table: palladium is element 46, hydrogen is element 1.
+    // IUPAC Red Book, IR-9.2.2: hydrido is a ligand of a coordination entity.
+    const doc = new Doc();
+    const [pd, r] = doc.edit('Draw', () => {
+      const metal = doc.addAtom(0, 0, 46);
+      const group = doc.addAtom(L, 0, 0, { label: 'R1' });
+      doc.addBond(metal.id, group.id);
+      return [metal.id, group.id];
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const variant = buildVariant(doc, doc.atoms.keys(), sites, ['H']);
+    expect(variant.atoms.get(r)).toMatchObject({ z: 1, label: null });
+    expect(variant.bondBetween(pd, r)).toBeDefined();
+    expect(doc.atoms.get(r)?.label).toBe('R1');
+  });
+
   it('keeps a drawn H where R = H sits on a wedge, so the stereocentre stays', () => {
     const doc = new Doc();
     doc.edit('d', () => {

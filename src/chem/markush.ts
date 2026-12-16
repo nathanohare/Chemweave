@@ -197,8 +197,8 @@ function elementAtom(t: string): { z: number; isotope: number } | null {
 /**
  * The structure with these choices made, as a Doc of its own with the same atom and bond ids as
  * the source (so a caller can tell which atoms came from where). An R group typed H at the end of
- * a plain bond is left out (its place goes back to an implicit hydrogen); one on a wedge, a hash
- * or inside a chain becomes a drawn H, so the stereo and the structure stay. An empty choice
+ * a plain bond can be left out when its neighbor gains an implicit hydrogen. On a metal, a
+ * wedge, a hash or inside a chain the H stays drawn. An empty choice
  * leaves the site as drawn.
  */
 export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
@@ -424,8 +424,16 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
           if (!tmp.atoms.has(id)) continue;
           if (t !== 'H') { relabel(id, t); continue; }
           const bonds = [...(tmp.adj.get(id) ?? [])].map((bid) => tmp.bonds.get(bid)!);
-          // left out only at the end of a plain bond; otherwise a drawn H keeps the stereo and the chain
-          if (bonds.length <= 1 && bonds.every((bb) => bb.display === 'solid' && bb.order === 1)) {
+          const b = bonds[0];
+          const neighbor = b && tmp.atoms.get(b.a1 === id ? b.a2 : b.a1);
+          // A variable attachment with no substituent disappears. At an ordinary atom the
+          // bond can disappear only if its removal returns exactly one implicit hydrogen.
+          const implicit = (a: Atom): boolean => {
+            if (a.multi || a.label || !hasImplicitH(a.z)) return false;
+            const used = tmp.valenceSum(a.id);
+            return implicitHydrogens(a.z, used - 1, a.charge) === implicitHydrogens(a.z, used, a.charge) + 1;
+          };
+          if (bonds.length === 1 && b.display === 'solid' && b.order === 1 && neighbor && (neighbor.variable || implicit(neighbor))) {
             const pt = [...(tmp.centresOf.get(id) ?? [])];
             tmp.removeAtom(id);
             for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);

@@ -140,7 +140,13 @@ async function readList(store: KeepStore): Promise<RestartList | null> {
  * Copies left from an earlier restart that couldn't be opened then are kept, at the end.
  */
 export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: RestartHooks, now = Date.now()): Promise<string[]> {
-  const earlier = await readList(store);
+  // Reading for display can treat an unavailable list as absent. Replacing it cannot:
+  // tidy would delete the only copies of tabs that an earlier restart failed to open.
+  const previous = await getChecked(store, `${FOLDER}/${LIST}`);
+  const earlier = previous ? parseRestart(new TextDecoder().decode(previous)) : null;
+  if (!earlier && (previous !== null || (await store.list(FOLDER)).some((f) => f.name === LIST))) {
+    throw new Error('The list of tabs kept for the previous restart could not be read. Try again.');
+  }
   ws.noteChange(); // (the tab showing: its unsaved mark as it is now)
   const lost: string[] = [];
   const tabs: RestartTab[] = [];

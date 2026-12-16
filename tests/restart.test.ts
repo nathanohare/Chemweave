@@ -71,6 +71,38 @@ const hooks = (live = view(2)): RestartHooks => ({ liveView: () => live });
 beforeEach(() => { disk.clear(); });
 
 describe('keeping the open tabs for the restart', () => {
+  it('does not overwrite an unreadable restart list or remove its copies', async () => {
+    const store = memoryStore();
+    const { ws } = workspace();
+    const key = 'restart/tabs.json';
+    const copy = 'restart/told-0.cdxml';
+    const list = bytes(JSON.stringify({ kind: 'restart', made: 1, active: 0, tabs: [{ name: 'Example', copy: 'told-0.cdxml' }] }));
+    await store.put(key, list);
+    await store.put(copy, bytes('unsaved'));
+    const unavailable = {
+      ...store,
+      get: async (k: string) => k === key ? null : store.get(k),
+      getChecked: async (k: string) => { if (k === key) throw new Error('busy'); return store.get(k); },
+    };
+    await expect(keepForRestart(ws, unavailable, hooks(), 2000)).rejects.toThrow();
+    expect(await store.get(key)).toEqual(list);
+    expect(await store.get(copy)).toEqual(bytes('unsaved'));
+    await store.put(key, bytes('{'));
+    await expect(keepForRestart(ws, store, hooks(), 3000)).rejects.toThrow();
+    expect(await store.get(copy)).toEqual(bytes('unsaved'));
+  });
+
+  it('keeps a blank workbook whose first cell is committed while opening a drawing', async () => {
+    const { ws } = workspace({
+      leave: (t) => { if (t.book) t.book.edit('Type', () => t.book!.sheet.setInput(0, 0, 'pending')); },
+    });
+    const sheet = ws.newSheet();
+    expect(await ws.openBytes(drawing(2), 'Example.cdxml', { kind: 'none' })).toBe(true);
+    expect(ws.tabs).toContain(sheet);
+    expect(sheet.book!.sheet.cell(0, 0)?.input).toBe('pending');
+    expect(sheet.dirty).toBe(true);
+  });
+
   it('copies unsaved and never-saved tabs, lists saved ones by their file, and leaves the files on disk alone', async () => {
     const store = memoryStore();
     const { ws, host } = workspace();

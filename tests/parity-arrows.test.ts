@@ -29,6 +29,18 @@ function strokes(extra: Partial<Arrow>): [number, number, number, number][] {
 const across = (ls: [number, number, number, number][]) => ls.filter(([, y1, , y2]) => Math.abs(y2 - y1) > 1);
 
 describe('arrow marks', () => {
+  it('draws the cross, hash and dipole on a square-bend shaft', () => {
+    const elbow = { elbow: true, head: { x: 70, y: 30 } };
+    for (const noGoKind of [undefined, 'hash'] as const) {
+      const lines = strokes({ ...elbow, noGo: true, noGoKind });
+      const marks = lines.filter(([x, y, a, b]) => Math.abs(x - a) > 1 && Math.abs(y - b) > 1);
+      expect(marks).toHaveLength(2);
+      for (const [x, , a] of marks) expect((x + a) / 2).toBeCloseTo(35);
+    }
+    const dipole = strokes({ ...elbow, dipole: true });
+    expect(dipole.some(([x, y, a, b]) => x === a && x > 0 && x < 5 && y * b < 0)).toBe(true);
+  });
+
   it('strikes a no-go arrow out with a cross in the middle', () => {
     const ls = across(strokes({ noGo: true }));
     expect(ls).toHaveLength(2);
