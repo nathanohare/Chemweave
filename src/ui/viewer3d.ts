@@ -789,9 +789,6 @@ export class Viewer3d {
       { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
     ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
     if (!got) return;
-    // (a multiplicity that can't be, 0, 1.5 or a singlet with an odd number of electrons, isn't run)
-    const spin = xtbMultiplicity(spun, got.mult);
-    if ('error' in spin) { this.flash(spin.error); return; }
     const typed = parseFloat(got.count);
     // a number typed (0 too: at least 1) is the one wanted; one left as offered keeps the saved number
     const asked = Number.isFinite(typed) ? Math.max(1, Math.round(typed)) : p.count;
@@ -799,8 +796,12 @@ export class Viewer3d {
     const opts: XtbOptions = { exe: got.exe.trim() || 'xtb', solvent: got.solvent, opt: got.opt === 'true', count: Math.max(1, Math.min(m.conformers.length, wanted)) };
     // (the multiplicity is the molecule's, not a setting: it isn't kept for the next one)
     Object.assign(t.prefs.xtb, { ...opts, count: wanted });
-    opts.multiplicity = spin.multiplicity;
     t.prefs.save();
+    // (a multiplicity that can't be, 0, 1.5 or a singlet with an odd number of electrons, isn't run;
+    // the program, solvent and the rest typed are saved first, so they come back when it is reopened)
+    const spin = xtbMultiplicity(spun, got.mult);
+    if ('error' in spin) { this.flash(spin.error); return; }
+    opts.multiplicity = spin.multiplicity;
     this.setBusy(true, 'Starting xtb…');
     const run = this.run;
     try {
