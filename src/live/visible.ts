@@ -13,7 +13,8 @@ export const isHidden = (x: { hidden?: boolean; ole?: { hidden?: boolean } }): b
  * hidden, else a copy (the drawing in the window is not touched) with its stereo labels and
  * highlights-only setting. An arrow glued to a hidden shape is
  * let go of it. The text, arrows and drawn structures of a hidden figure (an energy diagram, a Newman projection, a
- * torsional energy chart: figureHeld) go with it.
+ * torsional energy chart: figureHeld) go with it, and so do the kept ChemDraw objects (Doc.kept) that name
+ * something left out or name nothing.
  */
 export function withoutHidden(d: Doc): Doc {
   const c = d.contents();
@@ -37,5 +38,19 @@ export function withoutHidden(d: Doc): Doc {
   // the drawing has them: a picture made from the copy shows what the drawing shows)
   out.onlyHighlights = d.onlyHighlights;
   out.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
+  // (a kept ChemDraw object, not drawn here, goes only with the shown things it names: one that names something
+  // left out is only meaningful with it, and one that names nothing here can't be told apart from hidden content)
+  out.kept = out.kept.filter((k) => {
+    const refs = Object.values(k.refs);
+    return refs.length > 0 && !refs.some((r) => holds(d, r) && !holds(out, r));
+  });
   return out;
+}
+
+/** Whether a drawing has the thing a kept ChemDraw object's reference names ("a12", "c3", "frag:a12": Doc.kept). */
+function holds(d: Doc, ref: string): boolean {
+  const bare = ref.startsWith('frag:') ? ref.slice(5) : ref;
+  const id = Number(bare.slice(1));
+  const m = ({ a: d.atoms, b: d.bonds, c: d.captions, r: d.arrows, s: d.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
+  return !!m?.has(id);
 }

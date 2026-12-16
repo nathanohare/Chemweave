@@ -11,6 +11,7 @@
 import { cssFamily } from './css-string';
 import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
+import { hasRtl, visualText } from '../text/bidi';
 
 export interface EmfSvg {
   svg: string;
@@ -562,6 +563,17 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       adv.push(d);
     }
     if (!chars.length) return;
+    // right-to-left letters (Hebrew, Arabic) are given in the order they are written, each with its own advance, and
+    // Windows puts them in the order they are seen (ExtTextOut's language processing, by the Unicode Bidirectional
+    // Algorithm; ETO_RTLREADING 0x80, or TA_RTLREADING 0x100 in the text alignment, makes the piece run right to left),
+    // unless told not to (ETO_IGNORELANGUAGE 0x1000). Placed one by one here, so put in that order first, Arabic joined (without advances, the SVG's reader orders them)
+    const rtlReading = (options & 0x80) !== 0 || (s.textAlign & 0x100) !== 0;
+    const reorder = (options & 0x1000) === 0 && (rtlReading || hasRtl(chars.join('')));
+    if (reorder && dx.length) {
+      const seen = visualText(chars.join(''), adv, rtlReading);
+      chars.splice(0, chars.length, ...seen.text);
+      adv.splice(0, adv.length, ...seen.widths);
+    }
     const em = (f.height < 0 ? -f.height : f.height > 0 ? f.height * 0.9 : 12);
     const sxLen = Math.hypot(T[0], T[1]) || 1, syLen = Math.hypot(T[2], T[3]) || 1;
     const size = em * syLen;
@@ -595,7 +607,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const putText = (el: string, clip: string | null, held: boolean) => { if (held) pathTexts.push({ el, clip, color: s.textColor }); else put(el, clip); };
     putText(`<text transform="${tf}" x="${hasDx ? xs : anchor ? '0' : num(start)}" y="${num(base)}" font-family="${esc(family)}"` +
       ` font-size="${num(size)}"${f.weight >= 600 ? ' font-weight="bold"' : ''}${f.italic ? ' font-style="italic"' : ''}` +
-      `${deco ? ` text-decoration="${deco}"` : ''}${anchor} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, s.clip, inPath);
+      `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, s.clip, inPath);
     if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1]];
   };
 

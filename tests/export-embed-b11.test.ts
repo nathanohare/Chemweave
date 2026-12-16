@@ -24,6 +24,7 @@ import { readPasteEvent, embeddedForWord } from '../src/io/clipboard';
 import { embedDrawingOf, snapshotOf, takeForExport } from '../src/io/picture-embed';
 import { recordPicture } from '../src/render/picture';
 import { drawingInEmf } from '../src/render/emf';
+import { readCdxml } from '../src/io/cdxml';
 
 const L = ACS_1996.bondLength;
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -85,6 +86,44 @@ describe('only what the picture shows goes inside it', () => {
     const part = embedDrawingOf(d);
     expect([...part.arrows.values()][0].from).toBeUndefined();
     expect(part.kept.map((k) => k.xml)).toEqual(['<other/>']);
+  });
+
+  it('drops a kept ChemDraw object that names nothing here, or names a hidden ChemDraw object\'s structure, when something is hidden', () => {
+    const d = drawing();
+    d.bulk(() => {
+      // a second structure (methane), part of a ChemDraw object hidden in PowerPoint's Selection Pane
+      const m = d.addAtom(0, 300);
+      d.updateAtom(m.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never);
+    });
+    const ole = [...d.atoms.values()].find((a) => a.ole)!.id;
+    d.kept = [{ xml: '<named-nothing/>', refs: {} }, { xml: '<names-hidden-structure/>', refs: { 5: `frag:a${ole}` } }, { xml: '<names-hidden-bond/>', refs: { 6: 'a1', 7: `a${ole}` } }, { xml: '<names-ethanol/>', refs: { 8: 'frag:a1' } }];
+    expect(embedDrawingOf(d).kept.map((k) => k.xml)).toEqual(['<names-ethanol/>']);
+    // (with nothing hidden, a kept object naming nothing goes along: there is nothing hidden for it to hold)
+    const plain = new Doc();
+    plain.bulk(() => { plain.addAtom(0, 0); });
+    plain.kept = [{ xml: '<named-nothing/>', refs: {} }];
+    expect(embedDrawingOf(plain).kept.map((k) => k.xml)).toEqual(['<named-nothing/>']);
+  });
+
+  it('leaves out of a picture\'s drawing a ChemDraw property that names a structure hidden there, in a file read from CDXML', () => {
+    // a CDXML file with two one-atom structures (methane, a textbook example), each with a ChemDraw property naming it and a
+    // caption showing it
+    const cdxml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">
+      <fragment id="10"><n id="11" p="100 100"/></fragment>
+      <fragment id="20"><n id="21" p="200 100"/></fragment>
+      <t id="30" p="100 130"><s font="3" size="10" face="0">CH4 shown</s></t>
+      <t id="40" p="200 130"><s font="3" size="10" face="0">CH4 hidden</s></t>
+      <chemicalproperty id="50" ChemicalPropertyDisplayID="30" BasisObjects="10" ChemicalPropertyType="Formula"/>
+      <chemicalproperty id="60" ChemicalPropertyDisplayID="40" BasisObjects="20" ChemicalPropertyType="ExactMass"/>
+    </page></CDXML>`;
+    const d = readCdxml(cdxml).doc;
+    expect(d.kept.length).toBe(2);
+    // the second structure is part of a ChemDraw object hidden in PowerPoint (its caption shown, so only the atom is hidden)
+    const hid = [...d.atoms.values()].find((a) => a.x > 150)!;
+    d.bulk(() => d.updateAtom(hid.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never));
+    const out = writeCdxml(embedDrawingOf(d), { name: 'Picture.cdxml', own: true });
+    expect(out).toContain('ChemicalPropertyType="Formula"');
+    expect(out).not.toContain('ExactMass');
   });
 
   it('forgets a hidden label in a frame drawn from data, in its labels, its data and its member list', () => {

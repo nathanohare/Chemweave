@@ -25,6 +25,8 @@ const EMR = {
 const NULL_BRUSH = 0x80000005;
 const NULL_PEN = 0x80000008;
 const SYSTEM_FONT = 0x8000000d;
+/** ExtTextOut's option for text that runs right to left (MS-EMF 2.1.11). */
+const ETO_RTLREADING = 0x80;
 
 /** A growing little-endian byte buffer. */
 class Bytes {
@@ -278,7 +280,11 @@ export function itemsToEmf(items: Item[], box: EmfBox, pictures?: (it: ImageItem
       const offString = 76;
       const offDx = offString + Math.ceil((units.length * 2) / 4) * 4;
       out.u32(offString);
-      out.u32(0); // no options
+      // the letters go in the order they are written, each with its advance (logical order, as ExtTextOut takes them):
+      // Windows puts right-to-left letters in the order they are seen and joins Arabic's. A right-to-left piece
+      // (a Hebrew or Arabic paragraph's) runs right to left: ETO_RTLREADING, so its spaces, punctuation and numbers fall
+      // where the screen has them (MS-EMF 2.1.11 ExtTextOutOptions)
+      out.u32(it.rtl ? ETO_RTLREADING : 0);
       out.i32(0); out.i32(0); out.i32(-1); out.i32(-1); // no clipping rectangle
       out.u32(offDx);
       out.utf16(units.join(''), units.length);

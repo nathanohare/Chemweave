@@ -1,0 +1,3 @@
+Fixed: Files: a picture exported with its drawing inside (and Copy As CDXML) no longer keeps ChemDraw properties or bracket groups that belong to something hidden in the Selection Pane, or that belong to nothing in the drawing, when part of the drawing is hidden.
+Fixed: Files: EMF pictures mark right-to-left text (Hebrew, Arabic) to run right to left, so its punctuation and numbers fall where the screen shows them, and EMF pictures with Hebrew or Arabic text show their letters in the right order when placed or pasted here.
+Fixed: Files: EPS pictures draw right-to-left text in the order it is seen, as the screen, SVG and PDF do.

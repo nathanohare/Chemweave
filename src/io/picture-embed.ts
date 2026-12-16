@@ -4,8 +4,7 @@
 // Only what the picture shows goes inside. Things hidden from it (Selection Pane, Layers panel) are
 // drawn nowhere in the picture, so they are not in the drawing kept inside it either: anyone with the
 // picture file can read that drawing. This is the one place that decides it (the maintainer's
-// recommendation, to be confirmed; it is easy to take out: make embedDrawingOf return a copy of
-// the drawing as it is). A picture of the selection holds only the selection; a picture of the whole
+// choice; it is easy to take out: make embedDrawingOf return a copy of the drawing as it is). A picture of the selection holds only the selection; a picture of the whole
 // drawing holds everything but what is hidden, with its page setup, guides and kept ChemDraw
 // source, so it opens as the file would except for the hidden things.
 //
@@ -53,10 +52,8 @@ export function embedDrawingOf(doc: Doc, sel: Selection | null = null): Doc {
   if (!hiddenCaptions.length && !hiddenShapes.size && !hiddenOle) return sel ? extractDrawing(doc, sel) : snapshotOf(doc);
   const shown = withoutHidden(doc);
   const part = sel ? extractDrawing(shown, sel) : shown;
-  const gone = new Set<string>([...hiddenCaptions.map((c) => `c${c.id}`), ...[...hiddenShapes].map((id) => `s${id}`)]);
   const words = new Set(hiddenCaptions.map((c) => plainText(c.runs)).filter((t) => t));
-  // (a kept ChemDraw object that names a hidden thing is only meaningful with it)
-  part.kept = part.kept.filter((k) => !Object.values(k.refs).some((r) => gone.has(r.startsWith('frag:') ? r.slice(5) : r)));
+  // (a kept ChemDraw object that names a hidden thing, or names nothing, is left out by withoutHidden)
   part.bulk(() => {
     for (const s of [...part.shapes.values()]) {
       const patch = framePatch(part, s, hiddenCaptions, hiddenShapes, words);
