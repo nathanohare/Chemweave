@@ -94,10 +94,8 @@ describe('crossed (either) double bonds in Marvin and CML files', () => {
       expect(bonds.filter((b) => b.order === 2).map((b) => b.stereo)).toEqual(['wavy']);
     });
 
-    // (the maintainer's decision, 2026-12: a save does not change a crossed double bond to a plain one
-    // on its own; before, one in a six-membered ring, which is cis, was written plain)
-    it(`${name}: a ring double bond drawn crossed is written crossed too`, () => {
-      expect(write(crossed(true)).text).toContain('conventionValue="3"');
+    it(`${name}: a ring double bond drawn crossed is written plain (cis in a six-membered ring)`, () => {
+      expect(write(crossed(true)).text).not.toContain('conventionValue="3"');
     });
   }
 

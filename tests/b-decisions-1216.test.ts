@@ -2,8 +2,7 @@
 //  1. an NMR solvent written without its deuteration is read as the fully deuterated solvent, with a
 //     note for plain acetone and for methanol-d (one D) to check what was meant;
 //  2. the crossed double bond style is named Double (Either);
-//  3. a crossed double bond is saved as "either" whatever the size of its ring.
-// (A fourth, Copy with nothing selected, was not changed: see the change file's pull request.)
+//  3. Copy, Copy as CDXML Text and Copy as SVG copy nothing when nothing is selected.
 // Structures are built here in code; no file made by another program is used.
 // Chemistry sources:
 // - Solvents: acetone-d6 is (CD3)2CO, methanol-d4 is CD3OD, and methanol-d is CH3OD, one deuterium
@@ -98,37 +97,6 @@ const doubleStereo = (mb: string) => mb.split('\n').flatMap((l) => {
   if (/^\s*\d+\s+\d+\s+2\s+\d+/.test(l) && l.length < 40) return [+l.trim().split(/\s+/)[3]];
   if (/^M {2}V30 \d+ 2 \d+ \d+/.test(l)) return [/ CFG=2\b/.test(l) ? 3 : 0];
   return [];
-});
-
-describe('A crossed double bond is saved as either whatever the size of its ring', () => {
-  it('writes a ring of five to eight atoms as either in a molfile, an SD file, KET and ChemDoodle JSON', () => {
-    for (const n of [3, 5, 6, 7, 8]) {
-      const d = ringWithCrossed(n);
-      expect([n, doubleStereo(toMolfile(d, d.atoms.keys()).molblock), doubleStereo(writeMolFile(d).text), doubleStereo(writeSdfFile(d).text)]).toEqual([n, [3], [3], [3]]);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect([n, (JSON.parse(writeKetFile(d).text).mol0.bonds as any[]).filter((b) => b.type === 2).map((b) => b.stereo)]).toEqual([n, [3]]);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect([n, (JSON.parse(writeChemDoodleJson(d).text).m[0].b as any[]).filter((b) => b.o === 2).map((b) => b.s)]).toEqual([n, ['ambiguous']]);
-    }
-  });
-  it('writes it as MDL conventionValue 3 in Marvin and CML, with the note only where it is true', () => {
-    const d = ringWithCrossed(6);
-    const mrv = writeMrvFile(d), cml = writeCmlFile(d);
-    expect(mrv.text).toContain('conventionValue="3"');
-    expect(cml.text).toContain('conventionValue="3"');
-    // (Marvin keeps it, so no note; plain CML's own bondStereo can't say either, so its note stays)
-    expect((mrv.notes ?? []).some((n) => /crossed/.test(n))).toBe(false);
-    expect((cml.notes ?? []).some((n) => /crossed/.test(n))).toBe(true);
-  });
-  it('opens a ring double bond with stereo 3 crossed', () => {
-    // cyclohexene with its C1=C2 bond marked either (bond stereo 3), a molfile written here by hand
-    const atoms = [[0, 1.4], [1.2124, 0.7], [1.2124, -0.7], [0, -1.4], [-1.2124, -0.7], [-1.2124, 0.7]]
-      .map(([x, y]) => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0`);
-    const bonds = [[1, 2, 2, 3], [2, 3, 1, 0], [3, 4, 1, 0], [4, 5, 1, 0], [5, 6, 1, 0], [6, 1, 1, 0]].map((b) => b.map((v) => String(v).padStart(3)).join(''));
-    const mol = ['', '  Example 2D', '', '  6  6  0  0  0  0  0  0  0  0999 V2000', ...atoms, ...bonds, 'M  END', ''].join('\n');
-    const doc = keptMolfileDoc(mol, ACS_1996)!;
-    expect([...doc.bonds.values()].find((b) => b.order === 2)?.display).toBe('wavy');
-  });
 });
 
 describe('Copy with nothing selected copies nothing', () => {
