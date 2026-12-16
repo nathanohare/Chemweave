@@ -139,10 +139,10 @@ export const RAW_FORMS: RawForm[] = [
       // xs.reduce((q, a) => q + (a.charge ?? 0), 0), or q += a.charge in a loop
       if (ts.isCallExpression(n) && /\.reduce$/.test(calleeText(n, sf))) {
         const cb = n.arguments[0];
-        return !!cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && /[+-]\s*\(?\s*\w+\.charge\b/.test(cb.body.getText(sf));
+        return !!cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && /[+-]\s*\(?\s*\w+(?:\??\.atom)?\??\.charge\b/.test(cb.body.getText(sf));
       }
       return ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken || n.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken)
-        && /^\(?\w+\.charge\b/.test(n.right.getText(sf).trim());
+        && /^\(?\w+(?:\??\.atom)?\??\.charge\b/.test(n.right.getText(sf).trim());
     },
     // (when the check began; some sum a label's or a file's own atoms, which a review may clear)
     known: { 'src/chem/balance.ts': 2, 'src/chem/group-formula.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/labels.ts': 1, 'src/chem/qm-input.ts': 2, 'src/chem/warnings.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/chem-formats.ts': 6, 'src/si/si-import-structures.ts': 1, 'src/ui/analysis-panel.ts': 1 },
@@ -289,7 +289,7 @@ describe('one way in (single entry points)', () => {
     const docx = RAW_FORMS.find((f) => f.use.startsWith('writeDocx'))!;
     expect(rawFormCounts(docx, [{ path: 'src/a.ts', code: "writeDocx(t, deps); (await import('./x')).writeDocx(t, { ...d, warn }); writeDocx(t, { ...d, warn: (n) => n }); writeDocx(t, { warn: undefined });" }])).toEqual({ 'src/a.ts': 2 });
     const sums = RAW_FORMS.find((f) => f.use.startsWith('ionCharge'))!;
-    expect(rawFormCounts(sums, [{ path: 'src/a.ts', code: 'const q = atoms.reduce((t, a) => t + (a.charge ?? 0), 0); let n = 0; for (const a of atoms) n += a.charge ?? 0; const w = xs.reduce((t, x) => t + x.width, 0);' }, { path: 'src/chem/species.ts', code: 'atoms.reduce((t, a) => t + a.charge, 0);' }])).toEqual({ 'src/a.ts': 2 });
+    expect(rawFormCounts(sums, [{ path: 'src/a.ts', code: 'const q = atoms.reduce((t, a) => t + (a.charge ?? 0), 0); let n = 0; for (const a of atoms) n += a.charge ?? 0; const w2 = xs.reduce((t, x) => t + (x?.charge ?? 0) + x.atom.charge, 0); const w = xs.reduce((t, x) => t + x.width, 0); const f = ps.reduce((t, p) => t + p.info.charge, 0);' }, { path: 'src/chem/species.ts', code: 'atoms.reduce((t, a) => t + a.charge, 0);' }])).toEqual({ 'src/a.ts': 3 });
   });
 
   it('counts a function passed on or imported under another name, and not its own declaration', () => {

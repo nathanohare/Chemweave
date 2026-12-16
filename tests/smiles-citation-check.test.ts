@@ -34,6 +34,28 @@ describe('R8: expected SMILES and masses in tests have a source', () => {
     expect(chemistryValue("expect(s).toBe('NO-OP');")).toBeNull();
   });
 
+  it('closes the gaps the first round left (review of the review fixes)', () => {
+    // (no source needed: these are inputs to the check, not chemistry facts)
+    // hexane is no color word: only hex, fill, … as words or camelCase parts
+    expect(chemistryValue("expect(smilesOf('cyclohexane')).toBe('C1CCCCC1');")).toBe('the SMILES C1CCCCC1');
+    expect(chemistryValue("expect(smilesOf(hexane)).toBe('CCCCCC');")).toBe('the SMILES CCCCCC');
+    expect(chemistryValue("expect(fillColor).toBe('CCCCCC');")).toBeNull();
+    // a value written out inside expect() is the expected one
+    expect(chemistryValue("expect('CC(=O)O').toBe(writeSmiles(doc));")).toBe('the SMILES CC(=O)O');
+    expect(chemistryValue("expect(['CC(=O)O', 'CCO']).toContain(x);")).toBe('the SMILES CC(=O)O');
+    expect(chemistryValue('expect(46.0419).toBeCloseTo(mass, 3);')).toBe('the mass 46.0419');
+    // every row of a long table, not just the first six
+    const table = ['it.each([', ...Array(12).fill("  ['x', 'CCO'],")];
+    expect(chemistryValue("  ['phenol', 'c1ccccc1O'],", table)).toBe('the SMILES c1ccccc1O');
+    expect(chemistryValue("  ['phenol', 'c1ccccc1O'],", ['const cases = [1];', 'const inputs = ['])).toBeNull();
+    // dot-joined parts and dash-written chains read as SMILES again; one dash or a dotted word don't
+    for (const s of ['CCC.O', 'CCN.Cl', 'C-C-C-C']) expect(looksLikeSmiles(s), s).toBe(true);
+    for (const s of ['NO-OP', 'INFO:', 'ICON.c']) expect(looksLikeSmiles(s), s).toBe(false);
+    // a block comment that ends before the code leaves the code to be read (no source needed: inputs to the check)
+    expect(chemistryValue("/* note */ expect(s).toBe('CC(=O)O');")).toBe('the SMILES CC(=O)O');
+    expect(chemistryValue("/* expect(s).toBe('CC(=O)O'); */")).toBeNull();
+  });
+
   it('takes a source on the line or within eight lines above, and a stated reason for none', () => {
     // (no source needed: inputs to the check)
     const lines = ['// acetic acid, PubChem CID 176', ...Array(7).fill('x;'), "expect(s).toBe('CC(=O)O');", "expect(s).toBe('CC(=O)O');"];

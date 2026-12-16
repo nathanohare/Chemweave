@@ -186,7 +186,7 @@ const GOOD = /^(ok$|refused: )/;
  * listed to look at (a crash that became a refusal is a fix), as is a change in what the reader
  * returned for its good sample (a digest of its output: a fix may mean to change it, or not).
  */
-export function outcomeChanges(beforeLines, afterLines) {
+export function outcomeChanges(beforeLines, afterLines, againLines = null) {
   const read = (text) => {
     const m = new Map();
     for (const line of text.split('\n').filter(Boolean)) {
@@ -199,15 +199,29 @@ export function outcomeChanges(beforeLines, afterLines) {
     return m;
   };
   const before = read(beforeLines), after = read(afterLines);
-  const problems = [], changes = [];
+  // (a second run before the patch: what differs between the two, such as a digest of output with
+  // fresh ids or times in it, says nothing about the patch and isn't compared)
+  const again = againLines === null ? null : read(againLines);
+  const problems = [], changes = [], unstable = [];
   for (const [k, was] of before) {
+    if (again && again.get(k) !== was) { unstable.push(k); continue; }
     const now = after.get(k) ?? 'not run';
     if (now === was) continue;
     const line = `${k}: ${was} -> ${now}`;
     if (GOOD.test(was) && !GOOD.test(now)) problems.push(line);
     else changes.push(line);
   }
-  return { problems, changes };
+  return { problems, changes, unstable };
+}
+
+/**
+ * Past this many caller test files (or this long a command line: Windows takes 32,767 characters)
+ * the before-and-after runs are the whole suite instead: a file most of the program imports, such
+ * as src/model.ts, is used by most tests anyway, and a list that long can't be passed.
+ */
+export const MAX_CALLERS = 300, MAX_ARGS_LENGTH = 24_000;
+export function wholeSuite(callers) {
+  return callers.length > MAX_CALLERS || callers.join(' ').length > MAX_ARGS_LENGTH;
 }
 
 /** Every source and test file (src/, tests/, scripts/), path -> text, for following imports. */
@@ -230,27 +244,31 @@ const VITEST = ['node_modules/vitest/vitest.mjs', 'run'];
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Runs the callers' tests and the touched readers' hostile checks once, and returns what they gave. */
-function snapshot(dir, label, callers, readers) {
-  const report = join(dir, `${label}.json`), outcomes = join(dir, `${label}-outcomes.jsonl`);
+function snapshot(dir, label, callers, readers, all = false) {
+  const report = join(dir, `${label}.json`);
   let statuses = new Map();
-  if (callers.length) {
+  if (callers.length || all) {
     rmSync(report, { force: true });
-    console.log(`\n$ npx vitest run ${callers.join(' ')} (${label} the patch)`);
-    spawnSync(process.execPath, [...VITEST, ...callers, '--reporter=json', `--outputFile=${report}`], { stdio: ['ignore', 'ignore', 'inherit'] });
+    console.log(`\n$ npx vitest run ${all ? '' : `${callers.join(' ')} `}(${label} the patch${all ? `: the whole suite, as ${callers.length} caller files are too many to list` : ''})`);
+    spawnSync(process.execPath, [...VITEST, ...(all ? [] : callers), '--reporter=json', `--outputFile=${report}`], { stdio: ['ignore', 'ignore', 'inherit'] });
     try { statuses = testStatuses(JSON.parse(readFileSync(report, 'utf8'))); } catch { throw new Error(`vitest wrote no report ${label} the patch`); }
   }
-  let lines = '';
-  if (readers.length) {
-    const pattern = readers.map((r) => `${escape(r.fn)}\\b.*\\(${escape(r.entry)}\\)`).join('|');
-    console.log(`$ npx vitest run ${HARNESS} -t <the ${readers.length} touched reader(s)> (${label} the patch)`);
-    spawnSync(process.execPath, [...VITEST, HARNESS, '-t', pattern], { stdio: 'ignore', env: { ...process.env, HOSTILE_OUTCOMES: outcomes } });
-    lines = existsSync(outcomes) ? readFileSync(outcomes, 'utf8') : '';
-    // (a run that wrote nothing would make before and after look the same)
-    const ran = new Set(lines.split('\n').filter(Boolean).map((l) => JSON.parse(l).reader.replace(/ \(.*$/, '')));
-    const missing = readers.filter((r) => !ran.has(`${r.entry}#${r.fn}`));
-    if (missing.length) throw new Error(`the hostile-input harness gave no outcomes for ${missing.map((r) => `${r.entry}#${r.fn}`).join(', ')} ${label} the patch`);
-  }
-  return { statuses, lines };
+  return { statuses, lines: readers.length ? hostile(dir, label, readers) : '' };
+}
+
+/** Runs the touched readers' hostile-input checks once, and returns their outcome lines. */
+function hostile(dir, label, readers) {
+  const outcomes = join(dir, `${label}-outcomes.jsonl`);
+  rmSync(outcomes, { force: true });
+  const pattern = readers.map((r) => `${escape(r.fn)}\\b.*\\(${escape(r.entry)}\\)`).join('|');
+  console.log(`$ npx vitest run ${HARNESS} -t <the ${readers.length} touched reader(s)> (${label.replace('-', ' ')} the patch)`);
+  spawnSync(process.execPath, [...VITEST, HARNESS, '-t', pattern], { stdio: 'ignore', env: { ...process.env, HOSTILE_OUTCOMES: outcomes } });
+  const lines = existsSync(outcomes) ? readFileSync(outcomes, 'utf8') : '';
+  // (a run that wrote nothing would make before and after look the same)
+  const ran = new Set(lines.split('\n').filter(Boolean).map((l) => JSON.parse(l).reader.replace(/ \(.*$/, '')));
+  const missing = readers.filter((r) => !ran.has(`${r.entry}#${r.fn}`));
+  if (missing.length) throw new Error(`the hostile-input harness gave no outcomes for ${missing.map((r) => `${r.entry}#${r.fn}`).join(', ')} ${label.replace('-', ' ')} the patch`);
+  return lines;
 }
 
 function run(cmd, args) {
@@ -293,6 +311,7 @@ export function main(argv = process.argv.slice(2)) {
     }
   }
   const problems = [];
+  let all = false;
   if (!o.applied) {
     try { execFileSync('git', ['apply', '--recount', '--check', o.patch], { stdio: 'pipe' }); }
     catch (e) { console.error(`The patch doesn't apply:\n${String(e.stderr ?? e.message)}`); return 1; }
@@ -300,24 +319,38 @@ export function main(argv = process.argv.slice(2)) {
     const sources = listSources();
     const callers = callerTests(touched, sources);
     const readers = existsSync(HARNESS) ? touchedReaders(touched, readFileSync(HARNESS, 'utf8'), sources) : [];
+    all = wholeSuite(callers);
     const dir = mkdtempSync(join(tmpdir(), 'outside-patch-'));
     console.log(`\nBefore and after: ${callers.length} test file(s) that use the touched files, ${readers.length} touched reader(s).`);
-    const before = snapshot(dir, 'before', callers, readers);
-    execFileSync('git', ['apply', '--recount', o.patch], { stdio: 'inherit' });
-    console.log(`Applied ${o.patch}.`);
-    const after = snapshot(dir, 'after', callers, readers);
-    rmSync(dir, { recursive: true, force: true });
+    let before, again = null, after, applied = false;
+    try {
+      before = snapshot(dir, 'before', callers, readers, all);
+      if (readers.length) again = hostile(dir, 'again-before', readers);
+      execFileSync('git', ['apply', '--recount', o.patch], { stdio: 'inherit' });
+      applied = true;
+      console.log(`Applied ${o.patch}.`);
+      after = snapshot(dir, 'after', callers, readers, all);
+    } catch (e) {
+      console.error(`\nThe before-and-after comparison failed: ${e.message}${applied ? `\nThe patch is applied. To take it back out: git apply -R --recount ${o.patch}` : '\nThe patch was not applied.'}`);
+      return 1;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
     const broke = brokenTests(before.statuses, after.statuses);
     if (broke.length) problems.push(`tests that passed before the patch fail after it:\n  ${broke.join('\n  ')}`);
-    const { problems: worse, changes: other } = outcomeChanges(before.lines, after.lines);
+    // (the whole suite ran after the patch: a test that fails there fails the suite, as the full run below would)
+    if (all) { const failing = [...after.statuses].filter(([, st]) => st === 'failed').map(([k]) => k); if (failing.length && !broke.length) problems.push(`the test suite fails (as it did before the patch):\n  ${failing.join('\n  ')}`); }
+    const { problems: worse, changes: other, unstable } = outcomeChanges(before.lines, after.lines, again);
     if (worse.length) problems.push(`readers that read or refused a sample now don't:\n  ${worse.join('\n  ')}`);
     if (other.length) console.log(`\nReader outcomes the patch changed (look at each):\n  ${other.join('\n  ')}`);
+    if (unstable.length) console.log(`\nNot compared, as two runs before the patch differed:\n  ${unstable.join('\n  ')}`);
     if (problems.length) {
       console.error(`\nThe patch is not ready:\n${problems.map((p) => `- ${p}`).join('\n')}\nTo take it back out: git apply -R --recount ${o.patch}`);
       return 1;
     }
   } else console.log('\n(--applied: no before-and-after comparison, which needs the tree without the patch.)');
-  if (!run('npx', ['vitest', 'run'])) problems.push('the test suite fails');
+  // (when the comparison already ran the whole suite with the patch in, it isn't run a third time)
+  if (!all && !run('npx', ['vitest', 'run'])) problems.push('the test suite fails');
   if (!run('npm', ['run', 'typecheck:strict'])) problems.push('npm run typecheck:strict fails');
   if (problems.length) {
     console.error(`\nThe patch is not ready:\n${problems.map((p) => `- ${p}`).join('\n')}\nTo take it back out: git apply -R --recount ${o.patch}`);

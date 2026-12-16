@@ -1,6 +1,6 @@
 // scripts/apply-outside-patch.mjs: which files a patch touches, and which of them its findings don't name.
 import { describe, expect, it } from 'vitest';
-import { brokenTests, callerTests, options, outcomeChanges, outsideScope, patchChanges, testStatuses, touchedFiles, touchedReaders, unquote } from '../scripts/apply-outside-patch.mjs';
+import { brokenTests, callerTests, options, outcomeChanges, outsideScope, patchChanges, testStatuses, touchedFiles, touchedReaders, unquote, wholeSuite } from '../scripts/apply-outside-patch.mjs';
 
 const PATCH = `diff --git a/src/io/cml.ts b/src/io/cml.ts
 index 1..2 100644
@@ -98,8 +98,19 @@ describe('apply-outside-patch', () => {
     expect(outcomeChanges(before, after)).toEqual({
       problems: ['src/io/cml.ts#readCml, the sample: ok -> ok: nothing read', 'src/io/cml.ts#readCml, huge: ok -> still running after 4000 ms'],
       changes: ['src/io/cml.ts#readCml, cut mid-line: crashed (TypeError): x -> refused: cut'],
+      unstable: [],
     });
     const out = (digest: string) => JSON.stringify({ reader: 'src/io/cml.ts#readCml', outcomes: [{ name: 'the sample', result: 'ok', out: digest }] });
-    expect(outcomeChanges(out('aaa'), out('bbb'))).toEqual({ problems: [], changes: ['src/io/cml.ts#readCml, the sample: what it read: output aaa -> output bbb'] });
+    expect(outcomeChanges(out('aaa'), out('bbb'))).toEqual({ problems: [], changes: ['src/io/cml.ts#readCml, the sample: what it read: output aaa -> output bbb'], unstable: [] });
+    // a digest that differs between two runs before the patch (fresh ids or times) isn't compared
+    expect(outcomeChanges(out('aaa'), out('bbb'), out('ccc'))).toEqual({ problems: [], changes: [], unstable: ['src/io/cml.ts#readCml, the sample: what it read'] });
+    expect(outcomeChanges(out('aaa'), out('bbb'), out('aaa')).changes).toHaveLength(1);
+  });
+
+  it('runs the whole suite when the callers are too many to list', () => {
+    expect(wholeSuite(['tests/a.test.ts'])).toBe(false);
+    expect(wholeSuite(Array.from({ length: 301 }, (_, i) => `tests/t${i}.test.ts`))).toBe(true);
+    // (Windows takes a command line of 32,767 characters at most)
+    expect(wholeSuite(Array.from({ length: 200 }, (_, i) => `tests/${'x'.repeat(150)}${i}.test.ts`))).toBe(true);
   });
 });

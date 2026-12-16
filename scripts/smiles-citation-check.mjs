@@ -33,22 +33,31 @@ const ORGANIC = /^(Cl|Br|B|C|N|O|P|S|F|I|b|c|n|o|p|s|\*)/;
  */
 export function looksLikeSmiles(s) {
   if (s.length < 3 || s.length > 400 || !/^[A-Za-z0-9@+\-[\]()=#$\\/%.:*]+$/.test(s)) return false;
-  // (a bond written as - or :, a dot or a charge alone don't make a word a SMILES: NO-OP, INFO:, I-II)
-  let atoms = 0, i = 0, upper = false, special = false;
+  // (one bond written as - or :, or a charge alone, doesn't make a word a SMILES: NO-OP, INFO:, I-II;
+  // two or more - bonds do (C-C-C-C), and so does a dot between two parts that each have an
+  // upper-case atom (CCC.O, CCN.Cl))
+  let atoms = 0, i = 0, upper = false, special = false, dashes = 0, partUpper = false, dotParts = 0;
   while (i < s.length) {
     const rest = s.slice(i);
     if (rest[0] === '[') {
       const end = rest.indexOf(']');
       if (end < 2 || !/^\[\d*[A-Z][a-z]?|^\[\d*[bcnops]|^\[\d*se|^\[\d*as/.test(rest)) return false;
-      atoms++; upper = true; special = true; i += end + 1; continue;
+      atoms++; upper = partUpper = true; special = true; i += end + 1; continue;
     }
     const m = ORGANIC.exec(rest);
-    if (m) { atoms++; if (/[A-Z*]/.test(m[0][0])) upper = true; i += m[0].length; continue; }
+    if (m) { atoms++; if (/[A-Z*]/.test(m[0][0])) upper = partUpper = true; i += m[0].length; continue; }
     if (/^%\d\d/.test(rest)) { special = upper = true; i += 3; continue; }
     if (/^\d/.test(rest)) { if (!atoms) return false; special = upper = true; i++; continue; }
-    if (/^[-=#$\\/().:@+]/.test(rest)) { if (!atoms && rest[0] !== '(') return false; if (/[=#$\\/()@]/.test(rest[0])) special = true; i++; continue; }
+    if (/^[-=#$\\/().:@+]/.test(rest)) {
+      if (!atoms && rest[0] !== '(') return false;
+      if (/[=#$\\/()@]/.test(rest[0])) special = true;
+      if (rest[0] === '-' && ++dashes >= 2) special = true;
+      if (rest[0] === '.') { if (partUpper) dotParts++; partUpper = false; }
+      i++; continue;
+    }
     return false;
   }
+  if (dotParts && partUpper) special = true;
   return atoms >= 3 && upper && (special || atoms >= 6);
 }
 
@@ -63,6 +72,9 @@ export function literals(line) {
 
 /** A line split into its code and its comment (a // outside any string, or a block comment's line). */
 export function split(line) {
+  // (a block comment that ends on its own line leaves code after it: /* note */ expect(…))
+  const lead = /^\s*\/\*.*?\*\//.exec(line);
+  if (lead) { const rest = split(line.slice(lead[0].length)); return { code: rest.code, comment: `${lead[0]} ${rest.comment}` }; }
   if (/^\s*(\/\*|\*)/.test(line)) return { code: '', comment: line };
   const re = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|\/\/|\/\*/g;
   let m;
@@ -72,7 +84,8 @@ export function split(line) {
 
 /** A six- or eight-digit color written in upper-case hex: FFC000 or C0C0C0, or CCCCCC on a line about a color (alone it is hexane). */
 const HEX_COLOR = /^[0-9A-F]{6}([0-9A-F]{2})?$/;
-const COLOR_WORD = /colou?r|fill|stroke|rgb|hex|shade|font|bg|background|border/i;
+// (as words or parts of camelCase names, so fillColor and hexValue count but hexane and cyclohexane don't)
+const COLOR_WORD = /(?<![a-z])(?:[Cc]olou?r|[Ff]ill|[Ss]troke|rgba?|RGBA?|[Hh]ex|HEX|[Ss]hade|[Ff]ont|bg|BG|[Bb]ackground|[Bb]order)(?![a-z])/;
 
 /** A line that is a row of data (an array or object item), as in a table of cases a test checks. */
 const ROW = /^\s*[[{'"`]/;
@@ -80,18 +93,40 @@ const ROW = /^\s*[[{'"`]/;
 const TABLE = /\b(it|test|describe)\.each\b|\b(cases|expected|want|wants|table)\b/;
 
 /**
+ * Whether the rows just above belong to a table of cases: walking up from the nearest line, the
+ * first line that names a table says yes, and the end of a statement (a line ending in ;) or the
+ * start of a test says no, so every row of a long it.each table counts, not just the first few.
+ */
+export function inTable(above) {
+  for (let k = above.length - 1; k >= 0; k--) {
+    const c = split(above[k]).code;
+    if (/;\s*$/.test(c) || /^\s*(it|test|describe)\s*\(/.test(c)) return false;
+    if (TABLE.test(c)) return true;
+  }
+  return false;
+}
+
+/** Whether an expect's argument is a value written out (a literal, number or array of them) rather than the code under test: no call in it once its strings are left out. */
+function writtenOut(arg) {
+  return !/[\w$\])]\s*\(/.test(arg.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''"));
+}
+
+/**
  * What a line expects that needs a source: a SMILES, or a mass with three or more decimals.
- * `above` is the lines before it (nearest last): a data row counts when a table of cases or an
- * expect is within six lines above, and a mass when a mass word is on the line or two above.
+ * `above` is the lines before it (nearest last): a data row counts when it is in a table of cases
+ * (inTable), and a mass when a mass word is on the line or two above.
  */
 export function chemistryValue(line, above = []) {
   let { code } = split(line);
   const near = (n) => above.slice(-n).map((l) => split(l).code).join('\n');
-  if (!EXPECTS.test(code) && !(ROW.test(code) && TABLE.test(near(6)))) return null;
+  if (!EXPECTS.test(code) && !(ROW.test(code) && inTable(above))) return null;
   const color = COLOR_WORD.test(code), massy = MASS_WORD.test(code);
-  // in expect(f(input)).toBe(value) only the value is expected: what is passed in is the input
+  // in expect(f(input)).toBe(value) only the value is expected: what is passed in is the input.
+  // But expect('CC(=O)O').toBe(writeSmiles(doc)) writes the expected value inside expect(), so an
+  // expect() argument with no call in it counts too.
+  const open = /\bexpect\s*\(/.exec(code);
   const matcher = /\)\s*(?:\.\s*(?:not|resolves|rejects)\s*)*\.\s*to[A-Z]\w*\s*\(/.exec(code);
-  if (/\bexpect\s*\(/.test(code) && matcher) code = code.slice(matcher.index);
+  if (open && matcher && matcher.index > open.index && !writtenOut(code.slice(open.index + open[0].length, matcher.index))) code = code.slice(matcher.index);
   const smi = literals(code).find((l) => looksLikeSmiles(l) && !(HEX_COLOR.test(l) && (color || /[ADE0]/.test(l))));
   if (smi) return `the SMILES ${smi}`;
   if (massy || MASS_WORD.test(near(2))) { const m = /(?<![\w.])\d{1,4}\.\d{3,}(?![\w.])/.exec(code); if (m) return `the mass ${m[0]}`; }
@@ -109,7 +144,7 @@ export function problems(path, text, added) {
   const lines = text.split('\n');
   const out = [];
   for (const n of added) {
-    const what = chemistryValue(lines[n - 1] ?? '', lines.slice(Math.max(0, n - 7), n - 1));
+    const what = chemistryValue(lines[n - 1] ?? '', lines.slice(Math.max(0, n - 301), n - 1));
     if (what && !cited(lines, n - 1)) out.push(`${path}:${n}: ${what} has no source within eight lines above it (R8: a PubChem CID, DOI, book or "no source needed: <why>")`);
   }
   return out;

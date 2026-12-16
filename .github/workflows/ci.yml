@@ -130,8 +130,9 @@ jobs:
   # until someone changes them. The runner's own Node: the check needs no packages.
   test-sources:
     name: test sources (R8)
-    # (not on the staging-to-main pull request: its tests' lines were each checked when they came into staging)
-    if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    # (not on the staging-to-main pull request: its tests' lines were each checked when they came into
+    # staging; a hotfix straight into main from any other branch is still checked)
+    if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -158,7 +159,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > files.txt
-          if grep -qE '(\.css$|^index\.html$|^src/ui/|^src/main\.ts$|^src/settings\.ts$|layout[\w-]*\.ts$|^scripts/(essentials-check|smoke-essentials)\.mjs$)' files.txt; then
+          if grep -qE '(\.css$|^index\.html$|^src/ui/|^src/main\.ts$|^src/settings\.ts$|layout[A-Za-z0-9_-]*\.ts$|^scripts/(essentials-check|smoke-essentials)\.mjs$)' files.txt; then
             echo "layout=true" >> "$GITHUB_OUTPUT"
           else
             echo "No style sheet, index.html, src/ui/, src/main.ts, src/settings.ts or layout file changed: nothing to sweep."
