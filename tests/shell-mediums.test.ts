@@ -9,13 +9,14 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
-import { toMolfile } from '../src/chem/molfile';
+import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
+import { REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
+import { bracketsAround } from '../src/objects';
 import { descriptorSig, nameSig, weighInputs } from '../src/editor/attached';
 import { captionReading, placeSpecies } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { patternIds } from '../src/si/compound-ids';
 import { INDEX_VERSION, indexText, parseIndex } from '../src/library/file-index';
-import { extractDrawing } from '../src/io/clipboard';
 import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
 import { StepCache } from '../src/chem/step-cache';
 import { Library, type LibraryPlace } from '../src/library/library-store';
@@ -24,7 +25,8 @@ import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
 import { addChiralFlag, flagOwners, isChiralFlag } from '../src/chem/chiral-flag';
 import { genericNamesOf } from '../src/chem/markush';
 import { readSdRecords } from '../src/io/sheet-files';
-import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
+import { extractDrawing } from '../src/io/clipboard';
+import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
@@ -71,8 +73,8 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     const flashes: string[] = [];
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
-      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, sameDrawing: () => ({ left: () => false }),
-      namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, doc,
+      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, drawnOutMolfile, REPEAT_LEFT_NAME, sameDrawing: () => ({ left: () => false }),
+      namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, repeatGroups, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
       nameOf: async () => {
         if (edit === true) doc.edit('N', () => doc.updateAtom(o, { z: 7 }));
@@ -106,6 +108,22 @@ describe('Structure to Name gives no name to a structure edited while it was nam
       return { chain, me, bond: doc.addBond(chain[1], me, 1).id };
     });
     const r = run((d) => d.edit('move', () => { d.removeBond(bond); d.addBond(chain[2], me, 1); }), { doc, o: me, frag: doc.fragmentOf(me) });
+    await r.go();
+    expect(r.doc.captions.size).toBe(0);
+  });
+  // (outside review of #1243)
+  it('a repeat group count changed while the namer runs: no name is added', async () => {
+    // CH3–[CH2]4–CH3 (hexane) made CH3–[CH2]6–CH3 (octane): the same atoms and bonds
+    const doc = new Doc();
+    const { mid, label } = doc.edit('hexane', () => {
+      const chain = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? -L / 2 : 0, 6).id);
+      for (let i = 1; i < 3; i++) doc.addBond(chain[i - 1], chain[i], 1);
+      const [l, r] = bracketsAround({ x1: L * 0.5, y1: -L, x2: L * 1.5, y2: L * 0.5 }, 'square');
+      doc.addShape(l);
+      return { mid: chain[1], label: doc.addShape({ ...r, repeat: '4' }).id };
+    });
+    expect(repeatGroups(doc).map((g) => g.inner.length)).toEqual([1]);
+    const r = run((d) => d.edit('count', () => d.updateShape(label, { repeat: '6' })), { doc, o: mid, frag: doc.fragmentOf(mid) });
     await r.go();
     expect(r.doc.captions.size).toBe(0);
   });
@@ -263,7 +281,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, extractDrawing, flagOwners, genericNamesOf,
+    withSalts, saltMolfile, extractDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');

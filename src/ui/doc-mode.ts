@@ -220,6 +220,8 @@ export interface DocModeHost {
 
 export interface DocPaste {
   drawing?: Contents;
+  /** What the paste says about the drawing (a ChemDraw copy's element lists, read as plain labels or atoms). */
+  drawingNote?: string;
   /** The drawing is the last one copied here, read back: that copy's number (see DocHost.lastCopyStamp). */
   own?: number;
   picture?: { bytes: Uint8Array; mime: string };
@@ -2487,6 +2489,7 @@ export class DocumentMode {
       // a pasted figure leaves the caret after it (as pasted text does), so typing doesn't replace it
       this.insertObject({ kind: 'drawing', contents: got.drawing }, 'Paste Structure');
       this.caretAfterPaste();
+      if (got.drawingNote) this.host.flash(got.drawingNote, 8000);
       return;
     }
     if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime); this.caretAfterPaste(); return; }

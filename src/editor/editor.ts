@@ -88,11 +88,12 @@ import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../d
 import {
   applyDiagramStructures, diagramContents, diagramFrameOf, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
-import { attachWhereItIs, placeAttached, refitAttached } from './attached';
+import { attachWhereItIs, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
-import { withCompoundParts } from './compound-parts';
+import { pinnedTo, withCompoundParts } from './compound-parts';
+import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
@@ -395,6 +396,8 @@ interface Drag {
   pressShift?: boolean;
   alt: boolean;
   ctrl: boolean;
+  /** Ctrl+drag: the atoms there were before the copy was made, which stay put (a table or diagram copied over them doesn't take them along). */
+  stay?: ReadonlySet<number>;
   mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'sketch' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot';
   last: Vec;
   /** A TLC plate's spot pressed (the plate not locked): dragging moves it up or down its lane, changing its Rf. */
@@ -1767,7 +1770,21 @@ export class Editor {
         }
         // Ctrl+drag: a copy goes with the pointer and the original stays where it was
         if (d.ctrl) {
-          const part = extractDrawing(this.doc, this.sel);
+          // (a table copied with the structures in its cells, which go with it as it moves; the originals
+          // stay in the table left behind, not pulled into the copy lying over them as it starts to move)
+          const doc = this.doc, what: Selection = { ...this.sel, atoms: new Set(this.sel.atoms) };
+          for (const id of this.sel.shapes) {
+            const sh = doc.shapes.get(id);
+            if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) what.atoms.add(a);
+          }
+          d.stay = new Set(doc.atoms.keys());
+          // (with everything the copy takes, a frame's members too, and what is stuck to those atoms:
+          // a circled charge sign, lone pair or pinned arrow, and the text tied to those structures,
+          // a label or caption, as Cut takes it)
+          const ids = copiedIds(doc, what), pinned = pinnedTo(doc, ids.atoms);
+          for (const id of pinned.shapes) ids.shapes.add(id);
+          for (const id of pinned.arrows) ids.arrows.add(id);
+          const part = extractDrawing(this.doc, withTiedText(doc, ids));
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
         }
@@ -1869,7 +1886,7 @@ export class Editor {
         if (!d.wallBox) { const b = this.selBox(); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
         if (d.wallBox) to = clampMove(d.wallBox, to, walls);
       }
-      this.moveSelection(to.x - done.x, to.y - done.y);
+      this.moveSelection(to.x - done.x, to.y - done.y, d.stay);
       // arrows and lone pairs stuck to what moves go along with it as it goes
       if (hasPins(this.doc)) followPins(this.doc);
       d.applied = to;
@@ -6161,7 +6178,8 @@ export class Editor {
       if (ring?.length && doc.atoms.has(ring[0])) for (const a of doc.fragmentOf(ring[0])) sel.atoms.add(a);
       // a table takes the structures in its cells along
       const sh = doc.shapes.get(id);
-      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) sel.atoms.add(a);
+      // (but not, given `stay`, structures that were there before a copy of the table was put over them)
+      if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) if (!stay?.has(a)) sel.atoms.add(a);
       // a diagram brings the structures its items hold (found by position, as they are after opening a file)
       // (but not, given `stay`, structures that were there before a new diagram was put over them)
       if (sh?.diagram) diagramContents(doc, sh).forEach((a) => { if (!stay?.has(a)) sel.atoms.add(a); });
@@ -6203,19 +6221,12 @@ export class Editor {
     const s0 = this.sel, alone = s0.arrows.size === 1 && !s0.atoms.size && !s0.bonds.size && !s0.captions.size && !s0.shapes.size;
     if (a && alone && a.i % 3 === 0 && this.removeBend(a.r.id, a.i)) return;
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
-    if (this.deleteSmartSpecies()) return;
+    if (this.deleteSmartSpecies() !== null) return;
     const doc = this.doc;
     const picked = this.sel, s = asIs ? picked : withCompoundParts(doc, picked);
     // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
     // still selected through their other bonds (those go), unless an atom was picked on its own
-    const kept = new Set<number>();
-    if (this.selNotes?.sel === picked) {
-      for (const id of this.selNotes.out) {
-        const b = doc.bonds.get(id);
-        if (!b || s.bonds.has(id)) continue;
-        for (const a of [b.a1, b.a2]) if (!this.selNotes.own.has(a)) kept.add(a);
-      }
-    }
+    const kept = this.keptByNotes(picked, s);
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
@@ -6229,41 +6240,100 @@ export class Editor {
     this.changed();
   }
 
+  /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
+  private keptByNotes(picked: Selection, s: Selection): Set<number> {
+    const kept = new Set<number>();
+    if (this.selNotes?.sel !== picked) return kept;
+    for (const id of this.selNotes.out) {
+      const b = this.doc.bonds.get(id);
+      if (!b || s.bonds.has(id)) continue;
+      for (const a of [b.a1, b.a2]) if (!this.selNotes.own.has(a)) kept.add(a);
+    }
+    return kept;
+  }
+
   /**
    * Delete with whole species of a Smart Scheme selected (and nothing else): each goes with its
    * step, the arrows join up behind it and the scheme is laid out again, as × in the species list
    * does. A species that can't go (one of the last two, or one other steps join at) stays, with a word why.
    */
-  private deleteSmartSpecies(): boolean {
+  private deleteSmartSpecies(tell = true): string | null {
+    const plan = this.smartSpeciesPicked();
+    if (!plan) return null;
+    let got = { done: 0, kept: '' };
+    this.doc.edit('Remove Species', () => { got = this.removeSpecies(this.doc, this.fullMeasure(), plan.id, plan.refs); });
+    if (got.kept && tell) this.onNotice(got.kept, 6000);
+    if (got.done) { this.sel = emptySel(); this.sel.shapes.add(plan.id); }
+    this.changed();
+    return got.kept;
+  }
+
+  /**
+   * Cut's delete for whole Smart Scheme species selected: Remove Species, as Delete does, giving why
+   * a species stayed ('' when none did) for Cut to say with its own message, or null when the
+   * selection is not such species (nothing is deleted).
+   */
+  cutSpecies(): string | null {
+    return this.deleteSmartSpecies(false);
+  }
+
+  /** The Smart Scheme whose whole species are selected (and nothing else), with those species, as Delete takes them out (deleteSmartSpecies); null otherwise. */
+  private smartSpeciesPicked(): { id: number; refs: string[] } | null {
     const id = this.selectedSmart(), s = this.sel;
-    if (id === null || s.shapes.has(id) || s.arrows.size) return false;
+    if (id === null || s.shapes.has(id) || s.arrows.size) return null;
     const read = readSmart(this.doc, this.fullMeasure(), id);
-    if (!read) return false;
+    if (!read) return null;
     const whole = (it: { caption?: number; shape?: number; atoms: number[] }) => (it.caption !== undefined ? s.captions.has(it.caption) : it.shape !== undefined ? s.shapes.has(it.shape) : it.atoms.length > 0 && it.atoms.every((a) => s.atoms.has(a)));
     const gone = read.slots.filter((sl) => sl.items.length > 0 && sl.items.every(whole));
-    if (!gone.length) return false;
+    if (!gone.length) return null;
     // (nothing else may be selected: part of another structure, a step's conditions)
     const mine = { atoms: new Set<number>(), captions: new Set<number>(), shapes: new Set<number>() };
     for (const sl of gone) for (const it of [...sl.items, ...sl.labels]) { for (const a of it.atoms) mine.atoms.add(a); if (it.caption !== undefined) mine.captions.add(it.caption); if (it.shape !== undefined) mine.shapes.add(it.shape); }
-    for (const a of s.atoms) if (!mine.atoms.has(a)) return false;
-    for (const c of s.captions) if (!mine.captions.has(c)) return false;
-    for (const x of s.shapes) if (!mine.shapes.has(x)) return false;
-    const refs = gone.map((sl) => sl.items[0].ref);
+    for (const a of s.atoms) if (!mine.atoms.has(a)) return null;
+    for (const c of s.captions) if (!mine.captions.has(c)) return null;
+    for (const x of s.shapes) if (!mine.shapes.has(x)) return null;
+    return { id, refs: gone.map((sl) => sl.items[0].ref) };
+  }
+
+  /** Take the species `refs` out of Smart Scheme `id` in `doc` (inside an edit): how many went, and why one stayed. */
+  private removeSpecies(doc: Doc, m: Measure, id: number, refs: string[]): { done: number; kept: string } {
     let done = 0, kept = '';
-    this.doc.edit('Remove Species', () => {
-      const m = this.fullMeasure();
-      for (const ref of refs) {
-        const now = readSmart(this.doc, m, id);
-        const k = now?.slots.findIndex((sl) => sl.items[0]?.ref === ref) ?? -1;
-        if (!now || k < 0) continue;
-        if (removeSlot(this.doc, m, id, k)) done++;
-        else kept = now.slots.length <= 2 ? 'A Smart Scheme keeps at least two species. To remove it all, select the whole scheme and press Delete.' : 'Other steps join at that species. Remove its branches first, or use Ungroup to edit it freely.';
+    for (const ref of refs) {
+      const now = readSmart(doc, m, id);
+      const k = now?.slots.findIndex((sl) => sl.items[0]?.ref === ref) ?? -1;
+      if (!now || k < 0) continue;
+      if (removeSlot(doc, m, id, k)) done++;
+      else kept = now.slots.length <= 2 ? 'A Smart Scheme keeps at least two species. To remove it all, select the whole scheme and press Delete.' : 'Other steps join at that species. Remove its branches first, or use Ungroup to edit it freely.';
+    }
+    return { done, kept };
+  }
+
+  /**
+   * What Cut copies and then deletes, so it deletes nothing it didn't copy. The selection with every
+   * part of the compound objects in it (withCompoundParts) and the text tied to a structure that goes
+   * whole, which Delete takes with it (refitAttached). With whole species of a Smart Scheme selected
+   * (`smart`), what Remove Species takes out: the species with their steps' arrows and conditions,
+   * worked out on a copy of the drawing (empty when none of them can go; Delete then says why).
+   */
+  cutTargets(): { took: Selection; smart: boolean } {
+    const doc = this.doc;
+    const plan = this.smartSpeciesPicked();
+    if (plan) {
+      const scratch = new Doc();
+      scratch.loadFrom(doc);
+      scratch.edit('Remove Species', () => { this.removeSpecies(scratch, this.pageMeasure(scratch), plan.id, plan.refs); });
+      const gone = <T>(m: Map<number, T>, there: Map<number, unknown>) => new Set([...m.keys()].filter((k) => !there.has(k)));
+      const took: Selection = { atoms: gone(doc.atoms, scratch.atoms), bonds: gone(doc.bonds, scratch.bonds), captions: gone(doc.captions, scratch.captions), arrows: gone(doc.arrows, scratch.arrows), shapes: gone(doc.shapes, scratch.shapes) };
+      // (a Smart Cycle's reagent arrow of a step that stays is drawn again under a new id: it isn't cut)
+      for (const id of [...took.arrows]) {
+        const step = doc.arrows.get(id)?.reagentFor;
+        if (step !== undefined && scratch.arrows.has(step)) took.arrows.delete(id);
       }
-    });
-    if (kept) this.onNotice(kept, 6000);
-    if (done) { this.sel = emptySel(); this.sel.shapes.add(id); }
-    this.changed();
-    return true;
+      return { took: withTiedText(doc, took), smart: true };
+    }
+    // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
+    const all = withCompoundParts(doc, this.sel);
+    return { took: withTiedText(doc, all, this.keptByNotes(this.sel, all)), smart: false };
   }
 
   private erase(h: NonNullable<Hit>): void {
@@ -7350,7 +7420,9 @@ export class Editor {
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
     const boxes = units(doc, others, m).map((u) => u.box);
     const t = clearOffset(b, boxes, doc.style.bondLength, page);
-    if (t.x || t.y) this.moveSelection(t.x, t.y);
+    // (what was there before stays: a table or diagram pasted over its original doesn't take the original's structures along)
+    const stay = new Set([...doc.atoms.keys()].filter((id) => !this.sel.atoms.has(id)));
+    if (t.x || t.y) this.moveSelection(t.x, t.y, stay);
   }
 
   /**

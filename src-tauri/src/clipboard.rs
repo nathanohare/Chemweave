@@ -114,11 +114,11 @@ mod win {
 
     pub fn write(owner: *mut c_void, items: &[(String, Vec<u8>)]) -> Result<(), String> {
         let _open = Open::new(owner)?;
-        unsafe { EmptyClipboard() };
+        if unsafe { EmptyClipboard() } == 0 { return Err("the clipboard couldn't be emptied (another program may be using it)".into()); }
         for (name, data) in items {
             let id = format_id(name);
             if id == 0 {
-                continue;
+                return Err("the clipboard didn't accept one of the copy's formats".into());
             }
             unsafe {
                 if name == "Embed Source" {
@@ -126,6 +126,7 @@ mod win {
                     let h = crate::ole::win::embed_source(data)?;
                     if SetClipboardData(id, h.0).is_null() {
                         GlobalFree(h.0);
+                        return Err("the clipboard didn't accept the copy".into());
                     }
                 } else if id == CF_ENHMETAFILE {
                     let emf = SetEnhMetaFileBits(data.len() as u32, data.as_ptr());
@@ -134,6 +135,7 @@ mod win {
                     }
                     if SetClipboardData(id, emf).is_null() {
                         DeleteEnhMetaFile(emf);
+                        return Err("the clipboard didn't accept the copy".into());
                     }
                 } else {
                     let bytes: Vec<u8> = if name == "Object Descriptor" {
@@ -149,6 +151,7 @@ mod win {
                     let h = global(&bytes)?;
                     if SetClipboardData(id, h).is_null() {
                         GlobalFree(h);
+                        return Err("the clipboard didn't accept the copy".into());
                     }
                 }
             }

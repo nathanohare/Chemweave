@@ -4096,8 +4096,10 @@ export class SheetView {
   /** A tip for a cell: an error's reason, or that a value was typed over a calculated one. */
   /** Where a cell links to: its own link, or the address in its HYPERLINK formula. */
   linkOf(r: number, c: number): string | null {
-    const cell = this.sheet?.cell(r, c);
-    return cell?.link ?? linkOfFormula(cell?.input);
+    const s = this.sheet;
+    if (!s) return null;
+    return s.cell(r, c)?.link ?? linkOfFormula(s.formulas.get(keyOf(r, c)),
+      (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
   }
 
   private tipFor(r: number, c: number): string {

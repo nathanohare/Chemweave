@@ -1870,10 +1870,16 @@ class Writer {
       ...(!m.audio && m.across ? { across: true } : {}), ...(!m.audio && m.hide ? { hide: true } : {}),
     };
     const tags = Object.keys(own).length ? `<p:custDataLst><p:tags r:id="${this.addTags(from, { [TAG.media]: JSON.stringify({ v: 1, ...own }) })}"/></p:custDataLst>` : '';
-    return `<p:pic><p:nvPicPr><p:cNvPr id="${id}"${nameAttrs(s?.name?.trim() || name, s?.hidden)}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>` +
+    // (its crop, outline, Picture Format settings and alt text as a picture's: picXml; a video is not flipped, flipsFreely, and
+    // the shape's one click is the media's, so a link has no place on it)
+    const fx = tidyFx(s?.fx);
+    const crop = s?.crop && (s.crop.l || s.crop.t || s.crop.r || s.crop.b)
+      ? `<a:srcRect l="${Math.round(s.crop.l * 100000)}" t="${Math.round(s.crop.t * 100000)}" r="${Math.round(s.crop.r * 100000)}" b="${Math.round(s.crop.b * 100000)}"/>` : '';
+    const descr = s?.alt?.trim();
+    return `<p:pic><p:nvPicPr><p:cNvPr id="${id}"${nameAttrs(s?.name?.trim() || name, s?.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>` +
       `<p:nvPr>${m.audio ? `<a:audioFile r:link="${link}"/>` : `<a:videoFile r:link="${link}"/>`}${tags}<p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}">${p14}</p:ext></p:extLst></p:nvPr></p:nvPicPr>` +
-      `<p:blipFill><a:blip r:embed="${blip}">${svgExt}</a:blip><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-      `<p:spPr>${xfrm(box, rotAttr(s?.rot))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+      `<p:blipFill><a:blip r:embed="${blip}">${blipEffectsXml(fx)}${svgExt}</a:blip>${crop}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+      `<p:spPr>${xfrm(box, rotAttr(s?.rot))}${pictureLookXml(s?.look, fx)}</p:spPr></p:pic>`;
   }
 
   /**
@@ -2234,8 +2240,10 @@ class Writer {
     const { styleId, flags } = tableStyleOf(t);
     const tbl = `<a:tbl><a:tblPr${flags}><a:tableStyleId>${styleId}</a:tableStyleId></a:tblPr><a:tblGrid>${grid}</a:tblGrid>${rows.join('')}</a:tbl>`;
     // with prints of its text and its cells as written, to tell what PowerPoint changed (native-print.ts)
+    // (the text's print leaves its links out: a link changed in PowerPoint is put on the cell's runs
+    // as saved (relink, pptx-read.ts), which keeps what PowerPoint has no place for)
     const tblEl = fragment(tbl);
-    const pr = tblEl ? slideTablePrint(tblEl, (rid) => (this.curPath ? this.pkg.targetOf(this.curPath, rid) : undefined)) : null;
+    const pr = tblEl ? slideTablePrint(tblEl) : null;
     const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, table: t, plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +

@@ -5,7 +5,7 @@
 
 import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
-import { POINTS, rememberingMeasure, selectionBox, type Measure } from './arrange';
+import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
 import { chemText, groupedIonFragments, groupedIons } from '../chem/species';
 import { repeatGroups, type RepeatGroup } from '../chem/polymer';
@@ -912,4 +912,23 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
     if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m, undefined, showsName(c.attach)) } : {}) } });
     else doc.updateCaption(c.id, { attach: undefined });
   }
+}
+
+/**
+ * `sel` with the text tied to a structure that goes whole with it: Delete takes such text with its
+ * structure (refitAttached), so Cut copies it too, and Paste brings it back with the structure.
+ * Text tied to a structure that keeps some of its atoms stays, as Delete leaves it: also the atoms
+ * `kept`, which Delete keeps though they are selected (a bond Shift+clicked out of the selection).
+ */
+export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number>): Selection {
+  if (!sel.atoms.size) return sel;
+  let out: Selection | null = null;
+  for (const c of doc.captions.values()) {
+    if (!c.attach || sel.captions.has(c.id)) continue;
+    const atoms = attachedAtoms(doc, c.attach);
+    if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !kept?.has(id))) continue;
+    out ??= { atoms: sel.atoms, bonds: sel.bonds, captions: new Set(sel.captions), arrows: sel.arrows, shapes: sel.shapes };
+    out.captions.add(c.id);
+  }
+  return out ?? sel;
 }

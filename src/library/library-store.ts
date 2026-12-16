@@ -5,7 +5,7 @@
 // (mergeLibraries), so changes made on another computer meanwhile are kept.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { getText, keepStore, putText, type KeepStore } from '../keep/store';
+import { getChecked, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
 import { isDeviceName } from '../si/ids';
 import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, pruneDeleted, type LibraryData } from './library';
@@ -75,7 +75,12 @@ function attachment(name: string): string {
 /** The library's file and PDFs in the app's own store (keys under "library/"). */
 export function storePlace(store: KeepStore): LibraryPlace {
   return {
-    read: () => getText(store, 'library/library.json'),
+    // (null only when there is no library yet: one that is there but can't be read throws, so a save
+    // never takes it for none and writes this computer's library, empty or partial, over it)
+    read: async () => {
+      const b = await getChecked(store, 'library/library.json');
+      return b ? new TextDecoder().decode(b) : null;
+    },
     write: (text) => putText(store, 'library/library.json', text),
     readFile: async (name) => (isAttachmentName(name) ? store.get(`library/attachments/${name}`) : null),
     // (the desktop app's store reads a file it can't read as missing: whether it is there is asked on its own, so it throws then)
@@ -103,7 +108,10 @@ export function folderPlace(folder: string): LibraryPlace {
   const pdfs = joinPath(folder, ATTACHMENTS_FOLDER);
   return {
     async read() {
-      if (!(await invoke<boolean>('path_exists', { path: file }))) return null;
+      // (null only when there is no library file yet: a folder that can't be looked at, a share gone
+      // for a moment or one it may not read, throws, so a save never takes it for none and writes
+      // this computer's library over the real one when the folder is back)
+      if (!(await invoke<boolean>('path_found', { path: file }))) return null;
       return invoke<string>('read_text_file', { path: file });
     },
     write: (text) => invoke('write_text_file', { path: file, contents: text }),
@@ -143,13 +151,42 @@ export interface PlaceChoice { folder: string | null }
 
 const PLACE_KEY = 'library/place.json';
 
+/**
+ * Where this computer keeps its library. No choice kept (or one that isn't a choice) is the app's
+ * own folder; a choice that is there but can't be read (locked, a disk error) or read as JSON (cut
+ * short) throws, so the library is never taken to be kept in the app's own folder when it is in a
+ * folder chosen.
+ */
 export async function readPlaceChoice(store: KeepStore): Promise<PlaceChoice> {
-  try {
-    const raw = JSON.parse((await getText(store, PLACE_KEY)) ?? '{}') as { folder?: unknown };
-    return { folder: typeof raw.folder === 'string' && raw.folder.trim() ? raw.folder : null };
-  } catch {
-    return { folder: null };
-  }
+  const b = await getChecked(store, PLACE_KEY);
+  const text = b ? new TextDecoder().decode(b) : '';
+  if (!text.trim()) return { folder: null };
+  // (a choice cut short, as by a power cut while it was written, is not read: it may have named a
+  // folder, so it is taken as one that can't be read, never as the app's own folder)
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { throw new Error('damaged, cut short'); }
+  const folder = raw && typeof raw === 'object' ? (raw as { folder?: unknown }).folder : undefined;
+  return { folder: typeof folder === 'string' && folder.trim() ? folder : null };
+}
+
+/**
+ * The library's place when this computer's choice of place couldn't be read: the choice is read
+ * again each time the library is read or written, and the library is read from and written to the
+ * place it names; while it can't be read, each read or write throws (the library says it could not
+ * be read or saved, and a save is tried again later), so nothing is written to the wrong place.
+ */
+export function placeOnceChosen(store: KeepStore): LibraryPlace {
+  const place = async () => { const c = await readPlaceChoice(store).catch((e: unknown) => { throw new Error(`its Library Location setting could not be read (${e instanceof Error ? e.message : String(e)})`); }); return c.folder ? folderPlace(c.folder) : storePlace(store); };
+  return {
+    read: async () => (await place()).read(),
+    write: async (text) => (await place()).write(text),
+    readFile: async (name) => (await place()).readFile(name),
+    findFile: async (name) => { const p = await place(); return p.findFile ? p.findFile(name) : p.readFile(name); },
+    writeFile: async (name, data) => (await place()).writeFile(name, data),
+    removeFile: async (name) => (await place()).removeFile(name),
+    where: async () => (await place()).where(),
+    filePath: async (name) => (await place()).filePath(name),
+  };
 }
 
 export function writePlaceChoice(store: KeepStore, c: PlaceChoice): Promise<void> {
@@ -221,6 +258,12 @@ export class Library {
   async moveTo(place: LibraryPlace): Promise<void> {
     await this.flush();
     await this.load();
+    // (a library that couldn't be read is read again first: moved as it is, it would be an empty one,
+    // merged into the new place, and the one that couldn't be read left behind)
+    if (/^Your library could not be read/.test(this.problem)) {
+      await this.reload();
+      if (/^Your library could not be read/.test(this.problem)) throw new Error(`Your library was not moved, because it could not be read where it is kept now (${this.problem.replace(/^Your library could not be read: /, '').replace(/\.$/, '')}). It is still kept there.`);
+    }
     // (the library as the move starts, and every change made from here on, to make again on it if the move fails)
     const was = { place: this.place, data: this.data, problem: this.problem, unsaved: this.unsaved };
     const since: ((lib: LibraryData) => LibraryData)[] = [];
@@ -345,8 +388,10 @@ export class Library {
           merged = pruneDeleted(there ? mergeLibraries(there, mine) : mine);
           text2 = libraryText(merged);
           // another computer sharing the folder may have written since the read: read it again just
-          // before writing, and if it changed, merge what is there now (a few times at most)
-          const now = await this.place.read().catch(() => text);
+          // before writing, and if it changed, merge what is there now (a few times at most). That
+          // read failing stops the save too (a file that appeared and is locked, a folder gone): it
+          // is never taken for the file as first read, which may have been none
+          const now = await this.place.read();
           if (now === text || i >= 3) break;
           text = now;
         }
@@ -395,6 +440,7 @@ export class Library {
 /** The library for where the app is running, in the place this computer chose. */
 export async function openLibrary(): Promise<Library> {
   const store = keepStore();
-  const choice = isTauri() ? await readPlaceChoice(store) : { folder: null };
-  return new Library(choice.folder ? folderPlace(choice.folder) : storePlace(store));
+  if (!isTauri()) return new Library(storePlace(store));
+  const choice = await readPlaceChoice(store).catch(() => null);
+  return new Library(!choice ? placeOnceChosen(store) : choice.folder ? folderPlace(choice.folder) : storePlace(store));
 }

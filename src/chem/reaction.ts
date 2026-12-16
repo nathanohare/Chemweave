@@ -442,7 +442,12 @@ export function chartArrow(doc: Doc, arrowId: number): boolean {
 
 /** A reaction arrow (isReactionArrow) that is not part of a chart drawn in a frame (chartArrow): one that can be a reaction step. */
 export function isStepArrow(doc: Doc, r: Arrow): boolean {
-  return isReactionArrow(r) && !chartArrow(doc, r.id);
+  return isStepArrowAmong(r, doc.chartArrowIds());
+}
+
+/** isStepArrow with the chart arrows given: an arrow as it was, with the charts' arrows as they were (a file's, as read). */
+export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): boolean {
+  return isReactionArrow(r) && !chartArrowIds.has(r.id);
 }
 
 /**
