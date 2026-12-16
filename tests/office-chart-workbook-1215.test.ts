@@ -8,9 +8,10 @@
 // leaves them: our own copy of the chart taken out, and the embedded workbook swapped for one with a
 // formula and a second sheet, written by Chemweave's own Excel writer in the test.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { boxData, newChartBox, type ChartBox } from '../src/sheet/chart-box';
+import { boxData, newChartBox, sizedBox, type ChartBox } from '../src/sheet/chart-box';
+import { openChartPane, closeChartPane, flushChartPane, type ChartBinding } from '../src/ui/chart-editor';
 import { Workbook } from '../src/sheet/workbook';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
@@ -20,6 +21,10 @@ import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
+import { checkedOwn } from '../src/document/own-clip';
+import { withFileBook } from '../src/io/office-chart';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
 const deps: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
@@ -117,5 +122,146 @@ describe('a PowerPoint chart keeps its data workbook while its data is unchanged
     const files2 = unzipSync(twice);
     expect(await bookOf(files2['ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx'])).toEqual({ b3: '=80+5', sheets: ['Sheet1', 'Notes'] });
     for (const k of Object.keys(files2)) if (/^ppt\/tags\//.test(k)) expect(strFromU8(files2[k])).not.toContain('UEsDB');
+  });
+});
+
+describe('a chart whose look is changed in the chart pane keeps its data workbook (review)', () => {
+  let frames: FrameRequestCallback[] = [];
+  const run = () => { for (let n = 0; frames.length && n < 20; n++) { const f = frames; frames = []; for (const cb of f) cb(0); } };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    document.body.innerHTML = '<main id="work"></main>';
+    // (the grid draws on a canvas jsdom does not have)
+    HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: String(t).length * 6 }) : () => undefined), set: () => true })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  });
+  afterEach(() => { closeChartPane(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('saves the workbook it came with after the legend is moved in the pane', async () => {
+    const box = newChartBox('column');
+    const f = unzipSync(await writeDocx(docWith(box), deps));
+    delete f['customXml/item1.xml'];
+    f['word/embeddings/Microsoft_Excel_Worksheet1.xlsx'] = await officeBook(box);
+    const doc = (await readDocx(rezip(f))).doc;
+    const [id, o] = Object.entries(doc.objects).find(([, x]) => x.kind === 'picture')!;
+    if (o.kind !== 'picture' || !o.chart) throw new Error('no chart');
+    // (the page's chart, as Document mode binds it to the pane)
+    let now: ChartBox = o.chart;
+    const b: ChartBinding = {
+      current: () => now,
+      commit: (x) => { now = sizedBox(x, now.chart.w * 0.75, now.chart.h * 0.75); },
+      remove: () => {}, undo: () => {}, redo: () => {}, closed: () => {},
+    };
+    openChartPane(b, () => {});
+    run();
+    const legend = [...document.querySelectorAll<HTMLSelectElement>('#chart-pane .cpane-settings select')].find((x) => [...x.options].some((op) => op.value === 'bottom'))!;
+    legend.value = 'bottom';
+    legend.dispatchEvent(new Event('change'));
+    vi.advanceTimersByTime(400);
+    flushChartPane();
+    expect(now.chart.legend).toBe('bottom');
+    const out = await writeDocx({ ...doc, objects: { ...doc.objects, [id]: { ...o, chart: now } } }, deps);
+    expect(await bookOf(unzipSync(out)['word/embeddings/Microsoft_Excel_Worksheet1.xlsx'])).toEqual({ b3: '=80+5', sheets: ['Sheet1', 'Notes'] });
+  });
+});
+
+describe('a chart\'s kept workbook goes only into Word and PowerPoint files (review)', () => {
+  async function keptBox(): Promise<ChartBox> {
+    const box = newChartBox('column');
+    const f = unzipSync(await writeDocx(docWith(box), deps));
+    delete f['customXml/item1.xml'];
+    f['word/embeddings/Microsoft_Excel_Worksheet1.xlsx'] = await officeBook(box);
+    const o = Object.values((await readDocx(rezip(f))).doc.objects).find((x) => x.kind === 'picture');
+    if (o?.kind !== 'picture' || !o.chart?.book?.xlsx) throw new Error('no kept workbook');
+    return o.chart;
+  }
+
+  it('is not written into a drawing\'s CDXML file, nor read from one', async () => {
+    const box = await keptBox();
+    const doc = new Doc();
+    doc.edit('chart', () => doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 300, y2: 300, src: `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`, chart: box }));
+    const cdxml = writeCdxml(doc, { name: 'x.cdxml' });
+    // (an .xlsx is a zip: its base64 starts UEsDB)
+    expect(cdxml).not.toContain('UEsDB');
+    const back = [...readCdxml(cdxml).doc.shapes.values()].find((x) => x.chart);
+    expect(back?.chart?.cells).toEqual(box.cells);
+    // and a file that has one (written by hand) does not bring it in
+    // (the tag's value is its JSON as a JSON string)
+    const q = '\\&quot;';
+    const planted = cdxml.replace(`{${q}chart${q}:`, `{${q}book${q}:{${q}xlsx${q}:${q}UEsDBAo=${q},${q}key${q}:${q}x${q}},${q}chart${q}:`);
+    expect(planted).not.toBe(cdxml);
+    const again = [...readCdxml(planted).doc.shapes.values()].find((x) => x.chart);
+    expect(again?.chart).toBeDefined();
+    expect(again?.chart?.book).toBeUndefined();
+  });
+
+  it('is not taken from a document copy pasted from the clipboard', async () => {
+    const box = await keptBox();
+    const run: TextRun = { text: '\uFFFC', obj: 1 } as TextRun;
+    const got = checkedOwn(JSON.parse(JSON.stringify({ runs: [run], paras: [{}], objects: { 1: { kind: 'picture', src: 'data:image/png;base64,AA==', w: 100, h: 60, chart: box } } })));
+    const o = got?.objects[1];
+    expect(o?.kind === 'picture' && o.chart?.cells).toEqual(box.cells);
+    expect(o?.kind === 'picture' && o.chart && 'book' in o.chart).toBe(false);
+  });
+});
+
+describe('the workbook of a chart made here and edited in Office (review)', () => {
+  it('is kept once Word has it, while the chart charts the same cells', async () => {
+    const box = newChartBox('column');
+    const f = unzipSync(await writeDocx(docWith(box), deps));
+    // our own copy of the chart stays; Edit Data in Word put a formula and a sheet in its workbook
+    f['word/embeddings/Microsoft_Excel_Worksheet1.xlsx'] = await officeBook(box);
+    const once = await writeDocx((await readDocx(rezip(f))).doc, deps);
+    expect(await bookOf(unzipSync(once)['word/embeddings/Microsoft_Excel_Worksheet1.xlsx'])).toEqual({ b3: '=80+5', sheets: ['Sheet1', 'Notes'] });
+  });
+
+  it('is not taken when the file\'s chart points at other cells than our copy', () => {
+    const kept = newChartBox('column');
+    const moved: ChartBox = { ...kept, chart: { ...kept.chart, series: kept.chart.series.map((x) => ({ ...x, y: '=Sheet1!$D$2:$D$5' })) } };
+    expect(withFileBook(kept, kept, { box: moved, xlsx: 'UEsDBAo=' }).book).toBeUndefined();
+    expect(withFileBook(kept, kept, { box: kept, xlsx: 'UEsDBAo=' }).book?.xlsx).toBe('UEsDBAo=');
+    // (and never a workbook the copy itself brought)
+    expect(withFileBook({ ...kept, book: { xlsx: 'UEsDBAo=', key: 'x' } }, kept, { box: kept }).book).toBeUndefined();
+  });
+});
+
+describe('a 100% stacked chart is still one after a save and a read (review)', () => {
+  const pctBox = (): ChartBox => { const b = newChartBox('column'); return { ...b, chart: { ...b.chart, stacked: true, percent: true } }; };
+
+  it('in an Excel file', async () => {
+    const b = pctBox();
+    const wb = new Workbook(['Sheet1']);
+    wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') wb.sheet.setInput(r, c, t); })));
+    const chart = { ...b.chart, series: b.chart.series.map((x) => ({ ...x })) };
+    wb.edit('chart', () => wb.sheet.setCharts([chart]));
+    const bytes = await writeXlsx(wb, NO_PICTURES);
+    expect((await readXlsx(bytes)).book.sheet.charts[0]).toMatchObject({ stacked: true, percent: true });
+    // (and as Excel has it, without our copy of the workbook's model)
+    const f = unzipSync(bytes);
+    for (const k of Object.keys(f)) if (/^customXml\//.test(k)) delete f[k];
+    expect(strFromU8(f['xl/charts/chart1.xml'])).toContain('<c:grouping val="percentStacked"/>');
+  });
+
+  it('in a Word file, with our copy of the chart and without it', async () => {
+    const once = await writeDocx(docWith(pctBox()), deps);
+    const chartOf = async (bytes: Uint8Array) => {
+      const o = Object.values((await readDocx(bytes)).doc.objects).find((x) => x.kind === 'picture');
+      return o?.kind === 'picture' ? o.chart?.chart : undefined;
+    };
+    expect(await chartOf(once)).toMatchObject({ stacked: true, percent: true });
+    const f = unzipSync(once);
+    delete f['customXml/item1.xml'];
+    expect(await chartOf(rezip(f))).toMatchObject({ stacked: true, percent: true });
+  });
+
+  it('in a PowerPoint file, with our copy of the chart and without it', async () => {
+    const once = await deckWith(pctBox());
+    const chartOf = (bytes: Uint8Array) => readPptx(bytes).slides[0].contents.shapes.find((x) => x.chart)?.chart?.chart;
+    expect(chartOf(once)).toMatchObject({ stacked: true, percent: true });
+    const f = unzipSync(once);
+    for (const k of Object.keys(f)) if (/^ppt\/tags\//.test(k)) f[k] = strToU8(strFromU8(f[k]).replace(/<p:tag name="CHEMILLUSTRATOR_CHART"[^>]*\/>/, ''));
+    expect(chartOf(rezip(f))).toMatchObject({ stacked: true, percent: true });
   });
 });

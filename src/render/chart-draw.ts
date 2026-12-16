@@ -367,11 +367,6 @@ export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
 
 interface LegendItem { name: string; color: string; kind: 'line' | 'box' | 'fit'; marker?: MarkerShape; dash?: number[]; line?: boolean }
 
-/**
- * Draw a chart, and say where its parts went. On a dashboard, `shown` is the same chart's data
- * with its own pick applied: the bars, slices, nodes and bands the pick leaves out are faded, the
- * rest drawn as usual, so the pick stands out as it does in PowerBI.
- */
 /** Is the chart 100% stacked (columns, bars or areas, each category's stack as shares of its whole)? */
 export const percentStacked = (chart: Chart): boolean => !!chart.stacked && !!chart.percent && (chart.kind === 'column' || chart.kind === 'bar' || chart.kind === 'area');
 
@@ -387,6 +382,25 @@ export function percentData(data: SeriesData[]): SeriesData[] {
   return data.map((d) => ({ ...d, ys: d.ys.map(share), ...(d.plus ? { plus: scale(d.plus) } : {}), ...(d.minus ? { minus: scale(d.minus) } : {}) }));
 }
 
+/**
+ * A 100% stacked chart's value axis: in percent unless given a format of its own, its bounds and
+ * unit kept only where they are shares (0 to 1, as Excel keeps them): one set for the values
+ * before the chart was made 100% would squash it.
+ */
+export function percentAxis(a: ChartAxis): ChartAxis {
+  const share = (v: number | undefined) => v === undefined || Math.abs(v) <= 1 + 1e-9;
+  const { min, max, step, ...rest } = a;
+  return {
+    ...rest, numFmt: a.numFmt ?? '0%',
+    ...(share(min) && share(max) && share(step) ? { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), ...(step !== undefined ? { step } : {}) } : {}),
+  };
+}
+
+/**
+ * Draw a chart, and say where its parts went. On a dashboard, `shown` is the same chart's data
+ * with its own pick applied: the bars, slices, nodes and bands the pick leaves out are faded, the
+ * rest drawn as usual, so the pick stands out as it does in PowerBI.
+ */
 export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number, h: number, shown?: SeriesData[]): ChartHits {
   // a histogram is drawn as columns of the counts in its bins
   const raw = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
@@ -563,7 +577,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 
   // (a 100% stacked chart's value axis in percent, unless given a format of its own)
   const valueAxisDef0 = horizontal ? chart.x : chart.y;
-  const valueAxisDef = pct && !valueAxisDef0.numFmt ? { ...valueAxisDef0, numFmt: '0%' } : valueAxisDef0;
+  const valueAxisDef = pct ? percentAxis(valueAxisDef0) : valueAxisDef0;
   const catAxisDef = horizontal ? chart.y : chart.x;
   const barsOn = (side: boolean) => data.some((_, i) => isBar(i) && onRight(i) === side);
   const zero = kind === 'column' || kind === 'bar' || kind === 'area' || kind === 'histogram' || (combo && barsOn(false)) ? 'always' : 'auto';
@@ -949,7 +963,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
       const fmt = chart.series[i].labelFmt;
-      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt ?? valueAxisDef0.numFmt).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
+      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
       const e = endOf(i, j, v);
       if (horizontal) {
         text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));

@@ -3091,7 +3091,7 @@ class DocxReader {
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       const ours = !!kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
       // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
-      const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got.xlsx) : got.box, shown.w, shown.h);
+      const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, shown.w, shown.h);
       if (ours) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');

@@ -42,7 +42,7 @@ import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
-import { freshBox, type ChartBox } from '../sheet/chart-box';
+import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
@@ -1698,7 +1698,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === CHART_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as ChartBox : undefined;
-              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(got);
+              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(withoutBook(got));
             } catch { chart = undefined; }
             let math: ShapeMath | undefined;
             try {

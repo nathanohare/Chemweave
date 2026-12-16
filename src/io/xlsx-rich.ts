@@ -129,50 +129,30 @@ export function writeRichParts(pkg: Package, trees: KeptTree[], main: string): v
   }
 }
 
-/** Each cell's pointer to its rich value (vm), by the cell it belongs to: an edited cell is a new one, and has none. */
-const pointers = new WeakMap<Cell, number>();
-
 /**
- * And by the place each was read at: a cell only formatted since (Format Cells, Bold, a fill) is a
- * new cell holding the same, and keeps its picture (coordinators #772).
+ * After a file is read: the cells that pointed at rich values, by sheet and cell key. Each keeps
+ * its pointer in the cell itself (Cell.rich), so it goes where the cell goes (a sort, rows put in
+ * or taken out) and stays while the cell is only formatted; anything typed, pasted or filled in is
+ * a new cell without it (coordinators #772).
  */
-const placed = new WeakMap<Sheet, Map<number, { cell: Cell; vm: number }>>();
-
-/** After a file is read: the cells that pointed at rich values, by sheet and cell key. */
 export function keepPointers(book: Workbook, found: Map<Sheet, Map<number, number>>): void {
   for (const [s, list] of found) for (const [k, vm] of list) {
     const cell = s.cells.get(k);
-    if (!cell || !book.sheets.includes(s)) continue;
-    pointers.set(cell, vm);
-    let at = placed.get(s);
-    if (!at) placed.set(s, (at = new Map()));
-    at.set(k, { cell, vm });
+    // (each cell read from an Excel file is its own object, and nothing is recorded while a file is read)
+    if (cell && book.sheets.includes(s)) cell.rich = { vm, ...(cell.input !== undefined ? { input: cell.input } : {}) };
   }
 }
 
-/** Do two cells hold the same (whatever their formatting)? */
-function sameHeld(a: Cell, b: Cell): boolean {
-  return a.input === b.input && a.structure === b.structure && a.link === b.link && a.compound === b.compound
-    && JSON.stringify(a.runs ?? null) === JSON.stringify(b.runs ?? null) && JSON.stringify(a.array ?? null) === JSON.stringify(b.array ?? null);
-}
-
 /**
- * A cell's pointer to its rich value, while the cell is as it was read, or (given its sheet and key)
- * still holds what the cell read there held, only formatted differently.
+ * A cell's pointer to its rich value, while it holds what was read with it (a formula read there
+ * may have moved with it: a sort moves its references); a value written over it (Goal Seek, a
+ * formula turned into its value) is not the picture.
  */
-export const pointerOf = (cell: Cell | undefined, sheet?: Sheet, key?: number): number | undefined => {
-  if (!cell) return undefined;
-  const own = pointers.get(cell);
-  if (own !== undefined || !sheet || key === undefined) return own;
-  const was = placed.get(sheet)?.get(key);
-  // (not when the cell read there is still in the sheet somewhere else: it moved, and took its picture)
-  return was && sameHeld(was.cell, cell) && !stillIn(sheet, was.cell) ? was.vm : undefined;
-};
-
-/** Is this very cell still in the sheet (anywhere)? */
-function stillIn(sheet: Sheet, cell: Cell): boolean {
-  for (const c of sheet.cells.values()) if (c === cell) return true;
-  return false;
+export function pointerOf(cell: Cell | undefined): number | undefined {
+  const p = cell?.rich;
+  if (!p) return undefined;
+  const formula = (t: string | undefined) => !!t?.startsWith('=');
+  return cell!.input === p.input || (formula(cell!.input) && formula(p.input)) ? p.vm : undefined;
 }
 
 const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

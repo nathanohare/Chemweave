@@ -240,6 +240,9 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   const sizePt = (c.fontSize ?? 12) * 0.75;
   const all = (k: SerKind) => c.series.map((s, i) => serXml(c, s, i, data[i], k)).join('');
   const grouping = c.stacked ? (c.percent ? 'percentStacked' : 'stacked') : c.kind === 'column' || c.kind === 'bar' ? 'clustered' : 'standard';
+  // (a 100% stacked chart's value axis in percent, as drawn here, unless it has a format of its own:
+  // with the source's format Excel would show the shares as 0 to 1)
+  const pctAxis = (a: ChartAxis): ChartAxis => (c.stacked && c.percent && (c.kind === 'column' || c.kind === 'bar' || c.kind === 'area') && !a.numFmt ? { ...a, numFmt: '0%' } : a);
   const ax = `${v('axId', 101)}${v('axId', 102)}`;
   let plot = '';
   switch (c.kind) {
@@ -252,7 +255,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
     }
     case 'line': case 'area':
       plot = `<c:${c.kind}Chart>${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${c.kind === 'line' ? v('marker', true) : ''}${ax}</c:${c.kind}Chart>` +
-        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
+        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid) + axisXml('val', 102, 101, 'l', c.kind === 'area' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
       break;
     case 'radar':
       plot = `<c:radarChart>${v('radarStyle', c.filled ? 'filled' : 'marker')}${v('varyColors', false)}${all('radar')}${ax}</c:radarChart>` +
@@ -263,7 +266,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
       // a bar chart's categories run down its left side: they are its "y" axis here
       plot = `<c:barChart>${v('barDir', bar ? 'bar' : 'col')}${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${v('gapWidth', 80)}${c.stacked ? v('overlap', 100) : ''}${ax}</c:barChart>` +
         axisXml('cat', 101, 102, bar ? 'l' : 'b', bar ? c.y : c.x, false, bar ? !!c.y.grid : !!c.x.grid) +
-        axisXml('val', 102, 101, bar ? 'b' : 'l', bar ? c.x : c.y, false, bar ? c.x.grid !== false : c.y.grid !== false, 'between');
+        axisXml('val', 102, 101, bar ? 'b' : 'l', pctAxis(bar ? c.x : c.y), false, bar ? c.x.grid !== false : c.y.grid !== false, 'between');
       break;
     }
     case 'combo': {

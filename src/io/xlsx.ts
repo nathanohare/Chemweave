@@ -20,7 +20,7 @@ import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, Pack
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
-import { GRID_NAME, gridOf, gridNameXml, partFormulas, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
+import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
@@ -359,11 +359,6 @@ function errorsKey(e: ErrorBars | undefined): string {
  */
 const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'bar', 'area', 'bubble', 'combo', 'radar', 'histogram', 'box']);
 
-/**
- * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
- * its looks and its size), its axes' titles, and each series' error bars (our copy can say more, so
- * it is kept where Excel's says the same).
- */
 /** The settings of an axis Excel can change and its file says. */
 const AXIS_SETTINGS = ['min', 'max', 'step', 'log', 'reverse', 'grid', 'numFmt'] as const;
 
@@ -379,6 +374,17 @@ function asExcelReads(c: Chart): Chart | null {
   }
 }
 
+/** A number a model's record holds under a name (a name of its own: not "constructor" or another every object has); undefined when it holds none. */
+function ownNumber(rec: Record<string, number> | undefined, name: string): number | undefined {
+  const v = rec && Object.hasOwn(rec, name) ? rec[name] : undefined;
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+/**
+ * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
+ * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), and each series' error bars
+ * (our copy can say more, so it is kept where Excel's says the same).
+ */
 function withExcelEdits(mine: Chart, excel: Chart): Chart {
   const out: Chart = { ...mine };
   const text = (c: { title?: string; titleRuns?: TitleRun[] }) => (c.titleRuns?.length ? c.titleRuns.map((r) => r.text).join('') : c.title ?? '').trim();
@@ -960,7 +966,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   let anyRich = false;
   // (the rich values cut down to the ones cells still point at, and the cells' pointers renumbered to match)
   const richUsed = new Set<number>();
-  if (book.excel?.richValues) for (const sh of book.sheets) for (const [k, cell] of sh.cells) { const p = pointerOf(cell, sh, k); if (p !== undefined) richUsed.add(p); }
+  if (book.excel?.richValues) for (const sh of book.sheets) for (const cell of sh.cells.values()) { const p = pointerOf(cell); if (p !== undefined) richUsed.add(p); }
   const richPruned = book.excel?.richValues ? pruneRichValues(book.excel.richValues, richUsed) : null;
   // the data connections kept from the file, and the query tables written that use them
   const connectionsKept = !!book.kept?.trees?.some((t) => t.type === KEPT_FEATURE_REL.connections);
@@ -1190,7 +1196,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         if (f) anyFormula = true;
         // a dynamic array formula's cell points at the metadata that says so
         // a picture placed in the cell (a rich value), while the cell is as it was read
-        const vm0 = book.excel?.richValues ? pointerOf(cell, s, k) : undefined;
+        const vm0 = book.excel?.richValues ? pointerOf(cell) : undefined;
         const vm = vm0 !== undefined && richPruned ? richPruned.map.get(vm0) : vm0;
         if (vm !== undefined) anyRich = true;
         const sAttr = (arrayRef ? `${sAttr0} cm="1"` : sAttr0) + (vm !== undefined ? ` vm="${vm}"` : '');
@@ -1416,7 +1422,8 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       const parts = pivotParts(book, s, pt, pivotNo + 1);
       if (!parts) continue;
       pivotNo++;
-      if (parts.sourceEnd !== undefined) (ms.pivotEnds ??= {})[pt.name] = parts.sourceEnd;
+      // (by name in an object of its own: a PivotTable may be named __proto__)
+      if (parts.sourceEnd !== undefined) (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[pt.name] = parts.sourceEnd;
       const cachePath = `xl/pivotCache/pivotCacheDefinition${pivotNo}.xml`, tablePath = `xl/pivotTables/pivotTable${pivotNo}.xml`;
       const recordsRid = pkg.relate(cachePath, PIVOT_REL.records, `pivotCacheRecords${pivotNo}.xml`);
       pkg.add(cachePath, HEAD + parts.cache(recordsRid), PIVOT_CT.cache);
@@ -1537,8 +1544,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   }
   // the columns and rows each part points at, in a hidden name Excel moves when rows and columns are
   // put in or taken out (with the cells other sheets' parts point at: coordinators #771)
+  const cross = crossRefs(gridSheets);
   for (const { ms, name, si } of gridSheets) {
-    const grid = gridOf(ms, name, gridSheets.filter((o) => o.ms !== ms).flatMap((o) => partFormulas(o.ms)));
+    const grid = gridOf(ms, name, cross.get(name.toLowerCase()));
     if (grid) { ms.grid = grid; gridNames.push(gridNameXml(grid, name, si)); }
   }
   if (lists.length) {
@@ -2625,7 +2633,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const got = td ? readPivot(td, cacheDoc, s.name) : null;
         if (!got) { notKept.add('some PivotTables (their cells are kept)'); continue; }
         const mine = ms?.pivots?.find((p) => p.name === got.name);
-        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ms?.pivotEnds?.[mine.name])) {
+        if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc), ownNumber(ms?.pivotEnds, mine.name))) {
           const kept = { ...mine, last: mine.last ?? got.last };
           if (ourPivotIds.has(mine.id)) { foreignPivots.push(kept); pivotWas.set(kept, { s, id: mine.id }); }
           else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }

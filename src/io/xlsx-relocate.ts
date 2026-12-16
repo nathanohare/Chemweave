@@ -32,12 +32,46 @@ const MAX_NAME_FORMULA = 8000;
 
 const onSheet = (r: RefToken, sheet: string) => !r.sheet || r.sheet.toLowerCase() === sheet.toLowerCase();
 
+/** The columns and rows other sheets' formulas point at on one sheet (crossRefs). */
+export interface CrossRefs { cols: Set<number>; rows: Set<number> }
+
+/**
+ * The columns and rows each sheet's part has formulas pointing at on another sheet, by that
+ * sheet's name in lower case: every row, as Excel moves a reference to another sheet whether it is
+ * fixed or not (coordinators #771). Each formula is read once; one without a sheet name in it
+ * points at none.
+ */
+export function crossRefs(parts: { ms: ModelSheet; name: string }[]): Map<string, CrossRefs> {
+  const out = new Map<string, CrossRefs>();
+  for (const { ms, name } of parts) {
+    for (const formula of partFormulas(ms)) {
+      if (!formula.includes('!')) continue;
+      for (const r of formulaRefs(formula)) {
+        if (!r.sheet || r.broken || onSheet(r, name)) continue;
+        const key = r.sheet.toLowerCase();
+        let got = out.get(key);
+        if (!got) out.set(key, (got = { cols: new Set(), rows: new Set() }));
+        for (const c of [r.a, r.b]) {
+          if (!c) continue;
+          got.cols.add(c.col);
+          if (r.kind !== 'cols') got.rows.add(c.row);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** How long one column's or row's area is in the hidden name's formula (Sheet!$B:$B, or Sheet!$5:$5, with its comma). */
+const areaLength = (q: string, col: boolean, i: number) => q.length + 2 * (col ? colName(i) : String(i + 1)).length + 5;
+
 /**
  * The columns and rows a sheet's part points at (null when it points at none), and those that
- * formulas of the parts of other sheets point at on it (`elsewhere`: every row, as Excel moves a
- * reference to another sheet whether it is fixed or not, coordinators #771).
+ * formulas of the parts of other sheets point at on it (`elsewhere`, crossRefs). The part's own
+ * go first; the other sheets' take what room the name has left (a name's formula has a length
+ * limit), so many of them never push out the part's own, such as the end of its filter.
  */
-export function gridOf(ms: ModelSheet, sheet: string, elsewhere: string[] = []): Grid | null {
+export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Grid | null {
   const cols = new Set<number>(), rows = new Set<number>();
   const refsOf = (formula: string) => {
     for (const r of formulaRefs(formula)) {
@@ -49,16 +83,6 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere: string[] = []):
       }
     }
   };
-  for (const formula of elsewhere) {
-    for (const r of formulaRefs(formula)) {
-      if (!r.sheet || r.sheet.toLowerCase() !== sheet.toLowerCase() || r.broken) continue;
-      for (const c of [r.a, r.b]) {
-        if (!c) continue;
-        cols.add(c.col);
-        if (r.kind !== 'cols') rows.add(c.row);
-      }
-    }
-  }
   for (const { col, def } of ms.defs) {
     cols.add(col);
     rows.add(def.firstRow);
@@ -97,10 +121,27 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere: string[] = []):
   const grid = { cols: [...cols].sort((a, b) => a - b), rows: [...rows].sort((a, b) => a - b) };
   // within what a name's formula can hold: rows go first, then columns, from the far end
   const q = quoteSheet(sheet);
-  let len = grid.cols.reduce((n, c) => n + q.length + 2 * colName(c).length + 5, 0) + grid.rows.reduce((n, r) => n + q.length + 2 * String(r + 1).length + 5, 0);
+  let len = grid.cols.reduce((n, c) => n + areaLength(q, true, c), 0) + grid.rows.reduce((n, r) => n + areaLength(q, false, r), 0);
   while (len > MAX_NAME_FORMULA && (grid.rows.length || grid.cols.length)) {
-    if (grid.rows.length) { const r = grid.rows.pop()!; len -= q.length + 2 * String(r + 1).length + 5; }
-    else { const c = grid.cols.pop()!; len -= q.length + 2 * colName(c).length + 5; }
+    if (grid.rows.length) len -= areaLength(q, false, grid.rows.pop()!);
+    else len -= areaLength(q, true, grid.cols.pop()!);
+  }
+  // then the other sheets' in the room left: columns, then rows from the top (those left out are
+  // placed by the nearest one listed above them, as the reader does)
+  if (elsewhere) {
+    const more = (have: number[], from: Set<number>, col: boolean) => {
+      const had = new Set(have);
+      for (const i of [...from].sort((a, b) => a - b)) {
+        if (had.has(i)) continue;
+        const n = areaLength(q, col, i);
+        if (len + n > MAX_NAME_FORMULA) break;
+        len += n;
+        have.push(i);
+      }
+      have.sort((a, b) => a - b);
+    };
+    more(grid.cols, elsewhere.cols, true);
+    more(grid.rows, elsewhere.rows, false);
   }
   return grid.cols.length || grid.rows.length ? grid : null;
 }

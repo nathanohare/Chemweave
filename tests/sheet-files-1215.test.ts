@@ -13,7 +13,9 @@ import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { writePivot } from '../src/sheet/pivot-sheet';
 import { chartFromRange, chartData } from '../src/sheet/chart';
 import { readChartXml, chartXml } from '../src/io/xlsx-chart';
-import { percentData } from '../src/render/chart-draw';
+import { percentData, percentAxis, chartItems } from '../src/render/chart-draw';
+import { SheetCharts, stackedChoice, withStacking } from '../src/ui/sheet-chart-ui';
+import type { Chart } from '../src/sheet/chart';
 
 const plain: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 type Files = Record<string, Uint8Array>;
@@ -52,6 +54,29 @@ describe('chemistry formulas pointing at another sheet follow rows put in there 
   });
 });
 
+describe('the hidden grid name with many cells of other sheets pointed at (review)', () => {
+  it('keeps the sheet\'s own filter end, and lists the other sheets\' rows in the room left', async () => {
+    const wb = new Workbook(['Samples', 'Calc']);
+    wb.build(() => {
+      const samples = wb.sheets[0];
+      samples.setInput(0, 0, 'SMILES');
+      for (let r = 1; r <= 700; r++) samples.setInput(r, 0, 'CCO');
+      samples.restoreFilter({ range: { r1: 0, c1: 0, r2: 19999, c2: 0 }, conditions: {} });
+      // 700 formulas, each pointing at its own row of Samples
+      for (let r = 1; r <= 700; r++) wb.sheets[1].setInput(r, 0, `=MW(Samples!A${r + 1})`);
+    });
+    const book = text(unzipSync(await writeXlsx(wb, plain)), 'xl/workbook.xml');
+    const grid = /<definedName name="_ChemIllustrator_Grid" localSheetId="0" hidden="1">([^<]*)</.exec(book)![1];
+    // the filter's first and last rows are the sheet's own: always listed
+    expect(grid).toContain('Samples!$1:$1');
+    expect(grid).toContain('Samples!$20000:$20000');
+    // the other sheet's rows from the top, as many as fit in a name (8,000 characters)
+    expect(grid).toContain('Samples!$2:$2');
+    expect(grid.length).toBeLessThanOrEqual(8000);
+    expect(grid).not.toContain('Samples!$701:$701');
+  });
+});
+
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const RD = 'http://schemas.microsoft.com/office/spreadsheetml/2017/richdata';
@@ -77,8 +102,8 @@ describe('a picture placed in a cell stays when the cell is formatted (coordinat
   // Two pictures placed in cells A1 and B1, laid out as Excel 365 writes them (value metadata,
   // rich value structure, rich values, and richValueRel.xml naming each picture by relationship id)
   const PNG = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n]);
-  const file = () => excelBook(
-    '<sheetData><row r="1"><c r="A1" t="e" vm="1"><v>#VALUE!</v></c><c r="B1" t="e" vm="2"><v>#VALUE!</v></c></row></sheetData>',
+  const file = (data = '<row r="1"><c r="A1" t="e" vm="1"><v>#VALUE!</v></c><c r="B1" t="e" vm="2"><v>#VALUE!</v></c></row>') => excelBook(
+    `<sheetData>${data}</sheetData>`,
     [
       { path: 'xl/metadata.xml', rel: `${R}/sheetMetadata`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml',
         xml: `<metadata xmlns="${MAIN}" xmlns:xlrd="${RD}"><metadataTypes count="1"><metadataType name="XLRICHVALUE" minSupportedVersion="120000"/></metadataTypes>` +
@@ -111,17 +136,50 @@ describe('a picture placed in a cell stays when the cell is formatted (coordinat
     expect(sheet).not.toMatch(/<c r="A1"[^>]* vm=/);
     expect(sheet).toMatch(/<c r="B1"[^>]* vm="1"/);
   });
+
+  // (review: the pictures went by the place they were read at, so a sort left them where they were)
+  // A1 picture 1 beside 2, A2 picture 2 beside 1: sorted by column B, picture 2 comes first
+  const twoRows = '<row r="1"><c r="A1" t="e" vm="1"><v>#VALUE!</v></c><c r="B1"><v>2</v></c></row>' +
+    '<row r="2"><c r="A2" t="e" vm="2"><v>#VALUE!</v></c><c r="B2"><v>1</v></c></row>';
+
+  it('takes each picture with its row when the rows are sorted', async () => {
+    const { book } = await readXlsx(file(twoRows));
+    book.edit('Sort', () => book.sheet.sort({ r1: 0, c1: 0, r2: 1, c2: 1 }, [{ col: 1 }]));
+    expect(book.sheet.cell(0, 1)?.input).toBe('1');
+    const sheet = text(unzipSync(await writeXlsx(book, plain)), 'xl/worksheets/sheet1.xml');
+    expect(sheet).toMatch(/<c r="A1"[^>]* vm="2"/);
+    expect(sheet).toMatch(/<c r="A2"[^>]* vm="1"/);
+  });
+
+  it('takes a formatted cell\'s picture up with it when the row above is taken out', async () => {
+    const { book } = await readXlsx(file(twoRows));
+    book.edit('Bold', () => book.sheet.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { bold: true }));
+    book.edit('Delete', () => book.sheet.deleteRows(0));
+    const files = unzipSync(await writeXlsx(book, plain));
+    expect(text(files, 'xl/worksheets/sheet1.xml')).toMatch(/<c r="A1"[^>]* vm="1"/);
+    // (the one rich value left is the second picture)
+    const rel = /<rel r:id="(\w+)"/.exec(text(files, 'xl/richData/richValueRel.xml'))![1];
+    const rels = text(files, 'xl/richData/_rels/richValueRel.xml.rels').split('<Relationship ');
+    expect(rels.find((r) => r.includes(`Id="${rel}"`))).toContain('Target="../media/image2.png"');
+  });
+
+  it('drops the picture of a cell #VALUE! is typed into', async () => {
+    const { book } = await readXlsx(file());
+    book.edit('Type', () => book.sheet.setInput(0, 0, '#VALUE!'));
+    const sheet = text(unzipSync(await writeXlsx(book, plain)), 'xl/worksheets/sheet1.xml');
+    expect(sheet).not.toMatch(/<c r="A1"[^>]* vm=/);
+  });
 });
 
 describe('a PivotTable whose source was shortened in Excel (coordinators #773)', () => {
   // made-up runs: catalyst and yield
   const RUNS = [['Catalyst', 'Yield'], ['Pd', 80], ['Pd', 70], ['Ni', 60], ['Ni', 64], ['Cu', 50]];
-  async function saved(): Promise<Uint8Array> {
+  async function saved(name = 'PivotTable1'): Promise<Uint8Array> {
     const wb = new Workbook(['Runs']);
     const s = wb.sheet;
     // (its source runs past the records: it is written cut down to them, A1:B6)
     const pt: PivotTable = {
-      id: newPivotId(), name: 'PivotTable1', source: '=Runs!$A$1:$B$10', at: { row: 0, col: 4 },
+      id: newPivotId(), name, source: '=Runs!$A$1:$B$10', at: { row: 0, col: 4 },
       rows: ['Catalyst'], cols: [], values: [{ field: 'Yield', fn: 'sum' }], filters: [], hidden: {},
       layout: 'compact', subtotals: true, grandRows: true, grandCols: true,
     };
@@ -142,6 +200,14 @@ describe('a PivotTable whose source was shortened in Excel (coordinators #773)',
     f['xl/pivotCache/pivotCacheDefinition1.xml'] = strToU8(text(f, 'xl/pivotCache/pivotCacheDefinition1.xml').replace('ref="A1:B6"', 'ref="A1:B4"'));
     const { book } = await readXlsx(rezip(f));
     expect(book.sheet.pivots[0].source).toBe('=Runs!$A$1:$B$4');
+  });
+
+  // (review: the model's list of ends was read by name, and "constructor" found every object's own)
+  it('keeps our own source for a PivotTable named as something every object has', async () => {
+    for (const name of ['constructor', 'toString', '__proto__']) {
+      const { book } = await readXlsx(await saved(name));
+      expect(book.sheet.pivots[0].source, name).toBe('=Runs!$A$1:$B$10');
+    }
   });
 });
 
@@ -172,6 +238,70 @@ describe('100% stacked charts (coordinators #774)', () => {
     const data = percentData(chartData(wb, wb.sheet, chart));
     // run A: 30 and 10 of 40 are 75% and 25%; run B: 20 and 20 of 40 are 50% each
     expect(data.map((d) => d.ys)).toEqual([[0.75, 0.5], [0.25, 0.5]]);
+  });
+
+  /** The chart menu and pane's settings for a chart (as the chart pane holds one), and the chart after each change. */
+  function settings(start: Chart, wb: Workbook) {
+    let chart = start;
+    const charts = new SheetCharts({ view: { sheet: wb.sheet, wb }, flash: () => {} } as never);
+    charts.ownData = true;
+    charts.target = { get: () => chart, set: (c) => { chart = c; }, remove: () => {} };
+    return { charts, get chart() { return chart; } };
+  }
+
+  // (review: 100% stayed on after a change to a line chart, which Excel was then told was 100% stacked)
+  it('is turned off with stacking when the chart becomes a kind that doesn\'t stack', () => {
+    const { wb, chart } = stackedBook();
+    const p = settings({ ...chart, percent: true }, wb);
+    p.charts.setKind('line');
+    expect(p.chart.stacked).toBeUndefined();
+    expect(p.chart.percent).toBeUndefined();
+    expect(chartXml(p.chart, chartData(wb, wb.sheet, p.chart))).toContain('<c:grouping val="standard"/>');
+    // (columns keep it)
+    const q = settings({ ...chart, percent: true }, wb);
+    q.charts.setKind('bar');
+    expect(q.chart.percent).toBe(true);
+  });
+
+  it('turned off in the menu or in the pane, leaves the chart stacked either way', () => {
+    const { wb, chart } = stackedBook();
+    const pct = { ...chart, percent: true };
+    expect(stackedChoice(pct, 'percent')).toMatchObject({ stacked: true });
+    expect(stackedChoice(pct, 'percent').percent).toBeUndefined();
+    const p = settings(pct, wb);
+    const row = p.charts.panel(pct).flatMap((e) => [e, ...e.querySelectorAll('.cp-chart-row')]).find((r) => r.firstChild?.textContent === '100% Stacked')!;
+    const box = row.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    expect(box.checked).toBe(true);
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    expect(p.chart.stacked).toBe(true);
+    expect(p.chart.percent).toBeUndefined();
+  });
+
+  it('turned on, sets the value axis again from shares, not from the values\' bounds', () => {
+    const { chart } = stackedBook();
+    const set = { ...chart, y: { ...chart.y, min: 0, max: 60, step: 20 } };
+    const on = withStacking(set, true, true);
+    expect([on.y.min, on.y.max, on.y.step]).toEqual([undefined, undefined, undefined]);
+    // (and drawing one that has them leaves them out; shares, as Excel keeps them, stay)
+    expect(percentAxis({ min: 0, max: 60 })).toEqual({ numFmt: '0%' });
+    expect(percentAxis({ min: 0, max: 0.8, numFmt: '0.0%' })).toEqual({ min: 0, max: 0.8, numFmt: '0.0%' });
+  });
+
+  it('tells Excel its value axis is in percent', () => {
+    const { wb, chart } = stackedBook();
+    const pct = { ...chart, percent: true };
+    expect(chartXml(pct, chartData(wb, wb.sheet, pct))).toMatch(/<c:valAx>(?:(?!<\/c:valAx>).)*<c:numFmt formatCode="0%" sourceLinked="0"\/>/);
+    // (plain stacked: the source's format, as before)
+    expect(chartXml(chart, chartData(wb, wb.sheet, chart))).toMatch(/<c:valAx>(?:(?!<\/c:valAx>).)*<c:numFmt formatCode="General" sourceLinked="1"\/>/);
+  });
+
+  it('labels its columns with their values, not in the axis\'s percent format', () => {
+    const { wb, chart } = stackedBook();
+    const pct: Chart = { ...chart, percent: true, y: { ...chart.y, numFmt: '0%' }, series: chart.series.map((x) => ({ ...x, labels: true })) };
+    const shown = JSON.stringify(chartItems(pct, chartData(wb, wb.sheet, pct)));
+    expect(shown).toContain('"30"');
+    expect(shown).not.toContain('3000%');
   });
 });
 

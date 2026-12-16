@@ -1862,7 +1862,7 @@ class Reader {
     if (kept) delete kept.pr;
     const ours = kept?.chart && Array.isArray(kept.cells) && sameBoxData(kept, got.box) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
     // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
-    const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got.xlsx) : got.box, w, h);
+    const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, w, h);
     // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
     if (ours) rethemed(chosen.chart, this.theme.colors, got.clrMap);
     // (PowerPoint's own chart, at whatever size it is shown: what of it can't be kept is said)

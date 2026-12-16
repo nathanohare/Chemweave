@@ -27,9 +27,31 @@ export interface ChartBox {
   book?: { xlsx: string; key: string };
 }
 
-/** What a box's kept workbook (ChartBox.book) has to still match: the data sheet's name, its cells and every reference the chart makes. */
+/**
+ * What a box's kept workbook (ChartBox.book) has to still match: the data sheet's name, its cells
+ * (as a sheet keeps them, trailing blanks off: the chart pane's grid gives them back that way) and
+ * every reference the chart makes.
+ */
 export function boxBookKey(b: ChartBox): string {
-  return JSON.stringify([boxSheetName(b), b.cells, chartRefs(b.chart)]);
+  return JSON.stringify([boxSheetName(b), trimmedCells(b.cells), chartRefs(b.chart)]);
+}
+
+/** A box's cells as a sheet keeps them: the blank cells at the end of each row, and the empty rows at the end, left off. */
+export function trimmedCells(cells: string[][]): string[][] {
+  const out = cells.map((r) => { const x = [...r]; while (x.length && x[x.length - 1] === '') x.pop(); return x; });
+  while (out.length && !out[out.length - 1].length) out.pop();
+  return out;
+}
+
+/**
+ * A box without its kept workbook (ChartBox.book): what goes anywhere but a Word or PowerPoint
+ * file (a drawing's file, the clipboard), and what is taken from them (a pasted workbook is not
+ * one a file came with).
+ */
+export function withoutBook(b: ChartBox): ChartBox {
+  if (!('book' in b)) return b;
+  const { book: _book, ...rest } = b;
+  return rest;
 }
 
 /** Every reference a chart makes (its series' names, categories, values, sizes and error amounts), in order. */

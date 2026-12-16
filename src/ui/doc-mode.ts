@@ -83,7 +83,7 @@ import { BRIGHTNESS_STEPS, CONTRAST_STEPS, CROP_ASPECTS, RECOLOR_PRESETS, SHARPE
 import type { PictureFx } from '../model';
 import { chemdrawCdx, embedFile, fileInside, isChemDraw, objectKind, withFile } from '../io/ole-object';
 import { showsContents, type ObjectPicture } from '../render/object-picture';
-import { newChartBox, sizedBox } from '../sheet/chart-box';
+import { newChartBox, sizedBox, withoutBook } from '../sheet/chart-box';
 import { chartBoxPng, chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { figures, type DocFile } from '../document/doc-file';
 import { outgrownFrame } from '../document/figures';
@@ -2362,7 +2362,9 @@ export class DocumentMode {
     const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
     const from = this.docKey(f);
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
-    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects, references, from });
+    // (a chart's kept workbook stays in this window's copy: the clipboard's is without it, withoutBook)
+    const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart?.book ? { ...o, chart: withoutBook(o.chart) } : o]));
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from });
     try { e.clipboardData.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)

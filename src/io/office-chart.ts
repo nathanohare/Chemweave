@@ -83,11 +83,16 @@ export function keptCopy(box: ChartBox, kept: boolean): ChartBox {
 
 /**
  * The box to show for a chart that is still the one made or kept here (`chosen`, from the file's own
- * copy `kept`): with the workbook the file has embedded (`xlsx`, readChart) when the one written was
- * the chart's original, so saving again keeps it too.
+ * copy `kept`), with the workbook the file has embedded (`got`, readChart) while the chart in the
+ * file makes the same references as our copy: the chart's original when that was the one written
+ * (kept with the key it was read with), else the one written here, as Office may have edited it
+ * since (Edit Data: a formula, another sheet), kept while the data stays as it is now. Never a
+ * workbook from the copy itself (it holds none: keptCopy).
  */
-export function withFileBook(chosen: ChartBox, kept: ChartBox, xlsx: string | undefined): ChartBox {
-  return xlsx && kept.book?.key ? { ...chosen, book: { xlsx, key: kept.book.key } } : chosen;
+export function withFileBook(chosen: ChartBox, kept: ChartBox, got: { box: ChartBox; xlsx?: string }): ChartBox {
+  const { book: _own, ...rest } = chosen;
+  if (!got.xlsx || JSON.stringify(chartRefs(got.box.chart)) !== JSON.stringify(chartRefs(kept.chart))) return rest;
+  return { ...rest, book: { xlsx: got.xlsx, key: kept.book?.key || boxBookKey(rest) } };
 }
 
 /** The most bytes of a chart's embedded workbook kept to save back as it was. */
