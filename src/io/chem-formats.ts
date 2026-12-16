@@ -1864,7 +1864,8 @@ export function engineMolfileOf(mol: string, style: DocStyle): string {
  */
 function keptHere(mol: string): boolean {
   const lines = mol.replace(/\r\n?/g, '\n').split('\n');
-  if (!OUR_HEADER.test(lines[1] ?? '') || !lines.some((l) => l.startsWith('M  END'))) return false;
+  // (M  END after the header and counts lines: a title may start with it)
+  if (!OUR_HEADER.test(lines[1] ?? '') || !lines.some((l, i) => i >= 4 && l.startsWith('M  END'))) return false;
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) return true;
   const na = parseInt(counts.slice(0, 3), 10), nb = parseInt(counts.slice(3, 6), 10);
