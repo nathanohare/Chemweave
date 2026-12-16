@@ -2336,13 +2336,14 @@ export class Renderer {
       shaft(r.tail, r.head, r.headStyle, r.tailStyle);
     }
     const d = sub(r.head, r.tail), L = len(d);
-    if ((r.noGo || r.dipole) && L > 0.1) {
+    // (a square-bend arrow's marks go along its route, which can be long where its ends are close)
+    const route = (r.noGo || r.dipole) && r.elbow && !r.equilibrium && !r.shaftSpacing ? elbowRoute(r) : null;
+    const lengths = route?.slice(1).map((p, i) => len(sub(p, route[i]))) ?? [];
+    const distance = route ? lengths.reduce((a, b) => a + b, 0) : L;
+    if ((r.noGo || r.dipole) && distance > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
-      const route = r.elbow && !r.equilibrium && !r.shaftSpacing ? elbowRoute(r) : null;
-      const lengths = route?.slice(1).map((p, i) => len(sub(p, route[i]))) ?? [];
-      const distance = route ? lengths.reduce((a, b) => a + b, 0) : L;
       const arc = !route && r.sweep && !r.bez?.length && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
-      let u = mul(d, 1 / L), n = perp(u);
+      let u = L > 0 ? mul(d, 1 / L) : { x: 1, y: 0 }, n = perp(u);
       const at = (t: number) => {
         if (route) {
           let left = t * distance;

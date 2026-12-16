@@ -2097,7 +2097,8 @@ class CdxmlWriter {
       })) this.set(el, k, v);
       // (with the CurveType and head written beside it: heads, dashes or head sizes changed in
       // ChemDraw win over the tag)
-      const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth, seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
+      // (and the no-go cross or hash and the dipole stroke, which a curve has no attribute for)
+      const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth, ...(r.noGo ? { noGo: true, ...(r.noGoKind ? { noGoKind: r.noGoKind } : {}) } : {}), ...(r.dipole ? { dipole: true } : {}), seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
       el.appendChild(this.el('objecttag', { TagType: 'String', Name: CURVE_ARROW_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     } else {
       this.fillArrow(el, r);

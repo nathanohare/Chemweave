@@ -777,9 +777,15 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
             let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             let hid = in_hidden || name.starts_with('.');
             if hid && !listed(&path) && !under(&path) { continue; }
+            // (a hidden file or folder kept only because every hidden one is, by a working copy with
+            // no list, is left out when its type can't be checked, as a hidden folder is; one the list
+            // names stops the save)
+            let optional_here = optional || (hid && !(hidden.is_some() && !every));
             let kind = match e.file_type() {
                 Ok(kind) => kind,
-                Err(_) if optional => continue,
+                // (gone since the folder was listed, say a temporary file of another program: not one the archive would lack)
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) if optional_here => continue,
                 Err(err) => return Err(format!("Could not check {}: {err}", e.path().display())),
             };
             // (links are not followed: a project's own files only)

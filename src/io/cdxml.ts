@@ -1263,7 +1263,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // heads, dashes or weight changed in ChemDraw since we wrote it: its own bits win, and only what
     // they can't say (head shape and size) comes from our tag
     const seen = (look as { seen?: { curveType?: unknown } }).seen;
-    if (seen && typeof seen.curveType === 'number' && seen.curveType !== type) look = { headType: look.headType, headLength: look.headLength, headWidth: look.headWidth };
+    // (the no-go mark and dipole stroke stay: a curve in ChemDraw can't change them)
+    if (seen && typeof seen.curveType === 'number' && seen.curveType !== type) look = { headType: look.headType, headLength: look.headLength, headWidth: look.headWidth, noGo: look.noGo, noGoKind: look.noGoKind, dipole: look.dipole };
     // the head's size or shape changed there: the curve's own (read below) win over the tag's
     const headNow = `${num(c, 'HeadSize', 1000)} ${num(c, 'ArrowheadWidth', 250)} ${c.getAttribute('ArrowheadType') ?? 'Solid'}`;
     if (seen && typeof (seen as { head?: unknown }).head === 'string' && (seen as { head: string }).head !== headNow) { delete look.headType; delete look.headLength; delete look.headWidth; }
@@ -1283,6 +1284,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const ht = c.getAttribute('ArrowheadType');
     if (ht === 'Hollow' || ht === 'Angle') arrow.headType = ht === 'Hollow' ? 'hollow' : 'angle';
     for (const k of ['headStyle', 'tailStyle', 'headType', 'line', 'headLength', 'headWidth'] as const) if (lookOk(k, look[k])) (arrow as Record<string, unknown>)[k] = look[k];
+    if (look.noGo === true) { arrow.noGo = true; if (look.noGoKind === 'hash') arrow.noGoKind = 'hash'; }
+    if (look.dipole === true) arrow.dipole = true;
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     const textLook = arrowLookFrom(c), kind = arrowKindFrom(c);
     if (textLook) arrow.textLook = textLook;

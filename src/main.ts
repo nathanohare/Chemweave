@@ -7356,7 +7356,8 @@ function setSorter(on: boolean): void {
 // View > Outline View: the outline in place of the slide list; View > Notes Page: the notes pages over the slide
 const outlineView = new OutlineView($('#slide-list').parentElement!, {
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
-  go: (i) => goSlide(i),
+  // (its pages are the slide list's: Slide Master view's layouts while it is open)
+  go: (i) => slideListHooks.go(i),
   focusSlide: () => overlay.focus(),
 });
 const notesView = new NotesPageView(host, {
@@ -13976,8 +13977,9 @@ const COMMANDS: Record<string, () => unknown> = {
   'open-link': () => openLink(),
   'insert-bookmark': () => { flash('Bookmarks are for documents: they name a place in the text for links to go to.'); return false; },
   'edit-equation': () => { const id = [...editor.sel.shapes].find((x) => doc.shapes.get(x)?.math); if (id === undefined) { flash('Click an equation first (or double-click it).'); return; } void editEquationShape(id); },
-  'next-slide': () => { const d = deckNow(); if (!d) return false; goSlide(d.index + 1); return undefined; },
-  'prev-slide': () => { const d = deckNow(); if (!d) return false; goSlide(d.index - 1); return undefined; },
+  // (in Slide Master view, the next or previous layout: the view stays open)
+  'next-slide': () => { const d = deckNow(); if (!d) return false; slideListHooks.go(d.index + 1); return undefined; },
+  'prev-slide': () => { const d = deckNow(); if (!d) return false; slideListHooks.go(d.index - 1); return undefined; },
   'size-wide': () => setSlideSize(WIDE),
   'size-standard': () => setSlideSize(STANDARD),
   'size-custom': () => customSlideSize(),
@@ -15973,6 +15975,7 @@ async function reopenTabsAfterUpdate(): Promise<number | null> {
     r.moved.length ? ` The file for ${r.moved.join(', ')} is no longer at its original path: Save recreates it (AutoSave is paused until then).` : '',
     r.separate.length ? ` ${r.separate.join(', ')} came back as unsaved ${r.separate.length === 1 ? 'copy' : 'copies'} apart from ${r.separate.length === 1 ? 'its file, which is' : 'their files, which are'} open already or open somewhere else: Save As keeps ${r.separate.length === 1 ? 'it' : 'them'}.` : '',
     r.failed.length ? ` Couldn’t reopen the unsaved changes to ${r.failed.join(', ')}; they are tried again at the next start.` : '',
+    r.damaged ? ` A damaged list of tabs from an earlier restart was set aside with its copies in the folder ${r.damaged} of ${await keepStore().where().catch(() => 'the app’s data folder')}.` : '',
   ].join('');
   if (r.opened || notes) flash(`Reopened ${r.opened} tab${r.opened === 1 ? '' : 's'} as ${r.opened === 1 ? 'it was' : 'they were'}${r.note ? '' : ' before the update'}.${notes}`, notes ? 15000 : 5000);
   return r.made;

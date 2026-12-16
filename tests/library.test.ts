@@ -39,6 +39,12 @@ describe('the library file', () => {
     expect(parseTags('"1,2-addition", review')).toEqual(['1,2-addition', 'review']);
   });
 
+  it('keeps a quoted tag whole with Windows line ends and with curly quotes', () => {
+    expect(parseTags('"a,b"\r\n"c,d"\r\nreview')).toEqual(['a,b', 'c,d', 'review']);
+    expect(parseTags('“1,2-addition”, review')).toEqual(['1,2-addition', 'review']);
+    expect(parseTags('“1,2-addition”\r\n“first; second”')).toEqual(['1,2-addition', 'first; second']);
+  });
+
   it('tidies tags', () => {
     expect(parseTags('ligand, Pd;  ligand ,, review')).toEqual(['ligand', 'Pd', 'review']);
     expect(tagsOf([{ tags: ['a', 'b'] }, { tags: ['b'] }, {}])).toEqual([['b', 2], ['a', 1]]);

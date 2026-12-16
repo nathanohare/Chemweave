@@ -85,6 +85,8 @@ export interface RestartList {
   asideTries?: number;
   /** Said at the next start: why the update didn't install, when it didn't. */
   note?: string;
+  /** Said at the next start: a damaged list from an earlier restart was set aside, with its copies, in this folder. */
+  damaged?: string;
 }
 
 export interface RestartHooks {
@@ -144,7 +146,13 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   // tidy would delete the only copies of tabs that an earlier restart failed to open.
   const previous = await getChecked(store, `${FOLDER}/${LIST}`);
   const earlier = previous ? parseRestart(new TextDecoder().decode(previous)) : null;
-  if (!earlier && (previous !== null || (await store.list(FOLDER)).some((f) => f.name === LIST))) {
+  // A list that was read but is damaged (an empty file, broken JSON) can't be read at a later try
+  // either: it and every copy beside it go into a folder of their own, as a list tried too often
+  // does, and this update goes on (said at the next start).
+  const damaged = previous !== null && !earlier ? await setAsideDamaged(store, previous, now).catch(() => {
+    throw new Error('the list of tabs kept from an earlier restart couldn’t be read. Install again');
+  }) : undefined;
+  if (!earlier && !damaged && (await store.list(FOLDER)).some((f) => f.name === LIST)) {
     // (said after “The update didn’t install: ”, as the other reasons are: lowercase, no full stop)
     throw new Error('the list of tabs kept from an earlier restart couldn’t be read. Install again');
   }
@@ -243,7 +251,7 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   for (const e of earlier?.tabs ?? []) if (e.copy) tabs.push({ ...e, windowOf: undefined, place: undefined });
   // (the starts that already tried the copies kept from earlier go on counting, so an update that keeps failing
   // can't reset the count each time; the note about why an earlier update didn't install is not carried: this one may install)
-  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1, ...(earlier?.tries && !earlier.asideTries && earlier.tabs.some((e) => e.copy) ? { tries: earlier.tries } : {}) };
+  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1, ...(earlier?.tries && !earlier.asideTries && earlier.tabs.some((e) => e.copy) ? { tries: earlier.tries } : {}), ...(damaged ?? earlier?.damaged ? { damaged: damaged ?? earlier?.damaged } : {}) };
   const l = ws.split ? at.get(ws.split.left) : undefined, r = ws.split ? at.get(ws.split.right) : undefined;
   if (l !== undefined && r !== undefined) list.split = [l, r];
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(list));
@@ -304,6 +312,27 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
   return { to, left: true };
 }
 
+/**
+ * A restart list that was read but is damaged: nothing can tell which copies it names, so it and
+ * every copy in the restart folder go into restart/given-up/damaged-<when>/, where nothing reopens
+ * or deletes them. Returns that folder's key. Throws (and moves nothing) when the folder can't be
+ * listed or a copy can't be read, so nothing is lost.
+ */
+async function setAsideDamaged(store: KeepStore, bytes: Uint8Array, now: number): Promise<string> {
+  const to = `${FOLDER}/${GIVEN_UP}/${keyPart(`damaged-${stemOf(now)}`)}`;
+  const files = (await store.list(FOLDER)).filter((f) => !f.folder && f.name !== LIST);
+  const got: [string, Uint8Array][] = [];
+  for (const f of files) {
+    const b = await getChecked(store, `${FOLDER}/${f.name}`);
+    if (b) got.push([f.name, b]);
+  }
+  for (const [name, b] of got) await store.put(`${to}/${name}`, b);
+  await store.put(`${to}/${LIST}`, bytes);
+  for (const [name] of got) await store.remove(`${FOLDER}/${name}`).catch(() => {});
+  await store.remove(`${FOLDER}/${LIST}`).catch(() => {});
+  return to;
+}
+
 /** The restart list kept before an update, or null (none, or not readable). */
 export function parseRestart(text: string | null): RestartList | null {
   if (!text) return null;
@@ -353,6 +382,7 @@ export function parseRestart(text: string | null): RestartList | null {
     ...(tries ? { tries: Math.floor(tries) } : {}),
     ...(asideTries ? { asideTries: Math.floor(asideTries) } : {}),
     ...(typeof o.note === 'string' && o.note ? { note: o.note } : {}),
+    ...(typeof o.damaged === 'string' && o.damaged ? { damaged: o.damaged } : {}),
   };
 }
 
@@ -396,7 +426,8 @@ export async function forgetRestart(store: KeepStore, made?: number): Promise<vo
     return;
   }
   const keep = list.tabs.filter((t) => t.copy && !t.copy.startsWith(mine)).map((t) => ({ ...t, windowOf: undefined }));
-  if (!keep.length) { await clear(store); return; }
+  // (a list naming no copies is kept only to say where a damaged earlier list was set aside)
+  if (!keep.length && !list.damaged) { await clear(store); return; }
   // (the tries made so far and the note about why it didn't install stay with the tabs that stay; the tab positions no longer match, so the split goes)
   const back: RestartList = { ...list, tabs: keep, active: -1 };
   delete back.split;
@@ -419,6 +450,8 @@ export interface RestartResult {
   made: number;
   /** Why the update didn't install, when it didn't. */
   note?: string;
+  /** A damaged list from an earlier restart was set aside, with its copies, in this folder of the keep folder. */
+  damaged?: string;
   /** The list was tried too often: it was set aside, with its copies, in the keep folder's `aside`. */
   gaveUp?: boolean;
   aside?: string;
@@ -596,5 +629,5 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   } else {
     await clear(store);
   }
-  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}) };
+  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}) };
 }

@@ -51,6 +51,10 @@ it('stops SI packing on a directory entry or file type error', () => {
   expect(list).toMatch(/Err\(err\) => return Err\(format!\("Could not read an entry/);
   expect(list).toMatch(/Err\(err\) => return Err\(format!\("Could not check/);
   expect(list).toMatch(/Err\(_\) if optional => continue,\s*Err\(e\) => return Err\(format!\("Could not read the folder/);
+  // (a file gone since the folder was listed is skipped, and a hidden one kept only because every
+  // hidden file is is left out when its type can't be checked, as such a hidden folder is)
+  expect(list).toMatch(/Err\(err\) if err\.kind\(\) == std::io::ErrorKind::NotFound => continue,\s*Err\(_\) if optional_here => continue,/);
+  expect(list).toMatch(/let optional_here = optional \|\| \(hid && !\(hidden\.is_some\(\) && !every\)\);/);
 });
 
 const hooks = between(main, 'const slideListHooks =', 'const slideList = new SlideList');
@@ -75,6 +79,21 @@ it('selects a layout thumbnail without navigating to an ordinary slide', () => {
   });
   select(3);
   expect(go).toHaveBeenCalledWith(3);
+  expect(ordinary).not.toHaveBeenCalled();
+});
+
+it('keeps Slide Master view open for Next Slide, Previous Slide and the outline, going to the next layout', () => {
+  const go = vi.fn();
+  const ordinary = vi.fn();
+  const deck = { index: 2 };
+  const list = run<Record<string, () => unknown>>(`const c = ({${between(main, "  'next-slide':", "\n  'prev-slide'")}\n${between(main, "  'prev-slide':", '\n')}});`, 'c', {
+    deckNow: () => deck, goSlide: ordinary, slideListHooks: { go },
+  });
+  list['next-slide']();
+  list['prev-slide']();
+  expect(go.mock.calls).toEqual([[3], [1]]);
+  const outline = between(main, 'const outlineView = new OutlineView(', '\n});');
+  expect(outline).toMatch(/go: \(i\) => slideListHooks\.go\(i\)/);
   expect(ordinary).not.toHaveBeenCalled();
 });
 

@@ -87,9 +87,35 @@ describe('keeping the open tabs for the restart', () => {
     await expect(keepForRestart(ws, unavailable, hooks(), 2000)).rejects.toThrow();
     expect(await store.get(key)).toEqual(list);
     expect(await store.get(copy)).toEqual(bytes('unsaved'));
+  });
+
+  it('sets a damaged restart list aside with its copies and installs, saying so at the next start', async () => {
+    const store = memoryStore();
+    const { ws } = workspace();
+    const key = 'restart/tabs.json';
     await store.put(key, bytes('{'));
-    await expect(keepForRestart(ws, store, hooks(), 3000)).rejects.toThrow();
-    expect(await store.get(copy)).toEqual(bytes('unsaved'));
+    await store.put('restart/told-0.cdxml', bytes('unsaved'));
+    // the update goes on (before: it stopped at every try, as the damaged list never changes)
+    expect(await keepForRestart(ws, store, hooks(), 3000)).toEqual([]);
+    const aside = (await store.list('restart/given-up')).map((f) => f.name);
+    expect(aside).toHaveLength(1);
+    const to = `restart/given-up/${aside[0]}`;
+    expect(await store.get(`${to}/tabs.json`)).toEqual(bytes('{'));
+    expect(await store.get(`${to}/told-0.cdxml`)).toEqual(bytes('unsaved'));
+    expect(await store.get('restart/told-0.cdxml')).toBeNull();
+    const list = parseRestart(new TextDecoder().decode((await store.get(key))!));
+    expect(list?.damaged).toBe(to);
+    expect((await reopenAfterRestart(workspace().ws, store, hooks()))?.damaged).toBe(to);
+    // a later update finds a good list
+    expect(await keepForRestart(ws, store, hooks(), 4000)).toEqual([]);
+    // the copy left over from the damaged list's restart can't be read: nothing moves and the update stops
+    const second = memoryStore();
+    await second.put(key, bytes('not json'));
+    await second.put('restart/told-1.cdxml', bytes('unsaved'));
+    const busy = { ...second, getChecked: async (k: string) => { if (k.endsWith('.cdxml')) throw new Error('busy'); return second.get(k); } };
+    await expect(keepForRestart(ws, busy, hooks(), 5000)).rejects.toThrow(/couldn’t be read/);
+    expect(await second.get(key)).toEqual(bytes('not json'));
+    expect(await second.get('restart/told-1.cdxml')).toEqual(bytes('unsaved'));
   });
 
   it('keeps a blank workbook whose first cell is committed while opening a drawing', async () => {

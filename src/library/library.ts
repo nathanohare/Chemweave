@@ -153,11 +153,15 @@ export function formatTags(tags: readonly string[]): string {
   return tags.map((t) => /[,;"\r\n]/.test(t) || t.trim() !== t ? JSON.stringify(t) : t).join(', ');
 }
 
-/** Commas, semicolons and newlines separate tags outside quoted text. */
+/**
+ * Commas, semicolons and newlines (Windows' too) separate tags outside quoted text. Curly quotes
+ * (“1,2-addition”, as text pasted from a word processor has them) quote a tag as straight ones do.
+ */
 export function parseTags(text: string): string[] {
-  const fields = text.match(/[ \t]*"(?:[^"\\]|\\.)*"[ \t]*(?=[,;\n]|$)|[^,;\n]+/g) ?? [];
+  const fields = text.replace(/\r\n?/g, '\n').match(/[ \t]*(?:"(?:[^"\\]|\\.)*"|“[^“”]*”)[ \t]*(?=[,;\n]|$)|[^,;\n]+/g) ?? [];
   return uniq(fields.map((field) => {
     const t = field.trim();
+    if (t.startsWith('“') && t.endsWith('”') && t.length > 1) return t.slice(1, -1);
     if (t.startsWith('"') && t.endsWith('"')) {
       try { return JSON.parse(t) as string; }
       catch { /* Keep an unfinished or malformed quoted tag as typed. */ }

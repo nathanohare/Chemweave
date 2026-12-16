@@ -39,6 +39,9 @@ describe('arrow marks', () => {
     }
     const dipole = strokes({ ...elbow, dipole: true });
     expect(dipole.some(([x, y, a, b]) => x === a && x > 0 && x < 5 && y * b < 0)).toBe(true);
+    // ends almost together, the route going up out of one side and back down into the other: still marked
+    const loop = strokes({ elbow: true, head: { x: 0.05, y: 0 }, from: { shape: 1, port: 0 }, to: { shape: 2, port: 0 }, noGo: true });
+    expect(loop.filter(([x, y, a, b]) => Math.abs(x - a) > 1 && Math.abs(y - b) > 1)).toHaveLength(2);
   });
 
   it('strikes a no-go arrow out with a cross in the middle', () => {
