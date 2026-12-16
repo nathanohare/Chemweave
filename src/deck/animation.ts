@@ -310,6 +310,16 @@ export function pathAt(path: string, p: number, size: { w: number; h: number }):
   return pts[pts.length - 1];
 }
 
+/**
+ * A path with every distance in it `k` times as long (its numbers are fractions of the slide; a path
+ * drawn on a slide that shows `1 / k` times as much of the canvas as the slide it was made for goes the
+ * same distance on the canvas). Its commands are kept.
+ */
+export function scalePath(path: string, k: number): string {
+  if (!Number.isFinite(k) || k <= 0 || k === 1) return path;
+  return path.replace(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g, (n) => f4(Number(n) * k));
+}
+
 /** The same path run backwards, from where it ended (PowerPoint's Reverse Path Direction). */
 export function reversePath(path: string): string {
   const pts = pathPoints(path);
@@ -324,13 +334,17 @@ export function reversePath(path: string): string {
  * paragraph that has text (`paras` gives the paragraphs' text for a text box), each starting
  * as the first does: on its own click, with the one before, or after it.
  */
-export function expandParas(anims: Anim[], paras: (captionId: number) => string[] | null): Anim[] {
-  if (!anims.some((a) => a.byPara)) return anims;
+export function expandParas(anims: Anim[], paras: (captionId: number) => string[] | null, lineOf?: (captionId: number, para: number) => number): Anim[] {
+  if (!anims.some((a) => a.byPara || a.target.para !== undefined)) return anims;
+  // (`lineOf` gives the place a paragraph has in the file being written, where lines of one paragraph
+  // that follow a line break are one paragraph, PowerPoint's a:p: two paragraphs of one place play as one)
+  const at = (id: number, k: number) => (lineOf ? lineOf(id, k) : k);
   return anims.flatMap((a) => {
-    if (!a.byPara || a.target.kind !== 'caption') return [a];
+    if (a.target.kind !== 'caption') return [a];
+    if (!a.byPara) return a.target.para !== undefined && lineOf ? [{ ...a, target: { ...a.target, para: at(a.target.id, a.target.para) } }] : [a];
     const texts = paras(a.target.id);
     if (!texts) return [a];
-    const full = texts.map((t, k) => (t.trim() ? k : -1)).filter((k) => k >= 0);
+    const full = [...new Set(texts.map((t, k) => (t.trim() ? at(a.target.id, k) : -1)).filter((k) => k >= 0))];
     if (!full.length) return [a];
     return full.map((k, j) => ({ ...a, target: { ...a.target, para: k }, byPara: undefined, ...(j && a.start !== 'with' ? { delay: 0 } : {}) }));
   });

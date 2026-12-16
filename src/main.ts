@@ -73,14 +73,14 @@ import { pageTotals, paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
-import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
+import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeNoteMs, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
@@ -106,7 +106,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, ionCharge, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -124,14 +124,15 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { shownFragments, withoutHidden } from './live/visible';
-import { drawnAtomIds } from './editor/frames';
+import { withoutHidden } from './live/visible';
+import { drawnAtomIds, figureHeld } from './editor/frames';
+import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
@@ -282,7 +283,7 @@ import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } fr
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, isTypingField } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
-import { arrowGaps } from './chem/mechanism';
+import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
 import { TypingDialog } from './ui/typing-dialog';
 import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColoursOnly, modeColour } from './ui/mode-colours';
@@ -1511,9 +1512,10 @@ function textSelected(): boolean {
   return !!s && !s.isCollapsed && s.toString().trim() !== '';
 }
 
-/** Copy the selection, or the whole drawing when nothing is selected. */
+/** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
-  return copyDrawing(doc, editor.hasSelection() ? editor.sel : null).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  if (!editor.hasSelection()) { flash(WHY.copy); return Promise.resolve(); }
+  return copyDrawing(doc, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
 async function cut(): Promise<void> {
@@ -5142,27 +5144,7 @@ function captionTyped(id: number): void {
 function groupCounterion(id: number, charge: number): void {
   const c = doc.captions.get(id)!;
   const m = editor.measure();
-  const box = renderer.captionBox(c);
-  const reach = doc.style.bondLength * 2.5;
-  const gap = (p: { x: number; y: number }) => Math.hypot(Math.max(box.x1 - p.x, 0, p.x - box.x2), Math.max(box.y1 - p.y, 0, p.y - box.y2));
-  let best: { d: number; atoms: number[]; caption?: number } | null = null;
-  const seen = new Set<number>();
-  for (const a of doc.atomsNear({ x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 }, reach + Math.hypot(box.x2 - box.x1, box.y2 - box.y1) / 2)) {
-    if (seen.has(a.id)) continue;
-    const f = doc.fragmentOf(a.id);
-    for (const x of f) seen.add(x);
-    let q = 0, d = Infinity;
-    for (const x of f) { const at = doc.atoms.get(x)!; q += ionCharge(at); d = Math.min(d, gap(at)); }
-    if (q * charge < 0 && d <= reach && (!best || d < best.d)) best = { d, atoms: [...f] };
-  }
-  for (const o of doc.captions.values()) {
-    if (o.id === id) continue;
-    const sp = captionSpecies(doc, o, m);
-    if (!sp || sp.charge * charge >= 0) continue;
-    const ob = renderer.captionBox(o);
-    const d = Math.hypot(Math.max(ob.x1 - box.x2, 0, box.x1 - ob.x2), Math.max(ob.y1 - box.y2, 0, box.y1 - ob.y2));
-    if (d <= reach && (!best || d < best.d)) best = { d, atoms: [], caption: o.id };
-  }
+  const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null, () => !editor.structuresLocked);
   if (!best) return;
   const other = best.caption !== undefined ? doc.captions.get(best.caption)?.grp : doc.atoms.get(best.atoms[0])?.grp;
   if (other !== undefined && other === c.grp) return;
@@ -5734,19 +5716,22 @@ function copyMolfile(): Promise<void> {
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
-/** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
+/** Copy the selection as CDXML text, for pasting into a text editor or script (nothing when nothing is selected). */
 function copyCdxmlText(): Promise<void> | void {
+  if (!editor.hasSelection()) { flash(WHY.copy); return; }
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
-  const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
-  const part = sel ? embedDrawingOf(doc, sel) : extractDrawing(withoutHidden(doc), null);
+  // (with something selected, never null)
+  const sel = chemistrySelection(doc, editor.sel, true)!;
+  const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(WHY.copy); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
 
-/** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
+/** Copy the selection as an SVG picture: structures, shapes, diagrams and pictures alike (nothing when nothing is selected). */
 async function copySvgOfSelection(): Promise<void> {
-  const sel = editor.hasSelection() ? editor.sel : null;
+  if (!editor.hasSelection()) { flash(WHY.copy); return; }
+  const sel = editor.sel;
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
@@ -7560,7 +7545,7 @@ async function reuseSlides(): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') return;
   finishTyping();
-  const f = await openBytesDialog('PowerPoint presentations', [PPTX], SLIDES_OPEN_ONLY).catch(async (e) => { await showError(String(e)); return null; });
+  const f = await openBytesDialog(SLIDES_PICK.label, SLIDES_PICK.types, SLIDES_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
   if (!f) return;
   let got: ReturnType<typeof import('./io/pptx-read').readPptx>;
   try {
@@ -7728,7 +7713,7 @@ async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'f
   if (!chem.ready) { flash(engineDownText()); return 'failed'; }
   const picked = editor.sel.atoms;
   // (the whole drawing: the structures that are shown, not one hidden in the Selection Pane)
-  const frags = (scheme || !picked.size ? shownFragments(doc) : doc.fragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
+  const frags = (scheme || !picked.size ? editor.wholeDrawingFragments() : doc.fragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
   if (!scheme && !picked.size) return null;
   if (frags.length < 2) return null;
   // the first structure in reading order: the top row, then the leftmost in it (whatever order they were drawn in)
@@ -7774,8 +7759,9 @@ async function matchFocalPoints(): Promise<void> {
   if (!chem.ready) { flash(engineDownText()); return; }
   const picked = editor.sel.atoms;
   // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
-  const frags = (picked.size ? doc.fragments() : shownFragments(doc)).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
+  const frags = (picked.size ? doc.fragments() : editor.wholeDrawingFragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
+  if (!picked.size && editor.structuresLocked) { flash(LOCKED_WHY); return; }
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
   const ref = focalReference(doc, own)!;
   const others = frags.filter((f) => f !== ref);
@@ -11455,12 +11441,13 @@ function loadDocMode(): Promise<DocumentMode> {
         return ws.tabs.filter((t) => t.mode === 'document' && t.document && !seen.has(t.document) && seen.add(t.document)).map((t) => ({ name: ws.label(t), t: t.document!.t }));
       },
       pickDocument: async () => {
-        const f = await openBytesDialog('Word documents', [DOCX]).catch(async (e) => { await showError(String(e)); return null; });
+        const f = await openBytesDialog(WORD_PICK.label, WORD_PICK.types, WORD_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
         if (!f) return null;
         try {
-          const { doc, warnings } = await (await import('./io/docx-read')).readDocx(f.bytes, docRead);
-          if (warnings.length) flash(`${f.name}: ${warnings.join(' ')}`, 8000);
-          return { name: f.name, t: doc };
+          // (read as File ▸ Open reads it: a macro-enabled file or a template is the same package as a .docx, and the kinds of file are told apart)
+          const { doc, warnings } = await (await import('./io/doc-files')).readDocumentFile(f.bytes, f.name, docRead);
+          // (not flashed here: Compare's own result would replace it at once, so it carries them)
+          return { name: f.name, t: doc, ...(warnings.length ? { warnings } : {}) };
         } catch (e) {
           await showError(`Could not open ${f.name}: ${String(e)}`);
           return null;
@@ -13415,7 +13402,11 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       const first = [...sel.atoms][0];
       if (first !== undefined) editor.reveal('atom', first);
       else if (sel.captions.size) editor.reveal('caption', [...sel.captions][0]);
-      else if (!sel.shapes.size && !sel.arrows.size) flash('That is part of a picture, chart or table: change it there.');
+      else if (!sel.shapes.size && !sel.arrows.size) {
+        // (nothing picked because what is there is held: Lock Structures, a locked or hidden figure, a hidden ChemDraw object)
+        const held = editor.structuresLocked || figureHeld(doc).locked.atoms.size > 0 || drawnAtomIds(doc).length < doc.atoms.size;
+        flash(held ? 'That is in structures that are locked or hidden: unlock or show them to change it.' : 'That is part of a picture, chart or table: change it there.');
+      }
     },
     fix: (issue, r) => {
       finishTyping();
@@ -13549,19 +13540,23 @@ async function compareSlides(): Promise<void> {
   if (others.length) {
     const got = await ask('Compare Presentations', [{
       name: 'with', label: 'Compare with', value: 'file',
-      options: [{ value: 'file', label: 'A PowerPoint file…' }, ...others.map((t, i) => ({ value: String(i), label: t.name }))],
+      options: [{ value: 'file', label: 'A PowerPoint File…' }, ...others.map((t, i) => ({ value: String(i), label: t.name }))],
     }], { ok: 'Compare', note: 'Each slide that differs in the other version is listed, to accept into this deck or reject.' });
     if (!got) return;
     pick = got.with;
   }
   let theirs: Deck;
   let name: string;
+  // (what reading a chosen file left out, such as pictures: said after the result, as Compare for documents says it)
+  let readNotes: string[] = [];
   if (pick === 'file') {
-    const f = await openBytesDialog('PowerPoint presentations', [PPTX]).catch(async (e) => { await showError(String(e)); return null; });
+    const f = await openBytesDialog(SLIDES_PICK.label, SLIDES_PICK.types, SLIDES_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
     if (!f) return;
     try {
       // (with its sections and settings: the references its slides cite are in them, and Accept takes them along)
-      theirs = otherVersionOfFile((await import('./io/pptx-read')).readPptx(f.bytes));
+      const read = (await import('./io/pptx-read')).readPptx(f.bytes);
+      theirs = otherVersionOfFile(read);
+      readNotes = read.warnings;
     } catch (e) {
       flash(`Could not read ${f.name}: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return;
@@ -13575,7 +13570,7 @@ async function compareSlides(): Promise<void> {
   if (deckNow() !== d) return;
   // at the right of the window, clear of the slide list
   const n = slideCompare.start(d, theirs, name);
-  flash(n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`);
+  flash((n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`) + (readNotes.length ? ` ${name}: ${readNotes.join(' ')}` : ''), readNotes.length ? 8000 : undefined);
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
@@ -15777,8 +15772,7 @@ let linkLook: Settings['linkLook'] = 'style';
  * asking when there are several (some may be meant one way and some the other).
  */
 async function toggleTerminalMethyls(): Promise<void> {
-  const doc = editor.doc;
-  if (!editor.sel.atoms.size && askWholeDrawing && shownFragments(doc).length > 1) {
+  if (!editor.sel.atoms.size && askWholeDrawing && editor.wholeDrawingFragments().length > 1) {
     const r = await ask('Change Every Structure on the Page?', [
       { name: 'again', label: 'Don\u2019t ask again (Edit ▸ Settings ▸ General)', type: 'checkbox', value: 'false' },
     ], { ok: 'Change Every Structure', note: 'Nothing is selected, so this shows or hides the terminal methyls on every structure on the page. To change only some, cancel and select them first.' });
@@ -16262,7 +16256,6 @@ let exportBgPref: Settings['exportBackground'] = DEFAULT_SETTINGS.exportBackgrou
 
 /** A mechanism arrow gap typed in Settings ▸ Structure Drawing, in points: null (the usual gap) when blank or not a number. */
 /** The most a mechanism arrow's gap at either end may be, in points. */
-const ARROW_GAP_MAX = 20;
 const arrowGap = (v: string | undefined): number | null => { const n = Number(v); return !v || v.trim() === '' || !isFinite(n) ? null : Math.min(ARROW_GAP_MAX, Math.max(0, n)); };
 
 /** Settings ▸ Structure Drawing: bond constraints, pointer aids, groups, chemical notation, stereochemistry, warnings and mechanism arrows. */
@@ -16815,7 +16808,7 @@ async function nmrSettings(): Promise<void> {
     size: size >= 6 && size <= 24 ? size : pk.size, place: r.plPlace === 'top' || r.plPlace === 'upright' ? r.plPlace : 'above' });
   // (both kinds of problem are said, one after the other)
   const rangeNote = nmrRangeMessage(bad, far, blank);
-  if (rangeNote) flash(rangeNote, [bad, far, blank].filter((l) => l.length).length > 1 ? 9000 : 6000);
+  if (rangeNote) flash(rangeNote, nmrRangeNoteMs(bad, far, blank));
   nmrPanel.settingsChanged(document.getElementById('analysis-body'));
 }
 
@@ -19111,7 +19104,7 @@ function bondMenu(): MenuItem[] {
       as(1, 'wedge', 'Bold Wedged'), as(1, 'hollowWedge', 'Hollow Wedged'), as(1, 'wavyWedge', 'Wavy Wedged'), as(1, 'dative', 'Dative'), as(1, 'wavy', 'Wavy'),
     ] },
     { label: 'Double', items: [
-      as(2, 'solid', 'Plain'), as(2, 'bold', 'Bold'), as(2, 'dash', 'Dashed'), as(2, 'wavy', 'Crossed (E or Z)'),
+      as(2, 'solid', 'Plain'), as(2, 'bold', 'Bold'), as(2, 'dash', 'Dashed'), as(2, 'wavy', 'Double (Either)'),
       ...(doubles ? [null,
         { label: 'Second Line Style', items: (['plain', 'dash', 'bold', 'hash'] as const).map((v): MenuItem => ({ cmd: `bond-line2:${v}`, label: { plain: 'Plain', dash: 'Dashed', bold: 'Bold', hash: 'Hashed' }[v], checked: all((b) => (b.line2 ?? 'plain') === v) })) },
         { label: 'Second Line Position', items: (['auto', 'left', 'center', 'right'] as const).map((v): MenuItem => ({ cmd: `bond-pos:${v}`, label: { auto: 'Automatic', left: 'Left', center: 'Centered', right: 'Right' }[v], checked: all((b) => b.dpos === v) })) },
@@ -19134,7 +19127,8 @@ function bondFromMenu(name: string): boolean {
   const [kind, a, b2] = name.split(':');
   doc.edit('Bond Type', () => {
     for (const b of bonds) {
-      if (kind === 'bond-line2') doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] });
+      // (a second line is a double bond's: a bond of another order has none to style)
+      if (kind === 'bond-line2') { if (b.order === 2) doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] }); }
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;

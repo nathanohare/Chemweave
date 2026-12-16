@@ -1,0 +1,6 @@
+Fixed: Canvas: Set as Focal Point, the right-click ring pick, the Variable Attachment tool, Hapto bonds, Text to Atom, the Hotspot keys and Check Figure for Journal's "select the issue" no longer reach into a locked or hidden figure, a hidden ChemDraw object or a drawing with Lock Structures on. A free ring around a held one is picked instead.
+Fixed: Canvas: Clean Up, Show/Hide Terminal Methyls, Show/Hide Explicit Hydrogens, Match Focal Points, Orient Like First and Tab leave structures alone with nothing selected while Lock Structures is on, and leave a locked figure's structure as it is. They say the structures are locked.
+Fixed: Canvas: the Undo menu names Repeat Last Label, Show/Hide Terminal Methyls, Show/Hide Explicit Hydrogens, Set Role, Reset to Automatic and Set as Focal Point as the commands are named.
+Fixed: Canvas: a typed ion is no longer grouped as a salt with a hidden or locked structure or text box, nor added to a salt that is already neutral, nor paired when it already sits in one.
+Fixed: Canvas: Map Atoms pairs a CO2tBu label with a plain carbon even when a Boc label of the same group is looked at first.
+Fixed: Canvas: template pictures count hydrogens as the drawing does for a carbanion or amide next to an ionic bond to an onium, and for an aromatic atom with a radical.

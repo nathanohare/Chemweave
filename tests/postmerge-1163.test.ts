@@ -64,11 +64,11 @@ describe('a text box of its own outline in a rotated Word group (#1163 outside r
     expect(warnings.join(' ')).toContain('upright');
   });
 
-  it('keeps it turned with a group turned half way round, which leaves its box as it is', async () => {
+  it('keeps it turned with a group turned half way round, which leaves its box as it is, and says its text came in upright', async () => {
     const { doc, warnings } = await readDocx(wordFile(group(200, 100, ' rot="10800000"', triBox)));
     const b = Object.values(doc.objects).find((o): o is Box => o.kind === 'textbox')!;
     expect(b.geo).toBeTruthy();
-    expect(warnings.join(' ')).not.toContain('upright');
+    expect(warnings.join(' ')).toContain('upright');
   });
 });
 
@@ -76,13 +76,13 @@ describe('a preset shape that points a way in a flipped Word group (#1163 review
   it('says nothing of a shape that looks the same flipped', async () => {
     const box = `<wps:wsp><wps:cNvPr id="7" name="Process 7"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 60, 30)}<a:prstGeom prst="flowChartProcess"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>`;
     const { warnings } = await readDocx(wordFile(group(200, 100, ' flipH="1"', box)));
-    expect(warnings.join(' ')).not.toContain('unflipped');
+    expect(warnings.join(' ')).not.toContain('aligned upright');
   });
 
   it('says it came in unflipped', async () => {
     const arrow = `<wps:wsp><wps:cNvPr id="6" name="Right Arrow 6"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 60, 30)}<a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>`;
     const { warnings } = await readDocx(wordFile(group(200, 100, ' flipH="1"', arrow)));
-    expect(warnings.join(' ')).toContain('unflipped');
+    expect(warnings.join(' ')).toContain('aligned upright');
   });
 });
 

@@ -393,7 +393,7 @@ Changes made by other people in Word open here as changes, in a different color 
 
 ### Compare and Combine
 
-- **Review** tab ▸ **Compare…** takes an original and a revised version (open tabs, or **Choose a Word file…**) and opens a new document: the revised version with what changed marked as tracked changes, under the name you give in **Label changes with**. Both versions are compared with their own tracked changes accepted.
+- **Review** tab ▸ **Compare…** takes an original and a revised version (open tabs, or **Choose a Document File…**) and opens a new document: the revised version with what changed marked as tracked changes, under the name you give in **Label changes with**. Both versions are compared with their own tracked changes accepted.
 - **Combine…** puts two reviewers' copies of the same document together in a new document. Each reviewer's tracked changes keep their name; anything changed in the revised copy without tracking is marked with the label you give.
 - **Show changes at** compares whole words (as Word does by default) or letter by letter.
 
@@ -482,7 +482,7 @@ Saving, printing and PDFs always use the pages of Print Layout, whatever view is
 - The free fonts that come with the app are saved inside the file when you use them.
 - Opening a Word file made in Word brings in its text, styles, lists, tables, pictures, captions and cross-references. ChemDraw drawings embedded in it keep their formatting and become editable structures when you double-click them. Anything left out is listed in a note. Text is laid out as Word lays it out: list numbers take their heading's bold, letter pairs such as AV and Te are kerned where the file turns on Word's **Kerning for fonts**, and fonts embedded in the file (Word's **Embed fonts in the file**) are used on screen while the document is open, unless their maker doesn't allow it. Documents saved here turn kerning on, as Word's new documents do.
 - **File ▸ Save As…** can also write **Rich Text (.rtf)**, which every word processor opens, or **OpenDocument Text (.odt)** for LibreOffice and Google Docs. Both keep the text and its formatting, headings, lists, tables, pictures, footnotes, the page size, and the headers and footers with their page numbers (.rtf keeps each section's own too; .odt the document's). Structures go as pictures. Live fields, citations and comments are kept only as their text. An .rtf keeps inserted and deleted text as tracked changes; an .odt is saved with its tracked changes accepted (the text as it will read; the save note says so). Save as .docx to keep everything.
-- **File ▸ Open** opens .rtf, .odt and old Word files (.doc, Word 97–2003) too. An old .doc brings in its text, formatting, headings, tables, links and footnotes; its pictures are left out (a note says so; open and save it in Word as .docx to keep them). Saving it again writes a .docx.
+- **File ▸ Open** opens .rtf, .odt and old Word files (.doc, Word 97–2003) too. An old .doc brings in its text, formatting, headings, tables, links, bookmarks (so a link to one goes to it) and footnotes; its pictures are left out (a note says so; open and save it in Word as .docx to keep them). Saving it again writes a .docx.
 - **File ▸ Export ▸ Export PDF…** saves the pages exactly as they look on screen, with sharp structures, text and equations.
 - **File ▸ Print…** (Ctrl+P) prints every page as laid out.
 

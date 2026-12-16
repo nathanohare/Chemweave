@@ -14,6 +14,7 @@ import { add, angleOf, arcCenter, DEG, dist, distToSegment, dot, fromAngle, mul,
 import type { Measure } from '../editor/arrange';
 import { bezPathAt, bezPoints, chordLocal, chordPoint } from '../objects';
 import { makePin, shapeAxis } from './pins';
+import { atomPickable } from '../editor/frames';
 import { throughPoints } from '../arrow-path';
 
 /**
@@ -93,6 +94,8 @@ function stopAt(doc: Doc, m: Measure, id: number, d: Vec, end: 'start' | 'end' =
  * bond length.
  */
 export const arrowGaps: { start: number | null; end: number | null } = { start: null, end: null };
+/** The widest gap Settings allows between an arrow's end and what it starts or ends at, in points. */
+export const ARROW_GAP_MAX = 20;
 
 const shapeCentre = (s: Shape): Vec => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
 
@@ -111,8 +114,9 @@ export const isAtomSymbol = (s: Shape | undefined): s is Shape =>
 export function pairOwner(doc: Doc, pair: Shape): number | null {
   const c = shapeCentre(pair);
   let best: number | null = null, bestD = 0.7 * doc.style.bondLength;
-  // (a multicentre point or a point of attachment is not an atom, so it has no lone pairs of its own)
-  for (const a of doc.atoms.values()) { if (a.multi || a.attach) continue; const d = dist(a, c); if (d < bestD) { bestD = d; best = a.id; } }
+  // (a multicentre point or a point of attachment is not an atom, so it has no lone pairs of its own; nor is an atom
+  // of a hidden or locked figure or of a hidden ChemDraw object one a pair is stuck to, as no pick reaches it)
+  for (const a of doc.atoms.values()) { if (a.multi || a.attach || !atomPickable(doc, a.id)) continue; const d = dist(a, c); if (d < bestD) { bestD = d; best = a.id; } }
   return best;
 }
 
@@ -677,9 +681,11 @@ export function pathClash(doc: Doc, m: Measure, pts: Vec[], tail: Vec, head: Vec
 /**
  * What an arrow end sits on: a drawn lone pair (or radical dot or circled charge), a bond or an
  * atom near the point, the gap between two atoms where a new bond would go, else the point
- * itself (Clean Up Arrow works out what an arrow was drawn from and to this way).
+ * itself (Clean Up Arrow works out what an arrow was drawn from and to this way). `drawn`: the point is an
+ * arrow end already drawn, whose gap may be wider than today's Settings give (up to ARROW_GAP_MAX), so a pair
+ * that far off, with nothing else at the point, is the one it starts at.
  */
-export function pushEndAt(doc: Doc, m: Measure, p: Vec): PushEnd {
+export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn = false): PushEnd {
   const L = doc.style.bondLength;
   let best: PushEnd = { kind: 'point', p }, bestD = Infinity;
   for (const s of doc.shapes.values()) {
@@ -708,7 +714,19 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec): PushEnd {
     // (the nearest bond: one found later replaces an earlier one only when it is nearer)
     if (d < 0.3 * L && (best.kind === 'point' || d < bestD)) { bestD = d; best = { kind: 'bond', id: b.id }; }
   }
-  return best.kind === 'point' ? gapAt(doc, p) ?? best : best;
+  if (best.kind !== 'point') return best;
+  const gap = gapAt(doc, p);
+  if (gap) return gap;
+  if (!drawn) return best;
+  // (a tail drawn with a wide gap sits that far beyond its pair's dots, on nothing else: the nearest pair in reach,
+  // whatever the setting is now)
+  let far: PushEnd = best, farD = 0.3 * L + ARROW_GAP_MAX;
+  for (const s of doc.shapes.values()) {
+    if (!isAtomSymbol(s)) continue;
+    const d = dist(shapeCentre(s), p);
+    if (d < farD) { farD = d; far = { kind: 'pair', id: s.id }; }
+  }
+  return far;
 }
 
 /**
@@ -793,8 +811,8 @@ export function sameEnd(a: PushEnd, b: PushEnd): boolean {
  * tell what the arrow is drawn between.
  */
 export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'bez' | 'id'>>): PushArrow | null {
-  const from = tailEnd(doc, pushEndAt(doc, m, r.tail), r.tail);
-  let to = headEnd(doc, pushEndAt(doc, m, r.head), r.head);
+  const from = tailEnd(doc, pushEndAt(doc, m, r.tail, true), r.tail);
+  let to = headEnd(doc, pushEndAt(doc, m, r.head, true), r.head);
   if (sameEnd(from, to)) to = { kind: 'point', p: r.head };
   if (from.kind === 'point' && to.kind === 'point') return freeArc(doc, m, r);
   return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id });
@@ -807,7 +825,7 @@ export function arrowClash(doc: Doc, m: Measure, r: Arrow): number {
   for (const end of ['tail', 'head'] as const) {
     const pin = r.pin?.[end];
     if (pin) for (const id of pin.on === 'atom' ? pin.ref.slice(0, 1) : pin.ref.slice(0, 2)) own.add(id);
-    else for (const id of endAtoms(doc, pushEndAt(doc, m, r[end]))) own.add(id);
+    else for (const id of endAtoms(doc, pushEndAt(doc, m, r[end], true))) own.add(id);
   }
   const pts = arrowPath(r, 28);
   return pathClash(doc, m, pts.slice(1, -1), r.tail, r.head, own, r.id);

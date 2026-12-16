@@ -15,6 +15,7 @@
 import type { Vec } from '../geom';
 import { add, angleOf, dist, distToSegment, fromAngle, mul, normAngle, sub, DEG } from '../geom';
 import type { Doc, Atom, Bond } from '../model';
+import { atomDrawn, atomPickable } from './frames';
 import { atomAt, bondLength, bondTo, freeRing, fusedRing, placeRing, ringOnAtom, ringRadius, sproutDir, straightenAt } from '../chem/chemgeom';
 
 // ------------------------------------------------------------------ stroke geometry
@@ -330,7 +331,8 @@ export class Sketcher {
   private touchesLocked(pts: Vec[]): boolean {
     if (!this.h.locked?.()) return false;
     const doc = this.h.doc, L = this.L;
-    return pts.some((p) => doc.atomsNear(p, 0.5 * L).length > 0 || doc.bondsNear(p, 0.3 * L).length > 0);
+    // (a structure that isn't drawn, a hidden figure's or a hidden ChemDraw object's, is not one to refuse ink over)
+    return pts.some((p) => doc.atomsNear(p, 0.5 * L).some((a) => drawn(doc, a)) || doc.bondsNear(p, 0.3 * L).some((bd) => drawnBond(doc, bd)));
   }
 
   /** Said when ink passes through a locked structure instead of changing it. */
@@ -418,8 +420,13 @@ export class Sketcher {
     // (Lock Structures: a letter or charge written at a structure's atom doesn't change it; a charge
     // reaches an atom within 1.2 bonds, a letter only within 0.75, farther off it makes a new atom)
     // (nor on a locked bond: a letter's middle within a third of a bond of its line, as other ink)
-    const onBond = () => doc.bondsNear(c, 0.3 * L).some((bd) => { const p1 = doc.atoms.get(bd.a1), p2 = doc.atoms.get(bd.a2); return !!p1 && !!p2 && distToSegment(c, p1, p2) <= 0.3 * L; });
-    if (this.h.locked?.() && (nearestAtom(doc, c, (sym === '+' || sym === '-' ? 1.2 : 0.75) * L) || onBond())) { this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.'); return; }
+    const onBond = () => doc.bondsNear(c, 0.3 * L).some((bd) => { if (!drawnBond(doc, bd)) return false; const p1 = doc.atoms.get(bd.a1), p2 = doc.atoms.get(bd.a2); return !!p1 && !!p2 && distToSegment(c, p1, p2) <= 0.3 * L; });
+    const reach = (sym === '+' || sym === '-' ? 1.2 : 0.75) * L;
+    if (this.h.locked?.() && (nearestDrawn(doc, c, reach) || onBond())) { this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.'); return; }
+    // (the atom nearest the letter is one of a locked figure's, which is drawn but can't be changed: the letter
+    // passes through it, and makes no atom on top of it. A hidden figure's atom isn't drawn, so the letter is written as on the page.)
+    const under = nearestDrawn(doc, c, reach);
+    if (under && !atomPickable(doc, under.id)) { this.h.say('That structure is part of a locked figure: unlock the figure to change it by hand.'); return; }
     if (sym === '+' || sym === '-') {
       const a = nearestAtom(doc, c, 1.2 * L);
       if (!a) { this.h.say('Write + or − beside an atom to charge it.'); return; }
@@ -441,10 +448,10 @@ export class Sketcher {
     const atoms = new Set<number>(), bonds = new Set<number>();
     // (an atom or bond of a ChemDraw object hidden in the Selection Pane isn't shown: never erased)
     for (const p of r) {
-      for (const a of doc.atomsNear(p, reach)) if (shown(a)) atoms.add(a.id);
+      for (const a of doc.atomsNear(p, reach)) if (shown(doc, a)) atoms.add(a.id);
       for (const b of doc.bondsNear(p, reach)) {
         const p1 = doc.atoms.get(b.a1)!, p2 = doc.atoms.get(b.a2)!;
-        if (shown(p1) && shown(p2) && near(mul(add(p1, p2), 0.5))) bonds.add(b.id);
+        if (shown(doc, p1) && shown(doc, p2) && near(mul(add(p1, p2), 0.5))) bonds.add(b.id);
       }
     }
     if (!atoms.size && !bonds.size) return;
@@ -484,7 +491,7 @@ export class Sketcher {
     let best: { a: Atom; b: Atom; d: number } | null = null;
     for (const bd of nearby) {
       const a = doc.atoms.get(bd.a1)!, b = doc.atoms.get(bd.a2)!;
-      if (!shown(a) || !shown(b)) continue;
+      if (!shown(doc, a) || !shown(doc, b)) continue;
       const da = Math.min(...r.map((p) => dist(p, a))), db = Math.min(...r.map((p) => dist(p, b)));
       if (da < 0.3 * L && db < 0.3 * L && (!best || da + db < best.d)) best = { a, b, d: da + db };
     }
@@ -494,7 +501,7 @@ export class Sketcher {
       // (clear of every structure: nothing within the ring, on its edges or under the stroke)
       const R = Math.max(...verts.map((v) => dist(v, k.centre)));
       const edges = verts.flatMap((v, i) => resample([v, verts[(i + 1) % n]], 0.1 * L));
-      if (nearby.size || doc.atomsNear(k.centre, R + 0.5 * L).length || this.touchesLocked([...edges, ...r])) { this.passLocked(); return; }
+      if ([...nearby].some((bd) => drawnBond(doc, bd)) || doc.atomsNear(k.centre, R + 0.5 * L).some((a) => drawn(doc, a)) || this.touchesLocked([...edges, ...r])) { this.passLocked(); return; }
     } else if (best) {
       const side = (best.b.x - best.a.x) * (k.centre.y - best.a.y) - (best.b.y - best.a.y) * (k.centre.x - best.a.x) >= 0 ? 1 : -1;
       verts = fusedRing(best.a, best.b, n, side);
@@ -558,7 +565,7 @@ export class Sketcher {
         } else ang = Math.round(ang / (30 * DEG)) * 30 * DEG;
         const to = add(cur, fromAngle(ang, L));
         // (Lock Structures: a bond would never end on or by a locked atom, which bondTo would join; the chain stops there)
-        if (this.h.locked?.() && doc.atomsNear(to, 0.5 * L0).some((a) => a.id !== cur.id && !made.has(a.id))) { stopped = true; break; }
+        if (this.h.locked?.() && doc.atomsNear(to, 0.5 * L0).some((a) => a.id !== cur.id && !made.has(a.id) && drawn(doc, a))) { stopped = true; break; }
         cur = bondTo(doc, cur, to);
         made.add(cur.id);
       }
@@ -574,18 +581,29 @@ export class Sketcher {
 
 const unit = (p: Vec): Vec => { const l = Math.hypot(p.x, p.y) || 1; return { x: p.x / l, y: p.y / l }; };
 
-/** Whether an atom is shown: not one of a ChemDraw object hidden in the Selection Pane (it can't be picked, so a stroke never reaches it). */
-const shown = (a: Atom): boolean => !a.ole?.hidden;
+/** Whether an atom can be reached by a stroke: not one of a ChemDraw object hidden in the Selection Pane nor of a hidden or locked figure (atomPickable). */
+const shown = (doc: Doc, a: Atom): boolean => atomPickable(doc, a.id);
+
+/** Whether an atom is drawn: not one of a hidden figure's nor of a ChemDraw object hidden in the Selection Pane (a locked figure's is, though it can't be changed). */
+const drawn = (doc: Doc, a: Atom): boolean => atomDrawn(doc, a.id);
+const drawnBond = (doc: Doc, b: Bond): boolean => { const a = doc.atoms.get(b.a1); return !!a && drawn(doc, a); };
+
+/** The drawn atom (a locked figure's included) nearest a point within `r`. */
+function nearestDrawn(doc: Doc, p: Vec, r: number): Atom | undefined {
+  let best: Atom | undefined, bd = r;
+  for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi && drawn(doc, a)) { bd = d; best = a; } }
+  return best;
+}
 
 function nearestAtom(doc: Doc, p: Vec, r: number): Atom | undefined {
   let best: Atom | undefined, bd = r;
-  for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi && shown(a)) { bd = d; best = a; } }
+  for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi && shown(doc, a)) { bd = d; best = a; } }
   return best;
 }
 
 function nearestOnPath(doc: Doc, path: Vec[], r: number): Atom | undefined {
   let best: Atom | undefined, bd = r;
-  for (const p of path) for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi && shown(a)) { bd = d; best = a; } }
+  for (const p of path) for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi && shown(doc, a)) { bd = d; best = a; } }
   return best;
 }
 
@@ -593,7 +611,7 @@ function nearestOnPath(doc: Doc, path: Vec[], r: number): Atom | undefined {
 export function ringAround(doc: Doc, c: Vec, r: number): number[] | null {
   const L = doc.style.bondLength;
   const cand = doc.atomsNear(c, Math.max(r * 1.8, ringRadius(8, L) * 1.1))
-    .filter((a) => !a.multi && shown(a))
+    .filter((a) => !a.multi && shown(doc, a))
     .sort((a, b) => dist(a, c) - dist(b, c));
   for (let n = 3; n <= 8; n++) {
     const R = ringRadius(n, L);
