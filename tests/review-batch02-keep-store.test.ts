@@ -128,7 +128,7 @@ describe('F349: the restart’s copies of tabs without a recovery copy stay, unt
       tabs: made as unknown[], get active() { return made[0]; }, pane: null,
       quietly: async (f: () => Promise<void>) => f(),
       openAs: async (_b: unknown, _f: string, o: { name: string }) => { const t = { name: o.name, mode: 'drawing', ref: { kind: 'none' } } as unknown as Tab; made.push(t); return t; },
-      hold: () => () => {}, activate: () => {}, reshow: () => {}, setSplit: () => {}, newWindow: () => null,
+      hold: () => () => {}, activate: () => {}, reshow: () => {}, setSplit: () => {}, newWindow: () => null, spareShowing: () => null, dropUntouched: () => false,
     } as unknown as Workspace;
     return { store, ws };
   };

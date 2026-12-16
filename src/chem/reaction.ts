@@ -13,7 +13,7 @@ import { arrowBox, boxOf } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
-import { labelBonds, labelSpec, layoutLabel } from './labels';
+import { labelBonds, labelLook, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
@@ -497,19 +497,25 @@ export function neighborsOf(r: Arrow, items: Item[], bond: number): { before: st
   return { before: roles.reactants, after: roles.products };
 }
 
-/** Text sizes from Arial's published widths: a measure that needs no screen (tests, files). */
-export function plainMeasure(doc: Doc): Measure {
+/**
+ * Text sizes from Arial's published widths: a measure that needs no screen (tests, files).
+ * Placeholder text takes its sizes from `styles` when given (a slide being read, whose drawing has
+ * no text styles yet), else from the drawing's own.
+ */
+export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
   return {
     atomBoxes(a: Atom): Rect[] {
       const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
       if (!spec) return [];
+      // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
+      Object.assign(spec, labelLook(a));
       const k = a.s ?? 1;
       const lay = layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
       const m = doc.style.marginWidth * k;
       return lay.boxes.map((b) => ({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m }));
     },
     captionBox(c: Caption): Rect {
-      const base = c.ph ? doc.textStyles?.[c.ph] : undefined;
+      const base = c.ph ? (styles !== undefined ? styles : doc.textStyles)?.[c.ph] : undefined;
       const b = layoutText(base ? { ...c, runs: applyBase(c.runs, base) } : c, base?.size ?? doc.style.captionSize, (t, s, _f, style) => arialWidth(t, s, style.includes('bold'))).box;
       const r = { x1: c.x + b.x1, y1: c.y + b.y1, x2: c.x + b.x2, y2: c.y + b.y2 };
       return c.rot ? boxOf(turnedCorners(r, c, c.rot)) : r;

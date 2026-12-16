@@ -15,7 +15,42 @@
 const toNum = (s: string) => Number(s.replace('−', '-').replace(/,/g, ''));
 
 const TEMPERATURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*[−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
-const DENSITY = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(g(?:m|rams?)?\s*\/\s*(?:cu\s*-?\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m|L\b|l\b)|g\s*\/\s*(?:L|l|liter|litre)\b)/gi;
+const DENSITY = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(g(?:m|rams?)?\s*\/\s*(?:cu\s*-?\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m\s*\^?\s*3|m³|cu\s*m|L\b|l\b)|g\s*\/\s*(?:L|l|liter|litre)\b)/gi;
+// a temperature written after a density ("at 20 °C", "@ 25", "20 °C/4 °C", "at 20 deg C"): with
+// "at" or "@" before it, or a degree or C, F or K after it
+const TEMPERATURE_CLAUSE = /^(?:(?:at|@) ?[−-]? ?\d+(?:\.\d+)?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]\b)?|[−-]? ?\d+(?:\.\d+)? ?(?:°|deg(?:rees?)?\.?)? ?[CFK]\b)(?: ?\/ ?[−-]? ?\d+(?:\.\d+)?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]\b)?)?/i;
+/**
+ * The unit written right after a number with no unit the readers take ("1.2 (g/mL)", "1.05, g/mL",
+ * "1.2/L", "1.2 (g L−1)"; a range's second number is passed over): 'g/mL' for g/mL and the units
+ * equal to it (g/cm³, g/cc, g/cu cm, kg/L, kg/dm³), 'kg/m3' for kg/m³ (1000 times smaller), 'other'
+ * for any other unit of mass per something (g/L, mg/mL, g/dL, lb/gal, g/100 mL, g/mol, "/L"), and
+ * null where no such unit follows ("0.98 at 20 °C/4 °C"). A unit elsewhere in the text, another
+ * value's ("0.79 at 20 °C, 6.59 lb/gal"), is not this number's.
+ */
+export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null {
+  // (whitespace as one space, so a line break after the unit is read like any other text)
+  let s = rest.replace(/\s+/g, ' ').replace(/^ ?(?:(?:to|-|–) ?\d+(?:\.\d+)? ?)?/i, '');
+  // the temperature it was measured at and a "units:" label come before the unit, not instead of it
+  // ("1.2 at 20 °C (kg/m3)", "1.2 (20 °C, g/L)", "1.2 (units: g/L)"); a unit with its own number
+  // before it is that number's ("0.79 at 20 °C, 6.59 lb/gal"), so the reading stops there
+  for (let was = ''; was !== s;) {
+    was = s;
+    s = s.replace(/^[ ([,:–—-]+/, '').replace(TEMPERATURE_CLAUSE, '').replace(/^units? ?:?/i, '');
+  }
+  const m = /^(kilograms?|kg|milligrams?|mg|[µμu]g|grams?|gms?|g|pounds?|lbs?|oz)(?![a-z])(\s*\/\s*|\s*per\s+|\s*[·⋅]\s*|\s+)?(.*)$/i.exec(s);
+  if (!m) return /^\/\s*[a-z\d]/i.test(s) ? 'other' : null;
+  const [, mass, sep = '', tail] = m;
+  const vol = /^(cu\.?\s*-?\s*(?:cm|dm|m)|cubic\s+(?:centi|deci)?met(?:er|re)s?|[cd]?m\s*(?:3|³|\^\s*3|\^?\s*[-−⁻]\s*3|⁻³)|c\.\s*c\.?|cc|ml|millilit(?:er|re)s?|l|lit(?:er|re)s?)(?![a-z0-9])/i.exec(tail)?.[1];
+  // (a mass with no "/" or "per" counts only with a volume after it, "g L−1", "g cm−3")
+  if (!/\/|per/i.test(sep) && !vol) return /[·⋅]/.test(sep) ? 'other' : null;
+  if (!vol) return 'other';
+  const v = vol.toLowerCase().replace(/[\s^⁻−.-]/g, '').replace('³', '3').replace(/^cubic(centi|deci)?met(?:er|re)s?$/, (_, p) => (p === 'centi' ? 'cucm' : p === 'deci' ? 'cudm' : 'cum'));
+  const g = /^(?:g|gms?|grams?)$/i.test(mass), kg = /^(?:kg|kilograms?)$/i.test(mass);
+  if (g && /^(?:cucm|cm3|cc|ml|millilit(?:er|re)s?)$/.test(v)) return 'g/mL';
+  if (kg && /^(?:cudm|dm3|l|lit(?:er|re)s?)$/.test(v)) return 'g/mL';
+  if (kg && /^(?:cum|m3)$/.test(v)) return 'kg/m3';
+  return 'other';
+}
 const RELATIVE_DENSITY = /(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d]*:?\s*([−-]?\d+(?:\.\d+)?)/i;
 const PRESSURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
 // what marks a value as a gas's or vapor's density: in its own clause, before it ("vapor density",
@@ -23,6 +58,8 @@ const PRESSURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.
 // density)", "(air = 1)", "vs air"), though not another value of its own after it ("1.05 g/mL
 // (vapor density 3.2, air = 1)") or a word that only starts with gas ("(Gas Chromatography grade)")
 const GAS_BEFORE = /vapou?r|gas\s*(?:density|specific gravity|:)|relative gas|\bgaseous\b/i;
+/** A gas's or vapor's tag in brackets: "(gas)", "(VAPOR)", "(cold gas)", "(gaseous, 20 °C)". */
+export const GAS_TAG = /\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]/i;
 const GAS_AFTER = /^[^(]{0,12}\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]|\b(?:gas|vapou?r)\b\s*(?:density|phase)(?!\s*:?\s*[\d.])|air\s*=|vs\.?\s*air|relative to air|^\s*(?:gas(?:eous)?|vapou?r)\b/i;
 
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
@@ -79,9 +116,22 @@ export function readDensity(texts: string[]): number | null {
       // "0.98 at 20 °C/4 °C", "1.434 @ 20 °C (LIQ)", "0.98 to 0.99"; a range's first number), not a
       // percentage or a number with another unit
       const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,|\/|deg\b))/.exec(t);
+      // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
+      // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || isGas(t, 0, bare[0].length)) continue;
+      const unit = unitAfterNumber(t.slice(bare[0].length));
+      if (unit === 'other') continue;
+      // (with its unit in brackets, a gas's or vapor's tag can come after that: "105 (kg/m³) (vapor)";
+      // up to where another value starts, ", 6.59 lb/gal")
+      if (unit && GAS_TAG.test(t.slice(bare[0].length).split(/[,;]\s*[−-]?\d/)[0])) continue;
       const v = Number(bare[1]);
-      if (v > 0.3 && v < 25) return v;
+      if (unit === 'kg/m3') {
+        if (v / 1000 >= 0.05 && v / 1000 <= 25) return v / 1000;
+        continue;
+      }
+      // (a number with no unit is taken only above 0.3, where few things but a density are; one
+      // written in g/mL is a density from 0.05, as with its unit read above)
+      if (unit === 'g/mL' ? v >= 0.05 && v <= 25 : v > 0.3 && v < 25) return v;
     }
   }
   return null;

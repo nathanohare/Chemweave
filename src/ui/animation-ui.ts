@@ -10,7 +10,9 @@ import { foldIntoInfo } from './info-tip';
 import type { Doc } from '../model';
 import type { Deck } from '../deck/deck';
 import type { Selection } from '../editor/editor';
-import { selectionBox, POINTS } from '../editor/arrange';
+import { selectionBox } from '../editor/arrange';
+import { plainMeasure } from '../chem/reaction';
+import type { Rect } from '../geom';
 import {
   TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
   mainAnims, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
@@ -114,6 +116,22 @@ export function pickHighlight(sel: Selection): void { highlightPick = sel; }
 
 /** A number box's value; NaN when it is emptied (Number('') would be 0: no time, no turn, fully see-through), so the box goes back to what it was. */
 const typed = (i: HTMLInputElement): number => (i.value.trim() ? Number(i.value) : NaN);
+
+/** Boxes of a slide's parts for the markers, kept per drawing until it changes (by its version, and Doc.restores). */
+const markerBoxes = new WeakMap<Doc, { version: number; restores: number; boxes: Map<string, Rect | null> }>();
+
+/**
+ * A part's box as the slide show measures it (text as laid out, plainMeasure), remembered until the
+ * drawing changes: measuring text and labels on every repaint is slow on a large structure.
+ */
+export function markerBox(doc: Doc, p: Part): Rect | null {
+  let memo = markerBoxes.get(doc);
+  if (!memo || memo.version !== doc.version || memo.restores !== doc.restores) markerBoxes.set(doc, (memo = { version: doc.version, restores: doc.restores, boxes: new Map() }));
+  const ids = (x: Set<number>) => [...x].join(',');
+  const key = `${p.kind}|${p.para ?? ''}|${ids(p.sel.atoms)}|${ids(p.sel.bonds)}|${ids(p.sel.captions)}|${ids(p.sel.arrows)}|${ids(p.sel.shapes)}`;
+  if (!memo.boxes.has(key)) memo.boxes.set(key, selectionBox(doc, p.sel, plainMeasure(doc)));
+  return memo.boxes.get(key)!;
+}
 
 export class AnimationUI {
   /** The animation picked in the pane (its place in the slide's list), or null. */
@@ -913,11 +931,15 @@ export class AnimationUI {
     const size = this.hooks.deck()?.size ?? { w: 960, h: 540 };
     const held = new Map<Part, { x: number; y: number }>();
     const pickedNow = this.current();
+    // (text measured as it is laid out, as the show measures it: a text box's path starts from its
+    // middle, not from its corner; each part's box worked out once and kept until the slide changes,
+    // as this runs on every repaint)
+    const box = (p: Part) => markerBox(doc, p);
     ctx.save();
     for (const [ai, a] of anims.entries()) {
       if (a.effect !== 'path') continue;
       const p = partOf(parts, a.target);
-      const b = p && selectionBox(doc, p.sel, POINTS);
+      const b = p && box(p);
       if (!p || !b) continue;
       const o = held.get(p) ?? { x: 0, y: 0 };
       const cx = (b.x1 + b.x2) / 2 + o.x, cy = (b.y1 + b.y2) / 2 + o.y;
@@ -943,7 +965,7 @@ export class AnimationUI {
     ctx.save();
     ctx.font = `${11 * k}px system-ui, sans-serif`;
     for (const [p, l] of labels) {
-      const b = selectionBox(doc, p.sel, POINTS);
+      const b = box(p);
       if (!b) continue;
       const text = l.join(', ');
       const w = ctx.measureText(text).width + 8 * k, h = 15 * k;
