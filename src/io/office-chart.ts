@@ -78,7 +78,10 @@ export function keptBookBytes(box: ChartBox): Uint8Array | null {
  */
 export function keptCopy(box: ChartBox, kept: boolean): ChartBox {
   const { book, ...rest } = box;
-  return kept && book ? { ...rest, book: { xlsx: '', key: book.key } } : rest;
+  // (always with the key of the data the embedded workbook goes with, the one written here as
+  // well as the chart's original: a chart read back holds the file's workbook, so a copy that
+  // said so only from the second save on would change the file's tag on a save with no edit)
+  return { ...rest, book: { xlsx: '', key: kept && book ? book.key : boxBookKey(box) } };
 }
 
 /**
