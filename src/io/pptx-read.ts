@@ -25,7 +25,7 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, emuOf, bytesHash, sameBytes } from './ooxml';
+import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
@@ -221,8 +221,11 @@ function chiralShown(doc: Doc, before: number): boolean {
 function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
   const off = kid(xfrmEl, 'off'), ext = kid(xfrmEl, 'ext');
   if (!off || !ext) return null;
-  const a = apply(t, fromEmu(off.getAttribute('x')), fromEmu(off.getAttribute('y')));
-  const w = fromEmu(ext.getAttribute('cx')) * t.sx, h = fromEmu(ext.getAttribute('cy')) * t.sy;
+  // (a place or size that is no length, text or past ST_Coordinate's range, is no box: the shape is read as one with no a:xfrm)
+  const at = [off.getAttribute('x'), off.getAttribute('y'), ext.getAttribute('cx'), ext.getAttribute('cy')].map((v) => fromEmu(v));
+  if (!at.every((n) => Number.isFinite(n))) return null;
+  const a = apply(t, at[0], at[1]);
+  const w = at[2] * t.sx, h = at[3] * t.sy;
   return {
     x1: a.x, y1: a.y, x2: a.x + w, y2: a.y + h,
     rot: Number(xfrmEl!.getAttribute('rot') ?? 0) / 60000,
@@ -483,9 +486,10 @@ class Reader {
     if ([...this.r.rels(main).values()].some((r) => r.type === REL.vbaProject)) this.warnings.add('This presentation has macros (VBA). They are never run here, and they are left out when it is saved.');
     const sz = kid(root, 'sldSz');
     if (sz) {
-      this.size = { w: Math.round(fromEmu(sz.getAttribute('cx'))), h: Math.round(fromEmu(sz.getAttribute('cy'))) };
+      // (a size that is no length keeps the default one)
+      this.size = { w: Math.round(fromEmuOr(sz.getAttribute('cx'), this.size.w)), h: Math.round(fromEmuOr(sz.getAttribute('cy'), this.size.h)) };
       // (and exactly, where that isn't a whole number of points: A4, B5...)
-      const whole = (v: string | null) => (v !== null && /^\d+$/.test(v) ? Number(v) : NaN);
+      const whole = (v: string | null) => (v !== null && /^\+?\d+$/.test(v) ? Number(v) : NaN);
       const cx = whole(sz.getAttribute('cx')), cy = whole(sz.getAttribute('cy'));
       if (slideEmuOk(cx) && slideEmuOk(cy) && (cx !== this.size.w * 12700 || cy !== this.size.h * 12700)) this.size.emu = { cx, cy };
       // the size's name in Page Setup (Letter, A4...), unless it is the one 10 × 7.5 in is written with anyway
@@ -1498,10 +1502,12 @@ class Reader {
         const off = kid(x, 'off'), ext = kid(x, 'ext'), chOff = kid(x, 'chOff'), chExt = kid(x, 'chExt');
         let inner = t;
         if (off && ext && chOff && chExt) {
-          const k = (a: Element, b: Element, attr: string) => (emuOf(b.getAttribute(attr)) ? emuOf(a.getAttribute(attr)) / emuOf(b.getAttribute(attr)) : 1);
+          // (a group with no size on a side, or none that is a length, where it has its children's: they keep their own size on that side, as
+          // docx-read's groupSpace has it, rather than all collapsing to nothing)
+          const k = (a: Element, b: Element, attr: string) => { const ea = emuOf(a.getAttribute(attr)), eb = emuOf(b.getAttribute(attr)); return ea && eb && Number.isFinite(ea) && Number.isFinite(eb) ? ea / eb : 1; };
           const sx = t.sx * k(ext, chExt, 'cx'), sy = t.sy * k(ext, chExt, 'cy');
-          const o = apply(t, fromEmu(off.getAttribute('x')), fromEmu(off.getAttribute('y')));
-          inner = { sx, sy, tx: o.x - sx * fromEmu(chOff.getAttribute('x')), ty: o.y - sy * fromEmu(chOff.getAttribute('y')) };
+          const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
+          inner = { sx, sy, tx: o.x - sx * fromEmuOr(chOff.getAttribute('x')), ty: o.y - sy * fromEmuOr(chOff.getAttribute('y')) };
         }
         const gb = boxOf(x, t), before = doc.idMark;
         // one of our diagrams: its shapes come in as they are, then the frame that keeps its text goes round them
@@ -1692,8 +1698,8 @@ class Reader {
     if (!diagram) return;
     const shapes = [...doc.shapes.keys()].filter((id) => !hadShapes.has(id));
     const arrows = [...doc.arrows.keys()].filter((id) => !hadArrows.has(id));
-    const o = apply(t, fromEmu(off.getAttribute('x')), fromEmu(off.getAttribute('y')));
-    const box = { x1: o.x, y1: o.y, x2: o.x + t.sx * fromEmu(ext.getAttribute('cx')), y2: o.y + t.sy * fromEmu(ext.getAttribute('cy')) };
+    const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
+    const box = { x1: o.x, y1: o.y, x2: o.x + t.sx * fromEmuOr(ext.getAttribute('cx')), y2: o.y + t.sy * fromEmuOr(ext.getAttribute('cy')) };
     const frame: Frame = { atoms: [], captions: [], arrows, shapes, padX: 0, padY: 0, fit: true };
     const made = doc.addShape({ kind: 'geo', geo: 'rect', ...box, filled: false, lineWidth: 0, color: '#000000', name: 'Diagram', frame, diagram: { ...diagram, w: box.x2 - box.x1, h: box.y2 - box.y1 } });
     const text = textFromShapes(doc, made);
@@ -1765,7 +1771,7 @@ class Reader {
     const tree = drawing?.getElementsByTagNameNS('*', 'spTree')[0];
     if (!path || !drawing || !tree) return false;
     // its shapes are placed from the frame's corner
-    const o = apply(t, fromEmu(off.getAttribute('x')), fromEmu(off.getAttribute('y')));
+    const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
     this.tree({ path, doc: drawing, tree }, null, tree, { sx: t.sx, sy: t.sy, tx: o.x, ty: o.y }, doc);
     this.warnings.add('SmartArt came in as shapes and text.');
     return true;
@@ -2191,7 +2197,7 @@ class Reader {
     const geom = kid(spPr, 'prstGeom');
     if (geom?.getAttribute('prst') === 'roundRect') {
       const gd = kids(kid(geom, 'avLst')).find((g) => g.getAttribute('name') === 'adj');
-      const v = /val\s+(-?\d+)/.exec(gd?.getAttribute('fmla') ?? '');
+      const v = /val\s+([+-]?\d+)/.exec(gd?.getAttribute('fmla') ?? '');
       look.round = Math.max(0, Math.min(0.5, (v ? Number(v[1]) : 16667) / 100000));
     } else if (geom && geom.getAttribute('prst') !== 'rect' && !knownShape(geom.getAttribute('prst') ?? '')) this.warnings.add('Pictures cut to shapes other than the usual ones came in as rectangles.');
     const ln = kid(spPr, 'ln');
@@ -2644,9 +2650,9 @@ class Reader {
       const look = this.look(sp, spPr);
       const sh: Omit<Shape, 'id'> = { kind: 'geo', geo, ...where, ...flips(box), color: look.line ?? look.fill ?? '#000000' };
       // its adjust values (corner size, head length...), kept to write back while it is the same preset
-      const gds = kids(kid(spPr, 'prstGeom', 'avLst'), 'gd').filter((g) => /^[A-Za-z0-9]+$/.test(g.getAttribute('name') ?? '') && /^val -?\d+$/.test(g.getAttribute('fmla') ?? ''));
+      const gds = kids(kid(spPr, 'prstGeom', 'avLst'), 'gd').filter((g) => /^[A-Za-z0-9]+$/.test(g.getAttribute('name') ?? '') && /^val [+-]?\d+$/.test(g.getAttribute('fmla') ?? ''));
       const named = new Map<string, string>();
-      for (const g of gds) if (!named.has(g.getAttribute('name')!)) named.set(g.getAttribute('name')!, g.getAttribute('fmla')!);
+      for (const g of gds) if (!named.has(g.getAttribute('name')!)) named.set(g.getAttribute('name')!, g.getAttribute('fmla')!.replace('val +', 'val '));
       if (named.size) sh.adjust = { prst, gd: [...named].map(([n, f]) => `<a:gd name="${n}" fmla="${f}"/>`).join('') };
       // an action button, or any shape with an action on a click
       const click = this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
@@ -4111,7 +4117,7 @@ function mediaFromTag(tag: string, audio: boolean): Partial<Media> {
 
 /** A rounded rectangle's corner radius from PowerPoint's adjust value (a sixth of the short side by default). */
 function roundRadius(spPr: Element | null, box: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'>): number {
-  const adj = kid(spPr, 'prstGeom', 'avLst', 'gd')?.getAttribute('fmla')?.match(/val\s+(-?\d+)/);
+  const adj = kid(spPr, 'prstGeom', 'avLst', 'gd')?.getAttribute('fmla')?.match(/val\s+([+-]?\d+)/);
   return (Number(adj?.[1] ?? 16667) / 100000) * Math.min(Math.abs(box.x2 - box.x1), Math.abs(box.y2 - box.y1));
 }
 
