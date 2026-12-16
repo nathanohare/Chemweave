@@ -213,7 +213,7 @@ describe('Draw Next Intermediate ▸ a cycloaddition keeps the structure it brin
   }
   const nearest = (out: Doc, from: number[], to: number[]) => Math.min(...from.flatMap((i) => to.map((j) => { const p = out.atoms.get(i)!, q = out.atoms.get(j)!; return Math.hypot(p.x - q.x, p.y - q.y); })));
 
-  it('puts the ethene on the third structure on the old code, and clear of it now', () => {
+  it('lays the ethene clear of the third structure, not on it', () => {
     const { doc, e, f, L } = diels(true);
     const out = nextOf(doc);
     expect(nearest(out, e, f)).toBeGreaterThan(0.9 * L);
