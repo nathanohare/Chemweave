@@ -178,6 +178,12 @@ export interface Chart {
   border?: boolean;
   /** Include data from hidden rows and columns (off: a filtered table charts what shows). */
   showHidden?: boolean;
+  /**
+   * The category axis shows its labels in one level only (Excel's "Multi-level Category Labels"
+   * off, c:noMultiLvlLbl, ECMA-376 part 1, 21.2.2.118): the outer levels are kept with the series
+   * (Series.xLevels) and saved, but not drawn.
+   */
+  oneLevel?: boolean;
   /** Combo charts: the second value axis, on the right. */
   y2?: ChartAxis;
   /** Histograms: how the numbers are put into bins (unset: Excel's automatic width, Scott's rule). */

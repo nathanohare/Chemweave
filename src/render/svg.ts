@@ -27,10 +27,18 @@ function paint(attr: 'fill' | 'stroke', colour: string): string {
   return `${attr}="${hex}"${a < 1 ? ` ${attr}-opacity="${n(Math.max(0, a))}"` : ''}`;
 }
 
-let clipCount = 0;
+/**
+ * A clip's name from its own outline (a hash of it): the same outline always has the same name, so a drawing's SVG is the
+ * same each time it is made, and two pictures put on one page never share a name for different outlines.
+ */
+function clipName(prefix: string, outline: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < outline.length; i++) h = Math.imul(h ^ outline.charCodeAt(i), 0x01000193);
+  return `${prefix}${(h >>> 0).toString(36)}`;
+}
 
-/** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image). */
-function svgImage(item: ImageItem): string {
+/** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image); `defined` holds the clips already written. */
+function svgImage(item: ImageItem, defined: Set<string>): string {
   // a Windows metafile goes in as its SVG copy (an SVG viewer can't show EMF)
   const it = { ...item, src: showableSrc(item.src) ?? item.src };
   const c = it.crop;
@@ -40,8 +48,12 @@ function svgImage(item: ImageItem): string {
   }
   const k = c ?? { l: 0, t: 0, r: 0, b: 0 };
   const W = it.w / cropFraction(k.l, k.r), H = it.h / cropFraction(k.t, k.b);
-  const id = `crop${++clipCount}`;
-  return `<clipPath id="${id}"><rect x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}"${rx}/></clipPath>` +
+  const rect = `<rect x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}"${rx}/>`;
+  const id = clipName('crop', rect);
+  // (a clip is written once, however many pictures use it)
+  const clip = defined.has(id) ? '' : `<clipPath id="${id}">${rect}</clipPath>`;
+  defined.add(id);
+  return clip +
     `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
 }
 
@@ -78,6 +90,7 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}pt" height="${n(H)}pt" viewBox="${n(box.x1)} ${n(box.y1)} ${n(W)} ${n(H)}">`];
   // an item cut off by a rectangle (a table row of exact height) goes in a group cut to it, one clipPath for each rectangle
   const clips = new Map<string, string>();
+  const clipsDone = new Set<string>();
   for (const it of items) {
     const at = out.length;
     if (it.kind === 'path') {
@@ -91,7 +104,7 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
       // turned about its middle, and flipped about it (Arrange ▸ Flip) before turning, as the PDF has it
       const cx = n(it.x + it.w / 2), cy = n(it.y + it.h / 2);
       const turn = [it.rot ? `rotate(${n(it.rot)} ${cx} ${cy})` : '', it.flipH || it.flipV ? `translate(${cx} ${cy}) scale(${it.flipH ? -1 : 1} ${it.flipV ? -1 : 1}) translate(${n(-(it.x + it.w / 2))} ${n(-(it.y + it.h / 2))})` : ''].filter(Boolean).join(' ');
-      out.push(turn ? `<g transform="${turn}">${svgImage(it)}</g>` : svgImage(it));
+      out.push(turn ? `<g transform="${turn}">${svgImage(it, clipsDone)}</g>` : svgImage(it, clipsDone));
     } else {
       const family = /^(sans-serif|system-ui|helvetica)$/i.test(it.family) ? 'Arial' : it.family;
       // right-to-left text (a right-to-left piece of a document's line): its letters in the order they
@@ -110,9 +123,10 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
       const drawn = out.splice(at);
       let id = clips.get(rect);
       if (!id) {
-        id = `cut${++clipCount}`;
+        id = clipName('cut', rect);
         clips.set(rect, id);
-        out.push(`<clipPath id="${id}"><rect ${rect}/></clipPath>`);
+        if (!clipsDone.has(id)) out.push(`<clipPath id="${id}"><rect ${rect}/></clipPath>`);
+        clipsDone.add(id);
       }
       out.push(`<g clip-path="url(#${id})">`, ...drawn, '</g>');
     }

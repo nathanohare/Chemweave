@@ -433,6 +433,7 @@ import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
 import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
 import { placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
+import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
 
 // ---------------------------------------------------------------- text
@@ -832,6 +833,11 @@ class Writer {
     return this.pkg.relate(from, type, fromPpt(from, path));
   }
 
+  /** The CDX made so far in this save, by a fingerprint of the CDXML it came from (drawingJob), with the notes it gave. */
+  private cdxOfCdxml = new RepeatCache<{ cdx: Uint8Array; notes: string[] }>((m) => m.cdx.length);
+  /** The pictures drawn so far in this save, by a fingerprint of the CDXML of the drawing and what was asked for (drawingJob). */
+  private pictureOfCdxml = new RepeatCache<DrawingPicture>((p) => p.png.length + p.svg.length + (p.emf?.length ?? 0));
+
   /** Said once (in `notes`) when a picture can't be made for the file and is left out; the rest of the deck is saved. */
   private pictureLost(note = PICTURE_LOST_NOTE): void {
     if (this.opts.notes && !this.opts.notes.includes(note)) this.opts.notes.push(note);
@@ -841,6 +847,15 @@ class Writer {
   private async drawn(...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>> | undefined> {
     try {
       return await this.opts.picture(...args);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** `drawn`, kept for `key` while it gives a picture (null: not kept, drawn each time). */
+  private async drawnOnce(key: string | null, ...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>> | undefined> {
+    try {
+      return await this.pictureOfCdxml.get(key, () => this.opts.picture(...args));
     } catch {
       return undefined;
     }
@@ -1450,7 +1465,11 @@ class Writer {
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
     const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
-    let pic = kept ?? await this.drawn(bare, prog ? { emf: true } : undefined);
+    // (a structure used again, its CDXML the same and no highlight of its own moving, is drawn once for this save, each use
+    // still given its own picture part; one that couldn't be drawn is not kept, and is asked for again)
+    const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
+    const key = moving.length || cdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${cdxml}`);
+    let pic = kept ?? await this.drawnOnce(key, bare, prog ? { emf: true } : undefined);
     if (!pic) {
       // (a structure's picture that can't be made, or that the option gives nothing for though the structure has parts: the drawing is still saved, with its CDXML, under a light gray stand-in, so it stays on its slide and opens again here)
       const at = placeholderBox(part.contents());
@@ -1458,7 +1477,6 @@ class Writer {
       if (!at) return;
       pic = { svg: placeholderSvg(at.x2 - at.x1, at.y2 - at.y1), png: placeholderPng(), box: at };
     }
-    const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
     for (const h of moving) {
       const only = shownOle(extractDrawing(d, sel));
@@ -1479,7 +1497,18 @@ class Writer {
       // (hidden with a hidden object, as the object is)
       out.push(picXml(id, `Highlight ${id - 1}`, hpng, hsvg, hp.box, null, htags, undefined, undefined, undefined, { hidden: was?.hidden }));
     }
-    const cdx = prog ? chemdrawCdxOf(cdxml, this.opts.notes) : null;
+    // (the CDX of a drawing's CDXML is made once for this save: a structure used again, its CDXML the same, has the same CDX,
+    // and the notes it gave are said again for each use; each use still gets its own object part)
+    let cdx: Uint8Array | null = null;
+    if (prog) {
+      const own: string[] = [];
+      const made = await this.cdxOfCdxml.get(cdxml.length > 2_000_000 ? null : textKey(cdxml), () => {
+        const data = chemdrawCdxOf(cdxml, own);
+        return data ? { cdx: data, notes: [...own] } : null;
+      });
+      if (made) { cdx = made.cdx; for (const n of made.notes) if (this.opts.notes && !this.opts.notes.includes(n)) this.opts.notes.push(n); }
+      else for (const n of own) if (this.opts.notes && !this.opts.notes.includes(n)) this.opts.notes.push(n);
+    }
     // (the drawing rides inside the SVG too, for programs that drop PowerPoint's tags; `part` holds a hidden object's
     // parts shown, so a hidden object's picture holds the whole object it shows)
     const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(part), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;

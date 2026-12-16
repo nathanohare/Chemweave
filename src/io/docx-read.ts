@@ -157,6 +157,7 @@ const WARN = {
   cellBoxes: 'Text boxes inside table cells were left out.',
   wmf: 'Some pictures are in the older Windows Metafile (WMF) format, which can\'t be shown here yet. They are kept, and saved back to Word unchanged.',
   pictureFx: 'Some picture effects (artistic effects, saturation, color temperature) were left off.',
+  pictureShape: 'Some pictures are cut to a shape (Crop to Shape) that Chemweave doesn\'t draw, so they show as rectangles.',
   numbering: 'Some numbered lists use numbering that shows here as 1., a., i.',
   citations: 'Citations from a reference manager were kept as plain text.',
   pageText: 'Text after the page number in the header or footer was left out.',
@@ -3288,7 +3289,9 @@ class DocxReader {
       const kept = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      const ours = !!kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
+      // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
+      // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
+      const ours = !!kept && !got.cut && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
       // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
       const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, shown.w, shown.h);
       if (ours) rethemed(chosen.chart, this.themeColors());
@@ -3635,6 +3638,7 @@ class DocxReader {
     // Picture Format: Word's effects, and the original when sharpening or Remove Background is worked into the blip
     const got = readPictureFx(blip, kid(pic, 'spPr'));
     if (got.dropped) this.warn('pictureFx');
+    if (got.reshaped) this.warn('pictureShape');
     const fx = got.fx;
     const layer = got.layer && !svg ? this.relTarget(got.layer) : null;
     if (fx && layer && this.pkg.bytes(layer)) target = layer;

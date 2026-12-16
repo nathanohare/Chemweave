@@ -1666,6 +1666,8 @@ export interface PictureFx {
   bg?: BackgroundRemoval;
   /** The shape the picture is cut to, by PowerPoint's name for it (design/geo.ts); a rectangle when not set. */
   shape?: string;
+  /** The cut shape's adjust values (a star's depth, an arrow's head: prstGeom's avLst) as the file wrote them for that preset, written back while the picture is still cut to it. Not drawn here. */
+  shapeAdj?: { prst: string; gd: string };
 }
 
 /**
