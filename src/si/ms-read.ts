@@ -20,6 +20,7 @@ import { parseNoDoctype, withoutDoctype } from '../io/xml';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
+import { bracketsFor } from './cdxml-brackets';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
 export const READER_VERSION = 5;
@@ -820,7 +821,8 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
   const ser = new XMLSerializer();
   for (const f of frags) {
     try {
-      const molblock = cdxmlMol(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${ser.serializeToString(f.el)}</page></CDXML>`);
+      // (with the repeat brackets round its atoms, which are kept beside the fragment, not in it)
+      const molblock = cdxmlMol(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${[f.el, ...bracketsFor([f.el], root)].map((e) => ser.serializeToString(e)).join('')}</page></CDXML>`);
       if (!molblock) continue;
       const smi = await toSmiles(molblock);
       if (smi) out.set(f.id, smi);

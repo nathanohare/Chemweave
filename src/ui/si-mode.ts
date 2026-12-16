@@ -3612,6 +3612,8 @@ export class SiMode {
     const mol = this.mols.get(c.id);
     const facts = mol ? this.facts.get(mol) ?? null : null;
     if (!facts) { this.host.flash('This structure could not be read, so it can’t be looked up.', 6000); return; }
+    // (no InChIKey, with the reason: a numbered repeat group too large to draw out, say)
+    if (!facts.inchikey && !facts.info && facts.error) { this.host.flash(`${facts.error} It can’t be looked up in PubChem.`, 8000); return; }
     if (!(await SiMode.pubchemOk())) return;
     this.host.flash('Looking the structure up in PubChem…', 10000);
     const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1);

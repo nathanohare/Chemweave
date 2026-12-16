@@ -164,7 +164,7 @@ export async function readPlaceChoice(store: KeepStore): Promise<PlaceChoice> {
   // (a choice cut short, as by a power cut while it was written, is not read: it may have named a
   // folder, so it is taken as one that can't be read, never as the app's own folder)
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { throw new Error('the file that says where it is kept is damaged'); }
+  try { raw = JSON.parse(text); } catch { throw new Error('damaged, cut short'); }
   const folder = raw && typeof raw === 'object' ? (raw as { folder?: unknown }).folder : undefined;
   return { folder: typeof folder === 'string' && folder.trim() ? folder : null };
 }
@@ -176,7 +176,7 @@ export async function readPlaceChoice(store: KeepStore): Promise<PlaceChoice> {
  * be read or saved, and a save is tried again later), so nothing is written to the wrong place.
  */
 export function placeOnceChosen(store: KeepStore): LibraryPlace {
-  const place = async () => { const c = await readPlaceChoice(store).catch((e: unknown) => { throw new Error(`where your library is kept could not be read (${e instanceof Error ? e.message : String(e)})`); }); return c.folder ? folderPlace(c.folder) : storePlace(store); };
+  const place = async () => { const c = await readPlaceChoice(store).catch((e: unknown) => { throw new Error(`its Library Location setting could not be read (${e instanceof Error ? e.message : String(e)})`); }); return c.folder ? folderPlace(c.folder) : storePlace(store); };
   return {
     read: async () => (await place()).read(),
     write: async (text) => (await place()).write(text),
@@ -255,6 +255,12 @@ export class Library {
   async moveTo(place: LibraryPlace): Promise<void> {
     await this.flush();
     await this.load();
+    // (a library that couldn't be read is read again first: moved as it is, it would be an empty one,
+    // merged into the new place, and the one that couldn't be read left behind)
+    if (/^Your library could not be read/.test(this.problem)) {
+      await this.reload();
+      if (/^Your library could not be read/.test(this.problem)) throw new Error(`Your library was not moved, because it could not be read where it is kept now (${this.problem.replace(/^Your library could not be read: /, '').replace(/\.$/, '')}). It is still kept there.`);
+    }
     // (the library as the move starts, and every change made from here on, to make again on it if the move fails)
     const was = { place: this.place, data: this.data, problem: this.problem, unsaved: this.unsaved };
     const since: ((lib: LibraryData) => LibraryData)[] = [];

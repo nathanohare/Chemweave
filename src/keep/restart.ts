@@ -154,7 +154,7 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   // the unsaved copies it names, which couldn't be opened then, are kept for when it can be read)
   let earlier: RestartList | null;
   try { earlier = await readListToWrite(store); } catch (e) {
-    throw new Error(`the tabs kept from an earlier restart couldn’t be read (${e instanceof Error ? e.message : String(e)}), so nothing was written over them. Try installing again later`);
+    throw new Error(`the tabs kept from an earlier restart couldn’t be read (${e instanceof Error ? e.message : String(e)}), so nothing was written over them. Try installing again later.`);
   }
   ws.noteChange(); // (the tab showing: its unsaved mark as it is now)
   const lost: string[] = [];

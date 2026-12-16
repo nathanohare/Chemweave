@@ -3872,8 +3872,8 @@ async function structureToName(): Promise<void> {
   const here = sameDrawing('The name');
   // a structure as it is named: its atoms and what each is bonded to, and its stereochemistry (not
   // where it is), so one edited while the name is worked out (an element changed, a methyl moved
-  // along the chain, a wedge flipped) doesn't get the old name
-  const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}`;
+  // along the chain, a wedge flipped, a repeat group's count changed: [CH2]4 made 6) doesn't get the old name
+  const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}/${repeatGroups(doc).filter((g) => g.inner.some((id) => f.has(id))).map((g) => `${g.text}:${g.inner.join(',')}`).sort().join(';')}`;
   for (const f of frags) {
     const sig = sigOf(f);
     // (numbered repeat groups drawn out: CH3–[CH2]4–CH3 is named hexane, not the propane drawn)
@@ -4059,6 +4059,8 @@ interface StepSpecies {
   tooDeep?: boolean;
   /** Read by the engine, with a wildcard atom (*): no one formula or weight, so none is given. */
   wildcard?: boolean;
+  /** With a numbered repeat group too large to draw out: not read (one unit's SMILES or formula is another compound's). */
+  repeatLeft?: boolean;
 }
 
 /**
@@ -4171,6 +4173,9 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     // (`enhanced`: the engine is shown the and/or stereo groups too, so the SMILES keeps them as
     // CXSMILES; the molfile kept for RXN stays V2000)
     const { file: ex, engine } = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
+    // (a numbered repeat group too large to draw out: one unit's SMILES or formula would be another
+    // compound's, so it is not read, and said so)
+    if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
     mols.push({ molblock: engine.molblock, map: engine.map });
     // (for an RXN file: why this species needs V3000, and its V3000 molfile, made only if the file is to be V3000)
@@ -4570,7 +4575,7 @@ async function checkStepBalance(): Promise<void> {
   const rows = await stepSpecies(got);
   const read = (r: StepSpecies) => ({ formula: withoutCharge(r.formula!, r.charge ?? 0), charge: r.charge ?? 0 });
   const of = (role: StoichRole) => rows.filter((r) => r.role === role && r.formula).map(read);
-  const unreadAs = (pick: (role: StoichRole) => boolean) => rows.filter((r) => pick(r.role) && !r.formula).map((r) => (r.wildcard ? `${r.name || 'a structure'} (it has a wildcard atom, *)` : r.name || 'a structure'));
+  const unreadAs = (pick: (role: StoichRole) => boolean) => rows.filter((r) => pick(r.role) && !r.formula).map((r) => (r.wildcard ? `${r.name || 'a structure'} (it has a wildcard atom, *)` : r.repeatLeft ? `${r.name || 'a structure'} (it has a numbered repeat group that can't be drawn out)` : r.name || 'a structure'));
   const unread = unreadAs((role) => role !== 'Conditions' && role !== 'Reagent');
   const unreadReagents = unreadAs((role) => role === 'Reagent');
   if (!of('Starting material').length && !of('Reagent').length) { flash('None of the starting materials could be read as a compound.', 6000); return; }
@@ -4584,6 +4589,8 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const got = pickedStep('copy');
   if (!got) return;
   const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn');
+  const notDrawnOut = rows.filter((r) => r.repeatLeft);
+  if (notDrawnOut.length) { flash(`Not copied: ${notDrawnOut.map((r) => r.name || 'a structure').join(', ')}: ${REPEAT_LEFT_SMILES}`, 8000); return; }
   // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
   // be written safely is read all the same, and goes in as its molfile)
   const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.tooDeep) : [];
@@ -8496,7 +8503,7 @@ async function libraryLocation(): Promise<void> {
   }
   const where = await lib.place.where().catch(() => '');
   let choice: { folder: string | null };
-  try { choice = await readPlaceChoice(keepStore()); } catch (e) { await showError(`Where your library is kept could not be read, so it can't be changed now: ${e instanceof Error ? e.message : String(e)}`); return; }
+  try { choice = await readPlaceChoice(keepStore()); } catch (e) { await showError(`The Library Location setting could not be read, so it can't be changed now (${e instanceof Error ? e.message : String(e)}).`); return; }
   const got = await ask('Library Location', [{
     name: 'place', label: 'Keep it', value: choice.folder ? 'folder' : 'here',
     options: [{ value: 'here', label: 'On this computer (the app\'s own folder)' }, { value: 'folder', label: 'In a folder I choose (OneDrive, a lab drive)…' }],
@@ -8567,14 +8574,17 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
-  const named = parts.map((p) => genericNamesOf(d, p.atoms).length > 0 || numberedLeft(d, p.atoms));
+  const left = parts.map((p) => numberedLeft(d, p.atoms));
+  const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
     if (!r) return;
     const generic = named[i] || r.smiles.includes('*');
-    out.push({ molfile: kept[i].mb, smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}), ...(kept[i].src ? { molSource: kept[i].src } : {}) });
+    // (and no SMILES for one with a numbered repeat group left: one unit's is another compound, which
+    // the library would take it for; such a structure is not added, with REPEAT_LEFT_SMILES said)
+    out.push({ molfile: kept[i].mb, smiles: left[i] ? '' : r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}), ...(kept[i].src ? { molSource: kept[i].src } : {}) });
   });
   return out;
 }
@@ -8604,14 +8614,18 @@ async function selectedForLibrary(): Promise<StructureIn[] | string> {
   if (docActive() || sheetActive()) {
     const d = pickedDrawing();
     if (!d?.atoms.size) return docActive() ? 'Click a structure in the document first.' : 'Click a cell with a structure in it first.';
-    const got = await structuresFor(d, partsOf(d));
-    return got.length ? got : 'The structure couldn\'t be read (check its valences).';
+    return withSmiles(await structuresFor(d, partsOf(d)));
   }
   const frags = chosenStructures();
   if (!frags.length) return WHY.library;
   const atoms = new Set(frags.flatMap((f) => [...f]));
-  const got = await structuresFor(doc, partsOf(doc, atoms));
-  return got.length ? got : 'The structure couldn\'t be read (check its valences).';
+  return withSmiles(await structuresFor(doc, partsOf(doc, atoms)));
+}
+
+/** The structures that have a SMILES (not one with a numbered repeat group too large to draw out); a string says why there are none. */
+function withSmiles(got: StructureIn[]): StructureIn[] | string {
+  const usable = got.filter((s) => s.smiles);
+  return usable.length ? usable : got.length ? REPEAT_LEFT_SMILES : 'The structure couldn\'t be read (check its valences).';
 }
 
 /** Every structure with a compound number in the tab with the keys (a canvas beside a document, once clicked). */
@@ -8626,7 +8640,7 @@ async function numberedForLibrary(): Promise<StructureIn[] | string> {
   else docs.push(ws.docOf(t));
   // (every drawing is read before the first wait: the slide showing is the app's own drawing, which
   // shows another slide or tab if one is picked while the weights are worked out)
-  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label))))) out.push(...got);
+  for (const got of await Promise.all(docs.map((d) => structuresFor(d, partsOf(d).filter((p) => p.label))))) out.push(...got.filter((s) => s.smiles));
   return out.length ? out : 'No structure in this file has a compound number under it (Chemistry ▸ Labels and Numbers ▸ Number Compounds… adds them).';
 }
 
@@ -8889,6 +8903,7 @@ const knowledgeBaseHost = {
       if (on && points > 1) return `Draw the group out from one attachment point (this drawing has ${points}).`;
       const got = await structuresFor(d, partsOf(d));
       if (!got.length) return 'The structure couldn\'t be read (check its valences).';
+      if (got.some((g) => !g.smiles)) return REPEAT_LEFT_SMILES;
       const smiles = got.map((g) => g.smiles).join('.');
       if (!on || !points) return { smiles };
       // a group: its attachment point joined to the structure it sits on (a benzene ring)
@@ -11514,7 +11529,10 @@ const siEngineMols = (mols: string[], style = siStyleNow()): string[] => mols.ma
  */
 const siFactsOf = async (mols: string[], style = siStyleNow()): ReturnType<typeof chem.siFacts> => {
   const got = await chem.siFacts(siEngineMols(mols, style));
-  return got.map((f, i) => (f && keptNumberedLeft(mols[i], style) ? { ...f, info: null, error: NUMBERED_LEFT_NOTE } : f));
+  // (a numbered repeat group too large to draw out: none of one unit's facts, as unreadableFacts
+  // gives none: no formula, carbon or hydrogen counts, pieces or InChIKey, which Name from PubChem
+  // would look up; its generic atoms kept)
+  return got.map((f, i) => (f && keptNumberedLeft(mols[i], style) ? { info: null, generic: f.generic, pieces: [], uniqueCarbons: 0, hTotal: 0, hExch: 0, error: NUMBERED_LEFT_NOTE } : f));
 };
 
 function loadSiMode(): Promise<SiMode> {

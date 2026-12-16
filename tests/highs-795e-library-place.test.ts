@@ -52,6 +52,25 @@ describe('a library in a folder you picked that can\'t be looked at is never wri
   });
 });
 
+describe('Library Location: a library that could not be read is not moved as an empty one (outside review of #1243)', () => {
+  it('a library that can\'t be read: the move reads it again, and refuses while it can\'t; once it can, it moves with what is in it', async () => {
+    const kept = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Where it is now')] });
+    let locked = true;
+    const here = { ...folderPlace('L:/Here'), read: async () => { if (locked) throw new Error('locked by another program'); return kept; }, write: async () => { if (locked) throw new Error('locked by another program'); } };
+    const lib = new Library(here, 0, 1e9);
+    await lib.load();
+    expect(lib.problem).toMatch(/could not be read/);
+    const other = `${FOLDER}2`;
+    await expect(lib.moveTo(folderPlace(other))).rejects.toThrow(/not moved, because it could not be read where it is kept now \(locked by another program\)/);
+    // nothing written to the new place, the library still where it was
+    expect(disk.has(`${other}/${LIBRARY_FILE}`)).toBe(false);
+    expect(lib.place).toBe(here);
+    locked = false;
+    await lib.moveTo(folderPlace(other));
+    expect(parseLibrary(disk.get(`${other}/${LIBRARY_FILE}`)!).references.map((r) => r.id)).toEqual(['r-1']);
+  });
+});
+
 describe('a choice of place that can\'t be read is not taken for the app\'s own folder', () => {
   /** A store whose place file can't be read while `locked` is set (getChecked throws, get answers null). */
   function store() {
@@ -76,7 +95,7 @@ describe('a choice of place that can\'t be read is not taken for the app\'s own 
     const { placeOnceChosen } = await import('../src/library/library-store');
     const lib = new Library(placeOnceChosen(st), 0, 1e9);
     await lib.load();
-    expect(lib.problem).toMatch(/could not be read: where your library is kept could not be read/);
+    expect(lib.problem).toMatch(/could not be read: its Library Location setting could not be read/);
     lib.change((l) => ({ ...l, references: [...l.references, ref('r-2', 'Added here')] }));
     await lib.saveNow();
     expect(lib.problem).toMatch(/could not be saved/);

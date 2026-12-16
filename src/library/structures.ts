@@ -8,7 +8,8 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { expandNumbered, repeatGroups, type RepeatExpansion } from '../chem/polymer';
+import { expandNumbered, numberedLeft, repeatGroups, type RepeatExpansion } from '../chem/polymer';
+import { flagOwners as flagOwnersOf } from '../chem/chiral-flag';
 export { numberedLeft } from '../chem/polymer';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
@@ -137,7 +138,10 @@ export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, f
   const d = x?.doc ?? doc, ids = x?.ids ?? s.atoms;
   // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's
   // (engineMolfileOf): a racemate is the same library entry whichever way it was added)
-  return forFile ? molfileToKeep(d, ids, species, flagOwners, mols, repeatsToWrite(doc, s.atoms, x)) : toMolfile(d, ids, '', { species, enhanced: true }).molblock;
+  // (the chiral flags from the drawing, which the drawn-out copy has no shapes for: a Rac or Rel
+  // flag kept in the library's SMILES, so a racemate is not taken for one enantiomer)
+  const owners = flagOwners ?? (x ? flagOwnersOf(doc) : undefined);
+  return forFile ? molfileToKeep(d, ids, species, owners, mols, repeatsToWrite(doc, s.atoms, x)) : toMolfile(d, ids, '', { species, enhanced: true, ...(owners ? { flagOwners: owners } : {}) }).molblock;
 }
 
 /**
@@ -164,7 +168,9 @@ function drawnOut(doc: Doc, atoms: number[]): RepeatExpansion | null {
 
 /** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
 export function foundIn(doc: Doc, spot: Spot): Found[] {
-  return withSalts(doc, structuresIn(doc)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s) }));
+  // (not one with a numbered repeat group that can't be drawn out: its molfile is one unit of it,
+  // another compound, which would be found for that one)
+  return withSalts(doc, structuresIn(doc)).filter((s) => !numberedLeft(doc, s.atoms)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s) }));
 }
 
 /** The structures in a drawing's contents (a slide, a figure, a cell). */

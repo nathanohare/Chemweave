@@ -163,6 +163,27 @@ describe('a face given after the chair noted a group as no face given is kept', 
     doc.edit('Wedge', () => doc.updateBond(b.id, { display: 'wedge' }));
     expect(doc.bonds.get(b.id)!.faceGuessed).toBeUndefined();
   });
+
+  // (outside review of #1243)
+  it('a wedge or a hashed wedge drawn on the noted bond on the chair gives that face', () => {
+    // 1-ethenyl-2-methylcyclohexane with the methyl's centre given and the vinyl's not
+    const got = (['wedge', 'hashWedge'] as const).map((display) => {
+      const doc = drawn('C=CC1CCCC[C@H]1C');
+      const ring = ringOf(doc);
+      step(doc, ring, 'chair');
+      const b = [...doc.bonds.values()].find((x) => x.faceGuessed && x.order === 1)!;
+      expect(b).toBeTruthy();
+      const at = ring.includes(b.a1) ? b.a1 : b.a2;
+      doc.edit('Wedge', () => doc.updateBond(b.id, { a1: at, a2: at === b.a1 ? b.a2 : b.a1, display }));
+      const onChair = smilesOf(doc);
+      step(doc, ring, 'flat');
+      expect(smilesOf(doc), `${display}: flat as on the chair`).toBe(onChair);
+      return smilesOf(doc);
+    });
+    // (both centres given: the cis and the trans isomer, one for each look)
+    for (const smi of got) expect(smi.match(/@+/g)?.length, smi).toBe(2);
+    expect(got[0]).not.toBe(got[1]);
+  });
 });
 
 describe('the note on a single bond is saved', () => {

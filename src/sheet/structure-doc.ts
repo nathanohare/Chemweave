@@ -48,6 +48,6 @@ export function structureMolfile(contents: Contents, style: DocStyle, opts: { at
   // never the propane its drawn atoms alone are; one too large to draw out gives no answer, not one unit's)
   const m = drawnOutMolfile(d, d.atoms.keys(), opts.attachKinds ? { attachKinds: true } : {});
   if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}` };
-  if (m.repeatLeft) return { molblock: null, problem: 'The structure has a numbered repeat group too large to draw out', repeatLeft: true };
+  if (m.repeatLeft) return { molblock: null, problem: 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it)', repeatLeft: true };
   return { molblock: m.molblock };
 }

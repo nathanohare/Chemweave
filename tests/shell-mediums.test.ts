@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
 import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
-import { REPEAT_LEFT_NAME } from '../src/chem/polymer';
+import { REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
+import { bracketsAround } from '../src/objects';
 import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached';
 import { captionReading } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
@@ -73,7 +74,7 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
       chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, drawnOutMolfile, REPEAT_LEFT_NAME, sameDrawing: () => ({ left: () => false }),
-      namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc,
+      namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, repeatGroups, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
       nameOf: async () => {
         if (edit === true) doc.edit('N', () => doc.updateAtom(o, { z: 7 }));
@@ -106,6 +107,22 @@ describe('Structure to Name gives no name to a structure edited while it was nam
       return { chain, me, bond: doc.addBond(chain[1], me, 1).id };
     });
     const r = run((d) => d.edit('move', () => { d.removeBond(bond); d.addBond(chain[2], me, 1); }), { doc, o: me, frag: doc.fragmentOf(me) });
+    await r.go();
+    expect(r.doc.captions.size).toBe(0);
+  });
+  // (outside review of #1243)
+  it('a repeat group count changed while the namer runs: no name is added', async () => {
+    // CH3–[CH2]4–CH3 (hexane) made CH3–[CH2]6–CH3 (octane): the same atoms and bonds
+    const doc = new Doc();
+    const { mid, label } = doc.edit('hexane', () => {
+      const chain = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? -L / 2 : 0, 6).id);
+      for (let i = 1; i < 3; i++) doc.addBond(chain[i - 1], chain[i], 1);
+      const [l, r] = bracketsAround({ x1: L * 0.5, y1: -L, x2: L * 1.5, y2: L * 0.5 }, 'square');
+      doc.addShape(l);
+      return { mid: chain[1], label: doc.addShape({ ...r, repeat: '4' }).id };
+    });
+    expect(repeatGroups(doc).map((g) => g.inner.length)).toEqual([1]);
+    const r = run((d) => d.edit('count', () => d.updateShape(label, { repeat: '6' })), { doc, o: mid, frag: doc.fragmentOf(mid) });
     await r.go();
     expect(r.doc.captions.size).toBe(0);
   });

@@ -294,6 +294,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
     // read each bond as the axial or equatorial bond it lies nearest, and take that bond's face
     const n = normalOf(fit.pos.map((p) => shape.xyz[p]));
     const c = Math.cos(-fit.turn), s = Math.sin(-fit.turn);
+    const pageFace = Math.sign(normalOf(vr.ring.map((id): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; }))[2]) || 1;
     for (const i of [0, 1, 2, 3, 4, 5]) {
       const here = vr.subs.filter((x) => x.at === vr.ring[i]);
       const stubs = shape.stubs[fit.pos[i]];
@@ -313,7 +314,16 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
         out.set(here[1].first, faceOf(1 - k));
       }
       // a wavy bond from the ring atom: either face (the configuration is not given)
-      for (const x of here) { const b = doc.bonds.get(x.bond)!; if (unknownFrom(doc, b, vr.ring[i]) || b.faceGuessed) out.set(x.first, 0); }
+      for (const x of here) {
+        const b = doc.bonds.get(x.bond)!;
+        if (unknownFrom(doc, b, vr.ring[i]) || b.faceGuessed) { out.set(x.first, 0); continue; }
+        // a group starting with a double bond (vinyl, acyl, carboxyl), whose place the chair took
+        // with no face given, given its face by a wedge drawn on its bond since: the wedge says the
+        // face, as on the flat ring (toward the reader is the face the ring is seen from), not the
+        // place the chair happened to put it in
+        const sense = b.order === 1 && nextToDouble(doc, x.first) ? wedgeFrom(doc, b, vr.ring[i]) : 0;
+        if (sense) out.set(x.first, (sense * pageFace) as Face);
+      }
     }
     return out;
   }
