@@ -13,10 +13,13 @@ const put = (k: string, v: string | null): void => { try { if (v === null) local
 export function nmrAutoPredict(): boolean { return get('ci-nmr-auto') === '1'; }
 export function setNmrAutoPredict(v: boolean): void { put('ci-nmr-auto', v ? '1' : '0'); }
 
+/** Whether a typed or stored end of a range is a ppm number: no hexadecimal, octal or binary one ("0x10" is 16 to Number). */
+const asPpm = (t: string | null): number => (t === null || t.trim() === '' || /^\s*[-+]?0[xXoObB]/.test(t) ? NaN : Number(t));
+
 export function nmrRange(nuc: RangeNucleus): { lo: number; hi: number } {
-  const lo = Number(get(`ci-nmr-${nuc}-lo`)), hi = Number(get(`ci-nmr-${nuc}-hi`));
+  const lo = asPpm(get(`ci-nmr-${nuc}-lo`)), hi = asPpm(get(`ci-nmr-${nuc}-hi`));
   const d = DEFAULT_RANGE[nuc];
-  const okLo = get(`ci-nmr-${nuc}-lo`) !== null && Number.isFinite(lo), okHi = get(`ci-nmr-${nuc}-hi`) !== null && Number.isFinite(hi);
+  const okLo = Number.isFinite(lo), okHi = Number.isFinite(hi);
   const r = { lo: okLo ? lo : d.lo, hi: okHi ? hi : d.hi };
   return r.hi > r.lo && Math.abs(r.lo) <= MAX_PPM && Math.abs(r.hi) <= MAX_PPM ? r : { ...d };
 }
@@ -26,8 +29,8 @@ export const MAX_PPM = 1000;
  *  first number isn't lower than the second; 'far': an end is more than MAX_PPM from 0, Infinity
  *  ("1e400") included), so a range with two problems says both. Empty when it can be kept. */
 export function nmrRangeProblems(lo: string, hi: string): ('number' | 'order' | 'far')[] {
-  // (an empty box is 0 to Number, so it is read as missing first; only NaN is no number)
-  const ends = [lo, hi].map((t) => (t.trim() === '' ? NaN : Number(t)));
+  // (an empty box is 0 to Number, so it is read as missing first, and so is "0x10" (16 to Number: a hexadecimal, octal or binary number is no ppm value); only NaN is no number)
+  const ends = [lo, hi].map(asPpm);
   const out: ('number' | 'order' | 'far')[] = [];
   if (ends.some(Number.isNaN)) out.push('number');
   else if (ends[0] >= ends[1]) out.push('order');
