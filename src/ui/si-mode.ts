@@ -72,7 +72,7 @@ import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLa
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
-import { LiveSiError, READ_ONLY_LIVE, changeLabel, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
+import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { SiRichBox } from './si-rich';
 import { SiTableEditor } from './si-table';
@@ -7827,10 +7827,14 @@ export class SiMode {
       molblock = m.molblock;
       molNotes = m.notes ?? [];
     } else if (got.kind === 'text' && got.text.includes('M  END')) {
+      // (an atom list is a query with no formula, refused as the Live Link refuses one; other query
+      // features the reader narrows are said after it is in)
+      const q = pastedMolfileQueries(got.text);
+      if (q.refused) { this.host.flash(q.refused, 8000); return; }
       const contents = this.host.contentsOf(got.text);
       const m = contents ? this.host.molfileOf(contents) : null;
       molblock = m?.molblock ?? null;
-      molNotes = m?.notes ?? [];
+      molNotes = [...q.notes, ...(m?.notes ?? [])];
     }
     if (!molblock) { this.host.flash('The clipboard has no structure. Copy one in ChemDraw or Chemweave first, then paste.', 6000); return; }
     if (p.hasStructure(c)) {

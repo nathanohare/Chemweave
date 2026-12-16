@@ -16,7 +16,7 @@ import { parseAdduct } from './chem';
 import { parseNumber, type SiWarning } from './checks';
 import { displayId, normalizeId, type IdReport } from './compound-ids';
 import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
-import { readMolfile } from '../io/chem-formats';
+import { countQueries, queryNotes, readMolfile } from '../io/chem-formats';
 import { v2000Counts } from '../chem/engine-guard';
 import { elementNumber } from '../chem/elements';
 import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
@@ -463,6 +463,21 @@ export function molfileProblems(text: string): string[] {
   const odd = [...new Set(atoms.map((x) => x.sym).filter((sym) => !elementNumber(sym) && !GENERIC_ATOM.test(sym)))];
   if (odd.length) return [`Structure: ${listed(odd.map((x) => `"${x}"`))} ${odd.length === 1 ? 'is not an element' : 'are not elements'} or a generic atom (R, X…).`];
   return [];
+}
+
+/**
+ * A molfile pasted as a compound's structure (si-mode.ts Paste Structure), as the reader takes it:
+ * `refused` when it has an atom list ([C,N], NOT [C,N] or an empty one), a query with no formula,
+ * which the reader would narrow to one atom, as molfileProblems refuses one for the Live Link;
+ * `notes` for its other query features the reader narrows (query bonds, query atom properties).
+ */
+export function pastedMolfileQueries(text: string): { refused: string | null; notes: string[] } {
+  let mol: ReturnType<typeof readMolfile> = null;
+  try { mol = readMolfile(text); } catch { mol = null; }
+  if (!mol) return { refused: null, notes: [] };
+  const n = countQueries(mol, {});
+  if (n.queryAtoms || n.queryNotLists || n.queryEmptyLists) return { refused: 'The copied structure has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).', notes: [] };
+  return { refused: null, notes: queryNotes(n).map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`) };
 }
 
 function planStructure(ctx: LiveSiContext, c: SiCompound, value: unknown, replace: boolean): Planned {
