@@ -339,12 +339,12 @@ describe('NMR panel ▸ confidence marks and the Spectrum window', () => {
   });
 
   it('refuses a typed range end more than 1000 ppm from zero, and widens no further for a far shift', async () => {
-    const { nmrRangeProblem, rangeFor, MAX_PPM } = await later('ui/nmr-settings');
+    const { nmrRangeProblems, rangeFor, MAX_PPM } = await later('ui/nmr-settings');
     expect(MAX_PPM).toBe(1000);
-    expect(nmrRangeProblem('-0.5', '2000')).toBe('far');
-    expect(nmrRangeProblem('5000', '6000')).toBe('far');
-    expect(nmrRangeProblem('10', '-0.5')).toBe('order');
-    expect(nmrRangeProblem('-0.5', '12')).toBeNull();
+    expect(nmrRangeProblems('-0.5', '2000')).toEqual(['far']);
+    expect(nmrRangeProblems('5000', '6000')).toEqual(['far']);
+    expect(nmrRangeProblems('10', '-0.5')).toEqual(['order']);
+    expect(nmrRangeProblems('-0.5', '12')).toEqual([]);
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
     expect(rangeFor('1H', [7.2, 1e9])).toEqual({ lo: -0.5, hi: 1000 });
     expect(rangeFor('13C', [-1e9])).toEqual({ lo: -1000, hi: 200 });

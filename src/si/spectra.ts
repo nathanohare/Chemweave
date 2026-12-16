@@ -328,7 +328,7 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
   for (const r of fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []) {
     if (!r || typeof r !== 'object' || (r as Json).nucleus !== nucleus) continue;
     const text = parseMarkup(String((r as Json).text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
-    const freq = /(\d{2,4}(?:\.\d+)?)\s*MHz/.exec(text);
+    const freq = /(\d{2,4}(?:\.\d+)?)\s*MHz/i.exec(text);
     const solvent = findSolvent(text);
     // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
     if (!freq && !solvent) continue;

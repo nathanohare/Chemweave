@@ -16,23 +16,23 @@
 // ---------------------------------------------------------------- solvents
 import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
-import { compactMultiplicity, peakCount } from '../chem/nmr/peak-details';
+import { peakCount, peakMultiplicity } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
   CDCl3: ['cdcl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'cdcl3-d'],
-  'DMSO-d6': ['dmso-d6', 'd6-dmso', '(cd3)2so', 'cd3socd3', 'dimethylsulfoxide-d6', 'dimethylsulphoxide-d6', 'dmso'],
-  CD3OD: ['cd3od', 'methanol-d4', 'methanol-d', 'd4-methanol', 'meod', 'meod-d4', 'd4-meoh', 'meoh-d4', 'd4-meod', 'cd3od-d4'],
-  'acetone-d6': ['acetone-d6', 'd6-acetone', '(cd3)2co', 'cd3cocd3'],
-  C6D6: ['c6d6', 'benzene-d6', 'd6-benzene'],
-  CD2Cl2: ['cd2cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylenechloride-d2', 'dcm-d2', 'd2-dcm'],
-  CD3CN: ['cd3cn', 'acetonitrile-d3', 'd3-acetonitrile', 'mecn-d3', 'd3-mecn'],
+  'DMSO-d6': ['dmso-d6', 'd6-dmso', '(cd3)2so', 'cd3socd3', 'dimethylsulfoxide-d6', 'dimethylsulphoxide-d6', 'dmso', '[d6]dmso'],
+  CD3OD: ['cd3od', 'methanol-d4', 'd4-methanol', 'meod', 'meod-d4', 'd4-meoh', 'meoh-d4', 'd4-meod', 'cd3od-d4', '[d4]methanol'],
+  'acetone-d6': ['acetone-d6', 'd6-acetone', '(cd3)2co', 'cd3cocd3', '[d6]acetone'],
+  C6D6: ['c6d6', 'benzene-d6', 'd6-benzene', '[d6]benzene'],
+  CD2Cl2: ['cd2cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylenechloride-d2', 'dcm-d2', 'd2-dcm', '[d2]dichloromethane'],
+  CD3CN: ['cd3cn', 'acetonitrile-d3', 'd3-acetonitrile', 'mecn-d3', 'd3-mecn', '[d3]acetonitrile'],
   D2O: ['d2o', 'deuteriumoxide'],
-  'THF-d8': ['thf-d8', 'd8-thf', 'tetrahydrofuran-d8', 'c4d8o'],
-  'toluene-d8': ['toluene-d8', 'd8-toluene', 'c7d8', 'c6d5cd3'],
+  'THF-d8': ['thf-d8', 'd8-thf', 'tetrahydrofuran-d8', 'c4d8o', '[d8]thf'],
+  'toluene-d8': ['toluene-d8', 'd8-toluene', 'c7d8', 'c6d5cd3', '[d8]toluene'],
   CD3NO2: ['cd3no2', 'nitromethane-d3'],
-  'pyridine-d5': ['pyridine-d5', 'd5-pyridine', 'c5d5n'],
+  'pyridine-d5': ['pyridine-d5', 'd5-pyridine', 'c5d5n', '[d5]pyridine'],
 };
 /** Every spelling → its solvent's usual name ("meod" → "CD3OD"). */
 const ALIASES = new Map<string, string>(Object.entries(SOLVENT_NAMES).flatMap(([name, list]) => list.map((a) => [a, name] as [string, string])));
@@ -99,17 +99,16 @@ export interface Peak {
   /** What was in the brackets: "m, 5H" / "d, J = 8.3 Hz, 1H" / "2C". */
   details: string;
 }
-export const multiplicity = (p: Peak): string => {
-  const first = p.details.split(',')[0].trim();
-  return (compactMultiplicity(first) || first).toLowerCase();
-};
+// (the part that is a multiplicity wherever it stands, as Check NMR Data reads it: "(9H, s)", "(2H, d,
+// J = 8 Hz)", "(1H, broad s)" is "br s"; with none, '')
+export const multiplicity = (p: Peak): string => peakMultiplicity(p.details);
 export const integration = (p: Peak): number | null => peakCount(p.details, 'H');
 
 const num = (t: string): number => Number(t.replace('−', '-'));
 
 /** The spectrometer frequency a report gives ("400 MHz"), or null. */
 export function frequency(text: string): number | null {
-  const m = /(\d{2,4}(?:\.\d+)?)\s*MHz/.exec(text);
+  const m = /(\d{2,4}(?:\.\d+)?)\s*MHz/i.exec(text);
   return m ? Number(m[1]) : null;
 }
 
@@ -194,7 +193,7 @@ export function peaks(text: string): Peak[] {
 // A value followed by ":" and a digit is a ratio ("30:1"), not a coupling.
 // (J_LABEL, J_SPACE and J_VALUE are literals: this joins their fixed sources, nothing from text)
 const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
-const COUPLING = notAfter(new RegExp(`J(?:([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*Hz)?)*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
+const COUPLING = notAfter(new RegExp(`J(?:([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?)*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */

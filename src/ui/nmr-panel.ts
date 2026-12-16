@@ -21,7 +21,7 @@ import { knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
-import { fixedText } from './minus-text';
+import { fixedText, plainFixed } from './minus-text';
 import { upgradeInfoIcons } from './info-tip';
 
 export const NMR_SOLVENTS = ['CDCl3', 'DMSO-d6', 'CD3OD', 'C6D6', 'acetone-d6', 'CD2Cl2', 'CD3CN', 'D2O'] as const;
@@ -32,6 +32,15 @@ export const NMR_SOLVENT_LABEL: Record<NmrSolvent, string> = {
 };
 /** A solvent's on-screen name (an unknown id is shown as it is). */
 export const solventLabel = (id: string): string => (NMR_SOLVENT_LABEL as Record<string, string>)[id] ?? id;
+/** Any solvent's name with its digits after a letter as subscripts (CD3NO2 is CD₃NO₂), for a message about one the prediction doesn't list. */
+const subscripted = (id: string): string => solventLabel(id).replace(/([A-Za-z])(\d+)/g, (_w, l: string, d: string) => l + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
+/** What to tell when a pasted list's solvent is not the one the prediction is for (undefined when they match):
+ *  to select it above only when it is one of the solvents the prediction can use. */
+export function solventNote(listSolvent: string | undefined, predicted: string): string | undefined {
+  if (!listSolvent || listSolvent.toLowerCase() === predicted.toLowerCase()) return undefined;
+  const advice = (NMR_SOLVENTS as readonly string[]).includes(listSolvent) ? `Select ${solventLabel(listSolvent)} above so they match.` : `The prediction can't use ${subscripted(listSolvent)}.`;
+  return `The list is in ${subscripted(listSolvent)}; the prediction is for ${solventLabel(predicted)}. ${advice}`;
+}
 const SUPS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /** A nucleus as written on screen, its mass number raised: 1H → ¹H, 13C → ¹³C. */
 export const nucLabel = (n: string): string => n.replace(/^\d+/, (d) => [...d].map((c) => SUPS[Number(c)]).join(''));
@@ -305,7 +314,7 @@ function mergedH(rows: NmrRow[]): { v: number; n: number; k: number[]; m: string
   for (const h of hs) {
     const last = merged[merged.length - 1];
     // (as printed: -0.004 and 0.004 both print 0.00, so they are one signal, not "-0.00" and "0.00")
-    const shown = (x: number) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
+    const shown = (x: number) => plainFixed(x, 2);
     if (last && shown(last.v) === shown(h.v)) { last.n += h.n; last.k.push(...h.k); if (last.m !== h.m) last.m = last.m || h.m ? 'm' : ''; } else merged.push({ ...h, k: [...h.k] });
   }
   return merged;
@@ -330,8 +339,8 @@ export function siText(rows: NmrRow[], solvent: string, mhz = 400): string {
   const merged = mergedH(rows);
   const cs = rows.filter((r) => r.c13).map((r) => r.c13!.value).sort((a, b) => b - a);
   const c = Math.round(mhz / 3.97);
-  const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => e.v.toFixed(1)).join(', ')}`).join('');
-  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${(Math.abs(h.v) < 0.005 ? 0 : h.v).toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
+  const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => plainFixed(e.v, 1)).join(', ')}`).join('');
+  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${plainFixed(h.v, 2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => plainFixed(v, 1)).join(', ')}${x}.`;
 }
 
 interface Item { molblock: string; map: number[]; notes?: string[] }
@@ -823,7 +832,7 @@ export class NmrPanel {
       const solvent = list.solvent ?? this.solvent;
       const known = await knownPeaks(solvent, list.nuc, await this.host.importedTables?.().catch(() => null) ?? null);
       const res = checkData(list, rows, known);
-      const note = list.solvent && list.solvent.toLowerCase() !== this.solvent.toLowerCase() ? `The list is in ${solventLabel(list.solvent)}; the prediction is for ${solventLabel(this.solvent)}. Select ${solventLabel(list.solvent)} above so they match.` : undefined;
+      const note = solventNote(list.solvent, this.solvent);
       made.set(list.nuc, { list, res, pred: rows, rowIdx, basis: s.rows, note });
     }
     // (a newer prediction of this structure came meanwhile: its own check follows)
@@ -1145,9 +1154,9 @@ export class NmrPanel {
           }
           // shifts: δC by the atom, δH beyond it (stacked under δC when the label points sideways)
           const labels: { text: string; colour: string; bold: boolean }[] = [];
-          if (c13) labels.push({ text: c13.value.toFixed(1), colour: '#555555', bold: false });
-          if (row.x) labels.push({ text: row.x.value.toFixed(1), colour: '#555555', bold: false });
-          if (row.h1 && row.hCount && !row.exch) labels.push({ text: row.h1.value.toFixed(2) + (row.pair === 'hi' && row.lo !== undefined ? `/${row.lo.toFixed(2)}` : ''), colour: accent, bold: true });
+          if (c13) labels.push({ text: fixedText(c13.value, 1), colour: '#555555', bold: false });
+          if (row.x) labels.push({ text: fixedText(row.x.value, 1), colour: '#555555', bold: false });
+          if (row.h1 && row.hCount && !row.exch) labels.push({ text: fixedText(row.h1.value, 2) + (row.pair === 'hi' && row.lo !== undefined ? `/${fixedText(row.lo, 2)}` : ''), colour: accent, bold: true });
           if (!labels.length) return;
           const side = Math.abs(ux) > 0.6;
           const at = labels.map((_, j) => side
