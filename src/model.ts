@@ -1267,6 +1267,12 @@ export interface OrbitalTag {
   flip?: boolean;
   colours?: [string, string];
   part: number;
+  /**
+   * Which orbital the part belongs to: the same number on every part of one orbital, a different one
+   * on each orbital in the drawing (new in a copy: freshGroups). Not set in a file written before it
+   * was kept, where the parts' order and numbers tell (chem/orbitals.ts orbitalParts).
+   */
+  id?: number;
 }
 
 /** Lines or dots over a fill (Style panel > Pattern). */
@@ -2076,6 +2082,12 @@ export class Doc {
   centresOf = new Map<number, number[]>();
   /** Incremented on every change; the renderer and analysis use it to know when to redo work. */
   version = 0;
+  /**
+   * How many times restoreVersion has put `version` back: a memo kept outside the drawing by its
+   * version keys on this too, as the same version number can then come round again for a
+   * different drawing.
+   */
+  restores = 0;
   /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
   amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
@@ -2211,6 +2223,7 @@ export class Doc {
    */
   restoreVersion(version: number): void {
     this.version = version;
+    this.restores++;
     this.boundsMemo = null;
     this.nhMemo = null;
     this.longMemo = null;
@@ -2893,6 +2906,7 @@ export class Doc {
     // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
     // chair's; a recolor or another change that leaves its look keeps it)
     if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;
+    if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);

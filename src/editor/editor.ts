@@ -53,7 +53,7 @@ import { dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
-import { extractDrawing, insertDrawing } from '../io/clipboard';
+import { copyWasRefused, extractDrawing, insertDrawing } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
@@ -2576,15 +2576,18 @@ export class Editor {
       else doc.updateBond(id, { order: b.order === 1 ? 2 : b.order === 2 ? 3 : 1, dpos: 'auto' });
     } else if (t.order === 2) {
       // (a double bond tool with its own second line, dashed or bold, gives the bond that line)
-      if (b.order !== 2 || b.line2 !== t.line2) doc.updateBond(id, { order: 2, display: 'solid', line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}) });
+      // (a bond drawn as a double for a ChemDraw order this program has none for, 2.5, becomes a plain
+      // double bond: the order chosen by hand replaces the file's; coordinators #1065, from #1002)
+      if (b.order !== 2 || b.line2 !== t.line2 || b.fileOrder) doc.updateBond(id, { order: 2, display: 'solid', line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
       else {
         const next: Record<string, Bond['dpos']> = { auto: 'center', center: 'right', right: 'left', left: 'auto' };
         doc.updateBond(id, { dpos: next[b.dpos] });
       }
     } else if (t.order === 3) {
-      doc.updateBond(id, { order: 3, display: 'solid' });
+      doc.updateBond(id, { order: 3, display: 'solid', ...(b.fileOrder ? { fileOrder: undefined } : {}) });
     } else if (t.order === 4) {
-      doc.updateBond(id, { order: b.order === 4 ? 1 : 4, display: 'solid' });
+      // (a 4.5 to 6 shown as quadruple: the first click makes it a plain quadruple bond)
+      doc.updateBond(id, { order: b.order === 4 && !b.fileOrder ? 1 : 4, display: 'solid', ...(b.fileOrder ? { fileOrder: undefined } : {}) });
     } else if (t.display === 'dative') {
       // the arrow points away from the atom nearer the click; clicking a dative bond reverses it
       if (b.display === 'dative') doc.updateBond(id, { a1: b.a2, a2: b.a1 });
@@ -8425,6 +8428,8 @@ export class Editor {
       }
       const patch = { ...SET[act] };
       if (patch.dpos && b.order !== 2) patch.order = 2;
+      // (an order chosen by hand replaces a ChemDraw order kept from the file, even the one it is shown as)
+      if (patch.order !== undefined && b.fileOrder) patch.fileOrder = undefined;
       doc.updateBond(id, patch);
       // (a dashed or bold second line goes with the double bond: it doesn't come back with a later Double key)
       dropSecondLine(doc, id);
@@ -8724,6 +8729,8 @@ export class Editor {
     });
     box.addEventListener('paste', (e) => {
       e.preventDefault();
+      // (after a refused copy of a drawing the text on the clipboard is older than the copy: not pasted)
+      if (copyWasRefused()) { this.onNotice('There is no text to paste: the drawing copied last has none.'); return; }
       const t = (e.clipboardData?.getData('text/plain') ?? '').replace(/\s+/g, ' ').trim();
       if (t) document.execCommand('insertText', false, t);
     });
@@ -9369,6 +9376,7 @@ export class Editor {
       defaultFont: base?.font ?? st.captionFont,
       redraw: () => this.requestOverlay(),
       enterFinishes: () => this.enterFinishesText(c?.ph ? 'other' : 'text'),
+      refused: (message: string) => this.onNotice(message),
       // a text box on a slide or design page shows its own frame and handles
       framed: this.textFirst && !!c,
     };
@@ -9713,6 +9721,7 @@ export class Editor {
       defaultFont: this.doc.style.captionFont,
       redraw: () => this.requestOverlay(),
       enterFinishes: () => this.enterFinishesText('other'),
+      refused: (message: string) => this.onNotice(message),
       hint: 'Enter: new line · Esc: done',
       around: () => shapeBox(doc.shapes.get(id) ?? s),
     };
@@ -9815,6 +9824,7 @@ export class Editor {
       defaultFont: this.doc.style.captionFont,
       redraw: () => this.requestOverlay(),
       enterFinishes: () => this.enterFinishesText('other'),
+      refused: (message: string) => this.onNotice(message),
       hint: typeof part === 'string' ? 'Enter: new paragraph · Esc: done' : 'Tab: next cell · Shift+Tab: back · Enter: new line · Esc: done',
       around: () => { const cur = doc.shapes.get(id); return cur ? this.r.tableBox(cur) : this.r.tableBox(s); },
       typed: (rich: { runs: Caption['runs']; paras?: Caption['paras'] }) => {
