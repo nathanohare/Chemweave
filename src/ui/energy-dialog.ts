@@ -378,9 +378,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       $<HTMLElement>('[data-q=overall]').textContent = `Overall ${q}`;
       spanModeBtn.textContent = `📏 + ${q} Span`;
       // (a span being picked names the quantity in its banner too: written again, at the step it is on)
-      if (spanModeBtn.getAttribute('aria-pressed') === 'true') {
-        stageBanner.textContent = stageBanner.textContent!.startsWith('Click target') ? `Click target state to add ${q} span (Esc to cancel)` : `Click starting state on the plot to measure ${q} span (Esc to cancel)`;
-      }
+      if (spanMode) stageBanner.textContent = spanBannerText();
       $<HTMLInputElement>('[name=f-yTitle]').placeholder = `as the axis says (${q}, ${$<HTMLSelectElement>('select[name=unit]').value})`;
     };
     const stageWrap = $<HTMLElement>('.energy-canvas-wrap');
@@ -474,6 +472,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     let activeCol = 0;
     let spanMode = false;
     let spanFrom: number | null = null;
+    /** What the banner says while a span is being picked: the step it is at (the starting state, then the target) and the axis quantity as chosen now. */
+    const spanBannerText = () => spanFrom === null
+      ? `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`
+      : `Click target state to add ${qName()} span (Esc to cancel)`;
 
     const clampSelection = () => {
       if (!paths.length) lastJ = 0;
@@ -1010,7 +1012,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       stageWrap.classList.toggle('is-span-mode', spanMode);
       if (spanMode) {
         stageBanner.hidden = false;
-        stageBanner.textContent = `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`;
+        stageBanner.textContent = spanBannerText();
       } else {
         stageBanner.hidden = true;
         stageBanner.textContent = '';
@@ -1608,13 +1610,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           activeCol = hitCol;
           spanFrom = hitCol;
           stageBanner.hidden = false;
-          stageBanner.textContent = `Click target state to add ${qName()} span (Esc to cancel)`;
+          stageBanner.textContent = spanBannerText();
           syncPathBar();
           syncInspector();
           renderOverlay();
         } else if (hitCol === spanFrom) {
           spanFrom = null;
-          stageBanner.textContent = `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`;
+          stageBanner.textContent = spanBannerText();
           renderOverlay();
         } else {
           if (!brackets.some((b) => b.path === lastJ && b.from === spanFrom && b.to === hitCol)) {

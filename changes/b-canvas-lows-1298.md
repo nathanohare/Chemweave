@@ -1,7 +1,10 @@
-Fixed: Canvas: the pen (Sketch) now passes through the structures of a hidden or locked figure, such as a Newman projection or energy diagram: a circle in its ring no longer makes it aromatic, a letter written on its atom no longer labels it, and a scribble no longer erases it.
+Fixed: Canvas: the pen (Sketch) now passes through the structures of a hidden or locked figure, such as a Newman projection or energy diagram: a circle in its ring no longer makes it aromatic and a scribble no longer erases it. A letter written on a hidden figure's atom makes a new atom; on a locked figure's atom it does nothing and says so.
 Fixed: Canvas: a bond, chain or template drawn near an atom of a hidden or locked figure no longer joins that atom; it makes a new one.
 Fixed: Canvas: the dashed Variable Attachment circles are no longer drawn on the ring of a hidden or locked figure.
-Fixed: Canvas: Draw Next Intermediate, when two or more new bonds bring a structure alongside another one (a cycloaddition or a carbene addition), now also keeps it clear of a third structure in the step, not only the one it joins.
-Fixed: Canvas: Draw Next Intermediate now finds the lone pair an arrow starts from when Settings sets a wide gap between the arrow tail and its origin, so the pair the arrow used is the one that goes.
-Fixed: Canvas: Animate Reaction says that the pairs that fit are kept when only some of a saved pairing is left out (a shift naming an atom of the other structure), instead of saying the step is paired automatically.
-Fixed: Canvas: in the Energy Diagram window, the banner shown while a span is being picked now names the new axis quantity when it is changed in the middle.
+Fixed: Canvas: Draw Next Intermediate, when two or more new bonds bring a structure alongside another one (a cycloaddition or a carbene addition), now also keeps it off a third structure in the step where there is room, and takes the side that runs into it less, instead of leaving the new bond long.
+Fixed: Canvas: Draw Next Intermediate finds the lone pair an arrow starts from whatever gap Settings sets now, so an arrow drawn with a wide gap between its tail and the pair still uses that pair; Clean Up Arrow recognizes such a tail too.
+Fixed: Canvas: the Animate window says that the rest of a saved pairing is kept only when some saved pair, shift or slide was used; when the only saved entry was left out, it says the step is paired automatically.
+Fixed: Canvas: in the Energy Diagram window, the banner shown while a span is being picked now names the new axis quantity when it is changed in the middle, at either step.
+Fixed: Canvas: with Lock Structures on, ink drawn over a hidden figure or a hidden ChemDraw object is no longer refused with "Structures are locked"; it is not drawn, so it is not in the way.
+Fixed: Canvas: a lone pair, charge sign, radical dot or chiral flag put beside an atom of a hidden or locked figure is no longer stuck to it, and deleting a loose sign or dot beside one no longer changes that atom's charge or radical.
+Fixed: Canvas: a new bond or template no longer makes room for the atoms of a hidden figure, which are not drawn.

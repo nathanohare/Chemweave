@@ -444,7 +444,7 @@ export class AnimateDialog {
         if (t?.reflected) row.append(el('div', 'animate-error', 'The two 3-D structures are mirror images, so no rotation maps one to the other; this rotation is the closest match.'));
       }
       row.append(head, facts);
-      if (s.error) row.append(el('div', 'animate-error', s.kind === 'turn' && !s.turn && !s.kept ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : s.kept ? `${s.error} The pairs that fit are kept, and the other atoms are paired automatically.` : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
+      if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : s.kept ? `${s.error} The rest of the saved pairing is kept, and the other atoms are paired automatically.` : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
       this.stepsList.append(row);
     });
   }
@@ -710,7 +710,7 @@ export class AnimateDialog {
       morphs.forEach((_, i) => keepMorph(this.hooks, this.plan, i, this.morphs[i]));
     });
     this.rebuild();
-    const bad = this.steps.filter((s) => s.error).length;
+    const bad = this.steps.filter((s) => s.error && !s.kept).length;
     this.say(bad ? `Read ${got.name}, but ${bad} step${bad > 1 ? 's' : ''} could not use it.` : `Read the pairing from ${got.name}.`, bad > 0);
   }
 

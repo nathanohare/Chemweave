@@ -5,7 +5,7 @@
 import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
 import { tablePosition } from './elements';
-import { atomPickable } from '../editor/frames';
+import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
 /** New atoms closer than this fraction of a bond length to an existing atom join it. */
@@ -113,7 +113,8 @@ export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>): Ato
 function crowding(doc: Doc, p: Vec, L: number, ignore: Set<number>): number {
   let c = 0;
   for (const a of doc.atomsNear(p, L * 0.9)) {
-    if (ignore.has(a.id)) continue;
+    // (an atom that isn't drawn, a hidden figure's, takes no room)
+    if (ignore.has(a.id) || !atomDrawn(doc, a.id)) continue;
     c += 1 - dist(a, p) / (L * 0.9);
   }
   return c;
