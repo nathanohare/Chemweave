@@ -39,7 +39,6 @@ export function countText(text: string): TextCounts {
 
 export const addCounts = (a: TextCounts, b: TextCounts): TextCounts => ({ words: a.words + b.words, chars: a.chars + b.chars, charsWithSpaces: a.charsWithSpaces + b.charsWithSpaces, paras: a.paras + b.paras });
 
-const textOf = (runs: TextRun[], view?: ReviewView) => runs.map((r) => (r.obj !== undefined || (view && goneInView(r, view)) ? '' : r.text)).join('');
 
 /**
  * The text as counted: figures and other objects left out, and each table cell's text (of
@@ -89,7 +88,7 @@ export function countDocument(t: Pick<DocText, 'runs' | 'objects'>, extras: bool
   for (const id of usedObjects(t)) {
     if (hidden.has(id)) continue;
     const o = t.objects[id];
-    if (o?.kind === 'textbox' || o?.kind === 'note') out = addCounts(out, countText(textOf(o.runs, view)));
+    if (o?.kind === 'textbox' || o?.kind === 'note') out = addCounts(out, countText(countedText(o.runs, t.objects, view)));
   }
   return out;
 }

@@ -24,7 +24,7 @@ import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/
 import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
-import { zipHas } from './io/ooxml';
+import { PASSWORD_NOTE, passwordProtected, zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
 import { networkPath } from './io/path-name';
 import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
@@ -821,6 +821,8 @@ export class Workspace {
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file, at);
       // (by name too: a Word or PowerPoint macro file or template with a password is a compound file, not a ZIP, and a damaged one is no Word file inside)
       else if (ext === 'docx' || DOC_OPEN_ONLY.includes(ext) || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file, at);
+      // (one with a password to open, named as something else: said so, not read as a drawing)
+      else if (passwordProtected(bytes)) throw new Error(PASSWORD_NOTE);
       else if (ext === 'pptx' || SLIDES_OPEN_ONLY.includes(ext) || zip) ok = await this.openSlides(bytes, name, ref, at);
       else if (isPictureFile(bytes, ext)) {
         // (opened as a new drawing: the picture's place isn't its file, so not in Recent and no stamp)

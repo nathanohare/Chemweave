@@ -681,7 +681,13 @@ class RtfReader {
       else if (w === 'pnlvlbody' || w === 'pndec') this.setOuterList('number', true);
       return;
     }
-    if (st.dest === 'bkmk') return;
+    if (st.dest === 'bkmk') {
+      // (a bookmark's name: a \\u in it is its character, and what stands in for it is skipped)
+      if (w === 'uc') st.uc = n ?? 1;
+      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.chars(String.fromCharCode(code)); this.skipFallback(st.uc); }
+      else if (w === 'bin') this.skipBin(n);
+      return;
+    }
     // a style's own alignment in the stylesheet, kept for the paragraphs that name it
     // Normal's font and size (style 0, the one a paragraph with no \\sN has), which a plain header's text is shown in
     if (st.dest === 'stylesheet') {
@@ -1026,6 +1032,8 @@ class RtfReader {
       case 'leveltext': this.st.dest = 'leveltxt'; this.levelText = ''; return;
       case 'levelnumbers': this.st.dest = 'skip'; return;
       case 'bin': this.skipBin(n); return;
+      case 'uc': this.st.uc = n ?? 1; return;
+      case 'u': this.skipFallback(this.st.uc); return;
     }
   }
 

@@ -84,22 +84,36 @@ export function snapshotFolder(p: SiProject): SiFolder {
   return besideFile.get(p) ?? journalOf(p.folder)?.inner ?? p.folder;
 }
 
-/** The folder a project file (.chemsi) is in, when the project is one (where its snapshots go); null for a project folder. */
 /**
  * The snapshot's name for a project: beside a project file (.chemsi), the file's own name, which no
  * other project file in that folder can share (two projects with one title in one folder would
- * otherwise write over each other's snapshot); in a project folder, the project's title.
+ * otherwise write over each other's snapshot); in a project folder, the project's title. A file
+ * name that had to be cut or cleaned to be a snapshot's name gets a short mark of the whole name,
+ * so two names alike in their first 80 characters, or alike once cleaned, still differ.
  */
 export function snapshotNameOf(p: SiProject): string {
   const file = besideFile.has(p) ? p.file : null;
   if (file) {
     const base = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
     const stem = base.toLowerCase().endsWith('.chemsi') ? base.slice(0, -'.chemsi'.length) : base;
-    if (stem.trim()) return snapshotDocxName(stem);
+    if (stem.trim()) {
+      const name = snapshotDocxName(stem);
+      if (name === stem + SNAPSHOT_TAIL) return name;
+      const front = name.endsWith(SNAPSHOT_TAIL) ? name.slice(0, -SNAPSHOT_TAIL.length) : 'SI';
+      return `${front} ${nameMark(stem)}${SNAPSHOT_TAIL}`;
+    }
   }
   return snapshotDocxName(p.title);
 }
 
+/** Six letters and digits from a name (FNV-1a), to tell apart two names cut or cleaned alike. */
+function nameMark(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36).padStart(7, '0').slice(-6);
+}
+
+/** The folder a project file (.chemsi) is in, when the project is one (where its snapshots go); null for a project folder. */
 export function besideFolderOf(p: SiProject): SiFolder | null {
   return besideFile.get(p) ?? null;
 }
