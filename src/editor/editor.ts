@@ -2586,15 +2586,18 @@ export class Editor {
       else doc.updateBond(id, { order: b.order === 1 ? 2 : b.order === 2 ? 3 : 1, dpos: 'auto' });
     } else if (t.order === 2) {
       // (a double bond tool with its own second line, dashed or bold, gives the bond that line)
-      if (b.order !== 2 || b.line2 !== t.line2) doc.updateBond(id, { order: 2, display: 'solid', line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}) });
+      // (a bond drawn as a double for a ChemDraw order this program has none for, 2.5, becomes a plain
+      // double bond: the order chosen by hand replaces the file's; coordinators #1065, from #1002)
+      if (b.order !== 2 || b.line2 !== t.line2 || b.fileOrder) doc.updateBond(id, { order: 2, display: 'solid', line2: t.line2, ...(b.order !== 2 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
       else {
         const next: Record<string, Bond['dpos']> = { auto: 'center', center: 'right', right: 'left', left: 'auto' };
         doc.updateBond(id, { dpos: next[b.dpos] });
       }
     } else if (t.order === 3) {
-      doc.updateBond(id, { order: 3, display: 'solid' });
+      doc.updateBond(id, { order: 3, display: 'solid', ...(b.fileOrder ? { fileOrder: undefined } : {}) });
     } else if (t.order === 4) {
-      doc.updateBond(id, { order: b.order === 4 ? 1 : 4, display: 'solid' });
+      // (a 4.5 to 6 shown as quadruple: the first click makes it a plain quadruple bond)
+      doc.updateBond(id, { order: b.order === 4 && !b.fileOrder ? 1 : 4, display: 'solid', ...(b.fileOrder ? { fileOrder: undefined } : {}) });
     } else if (t.display === 'dative') {
       // the arrow points away from the atom nearer the click; clicking a dative bond reverses it
       if (b.display === 'dative') doc.updateBond(id, { a1: b.a2, a2: b.a1 });
@@ -8466,6 +8469,8 @@ export class Editor {
       }
       const patch = { ...SET[act] };
       if (patch.dpos && b.order !== 2) patch.order = 2;
+      // (an order chosen by hand replaces a ChemDraw order kept from the file, even the one it is shown as)
+      if (patch.order !== undefined && b.fileOrder) patch.fileOrder = undefined;
       doc.updateBond(id, patch);
       // (a dashed or bold second line goes with the double bond: it doesn't come back with a later Double key)
       dropSecondLine(doc, id);

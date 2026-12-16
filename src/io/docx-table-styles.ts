@@ -166,7 +166,7 @@ const TYPE_PART: Record<string, PartName> = {
   firstRow: 'firstRow', lastRow: 'lastRow', firstCol: 'firstCol', lastCol: 'lastCol', band1Horz: 'band1H', band2Horz: 'band2H', band1Vert: 'band1V', band2Vert: 'band2V',
 };
 
-function readPart(rpr: Element | null, tcpr: Element | null, borders: Element | null, a: Attr, on: (el: Element | null) => boolean): StylePart {
+function readPart(rpr: Element | null, tcpr: Element | null, borders: Element | null, a: Attr, on: (el: Element | null) => boolean, fillOf?: (shd: Element | null) => string | null): StylePart {
   const p: StylePart = {};
   const b = kid(rpr, 'b');
   if (b) p.bold = on(b);
@@ -174,7 +174,8 @@ function readPart(rpr: Element | null, tcpr: Element | null, borders: Element | 
   if (i) p.italic = on(i);
   const col = a(kid(rpr, 'color'));
   if (col && /^[0-9a-f]{6}$/i.test(col)) p.color = `#${col.toLowerCase()}`;
-  const fill = a(kid(tcpr, 'shd'), 'fill');
+  // (a theme colour (w:themeFill) too, which `fillOf` works out from the document's theme)
+  const fill = fillOf ? fillOf(kid(tcpr, 'shd')) : a(kid(tcpr, 'shd'), 'fill');
   if (fill && /^[0-9a-f]{6}$/i.test(fill)) p.fill = `#${fill.toLowerCase()}`;
   const bs = readBorders(borders, a);
   if (Object.keys(bs).length) p.borders = bs;
@@ -185,7 +186,7 @@ function readPart(rpr: Element | null, tcpr: Element | null, borders: Element | 
  * A Word table style read from styles.xml, its own settings over those of the styles it is
  * based on (`chain`, the first style first, the style itself last).
  */
-export function readTableStyle(id: string, name: string, chain: Element[], a: Attr, on: (el: Element | null) => boolean): TableStyleDef {
+export function readTableStyle(id: string, name: string, chain: Element[], a: Attr, on: (el: Element | null) => boolean, fillOf?: (shd: Element | null) => string | null): TableStyleDef {
   const parts: TableStyleDef['parts'] = {};
   const mergePart = (k: PartName, p: StylePart) => {
     if (!Object.keys(p).length) return;
@@ -193,11 +194,11 @@ export function readTableStyle(id: string, name: string, chain: Element[], a: At
     parts[k] = { ...was, ...p, ...(p.borders || was.borders ? { borders: { ...was.borders, ...p.borders } } : {}) };
   };
   for (const el of chain) {
-    mergePart('whole', readPart(kid(el, 'rPr'), kid(el, 'tcPr'), kid(el, 'tblPr', 'tblBorders') ?? kid(el, 'tcPr', 'tcBorders'), a, on));
+    mergePart('whole', readPart(kid(el, 'rPr'), kid(el, 'tcPr'), kid(el, 'tblPr', 'tblBorders') ?? kid(el, 'tcPr', 'tcBorders'), a, on, fillOf));
     for (const sp of kids(el, 'tblStylePr')) {
       const k = TYPE_PART[a(sp, 'type') ?? ''];
       if (!k) continue;
-      mergePart(k, readPart(kid(sp, 'rPr'), kid(sp, 'tcPr'), kid(sp, 'tcPr', 'tcBorders') ?? kid(sp, 'tblPr', 'tblBorders'), a, on));
+      mergePart(k, readPart(kid(sp, 'rPr'), kid(sp, 'tcPr'), kid(sp, 'tcPr', 'tcBorders') ?? kid(sp, 'tblPr', 'tblBorders'), a, on, fillOf));
     }
   }
   return { id, name, group: 'Custom', parts };
