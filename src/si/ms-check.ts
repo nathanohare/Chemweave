@@ -18,6 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
+import { avoidDeviceName } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
 import { eeWithUnit, partText } from './fields';
@@ -135,7 +136,8 @@ export async function manuscriptFiles(p: SiProject): Promise<string[]> {
 
 const safeName = (name: string): string => {
   const n = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim();
-  return n || 'file';
+  // (a device's name, aux.docx, as the project's other files: aux_.docx)
+  return avoidDeviceName(n || 'file');
 };
 
 /**

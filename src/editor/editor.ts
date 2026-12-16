@@ -2969,7 +2969,8 @@ export class Editor {
         if (!doc.atoms.has(id)) continue;
         const mb = molblocks.get(id);
         const ids = template ? expandLigand(doc, id, full) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
-        if (ids) { added.push(...ids); n++; }
+        // (none added: not expanded, a molfile the reader couldn't read)
+        if (ids?.length) { added.push(...ids); n++; }
       }
     });
     if (!n) return 0;
@@ -7471,7 +7472,8 @@ export class Editor {
       if (!bonds.size) return null;
     }
     let msg: string | null = null;
-    doc.edit('Aromatic Circles', () => {
+    // (undone as the command is named)
+    doc.edit('Aromatic Rings: Circle or Kekulé', () => {
       const n = circleRings(doc, bonds);
       if (n > 0) { msg = n === 1 ? 'Ring drawn with a circle.' : `${n} rings drawn with circles.`; return; }
       const failed = { rings: 0 };
