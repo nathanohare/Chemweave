@@ -12,7 +12,6 @@ import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } fr
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, generalFitting } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
-import { unitEntry } from '../sheet/units';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { RichInput } from './rich-input';
@@ -112,6 +111,8 @@ export interface SheetViewHost {
   invalid?(rule: Validation, text: string): Promise<'retry' | 'keep' | 'cancel'>;
   /** Page Layout view: a header or footer was double-clicked (open the Header and Footer window). */
   headerFooter?(): void;
+  /** Escape or an edit cancelled a pending copy or cut. */
+  cancelCopy?(cutOnly?: boolean): void;
 }
 
 /**
@@ -1592,7 +1593,7 @@ export class SheetView {
           ctx.fillRect(x - 1, y - 1, w + 1, h + 1);
         }
         if (look?.bar) this.drawDataBar(look.bar, x, y, w, h);
-        if (look?.icon) this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, Math.min(14 * z, h - 4));
+        if (look?.icon) { const sz = Math.min(14 * z, h - 4); if (sz > 0) this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, sz); }
         if (s.sparklines.length) {
           const sp = sparklineAt(s.sparklines, rr, cc);
           if (sp) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
@@ -1835,6 +1836,7 @@ export class SheetView {
 
   /** An icon of an icon set at the left of a cell: level 0 the lowest, 2 the highest. */
   private drawIcon(set: string, level: number, x: number, cy: number, size: number): void {
+    if (size <= 0) return;
     const ctx = this.ctx;
     const colours = ['#e0453a', '#f2b81b', '#3a9b4a'];
     const col = colours[level];
@@ -2940,6 +2942,7 @@ export class SheetView {
     this.pointRef = null;
     this.input.hidden = true;
     this.copied = null;
+    this.host.cancelCopy?.(true);
     if (changed || fillCells) {
       wb.edit('Typing', () => {
         if (allSelected) {
@@ -3013,7 +3016,7 @@ export class SheetView {
     // something else than the typing reads as: a trial recalculates what depends on the cell twice;
     // outside review of #1078)
     const fmt = s.styleAt(r, c)?.numFmt;
-    if (s.colDefs.has(c) || percentEntry(text, fmt) !== text || unitEntry(text, fmt).input !== text) {
+    if (s.colDefs.has(c) || percentEntry(text, fmt) !== text || s.unitEntryAt(r, c, text, fmt).input !== text) {
       return this.wb!.trial(() => this.typeInto(s, r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
     }
     return passes(rule, typed.value, formatValue(typed.value, fmt ?? typed.format).text, s, host, r, c);
@@ -3247,6 +3250,7 @@ export class SheetView {
     if (k === 'F3' && this.host.f3) { e.preventDefault(); this.host.f3(e); return; }
     if (k === 'Escape') {
       if (this.copied) { this.copied = null; this.render(); }
+      this.host.cancelCopy?.();
       return;
     }
     if (k === ' ' && ctrl && !e.shiftKey) { e.preventDefault(); this.selectCols(); return; }
@@ -3280,6 +3284,7 @@ export class SheetView {
     const areas = this.areas();
     wb.edit('Clear', () => { for (const r of areas) s.clear(r, 'contents'); }, this.place());
     this.copied = null;
+    this.host.cancelCopy?.(true);
     this.metricsKey = '';
     this.render();
   }

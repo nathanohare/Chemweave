@@ -25,7 +25,7 @@ import {
   TYPE_NAMES, FILTER_NAMES, DELIMITERS, FILE_ORIGINS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
   rawTable, firstSteps, runSteps, stepName, splitCount, sourceText,
 } from '../sheet/query';
-import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
+import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, wouldTrimAdded, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
 import { baseName, windowsPath } from '../io/path-name';
 import { decodeCsvText, decodeText, detectFileOrigin } from '../io/sheet-files';
@@ -738,8 +738,15 @@ export class SheetQueries {
       const R = resultRange(target.at, t, own ? addedColumns(target.sheet, own, t, old ?? q).length : 0, !!own?.totals);
       const p = loadProblem(target.sheet, R, own);
       if (p) return p;
-      if (wouldCover(target.sheet, R, own)) {
-        const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}). Replace it?` });
+      const cover = wouldCover(target.sheet, R, own);
+      const trim = wouldTrimAdded(target.sheet, own, t, old ?? q);
+      if (cover || trim) {
+        const note = cover && trim
+          ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}) and remove rows from columns added to this table by hand. Replace it?`
+          : cover
+            ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}). Replace it?`
+            : 'The shorter results would remove data in columns added to this table by hand. Continue?';
+        const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Continue', note });
         if (!ok) return false;
         if (this.wb !== wb) return moved;
       }
@@ -801,19 +808,19 @@ export class SheetQueries {
    * when the query has gone. It is worked out for `wb`, the workbook the results were read for,
    * which may not be the one showing now.
    */
-  private refreshPlan(wb: Workbook, q: Query, t: QTable): { problem: string } | { label: string; cover: boolean; write: () => string | null } | null {
+  private refreshPlan(wb: Workbook, q: Query, t: QTable): { problem: string } | { label: string; cover: boolean; trim: boolean; write: () => string | null } | null {
     const cur = wb.queries.find((x) => x.id === q.id);
     if (!cur) return null;
     const place = queryTable(wb, cur);
     if (!place) {
-      return { label: 'Refresh', cover: false, write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
+      return { label: 'Refresh', cover: false, trim: false, write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
     }
     const at = { row: place.table.range.r1, col: place.table.range.c1 };
     const R = resultRange(at, t, addedColumns(place.sheet, place.table, t, cur).length, !!place.table.totals);
     const p = loadProblem(place.sheet, R, place.table);
     if (p) return { problem: `${q.name}: ${p}` };
     return {
-      label: `Refresh ${q.name}`, cover: wouldCover(place.sheet, R, place.table),
+      label: `Refresh ${q.name}`, cover: wouldCover(place.sheet, R, place.table), trim: wouldTrimAdded(place.sheet, place.table, t, cur),
       write: () => {
         const got = writeResult(place.sheet, at, t, place.table, cur);
         wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString(), loaded: got.cols, formats: got.formats } : x)));
@@ -841,9 +848,18 @@ export class SheetQueries {
     const plan = this.refreshPlan(wb, q, t);
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
-    if (plan.cover) {
-      if (quiet) return `${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`;
-      const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `${q.name} has grown and would overwrite existing cell data. Replace it?` });
+    if (plan.cover || plan.trim) {
+      if (quiet) {
+        return plan.cover
+          ? `${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`
+          : `${q.name}: the shorter results would remove data in columns added by hand. Refresh it individually to continue.`;
+      }
+      const note = plan.cover && plan.trim
+        ? `${q.name} would overwrite existing cell data and remove rows from columns added by hand. Refresh anyway?`
+        : plan.cover
+          ? `${q.name} has grown and would overwrite existing cell data. Replace it?`
+          : `${q.name} returned fewer rows and would remove data in columns added by hand. Refresh anyway?`;
+      const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Refresh', note });
       if (!ok) return `${q.name} was not refreshed.`;
       // (the question may have been open while the person went to another workbook)
       if (this.wb !== wb) return moved;
@@ -887,6 +903,7 @@ export class SheetQueries {
         if (!plan) continue;
         if ('problem' in plan) { out.push(plan.problem); continue; }
         if (plan.cover) { out.push(`${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`); continue; }
+        if (plan.trim) { out.push(`${q.name}: the shorter results would remove data in columns added by hand. Refresh it individually to continue.`); continue; }
         const said = plan.write();
         if (said) out.push(said);
       }

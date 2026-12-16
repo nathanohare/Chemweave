@@ -137,16 +137,17 @@ export function formatUnit(code: string): string | null | undefined {
  * cell that shows a literal % or mol% is that many percent (95). Returns what to keep as the
  * cell's typing and, when it changes, the cell's format.
  */
-export function unitEntry(input: string, numFmt: string | undefined): { input: string; numFmt?: string } {
+export function unitEntry(input: string, numFmt: string | undefined, heading?: string | null): { input: string; numFmt?: string } {
   if (!numFmt || numFmt === '@' || /^general$/i.test(numFmt) || input.startsWith('=') || input.startsWith("'")) return { input };
   const s = input.trim();
-  const cell = formatUnit(numFmt);
-  if (cell === undefined) return { input };
+  const own = formatUnit(numFmt);
+  if (own === undefined) return { input };
+  const cell = own ?? (heading ? unitNamed(heading) : null);
   const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$/.exec(s);
   if (pct && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace('−', '-') };
   const t = typedWithUnit(s) ?? (cell !== null ? typedWithUnit(s, MORE) : null);
   if (!t) return { input };
-  if (t.u.unit === cell) return MORE.includes(t.u) ? { input: String(t.value) } : { input };
+  if (t.u.unit === cell) return own === null || MORE.includes(t.u) ? { input: String(t.value) } : { input };
   const from = SIZES[t.u.unit], to = cell !== null ? SIZES[cell] : undefined;
   // (a unit read only for converting, put where it can't be converted, stays as it was typed)
   if (MORE.includes(t.u) && (!to || !from || from.of !== to.of)) return { input };
@@ -160,9 +161,10 @@ export function unitEntry(input: string, numFmt: string | undefined): { input: s
     if (shown === value || (shown !== 0 && Math.abs(shown - value) < 0.05 * Math.abs(value))) break;
     need++;
   }
-  const m = /^(0(?:\.0+)?)("[^"]*")(?:;"[−-]"0(?:\.0+)?"[^"]*")?$/.exec(numFmt);
+  const m = /^(0(?:\.0+)?)("[^"]*")?(?:;"[−-]"0(?:\.0+)?(?:"[^"]*")?)?$/.exec(numFmt);
   const has = m && m[1].includes('.') ? m[1].length - 2 : 0;
   if (!m || need <= has) return { input: String(value) };
   const num = `0.${'0'.repeat(need)}`;
-  return { input: String(value), numFmt: `${num}${m[2]};"−"${num}${m[2]}` };
+  const lit = m[2] ?? '';
+  return { input: String(value), numFmt: `${num}${lit};"−"${num}${lit}` };
 }

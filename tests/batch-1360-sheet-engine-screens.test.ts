@@ -1,0 +1,460 @@
+// @vitest-environment jsdom
+//
+// Coordinators batch #1360: regression tests for 18 spreadsheet engine and screen bugs.
+// No lab data or personal information; placeholder names and textbook chemistry only.
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { Contents } from '../src/model';
+import { Workbook } from '../src/sheet/workbook';
+import { applyAdvancedFilter, pasteSpecial } from '../src/sheet/data-tools';
+import { writeResult, wouldTrimAdded } from '../src/sheet/query-sheet';
+import type { Query, QTable } from '../src/sheet/query';
+import { SheetChem } from '../src/sheet/sheet-chem';
+import { SHEET_TEMPLATES } from '../src/sheet/templates';
+import { unitEntry } from '../src/sheet/units';
+import { newValidation, passes } from '../src/sheet/validation';
+import { newTable } from '../src/sheet/table-styles';
+import { newCondFormat } from '../src/sheet/conditional';
+import { chartFromRange } from '../src/sheet/chart';
+import { cellMarks } from '../src/sheet/print-marks';
+import { rememberFile } from '../src/ui/sheet-query-ui';
+import { rig, stubBrowser, settleFrames } from './review-batch12-harness';
+
+const asked = vi.hoisted(() => ({ next: [] as (Record<string, string> | null)[] }));
+vi.mock('../src/ui/ask', async (orig) => {
+  const m = await orig<typeof import('../src/ui/ask')>();
+  return {
+    ...m,
+    ask: async (...a: Parameters<typeof m.ask>) => (asked.next.length ? asked.next.shift()! : m.ask(...a)),
+  };
+});
+
+const pubchem = vi.hoisted(() => ({ calls: 0 }));
+// PubChem CID 2244 (aspirin): mock card for spill-protection test
+vi.mock('../src/chem/pubchem', async (orig) => ({
+  ...(await orig<typeof import('../src/chem/pubchem')>()),
+  pubchemCard: async () => { pubchem.calls++; return { cid: 2244, name: 'Aspirin', fields: { Name: 'Aspirin' } }; },
+}));
+
+vi.setConfig({ testTimeout: 60000 });
+
+const R = (r1: number, c1: number, r2: number, c2: number) => ({ r1, c1, r2, c2 });
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const priv = (x: unknown): any => x;
+const drawing = (tag: string): Contents => ({
+  atoms: [], bonds: [], arrows: [], shapes: [],
+  captions: [{ id: 1, x: 0, y: 0, justify: 'left', runs: [{ text: tag }] }],
+}) as unknown as Contents;
+
+beforeEach(() => { stubBrowser(); asked.next = []; pubchem.calls = 0; });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe('1. Advanced Filter preserves unrelated cells below its destination', () => {
+  it('does not erase cells below the copied output range', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => {
+      s.setInput(0, 0, 'Solvent'); s.setInput(0, 1, 'Yield');
+      s.setInput(1, 0, 'THF'); s.setInput(1, 1, '80');
+      s.setInput(2, 0, 'DCM'); s.setInput(2, 1, '60');
+      s.setInput(3, 0, 'THF'); s.setInput(3, 1, '72');
+      s.setInput(0, 3, 'Solvent'); s.setInput(1, 3, 'THF');
+      s.setInput(99, 5, 'Unrelated note');
+    });
+    wb.edit('Advanced Filter', () => {
+      applyAdvancedFilter(s, { list: R(0, 0, 3, 1), criteria: R(0, 3, 1, 3), copyTo: { row: 0, col: 5 } });
+    });
+    expect([0, 1, 2].map((r) => s.effectiveInput(r, 5))).toEqual(['Solvent', 'THF', 'THF']);
+    expect(s.effectiveInput(99, 5)).toBe('Unrelated note');
+  });
+});
+
+describe('2. Query refresh warns before trimming hand-added column data', () => {
+  const baseQuery: Query = {
+    id: 1, name: 'Screen',
+    source: { kind: 'text', file: 'screen.csv', delimiter: 'auto' },
+    steps: [{ op: 'promoteHeaders' }],
+    table: null,
+  };
+
+  it('detects when shorter results would drop hand-added rows and asks before refreshing', async () => {
+    const { wb, priv: p } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    const first: QTable = { cols: ['Run', 'Yield'], types: ['text', 'whole'], rows: [['a', 10], ['b', 20], ['c', 30]] };
+    const got = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, first, null, baseQuery));
+    wb.edit('Hand column', () => {
+      s.setInput(0, 2, 'Notes');
+      s.setInput(1, 2, 'keep 1');
+      s.setInput(2, 2, 'keep 2');
+      s.setInput(3, 2, 'keep 3');
+      s.setTables(s.tables.map((t) => ({ ...t, range: R(0, 0, 3, 2) })));
+    });
+    const q: Query = { ...baseQuery, table: got.table.name, loaded: got.cols };
+    wb.edit('Query', () => wb.setQueries([q]));
+    const shorter: QTable = { cols: ['Run', 'Yield'], types: ['text', 'whole'], rows: [['a', 10]] };
+    expect(wouldTrimAdded(s, s.tables[0], shorter, q)).toBe(true);
+    expect(wouldTrimAdded(s, s.tables[0], first, q)).toBe(false);
+
+    rememberFile(wb, q.id, 'screen.csv', new TextEncoder().encode('Run,Yield\na,10\n'));
+    // Cancel: hand-added rows stay untouched
+    asked.next.push(null);
+    const cancelled = await p.queries.refresh(q);
+    expect(cancelled).toContain('was not refreshed');
+    expect(s.value(3, 2)).toBe('keep 3');
+    // Quiet refresh (Refresh All): refuses without silently discarding
+    const quiet = await p.queries.refresh(q, true);
+    expect(quiet).toContain('Refresh it individually');
+    expect(s.value(3, 2)).toBe('keep 3');
+    // Confirmed refresh: proceeds
+    asked.next.push({});
+    const ok = await p.queries.refresh(q);
+    expect(ok).toBeNull();
+    expect(s.tables[0].range).toEqual(R(0, 0, 1, 2));
+  });
+});
+
+describe('3. Substructure search treats unreadable drawings as unknown, not definite misses', () => {
+  it('returns null with an error reason and keeps the unreadable row visible', async () => {
+    const q = drawing('query');
+    const goodMatch = drawing('match');
+    const goodMiss = drawing('miss');
+    const bad = drawing('bad');
+    const chem = new SheetChem(
+      {
+        ready: true,
+        props: async () => [],
+        substructure: async (_qm, mols) => ({ results: mols.map((m) => m === 'MATCH') }),
+      },
+      (c) => {
+        if (c === q) return { molblock: 'Q' };
+        if (c === goodMatch) return { molblock: 'MATCH' };
+        if (c === goodMiss) return { molblock: 'MISS' };
+        return { molblock: null, problem: 'Atom has too many bonds' };
+      },
+    );
+    const wb = new Workbook(['Sheet1']);
+    wb.chem = chem;
+    const s = wb.sheet;
+    wb.edit('Fill', () => {
+      s.setInput(0, 0, 'Structure');
+      s.setStructure(1, 0, goodMatch);
+      s.setStructure(2, 0, goodMiss);
+      s.setStructure(3, 0, bad);
+    });
+    const cond = { kind: 'substructure' as const, query: q };
+    for (let r = 1; r <= 3; r++) s.passes(r, 0, cond);
+    await chem.settled();
+    wb.edit('Filter', () => s.setFilter({ range: R(0, 0, 3, 0), conditions: { 0: cond } }));
+    expect(s.passes(1, 0, cond)).toBe(true);
+    expect(s.passes(2, 0, cond)).toBe(false);
+    expect(s.passes(3, 0, cond)).toBeNull();
+    expect(chem.substructureError(q)).toBe('Atom has too many bonds');
+    expect(s.hiddenRows.has(1)).toBe(false);
+    expect(s.hiddenRows.has(2)).toBe(true);
+    expect(s.hiddenRows.has(3)).toBe(false);
+  });
+});
+
+describe('4. Header-only unit columns store 85% as 85 beside plain 80', () => {
+  it('converts percentages in header-only percent columns without affecting plain number columns', () => {
+    expect(unitEntry('85%', '0;"−"0', '%')).toEqual({ input: '85' });
+    const wb = SHEET_TEMPLATES.find((t) => t.id === 'reaction-table')!.make('header');
+    const s = wb.sheets[0];
+    const yieldCol = [...Array(15).keys()].find((c) => s.cell(0, c)?.input === 'Yield (%)')!;
+    expect(yieldCol).toBeGreaterThanOrEqual(0);
+    wb.edit('Type', () => {
+      s.setInput(1, yieldCol, '80');
+      s.setInput(2, yieldCol, '85%');
+    });
+    expect(s.value(1, yieldCol)).toBe(80);
+    expect(s.value(2, yieldCol)).toBe(85);
+    expect(s.shownText(2, yieldCol)).toBe('85');
+
+    // Plain number column with no percent header still parses 85% as 0.85
+    const plain = new Workbook(['Sheet1']);
+    plain.edit('Type', () => {
+      plain.sheet.patchStyle(R(0, 0, 1, 0), { numFmt: '0.00' });
+      plain.sheet.setInput(1, 0, '85%');
+    });
+    expect(plain.sheet.value(1, 0)).toBe(0.85);
+  });
+});
+
+describe('5. OFFSET(A1#, ...) preserves the full spilled range size', () => {
+  it('sizes OFFSET from the expanded spill range', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Formulas', () => {
+      s.setInput(0, 0, '=SEQUENCE(3)');
+      s.setInput(0, 1, '=SEQUENCE(3,1,10,10)');
+      s.setInput(0, 2, '=SUM(OFFSET(A1#,0,0))');
+      s.setInput(0, 3, '=SUM(OFFSET(A1#,0,1))');
+      s.setInput(0, 4, '=OFFSET(A1#,0,0)');
+    });
+    expect(s.value(0, 2)).toBe(6);
+    expect(s.value(0, 3)).toBe(60);
+    expect([0, 1, 2].map((r) => s.value(r, 4))).toEqual([1, 2, 3]);
+  });
+});
+
+describe('6. Advanced Filter copies non-anchor spill values', () => {
+  it('copies spilled child cells as values instead of blanks', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Fill', () => {
+      s.setInput(0, 0, 'Tag'); s.setInput(0, 1, 'Score');
+      s.setInput(1, 0, '=SEQUENCE(3)');
+      s.setInput(1, 1, '=SEQUENCE(3,1,10,10)');
+      s.setInput(0, 3, 'Score'); s.setInput(1, 3, '>=20');
+    });
+    wb.edit('Advanced Filter', () => {
+      applyAdvancedFilter(s, { list: R(0, 0, 3, 1), criteria: R(0, 3, 1, 3), copyTo: { row: 0, col: 5 } });
+    });
+    expect([0, 1, 2].map((r) => s.value(r, 5))).toEqual(['Tag', 2, 3]);
+    expect([0, 1, 2].map((r) => s.value(r, 6))).toEqual(['Score', 20, 30]);
+  });
+});
+
+describe('7. Paste Special Validation rebases relative formulas', () => {
+  it('shifts custom and limit formulas relative to the pasted destination', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Setup', () => {
+      s.setInput(1, 0, '5');
+      s.setInput(1, 1, '-1');
+      s.setValidations([
+        newValidation([R(1, 0, 3, 0)], { kind: 'custom', value1: '=A2>0' }),
+        newValidation([R(1, 2, 3, 2)], { kind: 'whole', op: 'between', value1: '=A2', value2: '=B2' }),
+      ]);
+    });
+    wb.edit('Paste Validation', () => {
+      pasteSpecial(s, { row: 1, col: 1 }, s.copy(R(1, 0, 3, 0)), { what: 'validation' }, { sheet: s, range: R(1, 0, 3, 0) });
+      pasteSpecial(s, { row: 1, col: 3 }, s.copy(R(1, 2, 3, 2)), { what: 'validation' }, { sheet: s, range: R(1, 2, 3, 2) });
+    });
+    const custom = s.validationAt(1, 1)!;
+    expect(custom.value1).toBe('=B2>0');
+    expect(passes(custom, -1, '-1', s, wb.validationHost(s), 1, 1)).toBe(false);
+    const limits = s.validationAt(1, 3)!;
+    expect(limits.value1).toBe('=B2');
+    expect(limits.value2).toBe('=C2');
+  });
+});
+
+describe('8. Deleting the only filtered column unhides rows hidden by that filter', () => {
+  it('shows hidden rows when the filtered column is deleted, and restores them on Undo', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.edit('Fill', () => {
+      s.setInput(0, 0, 'Name'); s.setInput(0, 1, 'Group');
+      s.setInput(1, 0, 'a'); s.setInput(1, 1, 'x');
+      s.setInput(2, 0, 'b'); s.setInput(2, 1, 'y');
+      s.setInput(3, 0, 'c'); s.setInput(3, 1, 'x');
+      s.setFilter({ range: R(0, 0, 3, 1), conditions: { 1: { kind: 'values', allowed: ['x'] } } });
+    });
+    expect(s.hiddenRows.has(2)).toBe(true);
+    wb.edit('Delete Column', () => s.deleteCols(1, 1));
+    expect(s.hiddenRows.has(2)).toBe(false);
+    wb.undo();
+    expect(s.hiddenRows.has(2)).toBe(true);
+  });
+});
+
+describe('9. Query refresh clears prior Date format when columns reorder', () => {
+  it('removes Date numFmt from a column now occupied by numbers', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    const q: Query = { id: 1, name: 'Q', source: { kind: 'text', file: 'q.csv', delimiter: 'auto' }, steps: [], table: null };
+    const first: QTable = { cols: ['Date', 'Amount'], types: ['date', 'whole'], rows: [[46000, 10], [46001, 20]] };
+    const got = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, first, null, q));
+    expect(s.cell(1, 0)?.style?.numFmt).toBe('yyyy-mm-dd');
+    const reordered: QTable = { cols: ['Amount', 'Date'], types: ['whole', 'date'], rows: [[10, 46000], [20, 46001]] };
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, reordered, s.tables[0], { ...q, loaded: got.cols, formats: got.formats }));
+    expect(s.cell(1, 0)?.style?.numFmt).toBeUndefined();
+    expect(s.shownText(1, 0)).toBe('10');
+    expect(s.cell(1, 1)?.style?.numFmt).toBe('yyyy-mm-dd');
+  });
+});
+
+describe('10. Escape cancels a pending Cut', () => {
+  it('does not move or clear cut source cells after pressing Escape', async () => {
+    const clip: { own?: string; text?: string } = {};
+    const { mode, wb } = rig(['Sheet1'], {
+      writeCells: async (own: string, text: string) => { clip.own = own; clip.text = text; },
+      readCells: async () => ({ own: clip.own, text: clip.text }),
+    });
+    const s = wb.sheets[0];
+    wb.edit('Fill', () => s.setInput(0, 0, 'keep'));
+    mode.view.selectCell(0, 0);
+    await mode.copy(true);
+    priv(mode.view).scroller.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    mode.view.selectCell(0, 2);
+    await mode.paste(null);
+    expect(s.cell(0, 0)?.input).toBe('keep');
+  });
+});
+
+describe('11. main.ts forwards markNeeded to readCells', () => {
+  it('passes markNeeded from SheetModeHost.readCells into readCells', () => {
+    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const start = main.indexOf('function loadSheetMode()');
+    expect(start).toBeGreaterThan(-1);
+    const body = main.slice(start, main.indexOf('\n}\n', start) + 2);
+    expect(body).toMatch(/readCells:\s*\(\s*e\s*,\s*markNeeded\s*\)\s*=>\s*readCells\(\s*e\s*,\s*markNeeded\s*\)/);
+  });
+});
+
+describe('12. Sorting a formatted table with Filter off keeps its Total Row at the bottom', () => {
+  it('excludes the Total Row from sorting after Filter Off', async () => {
+    const { mode, wb, priv: p } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('Table', () => {
+      s.setInput(0, 0, 'Item'); s.setInput(0, 1, 'Score');
+      s.setInput(1, 0, 'b'); s.setInput(1, 1, '20');
+      s.setInput(2, 0, 'a'); s.setInput(2, 1, '10');
+      s.setInput(3, 0, 'c'); s.setInput(3, 1, '30');
+      s.setInput(4, 0, 'Total'); s.setInput(4, 1, '=SUBTOTAL(109,B2:B4)');
+      const range = R(0, 0, 4, 1);
+      s.setTables([{ ...newTable(range, [], 'TableStyleMedium2', true), range, totals: true }]);
+    });
+    expect(s.filter).toBeNull();
+    mode.view.selectCell(1, 1);
+    await p.sort(true);
+    expect([1, 2, 3].map((r) => s.value(r, 1))).toEqual([30, 20, 10]);
+    expect(s.value(4, 0)).toBe('Total');
+    expect(s.cell(4, 1)?.input).toBe('=SUBTOTAL(109,B2:B4)');
+  });
+});
+
+describe('13. Removing a Total Row preserves unrelated notes beside the table', () => {
+  it('does not delete a row carrying a note on an empty cell outside the table', () => {
+    const { wb, priv: p } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('Table', () => {
+      s.setInput(0, 0, 'Item'); s.setInput(0, 1, 'Score');
+      s.setInput(1, 0, 'a'); s.setInput(1, 1, '10');
+      s.setInput(2, 0, 'b'); s.setInput(2, 1, '20');
+      s.setInput(3, 0, 'Total'); s.setInput(3, 1, '=SUBTOTAL(109,B2:B3)');
+      s.setInput(4, 0, 'Below');
+      const range = R(0, 0, 3, 1);
+      s.setTables([{ ...newTable(range, [], 'TableStyleMedium2', true), range, totals: true }]);
+      s.setNote(3, 3, { kind: 'note', author: 'Researcher', date: '2026-01-01T00:00:00Z', text: 'Keep note' });
+    });
+    p.formatting.toggleTotals(s.tables[0]);
+    expect(s.noteAt(3, 3)?.text).toBe('Keep note');
+  });
+});
+
+describe('14. Compound conversion skips spilled formula results', () => {
+  it('does not overwrite a spill child and keeps the array formula intact', async () => {
+    const { mode, wb, priv: p } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('Spill', () => {
+      s.setInput(0, 0, 'Aspirin');
+      s.setInput(1, 0, 'Caffeine');
+      s.setInput(0, 1, '=SORT(A1:A2)');
+    });
+    expect(s.value(1, 1)).toBe('Caffeine');
+    mode.view.selectCell(1, 1);
+    await p.compounds.convert(false);
+    expect(pubchem.calls).toBe(0);
+    expect(s.cell(1, 1)).toBeUndefined();
+    expect(s.value(0, 1)).toBe('Aspirin');
+    expect(s.value(1, 1)).toBe('Caffeine');
+  });
+});
+
+describe('15. Very short rows with icon sets render safely', () => {
+  it('does not pass a negative radius to canvas arc or SVG circle when row height < 4px', () => {
+    const { mode, wb } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('Icons', () => {
+      s.setInput(0, 0, '10'); s.setInput(1, 0, '50'); s.setInput(2, 0, '90');
+      s.setRowHeight(0, 2);
+      s.setCondFormats([newCondFormat([R(0, 0, 2, 0)], { kind: 'icons', set: 'lights' })]);
+    });
+    priv(mode.view).ctx = new Proxy({}, {
+      get: (_t, k) => (k === 'arc'
+        ? (_x: number, _y: number, radius: number) => { if (radius < 0) throw new DOMException('Negative radius', 'IndexSizeError'); }
+        : k === 'measureText' ? (t: string) => ({ width: 6 * String(t).length, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+          : k === 'canvas' ? document.createElement('canvas') : () => undefined),
+      set: () => true,
+    });
+    expect(() => { mode.view.refresh(); settleFrames(); }).not.toThrow();
+    expect(cellMarks(s, 0, 0, 80, 2)).not.toContain('r="-');
+  });
+});
+
+describe('16. Batch Structure from Name reports chemistry notes', () => {
+  it('includes conversion notes in the final flash message', async () => {
+    const { mode, wb, flashes, priv: p } = rig(['Sheet1'], {
+      toStructure: async (text) => ({ contents: drawing(text), notes: ['Stereo flag was simplified.'] }),
+    });
+    const s = wb.sheets[0];
+    wb.edit('Names', () => { s.setInput(0, 0, 'ethane'); s.setInput(1, 0, 'propane'); });
+    mode.view.select(R(0, 0, 1, 0), { r: 0, c: 0 });
+    await p.structureFromName();
+    expect(flashes.at(-1)).toContain('Stereo flag was simplified.');
+  });
+});
+
+describe('17. Fitted Line in Cells guards occupied cells and structures', () => {
+  it('asks before overwriting existing data and refuses to overlap a table', async () => {
+    const { mode, wb, flashes, priv: p } = rig(['Sheet1']);
+    const s = wb.sheets[0];
+    wb.edit('Data', () => {
+      s.setInput(0, 0, '1'); s.setInput(1, 0, '2');
+      s.setInput(0, 1, '2'); s.setInput(1, 1, '4');
+      s.setInput(1, 3, 'Important');
+      s.setTables([newTable(R(0, 6, 3, 7), [], 'TableStyleMedium2', true)]);
+    });
+    wb.edit('Chart', () => {
+      s.setCharts([chartFromRange(s, R(0, 0, 1, 1), 'scatter')]);
+    });
+    mode.view.pickChart(s.charts[0].id);
+    // Overwriting occupied cell D2: cancel keeps existing data
+    asked.next.push({ at: 'D1' }, null);
+    await p.charts.fitToCells(0);
+    expect(s.effectiveInput(1, 3)).toBe('Important');
+    expect(s.cell(0, 3)).toBeUndefined();
+    // Overlapping a table at G1:H4: refused without overwriting
+    asked.next.push({ at: 'G1' });
+    await p.charts.fitToCells(0);
+    expect(flashes.at(-1)).toMatch(/overlap a table/i);
+    expect(s.cell(0, 6)).toBeUndefined();
+    // Confirming Replace writes the fitted line formulas
+    asked.next.push({ at: 'D1' }, {});
+    await p.charts.fitToCells(0);
+    expect(s.effectiveInput(0, 3)).toBe('Slope');
+  });
+});
+
+describe('18. Copying many Find All selected areas avoids quadratic scans', () => {
+  it('copies thousands of non-adjacent aligned areas without per-row areas.some scans', async () => {
+    let copiedText = '';
+    const { mode, wb } = rig(['Sheet1'], {
+      writeCells: async (_own: string, text: string) => { copiedText = text; },
+    });
+    const s = wb.sheets[0];
+    const count = 2000;
+    wb.build(() => {
+      for (let i = 0; i < count; i++) s.setInput(i * 2, 0, String(i + 1));
+    });
+    const areas = Array.from({ length: count }, (_, i) => R(i * 2, 0, i * 2, 0));
+    mode.view.selectAreas(areas);
+    let areaSomeCalls = 0;
+    const origSome = Array.prototype.some;
+    vi.spyOn(Array.prototype, 'some').mockImplementation(function (this: unknown[], fn: (value: unknown, index: number, array: unknown[]) => unknown, thisArg?: unknown) {
+      if (this.length === count) areaSomeCalls++;
+      return origSome.call(this, fn, thisArg);
+    });
+    await mode.copy();
+    // Before the fix, areas.some was called once per row in the 3999-row bounding box
+    expect(areaSomeCalls).toBe(0);
+    const lines = copiedText.trimEnd().split('\r\n');
+    expect(lines).toHaveLength(count);
+    expect(lines[0]).toBe('1');
+    expect(lines[count - 1]).toBe(String(count));
+  });
+});

@@ -6,7 +6,7 @@
 
 import type { Sheet, Workbook } from './workbook';
 import { valueInput } from './workbook';
-import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, sameRange } from './refs';
+import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, sameRange, rowOf, colOf } from './refs';
 import { isError, type Value } from './values';
 import { mapRefs } from './formula';
 import { cellHoldsContent } from './cell-holds';
@@ -125,6 +125,30 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
   return false;
 }
 
+/** Would refreshing a shorter result drop hand-added data in columns added to `own` by hand? */
+export function wouldTrimAdded(s: Sheet, own: TableDef | null, t: QTable, q: Query): boolean {
+  if (!own) return false;
+  const oldDataEnd = own.totals ? own.range.r2 - 1 : own.range.r2;
+  const newDataEnd = own.range.r1 + Math.max(1, t.rows.length);
+  if (newDataEnd >= oldDataEnd) return false;
+  const added = addedColumns(s, own, t, q);
+  if (!added.length) return false;
+  const last = Math.min(oldDataEnd, s.lastRow);
+  for (const { col } of added) {
+    for (let r = newDataEnd + 1; r <= last; r++) {
+      if (cellHoldsContent(s.cell(r, col))) return true;
+    }
+  }
+  if (s.notes.size) {
+    const cols = new Set(added.map((a) => a.col));
+    for (const k of s.notes.keys()) {
+      const r = rowOf(k);
+      if (r > newDataEnd && r <= oldDataEnd && cols.has(colOf(k))) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Write a query's results (inside an edit): over the table it loaded into before (`own`), or as
  * a new table with its top left cell at `at`. Returns the table, the query's columns (for the
@@ -236,7 +260,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   t.types.forEach((k, j) => {
     if (!t.rows.length) return;
     if (k !== 'date' && k !== 'datetime' && k !== 'percent') {
-      const was = prior.get(headKey(cols[j]));
+      const was = prior.get(oldHeads.get(place[j]) ?? '') ?? prior.get(headKey(cols[j]));
       if (!was) return;
       const fmt = FORMAT_OF[was];
       let from = -1;

@@ -8,7 +8,8 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
-import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, parseCellRef, type Range } from '../sheet/refs';
+import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, rangesOverlap, type Range } from '../sheet/refs';
+import { cellHoldsContent } from '../sheet/cell-holds';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
@@ -364,11 +365,13 @@ export class SheetCharts {
   /** Put SLOPE, INTERCEPT and RSQ formulas for a series' straight line into cells, so they follow the data. */
   async fitToCells(i: number): Promise<void> {
     const c = this.chart;
-    if (!c) return;
+    const wb = this.view.wb;
+    const sheet = this.view.sheet;
+    if (!c || !wb || !sheet) return;
     const s = c.series[i];
     if (unionParts(s.y) || unionParts(s.x)) { this.host.flash('Fitted Line in Cells needs the series\' values and labels each in one block of cells.'); return; }
-    const yr = readRef(this.view.wb!, s.y, this.sheet);
-    const xr = s.x ? readRef(this.view.wb!, s.x, this.sheet) : null;
+    const yr = readRef(wb, s.y, sheet);
+    const xr = s.x ? readRef(wb, s.x, sheet) : null;
     if (!yr) return;
     const at = { r: Math.min(yr.range.r2 + 2, MAX_ROWS - 4), c: Math.min(xr && xr.sheet === yr.sheet ? xr.range.c1 : yr.range.c1, MAX_COLS - 2) };
     // as in Excel, the chart leaves out hidden rows and columns (unless it shows them) but SLOPE and the others don't
@@ -379,7 +382,7 @@ export class SheetCharts {
       note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).' + hiddenNote,
     });
     const ref = got ? parseCellRef(got.at.trim()) : null;
-    if (!ref) return;
+    if (!ref || this.view.wb !== wb || this.view.sheet !== sheet) return;
     const plain = (t: string | undefined) => (t ?? '').replace(/^=/, '');
     const yref = plain(s.y), xs = plain(s.x);
     if (!xs) return;
@@ -393,6 +396,31 @@ export class SheetCharts {
     if (!fitsOnSheet(range)) {
       this.host.flash('The fitted line cells do not fit there: choose a cell further up or to the left.', 6000);
       return;
+    }
+    if (sheet.merges.some((m) => rangesOverlap(m, range))) {
+      this.host.flash('The fitted line cells would overlap merged cells: choose an empty location.', 6000);
+      return;
+    }
+    if (sheet.tables.some((t) => rangesOverlap(t.range, range))) {
+      this.host.flash('The fitted line cells would overlap a table: choose an empty location.', 6000);
+      return;
+    }
+    if (sheet.pivots.some((p) => p.last && rangesOverlap(p.last, range))) {
+      this.host.flash('The fitted line cells would overlap a PivotTable: choose an empty location.', 6000);
+      return;
+    }
+    let occupied = false;
+    for (let r = range.r1; r <= range.r2 && !occupied; r++) {
+      for (let col = range.c1; col <= range.c2; col++) {
+        if (cellHoldsContent(sheet.cell(r, col)) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) { occupied = true; break; }
+      }
+    }
+    if (occupied) {
+      const ok = await ask('Replace the cells?', [], {
+        ok: 'Replace',
+        note: `The fitted line cells (${rangeName(range)}) would overwrite existing cell data. Replace it?`,
+      });
+      if (!ok || this.view.wb !== wb || this.view.sheet !== sheet) return;
     }
     this.host.edit('Fitted Line in Cells', (sh) => rows.forEach(([label, f], k) => { sh.setInput(ref.row + k, ref.col, label); sh.setInput(ref.row + k, ref.col + 1, f); }));
     this.view.pickChart(null);

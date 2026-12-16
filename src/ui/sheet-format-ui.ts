@@ -679,19 +679,24 @@ export class SheetFormatting {
 /** Whether a cell holds something of its own: an entry, a drawn structure, a link, a compound card or an array formula. */
 const holdsContent = (c: Cell): boolean => cellHoldsContent(c);
 
-/** Whether the cells of a range hold anything: an entry, a drawing, a merged block or another table. */
+/** Whether the cells of a range hold anything: an entry, a drawing, a note, a merged block or another table. */
 export function holdsAnything(s: Sheet, r: Range, ownTable: number): boolean {
   if (s.merges.some((m) => rangesOverlap(m, r))) return true;
   if (s.tables.some((x) => x.id !== ownTable && rangesOverlap(x.range, r))) return true;
   for (const [k, c] of s.cells) if (holdsContent(c) && inRange(r, rowOf(k), colOf(k))) return true;
+  for (const k of s.notes.keys()) if (inRange(r, rowOf(k), colOf(k))) return true;
   return false;
 }
 
-/** Whether anything sits beside the columns c1 to c2 from a row down: an entry, or a merged block reaching out of them. */
+/** Whether anything sits beside the columns c1 to c2 from a row down: an entry, a note, a table, or a merged block reaching out of them. */
 function besideTable(s: Sheet, from: number, c1: number, c2: number): boolean {
   if (s.merges.some((m) => m.r2 >= from && (m.c1 < c1 || m.c2 > c2))) return true;
+  if (s.tables.some((x) => x.range.r2 >= from && (x.range.c1 < c1 || x.range.c2 > c2))) return true;
   for (const [k, c] of s.cells) {
     if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2) && holdsContent(c)) return true;
+  }
+  for (const k of s.notes.keys()) {
+    if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2)) return true;
   }
   return false;
 }

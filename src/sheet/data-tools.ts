@@ -13,6 +13,7 @@ import { copyNote } from './notes';
 import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
 import { wildcardFinder, wildcardSource } from './fn-criteria';
+import { newValidation } from './validation';
 
 // ---------------------------------------------------------------- areas
 
@@ -607,7 +608,31 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   if (o.what === 'validation') {
     if (src) {
       const rules = src.sheet.validations.filter((v) => v.ranges.some((x) => x.r1 <= src.range.r2 && src.range.r1 <= x.r2 && x.c1 <= src.range.c2 && src.range.c1 <= x.c2));
-      const rest = s.validations.map((v) => ({ ...v, ranges: v.ranges.flatMap((x) => cut(x, target)) })).filter((v) => v.ranges.length);
+      // formulas in validation rules are relative to the first cell of the rule's first range
+      const rebase = (text: string | undefined, always: boolean, orig: { row: number; col: number }, next: { row: number; col: number }, turn: boolean): string | undefined => {
+        if (!text) return text;
+        const t = text.trim();
+        if (!t) return text;
+        const isFormula = t.startsWith('=');
+        if (!isFormula && !always) return text;
+        const f = isFormula ? t : `=${t}`;
+        let out: string;
+        if (turn) {
+          const from = { row: src.range.r1 + rowAt(next.col - at.col), col: src.range.c1 + colAt(next.row - at.row) };
+          out = transposeFormula(shiftFormula(f, from.row - orig.row, from.col - orig.col), from, next);
+        } else {
+          out = shiftFormula(f, next.row - orig.row, next.col - orig.col);
+        }
+        return isFormula ? out : out.slice(1);
+      };
+      const rest = s.validations.flatMap((v) => {
+        const ranges = v.ranges.flatMap((x) => cut(x, target));
+        if (!ranges.length) return [];
+        const orig = { row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 };
+        const next = { row: ranges[0].r1, col: ranges[0].c1 };
+        if (orig.row === next.row && orig.col === next.col) return [{ ...v, ranges }];
+        return [{ ...v, ranges, value1: rebase(v.value1, v.kind === 'custom', orig, next, false), value2: rebase(v.value2, false, orig, next, false) }];
+      });
       // each rule goes where its own cells go (a list over column A and a number rule over
       // column B land over the first and second pasted columns), turned with Transpose
       const place = (x: Range): Range[] => {
@@ -630,7 +655,18 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
           return out.r1 <= out.r2 && out.c1 <= out.c2 ? [out] : [];
         }));
       };
-      const moved = rules.map((v) => ({ ...v, ranges: v.ranges.flatMap(place) })).filter((v) => v.ranges.length);
+      const moved = rules.flatMap((v) => {
+        const ranges = v.ranges.flatMap(place);
+        if (!ranges.length) return [];
+        const orig = { row: v.ranges[0]?.r1 ?? 0, col: v.ranges[0]?.c1 ?? 0 };
+        const next = { row: ranges[0].r1, col: ranges[0].c1 };
+        const { id: _id, ranges: _ranges, ...rule } = v;
+        return [newValidation(ranges, {
+          ...rule,
+          value1: rebase(v.value1, v.kind === 'custom', orig, next, !!o.transpose),
+          value2: rebase(v.value2, false, orig, next, !!o.transpose),
+        })];
+      });
       s.setValidations([...rest, ...moved]);
     }
     return target;
@@ -1121,11 +1157,12 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
       let blank = true;
       for (let cc = C.c1; cc <= C.c2; cc++) {
         const input = s.effectiveInput(cr, cc);
-        if (!input) continue;
+        const spilled = input === undefined && s.spillOwner.has(keyOf(cr, cc));
+        if (!input && !spilled) continue;
         blank = false;
         const head = s.shownText(C.r1, cc).trim().toLowerCase();
         const col = heads.get(head);
-        if (input.startsWith('=') && col === undefined) {
+        if (input?.startsWith('=') && col === undefined) {
           // a computed criterion: a formula about the list's first row of data, TRUE for rows to show
           const home = { row: L.r1 + 1, col: L.c1 };
           tests.push((r) => s.wb.formulaAt(s, input, home, r, L.c1) === true);
@@ -1133,7 +1170,7 @@ export function advancedRows(s: Sheet, f: AdvancedFilter): number[] {
         }
         if (col === undefined) continue;
         const v = s.values.get(keyOf(cr, cc));
-        const crit = input.startsWith('=') ? (v === null || v === undefined || isError(v) ? '' : typeof v === 'string' ? v : v) : input.startsWith("'") ? input.slice(1) : readTyped(input).value ?? '';
+        const crit = input?.startsWith('=') || spilled ? (v === null || v === undefined || isError(v) ? '' : typeof v === 'string' ? v : v) : input!.startsWith("'") ? input!.slice(1) : readTyped(input!).value ?? '';
         const t = criterionTest(crit as string | number | boolean);
         tests.push((r) => t(s.value(r, col), s.shownText(r, col)));
       }
@@ -1172,23 +1209,19 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
   const to = f.copyTo;
   const width = L.c2 - L.c1 + 1;
   // the header and the rows that pass are read first, as they show (formulas are worked out once,
-  // as Excel's copy does), with their formats: the place copied to is cleared next, and where it
-  // meets the list, clearing first would copy blanks
+  // as Excel's copy does), with their formats, before writing over the destination
   const readRow = (from: number): Partial<Cell>[] => {
     const line: Partial<Cell>[] = [];
     for (let j = 0; j < width; j++) {
       const col = L.c1 + j;
       const c: Cell | undefined = s.cell(from, col);
       const input = s.effectiveInput(from, col);
-      const value = input?.startsWith('=') ? valueInput(s.value(from, col)) : input;
+      const value = input?.startsWith('=') || (input === undefined && s.spillOwner.has(keyOf(from, col))) ? valueInput(s.value(from, col)) : input;
       line.push({ input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link });
     }
     return line;
   };
   const lines = [readRow(L.r1), ...pass.map(readRow)];
-  // what was in the place copied to before goes, down to the end of what is in use there
-  const oldEnd = Math.max(s.lastRow, to.row);
-  for (let r = to.row; r <= oldEnd; r++) for (let j = 0; j < width; j++) if (s.cell(r, to.col + j)) s.setCell(r, to.col + j, undefined);
   lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
   return { shown: pass.length, total };
 }

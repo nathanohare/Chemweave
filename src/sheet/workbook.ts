@@ -22,7 +22,8 @@ import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
-import { unitEntry } from './units';
+import { unitEntry, formatUnit } from './units';
+import { headingUnit } from './template-units';
 
 /** Typing that starts as a number (the only kind that can carry a unit). */
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
@@ -887,7 +888,7 @@ export class Sheet {
     let style = old ? old.style : this.emptyStyle(row, col);
     // (only typing that starts as a number can carry a unit: anything else skips the format lookup)
     if (UNIT_START.test(input)) {
-      const unit = unitEntry(input, this.styleAt(row, col)?.numFmt);
+      const unit = this.unitEntryAt(row, col, input);
       input = unit.input;
       if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
     }
@@ -907,8 +908,49 @@ export class Sheet {
     if (!input) return { input, style };
     if (this.keepsText(row, col)) return { input: input.startsWith("'") ? input : `'${input}`, style };
     if (!UNIT_START.test(input)) return { input, style };
-    const unit = unitEntry(input, this.styleAt(row, col)?.numFmt);
+    const unit = this.unitEntryAt(row, col, input);
     return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
+  }
+
+  /** The unit named in this cell's column heading or row label, if any ("Yield (%)" → "%"). */
+  headerUnit(row: number, col: number): string | null {
+    const readHeading = (r: number, c: number): { unit: string | null; isHeader: boolean } => {
+      const cell = this.cell(r, c);
+      const inp = cell?.input;
+      if (!inp || inp.startsWith('=')) return { unit: null, isHeader: false };
+      const text = inp.startsWith("'") ? inp.slice(1) : inp;
+      const u = headingUnit(text);
+      if (u) return { unit: u.unit, isHeader: true };
+      const st = this.styleAt(r, c);
+      const isText = typeof readTyped(inp).value === 'string';
+      return { unit: null, isHeader: isText && !!(st?.bold || st?.borders?.bottom) };
+    };
+    const t = this.tableAt(row, col);
+    if (t?.header && row > t.range.r1) return readHeading(t.range.r1, col).unit;
+    if (col === 1 && !this.styleAt(row, 0)?.borders?.bottom) {
+      const left = readHeading(row, 0);
+      if (left.unit) return left.unit;
+    }
+    const start = Math.min(row - 1, this.lastRow);
+    const stop = Math.max(0, start - 200);
+    for (let r = start; r >= stop; r--) {
+      const got = readHeading(r, col);
+      if (got.isHeader) return got.unit;
+    }
+    if (stop > 0) {
+      const top = readHeading(0, col);
+      if (top.isHeader) return top.unit;
+    }
+    if (col > 1 && !this.styleAt(row, col - 1)?.borders?.bottom) {
+      const left = readHeading(row, col - 1);
+      if (left.unit) return left.unit;
+    }
+    return null;
+  }
+
+  /** Convert typed or pasted input with a unit to this cell's unit (from its format or its heading). */
+  unitEntryAt(row: number, col: number, input: string, numFmt = this.styleAt(row, col)?.numFmt): { input: string; numFmt?: string } {
+    return unitEntry(input, numFmt, numFmt && formatUnit(numFmt) === null ? this.headerUnit(row, col) : null);
   }
 
   /** Whether what is put in a cell is kept as text: the cell is formatted as Text (as Excel does, 00123 stays 00123 and a formula stays its own letters). */
@@ -1719,7 +1761,7 @@ export class Sheet {
       // text in a cell formatted as Text, a number with another unit converted or kept as text
       if (block.foreign && input) ({ input, style } = this.foreignEntry(row, col, input, style));
       else if (!block.origin && input && UNIT_START.test(input)) {
-        const unit = unitEntry(input, style?.numFmt);
+        const unit = this.unitEntryAt(row, col, input, style?.numFmt ?? this.baseStyle(row, col)?.numFmt);
         input = unit.input;
         if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
       }
@@ -2103,6 +2145,7 @@ export class Sheet {
       }
       return axis === 'row' ? { ...r, r1: nlo, r2: nhi } : { ...r, c1: nlo, c2: nhi };
     };
+    const oldFilterRows = this.filter && Object.keys(this.filter.conditions).length ? this.filterRows() : null;
     const merges = this.merges.map(moveRange).filter((r): r is Range => !!r && !(r.r1 === r.r2 && r.c1 === r.c2));
     if (JSON.stringify(merges) !== JSON.stringify(this.merges)) this.setMerges(merges);
     // conditional formatting and tables move and stretch with their cells
@@ -2173,18 +2216,30 @@ export class Sheet {
       const ps = shiftSetup(this.pageSetup, axis, at, count);
       if (JSON.stringify(ps) !== JSON.stringify(this.pageSetup)) this.setPageSetup(Object.keys(ps).length ? ps : null);
     }
+    let reapplyFilter = false;
     if (this.filter) {
       const range = moveRange(this.filter.range);
-      if (!range) this.assign('filter', null);
-      else {
+      if (!range) {
+        this.assign('filter', null);
+        if (oldFilterRows) {
+          const movedRows = axis === 'row' ? moveRange({ r1: oldFilterRows.r1, c1: 0, r2: oldFilterRows.r2, c2: 0 }) : oldFilterRows;
+          if (movedRows) for (const r of [...this.hiddenRows.keys()]) if (r >= movedRows.r1 && r <= movedRows.r2) this.setRowHidden(r, false);
+        }
+      } else {
         const conditions: Record<number, Condition> = {};
+        let dropped = false;
         for (const [c, cond] of Object.entries(this.filter.conditions)) {
           const col = Number(c);
           if (axis === 'row' || col < at) conditions[col] = cond;
-          else if (count > 0) { if (col + count < edge) conditions[col + count] = cond; }
+          else if (count > 0) { if (col + count < edge) conditions[col + count] = cond; else dropped = true; }
           else if (col >= at - count) conditions[col + count] = cond;
+          else dropped = true;
         }
         this.assign('filter', { range, conditions });
+        if (dropped) {
+          if (!Object.keys(conditions).length) this.showFilterRows();
+          else reapplyFilter = true;
+        }
       }
     }
     // property columns start lower when rows go in above them
@@ -2201,6 +2256,10 @@ export class Sheet {
       }
     }
     this.wb.adjustAllFormulas(ch);
+    if (reapplyFilter) {
+      this.wb.recalc();
+      this.applyFilter();
+    }
   }
 
   // ---------------------------------------------------------------- sorting and filtering

@@ -10808,7 +10808,7 @@ function loadSheetMode(): Promise<SheetMode> {
       toStructure: (text, style, smilesOnly) => textToStructure(text, style, smilesOnly),
       writeCells: (own, text, html) => writeCells(own, text, html),
       copyStructure: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
-      readCells: (e) => readCells(e),
+      readCells: (e, markNeeded) => readCells(e, markNeeded),
       askName: () => askReviewName(() => storeSettings()),
       pickPicture: () => pickPicture(),
       print: () => void printNow(),
