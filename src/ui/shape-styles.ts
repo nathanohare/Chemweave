@@ -127,7 +127,7 @@ export function effectPatch(cmd: string, s: Shape): Partial<Shape> | null {
 let openGallery: { close: () => void; fromButton: boolean } | null = null;
 
 /** A Shape Styles button (a ribbon's, in whichever tab or group shows one). */
-const STYLES_BUTTON = '[data-cmd="shape-styles"]';
+const STYLES_BUTTON = '[data-cmd="shape-styles"], [data-own-cmd="shape-styles"]';
 
 /**
  * The Shape Styles button `t` is on, if any. Only such a button opens and closes the gallery: what it
