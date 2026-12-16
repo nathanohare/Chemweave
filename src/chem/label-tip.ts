@@ -119,7 +119,10 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2: none of its valence, as the writer and the electron count read it)
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
   const gives = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; return !!a.label && !a.group && !!at && otherIsMetal(doc, b, a.id) && labelJoinAt(a.label, all, at, joinValence(b), true).gives; };
-  const ext = bonds.map((b) => ((donor && toMetal(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
+  // (and a metal's line to a later atom joined as that atom's own bond, the O of CH2CH(Me)O with a Cl
+  // on its CH2, is that atom's bond, whatever the label's first atom gives, as the writer saves it)
+  const later = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return false; const j = labelJoinAt(a.label, all, at, joinValence(b), true); return !j.gives && !!j.k; };
+  const ext = bonds.map((b) => ((donor && toMetal(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
   if (ext.length) return ext;
   // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)

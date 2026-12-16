@@ -172,6 +172,7 @@ describe('a label read from its last atom (H2NCH2CH2, HOCH2, MeOCH2CH2) joins a 
       doc.addBond(p.id, l.id, 1, 'solid');
     });
     expect(ptPartners(doc)).toEqual(['O']);
+    // (exact mass from the IUPAC atomic masses at the top of this file)
     expect(engine(doc).mass).toBeCloseTo(225.9832, 3);
   });
 
@@ -329,6 +330,8 @@ describe('review fixes: labels on a metal written with the joining atom last', (
     const m = RDKit.get_mol(writeMolFile(doc).text);
     const r = { smiles: m.get_smiles(), mass: JSON.parse(m.get_descriptors()).exactmw };
     m.delete();
+    // (exact mass from the IUPAC atomic masses at the top of this file; benzyloxy: Clayden, Organic
+    // Chemistry, 2nd ed.)
     expect(r.smiles).toBe(canon('[Pt]OCc1ccccc1'));
     expect(r.mass).toBeCloseTo(302.0145, 3);
   });
@@ -353,6 +356,7 @@ describe('review fixes: edge cases of the stereo kept in a label', () => {
     doc.edit('d', () => { lab = doc.addAtom(0, 0, 6, { label: 'Xva' }).id; });
     const smi = expandSmiles(doc, lab, oneBondSmiles(doc, doc.atoms.get(lab)!)!);
     expect(smi.startsWith('/')).toBe(false);
+    // (propene, PubChem CID 8252: the group with no E/Z)
     expect(canon(smi)).toBe(canon('C=CC'));
   });
 
@@ -367,8 +371,11 @@ describe('review fixes: edge cases of the stereo kept in a label', () => {
     const back = readCdxml(writeCdxml(doc));
     const note = (back.stats.notes ?? []).find((n) => n.includes('Xq'));
     expect(note).toMatch(/Expand Label draws it out with its R\/S and E\/Z/);
+    // (CDXML keeps the group's marks in its group tag; the other formats leave them out)
+    expect(note).toMatch(/CDXML files keep it/);
     const lab = [...back.doc.atoms.values()].find((a) => a.label === 'Xq')!.id;
     expand(back.doc, lab);
+    // (no source needed: the file's group SMILES, Xq, with the Cl it hangs from written before it)
     expect(engine(back.doc).smiles).toBe(canon('Cl[C@@H](C)c1ccccc1'));
   });
 });
@@ -435,6 +442,7 @@ describe('second review fixes: isocyanides, labels read backwards, a donor line 
   // 2.4). Masses as above with O 15.999: C7H7OPt 302.216, C2H5O2Pt 256.144 (the aldehyde, C2H3O2Pt,
   // 254.128).
   it('reads PhCH2O, HOCH2CH2O and H2NCH2Ph with each CH2\'s hydrogens on that C', () => {
+    // (masses from the IUPAC standard atomic weights, as above)
     for (const [label, want, amw] of [['PhCH2O', '[Pt]OCc1ccccc1', 302.216], ['HOCH2CH2O', '[Pt]OCCO', 256.144]] as const) {
       const { doc, pt } = onPt(label);
       const file = read(writeMolFile(doc).text), eng = read(toMolfile(doc, [...doc.atoms.keys()]).molblock);
@@ -468,5 +476,110 @@ describe('second review fixes: isocyanides, labels read backwards, a donor line 
       const c = countElectrons(doc, pt)[0];
       expect([label, c.oxidation, c.electrons, c.l, c.x]).toEqual([label, 0, 12, 1, 0]);
     }
+  });
+});
+
+describe('third review fixes: copies of a group, a ring-closure mark, a line to a later O', () => {
+  // (E)-prop-1-enyl, (1E,3E,5E)- and (1E,3Z,5E)-hepta-1,3,5-trienyl, and an (E)-cyclodec-1-enyl
+  // written with its mark on the ring-closure bond, read by the OpenSMILES rules (OpenSMILES
+  // specification 3.9.4)
+  const nicks: Record<string, string> = { Xva: '/C=C/C', Xtr: '/C=C/C=C/C=C/C', Xtz: '/C=C/C=C\\C=C/C', Xrc: 'C1=C/CCCCCCCC/1' };
+  beforeAll(() => { addNicknames(nicks); });
+  afterAll(() => { for (const n of Object.keys(nicks)) removeNickname(n); });
+
+  // Each label written from 200 random atom orders (its first atom kept first, as the label joins by
+  // it) and compared, by the engine, with the molecule written by hand: two copies of one group
+  // (XvaXva, Xva2) keep each copy's E; the CH=CH between two of them, with no E/Z of its own, gets
+  // none; a triene keeps all three E whichever double bond is met first; a mark on a ring-closure
+  // bond is read. A fixed seed, so a failure can be run again.
+  it('writes the E/Z of each copy of a group, of a triene and of a ring-closure mark', () => {
+    let seed = 1221;
+    const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const shuffled = (g: MiniGraph): MiniGraph => {
+      const perm = g.atoms.map((_, i) => i).slice(1);
+      for (let i = perm.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
+      const order = [0, ...perm];
+      const at = new Map(order.map((old, i) => [old, i]));
+      return { atoms: order.map((i) => g.atoms[i]), bonds: g.bonds.map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) };
+    };
+    for (const [label, joined] of [
+      ['XvaXva', 'Cl/C(=C/C)/C=C/C'], ['Xva2', 'Cl/C(=C/C)/C=C/C'], ['XvaCH=CHXva', 'Cl/C(=C/C)C=C/C=C/C'],
+      ['CH2Xtr', 'ClC/C=C/C=C/C=C/C'], ['CH2Xtz', 'ClC/C=C/C=C\\C=C/C'], ['CH2Xrc', 'ClCC1=C/CCCCCCCC/1'],
+    ] as const) {
+      const g = labelGraph(label, 1)!;
+      const bad: string[] = [];
+      for (let t = 0; t < 200; t++) {
+        const s = miniSmiles(shuffled(g));
+        if (canon('Cl' + s) !== canon(joined)) bad.push(s);
+      }
+      expect([label, bad.slice(0, 3)]).toEqual([label, []]);
+    }
+  });
+
+  it('draws CH2Xrc out with its E, and Contract Label refuses a group holding it', () => {
+    const { doc, lab } = onCl('CH2Xrc');
+    expand(doc, lab);
+    // (no source needed: the abbreviation's own SMILES, Xrc, with the ClCH2 it hangs from written before it)
+    expect(engine(doc).smiles).toBe(canon('ClCC1=C/CCCCCCCC/1'));
+    const d2 = new Doc();
+    let ids: number[] = [];
+    d2.edit('d', () => {
+      const cl = d2.addAtom(0, 0, 17), c = d2.addAtom(20, 0, 6), l = d2.addAtom(40, 0, 6, { label: 'Xrc' });
+      d2.addBond(cl.id, c.id, 1, 'solid'); d2.addBond(c.id, l.id, 1, 'solid');
+      ids = [c.id, l.id];
+    });
+    expect(groupStereoLoss(d2, ids)).toMatch(/stereochemistry/);
+  });
+
+  /** A Pt with a label joined by one line at a character, the label's first atom on a Cl. */
+  const onClPt = (label: string, at: number) => {
+    const doc = new Doc();
+    let pt = 0, lab = 0;
+    doc.edit('d', () => {
+      const cl = doc.addAtom(0, 0, 17), l = doc.addAtom(20, 0, 6, { label }), p = doc.addAtom(40, 0, 78);
+      doc.addBond(cl.id, l.id, 1, 'solid');
+      doc.addBond(p.id, l.id, 1, 'solid', { endAttach: at });
+      pt = p.id; lab = l.id;
+    });
+    return { doc, pt, lab };
+  };
+  const read = (molblock: string): { smiles: string; amw: number } => {
+    const m = RDKit.get_mol(molblock);
+    expect(m).toBeTruthy();
+    const r = { smiles: m.get_smiles(), amw: JSON.parse(m.get_descriptors()).amw };
+    m.delete();
+    return r;
+  };
+
+  // Cl–CH2CH(Me)O with a Pt line drawn at its O: 1-chloropropan-2-olate on Pt, the O's own bond, an
+  // X ligand (Pt(I), 11 electrons, Crabtree, The Organometallic Chemistry of the Transition Metals,
+  // 6th ed., section 2.4), never an alcohol's O giving its lone pair. Mass from the IUPAC standard
+  // atomic weights (CIAAW 2021, Pure Appl. Chem. 2022, 94, 573: H 1.008, C 12.011, O 15.999,
+  // Cl 35.45, Pt 195.084): C3H6ClOPt 288.614 (with an H on the O, 289.622).
+  it('joins a Pt line at the O of CH2CH(Me)O as the O\'s own bond, in the file, the count and the tip', () => {
+    const { doc, pt, lab } = onClPt('CH2CH(Me)O', 9);
+    const file = read(writeMolFile(doc).text);
+    expect(file.smiles).toBe(canon('ClCC(C)O[Pt]'));
+    expect(file.amw).toBeCloseTo(288.614, 1);
+    const c = countElectrons(doc, pt).find((x) => x.metal === pt)!;
+    expect([c.oxidation, c.electrons, c.l, c.x]).toEqual([1, 11, 0, 1]);
+    expect(labelTipBonds(doc, doc.atoms.get(lab)!)).toEqual([1, 1]);
+  });
+
+  // 2-methoxyethoxide, MeO(CH2)2O, on one line to Pt: its terminal O shares an electron, X, Pt(I),
+  // 11 electrons (Crabtree, 6th ed., section 2.4), not the ether O's lone pair
+  it('counts MeO(CH2)2O on a metal as one X', () => {
+    expect(labelDonates('MeO(CH2)2O')).toBe(false);
+    const doc = new Doc();
+    let pt = 0;
+    doc.edit('d', () => {
+      const p = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'MeO(CH2)2O' });
+      doc.addBond(p.id, l.id, 1, 'solid');
+      pt = p.id;
+    });
+    const c = countElectrons(doc, pt)[0];
+    expect([c.oxidation, c.electrons, c.l, c.x]).toEqual([1, 11, 0, 1]);
+    // (no source needed: the label's atoms as written, MeO–CH2–CH2–O, on the Pt)
+    expect(read(writeMolFile(doc).text).smiles).toBe(canon('COCCO[Pt]'));
   });
 });

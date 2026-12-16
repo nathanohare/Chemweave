@@ -106,7 +106,10 @@ export function labelHeadGraph(label: string, others = 0): MiniGraph | null {
   if (!g) return g;
   const joined = labelGraph(label, others + 1);
   const a0 = g.atoms[0], j0 = joined?.atoms[0];
-  return joined && a0 && j0 && (a0.z !== j0.z || (a0.hCount ?? 0) !== (j0.hCount ?? 0)) && shortLater(g, buildLabel(label, 0).written) ? joined : g;
+  // (another first atom: another element, other hydrogens, or as for MeO(CH2)2O, read alone from its
+  // ether O and joined from its far O, another number of bonds)
+  const deg = (x: MiniGraph, k: number) => x.bonds.filter((b) => b.a === k || b.b === k).length;
+  return joined && a0 && j0 && (a0.z !== j0.z || (a0.hCount ?? 0) !== (j0.hCount ?? 0) || deg(g, 0) !== deg(joined, 0)) && shortLater(g, buildLabel(label, 0).written) ? joined : g;
 }
 
 /**
@@ -1111,6 +1114,24 @@ export function smilesHasStereo(smi: string): boolean {
 let nextSid = 1;
 
 /**
+ * Copies of a group's atoms with stereo sids of their own (MiniAtom.sid), the stereo's references
+ * renamed to match: each copy of an abbreviation in a label (XvaXva, Xva2) is then told from the
+ * others, and its E/Z and R/S name its own neighbours, never another copy's.
+ */
+function freshSids(atoms: MiniAtom[]): MiniAtom[] {
+  if (!atoms.some((a) => a.sid !== undefined)) return atoms.map((a) => ({ ...a }));
+  const map = new Map<number, number>();
+  for (const a of atoms) if (a.sid !== undefined) map.set(a.sid, nextSid++);
+  const ref = (r: StereoRef): StereoRef => (typeof r === 'number' ? map.get(r) ?? r : r);
+  return atoms.map((a) => ({
+    ...a,
+    ...(a.sid !== undefined ? { sid: map.get(a.sid) } : {}),
+    ...(a.chiral ? { chiral: { ref: a.chiral.ref.map(ref), at: a.chiral.at } } : {}),
+    ...(a.dbl ? { dbl: a.dbl.map((d) => ({ to: map.get(d.to) ?? d.to, mine: ref(d.mine), theirs: ref(d.theirs), same: d.same, near: d.near.map((n) => map.get(n) ?? n) })) } : {}),
+  }));
+}
+
+/**
  * A small SMILES reader, enough for the abbreviation table. The first atom is the attachment, the
  * bond it joins by read as written before it (`*` + the SMILES). Stereo marks, @ and @@ at an atom
  * and / or \\ on the bonds round a double bond, are kept on the atoms (MiniAtom.chiral and dbl).
@@ -1119,7 +1140,7 @@ export function parseSmiles(smi: string): MiniGraph {
   const atoms: MiniAtom[] = [];
   const bonds: MiniBond[] = [];
   const stack: number[] = [];
-  const rings = new Map<number, { atom: number; order: number }>();
+  const rings = new Map<number, { atom: number; order: number; dir?: number }>();
   let prev = -1;
   let pendingOrder = 0;
   let i = 0;
@@ -1168,7 +1189,9 @@ export function parseSmiles(smi: string): MiniGraph {
       if (c === '%') i += 2;
       // (a ring number before any atom, or closing on the atom that opened it, as in a damaged
       // SMILES from settings or a file, is passed over; review F402)
-      // (a / or \\ on a ring-closure bond is not read: the double bond's other marks say its E or Z)
+      // (a / or \\ on a ring-closure bond: written where the ring opens, from the opening atom to the
+      // closing one; where it closes, from the closing atom back, OpenSMILES 3.9.4, as RDKit reads it)
+      const dir = pendingDir;
       pendingDir = 0;
       if (prev < 0) { pendingOrder = 0; i++; continue; }
       const open = rings.get(n);
@@ -1177,6 +1200,8 @@ export function parseSmiles(smi: string): MiniGraph {
         const ord = pendingOrder || open.order || (atoms[open.atom].aromatic && atoms[prev].aromatic ? 1.5 : 1);
         bonds.push({ a: open.atom, b: prev, order: ord });
         rings.delete(n);
+        if (stereo && open.dir) dirs.push({ u: open.atom, v: prev, s: open.dir });
+        if (stereo && dir) dirs.push({ u: prev, v: open.atom, s: dir });
         if (stereo) {
           // (the digit's place in each atom's order: where it was opened, and here)
           const at = nbrOrder[open.atom].findIndex((x) => typeof x === 'object' && x.ring === n);
@@ -1184,7 +1209,7 @@ export function parseSmiles(smi: string): MiniGraph {
           nbrOrder[prev].push(open.atom);
         }
       } else {
-        rings.set(n, { atom: prev, order: pendingOrder });
+        rings.set(n, { atom: prev, order: pendingOrder, dir });
         if (stereo) nbrOrder[prev].push({ ring: n });
       }
       pendingOrder = 0;
@@ -1237,9 +1262,14 @@ function keepSmilesStereo(atoms: MiniAtom[], bonds: MiniBond[], nbrOrder: (Stere
     if (refs.length < 3 || refs.length > 4) continue;
     atoms[k].chiral = { ref: refs.map(ref), at };
   }
-  // the side of neighbour n of atom a that a written / or \\ gives, +1 or −1
+  // the side of neighbour n of atom a that a written / or \\ gives, +1 or −1 (the marks and bonds
+  // indexed by atom once, so a long group's SMILES is read in a time that grows with its length only)
+  const dirsAt = new Map<number, typeof dirs>();
+  for (const d of dirs) for (const k of [d.u, d.v]) if (typeof k === 'number') { const l = dirsAt.get(k); if (l) { if (!l.includes(d)) l.push(d); } else dirsAt.set(k, [d]); }
+  const bondsAt = new Map<number, MiniBond[]>();
+  for (const o of bonds) for (const k of [o.a, o.b]) { const l = bondsAt.get(k); if (l) l.push(o); else bondsAt.set(k, [o]); }
   const sideOf = (a: number, not: number): { n: number | 'ext'; side: number } | null => {
-    for (const d of dirs) {
+    for (const d of dirsAt.get(a) ?? []) {
       if (d.v === a && d.u !== not) return { n: d.u, side: -d.s };
       if (d.u === a && d.v !== not) return { n: d.v, side: d.s };
     }
@@ -1249,7 +1279,7 @@ function keepSmilesStereo(atoms: MiniAtom[], bonds: MiniBond[], nbrOrder: (Stere
     if (b.order !== 2) continue;
     const x = sideOf(b.a, b.b), y = sideOf(b.b, b.a);
     if (!x || !y) continue;
-    const near = bonds.filter((o) => [b.a, b.b].includes(o.a) || [b.a, b.b].includes(o.b)).flatMap((o) => [sids[o.a], sids[o.b]]);
+    const near = [...new Set([...(bondsAt.get(b.a) ?? []), ...(bondsAt.get(b.b) ?? [])])].flatMap((o) => [sids[o.a], sids[o.b]]);
     (atoms[b.a].dbl ??= []).push({ to: sids[b.b], mine: ref(x.n), theirs: ref(y.n), same: x.side === y.side, near: [...new Set(near)] });
   }
 }
@@ -1727,7 +1757,7 @@ class LabelBuilder {
   private addSub(sub: MiniGraph): number {
     const off = this.g.atoms.length;
     if (off + sub.atoms.length > MAX_LABEL_ATOMS) throw new TooBig();
-    this.g.atoms.push(...sub.atoms.map((a) => ({ ...a })));
+    this.g.atoms.push(...freshSids(sub.atoms));
     // (hydrogens written before it are on its first atom: the H of HCN)
     if (this.pendingH && sub.atoms.length && !sub.atoms[0].dummy) {
       this.g.atoms[off].hCount = (this.g.atoms[off].hCount ?? 0) + this.pendingH; this.pendingH = 0;
@@ -1962,7 +1992,7 @@ class LabelBuilder {
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
     for (let r = 0; r < it.count; r++) {
       const off = this.g.atoms.length;
-      this.g.atoms.push(...sub.g.atoms.map((a) => ({ ...a })));
+      this.g.atoms.push(...freshSids(sub.g.atoms));
       this.g.bonds.push(...sub.g.bonds.map((b) => ({ a: b.a + off, b: b.b + off, order: b.order })));
       for (const i of sub.body) this.body.add(i + off);
       for (const i of sub.heads) this.heads.add(i + off);
@@ -2440,9 +2470,47 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     const b = new LabelBuilder(ext);
     b.seq(items);
     r.g = b.finish();
-    if (r.g) { r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
+    if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
   }
   return r;
+}
+
+/**
+ * A group with stereo marks inside a label names the bond it joins by 'ext' (MiniAtom.chiral and
+ * dbl). Where the label joins it to an atom of its own (the CH2 of CH2Xva, the first copy of XvaXva
+ * for the second), that atom is named instead, by its sid (given one if it has none), so the mark
+ * stays on that bond whatever else is joined to the group's atom: the CH= of XvaCH=CHXva on the first
+ * Xva is not its joining bond, which is the label's own. 'ext' is left only on the label's first atom,
+ * for the bond the label joins by. The atom joined to is the group's neighbour outside it that the
+ * label reads first (the lowest-numbered, before the group's own atom); none such, 'ext' is left.
+ */
+function joinStereoRefs(g: MiniGraph): void {
+  const nbrs = g.atoms.map(() => [] as number[]);
+  for (const b of g.bonds) { nbrs[b.a].push(b.b); nbrs[b.b].push(b.a); }
+  const joinOf = (h: number, inside: (k: number) => boolean): StereoRef => {
+    if (h === 0) return 'ext';
+    const outs = nbrs[h].filter((k) => !inside(k)).sort((p, q) => p - q);
+    const j = outs[0];
+    if (j === undefined || j > h) return 'ext';
+    return (g.atoms[j].sid ??= nextSid++);
+  };
+  g.atoms.forEach((a, h) => {
+    if (a.chiral?.ref.includes('ext')) {
+      const own = new Set(a.chiral.ref);
+      const to = joinOf(h, (k) => own.has(g.atoms[k].sid ?? -1));
+      a.chiral = { ...a.chiral, ref: a.chiral.ref.map((r) => (r === 'ext' ? to : r)) };
+    }
+    if (!a.dbl?.some((d) => d.mine === 'ext' || d.theirs === 'ext')) return;
+    a.dbl = a.dbl.map((d) => {
+      const inside = (k: number) => d.near.includes(g.atoms[k].sid ?? -1);
+      const other = nbrs[h].find((k) => g.atoms[k].sid === d.to);
+      return {
+        ...d,
+        mine: d.mine === 'ext' ? joinOf(h, inside) : d.mine,
+        theirs: d.theirs === 'ext' && other !== undefined ? joinOf(other, inside) : d.theirs,
+      };
+    });
+  });
 }
 
 /**
@@ -2489,9 +2557,10 @@ export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGr
  * anything else (abbreviations, rings such as C6H5, a label read backwards), where the caller
  * keeps the label's first atom. `takes`: the valence the bond takes (0 for a dative bond); an atom
  * with no room for it is no answer either. `toMetal`: the bond's other end is a metal (a P or S is
- * then not held to its lowest valence: SOFT_DONORS).
+ * then not held to its lowest valence: SOFT_DONORS). `others`: the label's other bonds, which its
+ * first atom keeps (by default its valence less this bond's).
  */
-export function labelAtomAt(label: string, ext: number, at: number, takes = 1, toMetal = false): number | null {
+export function labelAtomAt(label: string, ext: number, at: number, takes = 1, toMetal = false, others = ext - takes): number | null {
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
   // (the graph first: it is null for a label too big to read, so the text is never spelled out past it)
   const g = labelGraph(label, ext);
@@ -2522,7 +2591,7 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1, t
     const a0 = g.atoms[0];
     const low0 = spelled !== null || a0.dummy || a0.aromatic ? undefined : lowestValence(a0.z, a0.charge);
     const own0 = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), a0.z) + (a0.hCount ?? 0);
-    if (low0 !== undefined && own0 + Math.max(0, ext - takes) < low0) return null;
+    if (low0 !== undefined && own0 + Math.max(0, others) < low0) return null;
   }
   return k;
 }
@@ -2640,7 +2709,10 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
         // CH2SCH3 stays the S's own bond, as the label's first atom would be left short without it)
         return n !== undefined && ext >= 2 && !atom!.aromatic && valenceOfBonds(g!.bonds.filter((b) => b.a === d || b.b === d).map((b) => b.order), z) + (atom!.hCount ?? 0) === n;
       };
-      if (atom && !atom.charge && ((FULL_DONORS.has(atom.z) && labelAtomAt(label, ext - 1, at, 1) === null) || full(atom.z))) return { k: d, gives: true };
+      // (the atom's room for the line as an ordinary bond, in the label read without it, its first
+      // atom keeping all the label's other bonds, ext − 1: counted one short, the O of CH2CH(Me)O
+      // joined on by its CH2 too was taken for a full O)
+      if (atom && !atom.charge && ((FULL_DONORS.has(atom.z) && labelAtomAt(label, ext - 1, at, 1, false, ext - 1) === null) || full(atom.z))) return { k: d, gives: true };
     }
   }
   return { k: labelAtomAt(label, ext, at, takes, toMetal), gives: false };

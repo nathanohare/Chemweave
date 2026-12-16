@@ -606,11 +606,23 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // joining atom last, H2NCH2CH2 or HOCH2, from that atom, as labelDonates reads it: its C shares
       // an electron, X, and a chelate's second line is the N's lone pair, L)
       const g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(a.label, others);
+      const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
+      // (a metal's line to a later atom of the label joined as that atom's own bond (labelJoinAt), the O
+      // of CH2CH(Me)O with a Cl on its CH2, shares an electron, X, as the molfile writer saves it,
+      // whatever the label's first atom would give)
+      if (!a.group) {
+        const later = plain.filter((b) => { const at = b.a1 === id ? b.beginAttach : b.endAttach; if (!at) return false; const j = labelJoinAt(a.label!, ext, at, joinValence(b), true); return !j.gives && !!j.k; });
+        if (later.length) {
+          share1(a.label, later.reduce((s, b) => s + b.order, 0), later);
+          const rest = plain.filter((b) => !later.includes(b));
+          if (!rest.length) continue;
+          plain.splice(0, plain.length, ...rest);
+        }
+      }
       if (labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
       // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2 or the P
       // of CH2OH (labelJoinAt), is an L ligand, as the molfile writer saves it and Expand Label draws it)
       if (!a.group) {
-        const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
         const gives = plain.filter((b) => { const at = b.a1 === id ? b.beginAttach : b.endAttach; return !!at && labelJoinAt(a.label!, ext, at, joinValence(b), true).gives; });
         if (gives.length) {
           for (const b of gives) pair(id, metalOf(b), a.label);
