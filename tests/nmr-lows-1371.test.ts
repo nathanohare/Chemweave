@@ -212,6 +212,7 @@ describe('Energy Diagram: more ORCA basis sets', () => {
     'FINAL SINGLE POINT ENERGY       -76.400000000',
     '                             ****ORCA TERMINATED NORMALLY****',
   ].join('\n');
+  // no source needed: these are basis-set names from the ORCA 6.1 manual's basis-set chapter, not SMILES or values
   it.each(['LANL2DZ', 'pc-1', 'ANO-RCC', 'CEP-31G', 'ZORA-def2-TZVP', 'DKH-def2-SVP', 'ma-ZORA-def2-TZVP', 'EPR-II', 'IGLO-III',
     'jun-cc-pVTZ', 'jul-cc-pVTZ', 'd-aug-cc-pVDZ', 'pcJ-2', 'pcS-1', 'aug-pcseg-1', 'saug-ANO-RCC', 'LANL08', 'SVP', 'TZVP', 'SDD', 'CRENBL', 'D95'])(
     'names %s as the basis set', (basis) => {
