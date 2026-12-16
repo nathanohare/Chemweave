@@ -2339,9 +2339,9 @@ async function documentDiagram(contents: Contents | null): Promise<Contents | nu
   const style = docStyle();
   const d = structureDoc(contents ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, style);
   const frame = [...d.shapes.values()].find((s) => s.diagram);
-  // (structures measured with their labels as laid out, not by their atoms' centres alone)
+  // (structures placed and fitted with their labels as laid out, not by their atoms' centres alone)
   const m = plainMeasure(d);
-  const initialStructs = frame ? readDiagramStructures(d, frame.id, m) : undefined;
+  const initialStructs = frame ? readDiagramStructures(d, frame.id) : undefined;
   let savedStructs: Record<string, Contents> | undefined;
   const got = await askDiagram(frame?.diagram ?? null, {
     drawing: d,

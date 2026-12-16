@@ -117,8 +117,8 @@ export function pickHighlight(sel: Selection): void { highlightPick = sel; }
 /** A number box's value; NaN when it is emptied (Number('') would be 0: no time, no turn, fully see-through), so the box goes back to what it was. */
 const typed = (i: HTMLInputElement): number => (i.value.trim() ? Number(i.value) : NaN);
 
-/** Boxes of a slide's parts for the markers, kept per drawing until it changes (by its version). */
-const markerBoxes = new WeakMap<Doc, { version: number; boxes: Map<string, Rect | null> }>();
+/** Boxes of a slide's parts for the markers, kept per drawing until it changes (by its version, and Doc.restores). */
+const markerBoxes = new WeakMap<Doc, { version: number; restores: number; boxes: Map<string, Rect | null> }>();
 
 /**
  * A part's box as the slide show measures it (text as laid out, plainMeasure), remembered until the
@@ -126,7 +126,7 @@ const markerBoxes = new WeakMap<Doc, { version: number; boxes: Map<string, Rect 
  */
 export function markerBox(doc: Doc, p: Part): Rect | null {
   let memo = markerBoxes.get(doc);
-  if (!memo || memo.version !== doc.version) markerBoxes.set(doc, (memo = { version: doc.version, boxes: new Map() }));
+  if (!memo || memo.version !== doc.version || memo.restores !== doc.restores) markerBoxes.set(doc, (memo = { version: doc.version, restores: doc.restores, boxes: new Map() }));
   const ids = (x: Set<number>) => [...x].join(',');
   const key = `${p.kind}|${p.para ?? ''}|${ids(p.sel.atoms)}|${ids(p.sel.bonds)}|${ids(p.sel.captions)}|${ids(p.sel.arrows)}|${ids(p.sel.shapes)}`;
   if (!memo.boxes.has(key)) memo.boxes.set(key, selectionBox(doc, p.sel, plainMeasure(doc)));

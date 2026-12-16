@@ -8,10 +8,13 @@ import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
-import { Deck } from '../src/deck/deck';
+import { Deck, textStyles } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { plainMeasure } from '../src/chem/reaction';
+import { fillFrameMembers } from '../src/editor/frames';
+import { fillAttachments } from '../src/editor/attached';
+import type { Measure } from '../src/editor/arrange';
 
 const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } };
 const LONG = 'A long line of text past the edge';
@@ -53,5 +56,87 @@ describe('a frame read from a file without its members', () => {
     const { texts, longRight } = membersOf(d);
     expect(longRight).toBeGreaterThan(200);
     expect(texts).toEqual(['In']);
+  });
+});
+
+/** plainMeasure, counting how many times each atom's label and each caption is measured. */
+function counting(d: Doc): { m: Measure; atoms: () => number; caps: () => number } {
+  const p = plainMeasure(d);
+  let a = 0, c = 0;
+  return { m: { atomBoxes: (x) => { a++; return p.atomBoxes(x); }, captionBox: (x) => { c++; return p.captionBox(x); } }, atoms: () => a, caps: () => c };
+}
+
+/** Three structures with labels (ethanol drawn C–C–O, three times), side by side. */
+function threeStructures(d: Doc): number {
+  let n = 0;
+  d.edit('m', () => {
+    for (let i = 0; i < 3; i++) {
+      const c1 = d.addAtom(100 * i, 0, 6).id, c2 = d.addAtom(100 * i + 20, 0, 6).id, o = d.addAtom(100 * i + 30, 17, 8).id;
+      d.addBond(c1, c2, 1); d.addBond(c2, o, 1);
+      n += 3;
+    }
+  });
+  return n;
+}
+
+describe('opening a file with many frames and tied captions', () => {
+  it('measures each label and text once for all the empty frames, not again for each frame', () => {
+    const d = new Doc();
+    const atoms = threeStructures(d);
+    d.edit('f', () => {
+      d.addCaption({ x: 10, y: 40, runs: [{ text: 'Ethanol' }], justify: 'left' });
+      for (let i = 0; i < 4; i++) d.addShape({ kind: 'rect', x1: 100 * i - 10, y1: -20, x2: 100 * i + 50, y2: 60, color: '#000000', frame: { atoms: [], captions: [], arrows: [], shapes: [], padX: 0, padY: 0, fit: false } });
+    });
+    const k = counting(d);
+    d.edit('fill', () => fillFrameMembers(d, k.m));
+    // (four frames: each one measured everything again before)
+    expect(k.atoms()).toBeLessThanOrEqual(atoms);
+    expect(k.caps()).toBeLessThanOrEqual(1);
+    // and each frame still took what lies inside it: the first frame its structure and the text
+    const first = [...d.shapes.values()].find((s) => s.frame && s.x1 === -10)!.frame!;
+    expect(first.atoms.length).toBe(3);
+    expect(first.captions.length).toBe(1);
+  });
+
+  it('measures each structure once for all the tied captions without a saved place, not again for each caption', () => {
+    const d = new Doc();
+    const atoms = threeStructures(d);
+    const caps: number[] = [];
+    d.edit('c', () => {
+      for (let i = 0; i < 3; i++) for (const dy of [30, 45]) caps.push(d.addCaption({ x: 100 * i, y: dy, runs: [{ text: 'Label' }], justify: 'left', attach: { atoms: [], side: 'below', gap: 4, shift: 0, role: 'caption' } }).id);
+    });
+    const k = counting(d);
+    d.edit('tie', () => fillAttachments(d, k.m));
+    // (six captions: each one measured every structure again before)
+    expect(k.atoms()).toBeLessThanOrEqual(atoms);
+    // and each is tied to the structure above it
+    for (const [j, id] of caps.entries()) {
+      const tied = d.captions.get(id)!.attach!.atoms;
+      expect(tied.length).toBe(3);
+      expect(d.atoms.get(tied[0])!.x).toBeGreaterThanOrEqual(100 * Math.floor(j / 2));
+      expect(d.atoms.get(tied[0])!.x).toBeLessThan(100 * Math.floor(j / 2) + 100);
+    }
+  });
+});
+
+describe('a slide read from a PowerPoint file, its frame saved without its members', () => {
+  it('measures placeholder text at its layout\'s size, not the drawing\'s text size, to find what lies inside', async () => {
+    const deck = Deck.blank(new Doc());
+    deck.attach();
+    const d0 = deck.docOf(0);
+    // (title text, at 36 pt on the title layout, starting halfway across a frame 200 pt wide: wider than the half
+    // left at that size; at the drawing's 20 pt it would fit)
+    d0.edit('t', () => {
+      d0.addCaption({ x: 100, y: 100, runs: [{ text: 'Title Text' }], justify: 'left', ph: 'title' });
+      d0.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 200, y2: 200, color: '#000000', frame: { atoms: [], captions: [], arrows: [], shapes: [], padX: 0, padY: 0, fit: false } });
+    });
+    const bytes = await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((s, i) => ({ layout: s.layout, doc: deck.docOf(i), notes: s.notes })) }, opts);
+    const read = readPptx(bytes);
+    const d = new Doc();
+    d.restoreContents(read.slides[0].contents);
+    d.textStyles = textStyles(read.master, read.slides[0].layout);
+    const title = [...d.captions.values()].find((c) => c.runs[0]?.text === 'Title Text')!;
+    expect(plainMeasure(d).captionBox(title).x2).toBeGreaterThan(200);
+    expect([...d.shapes.values()].find((s) => s.frame)!.frame!.captions).not.toContain(title.id);
   });
 });

@@ -1463,7 +1463,11 @@ function placeHeldContents(doc: Doc, c: Contents): { atoms: Set<number>; caption
   return { atoms: new Set(placed.atoms), captions: placed.captions, shapes: placed.shapes };
 }
 
-/** Extract each item's held structure on `frameId` as a clean `Contents` keyed by 1-based item line. */
+/**
+ * Extract each item's held structure on `frameId` as a clean `Contents` keyed by 1-based item line.
+ * (`_m` is not used: which item holds a structure is found from where its atoms are, not from any
+ * box, so no measure changes the result. It is kept so callers need not change.)
+ */
 export function readDiagramStructures(doc: Doc, frameId: number, _m: Measure = POINTS): Record<string, Contents> {
   const frame = doc.shapes.get(frameId);
   if (!(frame?.diagram && frame.frame)) return {};

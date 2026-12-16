@@ -55,6 +55,22 @@ describe('the boxes the markers are drawn from', () => {
     expect(moved).not.toBe(first);
     expect(moved!.x1 - first!.x1).toBeCloseTo(50, 6);
   });
+
+  it('are measured again after a step given up, whose version number comes round again (Doc.restoreVersion)', () => {
+    const doc = new Doc();
+    const c = doc.edit('t', () => doc.addCaption({ x: 100, y: 100, runs: [{ text: 'A long line of text on the slide' }], justify: 'left' }));
+    const part = () => slideParts(doc).find((p) => p.sel.captions.has(c.id))!;
+    const version = doc.version;
+    // (a step made only to write the file, as a save with the page grid makes, measured in between, then given up)
+    doc.begin('Save');
+    doc.updateCaption(c.id, { x: 300 });
+    expect(markerBox(doc, part())!.x1).toBeGreaterThan(290);
+    doc.abandon();
+    doc.restoreVersion(version);
+    // a real change after it reaches the same version number the given-up step had
+    doc.edit('Move', () => doc.updateCaption(c.id, { x: 150 }));
+    expect(markerBox(doc, part())).toEqual(plainMeasure(doc).captionBox(doc.captions.get(c.id)!));
+  });
 });
 
 describe('a new slide comment beside the selection', () => {

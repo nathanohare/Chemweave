@@ -4,3 +4,4 @@ Fixed: Files: opening a PowerPoint file, turned text and the text of a chemical 
 Fixed: Files: opening a ChemDraw or PowerPoint file, a frame saved without its contents takes in text only when all of the text is inside it, not when only its starting point is.
 Fixed: Files: opening a ChemDraw file, a label tied to a structure that the file gives no place or atom for is tied to the structure nearest its whole text, not the one nearest where the text starts.
 Fixed: Document: a structure in a diagram item is sized and centered round its atom labels, not only its atoms' centers, so a group drawn as one labeled atom (OMe) gets room and sits in the middle of its item.
+Fixed: Drawings: in rare cases, right after saving a ChemDraw file of a drawing with pages added above or to the left of its first page, hiding, showing, locking or unlocking an energy diagram or Newman projection as the next change did not take effect until a further change; it now takes effect at once.
