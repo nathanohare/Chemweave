@@ -72,6 +72,14 @@ const MAX_START = 32767;
 const MAX_NEST = 8;
 /** Said when notes or text boxes nested deeper than that are left out. */
 export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were left out.';
+/**
+ * How many levels of lists, list items, sections, indexes and spans the reader goes down, counted on the
+ * reader (one count for all of them: a list is read in two levels, itself and its item's contents). Word has 9
+ * levels of list and OpenDocument 10; a damaged file can nest any of them past what the reader's stack holds.
+ */
+const MAX_DEPTH = 64;
+/** Said when lists, sections or text nested deeper than that are read flat. */
+export const NESTED_LIST = `Lists, sections and text nested more than ${MAX_DEPTH} levels deep were read flat: their text is kept, their nesting is not.`;
 
 /** Said when tracked deletions in an OpenDocument file are left out (the text opens as it will read). */
 export const TRACKED_DELETIONS_NOTE = 'Tracked deletions were left out (the text is as it will read).';
@@ -425,7 +433,35 @@ class OdtReader {
     return out;
   }
 
+  /** How many levels of blocks and inline text are being read inside one another (MAX_DEPTH). */
+  private depth = 0;
+
   private blocks(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
+    if (this.depth >= MAX_DEPTH) { this.flat(els, ctx, into); return; }
+    this.depth++;
+    try { this.blocksIn(els, ctx, into); } finally { this.depth--; }
+  }
+
+  /**
+   * Blocks nested past MAX_DEPTH, read as paragraphs of the level they are at: the text of every paragraph
+   * in them (not the paragraphs a note, text box or table inside one holds, nor tracked deletions), in order.
+   * Found without going down level by level, which is what overflows the stack.
+   */
+  private flat(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
+    this.warnings.add(NESTED_LIST);
+    const own = new Set(['p', 'h', 'table', 'frame', 'deletion', 'note', 'annotation', 'tracked-changes']);
+    for (const el of els) {
+      if (el.localName === 'p' || el.localName === 'h') { this.paragraph(el, ctx, into); continue; }
+      const found = [...el.getElementsByTagNameNS('*', '*')].filter((d) => d.namespaceURI === NS.text && (d.localName === 'p' || d.localName === 'h'));
+      for (const d of found) {
+        let inside = false;
+        for (let a = d.parentNode; a && a !== el; a = a.parentNode) if (a.nodeType === 1 && own.has((a as Element).localName)) { inside = true; break; }
+        if (!inside) this.paragraph(d, ctx, into);
+      }
+    }
+  }
+
+  private blocksIn(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
     // a table's title, read ahead of the table it is above (and where such paragraphs, not above a table, end: not looked at again)
     let title: TextRun[] | undefined;
     let plainTo = 0;
@@ -695,6 +731,18 @@ class OdtReader {
   }
 
   private inline(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
+    if (this.depth >= MAX_DEPTH) {
+      // (spans in spans past the limit: all their text at the look of the last level, found without going down level by level)
+      this.warnings.add(NESTED_LIST);
+      const t = (el.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ');
+      if (t) out.push({ ...look, ...(link ? { link } : {}), text: t });
+      return;
+    }
+    this.depth++;
+    try { this.inlineIn(el, look, out, link, cell); } finally { this.depth--; }
+  }
+
+  private inlineIn(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
     for (let n = el.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === 3) {
         const t = (n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ');
