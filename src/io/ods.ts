@@ -296,7 +296,10 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const content = parse('content.xml');
   const sheet = content?.getElementsByTagNameNS(OFFICE, 'spreadsheet')[0];
   if (!content || !sheet) throw new Error('This is not an OpenDocument spreadsheet.');
-  const styles = readStyles([parse('styles.xml'), content]);
+  // (styles.xml is optional: a damaged one, an unclosed comment or an entity, costs the cells' looks, not the values)
+  let stylesDoc: Document | null = null, stylesLost = false;
+  try { stylesDoc = parse('styles.xml'); } catch { stylesLost = true; }
+  const styles = readStyles([stylesDoc, content]);
   const tables = kids(sheet, 'table');
   if (!tables.length) throw new Error('This spreadsheet has no sheets.');
   const names: string[] = [];
@@ -308,6 +311,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
   const warnings: string[] = [];
+  if (stylesLost) warnings.push('The styles of this file were damaged and were left out; the values were read.');
   let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, repeatBudget = REPEATED_CELLS;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
