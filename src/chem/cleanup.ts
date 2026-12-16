@@ -606,10 +606,18 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
   // (what moves with a side: the side, and whatever hangs from it by a hydrogen, ionic or partial
   // bond only, a water or a counterion, so it isn't left behind where the other side lands; not an
   // atom of the side that stays, whose bond to the moving side is stretched instead)
+  // (one hop only: a partner and the molecule it is part of, not what is hydrogen-bonded to that in
+  // turn, so a cluster of molecules isn't mirrored whole)
   const carried = (move: number[], stay: number[]) => {
     const seen = new Set([...move, ...stay]);
     const out = [...move];
-    for (let k = 0; k < out.length; k++) for (const w of nbr[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
+    for (const m of move) for (const w of nbr[m]) {
+      if (seen.has(w)) continue;
+      seen.add(w);
+      const part = [w];
+      for (let k = 0; k < part.length; k++) for (const v of cov[part[k]]) if (!seen.has(v)) { seen.add(v); part.push(v); }
+      out.push(...part);
+    }
     return out;
   };
   // cis/trans: the lowest-numbered neighbour at each end, on the same side or not (as drawn, or

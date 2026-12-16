@@ -130,6 +130,13 @@ describe('a stereocentre read without a wedge is reported', () => {
     expect(allene.bonds.filter((b) => b.order === 2)).toHaveLength(2);
     expect(allene.problems.some((p) => /without a wedge or hash/.test(p))).toBe(false);
   });
+  // a sulfoximine's S, S-methyl-S-phenylsulfoximine C[S@](=O)(=N)c1ccccc1, has two double bonds and
+  // is a real stereocentre (Clayden, Greeves and Warren, Organic Chemistry 2nd ed. 2012, ch. 14 on
+  // sulfur stereocentres), so it is still reported when read with no wedge
+  it('still reports a sulfoximine S read as [S@] with no wedge', () => {
+    const s = readPlaced(graph(['C', '[S@]', 'O', 'N', 'C'], [[0, 1, 1], [1, 2, 2], [1, 3, 2], [1, 4, 1]]));
+    expect(s.problems.some((p) => /without a wedge or hash/.test(p))).toBe(true);
+  });
   it('says nothing when the wedge was read', () => {
     const wedged = readPlaced(graph(['C', '[C@@H]', 'O', 'C', 'C'], [[0, 1, 1], [1, 2, 5], [1, 3, 1], [3, 4, 1]]));
     expect(wedged.problems.some((p) => /without a wedge or hash/.test(p))).toBe(false);
@@ -196,6 +203,29 @@ describe('Clean Up keeps an alkene E when a hydrogen bond is drawn across it', (
         expect(side(ids.map((id) => at.get(id) ?? doc.atoms.get(id)!))).toBe(-1);
       }
     }
+  });
+  it('moves only the partner bonded to the mirrored side, not a second one bonded to that partner', () => {
+    // a water hydrogen-bonded to O6 and a second water hydrogen-bonded to the first: the first moves
+    // with O6's side, the second stays where it was (its bond to the first is stretched instead)
+    const doc = new Doc();
+    const ids = butenal(doc, () => {});
+    const [w1, w2] = doc.edit('w', () => {
+      const a = doc.addAtom(L * 5.3, 0, 8).id, b = doc.addAtom(L * 6.3, L, 8).id;
+      doc.addBond(a, ids[5], 1, 'hydrogen'); doc.addBond(b, a, 1, 'hydrogen');
+      return [a, b];
+    });
+    const all = [...ids, w1, w2];
+    const before = all.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y }; });
+    const after = [[-1.5, 0.87], [-0.5, 0.87], [0, 0], [1, 0], [1.5, 0.87], [2.5, 0.87], [3, 1.73], [4, 2.6]].map(([x, y]) => ({ x: x * L, y: y * L }));
+    const second = { ...after[7] };
+    const d = (a: number, b: number) => Math.hypot(after[a].x - after[b].x, after[a].y - after[b].y);
+    const o6w = d(6, 5);
+    expect(keepStereo(doc, all, before, after)).not.toBeNull();
+    expect(side(after.slice(0, 6))).toBe(-1);
+    // whichever side was mirrored, the second water was not taken along with it
+    const moved = after[5].x !== 2.5 * L || after[5].y !== 0.87 * L;
+    if (moved) expect(d(6, 5)).toBeCloseTo(o6w, 6);
+    expect(after[7]).toEqual(second);
   });
   it('moves a water hydrogen-bonded to a side it mirrors along with that side', () => {
     // a water hydrogen-bonded to each end's O (O1 and O6), and a layout that comes out Z: putting it

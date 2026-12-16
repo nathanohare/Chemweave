@@ -279,7 +279,12 @@ export function readPlaced(g: ReadGraph): { atoms: ReadAtom[]; bonds: ReadBond[]
   const wedged = new Set(bonds.flatMap((b) => (b.display === 'solid' ? [] : [b.a])));
   const doubles = atoms.map(() => 0);
   for (const b of bonds) if (b.order === 2) { doubles[b.a]++; doubles[b.b]++; }
-  const flat = atoms.some((a, i) => a.centre && !wedged.has(i) && !missed.has(i) && doubles[i] < 2);
+  // (only a carbon: a sulfoximine's S, [S@](=O)(=N), or a P or Se with two double bonds is a real
+  // centre, still reported)
+  const degree = atoms.map(() => 0);
+  for (const b of bonds) { degree[b.a]++; degree[b.b]++; }
+  const allene = (i: number) => atoms[i].z === 6 && doubles[i] === 2 && degree[i] === 2;
+  const flat = atoms.some((a, i) => a.centre && !wedged.has(i) && !missed.has(i) && !allene(i));
   if (flat) problems.push('A stereocenter was read without a wedge or hash bond, so it is drawn without its stereochemistry; check it.');
   return { atoms, bonds, stated, problems };
 }
