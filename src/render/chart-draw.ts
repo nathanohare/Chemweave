@@ -368,7 +368,16 @@ export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
 interface LegendItem { name: string; color: string; kind: 'line' | 'box' | 'fit'; marker?: MarkerShape; dash?: number[]; line?: boolean }
 
 /** Is the chart 100% stacked (columns, bars or areas, each category's stack as shares of its whole)? */
-export const percentStacked = (chart: Chart): boolean => !!chart.stacked && !!chart.percent && (chart.kind === 'column' || chart.kind === 'bar' || chart.kind === 'area');
+export const percentStacked = (chart: Chart): boolean => !!chart.stacked && !!chart.percent && (chart.kind === 'column' || chart.kind === 'bar' || chart.kind === 'area' || chart.kind === 'line');
+
+/** Is the chart a stacked line chart (Excel's stacked and 100% stacked lines, each line over the ones before it)? */
+export const stackedLines = (chart: Chart): boolean => !!chart.stacked && chart.kind === 'line';
+
+/** Each series' values added to those of the series before it, category by category (a gap stays a gap): where stacked lines are drawn. */
+export function stackLines(data: SeriesData[]): SeriesData[] {
+  const run: number[] = [];
+  return data.map((d) => ({ ...d, ys: d.ys.map((v, j) => (Number.isFinite(v) ? (run[j] = (run[j] ?? 0) + v) : v)) }));
+}
 
 /**
  * Each value as its share of its category's whole, the sum of the category's values without their
@@ -404,7 +413,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const raw = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
   // 100% stacked: each category's stack as shares of its whole (labels still say the values)
   const pct = percentStacked(chart);
-  const data = pct ? percentData(raw) : raw;
+  const shares = pct ? percentData(raw) : raw;
+  const data = stackedLines(chart) ? stackLines(shares) : shares;
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, ...more });
@@ -967,7 +977,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
       const fmt = chart.series[i].labelFmt;
-      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
+      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct || stackedLines(chart) ? formatValue(raw[i].ys[j], fmt).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
       const e = endOf(i, j, v);
       if (horizontal) {
         text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));

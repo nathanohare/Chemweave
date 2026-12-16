@@ -16,7 +16,7 @@ import {
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
-import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked } from '../render/chart-draw';
+import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked, stackedLines } from '../render/chart-draw';
 import { itemsToSvg } from '../render/svg';
 import { copyPictureItems, copySvg } from '../io/clipboard';
 import { saveFileDialog, writeFile, PICTURE, SVG } from '../io/files';
@@ -135,8 +135,8 @@ export class SheetCharts {
     popupMenu(x, y, [
       ...KINDS.map((k) => [`${c.kind === k ? '✓ ' : ''}${CHART_NAMES[k]}`, () => this.setKind(k)] as MenuItem),
       null,
-      [`${c.stacked && !c.percent ? '✓ ' : ''}Stacked (columns, bars, areas)`, () => this.patch((x2) => stackedChoice(x2, 'stacked'), 'Stacked'), canStack(c.kind)],
-      [`${c.stacked && c.percent ? '✓ ' : ''}100% Stacked (columns, bars, areas)`, () => this.patch((x2) => stackedChoice(x2, 'percent'), '100% Stacked'), canStack(c.kind)],
+      [`${c.stacked && !c.percent ? '✓ ' : ''}Stacked (columns, bars, areas)`, () => this.patch((x2) => stackedChoice(x2, 'stacked'), 'Stacked'), canStack(c.kind) || stackedLines(c)],
+      [`${c.stacked && c.percent ? '✓ ' : ''}100% Stacked (columns, bars, areas)`, () => this.patch((x2) => stackedChoice(x2, 'percent'), '100% Stacked'), canStack(c.kind) || stackedLines(c)],
     ]);
   }
 
@@ -467,7 +467,7 @@ export class SheetCharts {
     out.push(row('Title', text(c.title ?? '', (v) => this.patch((x) => clean({ ...x, title: v || undefined }), 'Chart Title'), 'none')));
     out.push(row('Legend', select([['right', 'Right'], ['bottom', 'Bottom'], ['top', 'Top'], ['none', 'None']], c.legend, (v) => this.patch((x) => ({ ...x, legend: v as Chart['legend'] }), 'Legend'))));
     out.push(row('Colors', select([...(c.themePalette && !c.palette ? [['theme', "The file's theme"]] : []), ...Object.entries(CHART_PALETTES).map(([k, p]) => [k, p.name])] as [string, string][], c.palette ?? (c.themePalette ? 'theme' : 'office'), (v) => v !== 'theme' && this.patch((x) => clean({ ...x, palette: v === 'office' ? undefined : v, themePalette: undefined, series: x.series.map((s) => ({ ...s, scheme: undefined, themeColor: undefined })) }), 'Chart Colors'))));
-    if (canStack(c.kind)) {
+    if (canStack(c.kind) || stackedLines(c)) {
       // (as the chart menu's choices: 100% off leaves the chart stacked, stackedChoice)
       out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => withStacking(x, v, !!x.percent), 'Stacked'))));
       // (each category's stack as shares of its whole, as Excel's 100% stacked charts)

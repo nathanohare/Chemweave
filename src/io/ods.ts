@@ -72,9 +72,9 @@ function bracketEnd(text: string, at: number): number {
   return -1;
 }
 
-/** A formula with `fn` applied to the parts outside text in quotes. */
+/** A formula with `fn` applied to the parts outside text in quotes and sheet names in single quotes ('TRUE()'!A1). */
 function outsideQuotes(f: string, fn: (t: string) => string): string {
-  return f.split(/("(?:[^"]|"")*")/).map((part, i) => (i % 2 ? part : fn(part))).join('');
+  return f.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((part, i) => (i % 2 ? part : fn(part))).join('');
 }
 
 /** One bracketed reference ("$Sheet2.$A$1:.B3", ".A1", "'My data'.C4") as Excel's ("Sheet2!$A$1:B3"). */
@@ -160,7 +160,7 @@ let spacesCut = 0;
 function paraText(el: Element, left: { n: number }): string {
   let s = '';
   for (let n = el.firstChild; n; n = n.nextSibling) {
-    if (n.nodeType === 3) { const t = n.nodeValue ?? ''; s += t; left.n = Math.max(0, left.n - t.length); }
+    if (n.nodeType === 3 || n.nodeType === 4) { const t = n.nodeValue ?? ''; s += t; left.n = Math.max(0, left.n - t.length); }
     else if (n.nodeType === 1) {
       const e = n as Element;
       // (text:c, the number of spaces: at least 1, and never past the 32,767 characters a cell

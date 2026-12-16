@@ -36,6 +36,17 @@ const MAX_NAME_FORMULA = 8000;
 
 const onSheet = (r: RefToken, sheet: string) => !r.sheet || r.sheet.toLowerCase() === sheet.toLowerCase();
 
+/**
+ * The places just inside a block's two ends (none for a single place or one next to the other end): listed
+ * too, so when Excel takes out an end of the block, where the rest of it is now is known and the
+ * block shrinks to it, as Excel shrinks it.
+ */
+function innerOf(a: number, b: number | undefined): number[] {
+  if (b === undefined) return [];
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  return hi - lo >= 2 ? [lo + 1, hi - 1] : [];
+}
+
 /** The columns and rows other sheets' formulas point at on one sheet (crossRefs). */
 export interface CrossRefs { cols: Set<number>; rows: Set<number> }
 
@@ -60,6 +71,8 @@ export function crossRefs(parts: { ms: ModelSheet; name: string }[]): Map<string
           got.cols.add(c.col);
           if (r.kind !== 'cols') got.rows.add(c.row);
         }
+        for (const i of innerOf(r.a.col, r.b?.col)) got.cols.add(i);
+        if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) got.rows.add(i);
       }
     }
   }
@@ -85,6 +98,8 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
         cols.add(c.col);
         if (c.absRow && r.kind !== 'cols') rows.add(c.row);
       }
+      for (const i of innerOf(r.a.col, r.b?.col)) cols.add(i);
+      if (r.kind !== 'cols' && r.a.absRow && r.b?.absRow) for (const i of innerOf(r.a.row, r.b.row)) rows.add(i);
     }
   };
   for (const { col, def } of ms.defs) {
@@ -156,9 +171,16 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
 
-/** The formulas a sheet's part holds (its property columns' and its chemistry formulas), which may point at other sheets. */
+/**
+ * The formulas a sheet's part holds (its property columns', its chemistry formulas', and those of the rules left
+ * out of Excel's copy for their chemistry), which may point at other sheets.
+ */
 export function partFormulas(ms: ModelSheet): string[] {
-  return [...ms.defs.map((d) => d.def.formula), ...ms.cells.flatMap((m) => (m.formula ? [m.formula] : []))];
+  const out = [...ms.defs.map((d) => d.def.formula), ...ms.cells.flatMap((m) => (m.formula ? [m.formula] : []))];
+  const left = new Set(ms.cfLeftOut ?? []);
+  for (const cf of ms.condFormats ?? []) if (left.has(cf.id) && cf.rule.kind === 'formula') out.push(cf.rule.formula.startsWith('=') ? cf.rule.formula : '=' + cf.rule.formula);
+  for (const v of ms.validationsLeftOut ?? []) for (const t of [v.value1, v.value2]) if (t && (t.trim().startsWith('=') || v.kind === 'custom')) out.push('=' + t.trim().replace(/^=/, ''));
+  return out;
 }
 
 /** The hidden name holding a sheet's grid, for the workbook's definedNames (`si` is the sheet's place in the list). */
@@ -180,6 +202,9 @@ export interface Mover {
    */
   crossRow?(r: number): number | null;
   crossCol?(c: number): number | null;
+  /** Whether Excel took this row (column) out, as the grid's name says (not just: not known). */
+  rowGone?(r: number): boolean;
+  colGone?(c: number): boolean;
 }
 
 export const STILL: Mover = { row: (r) => r, col: (c) => c };
@@ -241,7 +266,7 @@ export function readGridName(text: string | null | undefined, grid: Grid | undef
   });
   if (!moved) return STILL;
   const cross = Array.isArray(grid.cross) ? new Set(grid.cross) : undefined;
-  return { row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS) };
+  return { row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS), rowGone: (i) => rows.get(i) === null, colGone: (i) => cols.get(i) === null };
 }
 
 function colNumber(name: string): number {
@@ -260,29 +285,70 @@ function colNumber(name: string): number {
 export function moveFormula(text: string, sheet: string, from: { row: number; col: number }, to: { row: number; col: number }, m: Mover): string | null {
   if (m === STILL && from.row === to.row && from.col === to.col) return text;
   let lost = false;
-  const move = (c: CellRef, wholeCol: boolean): CellRef => {
-    const row = wholeCol ? c.row : c.absRow ? m.row(c.row) : c.row + to.row - from.row;
-    const col = m.col(c.col);
-    if (row === null || col === null || row < 0 || row >= MAX_ROWS) { lost = true; return c; }
-    return { ...c, row, col };
-  };
-  // (a cell of another sheet: where that sheet's grid says it is now, fixed or not, as the formula's own cell moving doesn't move it)
-  const moveOn = (o: Mover, c: CellRef, wholeCol: boolean): CellRef => {
-    const row = wholeCol ? c.row : (o.crossRow ?? o.row)(c.row);
-    const col = (o.crossCol ?? o.col)(c.col);
-    if (row === null || col === null || row < 0 || row >= MAX_ROWS) { lost = true; return c; }
-    return { ...c, row, col };
-  };
   const out = mapRefs(text, (r) => {
     if (r.broken) return r;
-    if (!onSheet(r, sheet)) {
-      const o = m.sheets?.(r.sheet!);
-      if (!o || o === STILL) return r;
-      return { ...r, a: moveOn(o, r.a, r.kind === 'cols'), ...(r.b ? { b: moveOn(o, r.b, r.kind === 'cols') } : {}) };
-    }
-    return { ...r, a: move(r.a, r.kind === 'cols'), ...(r.b ? { b: move(r.b, r.kind === 'cols') } : {}) };
+    const here = onSheet(r, sheet);
+    // (a cell of another sheet: where that sheet's grid says it is now, fixed or not, as the formula's own cell moving doesn't move it)
+    const o = here ? m : m.sheets?.(r.sheet!);
+    if (!o || (!here && o === STILL)) return r;
+    const whole = r.kind === 'cols';
+    // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
+    const rowNow = (c: CellRef, i: number): number | null => {
+      if (whole) return i;
+      if (here && !c.absRow) { const v = i + to.row - from.row; return v >= 0 && v < MAX_ROWS ? v : null; }
+      const v = (here ? o.row : o.crossRow ?? o.row)(i);
+      return v !== null ? (v >= 0 && v < MAX_ROWS ? v : null) : o.rowGone?.(i) ? GONE : null;
+    };
+    const colNow = (_c: CellRef, i: number): number | null => {
+      const v = (here ? o.col : o.crossCol ?? o.col)(i);
+      return v !== null ? (v >= 0 && v < MAX_COLS ? v : null) : o.colGone?.(i) ? GONE : null;
+    };
+    const a = r.a, b = r.b;
+    const rows = shrunk(a.row, b?.row, (i, end) => rowNow(end === 'b' && b ? b : a, i));
+    const cols = shrunk(a.col, b?.col, (i, end) => colNow(end === 'b' && b ? b : a, i));
+    if (rows === null || cols === null) { lost = true; return r; }
+    // (a cell taken out is #REF!, as in Excel; so is a block of which none is left)
+    if (rows === GONE || cols === GONE) return { ...r, broken: true };
+    return { ...r, a: { ...a, row: rows[0], col: cols[0] }, ...(b ? { b: { ...b, row: rows[1], col: cols[1] } } : {}) };
   });
   return lost ? null : out;
+}
+
+/** A row or column Excel took out (its place in a reference is #REF!, or shrinks a block). */
+const GONE = -1;
+
+/**
+ * The places of a reference's one or two ends along one axis, as the moves say: those of a block
+ * taken out at its ends come in to the nearest place left, as Excel shrinks a block (and as adjustRef
+ * does); GONE when none of it is left, null when a place is not known (or the block is typed backwards).
+ */
+function shrunk(a: number, b: number | undefined, at: (i: number, end: 'a' | 'b') => number | null): [number, number] | typeof GONE | null {
+  const va = at(a, 'a');
+  if (b === undefined) return va === null ? null : va === GONE ? GONE : [va, va];
+  let vb = at(b, 'b');
+  if (va === null || vb === null) return null;
+  let lo = va;
+  if (va === GONE || vb === GONE) {
+    if (a > b) return null;
+    if (va === GONE) {
+      let i = a + 1;
+      // (a run of places taken out that is longer than a few is not followed: the places it holds are not all known)
+      while (i <= b && at(i, 'a') === GONE && i - a < 64) i++;
+      if (i > b) return GONE;
+      const v = at(i, 'a');
+      if (v === null || v === GONE) return null;
+      lo = v;
+    }
+    if (vb === GONE) {
+      let i = b - 1;
+      while (i >= a && at(i, 'b') === GONE && b - i < 64) i--;
+      if (i < a) return GONE;
+      const v = at(i, 'b');
+      if (v === null || v === GONE) return null;
+      vb = v;
+    }
+  }
+  return [lo, vb];
 }
 
 /** A filter with its range and columns moved as the grid says (null when its columns were taken out). */
@@ -413,7 +479,8 @@ export function restoreSheet(
     for (const [k, v] of raw) {
       if (v === null || v === '') continue;
       const key = valueKey(v);
-      if (!wanted.has(key)) continue;
+      // (not a cell already claimed: each formula not found would look through them all, and hold none of them)
+      if (!wanted.has(key) || claimed.has(k)) continue;
       const list = byValue.get(key);
       if (list) list.push(k); else byValue.set(key, [k]);
       const ck = `${key}|${colOf(k)}`;
@@ -451,7 +518,12 @@ export function restoreSheet(
         const d = Math.abs(r - r0) + (inCol ? 0 : MAX_ROWS);
         if (d < bestD) { best = k; bestD = d; }
       }
-      if (best !== null) claim(i, rowOf(best), colOf(best));
+      if (best !== null) {
+        claim(i, rowOf(best), colOf(best));
+        // (and off the list, so it is not looked at again for each structure after it)
+        const list = byValue.get(valueKey(x.wrote))!;
+        list.splice(list.indexOf(best), 1);
+      }
     });
   }
 
@@ -561,10 +633,10 @@ export function restoreSheet(
   return out;
 }
 
-/** A style without its unset parts (undefined when nothing is set). */
+/** A style without its unset parts (undefined when nothing is set); Formula Style set off (chem: false) is a setting, and stays. */
 export function tidy(st: Record<string, unknown>): CellStyle | undefined {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(st)) if (v !== undefined && v !== null && v !== false) out[k] = v;
+  for (const [k, v] of Object.entries(st)) if (v !== undefined && v !== null && (v !== false || k === 'chem')) out[k] = v;
   return Object.keys(out).length ? (out as CellStyle) : undefined;
 }
 
