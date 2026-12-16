@@ -104,8 +104,8 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       $<HTMLButtonElement>('[data-act=update]').disabled = picked === null;
     };
     /** Turn smoothly from a to b in the preview. */
-    const glide = (a: View3, b: View3, secs = Math.min(0.8, 0.2 + viewAngle(a, b) / 360)) => new Promise<void>((done) => {
-      const run = ++playing;
+    // (`run`: Play's own run, which its glides go on with; anything else starts one of its own, stopping Play)
+    const glide = (a: View3, b: View3, secs = Math.min(0.8, 0.2 + viewAngle(a, b) / 360), run = ++playing) => new Promise<void>((done) => {
       const t0 = performance.now();
       const step = (now: number) => {
         if (run !== playing) { done(); return; }
@@ -160,7 +160,7 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       for (const v of views) {
         await new Promise((r) => setTimeout(r, 350));
         if (run !== playing) return;
-        await glide(from, v, secs);
+        await glide(from, v, secs, run);
         from = v;
       }
     });
