@@ -660,7 +660,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     if (!solvent || (nucleus !== '1H' && nucleus !== '13C')) return;
     for (const p of nmr.peaks(text)) {
       if (p.end !== null) continue;
-      const singlet = ['s', 'br s', 'brs', 'bs', 'br. s'].includes(nmr.multiplicity(p));
+      const mult = nmr.multiplicity(p), singlet = mult === 's' || mult === 'br s';
       const what = nmr.impurityMatch(solvent, nucleus, p.shift, singlet, table, tolH, tolC);
       if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${nucleus === '1H' ? ' (s)' : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
     }

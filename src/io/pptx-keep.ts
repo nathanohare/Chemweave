@@ -201,12 +201,12 @@ export function readParaKept(pPr: Element | null, list: boolean): ParaKept | nul
   if (bu) k.bu = bu;
   const marL = pPr.getAttribute('marL'), indent = pPr.getAttribute('indent');
   // (each kept on its own: a first-line indent may be set with no left margin)
-  // (whole numbers only, ST_Coordinate32 / ST_TextMargin: anything else would go into the attribute as it is)
-  const whole = (v: string | null) => v !== null && /^-?\d{1,11}$/.test(v);
-  if (whole(marL)) k.marL = marL!;
+  // (whole numbers only, ST_Coordinate32 / ST_TextMargin: anything else would go into the attribute as it is; a leading plus, which xsd:int allows, is dropped)
+  const whole = (v: string | null) => v !== null && /^[+-]?\d{1,11}$/.test(v);
+  if (whole(marL)) k.marL = String(Number(marL));
   // (a list item's hanging indent only with its own margin: the writer works out the margin, which
   // must hold the marker)
-  if (whole(indent) && (marL !== null || !list)) k.indent = indent!;
+  if (whole(indent) && (marL !== null || !list)) k.indent = String(Number(indent));
   return Object.keys(k).length ? k : null;
 }
 

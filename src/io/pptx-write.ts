@@ -61,7 +61,7 @@ import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, t
 import { sameBackground, type Background } from '../deck/background';
 import type { ArtIds, MasterPrint } from './pptx-read';
 import { bgXml, shapeIdsInXml, slideSettingsPrint, type BlipIds } from './pptx-background';
-import { addChart, C_NS } from './office-chart';
+import { addChart, keptCopy, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
 import { isChartEx } from '../sheet/chart';
 const MC_NS = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
@@ -1559,10 +1559,11 @@ class Writer {
   private charts = 0;
   private async chart(path: string, box0: ChartBox, box: Rect, id: number, src?: string, alt?: string, own?: string, hidden?: boolean): Promise<string> {
     const w = box.x2 - box.x1, h = box.y2 - box.y1;
-    const { rid, print } = await addChart(this.pkg, path, 'ppt', ++this.charts, box0, w, h, (part) => this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
+    const { rid, print, keptBook } = await addChart(this.pkg, path, 'ppt', ++this.charts, box0, w, h, (part) => this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
     // with the chart's print, to tell whether it was changed in PowerPoint (native-print.ts)
     // (not the chart's id: a chart read back gets a new one, freshBox, so a second save would write another)
-    const kept = { ...box0, chart: { ...box0.chart, id: undefined } };
+    // (and without its workbook's bytes, which are embedded beside it: only whether they were the chart's original, coordinators #736)
+    const kept = { ...keptCopy(box0, keptBook), chart: { ...box0.chart, id: undefined } };
     const tags = this.addTags(path, { [TAG.chart]: JSON.stringify(print ? { ...kept, pr: print } : kept) });
     const ex = isChartEx(box0.chart.kind);
     const uri = ex ? CX_NS : C_NS, tag = ex ? 'cx' : 'c';
