@@ -94,7 +94,7 @@ import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { withCompoundParts } from './compound-parts';
 export { withCompoundParts };
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
@@ -6035,8 +6035,9 @@ export class Editor {
     for (const b of doc.bonds.values()) if (this.sel.atoms.has(b.a1) && this.sel.atoms.has(b.a2)) bonds.add(b.id);
     // a selected frame stands for the structures inside it
     for (const id of this.sel.shapes) {
-      const f = doc.shapes.get(id)?.frame;
-      if (f) for (const b of frameMembers(doc, f).bonds) bonds.add(b);
+      // (a diagram's too, found by where they sit in its items)
+      const sh = doc.shapes.get(id);
+      if (sh?.frame) for (const b of heldBy(doc, sh).bonds) bonds.add(b);
     }
     if (!bonds.size) return WHY.fillRings;
     let ids: number[] = [];
@@ -7379,7 +7380,8 @@ export class Editor {
    */
   private moveClear(page?: { w: number; h: number }, stay?: ReadonlySet<number>): void {
     const doc = this.doc, m = this.measure();
-    const mine = withFrameContents(doc, this.sel);
+    // (what stays is no part of what moves, so it is what the selection moves clear of)
+    const mine = withFrameContents(doc, this.sel, stay);
     const others = emptySel();
     for (const id of doc.atoms.keys()) if (!mine.atoms.has(id)) others.atoms.add(id);
     for (const id of doc.captions.keys()) if (!mine.captions.has(id)) others.captions.add(id);
