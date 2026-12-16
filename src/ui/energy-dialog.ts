@@ -96,7 +96,7 @@ function commaValue(s: string): boolean {
   if (!unit) {
     // (after a space, or one of the units tables write against the number: "0,1kJ"; a letter right after
     // the digits is no unit, as in "1,2a", a compound's number)
-    const m = /^([+\-−–]?[\d.,\s]*\d)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.|kT|cm-1|cm⁻¹)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·.\s^\-−–⁻¹0-9]*$/.exec(text);
+    const m = /^([+\-−–]?[\d.,\s]*\d(?:[eE][+\-−–]?\d+)?)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.|kT|cm-1|cm⁻¹)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·.\s^\-−–⁻¹0-9]*$/.exec(text);
     if (m) { text = m[1]; unit = true; }
   }
   // (an exponent is written only by a number: "1,5e-3" is one energy)
@@ -131,8 +131,13 @@ export function splitPasteLine(ln: string): string[] {
       return parts.flatMap((p) => {
         // (a part that is a number as it stands, "1,234.5" with thousands marks, stays whole)
         if (!p.includes(',') || whole(p) || energyNumber(p) !== null) return [p];
+        // (a name with a comma in it, "1,2-diol" or "N,N-DMF", stays whole: a part is split on its commas only
+        // when it ends in a number, as "TS,12" does)
+        const pieces = p.split(',').map((c) => c.trim());
+        const last = pieces[pieces.length - 1];
+        if (last && energyNumber(last) === null && !commaValue(last)) return [p];
         const cells = splitPasteLine(p);
-        return cells.length > 1 ? cells : p.split(',').map((c) => c.trim());
+        return cells.length > 1 ? cells : pieces;
       });
     }
   }

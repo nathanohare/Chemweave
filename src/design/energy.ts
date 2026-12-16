@@ -575,9 +575,11 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
           const at3 = (t2: number): Rect => ({ x1: x(k) - bw / 2, y1: t2, x2: x(k) + bw / 2, y2: t2 + bh });
           for (let n = 0; n < 40 && !clear(at3(top2)); n++) top2 += up * 0.25 * L;
           const r = at3(top2);
-          const made = placeContents(doc, drawn, r.x1 - b.x1, r.y1 - b.y1);
+          // (with the orbitals and brackets pinned to its atoms: they are the diagram's, so they are numbered as a paste's are)
+          const made = placeContents(doc, drawn, r.x1 - b.x1, r.y1 - b.y1, true);
           taken.push(r);
           out.captions.push(...made.captions);
+          out.shapes.push(...made.shapes);
           (out.atoms ??= []).push(...made.atoms);
           return;
         }
@@ -1196,7 +1198,7 @@ export const energyDrawn = (sh: Shape): boolean => sh.kind === 'line' || (sh.kin
  * in frame `id` again with new numbers (what it drew before goes; structures and pictures put
  * on it stay). Returns the frame's id. Call inside an edit.
  */
-export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: number): number {
+export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: number, drawnFrom?: Vec): number {
   const old = id !== undefined ? doc.shapes.get(id) : undefined;
   // (a frame changed in another program is redrawn too, in this edit's undo step; review F1d-R01)
   frameRedrawn(doc, old);
@@ -1237,7 +1239,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // (where drawEnergy puts a structure: its box centered on its column, over or under its level, moved
     // on up to 10 bond lengths to be clear of the text; a copy put anywhere else is by hand, and stays)
     const L = doc.style.bondLength, mg = before.margins;
-    const geo = mg ? energyPlotGeometry(before, { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
+    // (`drawnFrom`: where the plot's top left was when its structures were drawn, for a frame resized
+    // since: its box now is not where they sit)
+    const geo = mg ? energyPlotGeometry(before, drawnFrom ?? { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
     const nearSpot = (q: EnergyPoint, k: number, boxX1: number, boxTop: number): boolean => {
       if (!geo) return true;
       const bb = contentsBox(q.drawn!, L), bw = bb.x2 - bb.x1, bh = bb.y2 - bb.y1, yy = geo.yOf(q.g!), gap = 0.25 * L;
@@ -1273,9 +1277,19 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         }
       }
     }
+    const removed = new Set<number>();
     for (const g of frags) {
-      if (drawnFor.has(g.first)) for (const x of g.atoms) doc.removeAtom(x);
+      if (drawnFor.has(g.first)) for (const x of g.atoms) { removed.add(x); doc.removeAtom(x); }
       else kept.atoms.push(g.first);
+    }
+    // (an orbital or bracket pinned to a structure drawn again goes with it, and is drawn again with its copy)
+    if (removed.size) {
+      kept.shapes = kept.shapes.filter((id) => {
+        const pin = doc.shapes.get(id)?.pin;
+        if (!pin?.ref.some((x) => removed.has(x))) return true;
+        doc.removeShape(id);
+        return false;
+      });
     }
   }
   const parts = drawEnergy(doc, m, d, at);
@@ -1330,7 +1344,8 @@ export function refitEnergy(doc: Doc, before: ReadonlyMap<string, Entity | null>
     const touched = f.captions.some((id) => before.has('c' + id)) || f.arrows.some((id) => before.has('r' + id)) || f.shapes.some((id) => before.has('s' + id));
     if (touched) continue;
     const p = plotFromBox(b, s.energy, doc.style.bondLength);
-    putEnergy(doc, m, { ...s.energy, w: p.w, h: p.h }, p.at, s.id);
+    const mg = s.energy.margins;
+    putEnergy(doc, m, { ...s.energy, w: p.w, h: p.h }, p.at, s.id, mg ? { x: a.x1 + mg.l, y: a.y1 + mg.t } : undefined);
   }
 }
 

@@ -34,6 +34,8 @@ export interface MoLevel {
   fromSide?: 'left' | 'right' | 'each';
   /** Filled in from the diagram's atoms (see MoSpec.atoms): how many orbitals, their electrons and what they are made from follow from the atoms. Not set: a level added by hand. */
   auto?: boolean;
+  /** Its name is kept (the orbitals made from it are found by it) but not drawn: the name's text was erased from the page. */
+  noText?: boolean;
   /** A d-orbital splitting diagram's split level: its energy in units of the splitting (−0.4 for t2g in an octahedral field), for the LFSE (dsplit.ts). */
   lf?: number;
 }
@@ -915,7 +917,7 @@ export function moColumnAt(spec: MoSpec, at: Vec, w: number, L: number, p: Vec):
  */
 export function moCaptionRoles(spec: MoSpec): ({ level: number } | { title: number } | { axis: true })[] {
   const out: ({ level: number } | { title: number } | { axis: true })[] = [];
-  spec.levels.forEach((l, i) => { if (Number.isFinite(l.e) && l.label.trim()) out.push({ level: i }); });
+  spec.levels.forEach((l, i) => { if (Number.isFinite(l.e) && l.label.trim() && !l.noText) out.push({ level: i }); });
   spec.titles.forEach((t, i) => { if (t?.trim()) out.push({ title: i }); });
   if (spec.axis) out.push({ axis: true });
   return out;
@@ -934,6 +936,8 @@ export function withLevel(spec0: MoSpec, index: number, patch: Partial<MoLevel> 
   if (!was) return spec;
   if (patch === null) return { ...spec, levels: spec.levels.filter((_, i) => i !== index) };
   const next = { ...was, ...patch };
+  // (a name typed for a level whose text was erased is drawn again)
+  if (patch.label !== undefined && patch.label !== was.label && patch.noText === undefined) delete next.noText;
   next.n = hund(next.n, 0).length;
   next.electrons = Math.max(0, Math.min(2 * next.n, Math.round(next.electrons)));
   let levels = spec.levels.map((l, i) => (i === index ? next : l));
@@ -1074,7 +1078,7 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
       if (e === 2) { electron(cx - apart, yy, true); electron(cx + apart, yy, false); }
     });
     const [, x1] = span(l);
-    if (!l.label.trim()) continue;
+    if (!l.label.trim() || l.noText) continue;
     const left = dsMirrored ? nameLeft.has(l) : l.column === 'left' || nameLeft.has(l);
     let box = left ? caption(l.label.trim(), { x: x0 - gap, y: yy }, 'left') : caption(l.label.trim(), { x: x1 + gap, y: yy }, 'right');
     if (spec.labelClear && l.column === 'middle') {
