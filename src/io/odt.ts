@@ -22,7 +22,7 @@ import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
-import { bodyEmpty, bodyFromZones, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { bodyEmpty, bodyFromZones, pageTotalOf, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
@@ -80,6 +80,10 @@ export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were 
  * levels of list and OpenDocument 10; a damaged file can nest any of them past what the reader's stack holds.
  */
 const MAX_DEPTH = 64;
+/** How many times blocks past MAX_DEPTH can be read flat inside one another (a table in flat text holds more). */
+const MAX_FLAT = 4;
+/** Said when styles.xml could not be read. */
+const DAMAGED_STYLES = 'The styles of this file were damaged and were left out; the text was read.';
 /** Said when lists, sections or text nested deeper than that are read flat. */
 export const NESTED_LIST = `Lists, sections and text nested more than ${MAX_DEPTH} levels deep were read flat: their text is kept, their nesting is not.`;
 
@@ -199,7 +203,9 @@ class OdtReader {
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');
-    const stylesDoc = parse('styles.xml');
+    // (styles.xml is optional too: a damaged one, an unclosed comment or an entity, costs the styles, page and headers, not the text)
+    let stylesDoc: Document | null = null;
+    try { stylesDoc = parse('styles.xml'); } catch { this.warnings.add(DAMAGED_STYLES); }
     for (const d of [stylesDoc, content]) if (d) this.readStyles(d);
     if (stylesDoc) this.readPage(stylesDoc, this.startMaster(stylesDoc, content, body));
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
@@ -215,7 +221,9 @@ class OdtReader {
     const page = { ...this.b.doc.page, ...this.page };
     const hf = this.masterHf(stylesDoc, content, body);
     // the document's title (dc:title in meta.xml, ODF 1.3 Part 3, 4.3.1; saved the same way)
-    const title = parse('meta.xml')?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
+    // (meta.xml is optional: a damaged one, an unclosed comment or an entity, costs the title, not the document)
+    let title: string | undefined;
+    try { title = parse('meta.xml')?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim(); } catch { title = undefined; }
     return { doc: this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
   }
 
@@ -462,8 +470,10 @@ class OdtReader {
     return out;
   }
 
-  /** How many levels of blocks and inline text are being read inside one another (MAX_DEPTH). */
+  /** How many levels of blocks are being read inside one another (MAX_DEPTH). */
   private depth = 0;
+  /** How many levels of spans and links are being read inside one another in the paragraph being read (MAX_DEPTH): a paragraph starts at none, whatever level of blocks it is at. */
+  private inlineDepth = 0;
 
   private blocks(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
     if (this.depth >= MAX_DEPTH) { this.flat(els, ctx, into); return; }
@@ -471,22 +481,37 @@ class OdtReader {
     try { this.blocksIn(els, ctx, into); } finally { this.depth--; }
   }
 
+  /** How many times blocks past MAX_DEPTH are being read flat inside one another (a table in flat text holds more of it): MAX_FLAT. */
+  private flatLevel = 0;
+
   /**
    * Blocks nested past MAX_DEPTH, read as paragraphs of the level they are at: the text of every paragraph
-   * in them (not the paragraphs a note, text box or table inside one holds, nor tracked deletions), in order.
-   * Found without going down level by level, which is what overflows the stack.
+   * in them, in order (a table in them is read as a table, a frame as a frame; not what a note, annotation or
+   * tracked deletion inside one holds). Found without going down level by level, which is what overflows
+   * the stack. Each paragraph is read from the middle of the depth count, not the end of it, so its own links,
+   * line breaks, tabs and spans are read (the count still ends the reading of what nests deeper, and `flatLevel` ends this).
    */
   private flat(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
     this.warnings.add(NESTED_LIST);
-    const own = new Set(['p', 'h', 'table', 'frame', 'deletion', 'note', 'annotation', 'tracked-changes']);
-    for (const el of els) {
-      if (el.localName === 'p' || el.localName === 'h') { this.paragraph(el, ctx, into); continue; }
-      const found = [...el.getElementsByTagNameNS('*', '*')].filter((d) => d.namespaceURI === NS.text && (d.localName === 'p' || d.localName === 'h'));
-      for (const d of found) {
-        let inside = false;
-        for (let a = d.parentNode; a && a !== el; a = a.parentNode) if (a.nodeType === 1 && own.has((a as Element).localName)) { inside = true; break; }
-        if (!inside) this.paragraph(d, ctx, into);
+    const room = this.flatLevel < MAX_FLAT;
+    const was = this.depth;
+    if (room) { this.flatLevel++; this.depth = MAX_DEPTH / 2; }
+    try {
+      // (found by walking down with a list of what is left, not by calling itself: preorder, so in the order of the text)
+      const todo: Element[] = [...els].reverse();
+      for (let el = todo.pop(); el; el = todo.pop()) {
+        const name = el.localName;
+        if (name === 'p' || name === 'h') { this.paragraph(el, ctx, into); continue; }
+        // (what holds text of its own that is not the body's: left to the paragraph it is in, or tracked as a deletion)
+        if (name === 'note' || name === 'annotation' || name === 'deletion' || name === 'tracked-changes') continue;
+        if (name === 'frame') { if (!into) this.pageFrames.push(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); continue; }
+        if (name === 'table' && room && !(into && into.holder !== 'hf')) { this.table(el, undefined, undefined, into); continue; }
+        // (a drawing's shapes other than a frame, as at shallow depth, are not the body's text; elements of other namespaces that wrap paragraphs are followed)
+        for (let c = el.lastElementChild; c; c = c.previousElementSibling) if (c.namespaceURI !== NS.draw || c.localName === 'frame') todo.push(c);
       }
+    } finally {
+      this.depth = was;
+      if (room) this.flatLevel--;
     }
   }
 
@@ -712,11 +737,15 @@ class OdtReader {
     const runs: TextRun[] = [];
     if (!into) for (const f of this.pageFrames.splice(0)) this.frame(f, base, runs, false);
     // (a note or text box in it has paragraphs with bookmarks of their own)
-    const outerMarks = this.marks;
+    const outerMarks = this.marks, outerSet = this.markSet;
     this.marks = [];
-    this.inline(el, base, runs, undefined, !!into);
+    this.markSet = new Set();
+    const outerInline = this.inlineDepth;
+    this.inlineDepth = 0;
+    try { this.inline(el, base, runs, undefined, !!into); } finally { this.inlineDepth = outerInline; }
     if (this.marks.length) ps.marks = this.marks;
     this.marks = outerMarks;
+    this.markSet = outerSet;
     // a line break (text:line-break) starts the paragraph's next line: a soft paragraph of its own
     const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
     const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, ...rest } = ps;
@@ -743,6 +772,8 @@ class OdtReader {
 
   /** The bookmarks met in the paragraph being read. */
   private marks: string[] = [];
+  /** The same names, to tell a name met before in the paragraph without walking the list (a paragraph can hold very many). */
+  private markSet = new Set<string>();
 
   /** Frames anchored to the page met outside a paragraph, waiting for the next one. */
   private pageFrames: Element[] = [];
@@ -763,15 +794,20 @@ class OdtReader {
   }
 
   private inline(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
-    if (this.depth >= MAX_DEPTH) {
+    if (this.inlineDepth >= MAX_DEPTH) {
       // (spans in spans past the limit: all their text at the look of the last level, found without going down level by level)
       this.warnings.add(NESTED_LIST);
-      const t = (el.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ');
-      if (t) out.push({ ...look, ...(link ? { link } : {}), text: t });
+      // (its tabs and line breaks are runs of their own, as inlineIn makes them)
+      let text = '';
+      const flush = () => { if (text) out.push({ ...look, ...(link ? { link } : {}), text }); text = ''; };
+      for (const part of bodyText(el)) {
+        if (part === '\t') { flush(); out.push({ ...look, ...(link ? { link } : {}), text: '\t' }); } else if (part === '\n') { flush(); out.push({ ...look, text: '\n' }); } else text += part;
+      }
+      flush();
       return;
     }
-    this.depth++;
-    try { this.inlineIn(el, look, out, link, cell); } finally { this.depth--; }
+    this.inlineDepth++;
+    try { this.inlineIn(el, look, out, link, cell); } finally { this.inlineDepth--; }
   }
 
   private inlineIn(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
@@ -816,7 +852,7 @@ class OdtReader {
           break;
         }
         // a bookmark (text:bookmark, or where one starts: ODF 1.3 Part 3, 6.2.1) is a bookmark of its paragraph, where links to it (#name) go
-        case 'bookmark': case 'bookmark-start': { const name = attr(c, 'text', 'name'); if (name && !this.marks.includes(name)) this.marks.push(name); break; }
+        case 'bookmark': case 'bookmark-start': { const name = attr(c, 'text', 'name'); if (name && !this.markSet.has(name)) { this.markSet.add(name); this.marks.push(name); } break; }
         case 'bookmark-end': case 'reference-mark': case 'reference-mark-start': case 'reference-mark-end': case 'soft-page-break': case 'annotation': case 'annotation-end': case 'change-start': case 'change-end': case 'change': break;
         default:
           // fields (page numbers, dates, references) and anything else: the text they show
@@ -1129,6 +1165,27 @@ const LONG_OBJECT_TABLE_NOTE = 'Tables repeating too many pictures or other obje
 /** Said when table rows past MAX_TABLE_TEXT were left out. */
 const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
 
+/** An element's own text, found without going down level by level, leaving out what a note, annotation, frame or tracked deletion in it holds. */
+function bodyText(el: Element): string[] {
+  const out: string[] = [];
+  const todo: Node[] = [el];
+  for (let n = todo.pop(); n; n = todo.pop()) {
+    if (n.nodeType === 3) { out.push((n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ')); continue; }
+    if (n.nodeType !== 1) continue;
+    const e = n as Element;
+    const name = e.localName;
+    if (n !== el && (name === 'note' || name === 'annotation' || name === 'frame' || name === 'deletion')) continue;
+    // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)
+    if (e.namespaceURI === NS.text) {
+      if (name === 'tab') { out.push('\t'); continue; }
+      if (name === 's') { out.push(' '.repeat(Math.min(1000, Math.max(1, Number(attr(e, 'text', 'c') ?? '1'))))); continue; }
+      if (name === 'line-break') { out.push('\n'); continue; }
+    }
+    for (let c = n.lastChild; c; c = c.previousSibling) todo.push(c);
+  }
+  return out;
+}
+
 /** A paragraph or heading. */
 const isPara = (e: Element): boolean => e.localName === 'p' || e.localName === 'h';
 
@@ -1252,6 +1309,9 @@ export interface OdtDeps {
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** An SVG picture as PNG, of this many pixels: a cropped SVG picture is drawn as PNG before it is cut down. */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a page count field shows in the saved file; 1 when not laid out). */
+  pages?: string[];
+  pageCount?: number;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -1345,8 +1405,12 @@ class OdtWriter {
   /** The frames' names so far (draw:name), each its own. */
   private names = new Set<string>();
 
+  /** How many pages the text has as laid out: what a header's or footer's page count shows (1 when not laid out). */
+  private pageTotal = 1;
+
   constructor(private t: DocText, private deps: OdtDeps) {
-    this.fields = fieldTexts(t);
+    this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
+    this.fields = fieldTexts(t, undefined, this.pageTotal);
   }
 
   private textStyle(r: TextRun): string | null {
@@ -1412,7 +1476,7 @@ class OdtWriter {
     const o = this.t.objects[r.obj!];
     if (!o) return '';
     // (a header's page number made for the writing has no text worked out: the first page's)
-    const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? '1' : undefined);
+    const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? (o.code === 'numpages' ? String(this.pageTotal) : '1') : undefined);
     if (shown !== undefined && o.kind !== 'note') {
       // the page number and the number of pages stay live fields (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7), with
       // what they show where saved (the first page: the pages aren't laid out here) as their text

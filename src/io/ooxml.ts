@@ -155,6 +155,12 @@ export class Package {
     return id;
   }
 
+  /** Where relationship `id` of part `from` goes (as it was related), or undefined. */
+  targetOf(from: string, id: string): string | undefined {
+    from = this.byKey.get(partKey(from)) ?? this.relFrom.get(partKey(from)) ?? from;
+    return this.rels.get(from)?.find((r) => r.id === id)?.target;
+  }
+
   has(path: string): boolean {
     return this.byKey.has(partKey(path));
   }
@@ -373,6 +379,14 @@ export class PackageReader {
 
   has(path: string): boolean {
     return this.entry(path) !== undefined;
+  }
+
+  /** Leave a part out of the package (a damaged optional one), so it reads as not there. */
+  drop(path: string): void {
+    const name = this.entry(path);
+    if (name === undefined) return;
+    delete this.files[name];
+    this.byKey = null;
   }
 
   /** Every part's path. */

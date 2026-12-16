@@ -88,19 +88,22 @@ export function snapshotFolder(p: SiProject): SiFolder {
  * The snapshot's name for a project: beside a project file (.chemsi), the file's own name, which no
  * other project file in that folder can share (two projects with one title in one folder would
  * otherwise write over each other's snapshot); in a project folder, the project's title. A file
- * name that had to be cut or cleaned to be a snapshot's name gets a short mark of the whole name,
- * so two names alike in their first 80 characters, or alike once cleaned, still differ.
+ * name that had to be cut or cleaned to be a snapshot's name, or whose extension is not exactly
+ * ".chemsi" (Run.CHEMSI), gets a short mark of the whole name, so two names alike in their first 80
+ * characters, alike once cleaned, or alike but for the case of the extension, still differ.
  */
 export function snapshotNameOf(p: SiProject): string {
   const file = besideFile.has(p) ? p.file : null;
   if (file) {
     const base = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+    // (only a name ending in exactly ".chemsi" is left unmarked: Run.chemsi and Run.CHEMSI can sit in one folder)
+    const exact = base.endsWith('.chemsi');
     const stem = base.toLowerCase().endsWith('.chemsi') ? base.slice(0, -'.chemsi'.length) : base;
     if (stem.trim()) {
       const name = snapshotDocxName(stem);
-      if (name === stem + SNAPSHOT_TAIL) return name;
+      if (exact && name === stem + SNAPSHOT_TAIL) return name;
       const front = name.endsWith(SNAPSHOT_TAIL) ? name.slice(0, -SNAPSHOT_TAIL.length) : 'SI';
-      return `${front} ${nameMark(stem)}${SNAPSHOT_TAIL}`;
+      return `${front} ${nameMark(exact ? stem : base)}${SNAPSHOT_TAIL}`;
     }
   }
   return snapshotDocxName(p.title);

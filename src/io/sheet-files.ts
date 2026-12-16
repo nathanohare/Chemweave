@@ -18,6 +18,7 @@ import { writeXlsx, readXlsx, XlsxPictures } from './xlsx';
 import { readXls, isXls } from './xls';
 import { readOds, isOds } from './ods';
 import { baseName } from './path-name';
+import { PASSWORD_NOTE, passwordProtected } from './ooxml';
 import { sdHeader, sdTitle, sdValue } from './sd-text';
 
 export interface SheetFileDeps extends XlsxPictures {
@@ -40,6 +41,8 @@ const baseOf = (name: string) => baseName(name).replace(/\.[^.]+$/, '');
 /** Open a sheet file. */
 export async function readSheetFile(bytes: Uint8Array, name: string, deps: SheetFileDeps, query?: QueryCounts): Promise<{ book: Workbook; warnings: string[] }> {
   const ext = extOf(name);
+  // (a file with a password to open is a compound file whatever its name says: not read as text, nor called damaged)
+  if (passwordProtected(bytes)) throw new Error(PASSWORD_NOTE);
   if (ext === 'ods' || isOds(bytes)) return readOds(bytes);
   if (ext === 'xlsx' || ext === 'xlsm' || (isZip(bytes) && !['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext))) return withMacroNote(await readXlsx(bytes, deps), ext);
   if (ext === 'xls' || isXls(bytes)) return readXls(bytes);
