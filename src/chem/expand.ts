@@ -130,7 +130,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
   const g = atomLabelGraph(a, own);
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return read;
-  const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b));
+  const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id));
   if (k === null || k === 0) return read;
   // A contracted label, or one with its own charge (which the writer keeps on its first atom), joined
   // at a later atom can't be drawn out from there here: left as it is, not drawn joined wrongly
@@ -496,6 +496,10 @@ export function expandSmiles(doc: Doc, labelId: number, smiles: string): string 
 export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
+  // (a molfile with no atom lines read, as the engine writes V3000 for *[CH3][Na] with its dative
+  // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
+  // with nothing but the * read)
+  if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const L = doc.style.bondLength * (a.s ?? 1);
   const bondIds = doc.adj.get(a.id) ?? [];
   const old: Bond | undefined = bondIds.length === 1 ? doc.bonds.get(bondIds[0]) : undefined;
@@ -597,8 +601,16 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
       void _b; void _e;
       doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...plain, display: 'dative' });
     }
-    else if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
-    else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
+    else {
+      // (the label's attach character goes with its characters; the other end's, the neighbor's own label's, stays)
+      const { beginAttach, endAttach, ...kept } = rest;
+      const own = { ...kept, ...(a1 !== a.id && beginAttach !== undefined ? { beginAttach } : {}), ...(a2 !== a.id && endAttach !== undefined ? { endAttach } : {}) };
+      // (drawn from the first atom: the neighbor's attach character is then the end attach)
+      if (toStar && rest.order === 1 && rest.display === 'solid') {
+        const theirs = a1 === a.id ? endAttach : beginAttach;
+        doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...kept, display: toStar, ...(theirs !== undefined ? { endAttach: theirs } : {}) });
+      } else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, own);
+    }
     // A chelate's label on a metal over a group other than the one its name stands for, with the
     // same donor atoms (an iPr pincer under PNP: sameDonorAtoms), is bonded by all its donor atoms,
     // not one: each other donor gets a dative bond to the metal (chelateDonors)
@@ -704,6 +716,7 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
 export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
+  if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const L = doc.style.bondLength * (a.s ?? 1);
   let sum = 0, n = 0;
   for (const [i, j] of raw.bonds) { sum += Math.hypot(raw.atoms[i].x - raw.atoms[j].x, raw.atoms[i].y - raw.atoms[j].y); n++; }
@@ -785,6 +798,12 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   const outside = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   const site = labelChargeSite(raw, 0, a.charge ?? 0, -1, outside);
   doc.updateAtom(a.id, { z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0), ...(o.iso ? { isotope: o.iso } : {}) });
+  // (the label's characters are gone: its bonds keep no attach character at its end; the other end's stays)
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a1 === a.id && b.beginAttach !== undefined) doc.updateBond(bid, { beginAttach: undefined });
+    if (b.a2 === a.id && b.endAttach !== undefined) doc.updateBond(bid, { endAttach: undefined });
+  }
   const ids: number[] = [a.id];
   raw.atoms.forEach((p, i) => {
     if (i === 0) return;

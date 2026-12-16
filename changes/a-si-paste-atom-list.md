@@ -1,0 +1,1 @@
+Fixed: SI Project: a molfile with an atom list (such as [C,N]) pasted as a compound's structure is refused as a query, as the Live Link refuses one, instead of becoming its first element; other query features it has are said after it is pasted.

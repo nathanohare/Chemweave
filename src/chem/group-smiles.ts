@@ -7,12 +7,13 @@ import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
+import { laterJoinValence } from './later-joins';
 
 /** Atoms written without brackets when they have no charge, isotope or fixed hydrogens. */
 const PLAIN = new Set(['B', 'C', 'N', 'O', 'P', 'S', 'F', 'Cl', 'Br', 'I']);
 
 /** The group as a small graph, first atom `start`; labels on its end atoms (OMe, Ph) are opened up. */
-export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph | null {
+export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { join?: 'later' | 'gives' }): MiniGraph | null {
   const g: MiniGraph = { atoms: [], bonds: [] };
   const index = new Map<number, number>();
   const orderOf = (b: Bond) => b.order === 4 || (b.order === 1.5 && !aromaticBondInRing(doc, b.id)) ? 1 : b.order;
@@ -24,7 +25,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
   const endOf = (id: number, b: Bond): number => {
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
-    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b)) : null;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b), otherIsMetal(doc, b, id)) : null;
     return L && k !== null && k < L.n ? L.base + k : index.get(id)!;
   };
   for (const id of order) {
@@ -37,12 +38,14 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
         .filter((b) => !outsideValence(b) && (id === start || ids.has(b.a1 === id ? b.a2 : b.a1)))
         .map(orderOf));
       // (a contracted label by its own group, whatever nicknames this session has)
-      const lg = atomLabelGraph(a, inner);
+      // (less a bond at a later atom of it, which is that atom's, as the molfile writer reads it)
+      const read = a.group ? inner : inner - laterJoinValence(doc, id, a.label, inner, (b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1));
+      const lg = atomLabelGraph(a, read);
       if (!lg) return null;
       const base = g.atoms.length;
       // (also one with its group kept from the file, where that group is the label read as written)
       // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)
-      const asWritten = readAsWritten(labelGraph(a.label, inner), lg);
+      const asWritten = readAsWritten(labelGraph(a.label, read), lg);
       if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
       // (the group joins the rest at its first atom: a start label whose bond to the rest meets
       // another of its atoms can't be written from there, so it is refused, not joined wrongly; a
@@ -58,7 +61,8 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
           // (the label's valence with this bond: inner counts it already where it is in the group or the start's own)
           const counted = !outsideValence(b) && (id === start || inside);
           const j = labelJoinAt(a.label, inner + (counted ? 0 : joinValence(b)), at, joinValence(b), otherIsMetal(doc, b, id));
-          if (j.gives || (id === start && !inside && j.k !== null && j.k !== 0)) return null;
+          if (j.gives) { if (why) why.join = 'gives'; return null; }
+          if (id === start && !inside && j.k !== null && j.k !== 0) { if (why) why.join = 'later'; return null; }
         }
       }
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
@@ -225,7 +229,11 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   if (reached.size < set.size) return { error: 'Select the atoms of one group: the selection is in more than one piece.' };
   // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
   for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
-  const g = groupGraph(doc, set, start);
+  const why: { join?: 'later' | 'gives' } = {};
+  const g = groupGraph(doc, set, start, why);
+  // (a label refused for where a bond meets it, not for its text: says which)
+  if (!g && why.join === 'later') return { error: 'The group joins the rest of the structure at a later atom of its first label, so it can\'t be written from there. Use Expand Label on that label first, or leave the group drawn out.' };
+  if (!g && why.join === 'gives') return { error: 'A metal\'s line meets a later atom of a label in the group that gives the metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
   if (!g) return { error: 'A label in the group can\'t be read as chemistry.' };
   const join = out[0] ? doc.bondBetween(out[0].inside, out[0].outside) : undefined;
   // an aromatic join (order 1.5) is one bond to the group's first atom, as labelTip counts it
