@@ -46,7 +46,7 @@ export const DOCX: FileType = { description: 'Word document', extension: 'docx',
 export const RTF: FileType = { description: 'Rich Text Format', extension: 'rtf', mime: 'application/rtf' };
 export const ODT: FileType = { description: 'OpenDocument text', extension: 'odt', mime: 'application/vnd.oasis.opendocument.text' };
 /** What a picker for another Word document (Review ▸ Compare) offers: the files Document mode opens (read by `readDocumentFile`, which tells them apart), the macro-enabled files, templates and old .doc ones open only. */
-export const WORD_PICK = { label: 'Word documents', types: [DOCX, RTF, ODT], extra: DOC_OPEN_ONLY };
+export const WORD_PICK = { label: 'Documents', types: [DOCX, RTF, ODT], extra: DOC_OPEN_ONLY };
 export const SDF: FileType = { description: 'SD file (structures with data)', extension: 'sdf', mime: 'chemical/x-mdl-sdfile' };
 /** Text tables that open as sheets (tab-separated as well as CSV). */
 export const TABLE_TEXT_EXTENSIONS = ['csv', 'tsv', 'txt'];

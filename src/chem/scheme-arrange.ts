@@ -8,7 +8,7 @@ import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
+import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
@@ -893,7 +893,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       if (!it) continue;
       if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-      else if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
+      else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }
     const lw = doc.style.lineWidth;
     const first = plan.arrows.size ? doc.arrows.get([...plan.arrows.keys()][0]) : undefined;

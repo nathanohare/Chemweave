@@ -399,8 +399,10 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
   for (const [k, n] of a.delta) delta.set(dtKey(k), (delta.get(dtKey(k)) ?? 0) + n);
   // (losses first, from the structure's own atoms, then what the adduct adds: the result doesn't
   // depend on the order the adduct's parts were written in, and a loss never takes an atom the
-  // adduct itself brings)
-  const steps = [...delta].sort((p, q) => (p[1] < 0 ? 0 : 1) - (q[1] < 0 ? 0 : 1));
+  // adduct itself brings; among the losses, those of a labeled atom (D, T, 13C) before the plain
+  // element's, which would take it: [M−H−D]²⁻ and [M−D−H]²⁻ are the same ion)
+  const rank = ([k, n]: [string, number]): number => (n < 0 ? (splitKey(k)[1] || k === 'D' || k === 'T' ? 0 : 1) : 2);
+  const steps = [...delta].sort((p, q) => rank(p) - rank(q));
   for (const [k, n] of steps) {
     let d = n;
     // a loss takes an element's unlabeled atoms first, then its labeled ones (D and T for H): the
@@ -423,6 +425,8 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
   }
   if ([...out.values()].some((n) => n < 0)) throw new ChemError(`${a.label} removes atoms the structure does not have.`);
   for (const [k, n] of out) if (!n) out.delete(k);
+  // (no atoms left is no ion: it has no m/z, only an electron's mass, and no pattern)
+  if (!out.size) throw new ChemError(`${a.label} removes every atom of the structure.`);
   return out;
 }
 

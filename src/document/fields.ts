@@ -6,6 +6,7 @@
 // updates it too, and Word's come back as fields.
 
 import type { ParaStyle, TextRun } from '../model';
+import type { DocObject } from './document';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -128,13 +129,33 @@ export function defaultPicture(code: FieldCode): string {
 export interface FieldDoc {
   runs: TextRun[];
   paras: ParaStyle[];
+  /** The text's objects: a table's cells are searched for bookmarks (a REF or PAGEREF to one finds it at its table). */
+  objects?: Record<number, DocObject>;
   props?: DocProps;
 }
 
-/** The paragraph each bookmark is on (lower-case names). */
+/** The paragraph each bookmark is on (lower-case names); one on a paragraph in a table's cell (even in a table in a cell) is at the table's paragraph. */
 function marksOf(t: FieldDoc): Map<string, number> {
   const out = new Map<string, number>();
-  t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) if (!out.has(m.toLowerCase())) out.set(m.toLowerCase(), i); });
+  const add = (m: string, i: number) => { const k = m.toLowerCase(); if (!out.has(k)) out.set(k, i); };
+  t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, i); });
+  const objects = t.objects;
+  if (!objects) return out;
+  const seen = new Set<number>();
+  const inTable = (id: number, para: number) => {
+    const o = objects[id];
+    if (o?.kind !== 'table' || seen.has(id)) return;
+    seen.add(id);
+    for (const row of o.table.rows) for (const cell of row) {
+      for (const p of cell.paras ?? []) for (const m of p?.marks ?? []) add(m, para);
+      for (const r of cell.runs) if (r.obj !== undefined) inTable(r.obj, para);
+    }
+  };
+  let para = 0;
+  for (const r of t.runs) {
+    if (r.obj !== undefined) inTable(r.obj, para);
+    else for (const ch of r.text) if (ch === '\n') para++;
+  }
   return out;
 }
 
@@ -166,7 +187,7 @@ export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: nu
     case 'company': return props.company ?? '';
     case 'filename': return fieldEnv.fileName;
     case 'page': return pages?.(para) || '1';
-    case 'numpages': return String(Math.max(1, pageCount ?? 1));
+    case 'numpages': return String(pageCount !== undefined && Number.isFinite(pageCount) ? Math.max(1, pageCount) : 1);
     case 'word': return o.text ?? '';
     case 'hidden': return '';
   }
