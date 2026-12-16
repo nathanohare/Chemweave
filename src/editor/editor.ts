@@ -64,7 +64,7 @@ import { prefsOf, schemePrefs, spacing } from '../chem/scheme-layout';
 import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes, type PushIssue, type PushReading } from '../chem/push-electrons';
 import { freeSpace } from './free-space';
 import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
-import { setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
+import { removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
@@ -90,6 +90,7 @@ import {
 } from '../design/diagrams';
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
+import { shownFragments, isHidden } from '../live/visible';
 import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
 import { withCompoundParts } from './compound-parts';
 export { withCompoundParts };
@@ -2968,7 +2969,8 @@ export class Editor {
         if (!doc.atoms.has(id)) continue;
         const mb = molblocks.get(id);
         const ids = template ? expandLigand(doc, id, full) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
-        if (ids) { added.push(...ids); n++; }
+        // (none added: not expanded, a molfile the reader couldn't read)
+        if (ids?.length) { added.push(...ids); n++; }
       }
     });
     if (!n) return 0;
@@ -6452,7 +6454,7 @@ export class Editor {
         drawFocalMark(ctx, { x: x / spot.length, y: y / spot.length }, px, PREVIEW, this.focalLook, true);
       }
     }
-    const frags = this.showFocal ? this.doc.fragments() : this.pickedStructures();
+    const frags = this.showFocal ? shownFragments(this.doc) : this.pickedStructures();
     for (const f of frags) {
       const ids = focalAtoms(this.doc, f);
       if (!ids.length) continue;
@@ -6549,20 +6551,21 @@ export class Editor {
     const none = !this.hasSelection();
     // (nothing picked: everything that can be picked, as Select All picks it, so hidden and locked
     // things stay where they are: a hidden ChemDraw object's structure, or a hidden or locked figure's)
+    // (all structures are taken at first, so a number under a held one folds into it and stays with it below)
     const held = none ? figureHeld(doc).locked.atoms : new Set<number>();
     const sel = none
-      ? {
-        atoms: new Set(this.structuresLocked ? [] : [...doc.atoms.values()].filter((a) => !oleHidden(a) && !held.has(a.id)).map((a) => a.id)),
-        bonds: new Set(this.structuresLocked ? [] : [...doc.bonds.values()].filter((b) => !bondOleHidden(doc, b) && !held.has(b.a1) && !held.has(b.a2)).map((b) => b.id)),
-        captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)),
-      }
+      ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
       : this.sel;
     const chosen = joinGroups(doc, units(doc, sel, m));
     // numbers under the chosen structures come along, picked or not
     const others = none ? [] : units(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(visibleCaptions(doc).filter((id) => !sel.captions.has(id))), arrows: new Set(), shapes: new Set() }, m);
     const folded = withLabels(doc, [...chosen, ...others], doc.style.bondLength);
     const loose = new Set(others.flatMap((u) => u.captions));
-    return folded.filter((u) => u.atoms.length || !u.captions.every((id) => loose.has(id)) || u.arrows.length || u.shapes.length);
+    // (nothing picked: a structure hidden in the Selection Pane, a hidden ChemDraw object's or a hidden or locked
+    // figure's stays where it is, with its number, which folded into it above)
+    const shown = none ? new Set(this.shownAtoms()) : null;
+    const pickable = (id: number) => !!shown?.has(id) && !held.has(id) && !isHidden(doc.atoms.get(id)!);
+    return folded.filter((u) => (!shown || u.atoms.every(pickable)) && (u.atoms.length || !u.captions.every((id) => loose.has(id)) || u.arrows.length || u.shapes.length));
   }
 
   /** How many things Arrange in a Grid would set out. */
@@ -6584,7 +6587,7 @@ export class Editor {
    */
   autoArrange(): boolean {
     // (quick look first: three or more structures)
-    const frags = this.sel.atoms.size ? this.doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : this.doc.fragments();
+    const frags = this.sel.atoms.size ? this.doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : shownFragments(this.doc);
     if (frags.length < 3) return false;
     const us = this.gridUnits();
     // three or more structures and nothing else (a scheme is Clean Up Reaction's to tidy)
@@ -6717,13 +6720,22 @@ export class Editor {
   /** What the last Clean Up did, so pressing it again on the same structures steps through the other ways. */
   private cleanCycle: { version: number; key: string; options: CleanUpOption[][]; k: number } | null = null;
 
+  /**
+   * The atoms a command with nothing selected works on: every atom of a structure that is shown
+   * (live/visible.ts shownFragments), never one hidden in the Selection Pane. Empty when every
+   * structure is hidden: a caller must not pass that on where an empty list means every atom.
+   */
+  shownAtoms(): number[] {
+    return shownFragments(this.doc).flatMap((f) => [...f]);
+  }
+
   /** The structures Clean Up works on: the selected ones, or all of them when no atom is selected. */
   cleanUpTargets(): Set<number>[] {
     const doc = this.doc;
     // (nothing picked: every structure that can be picked, as Select All has it, so a hidden or
-    // locked figure's structure and a hidden ChemDraw object's stay as they are)
+    // locked figure's structure, one hidden in the Selection Pane and a hidden ChemDraw object's stay as they are)
     const held = this.sel.atoms.size ? null : figureHeld(doc).locked.atoms;
-    const frags = held ? doc.fragments().filter((f) => ![...f].some((id) => held.has(id) || oleHidden(doc.atoms.get(id)!))) : doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id)));
+    const frags = held ? doc.fragments().filter((f) => ![...f].some((id) => held.has(id) || isHidden(doc.atoms.get(id)!))) : doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id)));
     return frags.filter((f) => f.size > 1);
   }
 
@@ -7407,7 +7419,11 @@ export class Editor {
   /** Show or hide the terminal methyls (CH3 or Me, as chosen) of the selection, or of the whole drawing. */
   toggleChainEnds(): string {
     let r = { count: 0, shown: false };
-    this.doc.edit('Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, this.sel.atoms, this.options.methylStyle); });
+    // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
+    const ids = this.sel.atoms.size ? this.sel.atoms : this.shownAtoms();
+    // (an empty list would mean every atom, the hidden ones too)
+    if (!this.sel.atoms.size && ![...ids].length) return 'No chain ends here: a chain end is a plain carbon with one bond.';
+    this.doc.edit('Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, ids, this.options.methylStyle); });
     if (!r.count) return 'No chain ends here: a chain end is a plain carbon with one bond.';
     this.changed();
     const how = this.options.methylStyle === 'Me' ? 'Me' : 'CH₃';
@@ -7415,8 +7431,11 @@ export class Editor {
   }
 
   /** Write terminal methyls as CH3 or Me from now on, and rewrite the ones already shown in the selection (or the whole drawing). */
-  setMethylStyle(style: MethylStyle, ids: Iterable<number> = this.sel.atoms): number {
+  setMethylStyle(style: MethylStyle, chosen?: Iterable<number>): number {
     this.options.methylStyle = style;
+    // (nothing selected: the structures that are shown; none shown, nothing to rewrite, as an empty list means every atom)
+    const ids = chosen ?? (this.sel.atoms.size ? this.sel.atoms : this.shownAtoms());
+    if (![...ids].length) return 0;
     let n = 0;
     this.doc.edit(`Terminal Methyls as ${style === 'CH3' ? 'CH₃' : style}`, () => { n = setMethylStyle(this.doc, ids, style); });
     if (n) this.changed();
@@ -7425,10 +7444,19 @@ export class Editor {
 
   /** Hide the H atoms that don't matter, or draw the selected atoms' hydrogens as atoms. */
   toggleHydrogens(): string {
-    const ids = [...this.sel.atoms];
+    // (nothing selected: the structures that are shown, never one hidden in the Selection Pane; an empty list would mean every atom)
+    const picked = this.sel.atoms.size > 0;
+    const ids = picked ? [...this.sel.atoms] : this.shownAtoms();
+    if (!ids.length) return WHY.hydrogens;
     let r = { removed: 0, added: 0 };
-    this.doc.edit('Explicit Hydrogens', () => { r = toggleExplicitHydrogens(this.doc, ids); });
-    if (!r.removed && !r.added) return ids.length ? 'These atoms have no hydrogens to draw.' : WHY.hydrogens;
+    // (with nothing selected only the H atoms that don't matter are hidden, as before: none are drawn)
+    this.doc.edit('Explicit Hydrogens', () => {
+      if (picked) { r = toggleExplicitHydrogens(this.doc, ids); return; }
+      const gone = removableHydrogens(this.doc, ids);
+      for (const h of gone) this.doc.removeAtom(h);
+      r = { removed: gone.length, added: 0 };
+    });
+    if (!r.removed && !r.added) return picked ? 'These atoms have no hydrogens to draw.' : WHY.hydrogens;
     this.sel = emptySel();
     this.changed();
     return r.removed ? `${r.removed} H atom${r.removed > 1 ? 's' : ''} hidden (those on wedges, charged or on heteroatoms are kept).` : r.added > 1 ? `${r.added} hydrogens drawn as atoms.` : '1 hydrogen drawn as an atom.';
@@ -7438,8 +7466,14 @@ export class Editor {
     const doc = this.doc;
     const bonds = new Set(this.sel.bonds);
     for (const id of this.sel.atoms) for (const b of doc.adj.get(id) ?? []) bonds.add(b);
+    // (nothing selected: the rings of the structures that are shown, never one hidden in the Selection Pane; an empty set would mean every ring)
+    if (!bonds.size) {
+      for (const id of this.shownAtoms()) for (const b of doc.adj.get(id) ?? []) bonds.add(b);
+      if (!bonds.size) return null;
+    }
     let msg: string | null = null;
-    doc.edit('Aromatic Circles', () => {
+    // (undone as the command is named)
+    doc.edit('Aromatic Rings: Circle or Kekulé', () => {
       const n = circleRings(doc, bonds);
       if (n > 0) { msg = n === 1 ? 'Ring drawn with a circle.' : `${n} rings drawn with circles.`; return; }
       const failed = { rings: 0 };
@@ -9580,18 +9614,20 @@ export class Editor {
    */
   private guideTargets(): GuideTarget[] {
     const out: GuideTarget[] = [];
-    for (const s of this.doc.shapes.values()) if (!this.sel.shapes.has(s.id) && s.kind !== 'line' && s.kind !== 'bracket' && s.kind !== 'symbol') out.push(boxStops(shapeBox(s)));
+    // (nothing hidden in the Selection Pane: it isn't drawn, so nothing lines up with it)
+    for (const s of this.doc.shapes.values()) if (!this.sel.shapes.has(s.id) && !s.hidden && !oleHidden(s) && s.kind !== 'line' && s.kind !== 'bracket' && s.kind !== 'symbol') out.push(boxStops(shapeBox(s)));
     if (this.fitArea) out.push({ ...boxStops(this.fitArea()), open: true });
     // structures, text and arrows line up too (worked out once, when the move starts)
     const m = this.measure();
     const add = (sel: Selection) => { const b = selectionBox(this.doc, sel, m); if (b) out.push(boxStops(b)); };
-    for (const f of this.doc.fragments()) {
+    for (const f of shownFragments(this.doc)) {
       if ([...f].some((id) => this.sel.atoms.has(id))) continue;
       const box = selectionBox(this.doc, { ...emptySel(), atoms: f }, m);
       if (box) out.push({ box, ...this.withFocal(atomStops(this.doc, f), [f]) });
     }
-    for (const c of this.doc.captions.values()) if (!this.sel.captions.has(c.id) && (c.runs.length || !c.ph)) add({ ...emptySel(), captions: new Set([c.id]) });
-    for (const r of this.doc.arrows.values()) if (!this.sel.arrows.has(r.id)) add({ ...emptySel(), arrows: new Set([r.id]) });
+    const held = figureHeld(this.doc).hidden;
+    for (const c of this.doc.captions.values()) if (!this.sel.captions.has(c.id) && !c.hidden && !oleHidden(c) && !held.captions.has(c.id) && (c.runs.length || !c.ph)) add({ ...emptySel(), captions: new Set([c.id]) });
+    for (const r of this.doc.arrows.values()) if (!this.sel.arrows.has(r.id) && !isHidden(r) && !held.arrows.has(r.id)) add({ ...emptySel(), arrows: new Set([r.id]) });
     return out;
   }
 

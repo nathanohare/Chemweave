@@ -12,6 +12,7 @@ import { TextEditing, type Move, type RichText } from '../text/editing';
 import { drawLayout } from '../text/draw';
 import { layoutText, selectionRects, type Measure } from '../text/layout';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { fitParas, numberedAsShown, paraCount } from '../text/paragraphs';
 import { afterTyping, finishWord, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
 import { findIssues, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
@@ -720,8 +721,10 @@ export class CaptionEditor {
     e.preventDefault();
     if (this.ed.collapsed || !e.clipboardData) return;
     const sel = this.ed.selected();
-    e.clipboardData.setData('text/plain', richToPlain(sel));
-    e.clipboardData.setData('text/html', richToHtml(sel, { justify: this.ed.t.justify, defaultSize: this.h.defaultSize }));
+    // (other programs get the numbers a list shows here, copied from partway down too)
+    const shown = { runs: sel.runs, paras: numberedAsShown(fitParas(this.ed.t.paras, paraCount(this.ed.text)), this.ed.selectedParas()[0], sel.paras) };
+    e.clipboardData.setData('text/plain', richToPlain(shown));
+    e.clipboardData.setData('text/html', richToHtml(shown, { justify: this.ed.t.justify, defaultSize: this.h.defaultSize, ownParas: sel.paras }));
     if (cut) this.ed.replaceSelection([], undefined, 'cut');
   }
 

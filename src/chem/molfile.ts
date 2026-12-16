@@ -735,6 +735,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const x = doc.atoms.get(m)!;
       if (![7, 15, 33, 51].includes(x.z)) return false;
       if (ends.includes(m) && x.label && !x.charge && labelHydrogens(x.label, x.z) === 1 && all(m).length === 1) return true;
+      // (or such an end drawn plain on a 1½ bond, its one hydrogen the rule's: an NH typed there is
+      // kept as the plain N, as the label box does for an N whose hydrogens the rule gives)
+      if (ends.includes(m) && (!x.label || x.label === SYMBOLS[x.z]) && !x.charge && all(m).length === 1 && all(m)[0].order === 1.5) return true;
       return (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2;
     };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;

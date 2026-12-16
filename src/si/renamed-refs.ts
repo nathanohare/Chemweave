@@ -1,0 +1,143 @@
+// When an SI project file is unpacked, a file or folder whose name Windows can't use (a device's,
+// such as aux.cdxml, or one with a colon) is given another name (src-tauri/src/si_file.rs `unpack`,
+// src/si/unpack-memory.ts). The project's own files (project.json, section.json, compound.json and
+// the rest) may name that file or folder by its old name: an attachment, a picture, a figure's
+// file. Those names are changed here to the new ones, so the project still finds its files.
+
+import type { SiFolder } from './folder';
+
+/** One move: a path inside the project as the project file had it, and where it is now. */
+export type RenamedMove = readonly [from: string, to: string];
+
+/**
+ * The moves inside the project from the notes of what was renamed ("sections/aux.cdxml →
+ * sections/_aux.cdxml"), whose paths start where the project file was unpacked: `root` is the
+ * project's own folder there, by its new name ("" when the project.json was at the top; "Example"
+ * when it was in the one folder there). Notes for files outside it are left out. A folder given
+ * another name is a move of its own ("NUL → _NUL"), as each of the files in it is. A folder whose
+ * old name went to two new ones (Windows: "NUL/" and "nul/") is left out: what was meant by it
+ * can't be told.
+ */
+export function renamedMoves(notes: readonly string[], root: string): RenamedMove[] {
+  const depth = root ? root.split('/').length : 0;
+  const to = new Map<string, string | null>();
+  const add = (from: string, now: string): void => {
+    if (from === now || !from) return;
+    const had = to.get(from);
+    to.set(from, had === undefined || had === now ? now : null);
+  };
+  for (const note of notes) {
+    const cut = note.indexOf(' → ');
+    if (cut < 0) continue;
+    const from = note.slice(0, cut).split('/');
+    const now = note.slice(cut + 3).split('/');
+    // (renaming changes names only, never how deep a file is)
+    if (from.length !== now.length || from.length <= depth) continue;
+    if (depth && now.slice(0, depth).join('/') !== root) continue;
+    for (let i = depth + 1; i <= from.length; i++) add(from.slice(depth, i).join('/'), now.slice(depth, i).join('/'));
+  }
+  return [...to].filter((e): e is [string, string] => e[1] !== null);
+}
+
+/**
+ * The desktop app's project folder as the renamed notes name it (`working`, `root`: the working
+ * folder and the project's folder, as si_file.rs si_unpack gives them). The notes' paths start in
+ * the folder the file was unpacked into, the one folder in the working folder, so this is "" when
+ * the project is that folder, or the folder in it that holds the project.json.
+ */
+export function workingRenamedRoot(working: string, root: string): string {
+  const top = working.replace(/\\/g, '/').replace(/\/+$/, '');
+  const at = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!at.startsWith(top + '/')) return '';
+  return at.slice(top.length + 1).split('/').slice(1).join('/');
+}
+
+/** The folder a path is in ("" at the top). */
+const dirOf = (p: string): string => { const i = p.lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i); };
+
+/** Whether a string is written as a plain path inside the project ("images/a.png": no "./", "//", "..", "\\", drive or leading "/"), the only form that is changed. */
+function plainPath(s: string): boolean {
+  if (!s || s.startsWith('/') || /^[a-z]:/i.test(s) || /[\\\n]/.test(s)) return false;
+  return s.split('/').every((x) => x !== '' && x !== '.' && x !== '..');
+}
+
+/** The move that holds a path (its own, or a folder's it is in) and where the path is now; null when none does. */
+function movedPath(path: string, moves: ReadonlyMap<string, string>): { from: string; now: string } | null {
+  for (let p = path; p; p = dirOf(p)) {
+    const now = moves.get(p);
+    if (now !== undefined) return { from: p, now: now + path.slice(p.length) };
+  }
+  return null;
+}
+
+/**
+ * The text of one of the project's JSON files, at `path` (where it is now), with every string
+ * value that names a moved file or folder by its old name changed to the new one; null when
+ * nothing changed (or it isn't JSON). A string is read as a path from the JSON file's own folder
+ * (as it was in the project file) first, then, when it names a folder too ("images/a.png"), from
+ * the top of the project. Only strings written as plain paths are looked at, and only the moved
+ * part of one is changed: a key, a web address or a caption with a "//" or a "./" in it is never
+ * changed, nor a string whose only move is the JSON file's own folder.
+ */
+export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<string, string>, back: ReadonlyMap<string, string>): string | null {
+  try { JSON.parse(text); } catch { return null; }
+  const dirNow = dirOf(path);
+  // (the folder it is in, by the name it had in the project file)
+  let dirWas = dirNow;
+  for (let p = dirNow; p; p = dirOf(p)) {
+    const was = back.get(p);
+    if (was !== undefined) { dirWas = was + dirNow.slice(p.length); break; }
+  }
+  let changed = false;
+  const out = text.replace(/"(?:[^"\\\n]|\\.)*"(\s*:)?/g, (token, key: string | undefined) => {
+    if (key) return token;
+    let s: unknown;
+    try { s = JSON.parse(token); } catch { return token; }
+    if (typeof s !== 'string' || !plainPath(s)) return token;
+    // (a name alone, with no folder, only when it has an extension: an id or a word such as "aux" is no file's name)
+    if (!s.includes('/') && !/\.[^.]+$/.test(s)) return token;
+    // (from its own folder, when a move holds more of it than that folder: written from its folder as it is now, when still inside it)
+    const near = movedPath(dirWas ? `${dirWas}/${s}` : s, moves);
+    if (near !== null && near.from.length > dirWas.length) {
+      if (dirNow && !near.now.startsWith(dirNow + '/')) return token;
+      const next = dirNow ? near.now.slice(dirNow.length + 1) : near.now;
+      if (next === s) return token;
+      changed = true;
+      return JSON.stringify(next);
+    }
+    const top = s.includes('/') ? movedPath(s, moves) : null;
+    if (top !== null && top.now !== s) { changed = true; return JSON.stringify(top.now); }
+    return token;
+  });
+  return changed ? out : null;
+}
+
+/**
+ * Change the names of renamed files and folders in the project's JSON files (`moves`: from
+ * renamedMoves) to their new ones. A move whose old path is still in the project (a second copy of
+ * a file kept under its name, or a name Windows folds to one already there) is left out: the old
+ * name still finds a file. Gives the JSON files changed. Hidden files and build/ are left as they are.
+ */
+export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly RenamedMove[]): Promise<string[]> {
+  if (!moves.length) return [];
+  const live = new Map<string, string>();
+  const back = new Map<string, string>();
+  // (a folder first: a file in a folder that is gone is gone too, without asking the disk for each)
+  const gone = new Set<string>();
+  for (const [from, to] of [...moves].sort((a, b) => a[0].length - b[0].length)) {
+    back.set(to, from);
+    let parentGone = false;
+    for (let p = dirOf(from); p && !parentGone; p = dirOf(p)) parentGone = gone.has(p);
+    if (parentGone || !(await folder.exists(from).catch(() => false))) { gone.add(from); live.set(from, to); }
+  }
+  if (!live.size) return [];
+  const changed: string[] = [];
+  for (const path of await folder.list('', ['json'])) {
+    if (path.split('/')[0] === 'build') continue;
+    const text = await folder.readText(path);
+    if (text === null) continue;
+    const next = rewriteJsonRefs(path, text, live, back);
+    if (next !== null) { await folder.writeText(path, next); changed.push(path); }
+  }
+  return changed;
+}

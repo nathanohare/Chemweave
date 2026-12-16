@@ -7,6 +7,8 @@
 import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, dot, mul, sub } from '../geom';
+import { isHidden } from '../live/visible';
+import { figureHeld } from '../editor/frames';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
@@ -352,7 +354,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
   for (const r of doc.arrows.values()) {
     // (curved arrows, arcs or Bézier curves, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
     // (nor is an arrow of a chart drawn in a frame: an energy diagram's, an MO diagram's axis)
-    if ((ids && !ids.has(r.id)) || r.sweep || r.bez?.length || chartArrow(doc, r.id)) continue;
+    // (nor one hidden in the Selection Pane, which isn't drawn)
+    if ((ids && !ids.has(r.id)) || r.sweep || r.bez?.length || chartArrow(doc, r.id) || isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
     if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesFor(r, items, bond, doc) });
     // a resonance or retrosynthetic arrow: lined up with the structures it joins, but not a step
     else if (isSequenceArrow(r)) all.push({ arrow: r, roles: interpretArrow(r, items, bond), plain: true });
