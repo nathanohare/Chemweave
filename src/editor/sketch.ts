@@ -534,7 +534,12 @@ export class Sketcher {
         if (end && this.h.locked?.() && !made.has(end.id)) { stopped = true; break; }
         if (end) {
           const ex = doc.bondBetween(cur.id, end.id);
-          if (ex) { doc.updateBond(ex.id, { order: Math.min(3, Math.floor(ex.order) + 1), display: 'solid' }); straightenAt(doc, ex.id); }
+          if (ex) {
+            const order = Math.min(3, Math.floor(ex.order) + 1);
+            // (a double bond's dashed, bold or hashed second line goes when it becomes triple)
+            doc.updateBond(ex.id, { order, display: 'solid', ...(ex.line2 && order !== 2 ? { line2: undefined } : {}) });
+            straightenAt(doc, ex.id);
+          }
           else doc.addBond(cur.id, end.id);
           cur = end;
           continue;
