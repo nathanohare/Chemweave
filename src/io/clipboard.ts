@@ -670,7 +670,8 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
 }
 
 /**
- * Put the selection (everything when nothing is selected) on the clipboard. Returns a short
+ * Put the selection on the clipboard (`sel` null, everything, is for the structure dialogs' whole-structure copies only: the
+ * Copy commands copy nothing when nothing is selected). Returns a short
  * message for the user; `taken` hears whether the system clipboard took it (copyDrawingTold).
  * Call it straight from the key press or menu click: browsers only let a page use the clipboard
  * right after the user does something.

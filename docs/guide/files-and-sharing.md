@@ -66,7 +66,7 @@ A figure wider than the column is shrunk by the journal, which makes its text an
 
 - **SMILES:** **Edit ▸ Copy As ▸ Copy as SMILES** (Ctrl+Alt+C) copies the selected structures as SMILES; **Edit ▸ Paste Special ▸ Paste SMILES** (Ctrl+Alt+P) draws them. A SMILES string pasted with Ctrl+V is drawn too.
 - **Molfile:** **File ▸ Export ▸ Export Molfile…** saves the selected structures (or all of them) as a .mol file; **Edit ▸ Copy As ▸ Copy as Molfile Text** copies them as text. A molfile pasted with Ctrl+V is drawn.
-- **CDXML text:** **Edit ▸ Copy As ▸ Copy as CDXML Text** copies the drawing as ChemDraw XML.
+- **CDXML text:** **Edit ▸ Copy As ▸ Copy as CDXML Text** copies the selection as ChemDraw XML.
 - **SVG:** **Edit ▸ Copy As ▸ Copy as SVG** copies the selection as an SVG picture, which stays sharp at any size in Word, PowerPoint, Inkscape and Illustrator. ChemDraw can't read SVG; use plain **Copy** for ChemDraw.
 - **Reactions:** **Edit ▸ Copy As ▸ Copy Reaction as SMILES** copies the selected reaction step (or the only one) as reaction SMILES (starting materials>reagents>products), and **Copy Reaction as RXN** as an MDL RXN file, for electronic notebooks and reaction databases. Paste either with Ctrl+V and the reaction is drawn: starting materials with + between them, the arrow with the reagents over it, and the products.
 - **Many files at once:** **File ▸ Export ▸ Batch Convert…** turns a set of CDXML, CDX, molfile, SD, SMILES, RXN, Marvin, Ketcher, CML and ChemDoodle files into CDXML, CDX, molfiles, SVG or PNG pictures, or one SMILES list. Each record of an SD file and each line of a SMILES file becomes a file of its own, named after its title. The desktop app saves them in a folder you pick or in one zip; the web version saves a zip.

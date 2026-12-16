@@ -6,8 +6,8 @@
 import { charBefore, guarded } from '../../regex-behind';
 import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
-import { assumedDeuteration, nmrSolventOf } from './known-peaks';
-import { withoutFrequencies, withoutFrequencyBrackets } from './frequency';
+import { headerSolventOf } from './known-peaks';
+import { HEADER, withoutFrequencies, withoutFrequencyBrackets } from './frequency';
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
 const LATER_HZ = guarded(/(?:^|,)\s*(\d+(?:[.,]\d+)?)\s*[Hh][Zz]/g, (m, t) => m[0][0] !== ',' || !/\d/.test(charBefore(t, m.index)));
@@ -225,7 +225,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // header: (400 MHz, CDCl3)
   // (one level of brackets inside it: (400 MHz, (CD3)2SO))
   // (a frequency with decimals, 125.75 MHz or with a decimal comma 125,75 MHz, is read whole)
-  const head = /\(((?:[^()]|\([^()]*\))*?)(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]((?:[^()]|\([^()]*\))*)\)/.exec(text);
+  const head = HEADER.exec(text);
   if (head) {
     out.sf = Number(head[2].replace(',', '.'));
     const sol = /(CDCl3|CD2Cl2|DMSO-d6|\(CD3\)2SO|\[D6\]DMSO|\[D6\]acetone|\[D4\]methanol|\[D6\]benzene|\[D3\]acetonitrile|\[D8\]THF|\[D8\]toluene|\[D5\]pyridine|CD3OD|methanol-d4|acetone-d6|\(CD3\)2CO|C6D6|benzene-d6|CD3CN|acetonitrile-d3|D2O|THF-d8|toluene-d8|pyridine-d5)/i.exec(head[1] + head[3]);
@@ -234,9 +234,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     // MeOD, dimethyl sulfoxide-d6, deuterium oxide, C5D5N)
     // (a plain name, chloroform or benzene, is the fully deuterated solvent here, where the header
     // names the solvent; plain acetone and methanol-d say so in a note)
-    else for (const part of `${head[1]},${head[3]}`.split(/[,;]/)) {
-      const k = nmrSolventOf(part.trim(), true);
-      if (k) { out.solvent = k; const a = assumedDeuteration(part.trim()); if (a) out.solventNote = a.note; break; }
+    else {
+      const k = headerSolventOf(head[1], head[3]);
+      if (k) { out.solvent = k.solvent; if (k.note) out.solventNote = k.note; }
     }
   }
   let body = head ? text.slice(head.index + head[0].length) : text;

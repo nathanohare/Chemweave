@@ -43,7 +43,7 @@ export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to
 /** The reasons, once each: the commands' own messages use these too. */
 export const WHY = {
   cut: 'Select something to cut.',
-  copy: 'Select something to copy.',
+  copy: 'There is nothing to copy.',
   copySmiles: 'There is no structure to copy.',
   noStep: 'No reaction step found: draw the starting materials, an arrow and the products.',
   goTo: 'Select something first, then Go to Selection brings it into view.',

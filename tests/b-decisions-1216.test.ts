@@ -5,23 +5,19 @@
 //  3. Copy, Copy as CDXML Text and Copy as SVG copy nothing when nothing is selected.
 // Structures are built here in code; no file made by another program is used.
 // Chemistry sources:
-// - Solvents: acetone-d6 is (CD3)2CO, methanol-d4 is CD3OD, and methanol-d is CH3OD, one deuterium
-//   (Fulmer et al., "NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and
-//   Gases in Deuterated Solvents Relevant to the Organometallic Chemist", Organometallics 2010, 29,
-//   2176, doi:10.1021/om100106e, Table 1).
-// - Molfile: bond stereo 3 is "cis or trans" (either) on a double bond (BIOVIA CTfile Formats 2020,
-//   V2000 bond block); Marvin writes it as MDL conventionValue 3.
+// - Solvents: acetone-d6 is (CD3)2CO and methanol-d4 is CD3OD (Fulmer et al., "NMR Chemical Shifts of
+//   Trace Impurities: Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to
+//   the Organometallic Chemist", Organometallics 2010, 29, 2176, doi:10.1021/om100106e, Table 1);
+//   methanol-d is CH3OD, one deuterium (IUPAC, "Nomenclature of Organic Chemistry", Section H, Isotopically
+//   Modified Compounds, Pure Appl. Chem. 1979, 51, 353: the number after -d counts the deuteriums).
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { Doc } from '../src/model';
-import { ACS_1996 } from '../src/style';
 import { checkData, parsePeakLists } from '../src/chem/nmr/check';
 import { nmrSolventOf } from '../src/chem/nmr/known-peaks';
+import { bondLabel } from '../src/ui/drawing-object';
 import * as siNmr from '../src/si/nmr';
 import { allWarnings } from '../src/si/checks';
 import { DOUBLE_STYLES } from '../src/editor/bond-styles';
-import { keptMolfileDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeSdfFile } from '../src/io/chem-formats';
-import { toMolfile } from '../src/chem/molfile';
 import { openProject } from './review-batch06-helpers';
 
 const listOf = (header: string) => parsePeakLists(`1H NMR (${header}) δ 2.05 (s, 3H).`)[0];
@@ -45,12 +41,47 @@ describe('NMR solvent names without a deuteration are read as the fully deuterat
     expect([listOf('400 MHz, benzene').solvent, noteOf('400 MHz, benzene')]).toEqual(['C6D6', undefined]);
   });
   it('reads methanol-d (one D, CH3OD) as CD3OD and asks whether methanol-d4 was meant', () => {
-    expect(nmrSolventOf('methanol-d')).toBe('CD3OD');
+    // (only a header reads it: a table or column does not)
+    expect(nmrSolventOf('methanol-d')).toBeNull();
     expect(listOf('400 MHz, methanol-d').solvent).toBe('CD3OD');
     expect(noteOf('400 MHz, methanol-d')).toBe('The solvent is given as methanol-d (one deuterium, CH₃OD), which is read as methanol-d₄ (CD₃OD). Check whether methanol-d₄ was meant.');
     expect(findingsOf('400 MHz, methanol-d')).toContain(noteOf('400 MHz, methanol-d'));
     // (methanol-d4 itself needs no question)
     expect([listOf('400 MHz, methanol-d4').solvent, noteOf('400 MHz, methanol-d4')]).toEqual(['CD3OD', undefined]);
+  });
+  it('reads the plain solvent on either side of the frequency, with or without a space before MHz', () => {
+    for (const [h, solvent, note] of [
+      ['acetone, 400 MHz', 'acetone-d6', true], ['400MHz, acetone', 'acetone-d6', true], ['benzene, 400 MHz', 'C6D6', false],
+      ['400 MHz, tetrahydrofuran', 'THF-d8', false], ['400 MHz, methanol-d', 'CD3OD', true],
+    ] as const) {
+      expect([h, listOf(h).solvent, !!noteOf(h)]).toEqual([h, solvent, note]);
+      expect([h, siNmr.solventOf(`1H NMR (${h}) δ 2.05 (s, 3H).`), !!siNmr.solventAssumption(`1H NMR (${h}) δ 2.05 (s, 3H).`)]).toEqual([h, solvent, note]);
+    }
+  });
+  it('reads the header solvent before one named later in the peak list, in both readers', () => {
+    const text = '1H NMR (400 MHz, acetone) δ 7.26 (s, 1H), 2.50 (s, DMSO)';
+    expect(listOf('400 MHz, acetone').solvent).toBe('acetone-d6');
+    expect(parsePeakLists(text)[0].solvent).toBe('acetone-d6');
+    expect(parsePeakLists(text)[0].solventNote).toContain('acetone-d₆ was assumed');
+    expect(siNmr.solventOf(text)).toBe('acetone-d6');
+    expect(siNmr.solventAssumption(text)).toContain('acetone-d₆ was assumed');
+  });
+  it('flags only the word acetone itself, not a name that squashes to it', () => {
+    for (const h of ['400 MHz, acet-one', '400 MHz, ace tone', '400 MHz, Acetone-']) expect([h, noteOf(h)]).toEqual([h, undefined]);
+    expect(noteOf('400 MHz, Acetone')).toContain('acetone-d₆ was assumed');
+    expect(noteOf('400 MHz, ACETONE')).toContain('acetone-d₆ was assumed');
+  });
+  it('writes each note once: Check NMR Data and SI Project give the same text', () => {
+    expect(noteOf('400 MHz, acetone')).toBe(siNmr.solventAssumption('1H NMR (400 MHz, acetone) δ 2.05 (s, 3H).'));
+    expect(noteOf('400 MHz, methanol-d')).toBe(siNmr.solventAssumption('1H NMR (400 MHz, methanol-d) δ 2.05 (s, 3H).'));
+  });
+  it('gives the SI spectrum header the deuterated solvent of a plain name', async () => {
+    const { nmrConditions } = await import('../src/si/spectra');
+    const { p } = await openProject();
+    const c = p.compounds[0];
+    c.data.fields = [{ key: 'nmr' }];
+    c.data.values = { nmr: [{ id: 'r1', nucleus: '1H', text: '1H NMR (400 MHz, acetone) δ 2.05 (s, 3H)' }] };
+    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'acetone-d6']);
   });
   it('says the same in the SI Project check: solvent read, and a note for plain acetone and methanol-d', async () => {
     expect(siNmr.solventOf('1H NMR (400 MHz, acetone) δ 2.05 (s, 3H).')).toBe('acetone-d6');
@@ -64,6 +95,9 @@ describe('NMR solvent names without a deuteration are read as the fully deuterat
     const run = (text: string) => { c.data.values = { nmr: [{ id: 'r1', nucleus: '1H', text }] }; return allWarnings(p, c, p.idReport(), null).filter((w) => w.check === 'impurity').map((w) => w.message); };
     expect(run('1H NMR (400 MHz, acetone) δ 2.05 (s, 3H)').some((m) => m.includes('acetone-d₆ was assumed'))).toBe(true);
     expect(run('1H NMR (400 MHz, methanol-d) δ 2.05 (s, 3H)').some((m) => m.includes('Check whether methanol-d₄ was meant'))).toBe(true);
+    // (a report of any nucleus: 19F has no solvent peaks to check but the note is still due)
+    const f19 = (text: string) => { c.data.values = { nmr: [{ id: 'r2', nucleus: '19F', text }] }; return allWarnings(p, c, p.idReport(), null).filter((w) => w.check === 'impurity').map((w) => w.message); };
+    expect(f19('19F NMR (376 MHz, acetone) δ -62.1 (s, 3F)').some((m) => m.includes('acetone-d₆ was assumed'))).toBe(true);
     expect(run('1H NMR (400 MHz, acetone-d6) δ 2.05 (s, 3H)').some((m) => /assumed|was meant/.test(m))).toBe(false);
   });
 });
@@ -79,24 +113,11 @@ describe('The crossed double bond style is named Double (Either)', () => {
     expect(main).toContain("as(2, 'wavy', 'Double (Either)')");
     expect(main).not.toContain('Crossed (E or Z)');
   });
-});
-
-/** A ring of n carbons, its first bond a crossed (wavy) double bond. */
-function ringWithCrossed(n: number): Doc {
-  const d = new Doc();
-  d.style = { ...ACS_1996 };
-  const L = d.style.bondLength;
-  d.edit('r', () => {
-    const r = Array.from({ length: n }, (_, i) => { const t = (2 * Math.PI * i) / n; return d.addAtom(Math.cos(t) * L * n / 6, Math.sin(t) * L * n / 6).id; });
-    for (let i = 0; i < n; i++) d.addBond(r[i], r[(i + 1) % n], i === 0 ? 2 : 1, i === 0 ? 'wavy' : 'solid');
+  it('names a crossed double bond so in the selection label and the save note', () => {
+    expect(bondLabel(2, 'wavy')).toBe('Double (Either) bond');
+    expect(bondLabel(1, 'wavy')).toBe('Wavy bond');
+    expect(readFileSync(new URL('../src/io/chem-formats.ts', import.meta.url), 'utf8')).not.toContain('crossed (either) double bonds written');
   });
-  return d;
-}
-/** The stereo field of each double bond in a V2000 molblock, or V3000's CFG=2 as 3. */
-const doubleStereo = (mb: string) => mb.split('\n').flatMap((l) => {
-  if (/^\s*\d+\s+\d+\s+2\s+\d+/.test(l) && l.length < 40) return [+l.trim().split(/\s+/)[3]];
-  if (/^M {2}V30 \d+ 2 \d+ \d+/.test(l)) return [/ CFG=2\b/.test(l) ? 3 : 0];
-  return [];
 });
 
 describe('Copy with nothing selected copies nothing', () => {
@@ -104,7 +125,7 @@ describe('Copy with nothing selected copies nothing', () => {
     const { whyNot, WHY } = await import('../src/editor/can-run');
     const nothing = { any: false, count: 0, atoms: 0, bonds: 0, captions: 0, arrows: 0, structure: false, curved: false, geo: false, pictures: 0, plainPictures: 0, brackets: false, orbitals: false, empty: false } as unknown as Parameters<typeof whyNot>[1];
     for (const cmd of ['copy', 'copy-cdxml', 'copy-svg']) expect(whyNot(cmd, nothing), cmd).toBe(WHY.copy);
-    expect(WHY.copy).toBe('Select something to copy.');
+    expect(WHY.copy).toBe('There is nothing to copy.');
   });
   it('still copies a selection', async () => {
     const { whyNot } = await import('../src/editor/can-run');
@@ -112,12 +133,27 @@ describe('Copy with nothing selected copies nothing', () => {
     for (const cmd of ['copy', 'copy-cdxml', 'copy-svg']) expect(whyNot(cmd, one), cmd).toBeNull();
   });
   it('the commands themselves stop before copying when nothing is selected', () => {
-    // (main.ts cannot be imported in a test: its Copy commands are checked by their source)
+    // (main.ts cannot be imported in a test: its Copy commands are checked by their source, each body
+    // from its first line to the closing brace at the start of a line: the guard is its first statement)
     const src = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
     for (const fn of ['function copy(): Promise<void> {', 'function copyCdxmlText(): Promise<void> | void {', 'async function copySvgOfSelection(): Promise<void> {']) {
       const at = src.indexOf(fn);
       expect(at, fn).toBeGreaterThan(-1);
-      expect(src.slice(at, at + 200), fn).toContain('if (!editor.hasSelection()) { flash(WHY.copy); return');
+      const body = src.slice(at + fn.length, src.indexOf('\n}\n', at));
+      const first = body.split('\n').find((l) => l.trim() && !l.trim().startsWith('//'));
+      expect(first?.trim(), fn).toMatch(/^if \(!editor\.hasSelection\(\)\) \{ flash\(WHY\.copy\); return/);
     }
+  });
+  it('Copy as CDXML Text no longer falls back to the whole drawing', () => {
+    const src = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+    const at = src.indexOf('function copyCdxmlText()');
+    expect(src.slice(at, src.indexOf('\n}\n', at))).not.toContain('extractDrawing(withoutHidden(doc), null)');
+  });
+  it('the Help text, the menu tooltips and the guides say the selection, not the whole drawing', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    expect(html).not.toContain('Copy the selection (or the whole drawing) as SVG');
+    expect(html).not.toContain('Copy puts the selection (or the whole drawing)');
+    const guide = readFileSync(new URL('../docs/guide/files-and-sharing.md', import.meta.url), 'utf8');
+    expect(guide).not.toContain('copies the drawing as ChemDraw XML');
   });
 });

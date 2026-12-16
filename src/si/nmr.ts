@@ -18,13 +18,14 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { frequencyWritten, withoutFrequencies } from '../chem/nmr/frequency';
+import { HEADER, frequencyWritten, withoutFrequencies } from '../chem/nmr/frequency';
+import { headerSolventOf } from '../chem/nmr/known-peaks';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
   CDCl3: ['cdcl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'cdcl3-d'],
   'DMSO-d6': ['dmso-d6', 'd6-dmso', '(cd3)2so', 'cd3socd3', 'dimethylsulfoxide-d6', 'dimethylsulphoxide-d6', 'dmso', '[d6]dmso'],
-  CD3OD: ['cd3od', 'methanol-d4', 'd4-methanol', 'meod', 'meod-d4', 'd4-meoh', 'meoh-d4', 'd4-meod', 'cd3od-d4', '[d4]methanol', 'methanol-d'],
+  CD3OD: ['cd3od', 'methanol-d4', 'd4-methanol', 'meod', 'meod-d4', 'd4-meoh', 'meoh-d4', 'd4-meod', 'cd3od-d4', '[d4]methanol'],
   'acetone-d6': ['acetone-d6', 'd6-acetone', '(cd3)2co', 'cd3cocd3', '[d6]acetone'],
   C6D6: ['c6d6', 'benzene-d6', 'd6-benzene', '[d6]benzene'],
   CD2Cl2: ['cd2cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylenechloride-d2', 'dcm-d2', 'd2-dcm', '[d2]dichloromethane'],
@@ -113,35 +114,22 @@ export function frequency(text: string): number | null {
   return f === null ? null : Number(f);
 }
 
-/** The usual name of the first NMR solvent a report names, or ''. */
-export const solventOf = (text: string): string => findSolvent(text)?.name ?? headerSolvent(text)?.name ?? '';
+/** The usual name of the solvent a report names, or '': the header's ("(400 MHz, acetone)", read as
+ *  Check NMR Data reads it, plain names too) first, else the first one named anywhere in the text. */
+export const solventOf = (text: string): string => headerSolvent(text)?.name ?? findSolvent(text)?.name ?? '';
 
-/** Plain names (no deuterium mark) that a report's header may give the solvent: read as the fully
- *  deuterated solvent, as the maintainer decided (2026-12). Only in the header's brackets, "(400 MHz,
- *  acetone)", where it names the solvent; elsewhere acetone or benzene is more likely an impurity. */
-const PLAIN_HEADER_SOLVENTS: Record<string, string> = {
-  chloroform: 'CDCl3', acetone: 'acetone-d6', benzene: 'C6D6', methanol: 'CD3OD', acetonitrile: 'CD3CN',
-  dichloromethane: 'CD2Cl2', thf: 'THF-d8', tetrahydrofuran: 'THF-d8', toluene: 'toluene-d8', pyridine: 'pyridine-d5',
-};
-/** The solvent a plain name in the header's brackets stands for, with a note when the name leaves
- *  out the deuteration of acetone or gives methanol only one D; null when the header names none. */
+/** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", with the note
+ *  for a name that leaves out the deuteration of acetone or gives methanol one D (the maintainer's
+ *  decision, 2026-12); null when the header names none. The plain names (chloroform, benzene) read
+ *  as their deuterated solvent only here, where the header names the solvent: elsewhere in a report
+ *  acetone or benzene is more likely an impurity. */
 export function headerSolvent(text: string): { name: string; note: string | null } | null {
-  const head = /\([^()]*\bMHz\b([^()]*)\)/i.exec(plainChars(text));
-  if (!head) return null;
-  for (const part of head[1].split(/[,;]/)) {
-    const k = plainSolvent(part);
-    const name = Object.hasOwn(PLAIN_HEADER_SOLVENTS, k) ? PLAIN_HEADER_SOLVENTS[k] : undefined;
-    if (name) return { name, note: k === 'acetone' ? 'The solvent is given as acetone, with no deuteration: acetone-d₆ was assumed. Check that this is what was meant.' : null };
-  }
-  return null;
+  const head = HEADER.exec(plainChars(text));
+  const found = head ? headerSolventOf(head[1], head[3]) : null;
+  return found ? { name: found.solvent, note: found.note } : null;
 }
-/** The note for a report whose solvent is read from a name that is not fully deuterated: methanol-d
- *  (one D, CH₃OD) is read as methanol-d₄, and plain acetone as acetone-d₆; null otherwise. */
-export function solventAssumption(text: string): string | null {
-  const found = findSolvent(text);
-  if (found) return plainSolvent(found.written) === 'methanol-d' ? 'The solvent is given as methanol-d (one deuterium, CH₃OD), which is read as methanol-d₄ (CD₃OD). Check whether methanol-d₄ was meant.' : null;
-  return headerSolvent(text)?.note ?? null;
-}
+/** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
+export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;
 
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
 export function dataPart(text: string): string {

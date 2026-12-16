@@ -5721,8 +5721,9 @@ function copyCdxmlText(): Promise<void> | void {
   if (!editor.hasSelection()) { flash(WHY.copy); return; }
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
-  const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
-  const part = sel ? embedDrawingOf(doc, sel) : extractDrawing(withoutHidden(doc), null);
+  // (with something selected, never null)
+  const sel = chemistrySelection(doc, editor.sel, true)!;
+  const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(WHY.copy); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
