@@ -174,6 +174,15 @@ export function keptWritten(doc: Doc, text: string): (string | null | undefined)
 }
 const lastKept = new WeakMap<Doc, { text: string; els: (string | null | undefined)[]; kept: Doc['kept'] }>();
 
+/** Whether `e` is where the CDXML reader keeps a ChemDraw object it doesn't show (Doc.kept): on a page (any of the file's), or in a group on one. */
+function keptPlace(e: Element, root: Element): boolean {
+  for (let p = e.parentElement; p; p = p.parentElement) {
+    if (p.nodeName === 'page' && p.parentElement === root) return true;
+    if (p.nodeName !== 'group' && p.nodeName !== 'altgroup') return false;
+  }
+  return false;
+}
+
 class CdxmlWriter {
   private x!: XMLDocument;
   private root!: Element;
@@ -3247,7 +3256,8 @@ class CdxmlWriter {
     return (id, names) => {
       if (!byId) {
         byId = new Map();
-        for (const e of descendants(this.page)) { const k = e.getAttribute('id'); if (k && !byId.has(`${e.nodeName}:${k}`)) byId.set(`${e.nodeName}:${k}`, e); }
+        // (on every page: the reader reads them all, so a kept object can be on the second)
+      for (const e of descendants(this.root)) { const k = e.getAttribute('id'); if (k && !byId.has(`${e.nodeName}:${k}`)) byId.set(`${e.nodeName}:${k}`, e); }
       }
       for (const n of names) { const e = byId.get(`${n}:${id}`); if (e) return e; }
       return null;
@@ -3338,13 +3348,29 @@ class CdxmlWriter {
       if (j === undefined) added.push({ k, i });
       else els[i] = heldEls?.[j] ?? null;
     });
-    // One the file holds that the drawing no longer has (a paste saved, then undone) is taken out,
-    // where its element is known.
-    const gone = new Set([...inFile.values()].flat().map((j) => heldEls?.[j]).filter((id): id is string => !!id));
-    if (gone.size) {
-      for (const e of descendants(this.page)) {
-        if (!gone.has(e.getAttribute('id') ?? '') || !e.parentNode) continue;
-        gone.delete(e.getAttribute('id')!);
+    // One the file holds that the drawing no longer has (a paste saved, then undone; one left out of a picture's drawing
+    // with a hidden thing it names, withoutHidden) is taken out: found by its id, or, an element with no id of its own,
+    // by its XML as it was read (CDXML's chemical properties and bracketed groups need no id), and only where the
+    // reader keeps one, on the page or in its groups: a like element inside a structure or text is not one
+    const left = [...inFile.values()].flat();
+    const gone = new Set(left.map((j) => heldEls?.[j]).filter((id): id is string => !!id));
+    const bare = new Map<string, number>();
+    for (const j of left) if (!heldEls?.[j]) { const xml = held[j].split('\u0000')[0]; bare.set(xml, (bare.get(xml) ?? 0) + 1); }
+    const tags = new Set([...bare.keys()].map((x) => /^<([^\s/>]+)/.exec(x)?.[1]));
+    if (gone.size || bare.size) {
+      const ser = bare.size ? new XMLSerializer() : null;
+      // (on every page: the reader reads them all, so a kept object can be on the second)
+      for (const e of descendants(this.root)) {
+        if (!e.parentNode) continue;
+        const id = e.getAttribute('id');
+        if (id && gone.has(id)) {
+          gone.delete(id);
+        } else if (ser && !id && tags.has(e.nodeName) && keptPlace(e, this.root)) {
+          const xml = ser.serializeToString(e);
+          const n = bare.get(xml);
+          if (!n) continue;
+          if (n > 1) bare.set(xml, n - 1); else bare.delete(xml);
+        } else continue;
         e.parentNode.removeChild(e);
         this.changed = true;
       }

@@ -29,7 +29,7 @@ import { Validation, passes, invalidCells } from '../sheet/validation';
 import { followLink, linkTip } from './links-ui';
 import { linkOfFormula } from '../links';
 import { typingPrefs } from '../text/typing';
-import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect } from '../sheet/sheet-objects';
+import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
 import { traceShape } from '../render/picture-fx';
 import { sheetPages, sheetSizes } from '../sheet/print-range';
 import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/page-setup';
@@ -1149,7 +1149,9 @@ export class SheetView {
     if (!img) {
       img = new Image();
       img.onload = () => this.render();
-      img.src = src;
+      // (an EMF as its SVG; a kind no page shows isn't asked for, and stays a gray box)
+      const shown = pictureShown(src);
+      if (shown) img.src = shown;
       mine.set(src, img);
     }
     return img.complete && img.naturalWidth ? img : null;
@@ -1199,7 +1201,7 @@ export class SheetView {
         const r = cropDrawRect(c, img.naturalWidth, img.naturalHeight, w, h);
         ctx.drawImage(img, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
       } else if (img) ctx.drawImage(img, 0, 0, w, h);
-      else { ctx.fillStyle = '#f0f1f4'; ctx.fillRect(0, 0, w, h); }
+      else { ctx.fillStyle = NO_PICTURE; ctx.fillRect(0, 0, w, h); }
       if (clip) ctx.restore();
       if (look.line !== 'none') {
         ctx.strokeStyle = look.line;
