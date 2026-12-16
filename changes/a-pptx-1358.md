@@ -1,3 +1,3 @@
-Fixed: Files: opening a PowerPoint file with a ChemDraw object now tells you what reading its drawing found, such as an abbreviation whose stereochemistry isn't kept, as opening a ChemDraw file does.
+Fixed: Files: opening a PowerPoint file with a ChemDraw object now tells you what reading its drawing found, such as an abbreviation whose stereochemistry isn't kept, and what its objects have that isn't shown yet, as opening a ChemDraw file does.
 Fixed: Files: a link changed or removed in PowerPoint on text in a shape or a table cell saved by Chemweave now comes back as PowerPoint has it, instead of going back to the old address.
 Fixed: Files: a rectangle or oval made in PowerPoint with an action on a click (a button that opens a web page or goes to a slide) keeps its action, which Action Settings can change and which is saved back to PowerPoint.

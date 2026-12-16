@@ -29,7 +29,7 @@ import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, by
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
-import { isFileId, readCdxml } from './cdxml';
+import { isFileId, readCdxml, skippedText } from './cdxml';
 import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
 import type { Embedded } from '../document/document';
@@ -417,6 +417,8 @@ interface Part { path: string; doc: Document; tree: Element | null }
 class Reader {
   private r: PackageReader;
   warnings = new Set<string>();
+  /** What the deck's ChemDraw objects have that isn't shown yet (ReadStats.skipped), added up over them all. */
+  private oleSkipped: Record<string, number> = {};
   private theme: Theme = { colors: {}, major: 'Arial', minor: 'Arial' };
   /** The theme's fill styles (backgrounds can use them) and where the theme is (for its pictures). */
   private themeFills: Element | null = null;
@@ -618,6 +620,8 @@ class Reader {
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
         : 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures came in as pictures, and some text and shapes may look a little different.');
     }
+    const sk = skippedText(this.oleSkipped);
+    if (sk) this.warnings.add(`Not shown yet from the ChemDraw objects: ${sk}.`);
     const settings: DeckSettings = { ...(show ? { show } : {}), ...(customShows.length ? { customShows } : {}), ...(view ? { view } : {}), ...(this.refs?.list.length ? { refs: this.refs } : {}) };
     return {
       size: this.size, master: this.masterOut, slides, warnings: [...this.warnings], design: this.design, ...(sections ? { sections } : {}), ...(Object.keys(settings).length ? { settings } : {}),
@@ -1857,10 +1861,10 @@ class Reader {
         return true;
       }
     } else {
-      let text: string, src: Doc, notes: string[] | undefined;
+      let text: string, src: Doc, notes: string[] | undefined, skipped: Record<string, number>;
       try {
         text = isCdx(cdx) ? cdxToCdxml(cdx) : new TextDecoder().decode(cdx);
-        ({ doc: src, stats: { notes } } = readCdxml(text));
+        ({ doc: src, stats: { notes, skipped } } = readCdxml(text));
       } catch {
         return false;
       }
@@ -1870,6 +1874,8 @@ class Reader {
       // what reading the object's drawing has to say (an abbreviation whose stereochemistry isn't
       // kept, an element list kept as a label...), said on opening as for a ChemDraw file (coordinators #1332)
       for (const n of notes ?? []) this.warnings.add(n);
+      // (and what it has that isn't shown yet, added up over the deck's objects and said once on opening)
+      for (const [k, n] of Object.entries(skipped)) this.oleSkipped[k] = (this.oleSkipped[k] ?? 0) + n;
       // (kept as the file had it when saved here: its things get the ids they had)
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
@@ -2490,8 +2496,11 @@ class Reader {
       // are read as what they are below: #702)
             const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
       // (a box or oval made in PowerPoint with an action on a click, used as a button: a design
-      // shape, which keeps its action and has Action Settings here; a plain box has no action)
-      const clicked = !ownTags[TAG.shape] && !!this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
+      // shape, which keeps its action and has Action Settings here; a plain box has no action. Not
+      // a text box, nor a text box, table title or footnotes saved here: they stay what they are,
+      // as for designGeo above)
+      const clicked = !ownTags[TAG.shape] && !ownTags[TAG.text] && !ownTags[TAG.tablePart] &&
+        !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && !!this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
       if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || clicked || this.textInShape(sp, spPr)))) {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) return;
       }

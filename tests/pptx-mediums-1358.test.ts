@@ -5,7 +5,8 @@
 //   isn't kept) is said on opening the deck, as it is on opening a ChemDraw file;
 // - a link changed in PowerPoint on text in a design shape or a table cell saved here, its words
 //   and look unchanged, comes back changed, not as saved;
-// - a box or oval made in PowerPoint with an action on a click keeps the action, and saves it back.
+// - a box or oval made in PowerPoint with an action on a click keeps the action, and saves it back;
+//   a text box, or a text box or table title saved here, given one stays what it is.
 // Every file here is built in the test (ECMA-376 Part 1, the sections named at each test).
 
 import { describe, it, expect } from 'vitest';
@@ -96,6 +97,21 @@ describe('a ChemDraw object whose abbreviation has stereochemistry', () => {
     expect(got.slides[0].contents.atoms.length).toBe(2);
     expect(got.warnings.some((w) => w.includes('“Xq”') && /stereochemistry in its group, which isn't kept/.test(w))).toBe(true);
   });
+
+  it('says what the objects have that isn\'t shown yet, added up over the deck, once', () => {
+    // two ChemDraw objects (their contents CDXML text, as chemdrawInObject reads either form), each
+    // with a cross-reference (a CDXML crossreference element, which isn't shown here yet)
+    const withRef = (x: number) => strToU8(`<?xml version="1.0"?><CDXML><page><fragment><n id="1" p="${x} 100"/><n id="2" p="${x + 14} 100"/><b id="3" B="1" E="2"/></fragment><crossreference id="9"/></page></CDXML>`);
+    const frame2 = (ole: string, pic: string, id: number, x: number) => oleFrame(ole, pic).replace('id="4" name="Object 3"', `id="${id}" name="Object ${id}"`).replace(`<a:off x="${300 * E}"`, `<a:off x="${x * E}"`);
+    const got = readPptx(deck(([o1, pic, o2]) => frame2(o1, pic, 4, 100) + frame2(o2, pic, 5, 400), [
+      { path: 'ppt/embeddings/oleObject1.bin', rel: OLE_REL, bytes: chemdrawObject(withRef(100), 'ChemDraw.Document.6.0') },
+      { path: 'ppt/media/image1.png', rel: REL.image, bytes: PNG },
+      { path: 'ppt/embeddings/oleObject2.bin', rel: OLE_REL, bytes: chemdrawObject(withRef(200), 'ChemDraw.Document.6.0') },
+    ]));
+    expect(got.slides[0].contents.bonds.length).toBe(2);
+    const said = got.warnings.filter((w) => w.startsWith('Not shown yet'));
+    expect(said).toEqual(['Not shown yet from the ChemDraw objects: 2 cross-references.']);
+  });
 });
 
 type Parts = Record<string, Uint8Array>;
@@ -179,5 +195,48 @@ describe('a box or oval made in PowerPoint with an action on a click', () => {
     expect(strFromU8(again['ppt/slides/_rels/slide1.xml.rels'])).toContain('Target="https://example.org/"');
     const back = readPptx(rezip(again)).slides[0].contents.shapes.map((s) => s.link).sort();
     expect(back).toEqual(['#next', 'https://example.org/']);
+  });
+
+  // a text box (cNvSpPr txBox="1", ECMA-376 Part 1, 19.3.1.13) with an action on a click stays a
+  // text box: it isn't turned into a design shape (its action isn't kept, as before)
+  const JUMP = '<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"/>';
+  it('a PowerPoint text box with an action stays a text box', () => {
+    const tb = (click: string) => deck(() => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox 1">${click}</p:cNvPr><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+      `<p:spPr>${xf(100, 100, 200, 40)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+      '<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p></p:txBody></p:sp>');
+    for (const click of ['', JUMP]) {
+      const c = readPptx(tb(click)).slides[0].contents;
+      expect(c.shapes.length).toBe(0);
+      expect(c.captions.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Hello']);
+    }
+  });
+
+  /** The saved slide with an action added on the text box (or boxes) holding `text`, as Insert ▸ Action adds one; `bare` also drops its txBox flag. */
+  const clickOn = (p: Parts, text: string, bare = false): Uint8Array => {
+    const was = strFromU8(p[SLIDE2]);
+    const now = was.replace(/<p:sp><p:nvSpPr><p:cNvPr ([^>]*?)\/><p:cNvSpPr txBox="1"\/>((?:(?!<\/p:sp>).)*?<a:t>[^<]*\b(?:Mine|Results)\b)/gs, (_m, attrs: string, rest: string) =>
+      rest.includes(text) ? `<p:sp><p:nvSpPr><p:cNvPr ${attrs}>${JUMP}</p:cNvPr><p:cNvSpPr${bare ? '' : ' txBox="1"'}/>${rest}` : _m);
+    expect(now).not.toBe(was);
+    return rezip({ ...p, [SLIDE2]: strToU8(now) });
+  };
+
+  it('a text box saved here, given an action, stays a text box', async () => {
+    const p = await deckWith((doc) => { doc.addCaption({ x: 100, y: 100, runs: [{ text: 'Mine' }], justify: 'left' }); });
+    for (const bare of [false, true]) {
+      const c = readPptx(clickOn(p, 'Mine', bare)).slides[1].contents;
+      expect(c.shapes.filter((s) => s.kind === 'geo').length).toBe(0);
+      expect(c.captions.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Mine']);
+    }
+  });
+
+  it('a table\'s title saved here, given an action, stays the table\'s title', async () => {
+    const t: TableData = { cols: [100, 100], rows: [[{ runs: [{ text: 'a' }] }, { runs: [{ text: 'b' }] }]], head: 0, lines: 'grid', title: [{ text: 'Results' }] };
+    const p = await deckWith((doc) => { doc.addShape({ kind: 'table', x1: 100, y1: 120, x2: 300, y2: 160, table: t } as Omit<Shape, 'id'>); });
+    for (const bare of [false, true]) {
+      const c = readPptx(clickOn(p, 'Results', bare)).slides[1].contents;
+      expect(c.shapes.filter((s) => s.kind === 'geo').length).toBe(0);
+      expect(c.captions.length).toBe(0);
+      expect(c.shapes.find((s) => s.kind === 'table')!.table!.title?.map((r) => r.text).join('')).toBe('Results');
+    }
   });
 });
