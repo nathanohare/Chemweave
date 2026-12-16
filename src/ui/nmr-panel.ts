@@ -304,7 +304,9 @@ function mergedH(rows: NmrRow[]): { v: number; n: number; k: number[]; m: string
   const merged: typeof hs = [];
   for (const h of hs) {
     const last = merged[merged.length - 1];
-    if (last && last.v.toFixed(2) === h.v.toFixed(2)) { last.n += h.n; last.k.push(...h.k); if (last.m !== h.m) last.m = last.m || h.m ? 'm' : ''; } else merged.push({ ...h, k: [...h.k] });
+    // (as printed: -0.004 and 0.004 both print 0.00, so they are one signal, not "-0.00" and "0.00")
+    const shown = (x: number) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
+    if (last && shown(last.v) === shown(h.v)) { last.n += h.n; last.k.push(...h.k); if (last.m !== h.m) last.m = last.m || h.m ? 'm' : ''; } else merged.push({ ...h, k: [...h.k] });
   }
   return merged;
 }
@@ -329,7 +331,7 @@ export function siText(rows: NmrRow[], solvent: string, mhz = 400): string {
   const cs = rows.filter((r) => r.c13).map((r) => r.c13!.value).sort((a, b) => b - a);
   const c = Math.round(mhz / 3.97);
   const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => e.v.toFixed(1)).join(', ')}`).join('');
-  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${h.v.toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
+  return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${(Math.abs(h.v) < 0.005 ? 0 : h.v).toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
 }
 
 interface Item { molblock: string; map: number[]; notes?: string[] }

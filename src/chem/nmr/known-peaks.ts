@@ -77,6 +77,9 @@ function solventKey(solvent: string, plain = false): string | null {
   if (plain) for (const [k, names] of Object.entries(PLAIN_NAMES)) if (names.some((n) => squash(n) === s)) return k;
   return null;
 }
+/** The NMR solvent a name stands for (CDCl3, DMSO-d6 …: SOLVENT_NAMES's key), or null: chloroform-d,
+ *  MeOD, dimethyl sulfoxide-d6, deuterium oxide and C5D5N as much as CDCl3. */
+export const nmrSolventOf = (name: string): string | null => solventKey(name);
 /** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
  *  with its plain name). */
 function namesOf(solvent: string, plain = false): string[] {
