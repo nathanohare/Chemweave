@@ -176,11 +176,14 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       // way). Each hand is folded into its atom and the atoms told apart again, so the centres' hands relative to each other count (a
       // diastereomer), and a centre whose neighbours were alike until then (round a ring) can get its own.
       // a wedged centre's neighbours, each as a direction (a wedge's far end out of the page, a hash's into it)
+      // (only on an atom with three bonds, as the rest of the program reads it: a mark left on an atom that has since had a
+      // fourth bond is no hydrogen, and would make a fifth neighbour)
+      const hOf = (x: Atom): number => ((around.get(x.id) ?? []).length === 3 ? H_UP[x.hDot ?? ''] ?? 0 : 0);
       const vectors = (x: Atom) => {
         const ring = around.get(x.id) ?? [];
         const up = (b: Bond) => (b.a1 === x.id ? UP[b.display] ?? 0 : 0);
         // (a ring-fusion hydrogen drawn as a dot (toward the viewer) or a dash (away) is a neighbour straight out of or into the page)
-        const h = H_UP[x.hDot ?? ''] ?? 0;
+        const h = hOf(x);
         // the bonds drawn in the plane lean a hair away from the wedges (as they do in three dimensions), so a centre drawn with two of
         // them in a straight line (a T) still has a hand, the one it has drawn a hair short of straight (as the chemistry engine reads it)
         const lean = -1e-6 * Math.sign(ring.reduce((t, b) => t + up(b), h));
@@ -210,7 +213,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       /** A centre with a wedge or hash of its own, three or four bonds, and no hand yet. */
       const open = (x: Atom) => {
         const ring = around.get(x.id) ?? [];
-        return !signs.has(x.id) && !flat.has(x.id) && !poly.has(x.id) && ring.length >= 3 && (ring.some((b) => b.a1 === x.id && stereo(b)) || !!H_UP[x.hDot ?? '']);
+        return !signs.has(x.id) && !flat.has(x.id) && !poly.has(x.id) && ring.length >= 3 && (ring.some((b) => b.a1 === x.id && stereo(b)) || !!hOf(x));
       };
       const hands = () => {
         for (let pass = 0; pass < frag.length; pass++) {
@@ -271,7 +274,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       let left: number[] | null = null;
       for (const x of frag) {
         const ring = around.get(x.id) ?? [];
-        if (signs.has(x.id) || flat.has(x.id) || poly.has(x.id) || ring.length < 3 || !(ring.some((b) => b.a1 === x.id && stereo(b)) || H_UP[x.hDot ?? ''])) continue;
+        if (signs.has(x.id) || flat.has(x.id) || poly.has(x.id) || ring.length < 3 || !(ring.some((b) => b.a1 === x.id && stereo(b)) || hOf(x))) continue;
         const kinds = ring.map((b) => sig.get(b.a1 === x.id ? b.a2 : b.a1)!).sort();
         const alike = kinds.find((k, i) => i > 0 && k === kinds[i - 1]);
         if (alike !== undefined && (left === null || alike < sig.get(left[0])!)) left = frag.filter((y) => sig.get(y.id) === alike).map((y) => y.id);
@@ -520,8 +523,11 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     // (a look with nothing in it is none, as a copy of the slide has it)
     else if (stable(ownLook(x.refLook)) !== stable(ownLook(y.refLook))) out.push('Reference formatting changed');
     // (a canvas with no keyframes left is none, as a copy of the slide has it)
-    const canvas = (c?: CanvasData) => stable(c?.keys.length ? c : null);
-    if (canvas(x.canvas) !== canvas(y.canvas)) out.push('Canvas keyframes changed');
+    const canvas = (c?: CanvasData) => (c?.keys.length ? c : null);
+    // (its keyframes, or else its background and how it is shown)
+    const cx = canvas(x.canvas), cy = canvas(y.canvas);
+    if (stable(cx?.keys ?? null) !== stable(cy?.keys ?? null)) out.push('Canvas keyframes changed');
+    else if (stable(cx) !== stable(cy)) out.push('Canvas changed');
     // (the notes' bold, italic and underlined words, each character's look, when their words are the same: the same
     // look split into other runs, or plain runs and none, is no change; a look kept for other words is none)
     const look = (v: SlideView) => {

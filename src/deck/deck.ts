@@ -3313,12 +3313,14 @@ export class Deck {
   /**
    * The references pasted slides bring (from another deck): those this deck has (the same DOI, or
    * title and year) are used, the rest are added; the slides' lines point at this deck's
-   * references. Returns the deck's references to use, or undefined when nothing changes.
+   * references (from another version of this file, those it changed take its details). Returns the
+   * deck's references to use, or undefined when nothing changes.
    */
   private adoptRefs(from: SlideSource, slides: Slide[]): DeckRefs | undefined {
     if (!from.refs?.length) return undefined;
     const mine = this.settings.refs?.list ?? [];
-    const { list, added, ids } = mergeReferences(mine, from.refs);
+    // (another version of this file: a reference it has corrected comes in corrected, as Compare lists it)
+    const { list, added, ids, updated } = mergeReferences(mine, from.refs, !!from.version);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
     // and the citations in their text name the same references (a renamed or matched id)
     const moved = (id: string) => ids.get(id) ?? id;
@@ -3327,6 +3329,6 @@ export class Deck {
       const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
       if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
     }
-    return added.length ? { ...(this.settings.refs ?? {}), list } : undefined;
+    return added.length || updated.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }
 }

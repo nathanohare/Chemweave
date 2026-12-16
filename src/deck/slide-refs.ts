@@ -387,23 +387,37 @@ export function fitEntries(entries: RefEntry[], width: number, height: number, s
  * References copied into a list (independent copies): those already in it (the same DOI, or the
  * same title and year) are not added again, and each new one gets an id the list doesn't use.
  * `ids` maps each copied reference's id to its id in the list (the one already there or the new copy).
+ * With `update` (another version of the same file: Compare's Accept), one already there takes the
+ * copied one's details (a corrected year, say), keeping its id and its link to a library item; those
+ * are in `updated`.
  */
-export function mergeReferences(into: Reference[], from: Reference[]): { list: Reference[]; added: Reference[]; ids: Map<string, string> } {
+export function mergeReferences(into: Reference[], from: Reference[], update = false): { list: Reference[]; added: Reference[]; ids: Map<string, string>; updated: Reference[] } {
   const list = into.slice();
   const added: Reference[] = [];
+  const updated: Reference[] = [];
   const ids = new Map<string, string>();
   const taken = new Set(list.map((r) => r.id));
+  const details = (x: Reference) => { const { id: _id, live: _live, ...rest } = x; return JSON.stringify(rest, Object.keys(rest).sort()); };
   for (const raw of from) {
     const r = cleanRef(structuredClone(raw));
     const same = findDuplicate(list, r);
-    if (same) { ids.set(raw.id, same.id); continue; }
+    if (same) {
+      ids.set(raw.id, same.id);
+      if (update && details(cleanRef(structuredClone(same))) !== details(r)) {
+        const { live: _live, ...mine } = r;
+        const now: Reference = { ...mine, id: same.id, ...(same.live ? { live: same.live } : {}) };
+        list[list.indexOf(same)] = now;
+        updated.push(now);
+      }
+      continue;
+    }
     if (taken.has(r.id)) r.id = newRefId(taken);
     taken.add(r.id);
     list.push(r);
     added.push(r);
     ids.set(raw.id, r.id);
   }
-  return { list, added, ids };
+  return { list, added, ids, updated };
 }
 
 // ---------------------------------------------------------------- formatted references as text

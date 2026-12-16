@@ -1303,16 +1303,15 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       matched.push(o);
     }
     // The stored structure of each species found brought up to date with the diagram: bonds changed by hand,
-    // and signs stuck to its atoms by hand (a circled charge added on the diagram), so the redraw keeps them
-    // (the signs drawn with it, its own, are not added twice).
-    const fresh = new Map<string, Contents>();
-    // (by its pathway, column, name and stored structure, so another species with the same structure doesn't take
-    // the edit; not its energy, so an energy changed in the dialog at the same time keeps it)
-    const freshKey = (pi: number, k: number, q: EnergyPoint) => `${pi}|${k}|${q.label.length}=${q.label}|${speciesSig(q.drawn!)}`;
+    // each atom's charge, radical and isotope and whether its charge shows on its label (a circled charge or an
+    // electron dot put on by hand changes its atom), and the signs stuck to its atoms, where they now are (one put
+    // on by hand added, one moved kept where it was moved, one deleted gone), so the redraw keeps them.
+    const fresh = new Map<EnergyPoint, Contents>();
     // (any sign stuck to its atoms: one put on by hand may not be one of the frame's)
     const pinned = [...doc.shapes.values()].filter((sh) => sh.pin && !energyDrawn(sh));
     const absorbed: number[] = [];
-    for (const { q, k, pi, found, parts, d: off, edited } of matched) {
+    const near = (p: number, q: number) => Math.abs(p - q) < 0.01;
+    for (const { q, found, parts, d: off, edited } of matched) {
       const c = q.drawn!;
       // (each atom on the diagram to the stored one it is a copy of, by where it sits in its piece)
       const toDrawn = new Map<number, number>();
@@ -1323,6 +1322,15 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           if (id !== undefined) toDrawn.set(x, id);
         }
       });
+      const fromDrawn = new Map([...toDrawn].map(([x, id]) => [id, x] as const));
+      let changed = false;
+      const atoms = c.atoms.map((a) => {
+        const live = fromDrawn.has(a.id) ? doc.atoms.get(fromDrawn.get(a.id)!) : undefined;
+        if (!live || (live.charge === a.charge && !!live.hideCharge === !!a.hideCharge && live.radical === a.radical && (live.isotope ?? 0) === (a.isotope ?? 0))) return a;
+        changed = true;
+        const { hideCharge: _h, radical: _r, ...was } = a;
+        return { ...was, charge: live.charge, isotope: live.isotope, ...(live.hideCharge ? { hideCharge: true } : {}), ...(live.radical ? { radical: live.radical } : {}) };
+      });
       let bonds = c.bonds;
       if (edited) {
         let next = Math.max(0, ...c.bonds.map((b) => b.id)) + 1;
@@ -1332,30 +1340,62 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(bd);
           return { ...rest, id: had?.id ?? next++, a1, a2 };
         });
+        changed = true;
       }
-      const own = c.shapes.filter((sh) => sh.pin).map((sh) => ({ sh, used: false }));
-      const added: Shape[] = [];
+      // (the stored signs: each matched to its copy on the diagram and moved to where that is now; one whose atoms
+      // were found but whose copy is gone was deleted by hand)
+      const placedAt = new Set(toDrawn.values());
+      const own = c.shapes.filter((sh) => sh.pin && !energyDrawn(sh));
+      const left = [...own];
+      const signs: Shape[] = [];
       let nextShape = Math.max(0, ...c.shapes.map((sh) => sh.id)) + 1;
+      const mv = (p: Vec): Vec => ({ x: p.x - off.x, y: p.y - off.y });
       for (const sh of pinned) {
         const pin = sh.pin!;
         const ref = pin.ref.slice(0, pin.on === 'atom' ? 1 : 2);
         if (!ref.length || !ref.every((x) => toDrawn.has(x))) continue;
         const refs = pin.ref.map((x) => toDrawn.get(x));
-        const mine = own.find((o) => !o.used && o.sh.kind === sh.kind && o.sh.symbol === sh.symbol && o.sh.pin!.on === pin.on && o.sh.pin!.ref[0] === refs[0]);
-        if (mine) { mine.used = true; continue; }
         if (refs.some((x) => x === undefined)) continue;
-        absorbed.push(sh.id);
+        const i = left.findIndex((o) => o.kind === sh.kind && o.symbol === sh.symbol && o.pin!.on === pin.on && o.pin!.ref[0] === refs[0]);
+        const mine = i >= 0 ? left.splice(i, 1)[0] : undefined;
         const { id: _id, ...rest } = structuredClone(sh);
-        const mv = (p: Vec): Vec => ({ x: p.x - off.x, y: p.y - off.y });
-        added.push({ ...rest, id: nextShape++, x1: sh.x1 - off.x, y1: sh.y1 - off.y, x2: sh.x2 - off.x, y2: sh.y2 - off.y,
-          ...(rest.poly ? { poly: rest.poly.map(mv) } : {}), pin: { ...pin, ref: refs as number[], was: mv(pin.was) } });
+        const now: Shape = { ...rest, id: mine?.id ?? nextShape++, x1: sh.x1 - off.x, y1: sh.y1 - off.y, x2: sh.x2 - off.x, y2: sh.y2 - off.y,
+          ...(rest.poly ? { poly: rest.poly.map(mv) } : {}), pin: { ...pin, ref: refs as number[], ...(pin.was ? { was: mv(pin.was) } : {}) } };
+        const moved = !mine || !near(mine.x1, now.x1) || !near(mine.y1, now.y1) || !near(mine.x2, now.x2) || !near(mine.y2, now.y2)
+          || JSON.stringify(mine.pin!.at) !== JSON.stringify(now.pin!.at) || mine.pin!.ref.join() !== now.pin!.ref.join();
+        if (!mine) absorbed.push(sh.id);
+        if (moved) changed = true;
+        signs.push(mine && !moved ? mine : now);
       }
-      if (edited || added.length) fresh.set(freshKey(pi, k, q), { ...c, bonds, shapes: [...c.shapes, ...added] });
+      // (a stored sign kept only when its atoms weren't found on the diagram; one deleted there goes)
+      const gone = left.filter((sh) => sh.pin!.ref.slice(0, sh.pin!.on === 'atom' ? 1 : 2).every((x) => placedAt.has(x)));
+      if (gone.length) changed = true;
+      if (changed) {
+        const ownSet = new Set(own);
+        fresh.set(q, { ...c, atoms, bonds, shapes: [...c.shapes.filter((sh) => !ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh))), ...signs] });
+      }
     }
     if (fresh.size) {
-      // (the settings drawn now, with the same structure at the same place: their copy brought up to date too)
+      // (a species that pathways share, drawn once for all of them: each pathway's copy brought up to date)
+      const olds = before.paths.flatMap((p, pi) => p.points.map((q, k) => ({ q, k, pi })));
+      for (const [q, c] of [...fresh]) {
+        const k = olds.find((o) => o.q === q)!.k, sig = speciesSig(q.drawn!);
+        for (const o of olds) if (o.k === k && o.q !== q && o.q.g === q.g && o.q.label === q.label && o.q.drawn?.atoms.length && !fresh.has(o.q) && speciesSig(o.q.drawn) === sig) fresh.set(o.q, c);
+      }
+      // (the settings drawn now: the same point, or one holding the same stored structure (a name, energy or column
+      // changed in the window keeps it), or else one at the same pathway and column, with the same name and structure)
+      const isOld = new Set(olds.map((o) => o.q));
+      const freshFor = (pi: number, k: number, q: EnergyPoint): Contents | undefined => {
+        if (isOld.has(q)) return fresh.get(q);
+        const same = olds.filter((o) => o.q.drawn === q.drawn);
+        const one = same.length === 1 ? same[0] : same.find((o) => o.pi === pi && o.q.label === q.label) ?? same.find((o) => o.pi === pi && o.k === k);
+        if (same.length) return one ? fresh.get(one.q) : undefined;
+        const sig = speciesSig(q.drawn!);
+        const o = olds.find((x) => x.pi === pi && x.k === k && x.q.label === q.label && x.q.drawn?.atoms.length && speciesSig(x.q.drawn) === sig);
+        return o ? fresh.get(o.q) : undefined;
+      };
       d = { ...d, paths: d.paths.map((p, pi) => ({ ...p, points: p.points.map((q, k) => {
-        const up = q.drawn?.atoms.length ? fresh.get(freshKey(pi, k, q)) : undefined;
+        const up = q.drawn?.atoms.length ? freshFor(pi, k, q) : undefined;
         return up ? { ...q, drawn: up } : q;
       }) })) };
     }
@@ -1783,13 +1823,16 @@ export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'>, labels = true):
   return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',');
 }
 
-/** An atom's part of a drawn structure's fingerprint: its element, charge and where it sits from `from`. */
-function drawnKey(a: { x: number; y: number; z: number; charge?: number }, from: Vec): string {
-  return `${a.z}:${a.charge ?? 0}:${Math.round((a.x - from.x) * 10)}:${Math.round((a.y - from.y) * 10)}`;
+/**
+ * An atom's part of a drawn structure's fingerprint: its element and where it sits from `from`. Not its
+ * charge: a circled charge put on by hand changes its atom's, and the structure is still the one drawn there.
+ */
+function drawnKey(a: { x: number; y: number; z: number }, from: Vec): string {
+  return `${a.z}:${Math.round((a.x - from.x) * 10)}:${Math.round((a.y - from.y) * 10)}`;
 }
 
 /** A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner (so it is found again to be drawn anew). */
-export function drawnSig(atoms: { x: number; y: number; z: number; charge?: number }[]): string {
+export function drawnSig(atoms: { x: number; y: number; z: number }[]): string {
   if (!atoms.length) return '';
   const x0 = minOf(atoms.map((a) => a.x)), y0 = minOf(atoms.map((a) => a.y));
   // (not labels: a file may write OH for an oxygen we leave unlabelled)

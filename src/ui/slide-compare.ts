@@ -29,9 +29,10 @@ export function viewsOf(d: Deck): SlideView[] {
     if (key === undefined) keys.set(id, (key = `own:${stable({ ...layoutDef(d.master, id), id: '' })}`));
     return key;
   };
-  // (a reference by what it is, not by the id each deck gives it: the same paper cited in both versions is no change)
+  // (a reference by what it is, not by the id each deck gives it: the same paper cited in both versions is no change;
+  // a References slide set to list them all shows the deck's whole list, which Accept brings over with it)
   const refOf = (id: string): unknown => { const r = d.references.find((x) => x.id === id); if (!r) return id; const { id: _id, ...rest } = r; return rest; };
-  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: s.refs?.map(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, ownItems: s.ownItems } }));
+  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.map(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, ownItems: s.ownItems } }));
 }
 
 type State = 'open' | 'accepted' | 'rejected';

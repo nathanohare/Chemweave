@@ -600,9 +600,12 @@ export function fillElectrons(spec: MoSpec, total: number): MoSpec {
   // (two atoms that do not mix: each keeps its own electrons, as fromAtoms fills them)
   const sides = moSides(spec), A = MO_ATOMS.find((x) => x.id === sides.left), B = MO_ATOMS.find((x) => x.id === sides.right);
   if (A && B && unmixedPair(A, B)) {
+    // (each of the molecule's levels from one atom takes that atom's level's electrons, found by its name as written
+    // (`from` keeps it plain); one added by hand, from neither, starts empty and is filled with the rest by energy)
     const own = spec.levels.map((l) => {
-      if (l.column !== 'middle' || (l.fromSide !== 'left' && l.fromSide !== 'right')) return l;
-      const at = spec.levels.find((x) => x.column === l.fromSide && x.label === l.from);
+      if (l.column !== 'middle') return l;
+      if (l.fromSide !== 'left' && l.fromSide !== 'right') return { ...l, electrons: 0 };
+      const at = spec.levels.find((x) => x.column === l.fromSide && moPlain(x.label) === moPlain(l.from ?? ''));
       return { ...l, electrons: at?.electrons ?? 0 };
     });
     return { ...spec, levels: ownFill(own, n) };
@@ -643,12 +646,18 @@ export const nextElectrons = (l: Pick<MoLevel, 'n' | 'electrons'>): number => (l
  * level the electrons are always drawn by Hund's rule, and no orbital can hold more than two.)
  * Empty: the ground state for that many electrons. Levels at one energy do not count against each other.
  */
-export function fillProblems(levels: MoLevel[]): { empty: MoLevel; filled: MoLevel }[] {
+export function fillProblems(levels: MoLevel[], spec?: MoSpec): { empty: MoLevel; filled: MoLevel }[] {
   const mos = levels.filter((l) => l.column === 'middle' && Number.isFinite(l.e)).sort((a, b) => a.e - b.e);
   const out: { empty: MoLevel; filled: MoLevel }[] = [];
+  // (`spec`: two atoms that do not mix (a noble gas beside another) keep their own electrons, so a level of one is not
+  // compared with a level of the other: ArF has fluorine's 2p one short below argon's full 3p)
+  const sides = spec ? moSides(spec) : null;
+  const A = sides && MO_ATOMS.find((x) => x.id === sides.left), B = sides && MO_ATOMS.find((x) => x.id === sides.right);
+  const apart = !!(A && B && unmixedPair(A, B));
+  const other = (p: MoLevel, q: MoLevel) => apart && (p.fromSide === 'left' || p.fromSide === 'right') && (q.fromSide === 'left' || q.fromSide === 'right') && p.fromSide !== q.fromSide;
   for (const low of mos) {
     if (low.electrons >= 2 * hund(low.n, 0).length) continue;
-    const high = mos.find((h) => h.e > low.e && h.electrons > 0);
+    const high = mos.find((h) => h.e > low.e && h.electrons > 0 && !other(low, h));
     if (high) out.push({ empty: low, filled: high });
   }
   return out;
