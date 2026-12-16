@@ -730,6 +730,8 @@ export class SheetQueries {
         if (place && (place.sheet !== sheet || place.table.range.r1 !== ref.row || place.table.range.c1 !== ref.col)) place = null;
       }
     }
+    // (typing still open goes in first: what the results would cover or remove is judged with it)
+    v.commitEdit();
     if (target.kind === 'new') {
       const p = sizeProblem(resultRange({ row: 0, col: 0 }, t, 0, false));
       if (p) return p;
@@ -751,7 +753,6 @@ export class SheetQueries {
         if (this.wb !== wb) return moved;
       }
     }
-    v.commitEdit();
     const connectionOnly = target.kind === 'none';
     let errors = 0;
     let shownSheet: Sheet | null = null;
@@ -845,6 +846,10 @@ export class SheetQueries {
       return `${q.name}: ${(e as Error).message}`;
     }
     if (this.wb !== wb) return moved;
+    // typing still open (begun while the source was read) goes in first: what the refresh would
+    // cover or remove is judged with it
+    const v = this.host.view;
+    v.commitEdit();
     const plan = this.refreshPlan(wb, q, t);
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
@@ -864,8 +869,6 @@ export class SheetQueries {
       // (the question may have been open while the person went to another workbook)
       if (this.wb !== wb) return moved;
     }
-    const v = this.host.view;
-    v.commitEdit();
     let said: string | null = null;
     wb.edit(plan.label, () => { said = plan.write(); }, v.place());
     v.refresh();

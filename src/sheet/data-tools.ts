@@ -1222,6 +1222,11 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
     return line;
   };
   const lines = [readRow(L.r1), ...pass.map(readRow)];
+  // what an earlier copy put there goes (its block of rows down to the first empty row in those
+  // columns), so a shorter result leaves none of a longer one below it; cells further down,
+  // past an empty row, are not part of it and stay
+  const filled = (r: number): boolean => { for (let j = 0; j < width; j++) { const c = s.cell(r, to.col + j); if (c?.input || c?.structure) return true; } return false; };
+  for (let r = to.row; r <= s.lastRow && filled(r); r++) for (let j = 0; j < width; j++) if (s.cell(r, to.col + j)) s.setCell(r, to.col + j, undefined);
   lines.forEach((line, i) => line.forEach((cell, j) => s.setCell(to.row + i, to.col + j, cell)));
   return { shown: pass.length, total };
 }

@@ -912,11 +912,15 @@ export class Sheet {
     return { input: unit.input, style: unit.numFmt ? patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt }) : style };
   }
 
-  /** The unit named in this cell's column heading or row label, if any ("Yield (%)" → "%"). */
+  /**
+   * The unit named in this cell's column heading or row label, if any ("Yield (%)" → "%"): a
+   * table's header; else the nearest heading above it in its column (up to 200 rows up: past
+   * that, a heading of another section could sit between, so none is guessed); else, with no unit
+   * there, a row label with its unit in brackets in the cell to its left ("Target volume (mL)").
+   */
   headerUnit(row: number, col: number): string | null {
     const readHeading = (r: number, c: number): { unit: string | null; isHeader: boolean } => {
-      const cell = this.cell(r, c);
-      const inp = cell?.input;
+      const inp = this.cell(r, c)?.input;
       if (!inp || inp.startsWith('=')) return { unit: null, isHeader: false };
       const text = inp.startsWith("'") ? inp.slice(1) : inp;
       const u = headingUnit(text);
@@ -927,30 +931,31 @@ export class Sheet {
     };
     const t = this.tableAt(row, col);
     if (t?.header && row > t.range.r1) return readHeading(t.range.r1, col).unit;
-    if (col === 1 && !this.styleAt(row, 0)?.borders?.bottom) {
-      const left = readHeading(row, 0);
-      if (left.unit) return left.unit;
-    }
     const start = Math.min(row - 1, this.lastRow);
     const stop = Math.max(0, start - 200);
     for (let r = start; r >= stop; r--) {
       const got = readHeading(r, col);
-      if (got.isHeader) return got.unit;
+      if (got.isHeader) {
+        if (got.unit) return got.unit;
+        break;
+      }
     }
-    if (stop > 0) {
-      const top = readHeading(0, col);
-      if (top.isHeader) return top.unit;
-    }
-    if (col > 1 && !this.styleAt(row, col - 1)?.borders?.bottom) {
-      const left = readHeading(row, col - 1);
-      if (left.unit) return left.unit;
+    // a row label: only "Label (unit)" (a bare unit to the left, such as a sample called M, is data)
+    if (col > 0 && !this.styleAt(row, col - 1)?.borders?.bottom) {
+      const inp = this.cell(row, col - 1)?.input;
+      const u = inp && !inp.startsWith('=') ? headingUnit(inp.startsWith("'") ? inp.slice(1) : inp) : null;
+      if (u && u.label) return u.unit;
     }
     return null;
   }
 
-  /** Convert typed or pasted input with a unit to this cell's unit (from its format or its heading). */
+  /**
+   * Convert typed or pasted input with a unit to this cell's unit (from its format or, for a
+   * plain number format, its heading). A plain number has no unit, so no heading is looked for.
+   */
   unitEntryAt(row: number, col: number, input: string, numFmt = this.styleAt(row, col)?.numFmt): { input: string; numFmt?: string } {
-    return unitEntry(input, numFmt, numFmt && formatUnit(numFmt) === null ? this.headerUnit(row, col) : null);
+    const plainNumber = /^\s*[+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(input);
+    return unitEntry(input, numFmt, !plainNumber && numFmt && formatUnit(numFmt) === null ? this.headerUnit(row, col) : null);
   }
 
   /** Whether what is put in a cell is kept as text: the cell is formatted as Text (as Excel does, 00123 stays 00123 and a formula stays its own letters). */
@@ -1761,7 +1766,7 @@ export class Sheet {
       // text in a cell formatted as Text, a number with another unit converted or kept as text
       if (block.foreign && input) ({ input, style } = this.foreignEntry(row, col, input, style));
       else if (!block.origin && input && UNIT_START.test(input)) {
-        const unit = this.unitEntryAt(row, col, input, style?.numFmt ?? this.baseStyle(row, col)?.numFmt);
+        const unit = unitEntry(input, style?.numFmt);
         input = unit.input;
         if (unit.numFmt) style = patchStyleWith(style ?? this.baseStyle(row, col), { numFmt: unit.numFmt });
       }
@@ -2256,9 +2261,14 @@ export class Sheet {
       }
     }
     this.wb.adjustAllFormulas(ch);
+    // a condition went with its column: the rows only it hid show again (rows another condition
+    // still fails, or can't tell yet, such as a substructure still being matched, stay hidden;
+    // no row is newly hidden, as the filter isn't applied again)
     if (reapplyFilter) {
       this.wb.recalc();
-      this.applyFilter();
+      const rows = this.filterRows();
+      const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
+      if (rows) for (const r of [...this.hiddenRows.keys()]) if (r >= rows.r1 && r <= rows.r2 && conds.every(([col, cond]) => this.passes(r, col, cond) === true)) this.setRowHidden(r, false);
     }
   }
 

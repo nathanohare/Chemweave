@@ -1538,9 +1538,11 @@ export class SheetMode {
     const own = s.tableAt(r, c);
     if (own && R.r1 === R.r2 && R.c1 === R.c2) {
       const r1 = own.header ? own.range.r1 + 1 : own.range.r1;
-      const r2 = own.totals ? own.range.r2 - 1 : own.range.r2;
-      if (r2 < r1) return null;
-      return { data: { r1, c1: own.range.c1, r2, c2: own.range.c2 }, header: own.header ? own.range.r1 : null };
+      // (only as far as its last record with something in it: a table formatted far past its records,
+      // even to the foot of the sheet, has only blank rows below them, which stay where they are)
+      const used = s.clipToValues({ r1, c1: own.range.c1, r2: own.totals ? own.range.r2 - 1 : own.range.r2, c2: own.range.c2 });
+      if (!used) return null;
+      return { data: { r1, c1: own.range.c1, r2: used.r2, c2: own.range.c2 }, header: own.header ? own.range.r1 : null };
     }
     // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
     let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
@@ -1589,7 +1591,7 @@ export class SheetMode {
     const { r, c } = v.sel.active;
     const R = v.sel.range;
     // (a selection running past the cells in use as far as its last filled cell; nothing to filter on a blank sheet)
-    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : (s.tableAt(r, c)?.range ?? s.currentRegion(r, c));
+    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
     if (!region || (region.r1 === region.r2 && !s.values.has(keyOf(r, c)))) { this.host.flash('Click in a table to filter it.'); return; }
     // a table without a header row gets its filter buttons on the first row anyway (as in Excel)
     region = { ...region };
@@ -1602,7 +1604,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet!;
     if (s.filter && col >= s.filter.range.c1 && col <= s.filter.range.c2) return true;
-    const region = s.tableAt(v.sel.active.r, col)?.range ?? s.currentRegion(v.sel.active.r, col);
+    const region = s.currentRegion(v.sel.active.r, col);
     if (region.r1 === region.r2 && !s.values.has(keyOf(v.sel.active.r, col))) { this.host.flash('Click in a table to filter it.'); return false; }
     this.edit('Filter', (sh) => { sh.setFilter({ range: region, conditions: {} }); sh.setTableButtons(region, true); });
     return true;
@@ -2519,7 +2521,9 @@ export class SheetMode {
     let fromClip = false;
     // the copy made here: the clipboard's own cells are the very ones put there (when it has them), or, where it can't hold them,
     // its text is the same; text another program put there is never taken for a cut or copy made here
-    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id : got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip.text));
+    // (the mark of a copy made here can survive in a table changed in another program and copied back: its text must be the same too)
+    const sameText = got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip?.text ?? '');
+    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id && sameText : sameText);
     if (this.clip && ours) {
       block = this.clip.block;
       fromClip = true;

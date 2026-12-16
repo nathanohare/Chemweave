@@ -688,10 +688,9 @@ export function holdsAnything(s: Sheet, r: Range, ownTable: number): boolean {
   return false;
 }
 
-/** Whether anything sits beside the columns c1 to c2 from a row down: an entry, a note, a table, or a merged block reaching out of them. */
+/** Whether anything sits beside the columns c1 to c2 from a row down: an entry, a note, or a merged block reaching out of them. */
 function besideTable(s: Sheet, from: number, c1: number, c2: number): boolean {
   if (s.merges.some((m) => m.r2 >= from && (m.c1 < c1 || m.c2 > c2))) return true;
-  if (s.tables.some((x) => x.range.r2 >= from && (x.range.c1 < c1 || x.range.c2 > c2))) return true;
   for (const [k, c] of s.cells) {
     if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2) && holdsContent(c)) return true;
   }
