@@ -2131,6 +2131,8 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
   if (items.some(isBond)) return null;
   const hFirst = hydrogensFirst(items, ext);
   if (hFirst) return hFirst;
+  const acid = carboxylateFirst(items);
+  if (acid) return acid;
   // (a group in what is read backwards is joined by the end written next to the atom)
   const flip = (its: Item[]): Item[] => its.map((it) => ('group' in it && !it.hang ? { ...it, rev: true } : it));
   const mirror = (): Item[][] | null => {
@@ -2260,6 +2262,40 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     if (fwd.finish() && fwd.overValent().some((o) => o.atom === 0)) return rev;
   }
   return null;
+}
+
+/**
+ * A carboxylate or carbonate written on the left of a structure, ending in a bare C and then O2
+ * (MeCO2, CH3CO2, PhCH2CO2, CF3CO2, HCO2, MeOCO2; or S2, MeCS2): joined by one O, the other the
+ * C's oxo, with what is written before the C on it, –O–C(=O)R, as O2CMe is read (acetate: IUPAC
+ * 2013 P-65.6.3.2). Read as written backwards it would be a peroxide, O–O–C. What is written before
+ * the C is read as on the left of a structure too (MeO from its O, PhCH2 and CH3CH2 from their
+ * CH2), and hydrogens alone before it (HCO2, a formate) are the C's. A charge written after the O2
+ * (MeCO2−) is the joining O's, a carboxylate's. Null for anything else.
+ */
+function carboxylateFirst(items: Item[]): Item[] | null {
+  const n = items.length;
+  const o = items[n - 1], c = items[n - 2];
+  if (n < 3 || !('tok' in o) || o.tok.kind !== 'el' || (o.tok.text !== 'O' && o.tok.text !== 'S') || o.tok.count !== 2) return null;
+  if (!c || !('tok' in c) || c.tok.kind !== 'el' || c.tok.text !== 'C' || c.tok.count > 1 || c.tok.charge || c.tok.mass) return null;
+  const before = items.slice(0, n - 2);
+  if (before.some(isBond)) return null;
+  const one = (charge = ''): Item => ({ tok: { ...o.tok, count: 1, explicit: false, charge } });
+  // (a formate, HCO2: the H is the C's)
+  const head = [one(o.tok.charge)];
+  if (before.every(isH)) return before.reduce((t, h) => t + ('tok' in h ? h.tok.count : 0), 0) === 1 ? [...head, c, ...before, one()] : null;
+  // (what is before the C, joined to it by the end written next to it: as reversedItems reads it,
+  // or atom by atom from that end with each atom's hydrogens after it, CH3CH2 as CH2CH3; else as written)
+  const units: Item[][] = [];
+  for (const it of before) {
+    const last = units[units.length - 1];
+    if (isH(it) && last) last.push(it);
+    else units.push([it]);
+  }
+  const flipped = units.reverse().flat().map((it) => ('group' in it && !it.hang ? { ...it, rev: true } : it));
+  const fits = (its: Item[]) => { const b = new LabelBuilder(1); b.seq(its); return !!b.finish() && !b.overValent().length; };
+  const on = [reversedItems(before, 1), before, isH(before[0]) ? null : flipped].find((x): x is Item[] => !!x && fits(x)) ?? reversedItems(before, 1) ?? before;
+  return [...head, c, one(), { group: on, count: 1, charge: '', hang: true }];
 }
 
 /**
@@ -2682,16 +2718,18 @@ const SOFT_DONORS = new Set([15, 16]);
  * or S with its two (a thioether's) on a chelate's arm gives a metal its lone pair along a line drawn
  * to it, as an amine's N does (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th
  * ed., section 4.2: phosphines; thioethers are L ligands too): the P of Ph2PCH2CH2 or the S of
- * MeSCH2CH2 joined to the metal by its CH2 too.
+ * MeSCH2CH2 joined to the metal by its CH2 too. So does a halogen with its one bond (a halocarbon's,
+ * the Cl of ClCH2CH2 or CH2CH2Cl joined by its CH2 too: Kulawiec and Crabtree, Coord. Chem. Rev.
+ * 1990, 99, 89, halocarbons bind metals as L ligands), which the molfile writer saves as given.
  */
-const PAIR_DONORS = new Map([[15, 3], [16, 2]]);
+const PAIR_DONORS = new Map([[15, 3], [16, 2], [9, 1], [17, 1], [35, 1], [53, 1]]);
 
 /**
  * Which atom of a label a bond that meets its character `at` joins (labelAtomAt), and whether the
  * bond gives a metal that atom's lone pair. A single line from a metal to a later N or O that is full
  * with the label's own bonds and hydrogens, the N of CH2NH2 or the O of CH2O, is the atom's lone pair
  * given to the metal (Miessler, Inorganic Chemistry, 5th ed., ch. 9: amines and carbonyl O are
- * σ-donors), and on a chelate's arm a later P with three bonds or S with two (PAIR_DONORS): it takes
+ * σ-donors), and on a chelate's arm a later P with three bonds, S with two or halogen with one (PAIR_DONORS): it takes
  * none of the label's valence, so the label is read without it (`ext` less one).
  * `ext`: the label's valence with this bond; `takes`: the valence the bond takes (0 for a dative one);
  * `toMetal`: the bond's other end is a metal and the label's own first atom isn't one (a metal-first

@@ -1,0 +1,2 @@
+Fixed: Canvas: an acyloxy label written on the left of a structure (MeCO2, CH3CO2, EtCO2, PhCO2, CF3CO2, HCO2, tBuCO2, PhCH2CO2, MeOCO2, MeCS2) is read as an ester or carbonate joined by one O, –O–C(=O)R, in saved files, Expand Label and the electron count, not as a peroxide O–O–C; MeCO2 on a metal is a κ¹ acetate.
+Fixed: Canvas: in a chelate drawn with a 2-haloethyl or halomethyl label (ClCH2CH2, BrCH2CH2, CH2CH2Cl, ClCH2), the line to the halogen counts as its lone pair in the electron count and the label's bond tip, as the saved file already wrote it.
