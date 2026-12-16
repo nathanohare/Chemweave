@@ -109,7 +109,7 @@ describe('Right-click ▸ a held small ring inside a free larger ring picks the 
     it(`picks the free ring round a ${how} one`, () => {
       const { doc, big } = build(how);
       const { ed, renderer } = editor(doc);
-      const s = renderer.toScreen({ x: 200, y: 216 });
+      const s = renderer.toScreen({ x: 200, y: 200 });
       ed.contextPick(new MouseEvent('contextmenu', { clientX: s.x, clientY: s.y, button: 2 }));
       expect([...ed.sel.atoms].sort()).toEqual([...big].sort());
     });
