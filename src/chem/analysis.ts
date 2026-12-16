@@ -91,7 +91,7 @@ function adductChange(adduct: Adduct): Map<string, number> | null {
   return net;
 }
 
-/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is.
+/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is, or every atom.
  *  What the adduct takes away, over all its parts ([M-H2O+H]+ loses one H), comes from the element's
  *  unlabeled atoms first, then its labeled ones (D, then [3H], for H): C[18OH] losing water loses
  *  its 18O. (Which atoms really leave is not known: this is a rule of thumb, right when the element
@@ -104,7 +104,12 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
   if (!change) return null;
   const net = new Map<string, number>();
   for (const [k, n] of change) { const el = hydrogenLabelKey(k); net.set(el, (net.get(el) ?? 0) + n); }
-  for (const [el, n] of net) {
+  // (losses before gains, so a loss never takes an atom the adduct itself brings: [M-H+D]- of CT4
+  // is CT3D; and among the losses, the atoms it names with their label, D or [13C], before the
+  // plain element's, which would take them: [M-H-D]2- and [M-D-H]2- are the same ion)
+  const rank = ([x, n]: [string, number]): number => (n < 0 ? (labelElement(x) ? 0 : 1) : 2);
+  const order = [...net].sort((x, y) => rank(x) - rank(y));
+  for (const [el, n] of order) {
     let d = n;
     if (d < 0) {
       const own = Math.max(0, out.get(el) ?? 0);
@@ -122,7 +127,8 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
     if (n < 0) return null;
     if (n === 0) out.delete(el);
   }
-  return out;
+  // (no atoms left is no ion: it has no m/z, only an electron's mass, and no pattern)
+  return out.size ? out : null;
 }
 
 /** How much heavier (u) the atoms an ion loses are than if they were all unlabeled: those it takes
@@ -168,7 +174,9 @@ export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: st
     // loses no carbon, so its m/z stands)
     const marked = smiles ? labeledElements(smiles) : null;
     const loses = [...(adductChange(adduct) ?? [])].some(([el, n]) => n < 0 && (!marked || marked.has(el)));
-    return { counts: null, loss: loses ? null : 0 };
+    // (a D that the loss takes, with no H left, weighs more than the H its mass is worked out with)
+    const kept = loses ? null : ionCounts(base, adduct);
+    return { counts: null, loss: kept ? labeledLoss(base, kept, adduct.n, adduct) : null };
   }
   const ion = ionCounts(placed, adduct);
   return ion ? { counts: ion, loss: labeledLoss(placed, ion, adduct.n, adduct) } : null;
@@ -177,6 +185,8 @@ export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: st
 /**
  * Isotopes of every element that has a representative isotopic composition (all but those with
  * no stable isotope, such as Tc, Pm and Po), with D as its own element: [mass (u), abundance (%)].
+ * Masses: AME2020 (M. Wang et al., Chinese Physics C 2021, 45, 030003), as NIST's "Atomic Weights
+ * and Isotopic Compositions" lists them.
  */
 export const ISOTOPES: Record<string, [number, number][]> = {
   H: [[1.00782503223, 99.9885], [2.01410177812, 0.0115]],
@@ -479,6 +489,8 @@ export function tooManyForPattern(counts: Map<string, number>): boolean {
 function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] | null {
   patternCells = 0;
   if (tooManyForPattern(counts)) return null;
+  // (no atoms left, [M-H2O]+ of water: no ion, so no peak, and no m/z of minus an electron's mass)
+  if (![...counts.values()].some((n) => n > 0)) return null;
   let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0), off: 0 };
   for (const [el, n] of counts) {
     const iso = isotopesOf(el);
@@ -753,7 +765,8 @@ export function joback(json: string): JobackResult {
         continue;
       }
       const tN = nb[a].find(([b, bo]) => bo === 3 && z[b] === 7 && terminal(b));
-      if (tN && hs[a] === 0) { add('-CN', a, tN[0]); continue; }
+      // (a protonated or charged nitrile is no nitrile: it falls to the charged-atom check below)
+      if (tN && hs[a] === 0 && hs[tN[0]] === 0 && !chg[a] && !chg[tN[0]]) { add('-CN', a, tN[0]); continue; }
     }
     if (z[a] === 7) {
       // (its two O have no H, one is N=O, and its third atom is a carbon: N(OH)2 and nitric acid

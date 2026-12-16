@@ -187,7 +187,7 @@ export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: nu
     case 'company': return props.company ?? '';
     case 'filename': return fieldEnv.fileName;
     case 'page': return pages?.(para) || '1';
-    case 'numpages': return String(Math.max(1, pageCount ?? 1));
+    case 'numpages': return String(pageCount !== undefined && Number.isFinite(pageCount) ? Math.max(1, pageCount) : 1);
     case 'word': return o.text ?? '';
     case 'hidden': return '';
   }
