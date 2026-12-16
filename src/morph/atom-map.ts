@@ -343,11 +343,13 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       // among the kinds the products still have, so a lone Cl that leaves doesn't leave no seed
       const count = new Map<Kind, number>();
       // (a kind with a partner on the other side: a Ph label with none there seeds nothing; kept by
-      // the atom's exact kind, which decides its buckets, so a CO2Me label with no partner doesn't
+      // the atom's exact kind (what decides its buckets and its twins), so a CO2Me label with no partner doesn't
       // stand for a plain carbon that has one)
       const partner = new Map<string, boolean>();
       const has = (x: string) => {
-        const k = info(x)?.key ?? '';
+        // (the key alone is not enough: Boc and CO2tBu are one group key but fall in other buckets, by main)
+        const i = info(x);
+        const k = i ? [i.key, i.main, i.attach, i.written, i.core, i.bare].join('|') : '';
         if (!partner.has(k)) partner.set(k, bucketsFor(byKindB, x).some((list) => list.some((y) => !used.has(y))));
         return partner.get(k)!;
       };

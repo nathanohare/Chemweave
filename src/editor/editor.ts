@@ -91,7 +91,7 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
-import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
+import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
 import { withCompoundParts } from './compound-parts';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
@@ -1318,11 +1318,27 @@ export class Editor {
     return best;
   }
 
+  /** Can this atom be picked: not through Lock Structures, nor in a hidden PowerPoint object or a hidden or locked figure (atomPickable). */
+  private pickableAtom = (id: number): boolean => !this.structuresLocked && atomPickable(this.doc, id);
+
+  /** The smallest ring round a point that can be picked (every atom pickableAtom), or null. */
+  private ringAt(p: Vec): number[] | null {
+    return this.structuresLocked ? null : ringAround(this.doc, p, this.pickableAtom);
+  }
+
   /** The atom or bond hotkeys apply to: one set by the keyboard or by drawing, else the one under the pointer. */
   hotspot(): Hit {
     const k = this.keyHot;
-    if (k && (k.kind === 'atom' ? this.doc.atoms.has(k.id) : k.kind === 'bond' && this.doc.bonds.has(k.id))) return k;
+    if (k && this.pickableHit(k)) return k;
     return this.liveHover();
+  }
+
+  /** An atom or bond still in the drawing and one that can be picked (a figure hidden or locked since leaves nothing to point at). */
+  private pickableHit(k: NonNullable<Hit>): boolean {
+    if (k.kind === 'atom') return this.pickableAtom(k.id);
+    if (k.kind !== 'bond') return false;
+    const b = this.doc.bonds.get(k.id);
+    return !!b && this.pickableAtom(b.a1) && this.pickableAtom(b.a2);
   }
 
   /**
@@ -2118,10 +2134,9 @@ export class Editor {
     this.contextRing = null;
     // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
     if (!h && !this.structuresLocked) {
-      const ring = ringAround(this.doc, p);
-      // (nor a ring of a hidden or locked figure, whose atoms can't be picked)
-      const held = figureHeld(this.doc);
-      if (ring && !ring.some((id) => held.hidden.atoms.has(id) || held.locked.atoms.has(id))) {
+      // (nor a ring of a hidden or locked figure, whose atoms can't be picked: a larger ring round it is)
+      const ring = this.ringAt(p);
+      if (ring) {
         this.contextRing = ring;
         const atoms = new Set(ring), bonds = new Set<number>();
         for (const b of this.doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
@@ -2992,7 +3007,7 @@ export class Editor {
    */
   private haptoEnd(p: Vec, skip?: number): { atom?: Atom; pi?: { atoms: number[]; at: Vec } } {
     const h = this.hitTest(p);
-    const target = haptoTarget(this.doc, p, skip);
+    const target = haptoTarget(this.doc, p, skip, this.pickableAtom);
     // a bond under the pointer is a π-bond to hold; an atom is itself
     if (h?.kind === 'atom' && h.id !== skip) return { atom: this.doc.atoms.get(h.id)! };
     return target ? { pi: target } : {};
@@ -3050,8 +3065,8 @@ export class Editor {
    */
   private dragVariable(d: Drag, p: Vec): void {
     const doc = this.doc;
-    // (not through a lock: a locked structure's ring takes no attachment)
-    const ring = this.structuresLocked ? null : ringAround(doc, p);
+    // (not through a lock: a locked structure's ring takes no attachment, nor a held figure's)
+    const ring = this.ringAt(p);
     if (!ring) return;
     const h = this.hitTest(d.start);
     let from = h?.kind === 'atom' ? doc.atoms.get(h.id) : undefined;
@@ -3113,7 +3128,7 @@ export class Editor {
       }
       return;
     }
-    const target = haptoTarget(doc, p);
+    const target = haptoTarget(doc, p, undefined, this.pickableAtom);
     if (!target) return;
     const L = doc.style.bondLength;
     // away from the rest of the structure (straight down for a ring on its own)
@@ -5878,16 +5893,17 @@ export class Editor {
     const overlaps = (b: Rect) => rects.some((r) => b.x1 <= r.x2 && b.x2 >= r.x1 && b.y1 <= r.y2 && b.y2 >= r.y1);
     const near = (x: number, y: number) => rects.some((r) => x >= r.x1 - 1 && x <= r.x2 + 1 && y >= r.y1 - 1 && y <= r.y2 + 1);
     // (nothing hidden in PowerPoint's Selection Pane, which isn't drawn: OleMark.hidden)
-    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) if (!oleHidden(at)) sel.atoms.add(at.id);
+    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) if (this.pickableAtom(at.id)) sel.atoms.add(at.id);
     // a bond whose middle is in a place takes both its atoms
     for (const b of doc.bonds.values()) {
-      if (bondOleHidden(doc, b)) continue;
+      if (!this.pickableHit({ kind: 'bond', id: b.id })) continue;
       const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
       if (p && q && near((p.x + q.x) / 2, (p.y + q.y) / 2)) { sel.atoms.add(b.a1); sel.atoms.add(b.a2); }
     }
-    for (const c of doc.captions.values()) if (!c.hidden && !oleHidden(c) && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
+    const held = figureHeld(doc).locked;
+    for (const c of doc.captions.values()) if (!c.hidden && !oleHidden(c) && !held.captions.has(c.id) && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
     for (const ar of doc.arrows.values()) {
-      if (oleHidden(ar)) continue;
+      if (oleHidden(ar) || held.arrows.has(ar.id)) continue;
       const pts = arrowPoints(ar);
       const b = { x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) };
       if (overlaps({ x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x2 + 2, y2: b.y2 + 2 })) sel.arrows.add(ar.id);
@@ -6361,7 +6377,7 @@ export class Editor {
   setFocalPoint(): boolean {
     const on = this.focalSpot();
     if (!on) return false;
-    this.doc.edit('Set Focal Point', () => setFocal(this.doc, on));
+    this.doc.edit('Set as Focal Point', () => setFocal(this.doc, on));
     this.changed();
     return true;
   }
@@ -6404,7 +6420,7 @@ export class Editor {
     if (h?.kind === 'atom') return [h.id];
     if (h?.kind === 'bond') { const b = this.doc.bonds.get(h.id); return b ? [b.a1, b.a2] : null; }
     // (not through a lock, as the right-click menu: a locked structure's ring isn't picked)
-    return h || this.structuresLocked ? null : ringAround(this.doc, p);
+    return h ? null : this.ringAt(p);
   }
 
   private pickFocalAt(p: Vec): void {
@@ -6412,7 +6428,7 @@ export class Editor {
     this.focalPicking = false;
     this.r.overlay.style.cursor = '';
     if (!spot) { this.requestOverlay(); this.onFocalPicked(null); return; }
-    this.doc.edit('Set Focal Point', () => setFocal(this.doc, spot));
+    this.doc.edit('Set as Focal Point', () => setFocal(this.doc, spot));
     // its structure stays picked, with its new focal point marked
     const frag = this.doc.fragmentOf(spot[0]);
     this.clearSelection();
@@ -6729,7 +6745,10 @@ export class Editor {
    * structure is hidden: a caller must not pass that on where an empty list means every atom.
    */
   shownAtoms(): number[] {
-    return shownFragments(this.doc).flatMap((f) => [...f]);
+    // (nor through Lock Structures, nor a hidden or locked figure's structure: they stay as they are)
+    if (this.structuresLocked) return [];
+    const held = figureHeld(this.doc).locked.atoms;
+    return shownFragments(this.doc).filter((f) => !held.size || ![...f].some((id) => held.has(id))).flatMap((f) => [...f]);
   }
 
   /** The structures Clean Up works on: the selected ones, or all of them when no atom is selected. */
@@ -6737,6 +6756,7 @@ export class Editor {
     const doc = this.doc;
     // (nothing picked: every structure that can be picked, as Select All has it, so a hidden or
     // locked figure's structure, one hidden in the Selection Pane and a hidden ChemDraw object's stay as they are)
+    if (!this.sel.atoms.size && this.structuresLocked) return [];
     const held = this.sel.atoms.size ? null : figureHeld(doc).locked.atoms;
     const frags = held ? doc.fragments().filter((f) => ![...f].some((id) => held.has(id) || isHidden(doc.atoms.get(id)!))) : doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id)));
     return frags.filter((f) => f.size > 1);
@@ -7427,7 +7447,7 @@ export class Editor {
     const ids = this.sel.atoms.size ? this.sel.atoms : this.shownAtoms();
     // (an empty list would mean every atom, the hidden ones too)
     if (!this.sel.atoms.size && ![...ids].length) return 'No chain ends here: a chain end is a plain carbon with one bond.';
-    this.doc.edit('Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, ids, this.options.methylStyle); });
+    this.doc.edit('Show/Hide Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, ids, this.options.methylStyle); });
     if (!r.count) return 'No chain ends here: a chain end is a plain carbon with one bond.';
     this.changed();
     const how = this.options.methylStyle === 'Me' ? 'Me' : 'CH₃';
@@ -7454,7 +7474,7 @@ export class Editor {
     if (!ids.length) return WHY.hydrogens;
     let r = { removed: 0, added: 0 };
     // (with nothing selected only the H atoms that don't matter are hidden, as before: none are drawn)
-    this.doc.edit('Explicit Hydrogens', () => {
+    this.doc.edit('Show/Hide Explicit Hydrogens', () => {
       if (picked) { r = toggleExplicitHydrogens(this.doc, ids); return; }
       const gone = removableHydrogens(this.doc, ids);
       for (const h of gone) this.doc.removeAtom(h);
@@ -7582,7 +7602,7 @@ export class Editor {
     next.plusses = next.plusses!.filter(others);
     const into: Role | null = role === 'none' ? null : role === 'results' ? 'below' : role;
     if (into) for (const it of picked) (it.plus && (into === 'reactants' || into === 'products') ? next.plusses! : next[into]).push(it.ref);
-    this.doc.edit('Reaction Roles', () => {
+    this.doc.edit('Show Reaction Roles', () => {
       this.doc.updateArrow(arrowId, { step: next });
       // text set as the Results line is marked so; set as anything else, it is plain text again
       for (const it of picked) {
@@ -7801,7 +7821,7 @@ export class Editor {
   /** Forget roles chosen by hand (or read from a file): they are worked out from where things sit again. */
   resetReactionRoles(arrowId: number): void {
     if (!this.doc.arrows.get(arrowId)?.step) return;
-    this.doc.edit('Reaction Roles', () => this.doc.updateArrow(arrowId, { step: undefined }));
+    this.doc.edit('Show Reaction Roles', () => this.doc.updateArrow(arrowId, { step: undefined }));
     this.changed();
   }
 
@@ -8504,16 +8524,17 @@ export class Editor {
     if (h.kind === 'atom') {
       for (const bid of doc.adj.get(h.id) ?? []) {
         const b = doc.bonds.get(bid)!;
+        if (!this.pickableHit({ kind: 'bond', id: bid })) continue;
         consider({ kind: 'bond', id: bid }, mul(add(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!), 0.5));
       }
     } else if (h.kind === 'bond') {
       const b = doc.bonds.get(h.id)!;
-      for (const aid of [b.a1, b.a2]) consider({ kind: 'atom', id: aid }, doc.atoms.get(aid)!);
+      for (const aid of [b.a1, b.a2]) if (this.pickableAtom(aid)) consider({ kind: 'atom', id: aid }, doc.atoms.get(aid)!);
       // an end of the bond roughly that way (within 45°) is the next step; otherwise a bond
       // joining this one may be (down from a level bond to the wedge hanging below its end)
       if (bestScore < Math.SQRT1_2) {
         for (const aid of [b.a1, b.a2]) for (const bid of doc.adj.get(aid) ?? []) {
-          if (bid === h.id) continue;
+          if (bid === h.id || !this.pickableHit({ kind: 'bond', id: bid })) continue;
           const o = doc.bonds.get(bid)!;
           consider({ kind: 'bond', id: bid }, mul(add(doc.atoms.get(o.a1)!, doc.atoms.get(o.a2)!), 0.5));
         }
@@ -8833,7 +8854,7 @@ export class Editor {
     const doc = this.doc;
     const live = ids.filter((id) => doc.atoms.has(id));
     if (!last || !live.length) return false;
-    doc.edit('Repeat Label', () => {
+    doc.edit('Repeat Last Label', () => {
       // (the typed text and marks, the way the label box put them)
       for (const id of live) this.applyTypedLabel(id, last.text, last.marks);
     });
@@ -9238,7 +9259,7 @@ export class Editor {
     const doc = this.doc;
     let best: Atom | null = null, bestD = Infinity;
     for (const a of doc.atomsNear(at, doc.style.bondLength * 0.6 * 1.5)) {
-      if (a.label || a.z !== 6 || !doc.degree(a.id) || a.multi || a.attach) continue;
+      if (a.label || a.z !== 6 || !doc.degree(a.id) || a.multi || a.attach || !this.pickableAtom(a.id)) continue;
       const d = dist(a, at);
       if (d <= doc.style.bondLength * 0.6 * (a.s ?? 1) && d < bestD) { best = a; bestD = d; }
     }
@@ -10657,7 +10678,7 @@ export class Editor {
       ctx.setLineDash([]);
     } else if (t.kind === 'bond' && t.variable) {
       // the line from the group into the ring, with the ring's atoms outlined (none through a lock)
-      const ring = this.structuresLocked ? null : ringAround(doc, d.last);
+      const ring = this.ringAt(d.last);
       const from = startAtom ?? d.start;
       const at = ring ? doc.centreOf({ multi: ring })! : d.last;
       poly([from, at], false);

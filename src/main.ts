@@ -106,7 +106,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, ionCharge, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -132,6 +132,7 @@ import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, withoutHidden } from './live/visible';
 import { drawnAtomIds } from './editor/frames';
+import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
@@ -5142,27 +5143,7 @@ function captionTyped(id: number): void {
 function groupCounterion(id: number, charge: number): void {
   const c = doc.captions.get(id)!;
   const m = editor.measure();
-  const box = renderer.captionBox(c);
-  const reach = doc.style.bondLength * 2.5;
-  const gap = (p: { x: number; y: number }) => Math.hypot(Math.max(box.x1 - p.x, 0, p.x - box.x2), Math.max(box.y1 - p.y, 0, p.y - box.y2));
-  let best: { d: number; atoms: number[]; caption?: number } | null = null;
-  const seen = new Set<number>();
-  for (const a of doc.atomsNear({ x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 }, reach + Math.hypot(box.x2 - box.x1, box.y2 - box.y1) / 2)) {
-    if (seen.has(a.id)) continue;
-    const f = doc.fragmentOf(a.id);
-    for (const x of f) seen.add(x);
-    let q = 0, d = Infinity;
-    for (const x of f) { const at = doc.atoms.get(x)!; q += ionCharge(at); d = Math.min(d, gap(at)); }
-    if (q * charge < 0 && d <= reach && (!best || d < best.d)) best = { d, atoms: [...f] };
-  }
-  for (const o of doc.captions.values()) {
-    if (o.id === id) continue;
-    const sp = captionSpecies(doc, o, m);
-    if (!sp || sp.charge * charge >= 0) continue;
-    const ob = renderer.captionBox(o);
-    const d = Math.hypot(Math.max(ob.x1 - box.x2, 0, box.x1 - ob.x2), Math.max(ob.y1 - box.y2, 0, box.y1 - ob.y2));
-    if (d <= reach && (!best || d < best.d)) best = { d, atoms: [], caption: o.id };
-  }
+  const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null);
   if (!best) return;
   const other = best.caption !== undefined ? doc.captions.get(best.caption)?.grp : doc.atoms.get(best.atoms[0])?.grp;
   if (other !== undefined && other === c.grp) return;

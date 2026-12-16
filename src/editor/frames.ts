@@ -147,6 +147,16 @@ export function drawnAtomIds(doc: Doc): number[] {
   return [...doc.atoms.values()].filter((a) => !held.has(a.id) && !a.ole?.hidden).map((a) => a.id);
 }
 
+/**
+ * Can this atom be picked, hovered, stepped to or given a ring or bond: it is not part of a hidden
+ * PowerPoint object (OleMark.hidden) nor of a hidden or locked figure (figureHeld). The one test
+ * every pick site asks (the editor adds its own Lock Structures switch).
+ */
+export function atomPickable(doc: Doc, id: number): boolean {
+  const a = doc.atoms.get(id);
+  return !!a && !a.ole?.hidden && !figureHeld(doc).locked.atoms.has(id);
+}
+
 // (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)
 const heldMemo = new WeakMap<Doc, { version: number; restores: number; held: { hidden: FigureParts; locked: FigureParts } }>();
 
