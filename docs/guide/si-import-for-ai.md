@@ -164,7 +164,7 @@ My SI/
 └── .lock                   while the project is open: who has it open (never packed into a .chemsi); leave it alone
 ```
 
-Chemweave's own copy of the compiled SI, "(title) (Snapshot).docx", sits beside the project file (in an old folder, inside it). It is output, not a source.
+Chemweave's own copy of the compiled SI, "(project file name) (Snapshot).docx", sits beside the project file (in an old folder, "(title) (Snapshot).docx" inside it). It is output, not a source.
 
 **All files:** UTF-8 without BOM, LF line ends. JSON with two-space indent and non-ASCII characters as themselves. **Keep keys you don't know.** To change an existing file, load it, change only what you must and write it back.
 

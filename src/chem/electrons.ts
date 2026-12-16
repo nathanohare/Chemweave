@@ -18,9 +18,9 @@
 // Anything worked out here can be set by hand on the metal (Atom.ecount, from the Side Panel's
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
-import { Doc, isMetalAtom, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
 import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, labelDonates, nameStandsForGroup, sameDonorAtoms } from './labels';
+import { NICKNAMES, atomLabelGraph, labelDonates, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -605,6 +605,18 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (a contracted label is read by the group it keeps, not its text)
       const g = atomLabelGraph(a, 0);
       if (labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
+      // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2 or the P
+      // of CH2OH (labelJoinAt), is an L ligand, as the molfile writer saves it and Expand Label draws it)
+      if (!a.group) {
+        const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
+        const gives = plain.filter((b) => { const at = b.a1 === id ? b.beginAttach : b.endAttach; return !!at && labelJoinAt(a.label!, ext, at, joinValence(b), true).gives; });
+        if (gives.length) {
+          for (const b of gives) pair(id, metalOf(b), a.label);
+          const rest = plain.filter((b) => !gives.includes(b));
+          if (!rest.length) continue;
+          plain.splice(0, plain.length, ...rest);
+        }
+      }
       const head = g?.atoms[0];
       const low = head && !head.dummy ? lowestValence(head.z, (head.charge ?? 0) + a.charge) : undefined;
       const inner = g ? valenceOfBonds(g.bonds.filter((x) => x.a === 0 || x.b === 0).map((x) => x.order), head?.z) + (head?.hCount ?? 0) : 0;

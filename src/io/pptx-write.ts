@@ -1897,7 +1897,15 @@ class Writer {
     if (ext === 'svg') {
       // PowerPoint shows the SVG; older programs the PNG beside it (300 dots per inch)
       const k = 300 / 72;
-      const png = await this.opts.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round((box.x2 - box.x1) * k)), Math.max(1, Math.round((box.y2 - box.y1) * k)));
+      let png: Uint8Array;
+      try {
+        png = await this.opts.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round((box.x2 - box.x1) * k)), Math.max(1, Math.round((box.y2 - box.y1) * k)));
+      } catch {
+        // (a picture that can't be drawn is left out, said so once, and the rest of the deck is saved)
+        const note = 'A picture that could not be drawn was left out.';
+        if (this.opts.notes && !this.opts.notes.includes(note)) this.opts.notes.push(note);
+        return '';
+      }
       if (baked) {
         const blip = this.addMedia(from, baked, 'png');
         return picXml(id, name, blip, null, box, crop, tagFor({ bytes: png, mime: 'image/png' }), look, descr, fx, more);

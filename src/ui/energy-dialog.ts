@@ -1770,7 +1770,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     // Multi-line TSV / CSV paste support for bulk table and energy box
     const applyBulkPaste = (raw: string, startRow: number, startPath: number, fieldKind: 'label' | 'g'): boolean => {
-      const norm = raw.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+      // (the line breaks at the end dropped by a loop, not an end-anchored pattern, which retries from each one of a long run)
+      let norm = raw.replace(/\r\n?/g, '\n');
+      let cut = norm.length;
+      while (cut > 0 && norm[cut - 1] === '\n') cut--;
+      norm = norm.slice(0, cut);
       if (!norm.includes('\n') && !norm.includes('\t')) return false;
       const lines = norm.split('\n');
       if (!lines.length || lines.every((l) => !l.trim() && !l.includes('\t'))) return false;

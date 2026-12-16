@@ -267,6 +267,14 @@ export function zipEntryBytes(f: { size: number; originalSize: number }): number
   return Math.max(f.size, f.originalSize);
 }
 
+export const PASSWORD_NOTE = 'This file is protected with a password. Open it in Word, Excel or PowerPoint, take the password off, and save it again.';
+
+/** Is this an Office file saved with a password to open (whatever its name says)? */
+export function passwordProtected(bytes: Uint8Array): boolean {
+  if (!isCfb(bytes)) return false;
+  try { return cfbStreams(bytes).has('EncryptedPackage'); } catch { return false; /* a damaged compound file */ }
+}
+
 /**
  * Unpack an Office or OpenDocument file (a zip). A small hostile or damaged zip can hold parts that
  * unpack to gigabytes, so the sizes in the zip's own list of contents are checked first, and a
@@ -275,11 +283,7 @@ export function zipEntryBytes(f: { size: number; originalSize: number }): number
 export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
   // Office saves a file with a password to open as a compound file holding the encrypted zip
   // ([MS-OFFCRYPTO]: streams EncryptionInfo and EncryptedPackage)
-  if (isCfb(bytes)) {
-    let locked = false;
-    try { locked = cfbStreams(bytes).has('EncryptedPackage'); } catch { /* a damaged compound file */ }
-    if (locked) throw new PackageError('This file is protected with a password. Open it in Word, Excel or PowerPoint, take the password off, and save it again.');
-  }
+  if (passwordProtected(bytes)) throw new PackageError(PASSWORD_NOTE);
   let total = 0, largest = 0;
   try {
     unzipSync(bytes, { filter: (f) => { const n = zipEntryBytes(f); total += n; largest = Math.max(largest, n); return false; } });

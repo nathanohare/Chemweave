@@ -11,7 +11,8 @@ import { toMolfile } from '../chem/molfile';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
-import { extensionOf } from '../io/files';
+import { extensionOf, SLIDES_OPEN_ONLY } from '../io/files';
+import { DOC_OPEN_ONLY } from '../io/doc-sniff';
 import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
 import { usedObjects } from '../document/document';
@@ -19,6 +20,7 @@ import type { Workbook } from '../sheet/workbook';
 import { colOf, rowOf } from '../sheet/refs';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996 } from '../style';
+import { isHidden } from '../live/visible';
 
 /** Where in a file a structure is. */
 export type Spot =
@@ -61,7 +63,11 @@ const labelText = (doc: Doc, caption: number | undefined): string | undefined =>
   return t || undefined;
 };
 
-/** Each structure in a drawing (its atoms, and the compound number under it), largest first. */
+/**
+ * Each shown structure in a drawing (its atoms, and the compound number under it), largest first.
+ * A hidden one is left out: Find Structure in Files would go to atoms no one can see (and Delete
+ * would then remove them), and Add Numbered would add a structure the Library can't show.
+ */
 export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
   if (!doc.atoms.size) return [];
   const items = schemeItems(doc, plainMeasure(doc));
@@ -90,8 +96,14 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
     if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
-      for (const g of groupedIonFragments(doc, atoms)) for (const x of g) atoms.add(x);
-      ions = groupedIons(doc, atoms);
+      // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
+      // one can see; rule 6 review of the follow-up to PR #1202)
+      const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });
+      for (const g of groupedIonFragments(doc, atoms)) {
+        if (shown && [...g].some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); })) continue;
+        for (const x of g) atoms.add(x);
+      }
+      ions = groupedIons(doc, atoms).filter((c) => !shown || !isHidden(c));
     }
     // (a structure taken into this salt gives it its label when this one has none, compound 2: the
     // anion's number is not lost because the cation is listed first. Only the label: the first
@@ -155,8 +167,12 @@ export interface FileReaders {
   slides(bytes: Uint8Array): Promise<Contents[]>;
 }
 
+// (Word's and PowerPoint's macro files and templates: Word's old binary .doc is no ZIP, and isn't searched)
+const WORD_ZIPS = ['docx', ...DOC_OPEN_ONLY.filter((x) => x !== 'doc')];
+const SLIDE_ZIPS = ['pptx', ...SLIDES_OPEN_ONLY];
+
 /** The kinds of file searched. */
-export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', 'docx', 'pptx', 'xlsx', 'xlsm', 'sdf', 'sd', ...FOREIGN_EXTENSIONS];
+export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', ...WORD_ZIPS, ...SLIDE_ZIPS, 'xlsx', 'xlsm', 'sdf', 'sd', ...FOREIGN_EXTENSIONS];
 
 // (a ZIP's whole signature, as opening a file checks: PK\x03\x04, or an empty one's PK\x05\x06)
 const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
@@ -204,9 +220,9 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     return scene ? foundIn(sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, { kind: 'drawing' }) : [];
   }
   if (!zip(bytes)) return [];
-  if (ext === 'docx') return foundInDocument(await read.document(bytes, name));
+  if (WORD_ZIPS.includes(ext)) return foundInDocument(await read.document(bytes, name));
   if (ext === 'xlsx' || ext === 'xlsm') return foundInWorkbook(await read.sheet(bytes, name));
-  if (ext === 'pptx') {
+  if (SLIDE_ZIPS.includes(ext)) {
     const slides = await read.slides(bytes);
     return slides.flatMap((c, i) => foundInContents(c, { kind: 'slide', slide: i }));
   }
