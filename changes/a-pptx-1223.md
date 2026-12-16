@@ -1,0 +1,5 @@
+Fixed: Slides: pictures in a PowerPoint deck of a kind PowerPoint's usual list lacks (such as HEIC, or a picture whose file name doesn't say its type) are kept when the deck is saved, instead of being dropped.
+Fixed: Spreadsheet: a WebP or EMF picture on a sheet is saved in an Excel file as its own kind of picture, instead of as a PNG that made Excel see every PNG in the file as that kind, and WebP pictures in an Excel file open.
+Fixed: Slides: a canvas slide's keyframe slide whose background, transition or Hide Slide was changed in PowerPoint is now seen as changed there, so you are asked whether to open PowerPoint's slides, instead of the change being undone without a word.
+Fixed: Slides: pictures, text boxes and shapes added to a notes page in PowerPoint's Notes Page view are kept when the deck is saved, also after the notes are changed here.
+Fixed: Slides: a structure resized in PowerPoint opens with its labels, bond lines and text resized with it, as PowerPoint showed it, instead of only its atoms moving apart.

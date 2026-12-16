@@ -242,14 +242,23 @@ export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mim
   // left out, as it was before
   const comma = src.indexOf(',');
   if (mime !== 'image/svg+xml' && !/;\s*base64\s*$/i.test(src.slice(0, comma))) return null;
-  const ext = mime === 'image/jpeg' ? 'jpeg' : mime === 'image/gif' ? 'gif' : mime === 'image/bmp' ? 'bmp' : mime === 'image/svg+xml' ? 'svg' : 'png';
+  // (each kind with its own extension, so the file's content types stay true: a WebP or EMF picture
+  // saved as .png gave every PNG in the file its type, coordinators #701)
+  const ext = PICTURE_EXT[mime] ?? (mime === 'image/png' ? 'png' : /^image\/(?:x-)?([a-z0-9]{1,12})$/.exec(mime)?.[1]);
+  if (!ext) return null;
   return { bytes, ext, mime };
 }
+
+/** Picture types' extensions in an Excel file (by MIME type; no prototype: the type comes from the file). */
+const PICTURE_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  'image/png': 'png', 'image/jpeg': 'jpeg', 'image/jpg': 'jpeg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg',
+  'image/webp': 'webp', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf', 'image/tiff': 'tiff',
+});
 
 /** A picture file's bytes as a data: URL (by its name's extension); null for a kind a page can't show. */
 export function bytesDataUrl(bytes: Uint8Array, name: string): string | null {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  const mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'bmp' ? 'image/bmp' : ext === 'svg' ? 'image/svg+xml' : null;
+  const mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'bmp' ? 'image/bmp' : ext === 'svg' ? 'image/svg+xml' : ext === 'webp' ? 'image/webp' : null;
   if (!mime) return null;
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

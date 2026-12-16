@@ -36,7 +36,7 @@ import type { Embedded } from '../document/document';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
-import { dataUrl, imageSize } from '../render/images';
+import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
@@ -45,7 +45,7 @@ import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
-import { readFill, readOneFill, type FillContext } from './pptx-background';
+import { readFill, readOneFill, slideSettingsPrint, type FillContext } from './pptx-background';
 import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
 import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
@@ -87,7 +87,11 @@ const PLAIN_PRST = new Set(['rect', 'roundRect', 'ellipse', 'snip1Rect', 'flowCh
 export interface PptxSlide extends SlideRefs { layout: LayoutId; contents: Contents; notes: string; notesKept?: NotesKept; notesLook?: NotesLook; transition?: Transition; anims?: Anim[]; comments?: PinnedComment[]; background?: Background; hideGraphics?: boolean; hidden?: boolean; hf?: SlideHF; canvas?: CanvasData; ownItems?: boolean }
 
 /** How a slide made from a canvas slide's keyframe was marked when saved, and the print of what it holds now. */
-interface PartRead { uid: string; index: number; count: number; print: string; now: string; keep?: CanvasKeep }
+interface PartRead {
+  uid: string; index: number; count: number; print: string; now: string; keep?: CanvasKeep;
+  /** The print of its background, transition and Hide Slide as saved (files saved since coordinators #710), and now. */
+  look?: string; lookNow?: string;
+}
 
 /**
  * Reading a file: a canvas slide saved as a slide for each keyframe comes back as the canvas
@@ -1074,7 +1078,7 @@ class Reader {
         else if (rel && /\/(image|hdphoto)$/.test(rel.type)) {
           const bytes = this.r.bytes(rel.target);
           const ext = rel.target.split('.').pop()!.toLowerCase();
-          if (bytes) kept = { type: rel.type, data: dataUrl(bytes, EXT_MIME[ext] ?? 'application/octet-stream'), ext };
+          if (bytes) kept = { type: rel.type, data: dataUrl(bytes, this.mediaMime(rel.target, bytes)), ext };
         }
         if (kept) { rels.push(kept); e.setAttributeNS(NS.r, a.name, `__REL_${rels.length - 1}__`); continue; }
         // a link to a slide, or tags: they come off; anything else can't be kept
@@ -1109,7 +1113,11 @@ class Reader {
     for (const c of Array.from(s.doc.getElementsByTagNameNS(NS.a, 'schemeClr'))) if (c.parentElement) this.color(c.parentElement);
     const tags = this.tagsOf(path, kid(s.doc.documentElement, 'cSld'));
     this.curPath = path;
-    this.partsRead[this.slidePaths.indexOf(path)] = readPart(tags[TAG.canvasPart], tags[TAG.canvasKeep], s.tree);
+    this.partsRead[this.slidePaths.indexOf(path)] = readPart(tags[TAG.canvasPart], tags[TAG.canvasKeep], s.tree, () => slideSettingsPrint(s.doc.documentElement, (x) => readTransition(x, () => undefined), (rid) => {
+      const t = this.r.rels(path).get(rid)?.target;
+      const b = t ? this.r.bytes(t) : null;
+      return b ? bytesHash(b) : '';
+    }));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
     const doc = new Doc();
     doc.style = { ...this.masterOut.drawing };
@@ -1379,16 +1387,30 @@ class Reader {
     const tx = kid(body, 'txBody');
     const { text, looks } = this.notesText(tx);
     const notes = text.replace(/\s+$/, '');
+    // the notes page's other things: pictures, text boxes and shapes added in Notes Page view, kept
+    // as they are (not its placeholders: the slide's picture, the notes, and the notes master's
+    // header, footer, date and number, which it makes again) (coordinators #712)
+    const shapes: { xml: string; rels: KeptRel[] }[] = [];
+    let lost = false;
+    for (const el of kids(n.tree)) {
+      if (el.localName === 'nvGrpSpPr' || el.localName === 'grpSpPr' || el.localName === 'extLst') continue;
+      if (el.localName === 'sp' && phOf(el)) continue;
+      const rels: KeptRel[] = [];
+      const xml = this.keepXml(np, el, rels);
+      if (xml === null) lost = true; else shapes.push({ xml, rels });
+    }
+    if (lost) this.warnings.add('Some things on notes pages (embedded objects, charts) can\'t be kept and are left out when the file is saved.');
+    const more = shapes.length ? { shapes } : {};
     // (a notes page with no notes on it, as PowerPoint makes when its notes pane is clicked, is saved again)
-    if (!notes || !tx) return { notes, notesKept: { text: '', xml: '', rels: [] } };
+    if (!notes || !tx) return { notes, notesKept: { text: '', xml: '', rels: [], ...more } };
     const look = notesLookOf(notes, looks.slice(0, notes.length));
     const withLook = look ? { notesLook: look } : {};
     // (worth keeping when there is more to it than plain paragraphs)
     const plainOnly = kids(tx, 'p').every((p) => kids(p).every((k) => (k.localName === 'r' && kids(kid(k, 'rPr')).length === 0 && ![...(kid(k, 'rPr')?.attributes ?? [])].some((a) => !['lang', 'dirty', 'altLang', 'smtClean'].includes(a.localName))) || k.localName === 'endParaRPr'));
-    if (plainOnly) return { notes, ...withLook };
     const rels: KeptRel[] = [];
-    const xml = this.keepXml(np, tx, rels);
-    return xml === null ? { notes, ...withLook } : { notes, notesKept: { text: notes, xml, rels, look: notesLookKey(notes, look) }, ...withLook };
+    const xml = plainOnly ? null : this.keepXml(np, tx, rels);
+    if (xml === null) return { notes, ...withLook, ...(shapes.length ? { notesKept: { text: notes, xml: '', rels: [], ...more } } : {}) };
+    return { notes, notesKept: { text: notes, xml, rels, look: notesLookKey(notes, look), ...more }, ...withLook };
   }
 
   /** Notes' text and each character's look: a paragraph with a bullet character starts "• ". */
@@ -1877,6 +1899,19 @@ class Reader {
     return fill ? this.blipImage(from, fill) : null;
   }
 
+  /**
+   * A picture part's type: by its extension, else as the file's [Content_Types].xml gives it, else
+   * from its first bytes (a picture with an extension PowerPoint's usual list lacks is still a picture,
+   * and is saved back: coordinators #701).
+   */
+  private mediaMime(target: string, bytes: Uint8Array): string {
+    const byExt = EXT_MIME[target.split('.').pop()!.toLowerCase()];
+    if (byExt) return byExt;
+    const declared = this.r.contentType(target)?.toLowerCase().trim();
+    if (declared && /^image\/[a-z0-9.+-]+$/.test(declared)) return declared;
+    return pictureMime(target, bytes) ?? 'application/octet-stream';
+  }
+
   /** The picture of a blipFill (a picture's, or a background's). */
   private blipImage(from: string, fill: Element): BlipImage | null {
     const blip = kid(fill, 'blip');
@@ -1891,8 +1926,8 @@ class Reader {
     }
     const bytes = this.r.bytes(target);
     if (!bytes) return null;
-    const mime = EXT_MIME[target.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream';
-    if (!SHOWABLE.has(mime)) this.warnings.add('Some pictures (old Windows WMF metafiles, or TIFF) can\'t be shown here yet; they are kept and saved back as they were.');
+    const mime = this.mediaMime(target, bytes);
+    if (!SHOWABLE.has(mime)) this.warnings.add('Some pictures (old Windows WMF metafiles, TIFF and other kinds) can\'t be shown here yet; they are kept and saved back as they were.');
     const src = kid(fill, 'srcRect');
     const v = (k: string) => dmlFraction(src?.getAttribute(k), 0);
     const f = (k: string) => Math.max(0, v(k));
@@ -2069,7 +2104,7 @@ class Reader {
       const rel = this.r.rels(from).get(layer);
       const target = rel && /\/image$/.test(rel.type ?? '') ? rel.target : undefined;
       bytes = target ? this.r.bytes(target) : null;
-      mime = target ? EXT_MIME[target.split('.').pop()!.toLowerCase()] : undefined;
+      mime = target && bytes ? this.mediaMime(target, bytes) : undefined;
     }
     if (bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
       img.src = dataUrl(bytes, mime);
@@ -2235,6 +2270,8 @@ class Reader {
     }
     const was = (boxTag ?? '').split(' ').map(Number);
     let map = (p: Vec): Vec => p;
+    // (where the drawing goes in: as `map` puts it, or, sized here first, only moved)
+    let place = map;
     if (was.length === 4 && was.every(Number.isFinite)) {
       const [x1, y1, x2, y2] = was;
       const sx = (now.x2 - now.x1) / Math.max(1e-6, x2 - x1), sy = (now.y2 - now.y1) / Math.max(1e-6, y2 - y1);
@@ -2242,9 +2279,17 @@ class Reader {
       const k = Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01 ? 1 : Math.min(sx, sy);
       const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, nx = (now.x1 + now.x2) / 2, ny = (now.y1 + now.y2) / 2;
       map = (p) => ({ x: nx + (p.x - cx) * k, y: ny + (p.y - cy) * k });
+      place = map;
+      // its labels, lines and text grow or shrink with it, as PowerPoint showed the picture, as a
+      // ChemDraw object's do (placeChemdraw); a drawing with no bonds keeps its sizes (coordinators #230)
+      const L = k !== 1 && Number.isFinite(k) && k > 0 ? typicalBondLength(src) : null;
+      if (L) {
+        fitPasted(src, src.style, L * k);
+        place = (p) => ({ x: nx + p.x - cx * k, y: ny + p.y - cy * k });
+      }
     }
     const from = doc.idMark;
-    const merged = source === 'emf' ? this.mergeIndependentDrawing(doc, src, map) : mergeDrawing(doc, src, map);
+    const merged = source === 'emf' ? this.mergeIndependentDrawing(doc, src, place) : mergeDrawing(doc, src, place);
     // (a picture saved here from the slide: its elements have the ids its things had on the slide)
     if (source === 'tag') for (const [fid, { kind, id }] of fileIds) { const now = merged[kind].get(id); if (now !== undefined && /^\d+$/.test(fid)) this.saveId(kind, Number(fid), now); }
     this.drawn.push({ box: boxTag ?? '', map, from, to: doc.idMark });
@@ -3699,7 +3744,7 @@ export function readPptx(bytes: Uint8Array, options: PptxReadOptions = {}): Pptx
 }
 
 /** A slide's mark as a keyframe's slide (its tags), with the print of what it holds now. */
-function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null): PartRead | null {
+function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: () => string): PartRead | null {
   if (!tag) return null;
   try {
     const o = JSON.parse(tag) as Partial<PartRead>;
@@ -3716,7 +3761,8 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
         k = { ...rest, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') && nl.runs.reduce((n, r) => n + r.text.length, 0) === notes.length ? { notesLook: nl } : {}) };
       }
     }
-    return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...(k ? { keep: k } : {}) };
+    const look = typeof o.look === 'string' ? { look: o.look, lookNow: lookNow() } : {};
+    return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...look, ...(k ? { keep: k } : {}) };
   } catch {
     return null;
   }
@@ -3739,7 +3785,8 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
     let j = i + 1;
     while (j < slides.length && parts[j]?.uid === first.uid && !parts[j]?.keep) j++;
     const run = parts.slice(i, j) as PartRead[];
-    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now);
+    // (its background, transition or Hide Slide changed counts too, in files that print them: coordinators #710)
+    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow));
     if (changed) edited++;
     if (changed && want === 'slides') {
       for (let k = i; k < j; k++) { place[k] = out.length; out.push(slides[k]); }

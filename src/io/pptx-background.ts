@@ -3,7 +3,7 @@
 // PowerPoint's one to one, so they are PowerPoint's own backgrounds in a saved file, and
 // PowerPoint's come in as they were (the theme's background fills included).
 
-import { emu, fromEmu, hex6, kid, kids } from './ooxml';
+import { emu, fromEmu, hex6, kid, kids, rAttr } from './ooxml';
 import { dmlFraction } from './dml-color';
 import {
   type Background, type GradientStop, type Sides, type TileAlign, type TileMirror,
@@ -165,4 +165,43 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
       default: return null;
     }
   }
+}
+
+// ---------------------------------------------------------------- a slide's own settings, as a print
+
+/**
+ * A print of a slide's own settings, as PowerPoint's Format Background, Transitions and Hide Slide
+ * change them: its background (read as a background, so PowerPoint writing the same fill its own way
+ * prints the same), its transition with its timing, and whether it is hidden or hides the master's
+ * graphics. `picture` names a background picture by its bytes (its relationship id from the slide).
+ * Written in a canvas keyframe slide's tag, so a change made to these in PowerPoint is seen on
+ * reading, as one to what the slide holds is (coordinators #710).
+ */
+export function slideSettingsPrint(sld: Element, transition: (sld: Element) => { kind: string; dir?: string; dur: number; advanceAfter?: number } | undefined, picture: (embed: string) => string): string {
+  const yes = (v: string | null) => v !== null && /^(0|false)$/.test(v);
+  const bits: string[] = [yes(sld.getAttribute('show')) ? 'hidden' : '', yes(sld.getAttribute('showMasterSp')) ? 'nomaster' : ''];
+  const bg = kid(kid(sld, 'cSld'), 'bg');
+  const pr = kid(bg, 'bgPr'), ref = kid(bg, 'bgRef');
+  // (a color as the file names it: its value and every change made to it)
+  const colorOf = (el: Element | null): string | null => {
+    const c = kids(el).find((k) => /Clr$/.test(k.localName));
+    return c ? `${c.localName}:${c.getAttribute('val') ?? c.getAttribute('lastClr') ?? ''}${kids(c).map((m) => `/${m.localName}=${m.getAttribute('val') ?? ''}`).join('')}` : null;
+  };
+  if (pr) {
+    const fill = readFill(pr, { w: 1, h: 1 }, {
+      color: colorOf,
+      picture: (f) => ({ src: picture(rAttr(kid(f, 'blip'), 'embed') ?? ''), px: { w: 1, h: 1 }, crop: null }),
+      warn: () => undefined,
+    });
+    bits.push(fill ? JSON.stringify(fill) : 'bg');
+  } else if (ref) bits.push(`ref:${ref.getAttribute('idx') ?? ''}:${colorOf(ref) ?? ''}`);
+  const t = transition(sld);
+  if (t && (t.kind !== 'none' || t.advanceAfter)) {
+    const dir = t.kind === 'push' || t.kind === 'wipe' || t.kind === 'cover' ? t.dir ?? 'left' : '';
+    bits.push(`${t.kind}:${dir}:${Math.round(t.dur * 1000)}:${t.advanceAfter ? Math.round(t.advanceAfter * 1000) : ''}`);
+  }
+  let h = 0x811c9dc5;
+  const s = bits.join('\u0001');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16);
 }
