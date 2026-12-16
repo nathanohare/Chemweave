@@ -80,7 +80,7 @@ import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
-import { MAX_PPM, nmrAutoPredict, nmrRange, nmrRangeProblem, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
+import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeProblem, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
@@ -16781,9 +16781,9 @@ async function nmrSettings(): Promise<void> {
   const size = Number(r.plSize);
   setPeakLabels({ label: r.plLabel === 'true', shift: r.plShift === 'true', mult: r.plMult === 'true', count: r.plCount === 'true', j: r.plJ === 'true', hover: r.plHover === 'true',
     size: size >= 6 && size <= 24 ? size : pk.size, place: r.plPlace === 'top' || r.plPlace === 'upright' ? r.plPlace : 'above' });
-  const nucs = (list: string[]) => list.map((n) => (n === '1H' ? '¹H' : '¹³C')).join(' and ');
-  if (bad.length) flash(`The ${nucs(bad)} range wasn't changed: the first number must be lower than the second.`, 6000);
-  else if (far.length) flash(`The ${nucs(far)} range wasn't changed: each end must be within ${MAX_PPM} ppm of 0.`, 6000);
+  // (both kinds of problem are said, one after the other)
+  const rangeNote = nmrRangeMessage(bad, far);
+  if (rangeNote) flash(rangeNote, bad.length && far.length ? 9000 : 6000);
   nmrPanel.settingsChanged(document.getElementById('analysis-body'));
 }
 
