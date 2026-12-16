@@ -11,7 +11,7 @@
 // same ring count as one: an atom's double bonds are counted, not where they go.
 
 import type { Doc } from '../model';
-import { type Template, type Placement, templatePoints, rematch } from './templates';
+import { type Template, type Placement, templatePoints, rematch, placedHDot, templateEnhStereo } from './templates';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { elementNumber } from './elements';
 
@@ -94,7 +94,17 @@ export function drawnSignature(t: Template, pl: Placement): string {
   const pts = templatePoints(t, pl);
   const tol = Math.max(1e-6, pl.scale * 0.05);
   const at = pts.map((p) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)}`);
-  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
+  // (an AND or OR group by the places of its atoms, not its number, which placing renumbers: &1, &1,
+  // &2 turned round is another drawing when it groups other centres together; read as placing reads
+  // it, so a hand-edited settings file's odd value is no mark here either)
+  const es = t.atoms.map((a) => templateEnhStereo(a[5]));
+  const group = (i: number) => {
+    const e = es[i];
+    if (!e || e.type === 'abs') return e?.type ?? '';
+    const g = e.group ?? 1;
+    return `${e.type}[${es.flatMap((f, k) => (f && f.type === e.type && (f.group ?? 1) === g ? [at[k]] : [])).sort().join(';')}]`;
+  };
+  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''},${placedHDot(t.atoms[i][5], pl.mirror) ?? ''},${group(i)}`).sort().join(' ');
   // (the bonds too: the same atoms joined another way, a wedge turned round, or a C=C moved round a
   // cyclohexene or cyclopentadiene, are another drawing)
   const kekule = aromaticBonds(t);
@@ -228,7 +238,7 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
 export function distinctChoices<C extends ChoiceLike>(doc: Doc, t: Template, choices: C[], chemistry: boolean, ok?: (atomId: number) => boolean): C[] {
   if (choices.length < 2) return choices;
   // wedges and depths: the molecule's graph can't tell the ways apart, so compare drawings only
-  const stereo = !!t.z || t.bonds.some(([, , , d]) => d && d !== 'solid' && d !== 'bold');
+  const stereo = !!t.z || t.bonds.some(([, , , d]) => d && d !== 'solid' && d !== 'bold') || t.atoms.some((a) => a[5]?.hd || templateEnhStereo(a[5]));
   const sigs = choices.map((c) => {
     const m = chemistry && !stereo ? moleculeSignature(doc, t, c, ok) : null;
     return m === null ? `d:${drawnSignature(t, c.pl)}` : m === '' ? '' : `m:${m}`;
