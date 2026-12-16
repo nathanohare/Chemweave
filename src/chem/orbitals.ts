@@ -70,13 +70,13 @@ function lobe(at: Vec, angle: number, len: number, fill: Partial<Shape>): Omit<S
 const BACK: Record<string, number> = { sp3: 0.3, sp2: 0.36, sp: 0.42 };
 
 /** What each part of an orbital remembers. */
-function tagOf(spec: OrbitalSpec, part: number): OrbitalTag {
-  return { kind: spec.kind, look: spec.look, ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part };
+function tagOf(spec: OrbitalSpec, part: number, id?: number): OrbitalTag {
+  return { kind: spec.kind, look: spec.look, ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part, ...(id !== undefined ? { id } : {}) };
 }
 
 /** The shapes of an orbital centred on `at` (in drawing order: the back lobe first), each tagged with how it was asked for. */
-export function orbitalShapes(spec: OrbitalSpec, at: Vec): Omit<Shape, 'id'>[] {
-  return untaggedShapes(spec, at).map((sh, part) => ({ ...sh, orb: tagOf(spec, part) }));
+export function orbitalShapes(spec: OrbitalSpec, at: Vec, id?: number): Omit<Shape, 'id'>[] {
+  return untaggedShapes(spec, at).map((sh, part) => ({ ...sh, orb: tagOf(spec, part, id) }));
 }
 
 function untaggedShapes(spec: OrbitalSpec, at: Vec): Omit<Shape, 'id'>[] {
@@ -159,10 +159,15 @@ export function orbitalParts(doc: Doc, id: number): Shape[] {
   const s = doc.shapes.get(id);
   if (!s?.orb) return [];
   if (s.grp === undefined) return [s];
-  // Orbitals grouped together (Group on two p orbitals) share a group and a kind: each one's parts
-  // were added in a row, numbered from 0, so a part numbered no higher than the one before starts
-  // the next orbital (coordinators #796, from #523).
-  const same = [...doc.shapes.values()].filter((x) => x.grp === s.grp && x.orb?.kind === s.orb!.kind).sort((a, b) => a.id - b.id);
+  // Orbitals grouped together (Group on two p orbitals) share a group: each part says which orbital it
+  // is one of (its orbital number), so parts copied from two orbitals, or left when others were taken
+  // out, stay two orbitals (coordinators #1164, from #1145).
+  const own = s.orb.id;
+  if (own !== undefined) return [...doc.shapes.values()].filter((x) => x.grp === s.grp && x.orb?.id === own).sort((a, b) => a.orb!.part - b.orb!.part || a.id - b.id);
+  // A part with no orbital number (a file from before they were kept): the parts of its kind were added
+  // in a row, numbered from 0, so a part numbered no higher than the one before starts the next orbital
+  // (coordinators #796, from #523).
+  const same = [...doc.shapes.values()].filter((x) => x.grp === s.grp && x.orb?.id === undefined && x.orb?.kind === s.orb!.kind).sort((a, b) => a.id - b.id);
   const runs: Shape[][] = [];
   for (const x of same) {
     const run = runs[runs.length - 1];
@@ -180,6 +185,13 @@ export function orbitalAtom(doc: Doc, parts: Shape[]): number | undefined {
   return id !== undefined && doc.atoms.has(id) ? id : undefined;
 }
 
+/** An orbital number no orbital in the drawing has yet (OrbitalTag.id). */
+function newOrbitalId(doc: Doc): number {
+  let top = 0;
+  for (const s of doc.shapes.values()) if (s.orb?.id !== undefined && s.orb.id > top) top = s.orb.id;
+  return top + 1;
+}
+
 /** A group number no one has yet. */
 function newGroup(doc: Doc): number {
   let top = 0;
@@ -192,7 +204,7 @@ function newGroup(doc: Doc): number {
  * one part, and stuck to `atom` when given. Returns the ids of its parts.
  */
 export function putOrbital(doc: Doc, spec: OrbitalSpec, at: Vec, atom?: number, grp?: number): number[] {
-  const shapes = orbitalShapes(spec, at);
+  const shapes = orbitalShapes(spec, at, newOrbitalId(doc));
   const g = grp ?? (shapes.length > 1 ? newGroup(doc) : undefined);
   return shapes.map((sh) => {
     const pin = atom !== undefined ? makePin(doc, 'atom', [atom], shapeCentre(sh), shapeAxis(sh)) ?? undefined : undefined;

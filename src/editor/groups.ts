@@ -135,6 +135,17 @@ export function freshGroups(doc: Doc, added: Selection): void {
   for (const id of added.captions) { const g = doc.captions.get(id)?.grp; if (g !== undefined) doc.updateCaption(id, { grp: next(g) }); }
   for (const id of added.arrows) { const g = doc.arrows.get(id)?.grp; if (g !== undefined) doc.updateArrow(id, { grp: next(g) }); }
   for (const id of added.shapes) { const g = doc.shapes.get(id)?.grp; if (g !== undefined) doc.updateShape(id, { grp: next(g) }); }
+  // pasted orbitals too: each is a new orbital, so parts copied from two grouped orbitals don't read as one
+  let top3 = 0;
+  for (const s of doc.shapes.values()) if (!added.shapes.has(s.id) && s.orb?.id !== undefined && s.orb.id > top3) top3 = s.orb.id;
+  const orbs = new Map<number, number>();
+  for (const id of added.shapes) {
+    const o = doc.shapes.get(id)?.orb;
+    if (o?.id === undefined) continue;
+    let n = orbs.get(o.id);
+    if (n === undefined) orbs.set(o.id, (n = top3 + orbs.size + 1));
+    doc.updateShape(id, { orb: { ...o, id: n } });
+  }
   // pasted bracket pairs too, so a copy's halves pair with each other and not with the original's
   let top2 = 0;
   for (const s of doc.shapes.values()) if (!added.shapes.has(s.id) && s.bracketPair !== undefined && s.bracketPair > top2) top2 = s.bracketPair;
