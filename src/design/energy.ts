@@ -4,7 +4,7 @@
 // two routes can be drawn on one diagram. Everything is drawn as ordinary lines, curves and
 // text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
 
-import { Doc, type Arrow, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
+import { Doc, type Arrow, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import type { Rect, Vec } from '../geom';
 import { sweepThrough } from '../objects';
@@ -1193,16 +1193,16 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // structures drawn for species are drawn again; ones put on the diagram by hand stay
     // (a structure of several separate molecules is found as all of them, each where it sits
     // from the others, so a lone ion put on by hand isn't taken for one of them; review F062)
-    const frags: { atoms: number[]; first: number; sig: string; corner: Vec }[] = [];
+    const frags: { atoms: number[]; bonds: Bond[]; first: number; sig: string; loose: string; corner: Vec }[] = [];
     const seen = new Set<number>();
-    const allBonds = [...doc.bonds.values()];
     for (const a of f.atoms) {
       if (!doc.atoms.has(a) || seen.has(a)) continue;
       const atoms = [...doc.fragmentOf(a)];
       for (const x of atoms) seen.add(x);
       const placed = atoms.map((x) => doc.atoms.get(x)!);
-      const inFrag = new Set(atoms);
-      frags.push({ atoms, first: a, sig: drawnSig(placed, allBonds.filter((bd) => inFrag.has(bd.a1) && inFrag.has(bd.a2))), corner: cornerOf(placed) });
+      // (its bonds, from each atom's own: not a search of every bond in the drawing for each structure)
+      const bonds = [...new Set(atoms.flatMap((x) => [...(doc.adj.get(x) ?? [])]))].flatMap((b) => doc.bonds.get(b) ?? []);
+      frags.push({ atoms, bonds, first: a, sig: drawnSig(placed, bonds), loose: drawnSig(placed), corner: cornerOf(placed) });
     }
     const drawnFor = new Set<number>();
     // Each species drawn on the diagram took one structure: the old diagram's species (the new
@@ -1216,32 +1216,96 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const drew = before.paths.flatMap((p) => p.points.flatMap((q, k) => {
       const drawn = !!q.drawn?.atoms.length;
       if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || !firstOfSpecies(drewOnce, k, q)) return [];
-      return drawn ? [q] : [];
+      return drawn ? [{ q, k }] : [];
     }));
-    for (const q of drew) {
-      const pieces = drawnPieces(q.drawn!).map((ps) => ({ sig: drawnSig(ps, q.drawn!.bonds), corner: cornerOf(ps) }));
+    // Each species' structure found in the frame, by its fingerprint with bonds; then (`loose`), for one not
+    // found, by its atoms alone where they were put, so a structure whose bonds were changed by hand on the
+    // diagram is taken as the species' own and is what is drawn again (one copy, not the stored one on top).
+    const matched: { q: EnergyPoint; k: number; found: typeof frags; parts: Contents['atoms'][]; d: Vec; edited: boolean }[] = [];
+    for (const loose of [false, true]) for (const { q, k } of drew) {
+      if (matched.some((x) => x.q === q)) continue;
+      const parts = drawnPieces(q.drawn!);
+      const pieces = parts.map((ps) => ({ sig: loose ? drawnSig(ps) : drawnSig(ps, q.drawn!.bonds), corner: cornerOf(ps) }));
+      const sigOf = (g: (typeof frags)[number]) => loose ? g.loose : g.sig;
       const [lead, ...rest] = pieces;
       for (const f0 of frags) {
-        if (drawnFor.has(f0.first) || f0.sig !== lead.sig) continue;
+        if (drawnFor.has(f0.first) || sigOf(f0) !== lead.sig) continue;
         const dx = f0.corner.x - lead.corner.x, dy = f0.corner.y - lead.corner.y;
         const found = [f0];
         for (const pc of rest) {
-          const hit = frags.find((g) => !found.includes(g) && !drawnFor.has(g.first) && g.sig === pc.sig
+          const hit = frags.find((g) => !found.includes(g) && !drawnFor.has(g.first) && sigOf(g) === pc.sig
             && Math.abs(g.corner.x - pc.corner.x - dx) < 0.15 && Math.abs(g.corner.y - pc.corner.y - dy) < 0.15);
           if (!hit) break;
           found.push(hit);
         }
         if (found.length === pieces.length) {
           for (const g of found) drawnFor.add(g.first);
+          matched.push({ q, k, found, parts, d: { x: dx, y: dy }, edited: loose });
           break;
         }
       }
+    }
+    // The stored structure of each species found brought up to date with the diagram: bonds changed by hand,
+    // and signs stuck to its atoms by hand (a circled charge added on the diagram), so the redraw keeps them
+    // (the signs drawn with it, its own, are not added twice).
+    const fresh = new Map<string, Contents>();
+    // (any sign stuck to its atoms: one put on by hand may not be one of the frame's)
+    const pinned = [...doc.shapes.values()].filter((sh) => sh.pin && !energyDrawn(sh));
+    const absorbed: number[] = [];
+    for (const { q, k, found, parts, d: off, edited } of matched) {
+      const c = q.drawn!;
+      // (each atom on the diagram to the stored one it is a copy of, by where it sits in its piece)
+      const toDrawn = new Map<number, number>();
+      found.forEach((g, i) => {
+        const keyAt = new Map(parts[i].map((a) => [drawnKey(a, cornerOf(parts[i])), a.id] as const));
+        for (const x of g.atoms) {
+          const id = keyAt.get(drawnKey(doc.atoms.get(x)!, g.corner));
+          if (id !== undefined) toDrawn.set(x, id);
+        }
+      });
+      let bonds = c.bonds;
+      if (edited) {
+        let next = Math.max(0, ...c.bonds.map((b) => b.id)) + 1;
+        bonds = found.flatMap((g) => g.bonds).filter((bd) => toDrawn.has(bd.a1) && toDrawn.has(bd.a2)).map((bd) => {
+          const a1 = toDrawn.get(bd.a1)!, a2 = toDrawn.get(bd.a2)!;
+          const had = c.bonds.find((b) => (b.a1 === a1 && b.a2 === a2) || (b.a1 === a2 && b.a2 === a1));
+          const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(bd);
+          return { ...rest, id: had?.id ?? next++, a1, a2 };
+        });
+      }
+      const own = c.shapes.filter((sh) => sh.pin).map((sh) => ({ sh, used: false }));
+      const added: Shape[] = [];
+      let nextShape = Math.max(0, ...c.shapes.map((sh) => sh.id)) + 1;
+      for (const sh of pinned) {
+        const pin = sh.pin!;
+        const ref = pin.ref.slice(0, pin.on === 'atom' ? 1 : 2);
+        if (!ref.length || !ref.every((x) => toDrawn.has(x))) continue;
+        const refs = pin.ref.map((x) => toDrawn.get(x));
+        const mine = own.find((o) => !o.used && o.sh.kind === sh.kind && o.sh.symbol === sh.symbol && o.sh.pin!.on === pin.on && o.sh.pin!.ref[0] === refs[0]);
+        if (mine) { mine.used = true; continue; }
+        if (refs.some((x) => x === undefined)) continue;
+        absorbed.push(sh.id);
+        const { id: _id, ...rest } = structuredClone(sh);
+        const mv = (p: Vec): Vec => ({ x: p.x - off.x, y: p.y - off.y });
+        added.push({ ...rest, id: nextShape++, x1: sh.x1 - off.x, y1: sh.y1 - off.y, x2: sh.x2 - off.x, y2: sh.y2 - off.y,
+          ...(rest.poly ? { poly: rest.poly.map(mv) } : {}), pin: { ...pin, ref: refs as number[], was: mv(pin.was) } });
+      }
+      if (edited || added.length) fresh.set(`${k}|${drawnSig(c.atoms, c.bonds)}`, { ...c, bonds, shapes: [...c.shapes, ...added] });
+    }
+    if (fresh.size) {
+      // (the settings drawn now, with the same structure at the same place: their copy brought up to date too)
+      d = { ...d, paths: d.paths.map((p) => ({ ...p, points: p.points.map((q, k) => {
+        const up = q.drawn?.atoms.length ? fresh.get(`${k}|${drawnSig(q.drawn.atoms, q.drawn.bonds)}`) : undefined;
+        return up ? { ...q, drawn: up } : q;
+      }) })) };
     }
     for (const g of frags) {
       if (drawnFor.has(g.first)) for (const x of g.atoms) doc.removeAtom(x);
       else kept.atoms.push(g.first);
     }
-    // (a sign stuck to an atom of a structure drawn again, a circled charge, goes with it: the new copy has its own)
+    for (const s of absorbed) if (!kept.shapes.includes(s)) doc.removeShape(s);
+    // (a sign stuck to an atom of a structure drawn again, a circled charge, goes with it: the new copy has its own,
+    // and one stuck there by hand is now part of the stored structure, above)
     kept.shapes = kept.shapes.filter((s) => {
       const pin = doc.shapes.get(s)?.pin;
       if (!pin || pin.ref.slice(0, pin.on === 'atom' ? 1 : 2).every((x) => doc.atoms.has(x))) return true;
@@ -1619,6 +1683,11 @@ function firstOfSpecies(seen: Map<string, Set<string>>, k: number, q: EnergyPoin
   return true;
 }
 
+/** An atom's part of a drawn structure's fingerprint: its element, charge and where it sits from `from`. */
+function drawnKey(a: { x: number; y: number; z: number; charge?: number }, from: Vec): string {
+  return `${a.z}:${a.charge ?? 0}:${Math.round((a.x - from.x) * 10)}:${Math.round((a.y - from.y) * 10)}`;
+}
+
 /**
  * A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner, and the
  * bonds among them with their order and kind (so it is found again to be drawn anew, and one whose bond
@@ -1630,7 +1699,7 @@ export function drawnSig(atoms: { id?: number; x: number; y: number; z: number; 
   // (not labels: a file may write OH for an oxygen we leave unlabelled)
   const at = new Map<number, string>();
   const keys = atoms.map((a) => {
-    const k = `${a.z}:${a.charge ?? 0}:${Math.round((a.x - x0) * 10)}:${Math.round((a.y - y0) * 10)}`;
+    const k = drawnKey(a, { x: x0, y: y0 });
     if (a.id !== undefined) at.set(a.id, k);
     return k;
   }).sort().join(',');

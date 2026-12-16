@@ -10,7 +10,7 @@ import type { Anim, AnimTarget, Transition } from './animation';
 import type { Background } from './background';
 import type { SlideHF } from './deck';
 import type { CanvasData } from './canvas';
-import type { NotesLook } from './notes-look';
+import { notesCharLooks, type NotesLook } from './notes-look';
 import type { PinnedComment } from '../document/comments';
 
 /**
@@ -29,7 +29,7 @@ export interface SlideView {
    * What else Accept brings over with the slide (not given: not compared): its comments, the
    * references it cites and how they look, its canvas keyframes and its speaker notes' formatting.
    */
-  extra?: { comments?: PinnedComment[]; refs?: string[]; refLook?: unknown; refList?: unknown; canvas?: CanvasData; notesLook?: NotesLook };
+  extra?: { comments?: PinnedComment[]; /** Each reference the slide shows, as it is (not its id in its deck). */ refs?: unknown[]; refLook?: unknown; refList?: unknown; canvas?: CanvasData; notesLook?: NotesLook; ownItems?: boolean };
 }
 
 export type SlideChange =
@@ -508,20 +508,32 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   }
   if (a.extra && b.extra) {
     const x = a.extra, y = b.extra;
-    // (each comment by what it says and who said it, and where it is pinned: not by the number each deck gives it)
-    const notes = (l?: PinnedComment[]) => stable((l ?? []).map(({ id: _id, ...c }) => c));
+    // (each comment by what it says and who said it, and where it is pinned: not by the number each deck gives it,
+    // nor by the order the two decks keep them in)
+    const notes = (l?: PinnedComment[]) => stable((l ?? []).map(({ id: _id, ...c }) => stable(c)).sort());
     if (notes(x.comments) !== notes(y.comments)) out.push('Comments changed');
     if (stable(x.refs ?? []) !== stable(y.refs ?? []) || stable(x.refList ?? null) !== stable(y.refList ?? null)) out.push('References changed');
-    else if (stable(x.refLook ?? null) !== stable(y.refLook ?? null)) out.push('Reference formatting changed');
+    // (a look with nothing in it is none, as a copy of the slide has it)
+    else if (stable(ownLook(x.refLook)) !== stable(ownLook(y.refLook))) out.push('Reference formatting changed');
     // (a canvas with no keyframes left is none, as a copy of the slide has it)
     const canvas = (c?: CanvasData) => stable(c?.keys.length ? c : null);
     if (canvas(x.canvas) !== canvas(y.canvas)) out.push('Canvas keyframes changed');
-    // (the notes' bold, italic and underlined words, when their words are the same; a look kept for other words is none)
-    const look = (v: SlideView) => stable(v.extra?.notesLook?.text === v.notes ? v.extra.notesLook.runs : null);
+    // (the notes' bold, italic and underlined words, each character's look, when their words are the same: the same
+    // look split into other runs, or plain runs and none, is no change; a look kept for other words is none)
+    const look = (v: SlideView) => {
+      const t = v.notes.trim(), from = v.notes.length - v.notes.trimStart().length;
+      return stable(notesCharLooks(v.notes, v.extra?.notesLook).slice(from, from + t.length));
+    };
     if (a.notes.trim() === b.notes.trim() && look(a) !== look(b)) out.push('Speaker notes formatting changed');
+    if (!!x.ownItems !== !!y.ownItems) out.push(y.ownItems ? 'Layout items unlocked' : 'Layout items locked');
+    // (not compared, as they follow what is: `zotero`, what Zotero last wrote for the references compared above,
+    // and `notesKept`, PowerPoint's own copy of the notes compared above, saved back while they are unchanged)
   }
   return out;
 }
+
+/** A slide's own look for its reference lines, or null for none (an empty one is none). */
+const ownLook = (l: unknown): unknown => (l && typeof l === 'object' && Object.keys(l).length ? l : null);
 
 /** The changes from this deck (`mine`) to another version (`theirs`), in this deck's order. */
 export function compareDecks(mine: SlideView[], theirs: SlideView[]): SlideChange[] {

@@ -64,9 +64,50 @@ describe('energy diagrams', () => {
     // the C-C bond made double on the diagram (ethene)
     const bond = [...doc.bonds.values()][0];
     doc.edit('double', () => doc.updateBond(bond.id, { order: 2 }));
-    doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
-    expect([...doc.bonds.values()].map((b) => b.order).sort()).toContain(2);
-    expect(doc.bonds.has(bond.id)).toBe(true);
+    // one copy of the species, as edited, through any number of redraws (not the stored ethane drawn on top)
+    for (let i = 0; i < 3; i++) {
+      doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(2);
+      expect([...doc.bonds.values()].map((b) => b.order), `redraw ${i + 1}`).toEqual([2]);
+    }
+    // the diagram's stored structure is ethene now
+    expect(doc.shapes.get(frame)!.energy!.paths[0].points[0].drawn!.bonds.map((b) => b.order)).toEqual([2]);
+  });
+
+  it('keeps one circled sign when a bond of a species drawn with one is changed by hand', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const d = energy([{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn: ammonium() }, { label: 'P', g: -5 }] }]);
+    const frame = doc.edit('e', () => putEnergy(doc, m, d, { x: 100, y: 100 }));
+    const bond = [...doc.bonds.values()][0];
+    doc.edit('wedge', () => doc.updateBond(bond.id, { display: 'wedge' }));
+    for (let i = 0; i < 3; i++) {
+      doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(5);
+      expect([...doc.bonds.values()].filter((b) => b.display === 'wedge').length, `redraw ${i + 1}`).toBe(1);
+      expect([...doc.shapes.values()].filter((s) => s.symbol === 'CirclePlus').length, `redraw ${i + 1}`).toBe(1);
+    }
+  });
+
+  it('keeps a sign stuck by hand to an atom of a drawn species through redraws', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const t = new Doc();
+    t.edit('d', () => { const a = t.addAtom(0, 0, 6), b = t.addAtom(26, 0, 6); t.addBond(a.id, b.id, 1); });
+    const d = energy([{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn: t.contents() }, { label: 'P', g: -5 }] }]);
+    const frame = doc.edit('e', () => putEnergy(doc, m, d, { x: 100, y: 100 }));
+    const c = [...doc.atoms.values()][0];
+    doc.edit('sign', () => doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: c.x + 4, y1: c.y - 10, x2: c.x + 10, y2: c.y - 4, pin: { on: 'atom', ref: [c.id], at: { x: 7, y: -7 }, hand: 1, was: { x: c.x + 7, y: c.y - 7 } } }));
+    const signs = () => [...doc.shapes.values()].filter((s) => s.symbol === 'CircleMinus');
+    for (let i = 0; i < 3; i++) {
+      doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+      expect(signs().length, `redraw ${i + 1}`).toBe(1);
+      const on = doc.atoms.get(signs()[0].pin!.ref[0]);
+      expect(on, `redraw ${i + 1}`).toBeDefined();
+      // (where it was put, on the same carbon)
+      expect(on!.x).toBeCloseTo(c.x);
+      expect(signs()[0].x1).toBeCloseTo(c.x + 4);
+    }
   });
 });
 
@@ -223,6 +264,32 @@ describe('Compare Presentations', () => {
     expect(slideDifferences(v({ refs: ['r-1'], refLook: { size: 10 } }), v({ refs: ['r-1'] }))).toContain('Reference formatting changed');
     expect(slideDifferences(v({ canvas: { keys: [{ x: 0, y: 0, zoom: 1 }] } as never }), v({}))).toContain('Canvas keyframes changed');
     expect(slideDifferences(v({ notesLook: { text: 'Say hello', runs: [{ text: 'Say hello', bold: true }] } }), v({}))).toContain('Speaker notes formatting changed');
+  });
+
+  it('compares references, comments and formatting by what they are, not how each deck stores them', () => {
+    const v = (extra: SlideView['extra'], notes = 'Say hello'): SlideView => ({ layout: 'blank', contents: new Doc().contents(), notes, extra });
+    const c1 = { id: 1, x: 10, y: 10, author: 'Researcher', text: 'Check this yield', date: '2026-01-01' } as never;
+    const c2 = { id: 2, x: 50, y: 10, author: 'Researcher', text: 'Add the scheme', date: '2026-01-02' } as never;
+    // (the same comments kept in another order)
+    expect(slideDifferences(v({ comments: [c1, c2] }), v({ comments: [c2, c1] }))).toEqual([]);
+    // (no look of its own, written as an empty one)
+    expect(slideDifferences(v({ refs: ['r-1'], refLook: {} }), v({ refs: ['r-1'] }))).toEqual([]);
+    // (the same bold words split into other runs, or plain runs and no look)
+    expect(slideDifferences(v({ notesLook: { text: 'Say hello', runs: [{ text: 'Say ', bold: true }, { text: 'hello', bold: true }] } }), v({ notesLook: { text: 'Say hello', runs: [{ text: 'Say hello', bold: true }] } }))).toEqual([]);
+    expect(slideDifferences(v({ notesLook: { text: 'Say hello', runs: [{ text: 'Say hello' }] } }), v({}))).toEqual([]);
+    expect(slideDifferences(v({ ownItems: true }), v({}))).toEqual(['Layout items locked']);
+  });
+
+  it('the same reference cited in both versions, under each deck\'s own id, is no change', () => {
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012
+    const book = { type: 'book', authors: ['Clayden, Jonathan', 'Greeves, Nick', 'Warren, Stuart'], title: 'Organic Chemistry', journal: '', year: '2012', volume: '', issue: '', pages: '', doi: '', url: '', publisher: 'Oxford University Press', note: '' } as const;
+    const cite = (d: Deck, id: string) => { d.setRefs({ list: [{ ...book, id }] }); d.setSlideRefs([0], [id]); return viewsOf(d)[0]; };
+    const a = cite(deckOf(['Intro']), 'r-aaaaaa'), b = cite(deckOf(['Intro']), 'r-bbbbbb');
+    expect(slideDifferences(a, b)).not.toContain('References changed');
+    const c = deckOf(['Intro']);
+    c.setRefs({ list: [{ ...book, id: 'r-cccccc', year: '2001', note: '1st ed.' }] });
+    c.setSlideRefs([0], ['r-cccccc']);
+    expect(slideDifferences(a, viewsOf(c)[0])).toContain('References changed');
   });
 
   it('a slide\'s comments in this deck show as a change against a version without them', () => {
