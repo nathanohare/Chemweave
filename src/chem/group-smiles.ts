@@ -7,6 +7,7 @@ import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
+import { laterJoinValence } from './later-joins';
 
 /** Atoms written without brackets when they have no charge, isotope or fixed hydrogens. */
 const PLAIN = new Set(['B', 'C', 'N', 'O', 'P', 'S', 'F', 'Cl', 'Br', 'I']);
@@ -24,7 +25,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
   const endOf = (id: number, b: Bond): number => {
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
-    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b)) : null;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b), otherIsMetal(doc, b, id)) : null;
     return L && k !== null && k < L.n ? L.base + k : index.get(id)!;
   };
   for (const id of order) {
@@ -37,12 +38,14 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
         .filter((b) => !outsideValence(b) && (id === start || ids.has(b.a1 === id ? b.a2 : b.a1)))
         .map(orderOf));
       // (a contracted label by its own group, whatever nicknames this session has)
-      const lg = atomLabelGraph(a, inner);
+      // (less a bond at a later atom of it, which is that atom's, as the molfile writer reads it)
+      const read = a.group ? inner : inner - laterJoinValence(doc, id, a.label, inner, (b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1));
+      const lg = atomLabelGraph(a, read);
       if (!lg) return null;
       const base = g.atoms.length;
       // (also one with its group kept from the file, where that group is the label read as written)
       // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)
-      const asWritten = readAsWritten(labelGraph(a.label, inner), lg);
+      const asWritten = readAsWritten(labelGraph(a.label, read), lg);
       if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
       // (the group joins the rest at its first atom: a start label whose bond to the rest meets
       // another of its atoms can't be written from there, so it is refused, not joined wrongly; a

@@ -41,6 +41,15 @@ export function markupOf(src: string): Markup {
 }
 
 /**
+ * Text typed into a name, with each asterisk escaped (\*) so it prints. A backslash isn't escaped: a name
+ * has no escape for one (chem-names.ts nameRuns prints a backslash as it is unless an asterisk follows), and
+ * one before a typed asterisk still reads right (\\* prints a backslash and then the asterisk).
+ */
+function escapeNameStars(typed: string): string {
+  return typed.split('*').join('\\*');
+}
+
+/**
  * A compound name with its stored [ra, rb) replaced by `typed`. A name is markup only for its
  * italics, so nothing but an asterisk is escaped, and only where it would turn italics on or off;
  * the italic asterisks in what is taken out stay (an emptied *…* goes).
@@ -56,12 +65,28 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
   let kept = '';
   for (let i = ra; i < rb; i++) if (stars.has(i)) kept += '*';
   let put = typed;
-  if (toggles || typedItalics(raw.slice(0, ra) + typed + kept + raw.slice(rb))) put = typed.replace(/\*/g, '\\*');
-  let out = raw.slice(0, ra) + put + kept + raw.slice(rb);
+  if (toggles || typedItalics(raw.slice(0, ra) + typed + kept + raw.slice(rb))) put = escapeNameStars(typed);
+  let head = raw.slice(0, ra) + put;
+  let tail = kept + raw.slice(rb);
+  let dropped = 0;
+  // (a name has no escape for a backslash: one typed, or left by what was taken out, just before an italic
+  // asterisk would turn that asterisk into a printed one; it goes after the asterisks instead, which prints
+  // the same letters with only the backslash's own italics changed)
+  if (toggles && head.endsWith('\\')) {
+    let n = kept.length;
+    for (let i = rb; raw[i] === '*' && stars.has(i); i++) n++;
+    if (n) {
+      head = head.slice(0, -1);
+      tail = tail.slice(0, n) + '\\' + tail.slice(n);
+      // (italics left with nothing in them go: "*tert*-butyl" with "tert" replaced by a backslash is "\-butyl")
+      if (head.endsWith('*') && !head.endsWith('\\*')) { head = head.slice(0, -1); tail = tail.slice(1); dropped = 2; }
+    }
+  }
+  let out = head + tail;
   // (a name with italics typed: a stereo asterisk of (1R*) outside the edit whose ")" or "," the edit took
   // out, or whose letter it changed, would turn italics on; it stays an asterisk, escaped, as it was shown)
   if (toggles) {
-    const shift = put.length + kept.length - (rb - ra);
+    const shift = put.length + kept.length - (rb - ra) - dropped;
     const was: number[] = [];
     for (let i = 0; i < raw.length; i++) {
       if (raw[i] === '*' && raw[i - 1] !== '\\' && !stars.has(i) && (i < ra || i >= rb)) was.push(i < ra ? i : i + shift);
