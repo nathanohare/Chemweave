@@ -1,8 +1,13 @@
+// @vitest-environment jsdom
+//
 // The shared case matrix and budget helpers (tests/matrix.ts), and one matrix put to work: atom
 // label layout across labels, attach sides, partner bonds, turns and flips.
 import { describe, expect, it } from 'vitest';
 import { ATTACH, BOND_DISPLAYS, FLIPS, LABELS, PARTNERS, RING_MIXES, ROTATIONS, UI_SIZES, caseName, cases, countCalls, manySmall, overBudget, resultSize, scalesLinearly, turn } from './matrix';
 import { labelSpec, layoutLabel, type LabelBond } from '../src/chem/labels';
+import { Doc } from '../src/model';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
 
 describe('case matrix', () => {
   it('makes every combination, first axis slowest', () => {
@@ -85,5 +90,42 @@ describe('atom label layout across the matrix', () => {
     expect(work(20)).toBeGreaterThan(0);
     const r = scalesLinearly(work, 20, 2000);
     expect(r.ok, `measure calls grew ${r.ratio.toFixed(0)}× for 100× the labels (allowed ${r.allowed}×)`).toBe(true);
+  });
+});
+
+describe('bonds and rings across the matrix, through a CDXML save and open', () => {
+  const Z: Record<string, number> = { B: 5, C: 6, N: 7, O: 8, S: 16, Pd: 46 };
+
+  it('keeps every bond display, and which end it starts at, turned and flipped', () => {
+    const problems: string[] = [];
+    for (const c of cases({ display: BOND_DISPLAYS, deg: ROTATIONS, flip: FLIPS })) {
+      const doc = new Doc();
+      doc.edit('Draw', () => {
+        const p = turn({ x: 30, y: 0 }, c.deg, c.flip);
+        const a = doc.addAtom(200, 200, Z.N), b = doc.addAtom(200 + p.x, 200 + p.y, Z.B);
+        doc.addBond(a.id, b.id, 1, c.display);
+      });
+      const back = readCdxml(writeCdxml(doc)).doc;
+      const bonds = [...back.bonds.values()];
+      const from = bonds[0] && back.atoms.get(bonds[0].a1);
+      if (bonds.length !== 1 || bonds[0].display !== c.display || from?.z !== Z.N) problems.push(`${caseName(c)}: ${bonds.map((b) => `${b.display} from ${back.atoms.get(b.a1)?.z}`).join(', ') || 'no bond'}`);
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('keeps every ring mix whole', () => {
+    const problems: string[] = [];
+    for (const c of cases({ mix: RING_MIXES, deg: ROTATIONS })) {
+      const doc = new Doc();
+      const n = c.mix.ring.length;
+      doc.edit('Draw Ring', () => {
+        const ids = c.mix.ring.map((el, i) => { const p = turn({ x: Math.cos((2 * Math.PI * i) / n) * 25, y: Math.sin((2 * Math.PI * i) / n) * 25 }, c.deg); return doc.addAtom(200 + p.x, 200 + p.y, Z[el]).id; });
+        ids.forEach((id, i) => doc.addBond(id, ids[(i + 1) % n]));
+      });
+      const back = readCdxml(writeCdxml(doc)).doc;
+      const els = [...back.atoms.values()].map((a) => a.z).sort((x, y) => x - y);
+      if (back.bonds.size !== n || els.join() !== c.mix.ring.map((e) => Z[e]).sort((x, y) => x - y).join()) problems.push(caseName(c));
+    }
+    expect(problems).toEqual([]);
   });
 });

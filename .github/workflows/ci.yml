@@ -130,7 +130,8 @@ jobs:
   # until someone changes them. The runner's own Node: the check needs no packages.
   test-sources:
     name: test sources (R8)
-    if: github.event_name == 'pull_request'
+    # (not on the staging-to-main pull request: its tests' lines were each checked when they came into staging)
+    if: github.event_name == 'pull_request' && github.base_ref != 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -142,12 +143,13 @@ jobs:
 
   # the essentials sweep of the smoke test (scripts/smoke-essentials.mjs: the controls nobody can do
   # without, at every window size, with Touch Mode, and on a screen at 250%), on pull requests into
-  # staging that change a style sheet, index.html or src/ui/. The whole smoke test runs only on the
-  # pull request into main, so #1091's Touch Mode break showed 88 pull requests later. About 3 min.
+  # staging that change a style sheet, index.html, src/ui/, src/main.ts (where the toolboxes are laid
+  # out), src/settings.ts or a layout file. The whole smoke test runs only on the
+  # pull request into main, so #1091's Touch Mode break showed 88 pull requests later. About 10 min (a tab of each kind at every size).
   essentials:
     if: github.event_name == 'pull_request' && github.base_ref != 'main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: See whether the pull request changes the layout
         id: changed
@@ -156,10 +158,10 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' > files.txt
-          if grep -qE '(\.css$|^index\.html$|^src/ui/|^scripts/(essentials-check|smoke-essentials)\.mjs$)' files.txt; then
+          if grep -qE '(\.css$|^index\.html$|^src/ui/|^src/main\.ts$|^src/settings\.ts$|layout[\w-]*\.ts$|^scripts/(essentials-check|smoke-essentials)\.mjs$)' files.txt; then
             echo "layout=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No style sheet, index.html or src/ui/ file changed: nothing to sweep."
+            echo "No style sheet, index.html, src/ui/, src/main.ts, src/settings.ts or layout file changed: nothing to sweep."
           fi
       - if: steps.changed.outputs.layout == 'true'
         uses: actions/checkout@v7

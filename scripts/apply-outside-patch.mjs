@@ -114,29 +114,51 @@ export function outsideScope(changes, expected) {
   return out;
 }
 
-/** A source path without its extension, as an import names it: src/io/cml.ts -> src/io/cml. */
-const stem = (p) => p.replace(/\.(m?[jt]sx?)$/, '');
-
-/**
- * The test files that import a touched file (directly, by a relative path from tests/), given each
- * test file's text. A touched test file is its own caller.
- */
-export function callerTests(touched, tests) {
-  const wanted = new Set(touched.filter((p) => /^(src|scripts)\/.*\.(m?[jt]sx?)$/.test(p)).map(stem));
-  const out = [];
-  for (const [path, text] of Object.entries(tests)) {
-    if (touched.includes(path)) { out.push(path); continue; }
-    for (const m of text.matchAll(/(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"]\.\.\/((?:src|scripts)\/[^'"]+)['"]/g)) {
-      if (wanted.has(stem(m[1]))) { out.push(path); break; }
-    }
-  }
-  return out.sort();
+/** The relative modules a file imports (import, export from, import(), require), as written. */
+export function importsOf(text) {
+  return [...text.matchAll(/(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['"](\.{1,2}\/[^'"]+)['"]/gm)].map((m) => m[1]);
 }
 
-/** The hostile-input readers (file#function) that live in a touched file, from the harness's READERS list. */
-export function touchedReaders(touched, harness) {
+const EXTS = ['', '.ts', '.tsx', '.mts', '.mjs', '.js', '/index.ts', '/index.mjs', '/index.js'];
+/** A relative import from `from` resolved to one of `files` (repository paths), or null. */
+function resolveImport(from, spec, files) {
+  const parts = [...from.split('/').slice(0, -1), ...spec.split('/')];
   const out = [];
-  for (const m of harness.matchAll(/\{ entry: '([^']+)', fn: '(\w+)'/g)) if (touched.includes(m[1])) out.push({ entry: m[1], fn: m[2] });
+  for (const p of parts) { if (p === '..') out.pop(); else if (p !== '.') out.push(p); }
+  const base = out.join('/');
+  const bare = base.replace(/\.(m?js)$/, '');
+  for (const b of new Set([base, bare])) for (const e of EXTS) if (files.has(b + e)) return b + e;
+  return null;
+}
+
+/**
+ * The files that use a touched file, directly or through others: everything in `sources` (path ->
+ * text) whose imports lead to a touched path. The touched files themselves are included.
+ */
+export function usersOf(touched, sources) {
+  const files = new Set(Object.keys(sources));
+  const importers = new Map();
+  for (const [path, text] of Object.entries(sources)) {
+    for (const spec of importsOf(text)) {
+      const to = resolveImport(path, spec, files);
+      if (to) { if (!importers.has(to)) importers.set(to, new Set()); importers.get(to).add(path); }
+    }
+  }
+  const seen = new Set(touched), queue = [...touched];
+  while (queue.length) for (const by of importers.get(queue.pop()) ?? []) if (!seen.has(by)) { seen.add(by); queue.push(by); }
+  return seen;
+}
+
+/** The test files that use a touched file, directly or through the files they import. */
+export function callerTests(touched, sources) {
+  return [...usersOf(touched, sources)].filter((p) => /^tests\/.*\.test\.(m?[jt]sx?)$/.test(p)).sort();
+}
+
+/** The hostile-input readers (file#function) whose file uses a touched file, from the harness's READERS list. */
+export function touchedReaders(touched, harness, sources = {}) {
+  const users = usersOf(touched, sources);
+  const out = [];
+  for (const m of harness.matchAll(/\{ entry: '([^']+)', fn: '(\w+)'/g)) if (users.has(m[1]) && !out.some((r) => r.entry === m[1] && r.fn === m[2])) out.push({ entry: m[1], fn: m[2] });
   return out;
 }
 
@@ -161,14 +183,18 @@ const GOOD = /^(ok$|refused: )/;
 /**
  * How the touched readers' outcomes changed, from the harness's HOSTILE_OUTCOMES lines. A variant
  * that was read or refused and now crashes, hangs or reads nothing is a problem; other changes are
- * listed to look at (a crash that became a refusal is a fix).
+ * listed to look at (a crash that became a refusal is a fix), as is a change in what the reader
+ * returned for its good sample (a digest of its output: a fix may mean to change it, or not).
  */
 export function outcomeChanges(beforeLines, afterLines) {
   const read = (text) => {
     const m = new Map();
     for (const line of text.split('\n').filter(Boolean)) {
       const { reader, outcomes } = JSON.parse(line);
-      for (const o of outcomes) m.set(`${reader}, ${o.name}`, o.result);
+      for (const o of outcomes) {
+        m.set(`${reader}, ${o.name}`, o.result);
+        if (o.out) m.set(`${reader}, ${o.name}: what it read`, `output ${o.out}`);
+      }
     }
     return m;
   };
@@ -184,17 +210,23 @@ export function outcomeChanges(beforeLines, afterLines) {
   return { problems, changes };
 }
 
-function listTests(dir = 'tests', out = {}) {
-  if (!existsSync(dir)) return out;
-  for (const n of readdirSync(dir)) {
-    const p = `${dir}/${n}`;
-    if (statSync(p).isDirectory()) listTests(p, out);
-    else if (/\.test\.(m?[jt]sx?)$/.test(n)) out[p] = readFileSync(p, 'utf8');
+/** Every source and test file (src/, tests/, scripts/), path -> text, for following imports. */
+function listSources(dirs = ['src', 'tests', 'scripts'], out = {}) {
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    for (const n of readdirSync(dir)) {
+      const p = `${dir}/${n}`;
+      if (n === 'node_modules' || n === 'vendor') continue;
+      if (statSync(p).isDirectory()) listSources([p], out);
+      else if (/\.(m?[jt]sx?)$/.test(n) && !/\.d\.ts$/.test(n)) out[p] = readFileSync(p, 'utf8');
+    }
   }
   return out;
 }
 
 const HARNESS = 'tests/hostile-input.test.ts';
+// vitest run directly by node, with no shell (a shell on Windows would read the | in a -t pattern as a pipe)
+const VITEST = ['node_modules/vitest/vitest.mjs', 'run'];
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Runs the callers' tests and the touched readers' hostile checks once, and returns what they gave. */
@@ -202,16 +234,21 @@ function snapshot(dir, label, callers, readers) {
   const report = join(dir, `${label}.json`), outcomes = join(dir, `${label}-outcomes.jsonl`);
   let statuses = new Map();
   if (callers.length) {
+    rmSync(report, { force: true });
     console.log(`\n$ npx vitest run ${callers.join(' ')} (${label} the patch)`);
-    spawnSync('npx', ['vitest', 'run', ...callers, '--reporter=json', `--outputFile=${report}`], { stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' });
-    try { statuses = testStatuses(JSON.parse(readFileSync(report, 'utf8'))); } catch { /* no report: every test counts as gone */ }
+    spawnSync(process.execPath, [...VITEST, ...callers, '--reporter=json', `--outputFile=${report}`], { stdio: ['ignore', 'ignore', 'inherit'] });
+    try { statuses = testStatuses(JSON.parse(readFileSync(report, 'utf8'))); } catch { throw new Error(`vitest wrote no report ${label} the patch`); }
   }
   let lines = '';
   if (readers.length) {
     const pattern = readers.map((r) => `${escape(r.fn)}\\b.*\\(${escape(r.entry)}\\)`).join('|');
     console.log(`$ npx vitest run ${HARNESS} -t <the ${readers.length} touched reader(s)> (${label} the patch)`);
-    spawnSync('npx', ['vitest', 'run', HARNESS, '-t', pattern], { stdio: 'ignore', env: { ...process.env, HOSTILE_OUTCOMES: outcomes }, shell: process.platform === 'win32' });
+    spawnSync(process.execPath, [...VITEST, HARNESS, '-t', pattern], { stdio: 'ignore', env: { ...process.env, HOSTILE_OUTCOMES: outcomes } });
     lines = existsSync(outcomes) ? readFileSync(outcomes, 'utf8') : '';
+    // (a run that wrote nothing would make before and after look the same)
+    const ran = new Set(lines.split('\n').filter(Boolean).map((l) => JSON.parse(l).reader.replace(/ \(.*$/, '')));
+    const missing = readers.filter((r) => !ran.has(`${r.entry}#${r.fn}`));
+    if (missing.length) throw new Error(`the hostile-input harness gave no outcomes for ${missing.map((r) => `${r.entry}#${r.fn}`).join(', ')} ${label} the patch`);
   }
   return { statuses, lines };
 }
@@ -260,8 +297,9 @@ export function main(argv = process.argv.slice(2)) {
     try { execFileSync('git', ['apply', '--recount', '--check', o.patch], { stdio: 'pipe' }); }
     catch (e) { console.error(`The patch doesn't apply:\n${String(e.stderr ?? e.message)}`); return 1; }
     const touched = changes.map((f) => f.path);
-    const callers = callerTests(touched, listTests());
-    const readers = existsSync(HARNESS) ? touchedReaders(touched, readFileSync(HARNESS, 'utf8')) : [];
+    const sources = listSources();
+    const callers = callerTests(touched, sources);
+    const readers = existsSync(HARNESS) ? touchedReaders(touched, readFileSync(HARNESS, 'utf8'), sources) : [];
     const dir = mkdtempSync(join(tmpdir(), 'outside-patch-'));
     console.log(`\nBefore and after: ${callers.length} test file(s) that use the touched files, ${readers.length} touched reader(s).`);
     const before = snapshot(dir, 'before', callers, readers);

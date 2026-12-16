@@ -21,6 +21,17 @@ describe('R8: expected SMILES and masses in tests have a source', () => {
     expect(chemistryValue('expect(monoisotopicMass(f)).toBeCloseTo(46.0419, 3);')).toBe('the mass 46.0419');
     expect(chemistryValue('expect(x.width).toBeCloseTo(46.0419, 3);')).toBeNull();
     expect(chemistryValue("expect(t).toBe('x'); // 'CC(=O)O' in a comment")).toBeNull();
+    // what is passed in is the input; only the matcher's argument is expected
+    expect(chemistryValue("expect(smilesOf(read('c1ccccc1O'))).toBe(3);")).toBeNull();
+    // a table of cases checked below, and a mass word just above
+    expect(chemistryValue("  ['phenol', 'c1ccccc1O'],", ['const cases = ['])).toBe('the SMILES c1ccccc1O');
+    expect(chemistryValue("  ['phenol', 'c1ccccc1O'],", ['const inputs = ['])).toBeNull();
+    expect(chemistryValue('expect(p.x).toBe(46.0419);', ['const mass = monoisotopic(m);'])).toBe('the mass 46.0419'); // (no source needed: an input to the check)
+    // colors and words that are no SMILES
+    expect(chemistryValue("expect(fill).toBe('FFC000');")).toBeNull();
+    expect(chemistryValue("expect(cell.color).toBe('CCCCCC');")).toBeNull();
+    expect(chemistryValue("expect(x).toBe('CCCCCC');")).toBe('the SMILES CCCCCC'); // (no source needed: an input to the check)
+    expect(chemistryValue("expect(s).toBe('NO-OP');")).toBeNull();
   });
 
   it('takes a source on the line or within eight lines above, and a stated reason for none', () => {
@@ -28,6 +39,10 @@ describe('R8: expected SMILES and masses in tests have a source', () => {
     const lines = ['// acetic acid, PubChem CID 176', ...Array(7).fill('x;'), "expect(s).toBe('CC(=O)O');", "expect(s).toBe('CC(=O)O');"];
     expect(cited(lines, 8)).toBe(true);
     expect(cited(lines, 9)).toBe(false);
+    // only a comment cites: code such as a ref: type or an XML namespace doesn't
+    expect(cited(['const ref: Drawing = load();', "expect(s).toBe('CC(=O)O');"], 1)).toBe(false);
+    expect(cited(["const ns = 'http://www.w3.org/2000/svg';", "expect(s).toBe('CC(=O)O');"], 1)).toBe(false);
+    expect(cited(["expect(s).toBe('CC(=O)O'); // https://pubchem.ncbi.nlm.nih.gov/compound/176"], 0)).toBe(true);
     expect(cited(["expect(s).toBe('CC(=O)O'); // no source needed: the reader's own output read back"], 0)).toBe(true);
     for (const c of ['// doi 10.1021/x', '// Miessler, Inorganic Chemistry, ch. 9', '// Source: NIST WebBook', '// https://pubchem.ncbi.nlm.nih.gov/compound/176']) expect(cited([c, "expect(s).toBe('CC(=O)O');"], 1), c).toBe(true);
   });

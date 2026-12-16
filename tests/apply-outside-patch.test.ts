@@ -63,16 +63,23 @@ describe('apply-outside-patch', () => {
     const sly = 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n--- b/src/evil.ts\n+++ b/src/evil.ts\n';
     expect(touchedFiles(sly)).toEqual(['src/a.ts']);
   });
-  it('finds the tests that use a touched file, and the touched readers', () => {
-    const tests = {
+  it('finds the tests that use a touched file, directly or through other files, and the touched readers', () => {
+    const sources = {
+      'src/io/cml.ts': '',
+      'src/io/cml-more.ts': "export * from './cml';",
+      'src/io/reader.ts': "import { x } from './cml-more.js';",
+      'src/chem/labels.ts': '',
+      'src/chem/other.ts': '',
       'tests/a.test.ts': "import { x } from '../src/io/cml';",
       'tests/b.test.ts': "import { y } from '../src/chem/other';\nconst m = await import('../src/chem/labels.ts');",
-      'tests/c.test.ts': "import { z } from '../src/io/cml-more';",
+      'tests/c.test.ts': "import { z } from '../src/io/reader';",
+      'tests/decisions/d.test.ts': "import { z } from '../../src/io/cml';",
+      'tests/e.test.ts': "import { z } from '../src/chem/other';",
       'tests/cml.test.ts': '',
     };
-    expect(callerTests(touchedFiles(PATCH), tests)).toEqual(['tests/a.test.ts', 'tests/b.test.ts', 'tests/cml.test.ts']);
-    const harness = "  { entry: 'src/io/cml.ts', fn: 'readCml', sample: CML },\n  { entry: 'src/io/other.ts', fn: 'readOther', sample: X },";
-    expect(touchedReaders(touchedFiles(PATCH), harness)).toEqual([{ entry: 'src/io/cml.ts', fn: 'readCml' }]);
+    expect(callerTests(touchedFiles(PATCH), sources)).toEqual(['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts', 'tests/cml.test.ts', 'tests/decisions/d.test.ts']);
+    const harness = "  { entry: 'src/io/cml.ts', fn: 'readCml', sample: CML },\n  { entry: 'src/io/reader.ts', fn: 'readIt', sample: X },\n  { entry: 'src/chem/other.ts', fn: 'readOther', sample: X },";
+    expect(touchedReaders(touchedFiles(PATCH), harness, sources)).toEqual([{ entry: 'src/io/cml.ts', fn: 'readCml' }, { entry: 'src/io/reader.ts', fn: 'readIt' }]);
   });
 
   it('lists tests that passed before the patch and not after', () => {
@@ -92,5 +99,7 @@ describe('apply-outside-patch', () => {
       problems: ['src/io/cml.ts#readCml, the sample: ok -> ok: nothing read', 'src/io/cml.ts#readCml, huge: ok -> still running after 4000 ms'],
       changes: ['src/io/cml.ts#readCml, cut mid-line: crashed (TypeError): x -> refused: cut'],
     });
+    const out = (digest: string) => JSON.stringify({ reader: 'src/io/cml.ts#readCml', outcomes: [{ name: 'the sample', result: 'ok', out: digest }] });
+    expect(outcomeChanges(out('aaa'), out('bbb'))).toEqual({ problems: [], changes: ['src/io/cml.ts#readCml, the sample: what it read: output aaa -> output bbb'] });
   });
 });

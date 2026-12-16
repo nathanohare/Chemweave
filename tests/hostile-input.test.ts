@@ -37,7 +37,8 @@ const TABLE = 'm/z\tintensity\n47.0491\t100\n48.0525\t2.2\n49.0533\t0.4\n';
 // (jsdom's XML parser takes time growing with the square of the depth, about 2.4 s at 4,000 deep, so
 // XML is nested 1,500 deep here: deeper nesting is the browser's parser's to meet)
 const XML_DEPTH = 1_500;
-const CDXML = '<?xml version="1.0" encoding="UTF-8" ?>\n<CDXML>\n<page id="1">\n<fragment id="2">\n<n id="3" p="100 100"/>\n<n id="4" p="114 108"/>\n<n id="5" p="128 100" Element="8"/>\n<b id="6" B="3" E="4"/>\n<b id="7" B="4" E="5"/>\n</fragment>\n</page>\n</CDXML>';
+// (with a bond length and a curved arrow's sweep, for the angles-and-steps variant)
+const CDXML = '<?xml version="1.0" encoding="UTF-8" ?>\n<CDXML BondLength="14.4">\n<page id="1">\n<fragment id="2">\n<n id="3" p="100 100"/>\n<n id="4" p="114 108"/>\n<n id="5" p="128 100" Element="8"/>\n<b id="6" B="3" E="4"/>\n<b id="7" B="4" E="5"/>\n</fragment>\n<arrow id="8" Head3D="160 100 0" Tail3D="140 100 0" Center3D="150 100 0" AngularSize="180" ArrowheadHead="Full"/>\n</page>\n</CDXML>';
 // mass spectra with one scan of two peaks, the arrays written as plain text where the format allows
 const MZML = '<?xml version="1.0"?>\n<mzML>\n<run>\n<spectrumList count="1">\n<spectrum index="0" defaultArrayLength="2">\n<cvParam accession="MS:1000511" name="ms level" value="1"/>\n<binaryDataArrayList count="2">\n<binaryDataArray><cvParam accession="MS:1000523" name="64-bit float"/><cvParam accession="MS:1000514" name="m/z array"/><binary>AAAAAAAAR0AAAAAAAABIQA==</binary></binaryDataArray>\n<binaryDataArray><cvParam accession="MS:1000523" name="64-bit float"/><cvParam accession="MS:1000515" name="intensity array"/><binary>AAAAAAAAWUAAAAAAAAAAQA==</binary></binaryDataArray>\n</binaryDataArrayList>\n</spectrum>\n</spectrumList>\n</run>\n</mzML>';
 const MZXML = '<?xml version="1.0"?>\n<mzXML>\n<msRun scanCount="1">\n<scan num="1" msLevel="1" peaksCount="2">\n<peaks precision="32" byteOrder="network" pairOrder="m/z-int">QjwAAELIAABCQAAAQAAAAA==</peaks>\n</scan>\n</msRun>\n</mzXML>';
@@ -218,11 +219,16 @@ describe('hostile input', () => {
     expect(v['tiny decimals']).toContain('"x": 1e-300');
   });
 
+  it('has registered samples the angle variant changes', () => {
+    const changed = READERS.filter((r) => hostileVariants(r.sample).find((x) => x.name === 'angles and steps past many turns')!.text !== r.sample).map((r) => r.fn);
+    expect(changed).toContain('readCdxml');
+  });
+
   for (const r of READERS) {
     it(`${r.fn}${r.name ? ` (${r.name})` : ''} (${r.entry}) survives hostile input`, async () => {
       const outcomes = await runHostile(r.entry, r.fn, hostileVariants(r.sample, { nest: r.nest, depth: r.depth, grow: r.grow, growTo: r.growTo, bigBytes: r.bigBytes }), undefined, r.args);
       // scripts/apply-outside-patch.mjs reads each reader's outcomes before and after a patch
-      if (process.env.HOSTILE_OUTCOMES) appendFileSync(process.env.HOSTILE_OUTCOMES, `${JSON.stringify({ reader: `${r.entry}#${r.fn}${r.name ? ` (${r.name})` : ''}`, outcomes: outcomes.map((o) => ({ name: o.name, result: o.result.replace(/\(\d+ ms\)/, '(slow)') })) })}\n`);
+      if (process.env.HOSTILE_OUTCOMES) appendFileSync(process.env.HOSTILE_OUTCOMES, `${JSON.stringify({ reader: `${r.entry}#${r.fn}${r.name ? ` (${r.name})` : ''}`, outcomes: outcomes.map((o) => ({ name: o.name, result: o.result.replace(/\(\d+ ms\)/, '(slow)'), ...(o.out ? { out: o.out } : {}) })) })}\n`);
       // the good sample is read (so the cut and lying versions start from a real file)
       expect(outcomes[0]).toMatchObject({ name: 'the sample', result: 'ok' });
       const known = KNOWN_PROBLEMS[r.fn] ?? [];

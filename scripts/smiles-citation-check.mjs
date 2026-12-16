@@ -13,8 +13,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isMain } from './is-main.mjs';
 
-/** A line that cites a source (or says why none is needed). */
-export const CITES = /\b(PubChem|CID[\s:#]*\d|CAS\b|ChemSpider|ChEBI|NIST|IUPAC|CRC|Merck Index|Reaxys|doi\b|DOI|ISBN|Miessler|Clayden|March's|Pretsch|Silverstein|textbook|Wikipedia|Source:|Sources:|Ref(?:erence)?s?[.:]|https?:\/\/|no source needed:)/i;
+/** A comment that cites a source (or says why none is needed); only comments are read for it, so code such as `source: x` or an XML namespace's http:// isn't taken for one. */
+export const CITES = /\b(Pub[Cc]hem|CID[\s:#]*\d|CAS\b|ChemSpider|ChEBI|NIST|IUPAC|CRC Handbook|CRC\b|Merck Index|Reaxys|doi\b|DOI|ISBN|Miessler|Clayden|March's|Pretsch|Silverstein|[Tt]extbook|Wikipedia|[Ss]ources?:|[Rr]ef(?:erence)?s?[.:]|https?:\/\/|[Nn]o source needed:)/;
 
 /** A line that states what a test expects. */
 const EXPECTS = /\b(expect|toBe|toEqual|toStrictEqual|toContain|toMatch|toBeCloseTo|expected|want|wants)\b/;
@@ -33,6 +33,7 @@ const ORGANIC = /^(Cl|Br|B|C|N|O|P|S|F|I|b|c|n|o|p|s|\*)/;
  */
 export function looksLikeSmiles(s) {
   if (s.length < 3 || s.length > 400 || !/^[A-Za-z0-9@+\-[\]()=#$\\/%.:*]+$/.test(s)) return false;
+  // (a bond written as - or :, a dot or a charge alone don't make a word a SMILES: NO-OP, INFO:, I-II)
   let atoms = 0, i = 0, upper = false, special = false;
   while (i < s.length) {
     const rest = s.slice(i);
@@ -45,7 +46,7 @@ export function looksLikeSmiles(s) {
     if (m) { atoms++; if (/[A-Z*]/.test(m[0][0])) upper = true; i += m[0].length; continue; }
     if (/^%\d\d/.test(rest)) { special = upper = true; i += 3; continue; }
     if (/^\d/.test(rest)) { if (!atoms) return false; special = upper = true; i++; continue; }
-    if (/^[-=#$\\/().:@+]/.test(rest)) { if (!atoms && rest[0] !== '(') return false; special = true; i++; continue; }
+    if (/^[-=#$\\/().:@+]/.test(rest)) { if (!atoms && rest[0] !== '(') return false; if (/[=#$\\/()@]/.test(rest[0])) special = true; i++; continue; }
     return false;
   }
   return atoms >= 3 && upper && (special || atoms >= 6);
@@ -60,19 +61,46 @@ export function literals(line) {
   return out;
 }
 
-/** What a line expects that needs a source: a SMILES, or a mass with three or more decimals. */
-export function chemistryValue(line) {
-  const code = line.replace(/\/\/.*$/, '');
-  if (!EXPECTS.test(code)) return null;
-  const smi = literals(code).find(looksLikeSmiles);
+/** A line split into its code and its comment (a // outside any string, or a block comment's line). */
+export function split(line) {
+  if (/^\s*(\/\*|\*)/.test(line)) return { code: '', comment: line };
+  const re = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|\/\/|\/\*/g;
+  let m;
+  while ((m = re.exec(line))) if (m[0] === '//' || m[0] === '/*') return { code: line.slice(0, m.index), comment: line.slice(m.index) };
+  return { code: line, comment: '' };
+}
+
+/** A six- or eight-digit color written in upper-case hex: FFC000 or C0C0C0, or CCCCCC on a line about a color (alone it is hexane). */
+const HEX_COLOR = /^[0-9A-F]{6}([0-9A-F]{2})?$/;
+const COLOR_WORD = /colou?r|fill|stroke|rgb|hex|shade|font|bg|background|border/i;
+
+/** A line that is a row of data (an array or object item), as in a table of cases a test checks. */
+const ROW = /^\s*[[{'"`]/;
+/** What a block of cases says it is for: a table checked by it.each or a loop of expects. */
+const TABLE = /\b(it|test|describe)\.each\b|\b(cases|expected|want|wants|table)\b/;
+
+/**
+ * What a line expects that needs a source: a SMILES, or a mass with three or more decimals.
+ * `above` is the lines before it (nearest last): a data row counts when a table of cases or an
+ * expect is within six lines above, and a mass when a mass word is on the line or two above.
+ */
+export function chemistryValue(line, above = []) {
+  let { code } = split(line);
+  const near = (n) => above.slice(-n).map((l) => split(l).code).join('\n');
+  if (!EXPECTS.test(code) && !(ROW.test(code) && TABLE.test(near(6)))) return null;
+  const color = COLOR_WORD.test(code), massy = MASS_WORD.test(code);
+  // in expect(f(input)).toBe(value) only the value is expected: what is passed in is the input
+  const matcher = /\)\s*(?:\.\s*(?:not|resolves|rejects)\s*)*\.\s*to[A-Z]\w*\s*\(/.exec(code);
+  if (/\bexpect\s*\(/.test(code) && matcher) code = code.slice(matcher.index);
+  const smi = literals(code).find((l) => looksLikeSmiles(l) && !(HEX_COLOR.test(l) && (color || /[ADE0]/.test(l))));
   if (smi) return `the SMILES ${smi}`;
-  if (MASS_WORD.test(code)) { const m = /(?<![\w.])\d{1,4}\.\d{3,}(?![\w.])/.exec(code); if (m) return `the mass ${m[0]}`; }
+  if (massy || MASS_WORD.test(near(2))) { const m = /(?<![\w.])\d{1,4}\.\d{3,}(?![\w.])/.exec(code); if (m) return `the mass ${m[0]}`; }
   return null;
 }
 
 /** Whether line `i` (0-based) of `lines` has a source on it or within the eight lines above. */
 export function cited(lines, i) {
-  for (let k = i; k >= Math.max(0, i - 8); k--) if (CITES.test(lines[k])) return true;
+  for (let k = i; k >= Math.max(0, i - 8); k--) if (CITES.test(split(lines[k]).comment)) return true;
   return false;
 }
 
@@ -81,7 +109,7 @@ export function problems(path, text, added) {
   const lines = text.split('\n');
   const out = [];
   for (const n of added) {
-    const what = chemistryValue(lines[n - 1] ?? '');
+    const what = chemistryValue(lines[n - 1] ?? '', lines.slice(Math.max(0, n - 7), n - 1));
     if (what && !cited(lines, n - 1)) out.push(`${path}:${n}: ${what} has no source within eight lines above it (R8: a PubChem CID, DOI, book or "no source needed: <why>")`);
   }
   return out;
@@ -111,7 +139,8 @@ export function main(argv = process.argv.slice(2)) {
   try { git('rev-parse', '--verify', '-q', base); } catch { console.error(`No ${base} here: run git fetch origin staging (or name the base).`); return 2; }
   // (the branch's own changes against where it left the base, committed or not)
   const from = git('merge-base', base, 'HEAD').trim();
-  const diff = git('diff', '-U0', '--no-renames', '--diff-filter=AM', from, '--', 'tests/');
+  // (a test file renamed or split keeps its old lines: only what is new in it counts)
+  const diff = git('diff', '-U0', '-M', '--diff-filter=AMR', from, '--', 'tests/');
   const files = addedLines(diff);
   // (a new test file git doesn't know yet: every line of it)
   for (const path of git('ls-files', '--others', '--exclude-standard', '--', 'tests/').split('\n').filter(Boolean)) {

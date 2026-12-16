@@ -69,6 +69,16 @@ export const RULES: EntryRule[] = [
     why: 'an atom of a drawing is read with its bonds there: a carbonyl written OC on a metal was read through its oxygen, and Map Atoms and the animation must read every atom the same way (#471)',
   },
   {
+    use: 'arcInBounds',
+    home: 'src/model.ts',
+    raw: 'boundSweep',
+    scope: ['src/'],
+    owners: ['src/model.ts', 'src/geom.ts'],
+    // (arrow-path.ts: the drawn path of an arc, bounded again where the pieces are made)
+    known: { 'src/arrow-path.ts': 1 },
+    why: 'every way an arrow comes into a drawing must bound its sweep the same way, or the screen, hit tests and files each see a different arc: a sweep of turns upon turns hung the app (#1163, #1166)',
+  },
+  {
     use: 'ionCharge',
     home: 'src/chem/species.ts',
     raw: 'atomCharge',
@@ -101,8 +111,8 @@ export interface RawForm {
   what: string;
   /** Where the form is counted: path prefixes. */
   scope: string[];
-  /** Whether a call is the raw form (the call's own text, comments left out by the parser). */
-  isRaw: (call: ts.CallExpression, sf: ts.SourceFile) => boolean;
+  /** Whether a node (a call, a loop) is the raw form (its own text, comments left out by the parser). */
+  isRaw: (node: ts.Node, sf: ts.SourceFile) => boolean;
   /** Raw forms there were when the check began, per file (they may only go down). */
   known: Record<string, number>;
   why: string;
@@ -113,17 +123,38 @@ const calleeText = (c: ts.CallExpression, sf: ts.SourceFile): string => c.expres
 export const RAW_FORMS: RawForm[] = [
   {
     use: 'drawnAtomIds (src/editor/frames.ts)',
-    what: 'doc.atoms.keys() or doc.atoms.values() taken as "every structure"',
+    what: 'doc.atoms.keys(), .values(), .entries(), .forEach() or for…of doc.atoms taken as "every structure"',
     scope: ['src/main.ts'],
-    isRaw: (c, sf) => /^doc\.atoms\.(keys|values)$/.test(calleeText(c, sf)),
+    isRaw: (n, sf) => (ts.isCallExpression(n) && /^(this\.)?doc\.atoms\.(keys|values|entries|forEach)$/.test(calleeText(n, sf)))
+      || (ts.isForOfStatement(n) && /^(this\.)?doc\.atoms$/.test(n.expression.getText(sf).replace(/\s+/g, ''))),
     known: { 'src/main.ts': 8 },
     why: "a command with nothing picked works on what is drawn: every atom took in a hidden figure's and a hidden PowerPoint object's (#1154, #1165)",
+  },
+  {
+    use: 'ionCharge (src/chem/species.ts) for each atom',
+    what: "a sum of atoms' .charge (a reduce or a += over atoms)",
+    scope: ['src/'],
+    isRaw: (n, sf) => {
+      if (/^src\/(chem\/species|label-charge)\.ts$/.test(sf.fileName)) return false;
+      // xs.reduce((q, a) => q + (a.charge ?? 0), 0), or q += a.charge in a loop
+      if (ts.isCallExpression(n) && /\.reduce$/.test(calleeText(n, sf))) {
+        const cb = n.arguments[0];
+        return !!cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && /[+-]\s*\(?\s*\w+\.charge\b/.test(cb.body.getText(sf));
+      }
+      return ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken || n.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken)
+        && /^\(?\w+\.charge\b/.test(n.right.getText(sf).trim());
+    },
+    // (when the check began; some sum a label's or a file's own atoms, which a review may clear)
+    known: { 'src/chem/balance.ts': 2, 'src/chem/group-formula.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/labels.ts': 1, 'src/chem/qm-input.ts': 2, 'src/chem/warnings.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/chem-formats.ts': 6, 'src/si/si-import-structures.ts': 1, 'src/ui/analysis-panel.ts': 1 },
+    why: "a fragment's charge summed atom by atom misses a contracted label's group (BF4−) and a label's written charge (NMe3+): salts split or merged wrongly (#1153, #1165)",
   },
   {
     use: 'writeDocx with a warn sink (src/io/docx-write.ts)',
     what: 'writeDocx called without a warn function in its second argument',
     scope: ['src/'],
-    isRaw: (c, sf) => /(^|\.)writeDocx$/.test(calleeText(c, sf)) && !/\bwarn\b/.test(c.arguments[1]?.getText(sf) ?? ''),
+    // (a warn that is no function, warn: undefined, is none)
+    isRaw: (n, sf) => ts.isCallExpression(n) && /(^|\.)writeDocx$/.test(calleeText(n, sf))
+      && (!/\bwarn\b/.test(n.arguments[1]?.getText(sf) ?? '') || /\bwarn\s*:\s*(undefined|null|void 0)\b/.test(n.arguments[1]?.getText(sf) ?? '')),
     // (main.ts: the debugging hook window.__app.docxBytes)
     known: { 'src/main.ts': 1 },
     why: 'what Word export leaves out (notes, comments it cannot write) must reach the person: a call without a warn sink drops it silently (#1158)',
@@ -140,7 +171,7 @@ export function rawFormCounts(form: RawForm, files: { path: string; code: string
     let sf = parsed.get(f);
     if (!sf) { sf = ts.createSourceFile(f.path, f.code, ts.ScriptTarget.Latest, true, f.path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS); parsed.set(f, sf); }
     let n = 0;
-    const visit = (node: ts.Node): void => { if (ts.isCallExpression(node) && form.isRaw(node, sf)) n++; ts.forEachChild(node, visit); };
+    const visit = (node: ts.Node): void => { if (form.isRaw(node, sf)) n++; ts.forEachChild(node, visit); };
     visit(sf);
     if (n) out[f.path] = n;
   }
@@ -227,7 +258,7 @@ describe('one way in (single entry points)', () => {
 
   it("each rule's files exist and export the functions it names", () => {
     const exports = (path: string, name: string): boolean =>
-      existsSync(join(ROOT, path)) && readFileSync(join(ROOT, path), 'utf8').split('\n').some((l) => l.startsWith(`export function ${name}(`) || l.startsWith(`export async function ${name}(`));
+      existsSync(join(ROOT, path)) && readFileSync(join(ROOT, path), 'utf8').split('\n').some((l) => new RegExp(`^export (async )?function ${name}[(<]`).test(l));
     for (const rule of RULES) {
       expect(rule.owners, rule.use).toContain(rule.home);
       expect(exports(rule.home, rule.use), `${rule.home} exports ${rule.use}`).toBe(true);
@@ -253,10 +284,12 @@ describe('one way in (single entry points)', () => {
 
   it('counts a raw form by its call, not in comments or strings, and only in its scope', () => {
     const form = RAW_FORMS[0];
-    const code = "const a = [...doc.atoms.keys()]; // doc.atoms.keys()\nconst s = 'doc.atoms.values()'; doc.atoms.values(); other.atoms.keys(); doc.atoms.get(1);";
-    expect(rawFormCounts(form, [{ path: 'src/main.ts', code }, { path: 'src/other.ts', code }])).toEqual({ 'src/main.ts': 2 });
-    const docx = RAW_FORMS[1];
-    expect(rawFormCounts(docx, [{ path: 'src/a.ts', code: "writeDocx(t, deps); (await import('./x')).writeDocx(t, { ...d, warn }); writeDocx(t, { ...d, warn: (n) => n });" }])).toEqual({ 'src/a.ts': 1 });
+    const code = "const a = [...doc.atoms.keys()]; // doc.atoms.keys()\nconst s = 'doc.atoms.values()'; doc.atoms.values(); other.atoms.keys(); doc.atoms.get(1);\nthis.doc.atoms.forEach(f); for (const [id] of doc.atoms) f(id); for (const x of doc.bonds) f(x);";
+    expect(rawFormCounts(form, [{ path: 'src/main.ts', code }, { path: 'src/other.ts', code }])).toEqual({ 'src/main.ts': 4 });
+    const docx = RAW_FORMS.find((f) => f.use.startsWith('writeDocx'))!;
+    expect(rawFormCounts(docx, [{ path: 'src/a.ts', code: "writeDocx(t, deps); (await import('./x')).writeDocx(t, { ...d, warn }); writeDocx(t, { ...d, warn: (n) => n }); writeDocx(t, { warn: undefined });" }])).toEqual({ 'src/a.ts': 2 });
+    const sums = RAW_FORMS.find((f) => f.use.startsWith('ionCharge'))!;
+    expect(rawFormCounts(sums, [{ path: 'src/a.ts', code: 'const q = atoms.reduce((t, a) => t + (a.charge ?? 0), 0); let n = 0; for (const a of atoms) n += a.charge ?? 0; const w = xs.reduce((t, x) => t + x.width, 0);' }, { path: 'src/chem/species.ts', code: 'atoms.reduce((t, a) => t + a.charge, 0);' }])).toEqual({ 'src/a.ts': 2 });
   });
 
   it('counts a function passed on or imported under another name, and not its own declaration', () => {
