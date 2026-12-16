@@ -13,6 +13,9 @@ import { Renderer } from '../src/render/renderer';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
 import { addMolfile } from '../src/io/chem-formats';
+import { groupGraph, graphSmiles } from '../src/chem/group-smiles';
+import { statedHLabel } from '../src/chem/hydrogen-count';
+import { readPlaced } from '../src/recognise/to-drawing';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -66,7 +69,8 @@ describe('a double bond drawn to the S or P of a label joins that atom', () => {
 
   it('keeps the oxo of C(O)P(CH3)2 on its carbon when the =O is drawn to the P (outside review of PR #1203)', () => {
     // (CH₃–C(=O)–P(=O)(CH₃)₂, an acylphosphine oxide, C₄H₉O₂P: the carbon keeps its own =O with the
-    // methyl at it and the P, and the =O drawn to the P is the P's)
+    // methyl at it and the P, and the =O drawn to the P is the P's; phosphorus(V) of a phosphine oxide,
+    // Clayden, Organic Chemistry, 2nd ed., ch. 27; the formula counts the atoms drawn)
     const doc = new Doc();
     doc.edit('d', () => {
       const c = doc.addAtom(-20, 0, 6), o = doc.addAtom(20, 20, 8), a = doc.addAtom(20, 0, 6, { label: 'C(O)P(CH3)2' });
@@ -74,6 +78,22 @@ describe('a double bond drawn to the S or P of a label joins that atom', () => {
       doc.addBond(o.id, a.id, 2, 'solid', { endAttach: 4 });
     });
     expect(formulaOf(doc)).toBe('C4H9O2P');
+  });
+});
+
+describe('a group with a bond drawn to a later atom of a label in it', () => {
+  it('keeps the =O of C(O)P(CH3)2 on its carbon when the =O drawn to the P is in the group', () => {
+    // (CH₃–C(=O)–P(=O)(CH₃)₂, as in the molfile test above)
+    const doc = new Doc();
+    let o = 0, a = 0;
+    doc.edit('d', () => {
+      const c = doc.addAtom(-20, 0, 6), x = doc.addAtom(20, 20, 8), y = doc.addAtom(20, 0, 6, { label: 'C(O)P(CH3)2' });
+      doc.addBond(c.id, y.id, 1, 'solid', { endAttach: 0 });
+      doc.addBond(x.id, y.id, 2, 'solid', { endAttach: 4 });
+      o = x.id; a = y.id;
+    });
+    const g = groupGraph(doc, new Set([a, o]), a);
+    expect(g && graphSmiles(g, 1)).toMatch(/^C\(=O\)P/);
   });
 });
 
@@ -128,6 +148,14 @@ describe('a typed tin hydride keeps its hydrogens', () => {
       expect(formulaOf(doc)).toBe(formula);
       expect(reopened(doc)).toBe(formula);
     }
+  });
+
+  it('keeps PbH4 and AlH3 read from a picture, and a metal\'s stated count is left as it was', () => {
+    // (a picture read as [PbH4] or [AlH3]; iron's hydrides are no p-block hydride: left unlabelled, as before)
+    const one = (sym: string) => readPlaced({ smiles: '', symbols: [sym], coords: [[0, 0]], edges: [[0]], atomScores: [1], confidence: 1 }).stated[0];
+    expect(one('[PbH4]').label).toBe('PbH4');
+    expect(one('[AlH3]').label).toBe('AlH3');
+    expect(statedHLabel(26, 2, 0, 0)).toBeNull();
   });
 
   it('still turns a typed OH on a bond into the plain O', () => {

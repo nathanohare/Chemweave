@@ -34,6 +34,9 @@ export function labelWithoutCharge(label: string, z: number): string {
   return labelHydrogens(sign, z) !== null ? sign : t.replace(/\d*[+\-−]+\d*$/, '');
 }
 
+/** The p-block elements of groups 13 to 16 from boron to polonium (IUPAC periodic table). */
+const P_BLOCK = new Set([5, 6, 7, 8, 13, 14, 15, 16, 31, 32, 33, 34, 49, 50, 51, 52, 81, 82, 83, 84]);
+
 /** The label of an element with n hydrogens: N, OH, CH2. */
 export function hLabel(z: number, n: number): string {
   return `${SYMBOLS[z]}${n > 0 ? 'H' : ''}${n > 1 ? n : ''}`;
@@ -50,10 +53,11 @@ export function ruleHydrogens(z: number, bondOrderSum: number, charge: number, r
  */
 export function statedHLabel(z: number, stated: number, bondOrderSum: number, charge: number, radical?: 'singlet' | 'doublet' | 'triplet'): string | null {
   if (z === 1 || !Number.isFinite(stated) || stated < 0) return null;
-  // (tin, lead, aluminium and the others whose hydrogens a label states (statedH) keep them written,
-  // SnH4, PbH4, AlH3, even when the rule would give as many: a bare Sn or Pb is read without them;
-  // outside review of PR #1203)
-  if (statedH(z) && stated > 0) return hLabel(z, stated);
+  // (tin, lead, aluminium and the other p-block elements whose hydrogens a label states (statedH)
+  // keep them written, SnH4, PbH4, AlH3, even when the rule would give as many: a bare Sn or Pb is
+  // read without them; outside review of PR #1203. A metal of the s, d or f block, where a file's
+  // count is more often a guess than a hydride, is left as it was)
+  if (P_BLOCK.has(z) && statedH(z) && stated > 0) return hLabel(z, stated);
   if (!hasImplicitH(z)) return null;
   return stated === ruleHydrogens(z, bondOrderSum, charge, radical) ? null : hLabel(z, stated);
 }
