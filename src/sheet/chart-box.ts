@@ -17,6 +17,26 @@ export interface ChartBox {
   cells: string[][];
   /** The data sheet's name, when it is not Sheet1 (a chart from Word or PowerPoint may name another). */
   sheet?: string;
+  /**
+   * The data workbook a Word or PowerPoint chart came with (base64 of its .xlsx), saved back as it
+   * was while the chart's data and references are still the ones it was read with (`key`,
+   * boxBookKey): its formulas, other sheets and formatting are kept, not remade from the numbers
+   * the chart cached. Changing the data or what the chart charts makes a new one from the cells.
+   * (In a file's own kept copy of the chart, `xlsx` is empty: the file has the workbook embedded.)
+   */
+  book?: { xlsx: string; key: string };
+}
+
+/** What a box's kept workbook (ChartBox.book) has to still match: the data sheet's name, its cells and every reference the chart makes. */
+export function boxBookKey(b: ChartBox): string {
+  return JSON.stringify([boxSheetName(b), b.cells, chartRefs(b.chart)]);
+}
+
+/** Every reference a chart makes (its series' names, categories, values, sizes and error amounts), in order. */
+export function chartRefs(c: Chart): string[] {
+  const refs: string[] = [];
+  mapChartRefs(c, (f) => { refs.push(f); return f; });
+  return refs;
 }
 
 /** The data sheet's name. */

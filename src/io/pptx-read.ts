@@ -65,7 +65,7 @@ import { readShowPr, readCustShows } from '../deck/show-setup';
 import { NARRATION_NAME } from '../deck/narration';
 import { readTransition, readTiming, readMediaTiming, type Transition, type Anim, type AnimTarget } from '../deck/animation';
 import { mediaMime } from '../deck/media';
-import { readChart, rethemed } from './office-chart';
+import { readChart, rethemed, withFileBook } from './office-chart';
 import { freshBox, sameBoxData, sizedBox, type ChartBox } from '../sheet/chart-box';
 import { cleanLook, type RunLook } from '../sheet/rich-text';
 import { NOTE_BULLET, notesCharLooks, notesLookOf, notesLookKey, type NotesLook } from '../deck/notes-look';
@@ -1861,7 +1861,8 @@ class Reader {
     const pr = kept?.pr;
     if (kept) delete kept.pr;
     const ours = kept?.chart && Array.isArray(kept.cells) && sameBoxData(kept, got.box) && (typeof pr !== 'string' || chartPrintMatches(pr, got));
-    const chosen = sizedBox(ours ? freshBox(kept!) : got.box, w, h);
+    // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
+    const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got.xlsx) : got.box, w, h);
     // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
     if (ours) rethemed(chosen.chart, this.theme.colors, got.clrMap);
     // (PowerPoint's own chart, at whatever size it is shown: what of it can't be kept is said)

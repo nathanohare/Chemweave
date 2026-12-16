@@ -32,8 +32,12 @@ const MAX_NAME_FORMULA = 8000;
 
 const onSheet = (r: RefToken, sheet: string) => !r.sheet || r.sheet.toLowerCase() === sheet.toLowerCase();
 
-/** The columns and rows a sheet's part points at (null when it points at none). */
-export function gridOf(ms: ModelSheet, sheet: string): Grid | null {
+/**
+ * The columns and rows a sheet's part points at (null when it points at none), and those that
+ * formulas of the parts of other sheets point at on it (`elsewhere`: every row, as Excel moves a
+ * reference to another sheet whether it is fixed or not, coordinators #771).
+ */
+export function gridOf(ms: ModelSheet, sheet: string, elsewhere: string[] = []): Grid | null {
   const cols = new Set<number>(), rows = new Set<number>();
   const refsOf = (formula: string) => {
     for (const r of formulaRefs(formula)) {
@@ -45,6 +49,16 @@ export function gridOf(ms: ModelSheet, sheet: string): Grid | null {
       }
     }
   };
+  for (const formula of elsewhere) {
+    for (const r of formulaRefs(formula)) {
+      if (!r.sheet || r.sheet.toLowerCase() !== sheet.toLowerCase() || r.broken) continue;
+      for (const c of [r.a, r.b]) {
+        if (!c) continue;
+        cols.add(c.col);
+        if (r.kind !== 'cols') rows.add(c.row);
+      }
+    }
+  }
   for (const { col, def } of ms.defs) {
     cols.add(col);
     rows.add(def.firstRow);
@@ -91,6 +105,11 @@ export function gridOf(ms: ModelSheet, sheet: string): Grid | null {
   return grid.cols.length || grid.rows.length ? grid : null;
 }
 
+/** The formulas a sheet's part holds (its property columns' and its chemistry formulas), which may point at other sheets. */
+export function partFormulas(ms: ModelSheet): string[] {
+  return [...ms.defs.map((d) => d.def.formula), ...ms.cells.flatMap((m) => (m.formula ? [m.formula] : []))];
+}
+
 /** The hidden name holding a sheet's grid, for the workbook's definedNames (`si` is the sheet's place in the list). */
 export function gridNameXml(grid: Grid, sheet: string, si: number): string {
   const q = quoteSheet(sheet);
@@ -102,6 +121,8 @@ export function gridNameXml(grid: Grid, sheet: string, si: number): string {
 export interface Mover {
   row(r: number): number | null;
   col(c: number): number | null;
+  /** Where other sheets' columns and rows are now, by sheet name (for formulas that point at them); undefined or STILL where they stayed. */
+  sheets?: (name: string) => Mover | undefined;
 }
 
 export const STILL: Mover = { row: (r) => r, col: (c) => c };
@@ -152,7 +173,9 @@ function colNumber(name: string): number {
 /**
  * A formula of this sheet that was in one cell and is now in another, its references moved as
  * Excel moved the cells: rows relative to the cell go with it, columns and fixed rows go where
- * the grid says. Null when a cell it points at was taken out. References to other sheets stay.
+ * the grid says. References to another sheet go where that sheet's grid says (`m.sheets`), as
+ * Excel moves them when it puts in or takes out rows or columns there (coordinators #771). Null
+ * when a cell it points at was taken out.
  */
 export function moveFormula(text: string, sheet: string, from: { row: number; col: number }, to: { row: number; col: number }, m: Mover): string | null {
   if (m === STILL && from.row === to.row && from.col === to.col) return text;
@@ -163,8 +186,20 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     if (row === null || col === null || row < 0 || row >= MAX_ROWS) { lost = true; return c; }
     return { ...c, row, col };
   };
+  // (a cell of another sheet: where that sheet's grid says it is now, fixed or not, as the formula's own cell moving doesn't move it)
+  const moveOn = (o: Mover, c: CellRef, wholeCol: boolean): CellRef => {
+    const row = wholeCol ? c.row : o.row(c.row);
+    const col = o.col(c.col);
+    if (row === null || col === null || row < 0 || row >= MAX_ROWS) { lost = true; return c; }
+    return { ...c, row, col };
+  };
   const out = mapRefs(text, (r) => {
-    if (!onSheet(r, sheet) || r.broken) return r;
+    if (r.broken) return r;
+    if (!onSheet(r, sheet)) {
+      const o = m.sheets?.(r.sheet!);
+      if (!o || o === STILL) return r;
+      return { ...r, a: moveOn(o, r.a, r.kind === 'cols'), ...(r.b ? { b: moveOn(o, r.b, r.kind === 'cols') } : {}) };
+    }
     return { ...r, a: move(r.a, r.kind === 'cols'), ...(r.b ? { b: move(r.b, r.kind === 'cols') } : {}) };
   });
   return lost ? null : out;

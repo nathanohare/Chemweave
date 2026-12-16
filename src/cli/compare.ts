@@ -108,7 +108,7 @@ function figureDetails(s: Shape): Record<string, unknown> {
       type: c.kind, data: s.chart.cells, ...chartTitles(c),
       titleFormat: runLook(titleRunsOf(c.title, c.titleRuns) ?? undefined), titleSize: c.titleSize,
       xAxis: axisDetails(c.x), yAxis: axisDetails(c.y, true), y2Axis: axisDetails(c.y2),
-      legend: c.legend, stacked: !!c.stacked, palette: c.palette, background: col(c.background), border: c.border !== false,
+      legend: c.legend, stacked: !!c.stacked, percent: !!c.percent, palette: c.palette, background: col(c.background), border: c.border !== false,
       font: c.font, fontSize: c.fontSize, alt: c.alt,
       series: c.series.map((x) => ({
         name: x.name, x: x.x, y: x.y, color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,

@@ -239,7 +239,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   }
   const sizePt = (c.fontSize ?? 12) * 0.75;
   const all = (k: SerKind) => c.series.map((s, i) => serXml(c, s, i, data[i], k)).join('');
-  const grouping = c.stacked ? 'stacked' : c.kind === 'column' || c.kind === 'bar' ? 'clustered' : 'standard';
+  const grouping = c.stacked ? (c.percent ? 'percentStacked' : 'stacked') : c.kind === 'column' || c.kind === 'bar' ? 'clustered' : 'standard';
   const ax = `${v('axId', 101)}${v('axId', 102)}`;
   let plot = '';
   switch (c.kind) {
@@ -791,6 +791,8 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (!title && deleted !== true && kid(ch, 'title')) chart.autoTitle = 'title';
   else if (!title && deleted === false) chart.autoTitle = 'on';
   if (grouping === 'stacked' || grouping === 'percentStacked') chart.stacked = true;
+  // (100% stacked: shown and saved as that, not as plain stacked, coordinators #774)
+  if (grouping === 'percentStacked') chart.percent = true;
   if (bgNone) chart.background = 'none';
   else if (bg && bg !== '#ffffff') chart.background = bg;
   if (kid(chartSp, 'ln') && kid(kid(chartSp, 'ln'), 'noFill')) chart.border = false;

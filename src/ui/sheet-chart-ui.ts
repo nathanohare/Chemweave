@@ -135,7 +135,8 @@ export class SheetCharts {
     popupMenu(x, y, [
       ...KINDS.map((k) => [`${c.kind === k ? '✓ ' : ''}${CHART_NAMES[k]}`, () => this.setKind(k)] as MenuItem),
       null,
-      [`${c.stacked ? '✓ ' : ''}Stacked (columns, bars, areas)`, () => this.patch((x2) => ({ ...x2, stacked: !x2.stacked || undefined }), 'Stacked'), c.kind === 'column' || c.kind === 'bar' || c.kind === 'area'],
+      [`${c.stacked && !c.percent ? '✓ ' : ''}Stacked (columns, bars, areas)`, () => this.patch((x2) => clean({ ...x2, stacked: !(x2.stacked && !x2.percent) || undefined, percent: undefined }), 'Stacked'), c.kind === 'column' || c.kind === 'bar' || c.kind === 'area'],
+      [`${c.stacked && c.percent ? '✓ ' : ''}100% Stacked (columns, bars, areas)`, () => this.patch((x2) => { const on = !(x2.stacked && x2.percent); return clean({ ...x2, stacked: on || undefined, percent: on || undefined }); }, '100% Stacked'), c.kind === 'column' || c.kind === 'bar' || c.kind === 'area'],
     ]);
   }
 
@@ -466,7 +467,11 @@ export class SheetCharts {
     out.push(row('Title', text(c.title ?? '', (v) => this.patch((x) => clean({ ...x, title: v || undefined }), 'Chart Title'), 'none')));
     out.push(row('Legend', select([['right', 'Right'], ['bottom', 'Bottom'], ['top', 'Top'], ['none', 'None']], c.legend, (v) => this.patch((x) => ({ ...x, legend: v as Chart['legend'] }), 'Legend'))));
     out.push(row('Colors', select([...(c.themePalette && !c.palette ? [['theme', "The file's theme"]] : []), ...Object.entries(CHART_PALETTES).map(([k, p]) => [k, p.name])] as [string, string][], c.palette ?? (c.themePalette ? 'theme' : 'office'), (v) => v !== 'theme' && this.patch((x) => clean({ ...x, palette: v === 'office' ? undefined : v, themePalette: undefined, series: x.series.map((s) => ({ ...s, scheme: undefined, themeColor: undefined })) }), 'Chart Colors'))));
-    if (c.kind === 'column' || c.kind === 'bar' || c.kind === 'area') out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => clean({ ...x, stacked: v || undefined }), 'Stacked'))));
+    if (c.kind === 'column' || c.kind === 'bar' || c.kind === 'area') {
+      out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => clean({ ...x, stacked: v || undefined, percent: v ? x.percent : undefined }), 'Stacked'))));
+      // (each category's stack as shares of its whole, as Excel's 100% stacked charts)
+      out.push(row('100%', check(!!c.stacked && !!c.percent, (v) => this.patch((x) => clean({ ...x, stacked: v || x.stacked || undefined, percent: v || undefined }), '100% Stacked'), 'Stacked to 100%')));
+    }
     if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));
     if (c.kind === 'histogram') {
       const b = c.bins ?? {};

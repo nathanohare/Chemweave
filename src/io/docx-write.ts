@@ -53,7 +53,7 @@ import { PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } f
 import { connectorSpPr, flipAttrs, geoGeomXml, geoSpPr, xfrm } from './pptx-write';
 import { geoDef } from '../design/geo';
 import { shapeOrder } from '../objects';
-import { addChart, C_NS } from './office-chart';
+import { addChart, keptCopy, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
 import { isChartEx } from '../sheet/chart';
 import type { ChartBox } from '../sheet/chart-box';
@@ -1640,10 +1640,10 @@ class DocxWriter {
   private chartNo = 0;
   private async chart(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, box: ChartBox, rPr: string): Promise<string> {
     const size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
-    const { rid, print } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
+    const { rid, print, keptBook } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
     // (under its number in the file, not the id it has while open: the reader gives it a new one, and the
-    // same file saved again writes the same)
-    (this.model.charts ??= {})[id] = { ...box, chart: { ...box.chart, id: this.chartNo } };
+    // same file saved again writes the same; without its workbook's bytes, which are embedded beside it)
+    (this.model.charts ??= {})[id] = keptCopy({ ...box, chart: { ...box.chart, id: this.chartNo } }, keptBook);
     if (print) (this.model.chartPrints ??= {})[id] = print;
     const n = this.docPr++;
     const ex = isChartEx(box.chart.kind);

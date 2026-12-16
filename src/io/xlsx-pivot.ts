@@ -70,7 +70,7 @@ export function readDataTable(f: Element): DataTable | null {
 // ---------------------------------------------------------------- PivotTables: writing
 
 /** The records a PivotTable reads, and where Excel is told they are. */
-function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; xml: string } | null {
+function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; xml: string; end?: number } | null {
   const at = sourceRange(wb, pt.source, s);
   if (typeof at === 'string') return null;
   const src = sourceOf(blockValues(at.sheet, at.range));
@@ -80,7 +80,7 @@ function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; 
   const isName = /^[A-Za-z_\\][\w.]*$/.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
   const R: Range = { ...at.range, r2: at.range.r1 + src.records.length };
   const ws = isName ? `<worksheetSource name="${xmlAttr(text)}"/>` : `<worksheetSource ref="${rangeName(R)}" sheet="${xmlAttr(at.sheet.name)}"/>`;
-  return { src, xml: `<cacheSource type="worksheet">${ws}</cacheSource>` };
+  return { src, xml: `<cacheSource type="worksheet">${ws}</cacheSource>`, ...(isName ? {} : { end: R.r2 }) };
 }
 
 /** One shared item, as the cache lists it. */
@@ -112,7 +112,7 @@ function sharedItemsXml(items: { value: Value }[]): string {
 }
 
 /** The parts of one PivotTable: its cache definition, its records, and the pivot table. */
-export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: number): { cache: (recordsRid: string) => string; records: string; table: string } | null {
+export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: number): { cache: (recordsRid: string) => string; records: string; table: string; sourceEnd?: number } | null {
   const got = sourceFor(wb, s, pt);
   if (!got) return null;
   const { src } = got;
@@ -179,7 +179,7 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
     fieldsXml('rowFields', rowFields) + fieldsXml('colFields', colFields) + pageXml + dataXml +
     `<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>` +
     '</pivotTableDefinition>';
-  return { cache, records, table };
+  return { cache, records, table, ...(got.end !== undefined ? { sourceEnd: got.end } : {}) };
 }
 
 // ---------------------------------------------------------------- PivotTables: reading
@@ -304,8 +304,9 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
  * Excel's block may end above ours; a name stays a name. Hidden items count only on fields placed
  * on an axis, and only items the file's cache still lists (`items`: each field's shared items, as
  * read): the writer leaves the others out. Anything else Excel changed makes them differ.
+ * `wroteEnd`: the last row of the block as written (the model keeps it), when known.
  */
-export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, string[]>): boolean {
+export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Record<string, string[]>, wroteEnd?: number): boolean {
   // (with what Excel can change and its file says: the layout, subtotals, grand totals, where the
   // values go, the sort, the text for empty cells and the value fields' names)
   const axisOf = (p: PivotTable) => new Set([...p.rows, ...p.cols, ...p.filters]);
@@ -323,6 +324,9 @@ export function samePivot(a: PivotTable, b: PivotTable, home = '', items?: Recor
   const x = block(a), y = block(b);
   if (x && y) {
     if (x.sheet !== y.sheet || x.range.r1 !== y.range.r1 || x.range.c1 !== y.range.c1 || x.range.c2 !== y.range.c2 || y.range.r2 > x.range.r2) return false;
+    // (and, where the file says where ours was written to end, Excel's ending anywhere else was
+    // Excel's change: a source shortened over rows that hold records is Excel's, coordinators #773)
+    if (wroteEnd !== undefined && y.range.r2 !== Math.min(wroteEnd, x.range.r2)) return false;
   } else if (x || y || a.source.trim().replace(/^=/, '').toLowerCase() !== b.source.trim().replace(/^=/, '').toLowerCase()) return false;
   // the hidden items, in any order
   const axis = new Set([...a.rows, ...a.cols, ...a.filters]);
