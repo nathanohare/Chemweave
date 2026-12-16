@@ -18,7 +18,7 @@ import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
-import { arrowFrame, moveItemShape, schemeItems, type Item } from './reaction';
+import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
@@ -1684,13 +1684,14 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
   const d = { x: now.x - was.x, y: now.y - was.y };
   // the conditions go with the arrow: typed ones, drawn reagents and reagent placeholders (not
   // one moved in this change already, dragged along with the species)
-  for (const it of [...l.above, ...l.below, ...l.inside]) {
-    if (handled(it)) continue;
+  const going = [...l.above, ...l.below, ...l.inside].filter((it) => !handled(it));
+  const together = atomsOf(going);
+  for (const it of going) {
     if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
     else if (it.caption !== undefined) {
       const c = doc.captions.get(it.caption);
       if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
-    } else if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
+    } else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
   }
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id && !before.has('r' + x.id)) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });
 }
@@ -1723,10 +1724,11 @@ function simpleLoop(data: SmartData, read: SmartRead): boolean {
 /** Move everything of a species by d. */
 function shiftSlot(doc: Doc, slot: Slot, d: Vec): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
+  const together = atomsOf([...slot.items, ...slot.labels]);
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length) doc.moveAtoms(new Set(it.atoms), d.x, d.y);
     if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-    if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
+    if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
   }
   slot.box = { x1: slot.box.x1 + d.x, y1: slot.box.y1 + d.y, x2: slot.box.x2 + d.x, y2: slot.box.y2 + d.y };
 }

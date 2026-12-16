@@ -76,6 +76,20 @@ export function moveItemShape(doc: Doc, id: number, d: Vec, moved: ReadonlySet<n
 }
 const NO_ATOMS: ReadonlySet<number> = new Set();
 
+/** The atoms of items that are all moved by the same distance (what moveItemShape is given as `moved`). */
+export function atomsOf(items: Iterable<Item>): Set<number> {
+  const out = new Set<number>();
+  for (const it of items) for (const id of it.atoms) out.add(id);
+  return out;
+}
+
+/** The atoms of the items a plan's shifts move by `d` (as far as a shape moved by `d` in the same plan: see moveItemShape). */
+export function atomsShiftedBy(find: (ref: string) => Item | undefined, shifts: ReadonlyMap<string, Vec>, d: Vec): Set<number> {
+  const out = new Set<number>();
+  for (const [ref, e] of shifts) if (Math.hypot(e.x - d.x, e.y - d.y) < 1e-9) for (const id of find(ref)?.atoms ?? []) out.add(id);
+  return out;
+}
+
 const isPlus = (t: string) => t === '+' || t === '＋';
 
 /** The item a reference names (a structure is found by any of its atoms). */

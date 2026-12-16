@@ -153,7 +153,7 @@ function nextEnergySpecies(d: EnergyData, pathIdx: number): { label: string; g: 
   const existing = new Set(pts.map((p) => p.label.trim()).filter(Boolean));
   const shown = pts.filter((p) => p.g !== null && isFinite(p.g));
   const last = shown[shown.length - 1];
-  const lastIsPeak = !!last && isTsLabel(last.label);
+  const lastIsPeak = !!last && isTsLabel(last.label, last.rich);
   let label = `Species ${pts.length + 1}`;
   if (!lastIsPeak) {
     label = nextTsName(existing);

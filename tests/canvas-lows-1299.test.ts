@@ -14,7 +14,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer, withMeasure } from '../src/render/renderer';
-import { moveItemShape } from '../src/chem/reaction';
+import { moveItemShape, plainMeasure } from '../src/chem/reaction';
+import { applySchemePlan } from '../src/chem/scheme-layout';
 import { makePin } from '../src/chem/pins';
 import { circleRings, kekulize } from '../src/chem/aromatic';
 import { bondHapto, haptoBonds } from '../src/chem/hapto';
@@ -23,7 +24,7 @@ import { tidyTurnMorph } from '../src/morph/turn-pairing';
 import { readMapping, atomNumbers } from '../src/morph/numbers';
 import { buildSteps } from '../src/morph/clip';
 import { arialWidth } from '../src/text-metrics';
-import { insertEnergySpeciesAt, isTsLabel, isTsParts, nextTsName, withoutTsMarks, type EnergyData, type LabelPart } from '../src/design/energy';
+import { insertEnergySpeciesAt, isTsLabel, isTsParts, labelParts, nextTsName, withoutTsMarks, type EnergyData, type LabelPart } from '../src/design/energy';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 
@@ -107,6 +108,24 @@ describe('A scheme shape moved without its atoms stays where it was put', () => 
     expect(centre(doc, shape).x).toBeCloseTo(was.x + d.x, 6);
     expect(doc.shapes.get(shape)!.pin?.ref[0]).toBe(atom);
   });
+  it('keeps its pin when a scheme command moves it and its far-off atom by the same amount', () => {
+    // (a guard: the holder is stuck three bond lengths from its atom; both go together, as Clean Up Reaction moves a species and what is stuck to it)
+    const doc = new Doc();
+    let atom!: number, shape!: number;
+    const L = doc.style.bondLength;
+    doc.edit('Draw', () => {
+      atom = doc.addAtom(100, 100, 6).id;
+      const at = { x: 100 + 3 * L, y: 100 };
+      shape = doc.addShape({ kind: 'rect', x1: at.x - 5, y1: at.y - 5, x2: at.x + 5, y2: at.y + 5, holder: true } as never).id;
+      doc.updateShape(shape, { pin: makePin(doc, 'atom', [atom], at, null)! });
+    });
+    expect(doc.shapes.get(shape)!.pin).toBeDefined();
+    const d = { x: 0, y: 4 * L };
+    applySchemePlan(doc, plainMeasure(doc), { shifts: new Map([['a' + atom, d], ['s' + shape, d]]), arrows: new Map(), plusses: [] });
+    expect(doc.atoms.get(atom)!.y).toBeCloseTo(100 + d.y, 6);
+    expect(centre(doc, shape).y).toBeCloseTo(100 + d.y, 6);
+    expect(doc.shapes.get(shape)!.pin?.ref[0]).toBe(atom);
+  });
 });
 
 describe('Arrow tool ▸ Shift pressed in the middle of a drag counts only while it is held', () => {
@@ -134,6 +153,40 @@ describe('Arrow tool ▸ Shift pressed in the middle of a drag counts only while
     const got = drag({ press: true, mid: false, end: false });
     expect(got.during).toBe(true);
     expect(got.after).toBe(true);
+  });
+});
+
+describe('Arrow tool ▸ a press on an existing arrow branches only when Shift was held at the press', () => {
+  /** An arrow drawn from a press on an existing one (at 170, 200: nearest its head by 30, its middle by 20); the new arrow's tail. */
+  function tail(keys: { press: boolean; mid: boolean; end: boolean }) {
+    const doc = new Doc();
+    doc.edit('Arrow', () => doc.addArrow({ tail: { x: 100, y: 200 }, head: { x: 200, y: 200 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 }));
+    const { ed, ev } = editor(doc);
+    ed.setTool('arrow');
+    const mods = (shiftKey: boolean) => ({ shiftKey });
+    ev('pointermove', { x: 170, y: 200 });
+    ev('pointerdown', { x: 170, y: 200 }, { buttons: 1, ...mods(keys.press) });
+    ev('pointermove', { x: 200, y: 260 }, { buttons: 1, ...mods(keys.press) });
+    ev('pointermove', { x: 230, y: 300 }, { buttons: 1, ...mods(keys.mid) });
+    ev('pointermove', { x: 260, y: 320 }, { buttons: 1, ...mods(keys.end) });
+    ev('pointerup', { x: 260, y: 320 }, mods(keys.end));
+    const made = [...doc.arrows.values()].filter((r) => r.tail.y !== 200 || r.head.y !== 200);
+    expect(made).toHaveLength(1);
+    return made[0].tail;
+  }
+  it('does not branch when Shift is pressed in the middle of the drag', () => {
+    const t = tail({ press: false, mid: true, end: true });
+    expect(t.x).toBeCloseTo(170, 6);
+    expect(t.y).toBeCloseTo(200, 6);
+  });
+  it('still branches when Shift is held at the press and let go in the middle', () => {
+    const t = tail({ press: true, mid: false, end: false });
+    expect(t.x).toBeCloseTo(150, 6);
+  });
+  it('branches from the nearest end or middle when Shift is held at the press and at the end', () => {
+    const t = tail({ press: true, mid: true, end: true });
+    expect(t.x).toBeCloseTo(150, 6);
+    expect(t.y).toBeCloseTo(200, 6);
   });
 });
 
@@ -193,8 +246,20 @@ describe('A double bond\'s dashed second line does not outlive its order', () =>
     expect(doc.bonds.get(id)!.line2).toBe('dash');
     doc.edit('Order', () => doc.updateBond(id, { order: 2 }));
     expect(doc.bonds.get(id)!.line2).toBe('dash');
-    doc.edit('Order', () => doc.updateBond(id, { order: 1, line2: 'bold' }));
+    // (an explicit line together with order 2 in one patch is kept; for any other order there is no second line to keep)
+    doc.edit('Order', () => doc.updateBond(id, { order: 2, line2: 'bold' }));
     expect(doc.bonds.get(id)!.line2).toBe('bold');
+  });
+  it('is not written on a bond that is not double: not by addBond, nor by a patch that sets it alone', () => {
+    const doc = new Doc();
+    let a!: number, b!: number, c!: number;
+    doc.edit('Draw', () => { a = doc.addAtom(100, 100).id; b = doc.addAtom(120, 100).id; c = doc.addAtom(140, 100).id; });
+    let single!: number, double!: number;
+    doc.edit('Bond', () => { single = doc.addBond(a, b, 1, 'solid', { line2: 'dash' }).id; double = doc.addBond(b, c, 2, 'solid', { line2: 'dash' }).id; });
+    expect(doc.bonds.get(single)!.line2).toBeUndefined();
+    expect(doc.bonds.get(double)!.line2).toBe('dash');
+    doc.edit('Style', () => doc.updateBond(single, { line2: 'bold' }));
+    expect(doc.bonds.get(single)!.line2).toBeUndefined();
   });
   it('circling a ring and kekulizing it again leaves plain double bonds', () => {
     const { doc, bonds } = dashed();
@@ -207,7 +272,7 @@ describe('A double bond\'s dashed second line does not outlive its order', () =>
   });
 });
 
-describe('Double tool ▸ dragging from atom to atom along a dashed double bond draws it plain, as a click does', () => {
+describe('Double tool ▸ dragging along a dashed double bond and letting go short of its far atom draws it plain, as a click does', () => {
   function setup(tool: string) {
     const doc = new Doc();
     const L = doc.style.bondLength;
@@ -221,12 +286,15 @@ describe('Double tool ▸ dragging from atom to atom along a dashed double bond 
     const A = s.doc.atoms.get(s.a)!, B = s.doc.atoms.get(s.b)!;
     s.ev('pointermove', A);
     s.ev('pointerdown', A, { buttons: 1 });
-    for (let i = 1; i <= 4; i++) s.ev('pointermove', { x: A.x + (B.x - A.x) * i / 4, y: A.y }, { buttons: 1 });
-    s.ev('pointerup', B);
+    // (let go 0.6 of a bond length short of the far atom: the bond is drawn its full length and ends on that atom)
+    const end = { x: B.x - 0.6 * s.L, y: A.y };
+    for (let i = 1; i <= 4; i++) s.ev('pointermove', { x: A.x + (end.x - A.x) * i / 4, y: A.y }, { buttons: 1 });
+    s.ev('pointerup', end);
   };
   it('the plain Double tool clears the dash', () => {
     const s = setup('bond-double');
     dragAlong(s);
+    expect(s.doc.atoms.size).toBe(2);
     const b = s.doc.bondBetween(s.a, s.b)!;
     expect(b.order).toBe(2);
     expect(b.line2).toBeUndefined();
@@ -256,12 +324,36 @@ describe('Transition State toggle ▸ a mark set as a superscript is found and t
   });
 });
 
+describe('Transition State toggle ▸ a point is read the same wherever its label and pieces are used', () => {
+  // (a name typed as level text with a literal ^ before the ‡: the window keeps it as pieces, and the drawing, the button and the saved point must agree)
+  const typed: LabelPart[] = [{ text: 'a^‡b' }];
+  it('reads a label with its pieces as the window does', () => {
+    expect(isTsParts(typed)).toBe(true);
+    expect(isTsLabel('a^‡b', typed)).toBe(true);
+    expect(isTsLabel('a^‡b', typed)).toBe(isTsParts(labelParts('a^‡b', typed)));
+  });
+  it('keeps the pieces a name was typed with, though its text reads a ^ as a raised letter', () => {
+    expect(labelParts('a^‡b', typed)).toEqual(typed);
+    // (pieces that no longer say the label's words are not used)
+    expect(labelParts('c', typed).map((p) => p.text).join('')).toBe('c');
+  });
+  it('reads a label alone as it is drawn: a ‡ raised inside a name is the name\'s', () => {
+    expect(isTsLabel('a^‡b')).toBe(false);
+    expect(isTsLabel('TS^{‡}_{a}')).toBe(true);
+  });
+});
+
 describe('Transition State names ▸ a TS‡ stored as TS^{‡} counts as taken', () => {
   const labels = ['SM', 'TS^{‡}', 'P'];
   it('suggests TS1‡ for a new one, not another TS‡', () => {
     expect(nextTsName(labels)).toBe('TS1‡');
-    expect(nextTsName(['SM', 'TS^{‡}1', 'P'])).toBe('TS1‡'.replace('TS1‡', nextTsName(['TS^{‡}1'])));
     expect(nextTsName(['SM', 'P'])).toBe('TS‡');
+  });
+  it('takes a ‡ raised before a digit as a mark (TS‡1 is the first of several) and ignores spaces round a name', () => {
+    expect(nextTsName(['SM', 'TS^{‡}1', 'P'])).toBe('TS2‡');
+    expect(nextTsName(['SM', 'TS‡2'])).toBe('TS1‡');
+    expect(nextTsName(['SM', ' TS^{‡} ', 'P'])).toBe('TS1‡');
+    expect(nextTsName(['TS‡', 'TS1‡', 'TS2‡'])).toBe('TS3‡');
   });
   it('insertEnergySpeciesAt names a new peak so', () => {
     const d: EnergyData = { quantity: 'ΔG', unit: 'kcal/mol', paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS^{‡}', g: 20 }, { label: 'Int', g: 5 }, { label: 'P', g: -8 }] }] } as never;
@@ -299,13 +391,40 @@ describe('Join ▸ a shift or slide whose atoms collapse is dropped', () => {
     const m = [...doc.arrows.values()][0].morph!;
     expect(m.slides).toEqual([[[a, b], [b, c]]]);
   });
-  it('drops the key when nothing is left of the shifts', () => {
+  it('drops the key when nothing is left of the shifts, and the pairing itself when nothing is left of it', () => {
     const { doc, ids } = chain();
-    const [a, , c, d] = ids;
-    doc.edit('Arrow', () => doc.addArrow({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, morph: { pairs: [[a, a]], shifts: [[a, c, d]] } } as never));
+    const [a, b, c, d] = ids;
+    doc.edit('Arrow', () => doc.addArrow({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, morph: { pairs: [[a, b]], shifts: [[a, c, d]] } } as never));
     doc.edit('Join', () => mergeAtom(doc, c, d));
     const m = [...doc.arrows.values()][0].morph!;
     expect('shifts' in m).toBe(false);
+    expect(m.pairs).toEqual([[a, b]]);
+    const again = chain();
+    const [a2, , c2, d2] = again.ids;
+    again.doc.edit('Arrow', () => again.doc.addArrow({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, morph: { shifts: [[a2, c2, d2]] } } as never));
+    again.doc.edit('Join', () => mergeAtom(again.doc, c2, d2));
+    // (nothing left: no morph at all, not an empty one)
+    expect([...again.doc.arrows.values()][0].morph).toBeUndefined();
+  });
+  it('drops a slide of a bond onto itself, in either order, and a pair of an atom with itself', () => {
+    const { doc, ids } = chain();
+    const [a, b, c, d] = ids;
+    doc.edit('Arrow', () => doc.addArrow({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, morph: { pairs: [[a, c], [b, d]], slides: [[[a, c], [d, a]], [[a, b], [c, a]], [[b, a], [a, b]]] } } as never));
+    doc.edit('Join', () => mergeAtom(doc, c, d));
+    // (a–c and d–a are one bond now, [b,a] onto [a,b] is no move, and the pair b–d would be a second one ending at c)
+    const m = [...doc.arrows.values()][0].morph!;
+    expect(m.slides).toEqual([[[a, b], [c, a]]]);
+    expect(m.pairs).toEqual([[a, c]]);
+  });
+  it('drops a shift whose destination is an end of its own bond, and a repeated shift or slide', () => {
+    const { doc, ids } = chain();
+    const [a, b, c, d] = ids;
+    doc.edit('Arrow', () => doc.addArrow({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, morph: { shifts: [[a, b, d], [a, b, c], [d, b, a]], slides: [[[a, b], [c, a]], [[a, b], [d, a]]] } } as never));
+    doc.edit('Join', () => mergeAtom(doc, c, d));
+    const m = [...doc.arrows.values()][0].morph!;
+    // (a–b to c and a–b to d are the same shift once c and d are one; d–b to a stays)
+    expect(m.shifts).toEqual([[a, b, c], [c, b, a]]);
+    expect(m.slides).toEqual([[[a, b], [c, a]]]);
   });
 });
 
@@ -339,7 +458,26 @@ describe('Turn pairing ▸ a deleted atom is taken out of the pairs a turn step 
   });
 });
 
-describe('Mapping file ▸ one atom paired twice is refused with a message', () => {
+describe('Turn pairing ▸ a deleted holder with nothing left to keep leaves the new holder\'s own pairing alone', () => {
+  it('does not write an empty pairing over the one a structure already holds', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ids: number[] = [];
+    doc.edit('Draw', () => { for (let i = 0; i < 4; i++) ids.push(doc.addAtom(100 + i * L, 100).id); for (let i = 0; i < 3; i++) doc.addBond(ids[i], ids[i + 1], 1); });
+    const [n3, n1, h, n2] = ids;
+    const own = { pairs: [[n1, n3]] as [number, number][] };
+    doc.edit('Pairing', () => { doc.updateAtom(n3, { turnMorph: own }); doc.updateAtom(h, { turnMorph: { pairs: [[h, n1]] } }); });
+    const before = new Map<string, unknown>([['a' + h, doc.atoms.get(h)], ['b' + [...doc.bonds.values()].find((b) => b.a2 === h)!.id, null]]);
+    doc.edit('Delete', () => doc.removeAtom(h));
+    doc.edit('Tidy', () => { tidyTurnMorph(doc, before); });
+    void n2;
+    // (n3 is the lowest atom of the structure left, so it is the holder a moved pairing would go to)
+    expect(doc.atoms.get(n3)!.turnMorph).toEqual(own);
+    expect([...doc.atoms.values()].filter((a) => a.turnMorph).length).toBe(1);
+  });
+});
+
+describe('Mapping file ▸ a pairing that could not be run is refused with a message', () => {
   function drawing() {
     const doc = new Doc();
     const ids: number[] = [];
@@ -351,6 +489,27 @@ describe('Mapping file ▸ one atom paired twice is refused with a message', () 
     const { doc, n } = drawing();
     const file = JSON.stringify({ pairs: { [n[0]]: n[2], [n[1]]: n[2] } });
     expect(() => readMapping(doc, file, 1)).toThrow(`atom ${n[2]}`);
+  });
+  it('says which atom is named twice as a start (keys equal once trimmed)', () => {
+    const { doc, n } = drawing();
+    const file = JSON.stringify({ pairs: { [n[0]]: n[2], [` ${n[0]}`]: n[3] } });
+    expect(() => readMapping(doc, file, 1)).toThrow(`pairs atom ${n[0]} twice`);
+  });
+  it('refuses a bond from an atom to itself, in a shift or a slide, naming the atom', () => {
+    const { doc, n } = drawing();
+    expect(() => readMapping(doc, JSON.stringify({ shifts: [[`${n[1]}-${n[1]}`, n[2]]] }), 1)).toThrow(`atom ${n[1]}`);
+    expect(() => readMapping(doc, JSON.stringify({ slides: [[`${n[0]}-${n[1]}`, `${n[2]}-${n[2]}`]] }), 1)).toThrow(`atom ${n[2]}`);
+    expect(() => readMapping(doc, JSON.stringify({ slides: [[`${n[3]}-${n[3]}`, `${n[0]}-${n[1]}`]] }), 1)).toThrow(`atom ${n[3]}`);
+  });
+  it('refuses a shift to an end of its own bond, naming the atom', () => {
+    const { doc, n } = drawing();
+    expect(() => readMapping(doc, JSON.stringify({ shifts: [[`${n[0]}-${n[1]}`, n[1]]] }), 1)).toThrow(`atom ${n[1]}`);
+  });
+  it('reads a shift and a slide that name different atoms', () => {
+    const { doc, n } = drawing();
+    const got = readMapping(doc, JSON.stringify({ shifts: [[`${n[0]}-${n[1]}`, n[2]]], slides: [[`${n[0]}-${n[1]}`, `${n[2]}-${n[3]}`]] }), 1);
+    expect(got[0].shifts?.length).toBe(1);
+    expect(got[0].slides?.length).toBe(1);
   });
   it('reads a file whose pairs end on different atoms', () => {
     const { doc, n } = drawing();
@@ -432,6 +591,61 @@ describe('Split Hapto Bond ▸ one hapto bond picked splits that ligand only', (
   });
 });
 
+describe('Split Hapto Bond ▸ a picked bond of one metal and another metal picked alone', () => {
+  /** Two irons, each with an allyl on each side: [metals, bonds of the first]. */
+  function twoMetals() {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const metals: number[] = [], first: number[] = [];
+    doc.edit('Draw', () => {
+      [200, 600].forEach((x, k) => {
+        const metal = doc.addAtom(x, 200, 26).id;
+        metals.push(metal);
+        for (const side of [-1, 1]) {
+          const ids = [0, 1, 2].map((i) => doc.addAtom(x + side * 2 * L + (i - 1) * 0.3 * L * side, 200 + (i - 1) * 0.8 * L, 6).id);
+          doc.addBond(ids[0], ids[1], 1); doc.addBond(ids[1], ids[2], 2);
+          const b = bondHapto(doc, metal, ids)!.id;
+          if (!k) first.push(b);
+        }
+      });
+    });
+    return { doc, metals, first };
+  }
+  it('splits only the picked bond of the first metal, and every ligand of the second', () => {
+    const { doc, metals, first } = twoMetals();
+    const { p } = editor(doc);
+    p.addToSel({ kind: 'bond', id: first[0] });
+    p.addToSel({ kind: 'atom', id: metals[1] });
+    p.splitHaptoBonds();
+    expect(haptoBonds(doc, metals[0]).length).toBe(1);
+    expect(haptoBonds(doc, metals[1]).length).toBe(0);
+  });
+  it('Kekulé Form for η Ligand takes the picked ligand of the first and both of the second', () => {
+    const { doc, metals, first } = twoMetals();
+    const { p } = editor(doc);
+    p.addToSel({ kind: 'bond', id: first[0] });
+    p.addToSel({ kind: 'atom', id: metals[1] });
+    expect(p.haptoCentresPicked().length).toBe(3);
+  });
+});
+
+describe('Hapto tool ▸ respects Lock Structures (a guard: it already did)', () => {
+  it('a click on a ring with structures locked adds no metal; unlocked, it does', () => {
+    for (const locked of [true, false]) {
+      const doc = new Doc();
+      doc.edit('Draw', () => { hexagon(doc, 200, 200, doc.style.bondLength); });
+      const { ed, p, ev } = editor(doc);
+      p.structuresLocked = locked;
+      ed.setTool('bond-hapto');
+      const before = doc.atoms.size;
+      ev('pointermove', { x: 200, y: 200 });
+      ev('pointerdown', { x: 200, y: 200 }, { buttons: 1 });
+      ev('pointerup', { x: 200, y: 200 });
+      expect(doc.atoms.size > before).toBe(!locked);
+    }
+  });
+});
+
 describe('Group ▸ a hidden member is not picked through a visible one', () => {
   function grouped() {
     const doc = new Doc();
@@ -467,6 +681,33 @@ describe('Group ▸ a hidden member is not picked through a visible one', () => 
     expect(p.sel.shapes.has(hid)).toBe(false);
     // (the hidden one went into the new group too, as the group was grown whole)
     expect(doc.shapes.get(hid)!.grp).toBe(doc.shapes.get(vis)!.grp);
+  });
+  it('a click on a shape leaves a locked sibling in its group out, as every ordinary pick does', () => {
+    const doc = new Doc();
+    let a!: number, locked!: number;
+    doc.edit('Draw', () => {
+      a = doc.addShape({ kind: 'rect', x1: 10, y1: 10, x2: 40, y2: 40, grp: 1 } as never).id;
+      locked = doc.addShape({ kind: 'rect', x1: 60, y1: 10, x2: 90, y2: 40, grp: 1, locked: true } as never).id;
+    });
+    const { p } = editor(doc);
+    p.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([a]) };
+    p.sel = p.withGroupsPicked(p.sel);
+    expect([...p.sel.shapes]).toEqual([a]);
+  });
+  it('a press on a bracket leaves its locked partner out of the selection', () => {
+    const doc = new Doc();
+    let a!: number, b!: number;
+    doc.edit('Draw', () => {
+      a = doc.addShape({ kind: 'bracket', x1: 10, y1: 10, x2: 10, y2: 50, bracketPair: 1 } as never).id;
+      b = doc.addShape({ kind: 'bracket', x1: 100, y1: 10, x2: 100, y2: 50, bracketPair: 1, locked: true } as never).id;
+    });
+    const { ed, p, ev } = editor(doc);
+    ed.setTool('select');
+    ev('pointermove', { x: 10, y: 30 });
+    ev('pointerdown', { x: 10, y: 30 }, { buttons: 1 });
+    ev('pointerup', { x: 10, y: 30 });
+    expect(p.sel.shapes.has(a)).toBe(true);
+    expect(p.sel.shapes.has(b)).toBe(false);
   });
   it('a group of shown things is picked whole, as before', () => {
     const doc = new Doc();

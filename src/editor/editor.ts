@@ -1325,6 +1325,12 @@ export class Editor {
   /** Can this atom be picked: not through Lock Structures, nor in a hidden PowerPoint object or a hidden or locked figure (atomPickable). */
   private pickableAtom = (id: number): boolean => !this.structuresLocked && atomPickable(this.doc, id);
 
+  /** Can this shape be picked: not hidden, not locked (as every ordinary pick has it). */
+  private shapePickable(id: number): boolean {
+    const s = this.doc.shapes.get(id);
+    return !!s && !isHidden(s) && !s.locked;
+  }
+
   /**
    * The selection grown to the whole of every group it touches, but for the members that can't be picked: a
    * hidden text box, arrow or shape, or a structure in a hidden or locked figure or a hidden PowerPoint object,
@@ -1336,8 +1342,7 @@ export class Editor {
       if (kind === 'atom') return this.pickableAtom(id);
       if (kind === 'caption') { const c = doc.captions.get(id); return !!c && !isHidden(c) && !held.captions.has(id); }
       if (kind === 'arrow') { const r = doc.arrows.get(id); return !!r && !isHidden(r) && !held.arrows.has(id); }
-      const s = doc.shapes.get(id);
-      return !!s && !isHidden(s);
+      return this.shapePickable(id);
     });
   }
 
@@ -1756,7 +1761,7 @@ export class Editor {
           else {
             this.addToSel(this.groupFirst(d.hit));
             if (this.options.groupClick === 'group') this.sel = this.withGroupsPicked(this.sel);
-            this.sel = withBracketPartners(this.doc, this.sel, (id) => { const s = this.doc.shapes.get(id); return !!s && !isHidden(s); });
+            this.sel = withBracketPartners(this.doc, this.sel, (id) => this.shapePickable(id));
           }
         }
         // Ctrl+drag: a copy goes with the pointer and the original stays where it was
@@ -2442,7 +2447,7 @@ export class Editor {
         // one half of a bracket pair brings the other with it (the Style panel's Deselect Partner leaves it)
         if (pick?.kind === 'shape' && this.isSelected(pick)) {
           const mate = bracketPartner(this.doc, pick.id);
-          if (mate !== undefined) this.sel.shapes.add(mate);
+          if (mate !== undefined && this.shapePickable(mate)) this.sel.shapes.add(mate);
         }
         if (h?.kind === 'shape') this.noteTablePart(h.id, p);
         if (this.cropping !== null && !this.sel.shapes.has(this.cropping)) this.cropping = null;
@@ -2876,13 +2881,24 @@ export class Editor {
     return true;
   }
 
+  /** The metals at the end of a picked hapto bond (picked along with it, as a click on the bond picks both its ends). */
+  private haptoMetalsPicked(): Set<number> {
+    const doc = this.doc, out = new Set<number>();
+    for (const bid of this.sel.bonds) {
+      const b = doc.bonds.get(bid), c = b && haptoEnd(doc, b);
+      if (b && c) out.add(b.a1 === c.id ? b.a2 : b.a1);
+    }
+    return out;
+  }
+
   /** Chemistry > Metals > Split Hapto Bond: the selected hapto bonds (or those of selected metals) drawn as a bond to each atom. */
   splitHaptoBonds(): string {
     const doc = this.doc;
     const ids = new Set<number>();
+    const metals = this.haptoMetalsPicked();
     for (const bid of this.sel.bonds) { const b = doc.bonds.get(bid); if (b && haptoEnd(doc, b)) ids.add(bid); }
-    // (a hapto bond picked on its own has its metal picked with it: only a metal picked with none of its bonds gives all of them)
-    if (!ids.size) for (const aid of this.sel.atoms) for (const bid of doc.adj.get(aid) ?? []) { const b = doc.bonds.get(bid)!; if (haptoEnd(doc, b)) ids.add(bid); }
+    // (a hapto bond picked on its own has its metal picked with it, and gives that bond only: a metal picked with none of its bonds gives all of them)
+    for (const aid of this.sel.atoms) if (!metals.has(aid)) for (const bid of doc.adj.get(aid) ?? []) { const b = doc.bonds.get(bid)!; if (haptoEnd(doc, b)) ids.add(bid); }
     if (!ids.size) return WHY.splitHapto;
     let n = 0;
     doc.edit('Split Hapto Bond', () => { for (const id of ids) n += splitHapto(doc, id).length; });
@@ -2900,16 +2916,15 @@ export class Editor {
     const out = new Set<number>();
     const big = (c: Atom | undefined | null) => !!c?.multi && !c.variable && c.multi.length >= 3;
     const fromBond = (bid: number) => { const b = doc.bonds.get(bid); const c = b && haptoEnd(doc, b); if (big(c)) out.add(c!.id); };
-    // (a hapto bond picked on its own has its metal picked with it: only a metal picked with none of its bonds gives all of them)
-    let bondPicked = false;
+    // (a hapto bond picked on its own has its metal picked with it, and gives that ligand only: a metal picked with none of its bonds gives all of them)
+    const metals = this.haptoMetalsPicked();
     for (const bid of this.sel.bonds) {
       fromBond(bid);
       const b = doc.bonds.get(bid);
-      if (b && haptoEnd(doc, b)) bondPicked = true;
       if (b) for (const cid of doc.centresOf.get(b.a1) ?? []) if (doc.atoms.get(cid)?.multi?.includes(b.a2) && big(doc.atoms.get(cid))) out.add(cid);
     }
     for (const aid of this.sel.atoms) {
-      if (!bondPicked) for (const bid of doc.adj.get(aid) ?? []) fromBond(bid);
+      if (!metals.has(aid)) for (const bid of doc.adj.get(aid) ?? []) fromBond(bid);
       for (const cid of doc.centresOf.get(aid) ?? []) if (big(doc.atoms.get(cid)) && doc.adj.get(cid)?.length) out.add(cid);
     }
     if (contextBond !== null) fromBond(contextBond);
@@ -3354,7 +3369,8 @@ export class Editor {
    * head, tail or middle, whichever is nearest (to split a scheme into two paths).
    */
   private branchStart(d: Drag): Vec {
-    if (d.hit?.kind !== 'arrow' || !d.shift) return d.start;
+    // (Shift held when the button went down: pressed or let go later, the branch is the same)
+    if (d.hit?.kind !== 'arrow' || !d.pressShift) return d.start;
     const r = this.doc.arrows.get(d.hit.id);
     if (!r) return d.start;
     const mid = isCurved(r) ? arrowPoints(r)[12] : { x: (r.tail.x + r.head.x) / 2, y: (r.tail.y + r.head.y) / 2 };
@@ -3471,11 +3487,13 @@ export class Editor {
     const m = this.measure();
     const L = doc.style.bondLength;
     const touched = (r: Arrow) => before.has('r' + r.id) || [r.pin?.tail, r.pin?.head].some((p) => p?.ref.some((id) => before.has('a' + id)));
-    // (the arrows that changed, found once: not again for each arrow, which made a big drawing's edit slower with every arrow in it)
-    const changedArrows = [...doc.arrows.values()].filter((o) => before.has('r' + o.id));
+    // (the arrows that changed, found once: not again for each arrow, which made a big drawing's edit slower with every arrow in it;
+    // read as they are when asked, since an arrow rerouted earlier in this loop is a new object)
+    const changed = [...doc.arrows.keys()].filter((id) => before.has('r' + id));
+    const nearChanged = (r: Arrow) => changed.some((id) => { const o = doc.arrows.get(id); return !!o && o.id !== r.id && dist(o.head, r.head) < 1.5 * L; });
     for (const r of pinned) {
       // (only near what changed: an arrow elsewhere stays as it is)
-      if (!touched(r) && !changedArrows.some((o) => o.id !== r.id && dist(o.head, r.head) < 1.5 * L)) continue;
+      if (!touched(r) && !nearChanged(r)) continue;
       const now = arrowClash(doc, m, r);
       if (now < 0.3) continue;
       const push = cleanUpArrow(doc, m, r);

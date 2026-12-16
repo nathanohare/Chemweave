@@ -71,7 +71,8 @@ const partsText = (parts: { text: string }[]) => parts.map((p) => p.text).join('
 /** A name's pieces to draw: as typed with its looks while they say the same words as `text`, else read from `text` (_ and ^, and formulas). */
 export function labelParts(text: string, rich?: LabelPart[]): LabelPart[] {
   const read = chemRuns(text);
-  return rich?.length && partsText(rich) === partsText(read) ? rich : read;
+  // (the pieces are the name's when they say its words, or are what the window writes for them: a literal ^ typed in a name is in the pieces, though the text reads it as a raised letter)
+  return rich?.length && (partsText(rich) === partsText(read) || labelFromParts(rich).label === text) ? rich : read;
 }
 
 /**
@@ -583,7 +584,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
         let top = up < 0 ? yy - gap - h : yy + gap;
         const at2 = (t: number): Rect => ({ x1: x(k) - box / 2, y1: t, x2: x(k) + box / 2, y2: t + h });
         for (let n = 0; n < 40 && !clear(at2(top)); n++) top += up * 0.25 * L;
-        const ts = isTsLabel(q.label);
+        const ts = isTsLabel(q.label, q.rich);
         const bonds = qmBonds(q.geom!, ts);
         const flat2d = q.view?.style ? q.view.style === '2d' : d.structures === '2d';
         const parts = flat2d
@@ -681,9 +682,9 @@ export function tsMarkPlaces(label: string): number[] {
   return tsMarksIn([{ text: label }]);
 }
 
-/** A species named as a transition state: its label, read as drawn (TS^{‡}_{a} is one), has a ‡ that is a mark, not part of a name (see tsMarksIn). */
-export function isTsLabel(label: string): boolean {
-  return label.includes('‡') && tsMarksIn(chemRuns(label)).length > 0;
+/** A species named as a transition state: its label (with its `rich` pieces, if it has them), read as drawn (TS^{‡}_{a} is one), has a ‡ that is a mark, not part of a name (see tsMarksIn). */
+export function isTsLabel(label: string, rich?: LabelPart[]): boolean {
+  return label.includes('‡') && tsMarksIn(labelParts(label, rich)).length > 0;
 }
 
 /** As isTsLabel, for a name given as pieces (the window's fields), whose raised and lowered letters are not written with ^ and _ (a literal ^ stays one). */
@@ -706,9 +707,10 @@ export const labelPlain = (label: string): string => partsText(chemRuns(label));
  * called that, else TS1‡, TS2‡ and so on. A name is compared as drawn, so TS^{‡} counts as TS‡.
  */
 export function nextTsName(labels: Iterable<string>): string {
-  const have = new Set([...labels].map(labelPlain));
-  if (!have.has('TS‡') && ![...have].some((s) => /^TS\d*‡$/.test(s))) return 'TS‡';
-  for (let k = 1; k <= 99; k++) if (!have.has(`TS${k}‡`)) return `TS${k}‡`;
+  const have = new Set([...labels].map((l) => labelPlain(l).trim()));
+  // (a ‡ before a digit is a mark too: TS‡2 is the second transition state, so it takes the place of TS2‡)
+  if (!have.has('TS‡') && ![...have].some((s) => /^TS(\d*‡|‡\d+)$/.test(s))) return 'TS‡';
+  for (let k = 1; k <= 99; k++) if (!have.has(`TS${k}‡`) && !have.has(`TS‡${k}`)) return `TS${k}‡`;
   return 'TS‡';
 }
 
@@ -721,7 +723,7 @@ const dashLook = (dash: EnergyDash): Partial<Shape> => (dash === 'dotted' ? { da
 export function bracketText(d: Pick<EnergyData, 'quantity'>, a: EnergyPoint, b: EnergyPoint, fmt: (g: number) => string): string {
   const q = d.quantity.replace(/[‡]$|\^‡$/, '');
   const up = b.g! > a.g!;
-  const ts = up && isTsLabel(b.label);
+  const ts = up && isTsLabel(b.label, b.rich);
   return `${q}${ts ? '^‡' : ''} = ${fmt(b.g! - a.g!)}`;
 }
 
@@ -836,7 +838,7 @@ export function energyPlotGeometry(d: EnergyData, at: Vec, L: number): EnergyPlo
     const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
     const pathPts = shown.map(({ q, k }, i): EnergyHitPoint => {
       const interiorMax = i > 0 && i + 1 < shown.length && q.g! > shown[i - 1].q.g! && q.g! > shown[i + 1].q.g!;
-      const isPeak = isTsLabel(q.label) || interiorMax;
+      const isPeak = isTsLabel(q.label, q.rich) || interiorMax;
       return { path: pi, col: k, x: cols[k] ?? at.x + (k + 0.5) * (d.w / n), y: yOf(q.g!), g: q.g!, label: q.label, isPeak };
     });
     points.push(...pathPts);

@@ -2,7 +2,7 @@ Fixed: Canvas: a picture, table or holder that is stuck to a structure and is mo
 Fixed: Canvas: the Arrow tool follows the Shift key while you drag, so pressing Shift and letting go in the middle no longer leaves the arrow branching; Shift held when you press still branches.
 Fixed: Canvas: Animate Reaction keeps what Edit Pairing needs for a 3-D turn step whose first measurement fails, so pairing it again in Edit Pairing can measure it afresh instead of staying flat.
 Fixed: Canvas: a double bond's dashed, bold or hashed second line is dropped when the bond is given another order by any command (circling a ring, Kekulé, electron pushing), so it does not come back when the bond is made double again.
-Fixed: Canvas: dragging the plain Double bond tool from atom to atom along a dashed double bond now draws it plain, as clicking it does.
+Fixed: Canvas: dragging the plain Double bond tool along a dashed double bond and letting go short of its far atom now draws it plain, as clicking it does.
 Fixed: Canvas: in the Energy Diagram window, the Transition State button now finds and removes a mark that is set as a superscript (TS^{‡}_{a}), and no longer takes a ‡ inside a name for one.
 Fixed: Canvas: new transition states in an Energy Diagram are named TS1‡, TS2‡ and so on when TS‡ is already there, even when it is stored with the ‡ raised.
 Fixed: Canvas: Join no longer leaves an Animate Reaction shift or slide that names one atom twice after two atoms become one.

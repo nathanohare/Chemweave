@@ -88,7 +88,10 @@ export function tidyTurnMorph(doc: Doc, before: ReadonlyMap<string, unknown>): n
     const holder = turnHolder(doc, frag);
     if (holder === undefined || holder === j.from) { tidy(); continue; }
     if (j.from !== undefined) doc.updateAtom(j.from, { turnMorph: undefined });
-    doc.updateAtom(holder, { turnMorph: pruned ? live : j.m });
+    // (nothing left to keep: the holder, which may have a pairing of its own, is not written to)
+    const keep = pruned ? live : j.m;
+    if (!keep) continue;
+    doc.updateAtom(holder, { turnMorph: keep });
     moved++;
   }
   return moved;
