@@ -4,6 +4,7 @@
 // page breaks, tabs, tables, pictures (PNG and JPEG), footnotes and the page's size and margins.
 // What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
 
+import { addUnique } from './add-unique';
 import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { placeholderPicture } from './picture-placeholder';
 import * as rt from '../richtext';
@@ -11,7 +12,7 @@ import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
-import { COMPOUND, emptyContents, fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, emptyContents, fieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -31,10 +32,10 @@ import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
-import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
-import { SEQ_HIDDEN_TEXT, seqShowsOther, type FieldObj } from '../document/fields';
+import { seqShowsOther, type FieldObj } from '../document/fields';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -159,7 +160,7 @@ interface Field {
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean };
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
-  seq?: { name: string; placed: boolean; /** Counted but shown as nothing (a \\h field, or one whose result is hidden text). */ hid?: boolean; /** The switches as written. */ switches: string; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
+  seq?: { name: string; placed: boolean; /** Counted but shown as nothing (a \\h field, or one whose result is hidden text). */ hid?: boolean; /** The number the hidden result cached, which a later \\s or \\r reads. */ cache?: string; /** The switches as written. */ switches: string; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
@@ -366,6 +367,13 @@ class RtfReader {
   /** A paragraph was begun (\\pard) since the last \\par or the end of a row: a \\sect after it ends an empty paragraph of a file saved here, and after a table's last \\row it ends none. */
   private pardBegun = false;
   /**
+   * A row ended with no paragraph since: a \\pard right after it is not a paragraph begun (files saved by an earlier build ended each table with
+   * `\\pard\\plain ` before \\sect) unless it carries paragraph settings, as the paragraph of a file saved now does (\\ql...).
+   */
+  private pardAfterRow = false;
+  /** A \\pard met right after a row (see pardAfterRow), with no paragraph ended since. */
+  private pardRowSeen = false;
+  /**
    * Each section's headers and footers, Different First Page (\\titlepg), page numbers and how it
    * starts, as read: the first section's are the document's, each later one's (after a \\sect) its
    * own section break's. Different Odd & Even Pages (\\facingp) is the document's.
@@ -499,7 +507,7 @@ class RtfReader {
     const parent = this.stack[this.stack.length - 1]?.dest;
     if (d === 'leveltxt' && parent !== 'leveltxt') this.endLevelText();
     if (d === 'fonttbl' && parent === 'fonttbl' && this.name) this.endFont();
-    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm && !this.marks.includes(nm)) this.marks.push(nm); }
+    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm) addUnique(this.marks, nm); }
     if (d === 'listtxt' && parent !== 'listtxt') this.pendingText = this.listText;
     if (d === 'colortbl') return;
     // (a style's entry ends at its own group's end, not at a group inside it)
@@ -644,13 +652,13 @@ class RtfReader {
     }
     if (d === 'fldinst') { if (this.field) this.field.inst += t; return; }
     // (hidden text isn't shown; a caption number whose result is hidden still counts, shown as nothing, as Word counts it)
-    if (this.st.hidden) { if (this.field?.seq) this.field.seq.hid = true; return; }
+    if (this.st.hidden) { const hs = this.field?.seq; if (hs) { hs.hid = true; hs.cache = (hs.cache ?? '') + t; } return; }
     const pg = this.field?.page;
     if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code); } return; }
     const sq = this.field?.seq;
     if (sq) {
       // (a hidden \\h field's result isn't shown: it is put in at the field's end, as a count only)
-      if (sq.hid && sq.switches && /\\h\b/i.test(sq.switches)) return;
+      if (sq.hid && sq.switches && /\\h\b/i.test(sq.switches)) { sq.cache = (sq.cache ?? '') + t; return; }
       if (sq.kept) sq.kept.text += t;
       if (!sq.placed && t.trim()) { sq.placed = true; this.place(sq.kept ?? { kind: 'seq', name: sq.name }, this.look()); }
       return;
@@ -675,7 +683,7 @@ class RtfReader {
 
   /** The object a caption number field ends as: this program's number, one kept as Word had it, or (hidden) one that counts and shows nothing. */
   private seqObject(sq: NonNullable<Field['seq']>, hiddenNow: boolean): Extract<DocObject, { kind: 'seq' }> {
-    if (sq.hid || hiddenNow) return { kind: 'seq', name: sq.name, switches: sq.switches, text: SEQ_HIDDEN_TEXT };
+    if (sq.hid || hiddenNow) return { kind: 'seq', name: sq.name, switches: sq.switches, text: (sq.cache ?? '').trim(), hidden: true };
     return sq.kept ?? { kind: 'seq', name: sq.name };
   }
 
@@ -761,6 +769,8 @@ class RtfReader {
   private par(soft = false): void {
     if (this.st.dest !== 'text') return;
     this.pardBegun = false;
+    this.pardAfterRow = false;
+    this.pardRowSeen = false;
     if (this.note && !this.hfCell()) {
       this.flushHfTable(true);
       this.note.runs.push({ ...this.look(), text: '\n' });
@@ -1051,12 +1061,16 @@ class RtfReader {
       // a page break after a table goes before the next paragraph, so the table is closed first
       // (in a note, a text box or a table cell it ends the paragraph but starts no page of the body: like \sect)
       case 'page': if (st.dest === 'text') { this.settleMaybe(); if (this.paraHasText()) this.par(); if (!this.ps.intbl) this.flushTable(); if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
+      // a column break ends its paragraph (no column break is kept: the text after it is a paragraph of its own, not joined to the text before)
+      case 'column': if (st.dest === 'text') { this.settleMaybe(); if (this.paraHasText()) this.par(); } return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
+        // (in a note or a table cell it ends the paragraph and starts no section, as \page starts no page there)
+        if (st.dest === 'text' && (this.note || this.ps.intbl)) { this.settleMaybe(); if (this.paraHasText()) this.par(); return; }
         if (st.dest === 'text' && !this.note) this.settleMaybe();
         if (st.dest === 'text' && !this.note && !this.ps.intbl) {
           // (a file saved here ends an empty paragraph before a section break with \\sect alone, as it ends the others: that paragraph is kept; another program's \\sect after text only ends its paragraph)
-          if (this.b.hasText || (this.own && this.pardBegun)) this.par();
+          if (this.b.hasText || (this.own && (this.pardBegun || (this.pardRowSeen && Object.keys(this.ps).some((k) => k !== 'intbl'))))) this.par();
           // (a line break just before it ends nothing more: the section's first paragraph is not a continuation of the line)
           else this.soft = false;
           this.flushTable();
@@ -1079,7 +1093,7 @@ class RtfReader {
       case 'sbkeven': if (this.laterSect) this.sec.kind = 'evenPage'; return;
       case 'sbkodd': if (this.laterSect) this.sec.kind = 'oddPage'; return;
       case 'sbkpage': if (this.laterSect) this.sec.kind = 'nextPage'; return;
-      case 'pard': this.ps = { intbl: undefined }; this.pardBegun = true; return;
+      case 'pard': this.ps = { intbl: undefined }; this.pardBegun = !this.pardAfterRow; this.pardRowSeen = this.pardAfterRow; return;
       case 'ql': this.ps.align = 'left'; return;
       case 'qc': this.ps.align = 'center'; return;
       case 'qr': this.ps.align = 'right'; return;
@@ -1587,6 +1601,8 @@ class RtfReader {
     // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
     this.ps.intbl = undefined;
     this.pardBegun = false;
+    this.pardAfterRow = true;
+    this.pardRowSeen = false;
     // (only those saved in a cell: each row's end costs no more however deep the groups are)
     for (const k of this.intblAt) { const p = this.psStack[k]; if (p) p.intbl = undefined; }
     this.intblAt.length = 0;
@@ -1734,6 +1750,9 @@ export interface RtfDeps {
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
   cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
+  /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a NUMPAGES field shows in the saved file; 1 when not laid out). */
+  pages?: string[];
+  pageCount?: number;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -1805,7 +1824,9 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // headers and footers as in the body; a changed paragraph mark or object, and formatting changes, which
   // aren't written, are accepted, and said so
   const settled = acceptUnkept(t, (r, ch) => r.obj === undefined && ch !== '\n');
-  t = settled.t;
+  // (only the objects the text still uses, and a compound number whose own mention was deleted made real in the first one left, as docx-write does: a
+  // reference to a number no longer in the text is not a REF to a bookmark that is never written)
+  t = pruneObjects(settled.t);
   if (settled.accepted) deps.warn?.(RTF_CHANGES_NOTE);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
@@ -1820,7 +1841,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
 }
 
 /** A list being written: each separate list (numbering that goes on past nothing) has its own number in the list table. */
-interface ListInst { no: number; kind: 'bullet' | 'number'; scheme?: string; levels: Map<number, { kind: 'bullet' | 'number'; bullet?: string; start: number }> }
+interface ListInst { no: number; /** The list a nested item of another kind was split from, which the next item at a level above the split carries on, and the level it was split at. */ outer?: ListInst; splitLevel?: number; kind: 'bullet' | 'number'; scheme?: string; levels: Map<number, { kind: 'bullet' | 'number'; bullet?: string; start: number }> }
 
 /** A text box's paragraphs start from this, not the document's Normal style: left, with no space round them. */
 const BOX_STYLE = { align: 'left' as Justify, spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, keepNext: false };
@@ -1887,10 +1908,16 @@ class RtfWriter {
   /** Caption numbers whose bookmark paragraph() has started and the number's field has not yet ended, and those done. */
   private refOpen = new Set<number>();
   private refDone = new Set<number>();
+  /** The count each caption number reached (a hidden one with no cached number is written as this). */
+  private seqCounts = new Map<number, number>();
   private isCompound(id: number): boolean { const o = this.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND; }
 
+  /** How many pages the text has as laid out: what a header's or footer's NUMPAGES field shows (1 when not laid out). */
+  private pageTotal = 1;
+
   constructor(private t: DocText, private deps: RtfDeps) {
-    this.fields = fieldTexts(t);
+    this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
+    this.fields = fieldTexts(t, undefined, this.pageTotal, undefined, this.seqCounts);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
@@ -1906,6 +1933,23 @@ class RtfWriter {
     note(flatRuns(t));
     for (const o of Object.values(t.objects)) if (o.kind === 'field' && o.target) this.usedMarks.add(o.target.toLowerCase());
     for (const b of Object.values(t.hf.bodies ?? {})) note(b?.runs ?? []);
+  }
+
+  /** The bookmark name of each caption number a reference points at (see markOf). */
+  private refNames = new Map<number, string>();
+
+  /**
+   * The bookmark a caption number a reference points at is written in: the name docx-write.ts gives it (refMark), unless a bookmark kept for a link
+   * (one of this program's own earlier naming, a caption's of another number now) has it, when it is a name nothing else here has.
+   */
+  private markOf(id: number): string {
+    let name = this.refNames.get(id);
+    if (name === undefined) {
+      name = refMark(id);
+      for (let k = 1; this.usedMarks.has(name.toLowerCase()); k++) name = `_Ref${k}${100000000 + id}`;
+      this.refNames.set(id, name);
+    }
+    return name;
   }
 
   private font(f: string): number {
@@ -1978,10 +2022,19 @@ class RtfWriter {
       if (m.marker === null) return { no: 0, marker: null };
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
       const scheme = ps.list === 'number' ? ps.scheme ?? '' : undefined;
-      // (a bullet other than the one this list has at the level starts a list of its own: a level has one bullet in the list table, which every item at it shows)
-      const other = !!cur && ps.list === 'bullet' && cur.levels.get(level)?.kind === 'bullet' && cur.levels.get(level)?.bullet !== m.marker;
+      // (an item at a level above such a split carries on the list it was split from: 1, bullet, bullet, 2; 1, a, bullet, bullet, b, 2)
+      if (cur?.outer && level < (cur.splitLevel ?? 0)) {
+        const o = cur.outer, at = o.levels.get(level);
+        const fits = level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? '')))
+          : !at || (at.kind === ps.list && (ps.list !== 'bullet' || at.bullet === m.marker));
+        if (fits) cur = o;
+      }
+      // (a level has one kind of item, and one bullet, in the list table, which every item at it shows: another kind or bullet starts a list of its own)
+      const at = cur?.levels.get(level);
+      const other = !!cur && !!at && (at.kind !== ps.list || (ps.list === 'bullet' && at.bullet !== m.marker));
       if (!cur || other || (level === 0 && (cur.kind !== ps.list || (ps.list === 'number' && (m.start || scheme !== (cur.scheme ?? '')))))) {
-        cur = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map() };
+        const from = other && level > 0 && cur ? cur.outer ?? cur : undefined;
+        cur = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map(), outer: from, splitLevel: from ? level : undefined };
         this.lists.push(cur);
       }
       if (!cur.levels.has(level)) cur.levels.set(level, { kind: ps.list, bullet: ps.list === 'bullet' ? m.marker : undefined, start: ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 && ps.startAt !== 1 ? Math.round(ps.startAt) : 1 });
@@ -2181,7 +2234,7 @@ class RtfWriter {
     if (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages')) {
       // (the page number in the document's format, i, ii, iii and the like: shown so, as odt.ts shows it)
       const fmt = o.code === 'page' && this.pageFormat && this.pageFormat !== 'decimal' ? this.pageFormat : null;
-      const raw = shown || '1';
+      const raw = shown || (o.code === 'numpages' ? String(this.pageTotal) : '1');
       const text = fmt && /^\d+$/.test(raw) ? formatNumber(Number(raw), fmt) : raw;
       return this.field(o.code === 'page' ? ` PAGE ${this.pageSwitch()}` : ' NUMPAGES ', this.run({ ...r, obj: undefined, text }));
     }
@@ -2189,11 +2242,14 @@ class RtfWriter {
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
       // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
-      const seq = this.field(` SEQ ${name} ${o.switches !== undefined ? `${o.switches} ` : '\\* ARABIC \\* CHARFORMAT '}`, this.run({ ...r, obj: undefined, text: shown ?? '' }));
+      // (a hidden one, which Word counts but does not show: its cached number as the result, in hidden text (\\v) so Update Field keeps it hidden)
+      const result = this.run({ ...r, obj: undefined, text: (o.hidden ? o.text || String(this.seqCounts.get(id) ?? '') : shown) ?? '' });
+      const field = this.field(` SEQ ${name} ${o.switches !== undefined ? `${o.switches} ` : '\\* ARABIC \\* CHARFORMAT '}`, result);
+      const seq = o.hidden ? `{\\v ${field}}` : field;
       if (!this.refTargets.has(id)) return seq;
       // (one a cross-reference points at is in a bookmark, the name docx-write.ts gives it: RTF 1.9.1, Bookmarks; the caption's own, which
       // paragraph() started before its label, ends here; a compound's number, or one with no caption paragraph start, is bookmarked alone)
-      const mark = refMark(id);
+      const mark = this.markOf(id);
       if (this.refOpen.delete(id)) { this.refDone.add(id); return `${seq}{\\*\\bkmkend ${mark}}`; }
       if (this.refDone.has(id) || this.marksWritten.has(mark.toLowerCase())) return seq;
       this.marksWritten.add(mark.toLowerCase());
@@ -2201,7 +2257,7 @@ class RtfWriter {
     }
     // a cross-reference to a caption number: Word's REF field to that bookmark, showing the text it shows here
     if (o.kind === 'ref' && this.refTargets.has(o.target)) {
-      return this.field(` REF ${refMark(o.target)} \\h \\* CHARFORMAT `, this.run({ ...r, obj: undefined, text: shown ?? '' }));
+      return this.field(` REF ${this.markOf(o.target)} \\h \\* CHARFORMAT `, this.run({ ...r, obj: undefined, text: shown ?? '' }));
     }
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)
@@ -2350,10 +2406,30 @@ class RtfWriter {
     const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, inTable, li.no, box);
     // a caption a cross-reference points at: its bookmark starts here, before the label, and ends after the number (as docx-write.ts does), so
     // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
-    const target = rs.find((r) => r.obj !== undefined && this.refTargets.has(r.obj) && !this.isCompound(r.obj) && !this.refOpen.has(r.obj) && !this.refDone.has(r.obj) && !this.marksWritten.has(refMark(r.obj).toLowerCase()))?.obj;
-    let open = '';
-    if (target !== undefined) { this.refOpen.add(target); open = `{\\*\\bkmkstart ${refMark(target)}}`; this.marksWritten.add(refMark(target).toLowerCase()); }
+    const open = this.refStarts(rs);
     return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+  }
+
+  /**
+   * The bookmarks of the captions a cross-reference points at, started at the start of a line (a paragraph's first, or one after a line break) for
+   * each caption number in it, ended by object() after its number: the label and the number, as REF shows them (a second number in the line has
+   * the line's text before it too, as the reference's own text has it).
+   */
+  private refStarts(rs: TextRun[]): string {
+    let open = '';
+    for (const r of rs) {
+      const id = r.obj;
+      if (id === undefined || !this.refTargets.has(id) || this.isCompound(id) || this.refOpen.has(id) || this.refDone.has(id) || this.marksWritten.has(this.markOf(id).toLowerCase())) continue;
+      this.refOpen.add(id);
+      this.marksWritten.add(this.markOf(id).toLowerCase());
+      open += `{\\*\\bkmkstart ${this.markOf(id)}}`;
+    }
+    return open;
+  }
+
+  /** A table's paragraph's bookmarks (moved onto it as a file was read), written just before the table, empty, so links to them still find it. */
+  private tableMarks(ps: ParaStyle): string {
+    return this.namedMarks(ps).map((m) => `{\\*\\bkmkstart ${rtfText(m)}}{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
@@ -2365,8 +2441,8 @@ class RtfWriter {
   private namedMarks(ps: ParaStyle, own?: string): string[] {
     return (ps.marks ?? []).filter((m) => {
       if (!m || this.marksWritten.has(m.toLowerCase())) return false;
-      // (a caption mark of this program's own naming, read back from an earlier save: written fresh round the caption where one is pointed at, else not at all)
-      if (/^_Ref1000\d{5}$/i.test(m)) return false;
+      // (a caption mark of this program's own naming, read back from an earlier save: written fresh round the caption where one is pointed at, else not at all, unless a link here goes to it)
+      if (/^_Ref1000\d{5}$/i.test(m) && !this.usedMarks.has(m.toLowerCase())) return false;
       if (m !== own && (this.freshMarks.has(m) || (/^_Toc/i.test(m) && !this.usedMarks.has(m.toLowerCase())))) return false;
       this.marksWritten.add(m.toLowerCase());
       return true;
@@ -2546,7 +2622,7 @@ class RtfWriter {
         const rs = runsOf[p], li = at(p);
         const only = rs.filter((r) => r.text);
         const tb = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-        if (tb?.kind === 'table') { out += await this.table(tb.table); continue; }
+        if (tb?.kind === 'table') { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
         out += `${await this.paragraph(paras[p], rs, li)}\\par `;
       }
       return out;
@@ -2583,7 +2659,7 @@ class RtfWriter {
       const li = at(p);
       // a table is a paragraph of its own
       const tb = tableAt(p);
-      if (tb) { out += await this.table(tb.table); continue; }
+      if (tb) { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
       out += `${await this.lines(g, runsOf, paras, li, at, false, false, ownOf)}\\par\n`;
     }
     return out;
@@ -2610,7 +2686,7 @@ class RtfWriter {
       const [qs, qOwn] = withOwn(q);
       const named = this.namedMarks(qs, qOwn);
       // (each line's own index entries and marked citations too, as paragraph() writes the first's)
-      out += '\\line ' + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+      out += '\\line ' + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs) + this.refStarts(runsOf[q] ?? []) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
     }
     return out;
   }

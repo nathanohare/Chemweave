@@ -362,13 +362,29 @@ export function linkOfFormula(input: string | undefined): string | null {
 
 // ------------------------------------------------------------------ links in Office files
 
+/** The text with each lone surrogate half (one with no partner) made U+FFFD, so it can be encoded. */
+function wellFormed(text: string): string {
+  let out = '', from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { i++; continue; }
+    } else if (c < 0xdc00 || c > 0xdfff) continue;
+    out += text.slice(from, i) + '\uFFFD';
+    from = i + 1;
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
 /**
  * A link as an Office file's relationship target: web and e-mail addresses as they are, a file
  * as a file: address (a path on its own stays relative to the file, with forward slashes).
  */
 export function officeTarget(link: string): string {
   if (linkKind(link) !== 'file' || /^file:/i.test(link)) return link;
-  const enc = (p: string) => encodeURI(p.replace(/\\/g, '/')).replace(/#/g, '%23');
+  // (a lone surrogate half, from a damaged file, has no UTF-8 form: encodeURI throws on it, so it is read as the replacement character)
+  const enc = (p: string) => encodeURI(wellFormed(p.replace(/\\/g, '/'))).replace(/#/g, '%23');
   if (/^[a-z]:[\\/]/i.test(link)) return `file:///${enc(link)}`;
   if (/^\\\\/.test(link)) return `file:${enc(link)}`;
   if (link.startsWith('/')) return `file://${enc(link)}`;
