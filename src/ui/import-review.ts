@@ -126,6 +126,9 @@ export function openReview(o: ReviewOptions): void {
     smiles.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.preventDefault();
+      // (Enter after a reading that failed or read nothing: the SMILES the box still shows is the
+      // person's to check again, so it is checked, unlike on Place, where it isn't a new correction)
+      if ((!row.checked || row.checked.smiles === null) && !busy(row) && row.typedText === row.smiles.value.trim()) row.typedText = undefined;
       commit(row);
     });
     // (a correction typed and left, without Enter, counts too: on leaving the box, and before Place)
@@ -240,19 +243,22 @@ export function openReview(o: ReviewOptions): void {
   async function readRow(row: Row, read: (p: Pixels) => Promise<ReadResult>): Promise<void> {
     row.out.textContent = 'Reading…';
     if (row.aiButton) row.aiButton.disabled = true;
-    // (a new reading: the same SMILES typed again afterwards is a new correction)
-    row.typedText = undefined;
+    // The previous reading is not a new correction if this read fails or finds nothing.
+    // Keep the box editable, including while the new reading is being checked.
+    const boxThen = row.smiles.value;
+    row.typedText = boxThen.trim();
     row.failed = false;
     const gen = ++row.gen;
     count();
-    // (the box as the reading begins: typing in it while the picture is read is kept)
-    const boxThen = row.smiles.value;
     try {
       const r = await read(row.found.pixels);
       if (!closed && row.gen === gen) {
         await show(row, r, read === o.alt?.read, gen, boxThen);
         // (a reading asked for after a SMILES was typed replaces it: the row is no longer the person's own)
-        if (row.gen === gen && row.result === r) row.typed = false;
+        if (row.gen === gen && row.result === r) {
+          row.typed = false;
+          if (row.checked?.smiles !== null) row.typedText = undefined;
+        }
       }
     } catch (e) {
       if (!closed && row.gen === gen) failed(row, e);

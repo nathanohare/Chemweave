@@ -77,7 +77,8 @@ export function isDecimalCommaNumber(s: string): boolean {
 
 /** Text made only of digits, separators and spaces, optionally signed (plus, hyphen, minus sign, en dash). */
 export function looksNumeric(s: string): boolean {
-  return /^[+\-−–]?[\d.,\s]+$/.test(s);
+  // (with a power of ten after it, as a program or a spreadsheet writes a small or large value: "1e-3", "2.5E+4")
+  return /^[+\-−–]?[\d.,\s]+(?:[eE][+\-−–]?\d+)?$/.test(s);
 }
 
 /**
@@ -253,6 +254,20 @@ export function convertTypedUnit(t: string, to: string): string | null {
   // (Number drops the zeros toPrecision leaves, and writes 0.0000123 as 0.0000123, not 1.23e-5)
   const n = Number((v * (toK / from)).toPrecision(6));
   return `${Object.is(n, -0) ? 0 : n} ${to}`;
+}
+
+/**
+ * An energy as typed, in `unit`: a value typed with another of the units the window reads ("52 kJ/mol"
+ * in a diagram in kcal/mol) is converted, so that it is drawn and kept rather than dropped; null for
+ * what is no number.
+ */
+export function energyIn(t: string, unit: string): number | null {
+  const bare = numberText(t);
+  if (bare?.unit && bare.unit !== unit) {
+    const v = energyNumber(t), from = PER_HARTREE[bare.unit], to = PER_HARTREE[unit];
+    return v !== null && from && to ? v * (to / from) : null;
+  }
+  return energyNumber(t, unit);
 }
 
 /**
@@ -531,6 +546,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     // (a unit typed after a number must be the diagram's: see energyNumber)
     const num = (t: string): number | null => energyNumber(t, form.querySelector<HTMLSelectElement>('select[name=unit]')?.value);
+    // (an energy typed with another unit the window reads is converted to the diagram's: see energyIn)
+    const energy = (t: string): number | null => energyIn(t, form.querySelector<HTMLSelectElement>('select[name=unit]')?.value ?? 'kcal/mol');
     let brackets: EnergyBracket[] = editing?.brackets ? editing.brackets.map((b) => ({ ...b })) : [];
     let barrierX: number | undefined = editing?.barrierX;
     let overallX: number | undefined = editing?.overallX;
@@ -944,7 +961,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     const formatSpanLabel = (b: EnergyBracket): string => {
       const name = (k: number, j: number) => rows[k]?.[j]?.label || rows[k]?.find((c) => c.label)?.label || `species ${k + 1}`;
-      const g = (k: number) => num(rows[k]?.[b.path]?.g ?? '');
+      const g = (k: number) => energy(rows[k]?.[b.path]?.g ?? '');
       const a = g(b.from), z = g(b.to);
       if (a === null || z === null || b.from === b.to) return 'Select two species with energies';
       const digits = Math.max(0, Math.min(3, Math.round(Number($<HTMLInputElement>('input[name=digits]').value)) || 0));
@@ -1003,7 +1020,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           read();
           lastJ = j;
           if (rows[activeCol]?.[j]?.g === '') {
-            const firstFinite = rows.findIndex((r) => num(r[j]?.g ?? '') !== null);
+            const firstFinite = rows.findIndex((r) => energy(r[j]?.g ?? '') !== null);
             if (firstFinite >= 0) activeCol = firstFinite;
           }
           lastName = { i: activeCol, j: lastJ };
@@ -1284,7 +1301,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     selEnergyInput.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        const curVal = num(selEnergyInput.value) ?? 0;
+        const curVal = energy(selEnergyInput.value) ?? 0;
         const step = e.shiftKey ? 0.1 : 0.5;
         const nextVal = Math.round((curVal + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
         selEnergyInput.value = String(nextVal);
@@ -1345,7 +1362,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         points: rows.map((r) => ({
           label: (r[j]?.label ?? '').trim(),
           ...(r[j]?.rich && (r[j]?.label ?? '').trim() ? { rich: r[j].rich } : {}),
-          g: num(r[j]?.g ?? ''),
+          g: energy(r[j]?.g ?? ''),
           ...(r[j]?.eh !== undefined ? { eh: r[j].eh } : {}),
           ...(r[j]?.geom ? { geom: r[j].geom } : {}),
           ...(r[j]?.ehs ? { ehs: r[j].ehs } : {}),
@@ -1903,7 +1920,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         rows.push(paths.map(() => ({ label: '', g: '' })));
         xs.push('');
       }
-      const isNumericCell = (s: string) => s === '' || (num(s) !== null && looksNumeric(numberText(s)?.text ?? s));
+      const isNumericCell = (s: string) => s === '' || (energy(s) !== null && looksNumeric(numberText(s)?.text ?? s));
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
@@ -2299,6 +2316,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       ro.observe(stageWrap);
     }
 
+    /** The unreadable energies the last click of Insert warned about (a second click with the same ones draws without them). */
+    let unreadWarned = '';
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       await ensureFlat();
@@ -2309,6 +2328,19 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         n.setAttribute('role', 'status');
         n.textContent = 'Type an energy for at least one species to draw the diagram.';
         selEnergyInput.focus();
+        return;
+      }
+      // an energy typed that can't be read would be left out of the diagram: said once, and a second
+      // click draws it without them (a warning, not a stop)
+      const unread = [...new Set(rows.flat().map((c) => (c?.g ?? '').trim()).filter((t) => t && energy(t) === null))];
+      const key = unread.join('\n');
+      if (unread.length && key !== unreadWarned) {
+        unreadWarned = key;
+        const n = $<HTMLParagraphElement>('.energy-import-note');
+        n.hidden = false;
+        n.setAttribute('role', 'status');
+        const shown = unread.slice(0, 3).map((t) => `“${t.length > 20 ? `${t.slice(0, 20)}…` : t}”`).join(', ') + (unread.length > 3 ? ` and ${unread.length - 3} more` : '');
+        n.textContent = `${unread.length === 1 ? 'An energy isn\'t a number' : 'Some energies aren\'t numbers'} (${shown}), so ${unread.length === 1 ? 'that species is' : 'those species are'} left out. Correct ${unread.length === 1 ? 'it' : 'them'}, or click ${editing ? 'Redraw' : 'Insert'} again to draw without ${unread.length === 1 ? 'it' : 'them'}.`;
         return;
       }
       const { style, values, digits, axis, yLabel, xLabel, barrier, overall, quantity, unit } = out;

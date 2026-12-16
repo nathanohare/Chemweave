@@ -31,6 +31,27 @@ function editedDuringFirstSave(ws: Workspace) {
 }
 
 describe('Closing after Save', () => {
+  it('asks about cell typing that began while an existing save was finishing', async () => {
+    const ws = workspace();
+    const tab = ws.newSheet();
+    const state = ws as unknown as { hooks: WorkspaceHooks; writing: Map<Tab, Promise<unknown>> };
+    let pending = false;
+    state.hooks.closing = () => {
+      if (!pending) return;
+      pending = false;
+      tab.book!.edit('Type', () => tab.book!.sheet.setInput(0, 0, 'later'));
+    };
+    let finish!: () => void;
+    state.writing.set(tab, new Promise<void>((resolve) => { finish = resolve; }));
+    answers.length = 0; asked = 0;
+    const closing = ws.close(tab);
+    pending = true;
+    finish();
+    expect(await closing).toBe(false);
+    expect(asked).toBe(1);
+    expect(ws.tabs).toContain(tab);
+  });
+
   it('asks again when the tab was changed while it was being saved, rather than closing it', async () => {
     const ws = workspace();
     const a = ws.active;

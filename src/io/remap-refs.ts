@@ -32,6 +32,13 @@ export function remapFrames(doc: Doc, maps: IdMaps): void {
     const f = doc.shapes.get(id)?.frame;
     if (!f) continue;
     doc.updateShape(id, { frame: { ...f, atoms: keep(f.atoms, maps.atoms), captions: keep(f.captions, maps.captions), arrows: keep(f.arrows, maps.arrows), shapes: keep(f.shapes, maps.shapes) } });
+    // (a Smart Scheme's record of the "+" and "−" marks it put on its text boxes names the copies)
+    const sm = doc.shapes.get(id)?.smart;
+    if (sm?.marked) {
+      const { marked, ...rest } = sm;
+      const now = keep(marked, maps.captions);
+      doc.updateShape(id, { smart: now.length ? { ...rest, marked: now } : rest });
+    }
     // a Newman projection copied with its structure follows the copy; copied alone it lets go
     const d = doc.shapes.get(id)?.newman;
     if (d?.link) {

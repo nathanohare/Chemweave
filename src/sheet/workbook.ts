@@ -3971,9 +3971,9 @@ export class Workbook {
   }
 
   /** A formula written for cell `home`, worked out as if moved to (row, col) of a sheet (conditional formatting's formula rules). */
-  formulaAt(s: Sheet, formula: string, home: { row: number; col: number }, row: number, col: number): Value {
+  formulaAt(s: Sheet, formula: string | Node, home: { row: number; col: number }, row: number, col: number): Value {
     // read once, then moved as a tree for each cell
-    const tree = this.parse(formula.startsWith('=') ? formula : '=' + formula);
+    const tree = typeof formula === 'string' ? this.parse(formula.startsWith('=') ? formula : '=' + formula) : formula;
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
