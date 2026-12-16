@@ -427,6 +427,12 @@ function markCrowded(doc: Doc, frameId: number, read: SmartRead, meshes?: [numbe
   const frame = doc.shapes.get(frameId);
   const marked = new Set(frame?.smart?.marked ?? []);
   const was = [...marked].join(',');
+  // (a mark taken off by hand is no longer the scheme's: a sign typed there later is the user's)
+  for (const id of marked) {
+    const c = doc.captions.get(id);
+    const t = c ? plainText(c.runs) : '';
+    if (!t.startsWith('+ ') && !t.startsWith('− ')) marked.delete(id);
+  }
   const crowd = net ? crowdedLinks(net.loops.map((lp) => ({ nodes: lp.slots, links: lp.links })), net.joins) : new Set<number>();
   for (const pair of meshes ?? []) read.links.forEach((l, k) => { if (pair.includes(l.arrow.id)) crowd.add(k); });
   const mark = (its: Item[], sign: '+ ' | '− ', on: boolean) => {
@@ -632,30 +638,49 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
 }
 
 /** A step's roles, joining slot `a` to slot `b`, with its conditions. */
-function roles(a: Slot, b: Slot, l: (Pick<SmartLink, 'above' | 'below' | 'inside' | 'plusses'> & { arrow?: Arrow }) | null): StepRoles {
+function roles(a: Slot, b: Slot, l: (Pick<SmartLink, 'above' | 'below' | 'inside' | 'plusses'> & { arrow?: Arrow }) | null, was?: StepParts): StepRoles {
   const refs = (its: Item[]) => its.map((it) => it.ref);
   // (a step that still joins the same species keeps its own part of each: a species list's slot can hold
-  // more than one step's species, B from A → B and B + C from B + C → D, and A → B must not become A → B + C)
+  // more than one step's species, B from A → B and B + C from B + C → D, and A → B must not become A → B + C;
+  // a step that takes over another step's end, as when a species is put in or taken out before that slot,
+  // takes that step's part of it, given as `was`)
   const names = (ref: string, it: Item) => it.ref === ref || (ref[0] === 'a' && it.atoms.includes(Number(ref.slice(1))));
-  const own = (was: string[] | undefined, slot: Slot) => {
-    if (!was?.length || !was.every((ref) => slot.items.some((it) => names(ref, it)))) return refs(slot.items);
-    return refs(slot.items.filter((it) => was.some((ref) => names(ref, it))));
+  const own = (slot: Slot, ...tries: (string[] | undefined)[]) => {
+    const fits = tries.find((t) => t?.length && t.every((ref) => slot.items.some((it) => names(ref, it))));
+    return fits ? refs(slot.items.filter((it) => fits.some((ref) => names(ref, it)))) : refs(slot.items);
   };
   const st = l?.arrow?.step;
   return {
-    reactants: own(st?.reactants, a), products: own(st?.products, b), above: refs(l?.above ?? []), below: refs(l?.below ?? []),
+    reactants: own(a, was?.reactants, st?.reactants), products: own(b, was?.products, st?.products), above: refs(l?.above ?? []), below: refs(l?.below ?? []),
     ...(l?.plusses.length ? { plusses: refs(l.plusses) } : {}), ...(l?.inside.length ? { inside: refs(l.inside) } : {}),
     ...(l?.arrow?.step?.reagentArrows !== undefined ? { reagentArrows: l.arrow.step.reagentArrows } : {}),
     manual: true,
   };
 }
 
+/** The starting materials and products a step had (to hand on to the step that takes over its end). */
+interface StepParts { reactants?: string[]; products?: string[] }
+
+/** Each slot's part in the steps it had, where it had one step in and one step out: what the step into it made and what the step out of it took. */
+function slotParts(read: SmartRead): Map<Slot, { made?: string[]; taken?: string[] }> {
+  const out = new Map<Slot, { made?: string[]; taken?: string[] }>();
+  read.slots.forEach((sl, k) => {
+    const ins = read.links.filter((l) => l.to === k), outs = read.links.filter((l) => l.from === k);
+    out.set(sl, { made: ins.length === 1 ? ins[0].arrow.step?.products : undefined, taken: outs.length === 1 ? outs[0].arrow.step?.reactants : undefined });
+  });
+  return out;
+}
+
 /** Join the slots up in this order with these arrows (arrow k from slot k to slot k + 1, round to the first for a cycle). */
-function relink(doc: Doc, slots: Slot[], links: (SmartLink | { arrow: Arrow; above: Item[]; below: Item[]; inside: Item[]; plusses: Item[] })[], closed: boolean): void {
+function relink(doc: Doc, slots: Slot[], links: (SmartLink | { arrow: Arrow; above: Item[]; below: Item[]; inside: Item[]; plusses: Item[] })[], closed: boolean, before: SmartRead): void {
   const n = slots.length;
+  // (a step that now leads into a slot takes the part of it the step that led there made, and one
+  // that leads out of it the part the step out of it took)
+  const parts = slotParts(before);
   links.forEach((l, k) => {
     if (k + 1 >= n && !closed) return;
-    doc.updateArrow(l.arrow.id, { step: roles(slots[k], slots[(k + 1) % n], l) });
+    const a = slots[k], b = slots[(k + 1) % n];
+    doc.updateArrow(l.arrow.id, { step: roles(a, b, l, { reactants: parts.get(a)?.taken, products: parts.get(b)?.made }) });
   });
 }
 
@@ -688,7 +713,7 @@ export function insertSlot(doc: Doc, m: Measure, frameId: number, after: number,
   const nextSlots = [...slots.slice(0, k + 1), newSlot, ...slots.slice(k + 1)];
   // before the first species, the new one comes first (a cycle's last step then leads to it)
   const nextLinks = k < 0 ? [blank, ...links] : links[k] ? [...links.slice(0, k + 1), blank, ...links.slice(k + 1)] : [...links, blank];
-  relink(doc, nextSlots, nextLinks, closed);
+  relink(doc, nextSlots, nextLinks, closed, read);
   const f = doc.shapes.get(frameId)!.frame!;
   doc.updateShape(frameId, { frame: { ...f, captions: [...f.captions, cap.id], arrows: [...f.arrows, arrow.id] } });
   arrangeSmart(doc, m, frameId);
@@ -712,9 +737,9 @@ function newSpecies(doc: Doc, m: Measure, at: Vec, text: string): Slot {
 }
 
 /** A new step arrow from slot a to slot b (straight for now: laying out gives it its place). */
-function newStep(doc: Doc, like: Arrow | undefined, a: Slot, b: Slot, extra: Partial<Arrow> = {}): Arrow {
+function newStep(doc: Doc, like: Arrow | undefined, a: Slot, b: Slot, extra: Partial<Arrow> = {}, was?: StepParts): Arrow {
   const p = mid(a.box), q = mid(b.box);
-  return doc.addArrow({ ...DEFAULT_LOOK, ...arrowLike(doc, like), sweep: 0, equilibrium: false, ...extra, tail: p, head: Math.hypot(q.x - p.x, q.y - p.y) > 1 ? q : { x: p.x + doc.style.bondLength, y: p.y }, step: roles(a, b, null) });
+  return doc.addArrow({ ...DEFAULT_LOOK, ...arrowLike(doc, like), sweep: 0, equilibrium: false, ...extra, tail: p, head: Math.hypot(q.x - p.x, q.y - p.y) > 1 ? q : { x: p.x + doc.style.bondLength, y: p.y }, step: roles(a, b, null, was) });
 }
 
 /** Add what was made to a Smart Scheme's frame. */
@@ -732,7 +757,7 @@ function insertOnStep(doc: Doc, m: Measure, frameId: number, read: SmartRead, li
   const fresh = newSpecies(doc, m, { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 }, text);
   // the step keeps its arrow and conditions as far as the new species; a new arrow goes on from there
   doc.updateArrow(l.arrow.id, { step: roles(a, fresh, l) });
-  const arrow = newStep(doc, read.links[0]?.arrow, fresh, b);
+  const arrow = newStep(doc, read.links[0]?.arrow, fresh, b, {}, { products: l.arrow.step?.products });
   intoFrame(doc, frameId, [fresh], [arrow]);
   arrangeSmart(doc, m, frameId, undefined, meshPairs(read));
   return fresh.caption!;
@@ -797,7 +822,7 @@ export function removeSlot(doc: Doc, m: Measure, frameId: number, k: number): bo
     const pairs = meshPairs(read)?.filter(([a, b]) => a !== drop.arrow.id && b !== drop.arrow.id);
     // the step out of it goes, and the step into it leads on to the next species (at the end of a branch its one step goes)
     dropSteps(doc, frameId, read, [drop], new Set([k]));
-    if (into && out) doc.updateArrow(into.arrow.id, { step: roles(read.slots[into.from], read.slots[out.to], into) });
+    if (into && out) doc.updateArrow(into.arrow.id, { step: roles(read.slots[into.from], read.slots[out.to], into, { products: out.arrow.step?.products }) });
     arrangeSmart(doc, m, frameId, undefined, pairs);
     return true;
   }
@@ -809,7 +834,7 @@ export function removeSlot(doc: Doc, m: Measure, frameId: number, k: number): bo
   dropSteps(doc, frameId, read, l ? [l] : [], new Set([k]));
   const nextSlots = slots.filter((_, i) => i !== k);
   const nextLinks = links.filter((_, i) => i !== drop);
-  relink(doc, nextSlots, nextLinks, closed);
+  relink(doc, nextSlots, nextLinks, closed, read);
   arrangeSmart(doc, m, frameId);
   return true;
 }
@@ -827,7 +852,8 @@ export function moveSlot(doc: Doc, m: Measure, frameId: number, from: number, to
     next.splice(run.indexOf(to), 0, from);
     const now = new Map(run.map((place, i) => [place, read.slots[next[i]]]));
     const slotAt = (i: number) => now.get(i) ?? read.slots[i];
-    for (const l of read.links) if (now.has(l.from) || now.has(l.to)) doc.updateArrow(l.arrow.id, { step: roles(slotAt(l.from), slotAt(l.to), l) });
+    const parts = slotParts(read);
+    for (const l of read.links) if (now.has(l.from) || now.has(l.to)) doc.updateArrow(l.arrow.id, { step: roles(slotAt(l.from), slotAt(l.to), l, { reactants: parts.get(slotAt(l.from))?.taken, products: parts.get(slotAt(l.to))?.made }) });
     arrangeSmart(doc, m, frameId, undefined, meshPairs(read));
     return true;
   }
@@ -835,7 +861,7 @@ export function moveSlot(doc: Doc, m: Measure, frameId: number, from: number, to
   const slots = [...read.slots];
   const [s] = slots.splice(from, 1);
   slots.splice(to, 0, s);
-  relink(doc, slots, read.links, read.closed);
+  relink(doc, slots, read.links, read.closed, read);
   arrangeSmart(doc, m, frameId);
   return true;
 }
@@ -950,6 +976,7 @@ export function slotToHolder(doc: Doc, m: Measure, frameId: number, k: number): 
   const shared = refUsedElsewhere(doc, 'c' + c.id, new Set(f.arrows));
   if (!shared) doc.removeCaption(c.id);
   doc.updateShape(frameId, { frame: { ...f, captions: f.captions.filter((x) => x !== c.id), shapes: [...f.shapes, sh.id] } });
+  // (an outside step naming the label goes on naming it, kept above, so only the scheme's steps change)
   swapRef(doc, frameId, 'c' + c.id, ['s' + sh.id]);
   arrangeSmart(doc, m, frameId);
   return sh.id;
@@ -968,7 +995,7 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
     const cap = doc.addCaption({ x: at.x, y: at.y, runs, justify: 'center' });
     doc.removeShape(sh.id);
     doc.updateShape(frameId, { frame: { ...f, shapes: f.shapes.filter((x) => x !== sh.id), captions: [...f.captions, cap.id] } });
-    swapRef(doc, frameId, 's' + sh.id, ['c' + cap.id]);
+    swapRefs(doc, frameId, new Set(['s' + sh.id]), ['c' + cap.id], new Set(['s' + sh.id]));
     arrangeSmart(doc, m, frameId);
     return cap.id;
   }
@@ -1064,7 +1091,8 @@ export function fillHolder(doc: Doc, m: Measure, holder: number, atoms: number[]
   if (!firsts.length) return false;
   doc.removeShape(holder);
   doc.updateShape(frameId, { frame: { ...f, shapes: f.shapes.filter((x) => x !== holder), atoms: [...f.atoms, ...firsts], captions: [...f.captions, ...captions] } });
-  swapRef(doc, frameId, 's' + holder, firsts.map((a) => 'a' + a));
+  // (a step outside the scheme that named the box names the structure too)
+  swapRefs(doc, frameId, new Set(['s' + holder]), firsts.map((a) => 'a' + a), new Set(['s' + holder]));
   if (arrange) arrangeSmart(doc, m, frameId);
   return true;
 }
@@ -1494,7 +1522,8 @@ export function reverseStep(doc: Doc, m: Measure, frameId: number, k: number): b
   const seen = new Set<number>();
   const reach = (i: number): boolean => { if (i === l.to) return true; if (seen.has(i)) return false; seen.add(i); return next.some((x, xi) => xi !== k && x.from === i && reach(x.to)); };
   if (reach(l.from)) return false;
-  doc.updateArrow(l.arrow.id, { step: roles(read.slots[l.to], read.slots[l.from], l) });
+  // (it now takes what it made and makes what it took)
+  doc.updateArrow(l.arrow.id, { step: roles(read.slots[l.to], read.slots[l.from], l, { reactants: l.arrow.step?.products, products: l.arrow.step?.reactants }) });
   arrangeSmart(doc, m, frameId);
   return true;
 }

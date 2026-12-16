@@ -24,9 +24,12 @@ import type { EnergyData } from '../src/design/energy';
 import { formulaOf } from '../src/ui/crystal-dialog';
 import { selectedGroup } from '../src/chem/group-smiles';
 import { plainMeasure } from '../src/chem/reaction';
-import { addLoop, cleanSmart, insertSlot, makeSmart, readSmart, setSlotStructure, setStepText, slotName } from '../src/chem/smart-scheme';
+import { addLoop, arrangeSmart, cleanSmart, fillHolder, holderToSlotText, insertSlot, makeSmart, moveSlot, readSmart, removeLoop, removeSlot, reverseStep, setSlotStructure, setStepText, slotName, slotToHolder } from '../src/chem/smart-scheme';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { plainText } from '../src/richtext';
+import { Deck } from '../src/deck/deck';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
 import type { Selection } from '../src/editor/arrange';
 
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -131,6 +134,11 @@ describe('a combo chart on a log axis', () => {
     const labels = chartLabels('combo', [['1', '5'], ['10', '5'], ['100', '5']].map((r, i) => [String(i + 1), ...r]), (c) => { c.y.log = true; });
     expect(labels).toContain('0.1');
   });
+  it('starts a histogram\'s log axis a power of ten below a bin of exactly one, so that bin shows', () => {
+    // bins of 1, 2 and 3 values: the bin of one would sit on the axis's lowest tick, 1, and have no height
+    const labels = chartLabels('histogram', [['1'], ['2'], ['2'], ['3'], ['3'], ['3']], (c) => { c.y.log = true; c.bins = { count: 3 }; });
+    expect(labels).toContain('0.1');
+  });
 });
 
 // ------------------------------------------------------------------ repeat groups
@@ -220,6 +228,13 @@ describe('a crystal molecule\'s formula with a site shared by two elements', () 
     // the atom type present at this site), so C6H5Br or C6H5Cl, never both
     const f = formulaOf([...ring, ...hs, { el: 'Cl', occ: 0.5, xyz: x }, { el: 'Br', occ: 0.5, xyz: x }]);
     expect(['C6H5Br', 'C6H5Cl']).toContain(f);
+  });
+  it('on an even split writes the element listed first, the one the figure draws there, and says so', () => {
+    // (the figure draws a shared site as its largest share, the first listed on a tie: crystal.ts siteMain)
+    const notes: string[] = [];
+    expect(formulaOf([...ring, ...hs, { el: 'Cl', occ: 0.5, xyz: x }, { el: 'Br', occ: 0.5, xyz: x }], notes)).toBe('C6H5Cl');
+    expect(notes.join(' ')).toMatch(/A site shared by Cl and Br counts as one atom/);
+    expect(formulaOf([...ring, ...hs, { el: 'Br', occ: 0.5, xyz: x }, { el: 'Cl', occ: 0.5, xyz: x }])).toBe('C6H5Br');
   });
   it('writes the element that holds most of the site', () => {
     // chlorobenzene, C6H5Cl (PubChem CID 7964), with 40% Br on its Cl site
@@ -311,6 +326,70 @@ describe('Smart Scheme species and steps', () => {
     expect(doc.arrows.get(r2)!.step!.products).toEqual(['c' + cD]);
   });
 
+  /** The scheme A → B, B + C → D made into a Smart Scheme: B and C share the middle species slot. */
+  const abcd = () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const s = sel();
+    const c: Record<string, number> = {};
+    let id = 0, r1 = 0, r2 = 0;
+    doc.edit('make', () => {
+      const cap = (t: string, x: number) => { const k = doc.addCaption({ x, y: 0, runs: [{ text: t }], justify: 'center' }); s.captions.add(k.id); return k.id; };
+      c.A = cap('A', 0); c.B = cap('B', 120); const plus = cap('+', 150); c.C = cap('C', 180); c.D = cap('D', 320);
+      r1 = doc.addArrow({ ...look, tail: { x: 30, y: 0 }, head: { x: 90, y: 0 }, step: { reactants: ['c' + c.A], products: ['c' + c.B], above: [], below: [], manual: true } }).id;
+      r2 = doc.addArrow({ ...look, tail: { x: 210, y: 0 }, head: { x: 290, y: 0 }, step: { reactants: ['c' + c.B, 'c' + c.C], products: ['c' + c.D], above: [], below: [], plusses: ['c' + plus], manual: true } }).id;
+      s.arrows.add(r1); s.arrows.add(r2);
+      id = makeSmart(doc, m, s)!;
+    });
+    /** Each step as text, "A>B" (species by their text, in order). */
+    const name = (ref: string) => plainText(doc.captions.get(Number(ref.slice(1)))!.runs);
+    const steps = () => readSmart(doc, m, id)!.links.map((l) => `${l.arrow.step!.reactants.map(name).sort().join('+')}>${l.arrow.step!.products.map(name).sort().join('+')}`);
+    return { doc, m, id, c, r1, r2, steps };
+  };
+
+  it('putting a species in before the slot two steps share, and taking it out again, keeps A → B and B + C → D', () => {
+    const { doc, m, id, steps } = abcd();
+    expect(steps()).toEqual(['A>B', 'B+C>D']);
+    doc.edit('add', () => insertSlot(doc, m, id, 0, 'X'));
+    expect(steps()).toEqual(['A>X', 'X>B', 'B+C>D']);
+    doc.edit('remove', () => { expect(removeSlot(doc, m, id, 1)).toBe(true); });
+    expect(steps()).toEqual(['A>B', 'B+C>D']);
+  });
+
+  it('turning a step round, or moving a species, keeps the part of the shared slot each step had', () => {
+    const t = abcd();
+    t.doc.edit('reverse', () => { expect(reverseStep(t.doc, t.m, t.id, 0)).toBe(true); });
+    expect(t.steps()).toEqual(['B>A', 'B+C>D']);
+    const u = abcd();
+    u.doc.edit('move', () => { expect(moveSlot(u.doc, u.m, u.id, 2, 0)).toBe(true); });
+    // (the step that now leads into the shared slot makes the part of it the step into it made)
+    expect(u.steps()).toEqual(['D>A', 'A>B']);
+  });
+
+  it('turning a dashed species box back into text, or filling it with a structure, points a step outside the scheme at what replaced it', () => {
+    for (const how of ['text', 'structure'] as const) {
+      const { doc, m, id, c } = abcd();
+      const k = readSmart(doc, m, id)!.slots.findIndex((sl) => sl.caption === c.A);
+      let box = 0, outer = 0, atom = 0;
+      doc.edit('box', () => { box = slotToHolder(doc, m, id, k)!; });
+      expect(box).toBeGreaterThan(0);
+      doc.edit('outside', () => {
+        const q = doc.addCaption({ x: 0, y: 300, runs: [{ text: 'Q' }], justify: 'center' });
+        outer = doc.addArrow({ ...look, tail: { x: 0, y: 280 }, head: { x: 0, y: 30 }, step: { reactants: ['c' + q.id], products: ['s' + box], above: [], below: [], manual: true } }).id;
+      });
+      if (how === 'text') {
+        let cap = 0;
+        doc.edit('text', () => { cap = holderToSlotText(doc, m, id, k)!; });
+        expect(doc.shapes.has(box)).toBe(false);
+        expect(doc.arrows.get(outer)!.step!.products).toEqual(['c' + cap]);
+      } else {
+        doc.edit('fill', () => { atom = doc.addAtom(0, 0, 8).id; expect(fillHolder(doc, m, box, [atom])).toBe(true); });
+        expect(doc.shapes.has(box)).toBe(false);
+        expect(doc.arrows.get(outer)!.step!.products).toEqual(['a' + atom]);
+      }
+    }
+  });
+
   it('replacing a species with a structure points a step outside the scheme at the new structure', () => {
     const doc = new Doc();
     const m = plainMeasure(doc);
@@ -358,5 +437,53 @@ describe('Smart Scheme species and steps', () => {
     // (the record of the marks the scheme put on itself is kept with it, and read back from a file)
     expect(cleanSmart({ layout: 'cycle', marked: [3, 3, -1, 'x', 5] })?.marked).toEqual([3, 5]);
     void slotName;
+  });
+
+  /** The Suzuki cycle as a Smart Scheme, with a second loop sharing a species (so the step texts of ligand exchange carry the scheme's marks). */
+  const twoLoops = () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    let id = 0;
+    doc.edit('cycle', () => {
+      const made = buildCycle(doc, m, CYCLE_PRESETS.find((p) => p.id === 'suzuki')!.spec, { names: 'short', reagentArrows: true }, { x: 400, y: 400 });
+      const s = sel();
+      for (const c of made.captions) s.captions.add(c);
+      for (const r of made.arrows) s.arrows.add(r);
+      id = makeSmart(doc, m, s, { layout: 'cycle', reagentArrows: true })!;
+    });
+    doc.edit('loop', () => { expect(addLoop(doc, m, id, { kind: 'share', slot: 2 }, 3)).not.toBeNull(); });
+    const text = (c: number) => plainText(doc.captions.get(c)!.runs);
+    return { doc, m, id, text, marked: () => doc.shapes.get(id)!.smart!.marked ?? [] };
+  };
+
+  it('forgets a mark taken off by hand, so a sign typed there later stays when the loop goes again', () => {
+    const { doc, m, id, text, marked } = twoLoops();
+    const x = marked().find((c) => text(c).startsWith('− '));
+    expect(x).toBeDefined();
+    // the mark is taken off by hand, and the loop taken out
+    doc.edit('type', () => { doc.updateCaption(x!, { runs: [{ text: text(x!).slice(2) }] }); });
+    doc.edit('fewer', () => { expect(removeLoop(doc, m, id, 1)).toBe(true); });
+    expect(marked()).not.toContain(x);
+    // a sign typed there later, then a loop added and taken out again: the typed sign stays
+    doc.edit('type', () => { doc.updateCaption(x!, { runs: [{ text: '− 78 °C' }] }); });
+    doc.edit('loop', () => { expect(addLoop(doc, m, id, { kind: 'share', slot: 2 }, 3)).not.toBeNull(); });
+    doc.edit('fewer', () => { expect(removeLoop(doc, m, id, 1)).toBe(true); });
+    doc.edit('arrange', () => { arrangeSmart(doc, m, id); });
+    expect(text(x!)).toBe('− 78 °C');
+  });
+
+  it('keeps its record of its marks naming its own text boxes through a PowerPoint file', async () => {
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+    const opts: PptxOptions = { async picture(d) { const b = d.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: b } : null; }, async svgToPng() { return PNG; } };
+    const { doc } = twoLoops();
+    const d = Deck.design(new Doc(), { w: 720, h: 405 });
+    const slide = d.docOf(0);
+    slide.restoreContents(doc.contents());
+    const back = new Doc();
+    back.restoreContents(readPptx(await writePptx({ size: d.size, master: d.master, slides: [{ layout: 'blank', doc: slide, notes: '' }] }, opts)).slides[0].contents);
+    const frame = [...back.shapes.values()].find((s) => s.smart)!;
+    const signed = [...back.captions.values()].filter((c) => /^[+−] /.test(plainText(c.runs))).map((c) => c.id).sort((a, b) => a - b);
+    expect(signed).toHaveLength(4);
+    expect(frame.smart!.marked).toEqual(signed);
   });
 });

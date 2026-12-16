@@ -538,9 +538,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       // (an XY point with no x of its own isn't drawn, so it doesn't stretch the value axis either)
       d.ys.forEach((v, j) => { if (xy && !Number.isFinite(d.xs[j])) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
     });
-    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a combo
-    // chart's columns, on whichever value axis they are measured)
-    if (kind === 'column' || kind === 'bar') startBelowPower();
+    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a histogram's
+    // bins and a combo chart's columns, on whichever value axis they are measured)
+    if (kind === 'column' || kind === 'bar' || kind === 'histogram') startBelowPower();
     else if (combo) for (const side of ['l', 'r'] as const) if (data.some((_, i) => isBar(i) && (onRight(i) ? 'r' : 'l') === side)) startBelowPower(side);
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));

@@ -2338,11 +2338,13 @@ export class Renderer {
     const d = sub(r.head, r.tail);
     // the line as drawn: an elbow connector's legs, or a Bézier arrow's curve as short straight pieces
     // (so a cross or a dipole's stroke sits on the line, not on the straight chord from tail to head)
+    // (only for an arrow with a cross or a dipole stroke: it is worked out on every paint)
+    const marks = r.noGo || r.dipole;
     const elbowed = r.elbow && !r.equilibrium && !r.shaftSpacing;
-    const bz = !elbowed && r.bez?.length ? bezPoints(r) : null;
-    const route = elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
+    const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
+    const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
     const L = route ? polylineLength(route) : len(d);
-    if ((r.noGo || r.dipole) && L > 0.1) {
+    if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
       const arc = r.sweep && !route && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
       let u = mul(d, 1 / Math.max(len(d), 1e-9)), n = perp(u);
