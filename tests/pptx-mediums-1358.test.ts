@@ -17,7 +17,9 @@ import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { cdxmlToCdx } from '../src/io/cdx';
+import { readCdxml, skippedText } from '../src/io/cdxml';
 import { chemdrawObject, OLE_REL } from '../src/io/ole-object';
+import { syncCamera } from '../src/deck/canvas';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const opts: PptxOptions = {
@@ -37,7 +39,7 @@ const S = 'ppt/slides/slide1.xml';
  * the slide's other parts (path from the package root, relationship type, bytes, external), and
  * their relationship ids are handed to `body`.
  */
-function deck(body: (rids: string[]) => string, parts: { path: string; rel: string; bytes?: Uint8Array; type?: string }[] = []): Uint8Array {
+function deck(body: (rids: string[]) => string, parts: { path: string; rel: string; bytes?: Uint8Array; type?: string }[] = [], more?: (pkg: Package) => void): Uint8Array {
   const pkg = new Package();
   pkg.defaultType('png', 'image/png');
   pkg.defaultType('bin', 'application/vnd.openxmlformats-officedocument.oleObject');
@@ -62,6 +64,7 @@ function deck(body: (rids: string[]) => string, parts: { path: string; rel: stri
     return pkg.relate(S, p.rel, '../' + p.path.slice('ppt/'.length));
   });
   pkg.add(S, `${H}<p:sld ${X}><p:cSld><p:spTree>${GRP}${body(rids)}</p:spTree></p:cSld></p:sld>`, ct('presentationml.slide'));
+  more?.(pkg);
   return pkg.build();
 }
 
@@ -111,6 +114,22 @@ describe('a ChemDraw object whose abbreviation has stereochemistry', () => {
     expect(got.slides[0].contents.bonds.length).toBe(2);
     const said = got.warnings.filter((w) => w.startsWith('Not shown yet'));
     expect(said).toEqual(['Not shown yet from the ChemDraw objects: 2 cross-references.']);
+  });
+
+  it('counts an object on a canvas slide once, not once for each of its keyframe slides', async () => {
+    // (a canvas slide is saved as a slide for each keyframe, each with the kept ChemDraw object)
+    const withRef = strToU8('<?xml version="1.0"?><CDXML><page><fragment><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2"/></fragment><crossreference id="9"/></page></CDXML>');
+    const got = readPptx(deck(([ole, pic]) => oleFrame(ole, pic), [
+      { path: 'ppt/embeddings/oleObject1.bin', rel: OLE_REL, bytes: chemdrawObject(withRef, 'ChemDraw.Document.6.0') },
+      { path: 'ppt/media/image1.png', rel: REL.image, bytes: PNG },
+    ]));
+    const keys = [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 40, y: 0, zoom: 1 }, { id: 3, x: 0, y: 40, zoom: 1 }];
+    const data = { size: got.size, master: got.master, oleKept: got.oleKept, slides: [{ id: 1, layout: got.slides[0].layout, doc: docOf(got), notes: '', canvas: { keys }, anims: syncCamera([], keys) }] } as DeckData;
+    const files = unzipSync(await writePptx(data, opts));
+    expect(Object.keys(files).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k)).length).toBe(3);
+    const back = readPptx(rezip(files));
+    expect(back.slides.length).toBe(1);
+    expect(back.warnings.filter((w) => w.startsWith('Not shown yet'))).toEqual(['Not shown yet from the ChemDraw objects: 1 cross-reference.']);
   });
 });
 
@@ -166,6 +185,17 @@ describe('a link changed in PowerPoint on text saved here', () => {
     const now = cell(relinked(p, 'https://example.org/a', 'https://example.org/b'));
     expect(now.runs.map((r) => r.text).join('')).toBe('site');
     expect(now.runs[0].link).toBe('https://example.org/b');
+  });
+
+  it('in a table cell comes back changed, the rest of the table as saved', async () => {
+    // (what PowerPoint has no place for stays: a formula run and the room kept for a structure in a cell)
+    const t: TableData = { cols: [100, 100], rows: [[{ runs: [{ text: 'H2O', formula: true }], fig: { w: 40, h: 30 } }, { runs: [{ text: 'site', link: 'https://example.org/a' }] }]], head: 0, lines: 'grid' };
+    const p = await deckWith((doc) => { doc.addShape({ kind: 'table', x1: 100, y1: 120, x2: 300, y2: 180, table: t } as Omit<Shape, 'id'>); });
+    const row = (bytes: Uint8Array) => readPptx(bytes).slides[1].contents.shapes.find((s) => s.kind === 'table')!.table!.rows[0];
+    const now = row(relinked(p, 'https://example.org/a', 'https://example.org/b'));
+    expect(now[1].runs[0].link).toBe('https://example.org/b');
+    expect(now[0].fig).toEqual({ w: 40, h: 30 });
+    expect(now[0].runs[0].formula).toBe(true);
   });
 });
 
@@ -238,5 +268,101 @@ describe('a box or oval made in PowerPoint with an action on a click', () => {
       expect(c.captions.length).toBe(0);
       expect(c.shapes.find((s) => s.kind === 'table')!.table!.title?.map((r) => r.text).join('')).toBe('Results');
     }
+  });
+});
+
+describe('a box or oval with an action in SmartArt', () => {
+  // SmartArt's drawing part (dsp:drawing, Microsoft's diagram drawing, [MS-ODRAWXML] 2.1.1) holds
+  // its shapes; their r:id attributes are the drawing part's own relationships (ECMA-376 Part 2, 9.3)
+  const DGM = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
+  const DSP = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
+  const HYPER = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink';
+  it('takes its link from the drawing part\'s relationships, not the slide\'s', () => {
+    let click = '';
+    const bytes = deck(([dm]) => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Diagram 3"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${100 * E}" y="${100 * E}"/><a:ext cx="${300 * E}" cy="${100 * E}"/></p:xfrm>` +
+      `<a:graphic><a:graphicData uri="${DGM}"><dgm:relIds xmlns:dgm="${DGM}" r:dm="${dm}" r:lo="${dm}" r:qs="${dm}" r:cs="${dm}"/></a:graphicData></a:graphic></p:graphicFrame>`, [
+      { path: 'ppt/diagrams/data1.xml', rel: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData', bytes: strToU8(`${H}<dgm:dataModel xmlns:dgm="${DGM}" xmlns:a="${NS.a}"><dgm:ptLst/></dgm:dataModel>`), type: ct('drawingml.diagramData') },
+    ], (pkg) => {
+      pkg.relate(S, 'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing', '../diagrams/drawing1.xml');
+      // (the slide's first relationship is its layout; the drawing's is the web page)
+      click = pkg.relate('ppt/diagrams/drawing1.xml', HYPER, 'https://example.org/smart', true);
+      pkg.add('ppt/diagrams/drawing1.xml', `${H}<dsp:drawing xmlns:dsp="${DSP}" xmlns:a="${NS.a}" xmlns:r="${NS.r}"><dsp:spTree><dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/>` +
+        `<dsp:sp modelId="{1}"><dsp:nvSpPr><dsp:cNvPr id="0" name=""><a:hlinkClick r:id="${click}"/></dsp:cNvPr><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>${xf(0, 10, 120, 60)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></dsp:spPr></dsp:sp>` +
+        '</dsp:spTree></dsp:drawing>', 'application/vnd.ms-office.drawingml.diagramDrawing+xml');
+    });
+    const got = readPptx(bytes);
+    expect(got.warnings).toContain('SmartArt came in as shapes and text.');
+    expect(got.slides[0].contents.shapes.map((x) => x.link)).toEqual(['https://example.org/smart']);
+  });
+});
+
+describe('damaged files with an object\'s own key as a name', () => {
+  it('a ChemDraw file\'s unknown element named constructor is counted as not shown yet', () => {
+    // (CDXML elements this program doesn't know are counted by name, ReadStats.skipped)
+    const { stats } = readCdxml('<?xml version="1.0"?><CDXML><page><constructor/><fragment><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2"/></fragment></page></CDXML>');
+    expect(stats.skipped.constructor).toBe(1);
+    expect(skippedText(stats.skipped)).toMatch(/^1 /);
+  });
+
+  it('a show jump named constructor or toString is no link, and the deck saves', async () => {
+    // (ppaction://hlinkshowjump?jump=… names one of PowerPoint's show jumps, ECMA-376 Part 1, 19.3.1.12; these are none)
+    const sp = (id: number, prst: string, x: number, jump: string) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Shape ${id}"><a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=${jump}"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+      `<p:spPr>${xf(x, 100, 120, 60)}<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></p:spPr></p:sp>`;
+    const got = readPptx(deck(() => sp(2, 'star5', 100, 'constructor') + sp(3, 'rect', 300, 'toString')));
+    const shapes = got.slides[0].contents.shapes;
+    expect(shapes.length).toBe(2);
+    expect(shapes.map((x) => x.link)).toEqual([undefined, undefined]);
+    await expect(writePptx({ size: got.size, master: got.master, slides: [{ layout: got.slides[0].layout, doc: docOf(got), notes: '' }] } as DeckData, opts)).resolves.toBeInstanceOf(Uint8Array);
+  });
+
+  it('a saved run whose link isn\'t text, in a tag edited by hand, doesn\'t stop the deck opening', async () => {
+    const p = await deckWith((doc) => {
+      doc.addShape({ kind: 'geo', geo: 'roundRect', x1: 100, y1: 100, x2: 300, y2: 200, color: '#000000', filled: true, fillColor: '#4472c4', text: { runs: [{ text: 'See ' }, { text: 'the page', link: 'https://example.org/a' }] } } as Omit<Shape, 'id'>);
+    });
+    const tags = Object.keys(p).filter((k) => /^ppt\/tags\/.*\.xml$/.test(k) && /example\.org\/a/.test(strFromU8(p[k])));
+    expect(tags.length).toBeGreaterThan(0);
+    const edited = { ...p };
+    for (const k of tags) edited[k] = strToU8(strFromU8(p[k]).replace(/(&quot;|")link\1:\1https:\/\/example\.org\/a\1/g, '$1link$1:42'));
+    expect(tags.some((k) => strFromU8(edited[k]).includes(':42'))).toBe(true);
+    expect(() => readPptx(rezip(edited))).not.toThrow();
+  });
+});
+
+describe('a link changed or taken away in PowerPoint on a text box saved here', () => {
+  it('doesn\'t keep the old address on its blank lines', async () => {
+    // (a link over three paragraphs, the middle one empty: PowerPoint has a link on each paragraph's words)
+    const p = await deckWith((doc) => { doc.addCaption({ x: 100, y: 100, runs: [{ text: 'a\n\nb', link: 'https://example.org/a' }], justify: 'left' }); });
+    const was = strFromU8(p[RELS2]);
+    const now = was.split('Target="https://example.org/a"').join('Target="https://example.org/b"');
+    expect(now).not.toBe(was);
+    const runs = readPptx(rezip({ ...p, [RELS2]: strToU8(now) })).slides[1].contents.captions[0].runs;
+    expect(runs.map((r) => r.text).join('')).toBe('a\n\nb');
+    expect(runs.filter((r) => r.link === 'https://example.org/a')).toEqual([]);
+    expect(runs.filter((r) => /[ab]/.test(r.text)).every((r) => r.link === 'https://example.org/b')).toBe(true);
+  });
+
+  it('a link with PowerPoint\'s own look, taken away there, takes the look away too', async () => {
+    // a PowerPoint text box with a linked word and no colour or underline of its own: PowerPoint
+    // shows it in the theme's link colour, underlined (ECMA-376 Part 1, 21.1.2.3.5 hlinkClick)
+    const HYPER = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink';
+    const got = readPptx(deck(([web]) => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+      `<p:spPr>${xf(100, 100, 200, 40)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+      `<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>See </a:t></a:r><a:r><a:rPr lang="en-US"><a:hlinkClick r:id="${web}"/></a:rPr><a:t>here</a:t></a:r></a:p></p:txBody></p:sp>`,
+    [{ path: 'https://example.org/', rel: HYPER }]));
+    const linked = got.slides[0].contents.captions[0].runs.find((r) => r.text === 'here')!;
+    expect(linked.link).toBe('https://example.org/');
+    expect(linked.underline).toBe(true);
+    const again = unzipSync(await writePptx({ size: got.size, master: got.master, slides: [{ layout: got.slides[0].layout, doc: docOf(got), notes: '' }] } as DeckData, opts));
+    const slide = strFromU8(again[S]);
+    // (the link taken away in PowerPoint: Remove Link takes the run's a:hlinkClick away)
+    const unlinked = slide.replace(/<a:hlinkClick [^>]*?\/>|<a:hlinkClick [^>]*?>.*?<\/a:hlinkClick>/g, '');
+    expect(unlinked).not.toBe(slide);
+    const back = readPptx(rezip({ ...again, [S]: strToU8(unlinked) })).slides[0].contents.captions[0].runs;
+    expect(back.map((r) => r.text).join('')).toBe('See here');
+    const here = back.find((r) => r.text.includes('here'))!;
+    expect(here.link).toBeUndefined();
+    expect(here.underline).toBeFalsy();
+    expect(here.color).toBe(back.find((r) => r.text.includes('See'))!.color);
   });
 });

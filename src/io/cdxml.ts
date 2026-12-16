@@ -327,7 +327,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   let highOrders = 0;
   // (element lists, which a drawing holds as plain text labels: said once on opening)
   let elementLists = 0, unlabelledLists = 0;
-  const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
+  // (counted as own keys: an element named like an object's own key, constructor, starts at 0 too)
+  const skip = (what: string) => { stats.skipped[what] = (Object.hasOwn(stats.skipped, what) ? stats.skipped[what] : 0) + 1; };
   /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
   let movedVariable = 0;
   /** What the file's compressed pictures may unpack to in all. */

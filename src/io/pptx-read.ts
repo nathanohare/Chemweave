@@ -61,7 +61,7 @@ import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
 import { placeholderPng } from './picture-placeholder';
-import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline } from './pptx-keep';
+import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { readMasterHF } from '../deck/notes-pages';
 import { readShowPr, readCustShows } from '../deck/show-setup';
@@ -411,8 +411,14 @@ interface Part { path: string; doc: Document; tree: Element | null }
 class Reader {
   private r: PackageReader;
   warnings = new Set<string>();
-  /** What the deck's ChemDraw objects have that isn't shown yet (ReadStats.skipped), added up over them all. */
-  private oleSkipped: Record<string, number> = {};
+  /**
+   * What the deck's ChemDraw objects have that isn't shown yet (ReadStats.skipped), by the slide
+   * read (its place in the file; -1 off the slides), added up once the slides are known: a canvas's
+   * keyframe slides each have its objects, and are one slide here.
+   */
+  private oleSkipped = new Map<number, Record<string, number>>();
+  /** The place in the file of the slide being read (-1: none). */
+  private slideAt = -1;
   private theme: Theme = { colors: {}, major: 'Arial', minor: 'Arial' };
   /** The theme's fill styles (backgrounds can use them) and where the theme is (for its pictures). */
   private themeFills: Element | null = null;
@@ -566,7 +572,8 @@ class Reader {
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
     }
     this.slidePaths = slidePaths;
-    let slides = slidePaths.map((p) => this.withSlidesTheme(p, () => this.slide(p)));
+    let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slide(p)); });
+    this.slideAt = -1;
     this.unusedLayouts();
     this.finishArt();
     // canvas slides saved as a slide for each keyframe, together again
@@ -614,7 +621,13 @@ class Reader {
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
         : 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures came in as pictures, and some text and shapes may look a little different.');
     }
-    const sk = skippedText(this.oleSkipped);
+    // (a canvas's keyframe slides, joined into one, counted once: the first of them)
+    const counted: Record<string, number> = {};
+    for (const [at, sk] of this.oleSkipped) {
+      if (at > 0 && place(at) === place(at - 1)) continue;
+      for (const [k, n] of Object.entries(sk)) counted[k] = (Object.hasOwn(counted, k) ? counted[k] : 0) + n;
+    }
+    const sk = skippedText(counted);
     if (sk) this.warnings.add(`Not shown yet from the ChemDraw objects: ${sk}.`);
     const settings: DeckSettings = { ...(show ? { show } : {}), ...(customShows.length ? { customShows } : {}), ...(view ? { view } : {}), ...(this.refs?.list.length ? { refs: this.refs } : {}) };
     return {
@@ -1839,7 +1852,14 @@ class Reader {
     if (!path || !drawing || !tree) return false;
     // its shapes are placed from the frame's corner
     const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
-    this.tree({ path, doc: drawing, tree }, null, tree, { sx: t.sx, sy: t.sy, tx: o.x, ty: o.y }, doc);
+    // (its shapes' and text's links are the drawing part's relationships, not the slide's)
+    const was = this.curPath;
+    this.curPath = path;
+    try {
+      this.tree({ path, doc: drawing, tree }, null, tree, { sx: t.sx, sy: t.sy, tx: o.x, ty: o.y }, doc);
+    } finally {
+      this.curPath = was;
+    }
     this.warnings.add('SmartArt came in as shapes and text.');
     return true;
   }
@@ -1887,7 +1907,9 @@ class Reader {
       // kept, an element list kept as a label...), said on opening as for a ChemDraw file (coordinators #1332)
       for (const n of notes ?? []) this.warnings.add(n);
       // (and what it has that isn't shown yet, added up over the deck's objects and said once on opening)
-      for (const [k, n] of Object.entries(skipped)) this.oleSkipped[k] = (this.oleSkipped[k] ?? 0) + n;
+      const mine = this.oleSkipped.get(this.slideAt) ?? {};
+      for (const [k, n] of Object.entries(skipped)) mine[k] = (Object.hasOwn(mine, k) ? mine[k] : 0) + n;
+      this.oleSkipped.set(this.slideAt, mine);
       // (kept as the file had it when saved here: its things get the ids they had)
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
@@ -3063,7 +3085,9 @@ class Reader {
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
-      // (text bolded, coloured or resized in PowerPoint, its words the same, is PowerPoint's)
+      // (text bolded, coloured or resized in PowerPoint, its words the same, is PowerPoint's; the
+      // print leaves links out, put on the cells below, unless it was saved with them, 'L', by
+      // builds that read a table whose link was changed as PowerPoint's)
       const same = JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === JSON.stringify(saved.plain) &&
         (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? slideTablePrint(tbl, (rid) => this.r.rels(s.path).get(rid)?.target).text : printNow.text));
       // columns PowerPoint has resized keep their new widths
@@ -3227,7 +3251,8 @@ class Reader {
     if (!el) return null;
     const action = el.getAttribute('action') ?? '';
     const jump = /^ppaction:\/\/hlinkshowjump\?jump=(\w+)/.exec(action)?.[1];
-    if (jump) return ({ firstslide: '#first', lastslide: '#last', nextslide: '#next', previousslide: '#prev', lastslideviewed: '#return', endshow: '#end' } as Record<string, string>)[jump] ?? null;
+    // (looked up as the table's own keys: a jump named like an object's own key, constructor, is none)
+    if (jump) return Object.hasOwn(SHOW_JUMP_OF, jump) ? SHOW_JUMP_OF[jump] : null;
     const rel = this.r.rels(this.curPath).get(rAttr(el, 'id') ?? '');
     if (!rel) return null;
     if (action.startsWith('ppaction://hlinksldjump')) {
@@ -3312,6 +3337,8 @@ class Reader {
    * put on our copy of the text. Text whose words don't line up with PowerPoint's is left as saved.
    */
   private relink(runs: TextRun[], sp: Element, plain: string): TextRun[] {
+    // (saved runs whose text or link isn't text, in a tag edited by hand, are left as saved: never a failed open)
+    if (!runs.every((r) => !!r && typeof r === 'object' && typeof r.text === 'string' && (r.link === undefined || typeof r.link === 'string'))) return runs;
     if (runs.map((r) => r.text).join('') !== plain) return runs;
     const theirs = this.linksIn(sp);
     const at = (i: number) => theirs.find((l) => l.from <= i && i < l.to);
@@ -3338,10 +3365,16 @@ class Reader {
       for (let i = 1; i <= r.text.length; i++) {
         if (i < r.text.length && !cuts.has(pos + i)) continue;
         const piece: TextRun = { ...r, text: r.text.slice(start, i) };
-        if (!kept(piece, pos + start, pos + i)) {
+        // (line breaks alone have no link in PowerPoint: a saved one, maybe the old address, isn't kept on them)
+        if (/^\n+$/.test(piece.text)) delete piece.link;
+        else if (!kept(piece, pos + start, pos + i)) {
           const l = at(pos + start);
-          if (!l) delete piece.link;
-          else {
+          if (!l) {
+            // (a link that had the theme's look, none of its own written, taken away in PowerPoint:
+            // the look goes with it, as PowerPoint shows the text)
+            if (piece.link && keptNow(piece, runKept(piece)).plainLink) { delete piece.color; delete piece.underline; }
+            delete piece.link;
+          } else {
             piece.link = l.link;
             if (!r.link) Object.assign(piece, this.linkLook(l.click, r.color));
           }
@@ -3776,6 +3809,8 @@ class Reader {
 const HLINK = '#0563C1';
 /** Our links PowerPoint keeps as show jumps. */
 const SHOW_JUMPS = new Set(['#first', '#last', '#next', '#prev', '#return', '#end']);
+/** PowerPoint's show jumps (ppaction://hlinkshowjump?jump=…) as links here. */
+const SHOW_JUMP_OF: Record<string, string> = { firstslide: '#first', lastslide: '#last', nextslide: '#next', previousslide: '#prev', lastslideviewed: '#return', endshow: '#end' };
 /** A link saved here to a slide that is no longer in the file. */
 const GONE = Symbol('gone');
 /** A design shape's look: taken from PowerPoint when its fill, outline or effects were changed there. */
