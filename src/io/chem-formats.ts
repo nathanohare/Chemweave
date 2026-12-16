@@ -1703,10 +1703,11 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
     // an η³-allyl written CH2=CH–CH2 with its singly bonded end's valence, 3 (V3000 VAL=), as
     // toMolfile writes it for files: that end is drawn a plain carbon again, as it was drawn, not
     // "CH2", so the engine's molfile gives it as the allyl anion on the metal cation (C3H5⁻ Pd⁺)
+    // (and an η³-propargyl written CH2–C≡CH the same way, the anion C3H3⁻)
     if (c.ends.length === 3) {
       const chain = indicesAt(ends).map((k) => mol.bonds[k]).filter((b) => ends.has(b.a) && ends.has(b.b));
       const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
-      if (chain.length !== 2 || chain.some((b) => b.stereo) || [...chain.map((b) => b.order)].sort().join() !== '1,2' || stated.length !== 1) continue;
+      if (chain.length !== 2 || chain.some((b) => b.stereo) || !['1,2', '1,3'].includes([...chain.map((b) => b.order)].sort().join()) || stated.length !== 1) continue;
       if (c.ends.some((k) => mol.atoms[k].sym !== 'C' || mol.atoms[k].charge)) continue;
       const s0 = stated[0];
       const own = chain.filter((b) => b.a === s0 || b.b === s0);
