@@ -822,6 +822,9 @@ export class LabCalculatorPane {
       if (guidedKnown === 'equiv') return;
       const srcBox = sources.find(([, g]) => g === guidedKnown)![0];
       srcBox.unit!.selectedIndex = Number(gValUnit.value) || 0;
+      // (the known amount in another unit is another amount: typed equivalents follow it, as the
+      // Standard unit box makes them)
+      if (guidedKnown === given) equivTyped = false;
       solveAmounts();
     });
 
