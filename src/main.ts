@@ -131,7 +131,7 @@ import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { withoutHidden } from './live/visible';
-import { drawnAtomIds, figureHeld } from './editor/frames';
+import { drawnAtomIds } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
@@ -4148,7 +4148,11 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
   if (cmd === 'close-split') return ws.split ? null : 'No split screen: drag a tab down into the window to show it beside the tab you are working on.';
   const mode = menuMode();
   if (mode === 'sheet') return sheetMode?.cannotRun(cmd, lazy);
-  if (mode === 'drawing' || mode === 'slides' || mode === 'design') return whyDrawingCannotRun(cmd, lazy);
+  if (mode === 'drawing' || mode === 'slides' || mode === 'design') {
+    const why = whyDrawingCannotRun(cmd, lazy);
+    // (the menu's tooltip gives the reason the click does: Lock Structures, not what is missing)
+    return why && editor.structuresLocked && lockedCommand(cmd) ? LOCKED_WHY : why;
+  }
   return undefined;
 }
 
@@ -4744,6 +4748,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     // dragging it move all of it (review F020)
     selectPastedReaction(made, caps, arrows);
     await keepPasteInside();
+    if (editor.structuresLocked) flash('Reaction pasted as it came: Lock Structures is on, so it was not tidied.', 6000);
   } catch (err) {
     // (a paste that failed half-way is taken back whole: Doc.edit keeps what was done before a throw)
     if (!placed && doc.topStep !== stepBefore) {
@@ -4872,6 +4877,8 @@ async function smartClean(): Promise<void> {
   const s = editor.sel;
   const arrows = [...s.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r);
   if (arrows.length && !s.atoms.size && !s.captions.size && !s.shapes.size && arrows.every((r) => isCurved(r) && !r.step)) { COMMANDS['clean-up-arrow'](); return; }
+  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so)
+  if (editor.structuresLocked && !s.atoms.size) { flash(LOCKED_WHY, 6000); return; }
   if (!editor.schemeInContext()) { await cleanUpStructures(); return; }
   const here = sameDrawing('The clean-up', 'done');
   const seeds = await engineLayouts();
@@ -5146,8 +5153,7 @@ function groupCounterion(id: number, charge: number): void {
   const m = editor.measure();
   const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null, () => !editor.structuresLocked);
   if (!best) return;
-  const other = best.caption !== undefined ? doc.captions.get(best.caption)?.grp : doc.atoms.get(best.atoms[0])?.grp;
-  if (other !== undefined && other === c.grp) return;
+  if (c.grp !== undefined && (best.caption !== undefined ? doc.captions.get(best.caption)?.grp === c.grp : best.atoms.some((x) => doc.atoms.get(x)?.grp === c.grp))) return;
   const sel = { atoms: new Set(best.atoms), bonds: new Set<number>(), captions: new Set([id, ...(best.caption !== undefined ? [best.caption] : [])]), arrows: new Set<number>(), shapes: new Set<number>() };
   doc.edit('Group Salt', () => groupSelection(doc, sel));
   editor.changed();
@@ -13404,8 +13410,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       else if (sel.captions.size) editor.reveal('caption', [...sel.captions][0]);
       else if (!sel.shapes.size && !sel.arrows.size) {
         // (nothing picked because what is there is held: Lock Structures, a locked or hidden figure, a hidden ChemDraw object)
-        const held = editor.structuresLocked || figureHeld(doc).locked.atoms.size > 0 || drawnAtomIds(doc).length < doc.atoms.size;
-        flash(held ? 'That is in structures that are locked or hidden: unlock or show them to change it.' : 'That is part of a picture, chart or table: change it there.');
+        flash(editor.touchesHeld(where) ? 'That is in structures that are locked or hidden: unlock or show them to change it.' : 'That is part of a picture, chart or table: change it there.');
       }
     },
     fix: (issue, r) => {
@@ -13573,6 +13578,14 @@ async function compareSlides(): Promise<void> {
   flash((n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`) + (readNotes.length ? ` ${name}: ${readNotes.join(' ')}` : ''), readNotes.length ? 8000 : undefined);
 }
 
+/** Does this command, run now, work on structures that Lock Structures holds (with nothing of them selected: none can be)? */
+function lockedCommand(name: string): boolean {
+  if (name === 'clean-up-reaction' || name === 'clean-up-reaction-orient') return true;
+  if (editor.sel.atoms.size) return false;
+  if (name === 'smart-clean') return !editor.hasSelection();
+  return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like' || name === 'next-structure' || name === 'prev-structure';
+}
+
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
 /**
  * Run a command by its id (menus, the ribbon, keys, Search). While Developer ▸ Command Log is open,
@@ -13685,6 +13698,8 @@ function runCommand(name: string): boolean {
   if (name.startsWith('new-slide-layout-') && ws.active.mode === 'slides') { newSlide(name.slice('new-slide-layout-'.length)); return true; }
   const run = COMMANDS[name];
   if (!run) return false;
+  // Lock Structures leaves every structure as it is: a command that would work on them says so, before its own reason
+  if (editor.structuresLocked && lockedCommand(name)) { flash(LOCKED_WHY, 6000); return true; }
   // a command that cannot run now says why (the reason its greyed menu item and button show)
   const why = whyCannotRun(name);
   if (why) { flash(why, 6000); return true; }

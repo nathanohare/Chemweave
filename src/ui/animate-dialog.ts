@@ -13,7 +13,7 @@ import { paintFrame, framesBox } from '../morph/paint';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
 import { resolve, MappingError } from '../morph/mapping';
 import { TurnError } from '../morph/rotate';
-import { configOf, solidTurn } from '../morph/clip';
+import { configOf, keptText, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
 import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
@@ -444,7 +444,7 @@ export class AnimateDialog {
         if (t?.reflected) row.append(el('div', 'animate-error', 'The two 3-D structures are mirror images, so no rotation maps one to the other; this rotation is the closest match.'));
       }
       row.append(head, facts);
-      if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : s.kept ? `${s.error} The rest of the saved pairing is kept, and the other atoms are paired automatically.` : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
+      if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : s.kept ? keptText(s) : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
       this.stepsList.append(row);
     });
   }
