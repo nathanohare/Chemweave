@@ -412,6 +412,10 @@ export interface Step {
   /** For a turn measured in 3-D, what it was measured from, so a new pairing can measure it again. */
   solid?: SolidFrom;
   error?: string;
+  /** `error` says what leftOut left out of the saved pairing, and some of the saved pairs, shifts or slides were used: the step is not paired wholly automatically. */
+  kept?: boolean;
+  /** `error` says why the rotation could not be measured in 3-D (a solid turn was tried), so the atoms are carried across the page instead. */
+  flat?: boolean;
 }
 
 /** The second drawing of a turn step as drawn (before it is laid over the first), and the 3-D poses above the two, if any. */
@@ -485,7 +489,12 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     const morph = morphs ? morphs[i] : savedMorph(doc, plan, i);
     const cfg = configOf(morph, A, Bdrawn);
     // (an atom deleted since is left out quietly; one of the drawing in the wrong structure is said)
-    let error = leftOut(morph, A, Bdrawn, (id) => doc.atoms.has(id));
+    const stray = leftOut(morph, A, Bdrawn, (id) => doc.atoms.has(id));
+    let error = stray;
+    // (the rest of the saved pairing is kept only when some pair, shift or slide of it survived: a lone stray entry leaves nothing)
+    const usable = !!(cfg.pairs?.length || cfg.shifts?.length || cfg.slides?.length);
+    const keptNote = (e: string | undefined) => (e && e === stray && usable ? { kept: true } : {});
+    let flat = false;
     if (kind === 'turn') {
       // the same molecule redrawn: turned in 3-D when poses say how (or the drawings carry their own
       // coordinates), else carried atom for atom from one drawing to the other
@@ -495,11 +504,12 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
         try {
           const from: SolidFrom = { Bdrawn, SA, SB };
           const { B, map, opt, turn } = solidTurn(A, from, cfg);
-          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}) });
+          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}), ...keptNote(error) });
           prev = B;
           continue;
         } catch (e) {
           error = (e as Error).message;
+          flat = true;
         }
       }
     }
@@ -517,6 +527,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     } catch (e) {
       // a saved pairing that no longer fits the drawing: say so, and animate the automatic one
       error = (e as Error).message;
+      flat = false;
       map = resolve({}, A, Bdrawn, kind === 'turn');
     }
     const B = align(A, Bdrawn, map);
@@ -527,7 +538,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null,
       flip: reflectionAxis(A, B, map.nmap),
     };
-    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error });
+    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...keptNote(error), ...(flat ? { flat: true } : {}) });
     prev = B;
   }
   return out;

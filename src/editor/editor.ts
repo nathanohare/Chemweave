@@ -10092,7 +10092,8 @@ export class Editor {
     const tool = this.tool.kind === 'bond' && !!this.tool.variable;
     const points = new Set<number>();
     for (const a of doc.atoms.values()) {
-      if (!a.variable || !a.multi) continue;
+      // (not a hidden or locked figure's, nor a hidden ChemDraw object's: not drawn, so no circles on it)
+      if (!a.variable || !a.multi || !atomPickable(doc, a.id)) continue;
       const picked = this.sel.atoms.has(a.id) || (doc.adj.get(a.id) ?? []).some((bid) => this.sel.bonds.has(bid));
       if (tool || picked) points.add(a.id);
     }
@@ -11105,7 +11106,7 @@ export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<n
     const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     // (a dot stuck to an atom that is gone takes no radical from another atom nearby)
-    const owner = s.pin?.on === 'atom' ? pinned : [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
+    const owner = s.pin?.on === 'atom' ? pinned : [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet' && atomPickable(doc, a.id)).sort((p, q) => dist(p, c) - dist(q, c))[0];
     if (owner?.radical === 'doublet' && !radicalDotsOf(doc, owner).length && !radicalIonsOf(doc, owner).length) doc.updateAtom(owner.id, { radical: undefined });
     return;
   }
@@ -11122,7 +11123,8 @@ export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<n
   const showsCharge = (a: Atom) => !!a.hideCharge && Math.sign(a.charge) === sign;
   // (not an atom a sign deleted with this one has just taken to 0: that charge is gone already; #797 review)
   const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign && !(going && a.charge === 0);
-  const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c));
+  // (not an atom of a hidden or locked figure: a sign beside one was never its charge)
+  const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => atomPickable(doc, a.id)).sort((p, q) => dist(p, c) - dist(q, c));
   // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
   const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
     : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
