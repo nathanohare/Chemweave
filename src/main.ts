@@ -69,7 +69,7 @@ import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, t
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
-import { paragraphPages } from './document/doc-file';
+import { pageTotals, paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
@@ -130,7 +130,7 @@ import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
-import { withoutHidden } from './live/visible';
+import { shownFragments, withoutHidden } from './live/visible';
 import { drawnAtomIds } from './editor/frames';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
@@ -6116,7 +6116,7 @@ const sheetFiles: SheetFileDeps = {
 };
 
 /** Pictures of a document's drawings for Word files (300 dots to the inch), as the command line makes them too (src/io/office-options.ts). */
-const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t));
+const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t));
 
 /**
  * A Word file written outside File ▸ Save (an open document taken into an SI project, an SI
@@ -7725,7 +7725,8 @@ type OrientMove = { atoms: Set<number>; f: (p: Vec) => Vec; mirror: boolean };
 async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'failed' | 'left'> {
   if (!chem.ready) { flash(engineDownText()); return 'failed'; }
   const picked = editor.sel.atoms;
-  const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
+  // (the whole drawing: the structures that are shown, not one hidden in the Selection Pane)
+  const frags = (scheme || !picked.size ? shownFragments(doc) : doc.fragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (scheme || !picked.size ? true : [...f].some((id) => picked.has(id))));
   if (!scheme && !picked.size) return null;
   if (frags.length < 2) return null;
   // the first structure in reading order: the top row, then the leftmost in it (whatever order they were drawn in)
@@ -7770,7 +7771,8 @@ async function orientLikeFirst(scheme = false): Promise<OrientMove[] | null | 'f
 async function matchFocalPoints(): Promise<void> {
   if (!chem.ready) { flash(engineDownText()); return; }
   const picked = editor.sel.atoms;
-  const frags = doc.fragments().filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
+  // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
+  const frags = (picked.size ? doc.fragments() : shownFragments(doc)).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
   const ref = focalReference(doc, own)!;
@@ -11620,7 +11622,7 @@ const SPECTRA_START = { nmr_links: true, link_back: true } as const;
 
 /**
  * The Word snapshots of the open SI projects (si/snapshot-docx.ts): each project compiled as
- * Compile to Document compiles it (in its own drawing style), saved as "<title> (Snapshot).docx"
+ * Compile to Document compiles it (in its own drawing style), saved as "<project file name> (Snapshot).docx"
  * in its folder every few minutes while it changes, when it closes, and on Ctrl+S.
  */
 let siSnapshots: SnapshotKeeperT | null = null;
@@ -11912,6 +11914,8 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   const counter = new ChangeCounter(new DiskFolder(w.root, siCall));
   let project: SiProjectT;
   try {
+    // (a project file just unpacked: its own files that name a renamed file by the old name are given the new one, before it is read)
+    if (w.renamed?.length && !opts.recovered && opts.create === undefined) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
     project = opts.create !== undefined ? await SiProject.create(siJournal(counter), opts.create) : await SiProject.open(siJournal(counter));
     project.file = file;
     if (opts.readOnly) project.readOnly = true;
@@ -12461,6 +12465,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   let project: SiProjectT;
   try {
     folder = bytes ? unpackToMemory(bytes, name, where) : new MemoryFolder(where);
+    // (names given another name as it was unpacked just now, not those a recovered copy carries: its files were changed when it was first opened)
+    if (folder.renamed.length) await fixRenamedRefs(folder, folder.renamed, folder.renamedRoot);
     if (recoveredRenamed?.length) {
       const had = new Set(folder.renamed);
       for (const r of recoveredRenamed) if (!had.has(r)) { had.add(r); folder.renamed.push(r); }
@@ -12503,6 +12509,20 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   else if (project.warnings.length) flash(`Opened with ${project.warnings.length} problem${project.warnings.length === 1 ? '' : 's'}: see the project's page.`, 6000);
   else if (bytes && st.ref.kind === 'none' && !canSaveBack()) flash('Opened. This browser can’t write back to the file, so Save (Ctrl+S) downloads the project as a new file. Chrome and Edge save to the file itself.', 9000);
   return project;
+}
+
+/**
+ * Give the new names of files renamed as a project file was unpacked to the project's own files
+ * that name them by the old one (si/renamed-refs.ts). A failure leaves them as they were: the
+ * project's page says which files were renamed.
+ */
+async function fixRenamedRefs(folder: SiFolderT, renamed: readonly string[], root: string | { working: string; root: string }): Promise<void> {
+  try {
+    const { renamedMoves, rewriteRenamedRefs, workingRenamedRoot } = await import('./si/renamed-refs');
+    await rewriteRenamedRefs(folder, renamedMoves(renamed, typeof root === 'string' ? root : workingRenamedRoot(root.working, root.root)));
+  } catch (e) {
+    console.error('The names of renamed files could not be changed in the project', e);
+  }
 }
 
 /** File names for SI projects (loaded with the first web SI project: Save names one before anything is awaited). */
@@ -12821,6 +12841,8 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
     if (!stamp) return null;
     const w = await files.unpack(path);
     try {
+      // (its own copy: the references to renamed files are given the new names, as when it is opened)
+      if (w.renamed?.length) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
       const p = await SiProject.open(new DiskFolder(w.root, siCall), { readOnly: true });
       p.file = path;
       // (a read-only copy: never offered for recovery)
@@ -15746,7 +15768,7 @@ let linkLook: Settings['linkLook'] = 'style';
  */
 async function toggleTerminalMethyls(): Promise<void> {
   const doc = editor.doc;
-  if (!editor.sel.atoms.size && askWholeDrawing && doc.fragments().length > 1) {
+  if (!editor.sel.atoms.size && askWholeDrawing && shownFragments(doc).length > 1) {
     const r = await ask('Change Every Structure on the Page?', [
       { name: 'again', label: 'Don\u2019t ask again (Edit ▸ Settings ▸ General)', type: 'checkbox', value: 'false' },
     ], { ok: 'Change Every Structure', note: 'Nothing is selected, so this shows or hides the terminal methyls on every structure on the page. To change only some, cancel and select them first.' });

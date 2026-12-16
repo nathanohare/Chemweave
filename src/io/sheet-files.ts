@@ -327,7 +327,8 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
     // (a DOS end-of-file mark, Ctrl+Z, after the last record is not a record)
     if (!rec.replace(/\x1a/g, '').trim()) continue;
     const lines = rec.split('\n');
-    const end = lines.findIndex((l) => l.startsWith('M  END'));
+    // (after the three header lines and the counts line: a title may start "M  END" too)
+    const end = lines.findIndex((l, i) => i >= 4 && l.startsWith('M  END'));
     if (end < 0) { truncated++; continue; }
     const molblock = lines.slice(0, end + 1).join('\n');
     const data: [string, string][] = [];

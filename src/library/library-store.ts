@@ -7,6 +7,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getText, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
+import { isDeviceName } from '../si/ids';
 import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, pruneDeleted, type LibraryData } from './library';
 
 /** Where the library's file and its PDFs are read and written. */
@@ -28,7 +29,7 @@ export interface LibraryPlace {
   filePath(name: string): Promise<string | null>;
 }
 
-/** Windows' device names, which can't be file names whatever follows the dot (NUL.pdf is the NUL device). */
+/** Windows' device names, which can't be file names whatever follows the dot (NUL.pdf is the NUL device); CLOCK$, CONIN$ and CONOUT$ too, through si/ids.ts isDeviceName. */
 const DEVICE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i;
 
 /**
@@ -39,7 +40,7 @@ const DEVICE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i;
  */
 export function isAttachmentName(name: unknown): name is string {
   return typeof name === 'string' && name.length > 0 && name.length <= 200 && !/[\\/:*?"<>|\u0000-\u001f\u007f]/.test(name)
-    && !name.startsWith('.') && !/[. ]$/.test(name) && !DEVICE.test(name);
+    && !name.startsWith('.') && !/[. ]$/.test(name) && !DEVICE.test(name) && !isDeviceName(name);
 }
 
 /**
