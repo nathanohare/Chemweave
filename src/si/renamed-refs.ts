@@ -104,7 +104,7 @@ function movedPath(path: string, moves: ReadonlyMap<string, string>): { from: st
  * part of one is changed: a key, a web address or a caption with a "//" or a "./" in it is never
  * changed, nor a string whose only move is the JSON file's own folder.
  */
-export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<string, string>, back: ReadonlyMap<string, string>, extra: readonly string[] = []): string | null {
+export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<string, string>, back: ReadonlyMap<string, string>, extra: readonly string[] = [], stays: (path: string) => boolean = () => false): string | null {
   try { JSON.parse(text); } catch { return null; }
   const dirNow = dirOf(path);
   // (the folder it is in, by the name it had in the project file)
@@ -131,16 +131,20 @@ export function rewriteJsonRefs(path: string, text: string, moves: ReadonlyMap<s
     // (from its own folder, when a move holds more of it than that folder: written from its folder as it is now, when still inside it)
     // (then from each folder it is also read from, the same way; a name that two of those folders
     // would give different new names is left: which file it means can't be told from the name)
-    let found: string | null = null;
+    // (nor one that still names a file, not moved, in another of those folders: files/trace.pdf
+    // renamed while spectra/trace.pdf stayed is no reason to change the spectrum's name; `stays`
+    // says whether a path is still there; outside review of PR #1208)
+    let found: string | null = null, kept = false;
     for (const [i, b] of bases.entries()) {
       const near = movedPath(b.was ? `${b.was}/${s}` : s, moves);
-      if (near === null || near.from.length <= b.was.length) continue;
+      if (near === null || near.from.length <= b.was.length) { if (stays(b.now ? `${b.now}/${s}` : s)) kept = true; continue; }
       if (b.now && !near.now.startsWith(b.now + '/')) { if (i === 0) return token; continue; }
       const next = b.now ? near.now.slice(b.now.length + 1) : near.now;
       if (i === 0) { if (next === s) return token; changed = true; return JSON.stringify(next); }
       if (found !== null && found !== next) return token;
       found = next;
     }
+    if (found !== null && kept) return token;
     if (found !== null && found !== s) { changed = true; return JSON.stringify(found); }
     const top = s.includes('/') ? movedPath(s, moves) : null;
     if (top !== null && top.now !== s) { changed = true; return JSON.stringify(top.now); }
@@ -173,7 +177,13 @@ export async function rewriteRenamedRefs(folder: SiFolder, moves: readonly Renam
     if (path.split('/')[0] === 'build') continue;
     const text = await folder.readText(path);
     if (text === null) continue;
-    const next = rewriteJsonRefs(path, text, live, back, alsoReadFrom(path, text));
+    const extra = alsoReadFrom(path, text);
+    // (first the paths it would ask about, then whether each is still there, then the change)
+    const asked = new Set<string>();
+    if (rewriteJsonRefs(path, text, live, back, extra, (p) => { asked.add(p); return false; }) === null) continue;
+    const there = new Set<string>();
+    for (const p of asked) if (!live.has(p) && await folder.exists(p).catch(() => false)) there.add(p);
+    const next = rewriteJsonRefs(path, text, live, back, extra, (p) => there.has(p));
     if (next !== null) { await folder.writeText(path, next); changed.push(path); }
   }
   return changed;

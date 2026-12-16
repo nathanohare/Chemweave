@@ -59,6 +59,22 @@ describe('renamed attachments and table pictures', () => {
     expect(json(f, 'sections/s-1/compounds/c-1/compound.json')).toEqual(compound);
   });
 
+  it('leaves a spectrum\'s name alone when only an additional file of that name was renamed (outside review of PR #1208)', async () => {
+    // (files/Trace.pdf and files/trace.pdf are one name where case is folded: one of them is renamed;
+    // spectra/trace.pdf is not, and is the file the spectrum names)
+    const compound = { id: 'c-1', spectra: [{ type: '1H', file: 'trace.pdf' }] };
+    const f = await opened({
+      'Example/project.json': JSON.stringify({ title: 'Example SI' }),
+      'Example/sections/s-1/compounds/c-1/compound.json': JSON.stringify(compound),
+      'Example/sections/s-1/compounds/c-1/spectra/trace.pdf': '%PDF',
+      'Example/sections/s-1/compounds/c-1/files/Trace.pdf': '%PDF',
+      'Example/sections/s-1/compounds/c-1/files/trace.pdf': '%PDF',
+    });
+    expect(f.files.has('sections/s-1/compounds/c-1/spectra/trace.pdf')).toBe(true);
+    expect([...f.files.keys()].filter((k) => k.includes('/files/')).length).toBe(2);
+    expect(json(f, 'sections/s-1/compounds/c-1/compound.json')).toEqual(compound);
+  });
+
   it('gives a table cell\'s picture, named from the section\'s folder, its new name', async () => {
     const table = { id: 't-1', rows: [[{ text: 'a', image: 'images/nul.png' }, { text: 'b', image: 'images/b.png' }]] };
     const f = await opened({
