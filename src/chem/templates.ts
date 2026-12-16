@@ -9,6 +9,7 @@ import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
 import { outsideValence, radicalElectrons, type Doc, type BondDisplay } from '../model';
 import { mirrorRule } from './stereo';
+import { atomDrawn } from '../editor/frames';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
 import { elementNumber, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
@@ -304,7 +305,8 @@ export function crowdingOf(doc: Doc, t: Template, pl: Placement, ignore: Set<num
   let c = 0;
   for (const p of templatePoints(t, pl)) {
     for (const a of doc.atomsNear(p, L * 1.2)) {
-      if (ignore.has(a.id)) continue;
+      // (an atom that isn't drawn, a hidden figure's, takes no room)
+      if (ignore.has(a.id) || !atomDrawn(doc, a.id)) continue;
       const d = dist(a, p);
       if (d < L * 0.3) continue; // lands on an atom: shared, not crowded
       c += (L * 1.2 - d) / L;

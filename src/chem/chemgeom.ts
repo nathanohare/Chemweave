@@ -5,6 +5,7 @@
 import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
 import { tablePosition } from './elements';
+import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
 /** New atoms closer than this fraction of a bond length to an existing atom join it. */
@@ -99,8 +100,9 @@ export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>): Ato
   let bd = tol;
   for (const a of doc.atomsNear(p, tol)) {
     // (a ring's middle, where a metal's hapto bond ends, is not an atom to join; nor is an atom of a
-    // ChemDraw object hidden in the Selection Pane, which isn't shown and can't be picked)
-    if (except?.has(a.id) || a.multi || a.ole?.hidden) continue;
+    // ChemDraw object hidden in the Selection Pane, which isn't shown and can't be picked; nor one of a
+    // hidden or locked figure's structures: atomPickable)
+    if (except?.has(a.id) || a.multi || !atomPickable(doc, a.id)) continue;
     const d = dist(a, p);
     if (d <= bd) { bd = d; best = a; }
   }
@@ -111,7 +113,8 @@ export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>): Ato
 function crowding(doc: Doc, p: Vec, L: number, ignore: Set<number>): number {
   let c = 0;
   for (const a of doc.atomsNear(p, L * 0.9)) {
-    if (ignore.has(a.id)) continue;
+    // (an atom that isn't drawn, a hidden figure's, takes no room)
+    if (ignore.has(a.id) || !atomDrawn(doc, a.id)) continue;
     c += 1 - dist(a, p) / (L * 0.9);
   }
   return c;

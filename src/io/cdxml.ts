@@ -2511,14 +2511,17 @@ export const ORBITAL_TAG = 'Chem Illustrator orbital';
 
 /** An orbital part's tag read back, or undefined when it isn't one. */
 export function orbitalTag(json: string | null | undefined): OrbitalTag | undefined {
-  try {
-    const v = JSON.parse(json ?? '') as Partial<OrbitalTag>;
-    if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
-    const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
-    // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
-    const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
-    return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
-  } catch { return undefined; }
+  try { return soundOrbitalTag(JSON.parse(json ?? '')); } catch { return undefined; }
+}
+
+/** An orbital part's tag made sound (whatever a file or script put in it): undefined when it isn't one. */
+export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
+  const v = value as Partial<OrbitalTag> | null;
+  if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
+  const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
+  // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
+  const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
+  return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
 }
 /** The tag on a reaction step listing the captions written inside a catalytic cycle (its step names). */
 export const INSIDE_TAG = 'Chem Illustrator inside';
@@ -2610,6 +2613,12 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
     if (k === 'smart') {
       const smart = cleanSmart(v);
       if (smart) out.smart = smart;
+      continue;
+    }
+    // (an orbital's lobe: its tag as an orbital part's is read, its number held to a file's ids)
+    if (k === 'orb') {
+      const orb = soundOrbitalTag(v);
+      if (orb) out.orb = orb;
       continue;
     }
     const want = GEO_KINDS[k];

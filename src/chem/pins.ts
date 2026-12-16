@@ -9,6 +9,7 @@
 import { CHIRAL_FLAGS, type Arrow, type Doc, type Entity, type Pin, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { add, dist, dot, len, mul, normDegrees, perp, sub } from '../geom';
+import { atomPickable } from '../editor/frames';
 
 /** How far (in bond lengths) from what it is stuck to a pinned point may be moved by hand and stay stuck. */
 const REACH = 0.9;
@@ -194,7 +195,7 @@ const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation',
 
 /**
  * The atom a symbol not stuck to any sits on: the nearest within most of a bond length (not a
- * multicentre point or a point of attachment), except that a radical ion's dot and sign belong to
+ * multicentre point or a point of attachment, nor an atom of a hidden or locked figure), except that a radical ion's dot and sign belong to
  * the radical atom whose charge it shows, though a neighbour is nearer. The one rule for which
  * atom's a symbol is, for pinning it and for the editor's charge and radical commands.
  */
@@ -205,7 +206,7 @@ export function symbolOwner(doc: Doc, s: Shape): number | null {
   const shows = (a: { hideCharge?: boolean; radical?: unknown; charge: number }) => !!sign && !!a.hideCharge && !!a.radical && Math.sign(a.charge) === sign;
   for (const own of sign ? [true, false] : [false]) {
     let best: number | null = null, bestD = reach;
-    for (const a of doc.atomsNear(c, reach)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach && (!own || shows(a))) { bestD = d; best = a.id; } }
+    for (const a of doc.atomsNear(c, reach)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach && atomPickable(doc, a.id) && (!own || shows(a))) { bestD = d; best = a.id; } }
     if (best !== null) return best;
   }
   return null;
@@ -339,7 +340,7 @@ function flagHome(doc: Doc, s: Shape, c: Vec): number | undefined {
   const owned = new Set<number>();
   for (const o of doc.shapes.values()) if (o !== s && isFlag(o) && o.pin?.on === 'atom' && doc.atoms.has(o.pin.ref[0])) for (const k of doc.fragmentOf(o.pin.ref[0])) owned.add(k);
   let best: number | undefined, bestD = Infinity;
-  for (const a of doc.atomsNear(c, reach)) { const d = dist(a, c); if (!a.multi && !owned.has(a.id) && d <= reach && d < bestD) { bestD = d; best = a.id; } }
+  for (const a of doc.atomsNear(c, reach)) { const d = dist(a, c); if (!a.multi && atomPickable(doc, a.id) && !owned.has(a.id) && d <= reach && d < bestD) { bestD = d; best = a.id; } }
   return best;
 }
 

@@ -93,7 +93,7 @@ describe('Match Focal Points when the drawing changes meanwhile', () => {
     const run = runnable<() => Promise<void>>(mainBody('async function matchFocalPoints('), 'matchFocalPoints', {
       chem: { ready: true, common: async () => { meanwhile(doc); return [[[0, 0], [1, 1]]]; } },
       engineDownText: () => 'engine down', flash: (m: string) => flashes.push(m), WHY: { focalMatch: 'why' },
-      editor: { sel: { atoms: new Set<number>() }, changed: () => { edits++; } },
+      editor: { sel: { atoms: new Set<number>() }, changed: () => { edits++; }, wholeDrawingFragments: () => shownFragments(doc) },
       doc, focalAtoms, focalReference: (d: Doc, own: Set<number>[]) => own[0], toMolfile, validFocalSpot, setFocal, shownFragments,
       sameDrawing: () => ({ left: () => false }),
     });

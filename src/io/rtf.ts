@@ -4,19 +4,21 @@
 // page breaks, tabs, tables, pictures (PNG and JPEG), footnotes and the page's size and margins.
 // What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
 
+import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
+import { placeholderPicture } from './picture-placeholder';
 import * as rt from '../richtext';
 import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
-import { COMPOUND, fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, emptyContents, fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
-import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
+import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, NOTE_SCALE, WORD_MAX_COLS } from '../table';
 import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
 import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
@@ -97,7 +99,7 @@ const CHARSET_CP: Record<number, number> = {
 /** TextDecoder's names (the WHATWG Encoding Standard) for the code pages RTF names with \\ansicpgN. */
 function cpLabel(cp: number): string | null {
   if (cp >= 1250 && cp <= 1258) return `windows-${cp}`;
-  return ({ 874: 'windows-874', 932: 'shift_jis', 936: 'gbk', 949: 'euc-kr', 950: 'big5', 10000: 'macintosh', 20866: 'koi8-r', 28591: 'iso-8859-1', 28592: 'iso-8859-2', 28595: 'iso-8859-5' } as Record<number, string>)[cp] ?? null;
+  return ({ 874: 'windows-874', 932: 'shift_jis', 936: 'gbk', 949: 'euc-kr', 950: 'big5', 10000: 'macintosh', 65001: 'utf-8', 20866: 'koi8-r', 28591: 'iso-8859-1', 28592: 'iso-8859-2', 28595: 'iso-8859-5' } as Record<number, string>)[cp] ?? null;
 }
 
 const decoders = new Map<number, TextDecoder | null>();
@@ -141,6 +143,8 @@ interface NoteState {
   box?: boolean; paras: ParaStyle[];
   /** A header's or footer's text (\header, \footerf...): which one, and the bookmarks of the text's paragraph read before it. */
   hf?: HfKey; marks?: string[];
+  /** The body's rows as they were where the note began: a table in a note is the note's, and the body's go on as they were. */
+  body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[] };
 }
 interface ShapeState {
   depth: number; l: number; t: number; r: number; b: number; xFrom?: 'page' | 'margin'; yFrom?: 'page' | 'margin' | 'para'; wr: number; behind: boolean; hadText: boolean;
@@ -150,6 +154,8 @@ interface ShapeState {
 
 interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
+  /** In the instruction of another field (or in that field's result): what it shows belongs to that instruction, not to the text. */
+  inCode?: boolean;
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean };
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
@@ -241,6 +247,25 @@ export function hyperlinkOf(inst: string): string | undefined {
 interface SectState { at: number; kind: BreakKind; hfs: Map<HfKey, HfBody>; titlePg: boolean; pgnStart?: number; restart?: boolean; pgnFormat?: PageNumFormat; pageSwitch?: PageNumFormat; page: Partial<PageSetup> }
 const newSect = (at: number): SectState => ({ at, kind: 'nextPage', hfs: new Map(), titlePg: false, page: {} });
 
+/**
+ * How many bytes the character that starts with byte `b` takes in code page `cp`. Lead byte ranges are
+ * those of the decoders in the WHATWG Encoding Standard: Shift_JIS (932) 81 to 9F and E0 to FC (A1 to DF
+ * are single-byte katakana), GBK (936), EUC-KR (949) and Big5 (950) 81 to FE; UTF-8's lead bytes (C0 and up).
+ */
+function charLen(cp: number, b: number): number {
+  if (cp === 65001) return b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+  if (cp === 932) return (b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc) ? 2 : 1;
+  if (cp === 936 || cp === 949 || cp === 950) return b >= 0x81 && b <= 0xfe ? 2 : 1;
+  return 1;
+}
+
+/** How many bytes the last character of a run of bytes still needs (0 when it is whole). */
+function pendingBytes(bytes: number[], cp: number): number {
+  let need = 0;
+  for (const b of bytes) need = need > 0 ? need - 1 : charLen(cp, Number.isNaN(b) ? 0x3f : b) - 1;
+  return need;
+}
+
 class RtfReader {
   private i = 0;
   private b = new DocBuilder();
@@ -317,6 +342,18 @@ class RtfReader {
   private row: TableCell[] = [];
   private rows: TableCell[][] = [];
   private cellx: number[] = [];
+  /** A row has been set out (\\trowd) somewhere in the file: \\intbl means a table cell only after one. */
+  private rowDefined = false;
+  /** A \\trowd has been read in the body (a header's or note's own are not counted): a \\intbl after a table is closed may be a row's cell with no \\trowd of its own. */
+  private rowEver = false;
+  /**
+   * A \\intbl read where no row is set out (before the first \\trowd, or after a table is closed): its paragraphs are kept
+   * as cells until it is clear what they are. A \\trowd before the cells are over makes them a row's; a \\cell and then
+   * a \\row, with a row set out earlier in the file, makes them a row too; anything else makes them ordinary paragraphs.
+   */
+  private maybe: { raw: { runs: TextRun[]; paras: ParaStyle[] }[]; cells: number } | null = null;
+  /** Empty paragraphs that stand between a row's cells, put after the table when it ends. */
+  private held: ParaStyle[] = [];
   private tableCols: number[] = [];
   /** Each cell's merge (\\clmgf, \\clmrg, \\clvmgf, \\clvmrg) in the row being defined, and in each row read. */
   private cellMerge: { across?: 'first' | 'more'; down?: 'first' | 'more' }[] = [];
@@ -373,14 +410,27 @@ class RtfReader {
       else {
         let j = this.i;
         while (j < s.length && !'{}\\\r\n'.includes(s[j])) j++;
-        this.chars(this.literal(s.slice(this.i, j)));
-        this.i = j;
+        const text = s.slice(this.i, j);
+        const bytes = this.st.dest !== 'pict' && /[\u0080-\u00ff]/.test(text) ? Array.from(text, (ch) => ch.charCodeAt(0) & 0xff) : null;
+        // (a run that ends on a lead byte still waiting for its trail byte goes on past the break: \'hh, a line break or an escaped brace)
+        if (bytes && pendingBytes(bytes, this.codePage()) > 0) {
+          this.i = j;
+          this.moreBytes(bytes);
+          this.chars(fromCodePage(bytes.map((b) => (Number.isNaN(b) ? 0x3f : b)), this.codePage()));
+        } else {
+          this.chars(this.literal(text));
+          this.i = j;
+        }
       }
     }
     // (input that stops inside a note or a text box keeps what was read of it)
     while (this.note) this.endNote();
+    this.settleMaybe();
     // (a last paragraph the file ends without \\par keeps its own settings, as Word reads it)
     if (this.b.hasText && (!this.ps.intbl || this.marks.length || this.xe.length || this.ta.length)) this.par();
+    // (input that ends inside a table cell, with no \\cell or \\row: the cell's text is kept as a cell of a last row, not lost)
+    // (an open cell of only spaces or an empty paragraph, as after a row's \\row, is no cell: it makes no row of its own)
+    if (this.cellHasContent() || this.row.length) { if (!this.cellHasContent()) this.cell = { runs: [], paras: [] }; this.endRow(); }
     this.flushTable();
     // (the document's paper, \\paperw and the like, that \\sectd puts back; the first section's own on it)
     const paper = { ...this.b.doc.page, ...this.page };
@@ -495,10 +545,10 @@ class RtfReader {
     if (!/[a-zA-Z]/.test(c)) {
       this.i++;
       if (c === '\'') {
-        // a run of \'hh bytes together, as a character of a double-byte code page can take two
+        // a run of bytes together, as a character of a multi-byte code page can take two or more: \'hh bytes and literal ones share one run
         const bytes = [parseInt(s.slice(this.i, this.i + 2), 16)];
         this.i += 2;
-        while (s.startsWith('\\\'', this.i)) { bytes.push(parseInt(s.slice(this.i + 2, this.i + 4), 16)); this.i += 4; }
+        this.moreBytes(bytes);
         // the text's code page is its font's character set's, else the file's
         this.chars(fromCodePage(bytes.map((b) => (Number.isNaN(b) ? 0x3f : b)), this.codePage()));
       } else if (c === '\\' || c === '{' || c === '}') this.chars(c);
@@ -516,6 +566,49 @@ class RtfReader {
     if (s[k] === ' ') k++;
     this.i = k;
     this.word(word, num);
+  }
+
+  /**
+   * Carry on a run of bytes of text from the source position: \'hh bytes and literal 8-bit bytes
+   * alike go into the one run, so a character of a multi-byte code page (a lead byte and its trail
+   * byte; UTF-8's lead byte and its continuation bytes) is read whole whichever way each of its
+   * bytes is written (RTF 1.9.1, Character Sets and Code Pages: \'hh is a byte of the text in the
+   * current code page, written literally or as an escape). A lead byte still waiting for its trail byte
+   * takes a plain literal character as the trail (a Shift_JIS or GBK trail byte can be ASCII), skips
+   * the line breaks in the file (RTF ignores a bare CR or LF) and, in a double-byte code page, takes
+   * \\, \{ and \} as the bytes 5C, 7B and 7D (a raw brace or backslash would end the run).
+   */
+  private moreBytes(bytes: number[]): void {
+    const s = this.src, cp = this.codePage();
+    const dbcs = cp === 932 || cp === 936 || cp === 949 || cp === 950;
+    // (how many bytes the character being read still needs; counted along the run)
+    let need = pendingBytes(bytes, cp);
+    // bounded: every pass takes at least one character of the source, and the run ends at the source's end or the first other character
+    while (this.i < s.length) {
+      if (s.startsWith('\\\'', this.i)) {
+        const b = parseInt(s.slice(this.i + 2, this.i + 4), 16);
+        bytes.push(b);
+        need = need > 0 ? need - 1 : charLen(cp, Number.isNaN(b) ? 0x3f : b) - 1;
+        this.i += 4;
+        continue;
+      }
+      const ch = s[this.i], code = s.charCodeAt(this.i);
+      if (this.st.dest === 'pict') return;
+      if (need > 0 && (ch === '\r' || ch === '\n')) { this.i++; continue; }
+      if (need > 0 && dbcs && ch === '\\') {
+        const nx = s[this.i + 1];
+        if (nx !== '\\' && nx !== '{' && nx !== '}') return;
+        bytes.push(nx.charCodeAt(0));
+        need--;
+        this.i += 2;
+        continue;
+      }
+      if ('{}\\\r\n'.includes(ch)) return;
+      if (code < 0x80 && !(need > 0 && dbcs)) return;
+      bytes.push(code & 0xff);
+      need = need > 0 ? need - 1 : charLen(cp, code & 0xff) - 1;
+      this.i++;
+    }
   }
 
   /** The code page of the bytes being read: the text's font's character set's, else the file's. */
@@ -563,10 +656,19 @@ class RtfReader {
       return;
     }
     const look = this.look();
-    if (this.note && !this.hfCell()) { this.flushHfTable(); this.note.runs.push({ ...look, text: t }); return; }
+    if (this.note && !this.hfCell()) {
+      // (spaces between a header row's cells, each in a group of its own, do not end the row)
+      if (this.note.hf && this.row.length && !t.trim()) return;
+      this.flushHfTable();
+      this.note.runs.push({ ...look, text: t });
+      return;
+    }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, text: t }); return; }
     // (spaces between a row's cells, each in a group of its own, are not a paragraph before the table)
     if (this.row.length && !t.trim()) return;
+    // (text after a row's last cell that is not in the row ends the row: the table is before it, not after)
+    this.settleMaybe();
+    if (this.row.length) this.endRow();
     this.flushTable();
     this.b.text(t, look);
   }
@@ -597,6 +699,13 @@ class RtfReader {
     const inner = this.st;
     this.st = this.stack[this.stack.length - 1] ?? inner;
     try { return this.look(); } finally { this.st = inner; }
+  }
+
+  /** A table cell's paragraph: its bookmarks read so far stay on it, not on the paragraph after the table. */
+  private cellParaStyle(): ParaStyle {
+    const ps = this.paraStyle();
+    if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
+    return ps;
   }
 
   private paraStyle(body = false): ParaStyle {
@@ -653,7 +762,7 @@ class RtfReader {
     if (this.st.dest !== 'text') return;
     this.pardBegun = false;
     if (this.note && !this.hfCell()) {
-      this.flushHfTable();
+      this.flushHfTable(true);
       this.note.runs.push({ ...this.look(), text: '\n' });
       // (a line break in a text box is its next line, as in the body)
       if (this.note.box || this.note.hf) { this.note.paras.push(this.paraStyle()); this.soft = soft; }
@@ -661,7 +770,10 @@ class RtfReader {
       else this.note.paras.push(soft ? { soft: true } : {});
       return;
     }
-    if (this.ps.intbl) { this.cell.runs.push({ ...this.look(), text: '\n' }); this.cell.paras.push(this.paraStyle()); this.soft = soft; this.marks = []; return; }
+    if (this.ps.intbl) { this.cell.runs.push({ ...this.look(), text: '\n' }); this.cell.paras.push(this.cellParaStyle()); this.soft = soft; return; }
+    this.settleMaybe();
+    // (an empty paragraph between a row's cells, as in {\\par} in a group of its own, does not end the row: it is put after the table)
+    if (this.row.length) { this.held.push(this.paraStyle(true)); this.soft = soft; return; }
     this.flushTable();
     const ps = this.paraStyle(true);
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
@@ -670,6 +782,71 @@ class RtfReader {
     // (the mark is deleted or inserted only when \par itself is, as in the cell and note paths above)
     this.b.endPara(ps, this.look().rev);
     this.soft = soft;
+  }
+
+  /** Whether the paragraph being read, in the body, a note, a text box or a table cell, has text yet (an empty one is not split by \\page; one that stands after a \\line has its line). */
+  private paraHasText(): boolean {
+    const inNote = !!this.note && !this.hfCell();
+    const runs = inNote ? this.note!.runs : this.ps.intbl ? this.cell.runs : null;
+    if (!runs) return this.b.hasText || this.soft;
+    // (an empty run, an optional hyphen, is no text: the last run with text is the one that counts)
+    let last: (typeof runs)[number] | undefined;
+    for (let k = runs.length - 1; k >= 0 && !last; k--) if (runs[k].text !== '') last = runs[k];
+    if (!last) return false;
+    if (!last.text.endsWith('\n')) return true;
+    // (a break that is a line break, \line, not a paragraph's end: the text before it is this paragraph's)
+    return inNote && !this.note!.box && !this.note!.hf ? !!this.note!.paras[this.note!.paras.length - 1]?.soft : this.soft;
+  }
+
+  /** A note, header or text box begins: the body's rows are kept aside, and put back when it ends. */
+  private leaveBody(): NonNullable<NoteState['body']> {
+    const body = { rowDefined: this.rowDefined, rowEver: this.rowEver, maybe: this.maybe, held: this.held };
+    this.maybe = null;
+    this.held = [];
+    return body;
+  }
+
+  private returnBody(n: NoteState): void {
+    if (!n.body) return;
+    this.rowDefined = n.body.rowDefined;
+    this.rowEver = n.body.rowEver;
+    this.maybe = n.body.maybe;
+    this.held = n.body.held;
+  }
+
+  /**
+   * What a \\intbl read with no row set out was: if a \\trowd has not come, and no cell of it has ended (or no row was set
+   * out in the file before), its paragraphs are ordinary ones and are put in the body now; else they are a row's cells.
+   * True when they were put in the body.
+   */
+  private settleMaybe(): boolean {
+    const m = this.maybe;
+    if (!m || this.note) return false;
+    this.maybe = null;
+    if (m.cells > 0 && this.rowEver) { this.rowDefined = true; return false; }
+    // (the cells' text, in the order it was read, as the paragraphs it is)
+    const raw = [...m.raw, this.cell];
+    this.row = [];
+    this.cell = { runs: [], paras: [] };
+    this.ps.intbl = undefined;
+    for (const c of raw) {
+      let k = 0;
+      for (const run of c.runs) {
+        const { text, obj, ...look } = run;
+        if (obj !== undefined) {
+          const o = this.b.objects[obj];
+          delete this.b.objects[obj];
+          if (o) this.b.object(o, look);
+        } else if (text === '\n') this.b.endPara(c.paras[k++] ?? {});
+        else if (text) this.b.text(text, look);
+      }
+    }
+    return true;
+  }
+
+  /** The cell being read has something in it: an object, or text that is not only spaces and breaks. */
+  private cellHasContent(): boolean {
+    return this.cell.runs.some((r) => r.text.trim() !== '');
   }
 
   private setOuterList(kind: 'bullet' | 'number', keepExisting = false): void {
@@ -739,10 +916,12 @@ class RtfReader {
       case 'colortbl': st.dest = 'colortbl'; return;
       case 'stylesheet': st.dest = 'stylesheet'; this.sheetDepth = this.stack.length; return;
       case 'pict': st.dest = 'pict'; this.pict = { hex: '', bins: [] }; return;
-      case 'field': this.field = { inst: '', depth: this.stack.length, outer: this.field }; return;
+      case 'field': this.field = { inst: '', depth: this.stack.length, outer: this.field, ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
       case 'fldinst': st.dest = 'fldinst'; return;
       // a HYPERLINK field's result is the text of a link (RTF 1.9.1, Fields: \fldrslt); another field in it is in the link too
       case 'fldrslt': {
+        // (the result of a field inside another field's instruction is part of that instruction, shown nowhere)
+        if (this.field?.inCode) { st.dest = 'skip'; return; }
         st.dest = 'text';
         // a page number (PAGE) or the number of pages (NUMPAGES) in a header or footer: the field, not the number it showed when saved
         const pg = this.note?.hf && this.field ? /^\s*(PAGE|NUMPAGES)\b/i.exec(this.field.inst) : null;
@@ -773,10 +952,11 @@ class RtfReader {
       case 'header': case 'headerr': case 'headerl': case 'headerf': case 'footer': case 'footerr': case 'footerl': case 'footerf': {
         const kind = w.startsWith('header') ? 'header' : 'footer', which = w.slice(6);
         const key: HfKey = which === 'f' ? (kind === 'header' ? 'firstHeader' : 'firstFooter') : which === 'l' ? (kind === 'header' ? 'evenHeader' : 'evenFooter') : kind;
+        this.settleMaybe();
         if (this.note || this.ps.intbl || this.sec.hfs.has(key)) { st.dest = 'skip'; return; }
         // (a table of the body's before it ends there: a table in the header is the header's)
         this.flushTable();
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], hf: key, marks: this.marks });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], hf: key, marks: this.marks, body: this.leaveBody() });
         this.ps = {};
         this.soft = false;
         this.marks = [];
@@ -816,7 +996,7 @@ class RtfReader {
       case 'tb': this.ps.tabKind = undefined; this.ps.tabLeader = undefined; return;
       case 'footnote': {
         // the note's text, kept apart; its mark (\chftn) is already in the text
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [] });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], body: this.leaveBody() });
         st.dest = 'text';
         return;
       }
@@ -824,6 +1004,8 @@ class RtfReader {
       case 'ftnalt': if (this.note) this.note.end = true; return;
       case 'deff': this.defaultFont = n ?? 0; return;
       case 'ansicpg': this.cp = n ?? 1252; return;
+      // the Macintosh character set (RTF 1.9.1, Character Sets: \\mac), Mac Roman for \'hh
+      case 'mac': this.cp = 10000; return;
       case 'fcharset': if (st.dest === 'fonttbl' && n !== null && CHARSET_CP[n]) this.fontCp.set(this.fontNum, CHARSET_CP[n]); return;
       case 'f':
         if (st.dest === 'fonttbl') { if (this.name.trim()) this.endFont(); else this.name = ''; this.fontNum = n ?? 0; } else st.font = n ?? 0;
@@ -868,12 +1050,15 @@ class RtfReader {
       case 'tab': this.chars('\t'); return;
       // a page break after a table goes before the next paragraph, so the table is closed first
       // (in a note, a text box or a table cell it ends the paragraph but starts no page of the body: like \sect)
-      case 'page': if (st.dest === 'text') { if (this.b.hasText) this.par(); if (!this.ps.intbl) this.flushTable(); if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
+      case 'page': if (st.dest === 'text') { this.settleMaybe(); if (this.paraHasText()) this.par(); if (!this.ps.intbl) this.flushTable(); if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
+        if (st.dest === 'text' && !this.note) this.settleMaybe();
         if (st.dest === 'text' && !this.note && !this.ps.intbl) {
           // (a file saved here ends an empty paragraph before a section break with \\sect alone, as it ends the others: that paragraph is kept; another program's \\sect after text only ends its paragraph)
           if (this.b.hasText || (this.own && this.pardBegun)) this.par();
+          // (a line break just before it ends nothing more: the section's first paragraph is not a continuation of the line)
+          else this.soft = false;
           this.flushTable();
           // (the next paragraph starts the new section, on a new page unless it says otherwise)
           this.laterSect = true;
@@ -919,8 +1104,20 @@ class RtfReader {
         return;
       case 'pnlvlblt': this.ps.list = 'bullet'; return;
       case 'pnlvlbody': case 'pndec': this.ps.list ??= 'number'; return;
-      case 'intbl': this.ps.intbl = true; return;
-      case 'trowd': this.cellx = []; this.cellMerge = []; this.nextMerge = {}; return;
+      // (a paragraph in a table: only when a row was set out (\\trowd, RTF 1.9.1 Tables); a stray \\intbl with no row defined anywhere is a plain paragraph)
+      // (cells written before their row's \\trowd are still its cells, and a row after a table, with no \\trowd of its own, is one too: see settleMaybe)
+      case 'intbl':
+        if (this.rowDefined || (this.note && this.rowEver)) this.ps.intbl = true;
+        else if (!this.note) { this.ps.intbl = true; this.maybe ??= { raw: [], cells: 0 }; }
+        return;
+      case 'trowd':
+        // (paragraphs read before it with no cell ended are not this row's)
+        if (this.maybe && !this.maybe.cells && !this.note && this.cell.runs.length) this.settleMaybe();
+        this.maybe = null;
+        this.rowDefined = true;
+        if (!this.note) this.rowEver = true;
+        this.cellx = []; this.cellMerge = []; this.nextMerge = {};
+        return;
       case 'cellx': this.cellx.push((n ?? 0) / TWIP); this.cellMerge.push(this.nextMerge); this.nextMerge = {}; return;
       case 'clmgf': this.nextMerge.across = 'first'; return;
       case 'clmrg': this.nextMerge.across = 'more'; return;
@@ -931,6 +1128,8 @@ class RtfReader {
         if (this.note && !this.hfCell()) { this.warnings.add(NESTED_TABLE_NOTE); this.note.runs.push({ ...this.look(), text: '\t' }); return; }
         this.endCell(); return;
       case 'row':
+        // (cells read with no row set out that no \\trowd, or earlier row, makes a row: their paragraphs, and no row)
+        if (this.settleMaybe()) return;
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
           if (this.note.box || this.note.hf) this.note.paras.push(this.paraStyle());
@@ -1107,7 +1306,7 @@ class RtfReader {
       case 'shprslt': this.st.dest = sh.hadText ? 'skip' : 'text'; return;
       case 'shptxt':
         sh.hadText = true;
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, box: true, paras: [] });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, box: true, paras: [], body: this.leaveBody() });
         // (the box's own paragraphs: nothing carried in from the one the shape is in)
         this.ps = {};
         this.soft = false;
@@ -1174,6 +1373,7 @@ class RtfReader {
   /** A text box (the text of a shape, \shptxt) at its place in the text. */
   private endBox(): void {
     const n = this.notes.pop()!;
+    this.returnBody(n);
     let runs = rt.normalizeRuns(n.runs);
     let text = rt.plainText(runs);
     const paras = [...n.paras];
@@ -1207,10 +1407,14 @@ class RtfReader {
 
   /** A header or footer read: its paragraphs, kept for the document's (the first of each kind). */
   private endHf(): void {
+    // (a header or footer that ends inside a table's row or cell, with no \\cell or \\row, keeps that cell as the last row of its table)
+    if (this.cellHasContent() || this.row.length) { if (!this.cellHasContent()) this.cell = { runs: [], paras: [] }; this.endRow(); }
     this.flushHfTable();
-    if (this.cell.runs.length || this.row.length) { this.row = []; this.cell = { runs: [], paras: [] }; }
+    // (a cell of only a paragraph break is not carried into the body's next table, and the header's rows are not the body's)
+    this.cell = { runs: [], paras: [] };
     this.ps.intbl = undefined;
     const n = this.notes.pop()!;
+    this.returnBody(n);
     let runs = rt.normalizeRuns(n.runs);
     const text = rt.plainText(runs);
     const paras = [...n.paras];
@@ -1347,6 +1551,7 @@ class RtfReader {
     if (this.note!.hf) { this.endHf(); return; }
     if (this.note!.box) { this.endBox(); return; }
     const n = this.notes.pop()!;
+    this.returnBody(n);
     // the text's paragraph goes on as it was before the note
     this.ps = n.ps;
     this.soft = n.soft;
@@ -1365,7 +1570,8 @@ class RtfReader {
   }
 
   private endCell(): void {
-    this.row.push(finishCell(this.cell, this.paraStyle()));
+    if (this.maybe) { this.maybe.raw.push(this.cell); this.maybe.cells++; }
+    this.row.push(finishCell(this.cell, this.cellParaStyle()));
     this.cell = { runs: [], paras: [] };
     this.soft = false;
   }
@@ -1392,17 +1598,33 @@ class RtfReader {
   }
 
   /** A table read in a header or footer, ended: a paragraph of the header's of its own, as in the body. */
-  private flushHfTable(): void {
+  private flushHfTable(keepRow = false): void {
     const n = this.note;
-    if (!n?.hf || !this.rows.length) return;
+    if (!n?.hf) return;
+    // (a row whose last cell has ended with no \\row is over where content begins; an empty paragraph between its cells leaves it open)
+    if (this.row.length && !this.ps.intbl && !keepRow) this.endRow();
+    if (!this.rows.length) return;
     const table = this.takeTable();
     n.runs.push({ obj: this.b.reserve({ kind: 'table', table }), text: '￼' }, { text: '\n' });
     n.paras.push({});
   }
 
   private flushTable(): void {
-    if (!this.rows.length) return;
+    this.settleMaybe();
+    // (a row whose last cell has ended with no \\row is over where something else begins)
+    if (this.row.length) this.endRow();
+    if (!this.rows.length) { this.putHeld(); return; }
     this.b.table({ kind: 'table', table: this.takeTable() });
+    this.putHeld();
+    // (the table is over: a \\intbl after it is a cell only when a \\cell and a \\row follow: see settleMaybe)
+    this.rowDefined = false;
+  }
+
+  /** The empty paragraphs that stood between a row's cells, after the table they were in. */
+  private putHeld(): void {
+    const held = this.held;
+    this.held = [];
+    for (const p of held) this.b.endPara(p);
   }
 
   /** The table read so far, ended. */
@@ -2013,7 +2235,7 @@ class RtfWriter {
       } finally { this.nested--; }
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
     }
-    if (o.kind === 'textbox') return await this.textBox(o);
+    if (o.kind === 'textbox') return await this.textBox(o, r);
     if (o.kind === 'picture') {
       // (a chart's picture drawn from its data now: the one kept with it is old once the chart was changed another way)
       // (drawn at the size it is placed at, so its text is the size it is shown; its pixel size is its own)
@@ -2027,7 +2249,11 @@ class RtfWriter {
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
-      const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
+      // (a drawing that can't be drawn is a gray box with the note below, never an aborted save)
+      let pic: Awaited<ReturnType<NonNullable<RtfDeps['picture']>>> = null;
+      try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame); } catch { pic = null; }
+      // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
+      if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
       if (pic) return this.pictureBytes(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1));
     }
     if (o.kind === 'math') return this.run({ ...r, obj: undefined, text: o.tex });
@@ -2086,7 +2312,7 @@ class RtfWriter {
   }
 
   /** A text box as a shape with its text (RTF 1.9.1, Drawing Object Properties: \shp, \shpinst, \shptxt). */
-  private async textBox(o: Extract<DocObject, { kind: 'textbox' }>): Promise<string> {
+  private async textBox(o: Extract<DocObject, { kind: 'textbox' }>, anchor: TextRun): Promise<string> {
     if (this.nested) { this.deps.warn?.(RTF_NESTED_NOTE); return ''; }
     this.nested++;
     let body = '';
@@ -2107,7 +2333,10 @@ class RtfWriter {
     const h = boxLen(o.h ?? Math.round(splitParagraphs(o.runs).length * (o.runs.find((r) => r.size)?.size ?? 12) * 1.4 + 7.2), 1, 72);
     const wr = f.wrap === 'topBottom' ? 1 : f.wrap === 'square' ? 2 : 3;
     this.boxes++;
-    return `{\\shp{\\*\\shpinst\\shpleft${x}\\shptop${y}\\shpright${x + twip(w)}\\shpbottom${y + twip(h)}\\shpfhdr0\\shpbx${f.xFrom === 'page' ? 'page' : 'margin'}\\shpby${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'margin' : 'para'}\\shpwr${wr}\\shpwrk0\\shpfblwtxt${f.wrap === 'behind' ? 1 : 0}\\shpz0\\shplid${1024 + this.boxes}{\\sp{\\sn shapeType}{\\sv 202}}{\\sp{\\sn fFilled}{\\sv 0}}{\\shptxt ${body}}}}`;
+    const shape = `{\\shp{\\*\\shpinst\\shpleft${x}\\shptop${y}\\shpright${x + twip(w)}\\shpbottom${y + twip(h)}\\shpfhdr0\\shpbx${f.xFrom === 'page' ? 'page' : 'margin'}\\shpby${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'margin' : 'para'}\\shpwr${wr}\\shpwrk0\\shpfblwtxt${f.wrap === 'behind' ? 1 : 0}\\shpz0\\shplid${1024 + this.boxes}{\\sp{\\sn shapeType}{\\sv 202}}{\\sp{\\sn fFilled}{\\sv 0}}{\\shptxt ${body}}}}`;
+    // (the anchor in the look of the text it stands in, as a note's mark is: the shape's group read back takes its enclosing group's formatting)
+    const props = this.runProps({ ...anchor, obj: undefined, text: '' });
+    return props ? `{${props} ${shape}}` : shape;
   }
 
   /**
@@ -2174,7 +2403,7 @@ class RtfWriter {
   }
 
   private async table(tb: TableData): Promise<string> {
-    // its title above it and its footnotes below it, as Word's writer saves them (at 0.8 of the size)
+    // its title above it and its footnotes below it, as Word's writer saves them (at NOTE_SCALE of the size)
     let out = tb.title?.some((r) => r.text) ? await this.tableText(tb.title) : '';
     for (let r = 0; r < tb.rows.length; r++) {
       const row = tb.rows[r];
@@ -2214,7 +2443,7 @@ class RtfWriter {
       out += '\\row\n';
     }
     // (no \\pard here: every paragraph after the table starts with its own, and one with nothing after it would read back as an empty paragraph before a section break)
-    if (tb.notes?.some((r) => r.text)) out += '\n' + await this.tableText(tb.notes, 0.8, tb.size ?? 12);
+    if (tb.notes?.some((r) => r.text)) out += '\n' + await this.tableText(tb.notes, NOTE_SCALE, tb.size ?? 12);
     return out;
   }
 

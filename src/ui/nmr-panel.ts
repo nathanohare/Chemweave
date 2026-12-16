@@ -34,6 +34,13 @@ export const NMR_SOLVENT_LABEL: Record<NmrSolvent, string> = {
 export const solventLabel = (id: string): string => (NMR_SOLVENT_LABEL as Record<string, string>)[id] ?? id;
 /** Any solvent's name with its digits after a letter as subscripts (CD3NO2 is CD₃NO₂), for a message about one the prediction doesn't list. */
 const subscripted = (id: string): string => solventLabel(id).replace(/([A-Za-z])(\d+)/g, (_w, l: string, d: string) => l + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
+
+/** What the paste box says it has read: each list's nucleus, number of peaks and solvent (with subscripts), or why none. */
+export function peakReadNote(text: string): string {
+  const lists = parsePeakLists(text).map((l) => `${nucLabel(l.nuc)} list · ${l.peaks.length} peak${l.peaks.length === 1 ? '' : 's'}${l.solvent ? ` · ${subscripted(l.solvent)}` : ''}`);
+  return lists.length ? lists.join(', ') : text.trim() ? 'No peaks read yet' : 'Paste a ¹H or ¹³C peak or multiplet report';
+}
+
 /** What to tell when a pasted list's solvent is not the one the prediction is for (undefined when they match):
  *  to select it above only when it is one of the solvents the prediction can use. */
 export function solventNote(listSolvent: string | undefined, predicted: string): string | undefined {
@@ -804,11 +811,7 @@ export class NmrPanel {
   }
 
   /** What the paste box has: the lists read from the text. */
-  private readNote(st: CheckState): string {
-    const text = parsePeakLists(st.text).map((l) => `${nucLabel(l.nuc)} list · ${l.peaks.length} peak${l.peaks.length === 1 ? '' : 's'}${l.solvent ? ` · ${solventLabel(l.solvent)}` : ''}`);
-    const all = text;
-    return all.length ? all.join(', ') : st.text.trim() ? 'No peaks read yet' : 'Paste a ¹H or ¹³C peak or multiplet report';
-  }
+  private readNote(st: CheckState): string { return peakReadNote(st.text); }
 
   /** Reads the pasted lists and compares each with the prediction. */
   /** @param again the list was checked before and the prediction changed (the solvent): the same view stays, no word about an empty list */

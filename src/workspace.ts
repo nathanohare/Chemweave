@@ -5,6 +5,7 @@
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
 import { startsAsCdxml } from './io/cdxml-sniff';
+import { isPictureNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
@@ -290,6 +291,12 @@ export const drawingCounts = (s: { atoms: number; bonds: number; captions: numbe
 
 /** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeOnce). */
 class LentNow extends Error {}
+
+/** The first picture note among a save's notes, as a field of the save's result. */
+function pictureNoteOf(notes: string[]): { pictureNote?: string } {
+  const n = notes.find(isPictureNote);
+  return n ? { pictureNote: n } : {};
+}
 
 export class Workspace {
   tabs: Tab[] = [];
@@ -1415,7 +1422,7 @@ export class Workspace {
     if (!tab.book && !tab.document && this.hooks.drawingLent?.(tab)) throw new LentNow();
   }
 
-  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string }> {
+  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -1429,7 +1436,7 @@ export class Workspace {
         size: deck.size, master: deck.master, design: tab.mode === 'design', sections: deck.sectionCounts(), settings: deck.settings, kept: deck.kept, oleKept: deck.oleKept, picKept: deck.picKept,
         slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: frozenCopy(deck.docOf(i)), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
       })), { ...this.hooks.pptx, title: name.replace(/\.[^.]+$/, ''), notes: told });
-      return { data: bytes, type: PPTX, note: told.length ? ` (${told.join('; ')})` : '' };
+      return { data: bytes, type: PPTX, note: told.length ? ` (${told.join('; ')})` : '', ...pictureNoteOf(told) };
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
@@ -1438,14 +1445,14 @@ export class Workspace {
       // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
       const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
-      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? `. ${told.join(' ')}` : '') };
+      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? `. ${told.join(' ')}` : ''), ...pictureNoteOf(told) };
     }
     if (tab.mode === 'document') {
       // the contents' page numbers come from the printed pages, whatever view shows
       tab.document!.printLayout();
       const notes: string[] = [];
       const data = await this.hooks.documents.write(tab.document!.t, name, notes);
-      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name) + notes.map((n) => ` ${n}`).join('') };
+      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name) + notes.map((n) => ` ${n}`).join(''), ...pictureNoteOf(notes) };
     }
     const exchange = ext === 'json' && tab.ketJson && name === tab.name ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
@@ -1482,6 +1489,9 @@ export class Workspace {
     await this.hooks.beforeSaveAs?.(tab, target.name);
     return this.writeTo(tab, target.ref, target.name);
   }
+
+  /** The tabs whose AutoSave has said a picture could not be made (said once for each). */
+  private autoTold = new WeakSet<Tab>();
 
   /** Each tab's save in progress (the last one started), which the next save of it waits for. */
   private writing = new Map<Tab, Promise<unknown>>();
@@ -1563,7 +1573,10 @@ export class Workspace {
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       await writeFile(ref, name, enc.data, enc.type);
-      if (!auto) enc.note += this.officeNoteFor(tab, name);
+      if (!auto) { enc.note += this.officeNoteFor(tab, name); this.autoTold.delete(tab); }
+      // (AutoSave shows no save note: a picture it could not make is still said, once until a save has none to say, as Save says it)
+      else if (!enc.pictureNote) this.autoTold.delete(tab);
+      else if (!this.autoTold.has(tab)) { this.autoTold.add(tab); this.hooks.flash(`${name} was saved. ${enc.pictureNote}`, 8000); }
       // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
       if (enc.type === CDXML && this.countChanges(tab) === changes) adoptSaved(this.docOf(tab), enc.data as string);
     } catch (e) {

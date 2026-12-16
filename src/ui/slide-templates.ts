@@ -26,7 +26,8 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
     let mine = mine0.map((t) => ({ ...t }));
     let changed = false;
     // (a deck saved before a built-in template was renamed keeps the old name)
-    const inUse = templateName(m.template, m.templateCustom);
+    const mineNames = mine0.map((t) => t.name);
+    const inUse = m.templateCustom === undefined && m.formerTemplate && mineNames.includes(m.formerTemplate) ? m.formerTemplate : templateName(m.template, m.templateCustom, mineNames);
     const d = document.createElement('dialog');
     d.className = 'ask template-gallery slide-templates';
     const h = document.createElement('h2');

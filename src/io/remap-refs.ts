@@ -84,9 +84,12 @@ export function remapField(kind: RefKind, field: string, v: unknown, idOf: IdOf,
   let out: unknown;
   const key = `${kind}.${field}`;
   switch (key) {
-    case 'a.ringOf': case 's.ring': out = list('a', v); break;
-    case 'b.crossing': out = list('b', v); break;
-    case 'c.attach': { const at = v as Attachment; out = { ...at, atoms: list('a', at.atoms) }; break; }
+    // (a list that has come out empty names nothing: it is dropped, not kept as an empty list that an atom's ring or a fill's
+    // atoms would be read from before the multicentre point's own atoms, or a ring fill that follows no ring)
+    case 'a.ringOf': case 's.ring': { const l = list('a', v); out = l.length ? l : undefined; break; }
+    case 'b.crossing': { const l = list('b', v); out = l.length ? l : undefined; break; }
+    // (a caption whose structure is gone is no longer tied to one: an attachment naming no atoms is dropped, not kept empty)
+    case 'c.attach': { const at = v as Attachment; const atoms = list('a', at.atoms); out = atoms.length ? { ...at, atoms } : undefined; if (!atoms.length) lost = true; break; }
     case 'r.step': {
       const st = v as StepRoles;
       const ref = (r: string): string | null => { const k = r[0] as RefKind; const n = one(k, Number(r.slice(1))); return n === undefined ? null : k + n; };
@@ -94,7 +97,8 @@ export function remapField(kind: RefKind, field: string, v: unknown, idOf: IdOf,
       const o: StepRoles = { ...st, reactants: refs(st.reactants), products: refs(st.products), above: refs(st.above), below: refs(st.below) };
       if (st.plusses) o.plusses = refs(st.plusses);
       if (st.inside) o.inside = refs(st.inside);
-      out = o;
+      // (a step none of whose things is left, when some were: no step)
+      out = lost && !o.reactants.length && !o.products.length && !o.above.length && !o.below.length && !o.plusses?.length && !o.inside?.length ? undefined : o;
       break;
     }
     case 'r.pin': {

@@ -212,6 +212,8 @@ export interface Master {
   template?: string;
   /** Whether the template came from Custom Themes. Older files carry only its name. */
   templateCustom?: boolean;
+  /** A deck saved before the file said whether its theme is the person's own, with a built-in theme's former name (Oxford): that name, since a theme of theirs may have it. */
+  formerTemplate?: string;
   /** Layouts changed or made in the slide master: built-in ones (by their own ids) as edited, then new ones in the order shown. */
   layouts?: LayoutDef[];
   /** A PowerPoint template's own artwork and theme, kept from the file the deck was opened from (see TemplateArt). */
