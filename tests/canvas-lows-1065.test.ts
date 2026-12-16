@@ -12,6 +12,9 @@ import { Renderer } from '../src/render/renderer';
 import { bondTo } from '../src/chem/chemgeom';
 
 (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+// (no frames are painted: jsdom has no canvas context, and a frame painted after a test ends would throw)
+window.requestAnimationFrame = () => 0;
+HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, { get: (t, k: string) => (k in t ? t[k] : () => ({ width: 0 })), set: (t, k: string, v) => { t[k] = v; return true; } })) as never;
 
 function setup(doc: Doc) {
   document.body.innerHTML = '';

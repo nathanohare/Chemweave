@@ -4,12 +4,12 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { MULT_WORD, multParts, peakCount } from './peak-details';
+import { multParts, plainJSpaces, peakCount, peakMultiplicity } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
 import { nmrSolventOf } from './known-peaks';
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
-const LATER_HZ = guarded(/(?:^|,)\s*(\d+(?:[.,]\d+)?)\s*Hz/g, (m, t) => m[0][0] !== ',' || !/\d/.test(charBefore(t, m.index)));
+const LATER_HZ = guarded(/(?:^|,)\s*(\d+(?:[.,]\d+)?)\s*[Hh][Zz]/g, (m, t) => m[0][0] !== ',' || !/\d/.test(charBefore(t, m.index)));
 
 export type CheckNucleus = '1H' | '13C';
 
@@ -139,7 +139,7 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
   // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
-  const t = plainDigits(text.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
+  const t = plainDigits(plainJSpaces(text)
     .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'))
     // (a heading with a space after its mass number, "1 H NMR", "13 C{1H} NMR", as Import SI reads it)
     .replace(/\b(\d{1,3})[ \t]+([A-Z][a-z]?)(?=(?:\s*\{[^}]*\})?\s*NMR\b)/g, '$1$2')
@@ -182,7 +182,7 @@ export function parsePeakLists(text: string): MeasuredList[] {
     const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at))
       && !stops.some((x) => k > 0 && x > marks[k - 1].at && x < m.at);
     const part = t.slice(m.at, end);
-    const dec = (x: string) => /\d+\.\d+/.test(x.replace(/\([^)]*MHz[^)]*\)/g, ''));
+    const dec = (x: string) => /\d+\.\d+/.test(x.replace(/\([^)]*MHz[^)]*\)/gi, ''));
     if (last) last.dec ??= dec(last.text);
     if (last && last.nuc === m.nuc && (more || !last.dec)) { last.text += part; last.dec = last.dec || dec(part); }
     else blocks.push({ nuc: m.nuc, text: part });
@@ -297,26 +297,14 @@ function normalizeSolvent(s: string): string {
 /** Reads "(dd, J = 15.9, 7.1 Hz, 2H)" or "(2C)". */
 function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   const out: Partial<MeasuredPeak> = {};
-  const parts = s.split(/[,;]/).map((x) => x.trim());
   // (the multiplicity is the first part that is one, wherever it comes: "(d, J = 8.0 Hz, 2H)",
   // "(2H, d, J = 8.0 Hz)", "(2H, ArH, d, J = 8.0 Hz)", "(H-3, d, J = 7 Hz, 1H)", "(2H, J = 7.0 Hz,
   // t)", "(3F, s)"; a letter before a hyphen or dash is a name, so "t-Bu" (or "t‑Bu" with a
   // non-breaking hyphen) is no triplet; nor one before a number and a letter other than a count,
   // so "D2O exchangeable" is no doublet, while "s2H" is a singlet of two H. With no part a
   // multiplicity, none is read: "(t-Bu, 9H)" has none)
-  const isMult = (x: string) => {
-    const m = MULT_WORD.exec(x);
-    if (!m) return /^br\b/i.test(x);
-    const after = x.slice(m[0].length);
-    return !/^[-–—‐‑]/.test(after) && !(/^\d+[-–—‐‑A-IK-Za-z]/.test(after) && !/^\d+(?:\.\d+)?\s*[HC]\b/.test(after));
-  };
-  const first = parts.find(isMult) ?? '';
-  const mm = MULT_WORD.exec(first);
-  if (mm) {
-    const br = mm[1] && /^br|broad/i.test(mm[1]) ? 'br ' : mm[1] ? 'app ' : '';
-    // (each part in the predicted table's spelling: quint is p, hept is sept, dquint is dp)
-    out.mult = br + multParts(mm[2]).join('');
-  } else if (/^br\b/i.test(first)) out.mult = 'br';
+  const mult = peakMultiplicity(s);
+  if (mult) out.mult = mult;
   // (J labeled by its position or its nuclei too: "J(C,F) = 21.5 Hz", "JCF = 21.5 Hz", "3JC–F =
   // 8.1 Hz", "²JCF", "J₂", "J1,2 3.6 Hz", "J_CF", "J_{CF}", "JF", "JC−F" with a minus sign or a
   // non-breaking hyphen, and with a colon, ≈ or ~, or nothing, before the value: "JC-F: 245 Hz",
@@ -326,7 +314,7 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // puts later values outside the first match
   // (a comma between digits is a decimal comma: "J = 7,5 Hz" is one value, "21,1 Hz and 7,9 Hz" two)
   // (the comma's own check looks at the character before it, so the Hz just read isn't taken from the next value: "15.9 Hz, 7.1 Hz, 2.0 Hz")
-  const later = [...s.matchAll(LATER_HZ), ...s.matchAll(/Hz\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*Hz)/g)];
+  const later = [...s.matchAll(LATER_HZ), ...s.matchAll(/[Hh][Zz]\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*[Hh][Zz])/g)];
   for (const m of later) { const v = Number(m[1].replace(',', '.')); if (!js.includes(v)) js.push(v); }
   if (js.length) out.j = js.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => b - a);
   const n = peakCount(s, nuc === '1H' ? 'H' : 'C');
@@ -466,7 +454,7 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     const solvent = e.maybe && (e.maybe === 'Water' || e.maybe.startsWith('Residual'));
     if (solvent) out.push({ severity: 'info', peak: e.peak, text: `${peakName(p, nuc)}: ${e.maybe === 'Water' ? 'water' : e.maybe!.replace('Residual', 'residual')}.` });
     // (part of a peak counted for more than one, one carbon of a "128.5 (2C)", says how much: the rest matched)
-    else if (p.n !== undefined && e.n > 0 && e.n < p.n) out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)}: ${+e.n.toFixed(2)}${unit} of its ${+p.n.toFixed(2)}${unit} ${e.n === 1 ? 'has' : 'have'} no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
+    else if (p.n !== undefined && e.n > 0 && e.n < p.n) out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)}: ${+e.n.toFixed(2)}${unit} of its ${+p.n.toFixed(2)}${unit} ${+e.n.toFixed(2) <= 1 ? 'has' : 'have'} no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
     else out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)} has no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
   }
   m.forEach((x, k) => {

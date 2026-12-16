@@ -10,7 +10,7 @@ import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
-import { textRuns } from '../render/chart-draw';
+import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
 export const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -239,7 +239,11 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   }
   const sizePt = (c.fontSize ?? 12) * 0.75;
   const all = (k: SerKind) => c.series.map((s, i) => serXml(c, s, i, data[i], k)).join('');
-  const grouping = c.stacked ? 'stacked' : c.kind === 'column' || c.kind === 'bar' ? 'clustered' : 'standard';
+  const grouping = c.stacked ? (c.percent ? 'percentStacked' : 'stacked') : c.kind === 'column' || c.kind === 'bar' ? 'clustered' : 'standard';
+  // (a 100% stacked chart's value axis as drawn here, percentAxis: in percent unless it has a format
+  // of its own, as with the source's format Excel would show the shares as 0 to 1; and bounds only
+  // where they are shares, as a maximum of 100 would run Excel's axis to 10000%)
+  const pctAxis = (a: ChartAxis): ChartAxis => (percentStacked(c) ? percentAxis(a) : a);
   const ax = `${v('axId', 101)}${v('axId', 102)}`;
   let plot = '';
   switch (c.kind) {
@@ -252,7 +256,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
     }
     case 'line': case 'area':
       plot = `<c:${c.kind}Chart>${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${c.kind === 'line' ? v('marker', true) : ''}${ax}</c:${c.kind}Chart>` +
-        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
+        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid) + axisXml('val', 102, 101, 'l', c.kind === 'area' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
       break;
     case 'radar':
       plot = `<c:radarChart>${v('radarStyle', c.filled ? 'filled' : 'marker')}${v('varyColors', false)}${all('radar')}${ax}</c:radarChart>` +
@@ -263,7 +267,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
       // a bar chart's categories run down its left side: they are its "y" axis here
       plot = `<c:barChart>${v('barDir', bar ? 'bar' : 'col')}${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${v('gapWidth', 80)}${c.stacked ? v('overlap', 100) : ''}${ax}</c:barChart>` +
         axisXml('cat', 101, 102, bar ? 'l' : 'b', bar ? c.y : c.x, false, bar ? !!c.y.grid : !!c.x.grid) +
-        axisXml('val', 102, 101, bar ? 'b' : 'l', bar ? c.x : c.y, false, bar ? c.x.grid !== false : c.y.grid !== false, 'between');
+        axisXml('val', 102, 101, bar ? 'b' : 'l', pctAxis(bar ? c.x : c.y), false, bar ? c.x.grid !== false : c.y.grid !== false, 'between');
       break;
     }
     case 'combo': {
@@ -791,6 +795,8 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (!title && deleted !== true && kid(ch, 'title')) chart.autoTitle = 'title';
   else if (!title && deleted === false) chart.autoTitle = 'on';
   if (grouping === 'stacked' || grouping === 'percentStacked') chart.stacked = true;
+  // (100% stacked: shown and saved as that, not as plain stacked, coordinators #774)
+  if (grouping === 'percentStacked') chart.percent = true;
   if (bgNone) chart.background = 'none';
   else if (bg && bg !== '#ffffff') chart.background = bg;
   if (kid(chartSp, 'ln') && kid(kid(chartSp, 'ln'), 'noFill')) chart.border = false;

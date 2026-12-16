@@ -9,7 +9,7 @@ import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
-import { fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -43,6 +43,9 @@ const pageTwips = (n: number | null, dflt: number): number => Math.min(Math.abs(
 /** Page number formats, as RTF's section words give them (RTF 1.9.1, Section Formatting Properties: \\pgndec, \\pgnucrm...). */
 const PGN_FORMATS: Record<string, PageNumFormat> = { pgndec: 'decimal', pgnucrm: 'upperRoman', pgnlcrm: 'lowerRoman', pgnucltr: 'upperLetter', pgnlcltr: 'lowerLetter' };
 const PGN_WORDS: Record<PageNumFormat, string> = { decimal: 'pgndec', upperRoman: 'pgnucrm', lowerRoman: 'pgnlcrm', upperLetter: 'pgnucltr', lowerLetter: 'pgnlcltr' };
+/** The bookmark round a caption number that a cross-reference points at (docx-write.ts names it the same way). */
+const refMark = (id: number): string => `_Ref${100000000 + id}`;
+
 /** A PAGE field's format switch as Word's field reference gives them (\\* ROMAN, \\* roman, \\* ALPHABETIC, \\* alphabetic, \\* Arabic), its case telling capitals. */
 const PAGE_SWITCHES: Record<PageNumFormat, string> = { decimal: 'Arabic', upperRoman: 'ROMAN', lowerRoman: 'roman', upperLetter: 'ALPHABETIC', lowerLetter: 'alphabetic' };
 function pageSwitchFormat(inst: string): PageNumFormat | undefined {
@@ -1657,9 +1660,16 @@ class RtfWriter {
   /** Bookmark names a link or a field here goes to (in lower case, as Word compares them), and those written so far: each name once in the file. */
   private usedMarks = new Set<string>();
   private marksWritten = new Set<string>();
+  /** The caption numbers (SEQ) a cross-reference points at: each is written inside a bookmark, as docx-write.ts does, so the reference can be a REF field. */
+  private refTargets = new Set<number>();
+  /** Caption numbers whose bookmark paragraph() has started and the number's field has not yet ended, and those done. */
+  private refOpen = new Set<number>();
+  private refDone = new Set<number>();
+  private isCompound(id: number): boolean { const o = this.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND; }
 
   constructor(private t: DocText, private deps: RtfDeps) {
     this.fields = fieldTexts(t);
+    for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels)) this.tocTargets.add(e.para);
@@ -1957,7 +1967,19 @@ class RtfWriter {
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
       // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
-      return this.field(` SEQ ${name} ${o.switches !== undefined ? `${o.switches} ` : '\\* ARABIC \\* CHARFORMAT '}`, this.run({ ...r, obj: undefined, text: shown ?? '' }));
+      const seq = this.field(` SEQ ${name} ${o.switches !== undefined ? `${o.switches} ` : '\\* ARABIC \\* CHARFORMAT '}`, this.run({ ...r, obj: undefined, text: shown ?? '' }));
+      if (!this.refTargets.has(id)) return seq;
+      // (one a cross-reference points at is in a bookmark, the name docx-write.ts gives it: RTF 1.9.1, Bookmarks; the caption's own, which
+      // paragraph() started before its label, ends here; a compound's number, or one with no caption paragraph start, is bookmarked alone)
+      const mark = refMark(id);
+      if (this.refOpen.delete(id)) { this.refDone.add(id); return `${seq}{\\*\\bkmkend ${mark}}`; }
+      if (this.refDone.has(id) || this.marksWritten.has(mark.toLowerCase())) return seq;
+      this.marksWritten.add(mark.toLowerCase());
+      return `{\\*\\bkmkstart ${mark}}${seq}{\\*\\bkmkend ${mark}}`;
+    }
+    // a cross-reference to a caption number: Word's REF field to that bookmark, showing the text it shows here
+    if (o.kind === 'ref' && this.refTargets.has(o.target)) {
+      return this.field(` REF ${refMark(o.target)} \\h \\* CHARFORMAT `, this.run({ ...r, obj: undefined, text: shown ?? '' }));
     }
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)
@@ -2097,7 +2119,12 @@ class RtfWriter {
     const named = this.namedMarks(ps, own);
     const lead = li.no ? `{\\*\\pn${ps.list === 'bullet' ? '\\pnlvlblt' : '\\pnlvlbody\\pndec'}}{\\listtext ${rtfText(li.marker!)}\\tab}` : '';
     const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, inTable, li.no, box);
-    return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps) + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+    // a caption a cross-reference points at: its bookmark starts here, before the label, and ends after the number (as docx-write.ts does), so
+    // the REF field shows the label and the number, as it does here; a compound's number alone is bookmarked where it is (object)
+    const target = rs.find((r) => r.obj !== undefined && this.refTargets.has(r.obj) && !this.isCompound(r.obj) && !this.refOpen.has(r.obj) && !this.refDone.has(r.obj) && !this.marksWritten.has(refMark(r.obj).toLowerCase()))?.obj;
+    let open = '';
+    if (target !== undefined) { this.refOpen.add(target); open = `{\\*\\bkmkstart ${refMark(target)}}`; this.marksWritten.add(refMark(target).toLowerCase()); }
+    return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
@@ -2109,6 +2136,8 @@ class RtfWriter {
   private namedMarks(ps: ParaStyle, own?: string): string[] {
     return (ps.marks ?? []).filter((m) => {
       if (!m || this.marksWritten.has(m.toLowerCase())) return false;
+      // (a caption mark of this program's own naming, read back from an earlier save: written fresh round the caption where one is pointed at, else not at all)
+      if (/^_Ref1000\d{5}$/i.test(m)) return false;
       if (m !== own && (this.freshMarks.has(m) || (/^_Toc/i.test(m) && !this.usedMarks.has(m.toLowerCase())))) return false;
       this.marksWritten.add(m.toLowerCase());
       return true;

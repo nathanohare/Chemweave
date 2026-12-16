@@ -22,7 +22,8 @@ import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, enhancedGroupsFor, type MorphStep, type PictureFx, type TableData } from '../model';
+import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, type TableData } from '../model';
+import { withoutBook } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { readCdxml } from './cdxml';
@@ -403,9 +404,19 @@ export function ownDrawing(cdxml: string): Doc {
   }
   return cdxmlDrawing(cdxml);
 }
+/**
+ * Drawing contents with each chart's kept workbook (ChartBox.book) left off: what goes on the
+ * clipboard, and what is taken from it (a pasted workbook is not one a file came with, and could
+ * be anything).
+ */
+export function withoutBooks(c: Contents): Contents {
+  if (!c.shapes.some((s) => !!s.chart && 'book' in s.chart)) return c;
+  return { ...c, shapes: c.shapes.map((s) => (s.chart && 'book' in s.chart ? { ...s, chart: withoutBook(s.chart) } : s)) };
+}
+
 /** A drawing as the NATIVE_FORMAT's text. */
 export function nativeDrawingText(part: Doc): string {
-  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents: part.contents(), ...(part.kept.length ? { kept: part.kept } : {}) });
+  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents: withoutBooks(part.contents()), ...(part.kept.length ? { kept: part.kept } : {}) });
 }
 
 /**
@@ -422,8 +433,9 @@ export function nativeDrawing(text: string): Doc | null {
     const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown>; kept?: unknown };
     if (j?.app !== 'Chemweave' || !Number.isInteger(j.v) || (j.v as number) < 1 || (j.v as number) > NATIVE_VERSION) return null;
     if (!j.contents || typeof j.contents !== 'object') return null;
-    const contents = soundContents(j.contents);
-    if (!contents) return null;
+    const sound = soundContents(j.contents);
+    if (!sound) return null;
+    const contents = withoutBooks(sound);
     type Obj = Record<string, unknown>;
     const d = new Doc();
     // (style settings only where they have the type and range a fresh drawing's have)

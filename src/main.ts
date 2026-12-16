@@ -79,7 +79,7 @@ import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
-import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeProblem, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
+import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
@@ -16827,18 +16827,19 @@ async function nmrSettings(): Promise<void> {
   if (r.quality === 'fast' || r.quality === 'balanced' || r.quality === 'accurate') setNmrQuality(r.quality);
   if ((NMR_SOLVENTS as readonly string[]).includes(r.solvent)) nmrPanel.solvent = r.solvent;
   if (Number(r.mhz) > 0) setNmrSpectrumMhz(Number(r.mhz));
-  const bad: string[] = [], far: string[] = [];
+  const bad: string[] = [], far: string[] = [], blank: string[] = [];
   for (const [nuc, lo, hi] of [['1H', r.h1lo, r.h1hi], ['13C', r.c13lo, r.c13hi]] as const) {
-    const problem = nmrRangeProblem(lo, hi);
-    if (problem) { (problem === 'far' ? far : bad).push(nuc); continue; }
+    // (a range with two problems says both)
+    const problems = nmrRangeProblems(lo, hi);
+    if (problems.length) { for (const p of problems) (p === 'far' ? far : p === 'number' ? blank : bad).push(nuc); continue; }
     setNmrRange(nuc, Number(lo), Number(hi));
   }
   const size = Number(r.plSize);
   setPeakLabels({ label: r.plLabel === 'true', shift: r.plShift === 'true', mult: r.plMult === 'true', count: r.plCount === 'true', j: r.plJ === 'true', hover: r.plHover === 'true',
     size: size >= 6 && size <= 24 ? size : pk.size, place: r.plPlace === 'top' || r.plPlace === 'upright' ? r.plPlace : 'above' });
   // (both kinds of problem are said, one after the other)
-  const rangeNote = nmrRangeMessage(bad, far);
-  if (rangeNote) flash(rangeNote, bad.length && far.length ? 9000 : 6000);
+  const rangeNote = nmrRangeMessage(bad, far, blank);
+  if (rangeNote) flash(rangeNote, [bad, far, blank].filter((l) => l.length).length > 1 ? 9000 : 6000);
   nmrPanel.settingsChanged(document.getElementById('analysis-body'));
 }
 

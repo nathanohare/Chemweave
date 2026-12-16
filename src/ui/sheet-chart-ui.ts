@@ -16,7 +16,7 @@ import {
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
-import { chartCanvas, chartItems, chartFits, markupRuns } from '../render/chart-draw';
+import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked } from '../render/chart-draw';
 import { itemsToSvg } from '../render/svg';
 import { copyPictureItems, copySvg } from '../io/clipboard';
 import { saveFileDialog, writeFile, PICTURE, SVG } from '../io/files';
@@ -135,17 +135,18 @@ export class SheetCharts {
     popupMenu(x, y, [
       ...KINDS.map((k) => [`${c.kind === k ? '✓ ' : ''}${CHART_NAMES[k]}`, () => this.setKind(k)] as MenuItem),
       null,
-      [`${c.stacked ? '✓ ' : ''}Stacked (columns, bars, areas)`, () => this.patch((x2) => ({ ...x2, stacked: !x2.stacked || undefined }), 'Stacked'), c.kind === 'column' || c.kind === 'bar' || c.kind === 'area'],
+      [`${c.stacked && !c.percent ? '✓ ' : ''}Stacked (columns, bars, areas)`, () => this.patch((x2) => stackedChoice(x2, 'stacked'), 'Stacked'), canStack(c.kind)],
+      [`${c.stacked && c.percent ? '✓ ' : ''}100% Stacked (columns, bars, areas)`, () => this.patch((x2) => stackedChoice(x2, 'percent'), '100% Stacked'), canStack(c.kind)],
     ]);
   }
 
   setKind(k: ChartKind): void {
     this.patch((c) => {
-      const out: Chart = { ...c, kind: k };
+      const out = withKind(c, k);
       if (k === 'pie' && c.legend === 'none') out.legend = 'right';
       if (k !== 'pie' && c.kind === 'pie' && c.series.length === 1) out.legend = 'none';
       // (a pie has no axes, so its grid setting is left as it was and comes back with the next kind)
-      out.y = { ...c.y, grid: c.y.grid ?? true };
+      out.y = { ...out.y, grid: out.y.grid ?? true };
       return out;
     }, 'Chart Type');
   }
@@ -466,7 +467,12 @@ export class SheetCharts {
     out.push(row('Title', text(c.title ?? '', (v) => this.patch((x) => clean({ ...x, title: v || undefined }), 'Chart Title'), 'none')));
     out.push(row('Legend', select([['right', 'Right'], ['bottom', 'Bottom'], ['top', 'Top'], ['none', 'None']], c.legend, (v) => this.patch((x) => ({ ...x, legend: v as Chart['legend'] }), 'Legend'))));
     out.push(row('Colors', select([...(c.themePalette && !c.palette ? [['theme', "The file's theme"]] : []), ...Object.entries(CHART_PALETTES).map(([k, p]) => [k, p.name])] as [string, string][], c.palette ?? (c.themePalette ? 'theme' : 'office'), (v) => v !== 'theme' && this.patch((x) => clean({ ...x, palette: v === 'office' ? undefined : v, themePalette: undefined, series: x.series.map((s) => ({ ...s, scheme: undefined, themeColor: undefined })) }), 'Chart Colors'))));
-    if (c.kind === 'column' || c.kind === 'bar' || c.kind === 'area') out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => clean({ ...x, stacked: v || undefined }), 'Stacked'))));
+    if (canStack(c.kind)) {
+      // (as the chart menu's choices: 100% off leaves the chart stacked, stackedChoice)
+      out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => withStacking(x, v, !!x.percent), 'Stacked'))));
+      // (each category's stack as shares of its whole, as Excel's 100% stacked charts)
+      out.push(row('100% Stacked', check(!!c.stacked && !!c.percent, (v) => this.patch((x) => withStacking(x, v || !!x.stacked, v), '100% Stacked'))));
+    }
     if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));
     if (c.kind === 'histogram') {
       const b = c.bins ?? {};
@@ -531,7 +537,8 @@ export class SheetCharts {
     }
 
     const data = this.dataOf(c);
-    const fits = chartFits(c, data);
+    // (fitted to what the chart draws: on a 100% stacked chart, the shares, drawChart)
+    const fits = chartFits(c, percentStacked(c) ? percentData(data) : data);
     c.series.forEach((s, i) => {
       out.push(head(`${levels ? 'Level' : 'Series'} ${i + 1}: ${data[i]?.name ?? ''}`));
       const nameRow = row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v), 'Series Name'), `Series ${i + 1}`));
@@ -635,6 +642,46 @@ const HINTS: Partial<Record<ChartKind, string>> = {
 const seriesLabel = (c: Chart, i: number) => c.series[i].name && !nameIsRef(c.series[i]) ? c.series[i].name! : `Series ${i + 1}`;
 
 /** Drop unset fields, so saved charts stay small and "unset" means automatic. */
+/** Can a chart of this kind be stacked (columns, bars and areas)? */
+export const canStack = (k: ChartKind): boolean => k === 'column' || k === 'bar' || k === 'area';
+
+/**
+ * A chart stacked or not, and to 100% or not (100% only when stacked). Turning 100% on or off
+ * changes what the value axis counts (shares or the values): its minimum, maximum and unit are
+ * set again automatically, and its percent format goes with 100%.
+ */
+export function withStacking(c: Chart, stacked: boolean, percent: boolean): Chart {
+  const out: Chart = clean({ ...c, stacked: stacked || undefined, percent: (stacked && percent) || undefined });
+  if (!!out.percent === (!!c.stacked && !!c.percent)) return out;
+  const k = c.kind === 'bar' ? 'x' : 'y';
+  const { min: _min, max: _max, step: _step, ...axis } = out[k];
+  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' ? undefined : axis.numFmt }) };
+}
+
+/**
+ * A chart made another kind, stacked and 100% stacked only where the new kind stacks (a line is
+ * drawn and saved unstacked). A 100% stacked chart's value axis is set again (withStacking) where
+ * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
+ * the other axis (bars made columns, or columns bars).
+ */
+export function withKind(c: Chart, k: ChartKind): Chart {
+  if (!canStack(k)) return { ...withStacking(c, false, false), kind: k };
+  const pct = !!c.stacked && !!c.percent;
+  if (!pct || (c.kind === 'bar') === (k === 'bar')) return { ...c, kind: k };
+  return withStacking({ ...withStacking(c, true, false), kind: k }, true, true);
+}
+
+/**
+ * The chart menu's Stacked and 100% Stacked, each turned on, or off when it is the one on: Stacked
+ * off leaves the columns side by side; 100% Stacked off leaves them stacked, as the chart pane's
+ * 100% Stacked box does.
+ */
+export function stackedChoice(c: Chart, which: 'stacked' | 'percent'): Chart {
+  const pct = !!c.stacked && !!c.percent, plain = !!c.stacked && !c.percent;
+  if (which === 'stacked') return withStacking(c, !plain, false);
+  return withStacking(c, true, !pct);
+}
+
 function clean<T extends object>(o: T): T {
   const out = { ...o } as Record<string, unknown>;
   for (const k of Object.keys(out)) if (out[k] === undefined || out[k] === '') delete out[k];

@@ -164,6 +164,8 @@ export interface Chart {
   legend: 'right' | 'bottom' | 'top' | 'none';
   /** Columns, bars and areas stacked on each other. */
   stacked?: boolean;
+  /** Stacked to 100%: each category's stack shows the shares of its whole (Excel's 100% stacked; only with `stacked`). */
+  percent?: boolean;
   /** Colours given to series without their own. */
   palette?: string;
   /** The accent colours of the theme of the Word or PowerPoint file the chart came from: given to series without their own while no palette is picked here. */

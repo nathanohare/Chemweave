@@ -22,20 +22,31 @@ export function nmrRange(nuc: RangeNucleus): { lo: number; hi: number } {
 }
 /** The farthest a range's end can be from 0 ppm (no 1H or 13C shift comes near; a typed 1e9 kept every redraw busy). */
 export const MAX_PPM = 1000;
-/** Why a typed range can't be kept ('order': the first number isn't lower than the second; 'far':
- *  an end is more than MAX_PPM from 0), or null when it can. */
-export function nmrRangeProblem(lo: string, hi: string): 'order' | 'far' | null {
-  const a = Number(lo), b = Number(hi);
-  if (lo.trim() === '' || hi.trim() === '' || !Number.isFinite(a) || !Number.isFinite(b) || a >= b) return 'order';
-  return Math.abs(a) > MAX_PPM || Math.abs(b) > MAX_PPM ? 'far' : null;
+/** Everything wrong with a typed range ('number': an end that is empty or not a number; 'order': the
+ *  first number isn't lower than the second; 'far': an end is more than MAX_PPM from 0, Infinity
+ *  ("1e400") included), so a range with two problems says both. Empty when it can be kept. */
+export function nmrRangeProblems(lo: string, hi: string): ('number' | 'order' | 'far')[] {
+  // (an empty box is 0 to Number, so it is read as missing first; only NaN is no number)
+  const ends = [lo, hi].map((t) => (t.trim() === '' ? NaN : Number(t)));
+  const out: ('number' | 'order' | 'far')[] = [];
+  if (ends.some(Number.isNaN)) out.push('number');
+  else if (ends[0] >= ends[1]) out.push('order');
+  // (a far end counts even when the other end is missing)
+  if (ends.some((x) => Math.abs(x) > MAX_PPM)) out.push('far');
+  return out;
 }
-/** What NMR Settings says about the ranges it didn't keep (by nucleus: 'order' or 'far' from
- *  nmrRangeProblem): one sentence for each kind of problem, so neither hides the other; '' for none. */
-export function nmrRangeMessage(bad: readonly string[], far: readonly string[]): string {
-  const nucs = (list: readonly string[]) => list.map((n) => (n === '1H' ? '¹H' : '¹³C')).join(' and ');
+/** What NMR Settings says about the ranges it didn't keep (by nucleus, the lists of each kind of
+ *  problem from nmrRangeProblems: `blank` 'number', `bad` 'order', `far`): one sentence for each
+ *  nucleus that joins its reasons, so none hides another; '' for none. */
+export function nmrRangeMessage(bad: readonly string[], far: readonly string[], blank: readonly string[] = []): string {
   const out: string[] = [];
-  if (bad.length) out.push(`The ${nucs(bad)} range wasn't changed: the first number must be lower than the second.`);
-  if (far.length) out.push(`The ${nucs(far)} range wasn't changed: each end must be within ${MAX_PPM} ppm of 0.`);
+  for (const nuc of ['1H', '13C']) {
+    const reasons: string[] = [];
+    if (blank.includes(nuc)) reasons.push('both ends must be numbers');
+    if (bad.includes(nuc)) reasons.push('the first number must be lower than the second');
+    if (far.includes(nuc)) reasons.push(`each end must be within ${MAX_PPM} ppm of 0`);
+    if (reasons.length) out.push(`The ${nuc === '1H' ? '¹H' : '¹³C'} range wasn't changed: ${reasons.join(', and ')}.`);
+  }
   return out.join(' ');
 }
 export function setNmrRange(nuc: RangeNucleus, lo: number, hi: number): void {
