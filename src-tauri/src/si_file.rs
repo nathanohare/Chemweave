@@ -187,6 +187,12 @@ fn fit_name(s: String) -> String {
         out.push(c);
     }
     out.push_str(ext);
+    // (a name cut to end in a space or a dot again, which Windows drops, ends in "_" instead, as
+    // windows_safe_name's own)
+    if out.ends_with(['.', ' ']) {
+        out.pop();
+        out.push('_');
+    }
     out
 }
 
@@ -229,6 +235,8 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         mapped_dirs: Vec<String>,
         mapped_key: String,
         skipped: bool,
+        /// Written as it is kept (no "./" or "//" in its zipped name).
+        plain: bool,
     }
     let key_of = |s: &str| if case_insensitive { s.to_lowercase() } else { s.to_string() };
     let join_key = |parent: &str, seg: &str| -> String {
@@ -292,10 +300,17 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         if plan_chars > MAX_PLAN_CHARS {
             return Err(format!("{} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.", file.display()));
         }
-        planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false });
+        let plain = e.name().map(|n| n.replace('\\', "/") == parts.join("/")).unwrap_or(false);
+        planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false, plain });
     }
-    // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed)
-    planned.sort_by_key(|p| p.parts.last().map(|n| n.as_str()) != Some(PROJECT_FILE));
+    // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed;
+    // and of two such, the one written plainly, so "project.json" is kept and "./project.json" is
+    // the one renamed)
+    // (other files keep the zip's order)
+    planned.sort_by_key(|p| {
+        let project = p.parts.last().map(|n| n.as_str()) == Some(PROJECT_FILE);
+        (!project, !(project && p.plain))
+    });
     // (resolve folders one level at a time against mapped paths so every unmodified folder or file
     // under a mapped parent reserves its name before renamed folders at that level are allocated,
     // e.g. "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge into "_NUL/_AUX/")
@@ -1342,6 +1357,11 @@ mod tests {
         assert_eq!(fitted.encode_utf16().count(), 255);
         assert!(fitted.starts_with("_aux") && fitted.ends_with(".cdxml"));
         assert_eq!(fit_name("short.md".to_string()), "short.md");
+        // (255 characters ending in a space: the "_" windows_safe_name adds is not cut off again)
+        let spaced = format!("{} ", "x".repeat(254));
+        let fitted = fit_name(windows_safe_name(&spaced));
+        assert_eq!(fitted.encode_utf16().count(), 255);
+        assert!(fitted.ends_with('_'));
         std::fs::remove_dir_all(&base).unwrap();
     }
 
