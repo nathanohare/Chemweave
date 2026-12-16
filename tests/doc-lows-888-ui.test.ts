@@ -247,6 +247,37 @@ describe('Find and Replace ▸ Replace All\'s message', () => {
 });
 
 describe('Comments ▸ the @mention list', () => {
+  it('does not replace text after a moved cursor and uses the native undoable edit', async () => {
+    const { mentionPicker } = await import('../src/ui/comment-cards');
+    const holder = document.createElement('div');
+    const ta = document.createElement('textarea');
+    holder.append(ta);
+    document.body.append(holder);
+    const previous = document.execCommand;
+    try {
+      mentionPicker(ta, ['Researcher']);
+      ta.value = '@Re keep this';
+      ta.setSelectionRange(3, 3);
+      ta.dispatchEvent(new Event('input'));
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      expect(ta.value).toBe('@Re keep this');
+      ta.setSelectionRange(3, 3);
+      ta.dispatchEvent(new Event('input'));
+      const insert = vi.fn((_command: string, _ui?: boolean, text?: string) => {
+        ta.setRangeText(text!, ta.selectionStart, ta.selectionEnd, 'end');
+        return true;
+      });
+      document.execCommand = insert;
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+      expect(insert).toHaveBeenCalledWith('insertText', false, '@Researcher ');
+      expect(ta.value).toBe('@Researcher  keep this');
+    } finally {
+      document.execCommand = previous;
+      holder.remove();
+    }
+  });
+
   it('keeps the comment open when its padding or scroll bar is pressed', async () => {
     const { mentionPicker } = await import('../src/ui/comment-cards');
     const ta = document.createElement('textarea');

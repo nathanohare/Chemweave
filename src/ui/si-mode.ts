@@ -68,11 +68,11 @@ import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, 
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
-import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
+import { LiveSiError, READ_ONLY_LIVE, changeLabel, pastedDrawingRefusal, pastedMolfileQueries, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
 import { SiRichBox } from './si-rich';
 import { SiTableEditor } from './si-table';
@@ -91,7 +91,7 @@ import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable } from '../si/tables';
-import type { Pasted } from '../io/clipboard';
+import { pastedElementLists, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
@@ -143,8 +143,11 @@ export interface SiModeHost {
   /** A picture (SVG markup) of a molfile's structure, drawn in the house style. */
   pictureOf(molfile: string): string | null;
   /** Formula and masses, with a flag for isotope labels omitted from the formula. */
-  /** `wildcard`: the structure has a wildcard atom (*), so no formula or masses (empty and 0). */
-  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean } | null>;
+  /**
+   * `wildcard`: the structure has a wildcard atom (*), so no formula or masses (empty and 0);
+   * `note`: why there are none otherwise (a numbered repeat group too large to draw out), said in their place.
+   */
+  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean; note?: string } | null>;
   smiles(molfile: string): Promise<string | null>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
@@ -2510,7 +2513,7 @@ export class SiMode {
     const [r] = (() => { try { return compoundHrms(p, c, facts); } catch { return [null, '']; } })();
     if (r) {
       const mono = monoisotopic(r);
-      hrms = `${adductDisplay(partText((v.hrms as Json | undefined)?.adduct) || '[M+H]+')} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${r.ppm >= 0 ? '+' : '−'}${Math.abs(r.ppm).toFixed(1)} ppm)` : ''}`;
+      hrms = `${adductDisplay(hrmsAdduct((v.hrms as Json | undefined) ?? {}))} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${r.ppm >= 0 ? '+' : '−'}${Math.abs(r.ppm).toFixed(1)} ppm)` : ''}`;
     }
     return {
       tab, compoundId: c.id, project: p.title, section: (() => { try { return p.section(c.sectionId).name; } catch { return ''; } })(),
@@ -3609,6 +3612,8 @@ export class SiMode {
     const mol = this.mols.get(c.id);
     const facts = mol ? this.facts.get(mol) ?? null : null;
     if (!facts) { this.host.flash('This structure could not be read, so it can’t be looked up.', 6000); return; }
+    // (no InChIKey, with the reason: a numbered repeat group too large to draw out, say)
+    if (!facts.inchikey && !facts.info && facts.error) { this.host.flash(`${facts.error} It can’t be looked up in PubChem.`, 8000); return; }
     if (!(await SiMode.pubchemOk())) return;
     this.host.flash('Looking the structure up in PubChem…', 10000);
     const got = await lookupName(facts.inchikey ?? '', facts.pieces.length || 1);
@@ -3962,6 +3967,7 @@ export class SiMode {
     if (!this.analyzed.has(key)) { const got = await this.host.analyze(mol).then((r) => r, () => undefined); if (got !== undefined) this.analyzed.set(key, got); }
     const a = this.analyzed.get(key);
     if (a?.wildcard) facts.textContent = 'It has a wildcard atom (*), which stands for any atom, so it has no one formula or mass.';
+    else if (a?.note) facts.textContent = a.note;
     else if (a) {
       facts.replaceChildren();
       facts.append(formulaNode(a.formula), document.createTextNode(` · MW ${a.mw.toFixed(2)} · Exact mass ${a.exact.toFixed(4)}`));
@@ -4254,7 +4260,7 @@ export class SiMode {
     // M is: only for a structure in pieces (a salt)
     const sel = calc.parentElement?.querySelector<HTMLSelectElement>('.si-species select');
     // (with the adduct: [M−Br]+ makes the automatic M the whole salt as drawn)
-    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '', adduct: value.adduct ?? '' }); } catch { return null; } })();
+    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '', adduct: value.adduct ?? '', ionization: value.ionization ?? '' }); } catch { return null; } })();
     if (sel) {
       const cell = sel.closest<HTMLElement>('.si-species')!;
       cell.hidden = !auto?.choices;
@@ -4288,7 +4294,7 @@ export class SiMode {
     const [r, problem] = compoundHrms(p, c, facts);
     if (!r) { calc.textContent = problem || ''; calc.classList.toggle('bad', !!problem); return; }
     const mono = monoisotopic(r);
-    const adduct = partText(value.adduct) || '[M+H]+';
+    const adduct = hrmsAdduct(value);
     calc.replaceChildren();
     calc.append('Calcd for ', formulaNode(mono.formula));
     if (sp.manual) {
@@ -5260,7 +5266,7 @@ export class SiMode {
     let peaks: Peak[] | null = null;
     try {
       const sp = hrmsSpecies(this.factsOf(c), value);
-      peaks = sp ? hrmsCalc(sp.info, partText(value.adduct), '', hrmsTolerance(p.settings)).peaks : null;
+      peaks = sp ? hrmsCalc(sp.info, hrmsAdduct(value), '', hrmsTolerance(p.settings)).peaks : null;
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
     if (!peaks?.length) return null;
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file))));
@@ -6037,6 +6043,18 @@ export class SiMode {
       wrap.append(cell);
     }
     body.append(wrap);
+    // (an HRMS adduct left empty is read by the ionization, EI as [M]+•: the empty box shows which, as typed now)
+    if (def.key === 'hrms') {
+      const ion = wrap.querySelector<HTMLInputElement>('[data-part="ionization"] input');
+      const adduct = wrap.querySelector<HTMLInputElement>('[data-part="adduct"] input');
+      if (ion && adduct) {
+        // (with raised charges, as the "Printed as" box shows them; a choice picked from the list too)
+        const auto = (): void => { adduct.placeholder = `auto: ${adductDisplay(hrmsAdduct({ ionization: ion.value, adduct: '' }))}`; };
+        auto();
+        ion.addEventListener('input', auto);
+        ion.addEventListener('change', auto);
+      }
+    }
     // a name filled in from PubChem says so, while it is unchanged
     const nv = valuesOf(c)[def.key];
     const from = def.key === 'name' && nv && typeof nv === 'object' && !Array.isArray(nv) ? (nv as Json).from_pubchem : null;
@@ -7824,6 +7842,10 @@ export class SiMode {
     let molblock: string | null = null;
     let molNotes: string[] = [];
     if (got.kind === 'drawing') {
+      // (a ChemDraw element list, [C,N], is a query with no formula, refused as a molfile's atom list is:
+      // the drawing holds one with no label text as a plain carbon)
+      const listed = pastedDrawingRefusal(pastedElementLists(got.doc));
+      if (listed) { this.host.flash(listed, 8000); return; }
       const m = this.host.molfileOf(got.doc.contents());
       if (!m.molblock) { this.host.flash(m.problem ?? 'The copied drawing could not be read as one structure.', 6000); return; }
       molblock = m.molblock;

@@ -751,12 +751,21 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new(), false)];
     while let Some((dir, rel, in_hidden)) = stack.pop() {
+        // (a hidden folder kept only because every hidden file is, by a working copy with no list,
+        // is left out when it can't be read; one the list names stops the save)
+        let optional = in_hidden && !(hidden.is_some() && !every && under(&rel));
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
-            Err(_) if in_hidden && !(hidden.is_some() && !every && under(&rel)) => continue,
+            Err(_) if optional => continue,
             Err(e) => return Err(format!("Could not read the folder {}: {e}", dir.display())),
         };
-        for e in entries.flatten() {
+        for e in entries {
+            // (an entry that can't be read stops the save, so the file isn't replaced by one without it)
+            let e = match e {
+                Ok(e) => e,
+                Err(_) if optional => continue,
+                Err(err) => return Err(format!("Could not read an entry in {}: {err}", dir.display())),
+            };
             let name = e.file_name().to_string_lossy().into_owned();
             // (nor the AI keys, kept by the app itself: a portable copy's data folder may be in the project)
             if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) || (cfg!(windows) && crate::windows_device_path(&name)) {
@@ -765,9 +774,20 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
             if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
                 continue;
             }
-            let Ok(kind) = e.file_type() else { continue };
             let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             let hid = in_hidden || name.starts_with('.');
+            if hid && !listed(&path) && !under(&path) { continue; }
+            // (a hidden file or folder kept only because every hidden one is, by a working copy with
+            // no list, is left out when its type can't be checked, as a hidden folder is; one the list
+            // names stops the save)
+            let optional_here = optional || (hid && !(hidden.is_some() && !every));
+            let kind = match e.file_type() {
+                Ok(kind) => kind,
+                // (gone since the folder was listed, say a temporary file of another program: not one the archive would lack)
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) if optional_here => continue,
+                Err(err) => return Err(format!("Could not check {}: {err}", e.path().display())),
+            };
             // (links are not followed: a project's own files only)
             if kind.is_dir() {
                 if crate::portable::looks_like_data_folder(&e.path()) || app_data.is_some_and(|d| e.path().canonicalize().is_ok_and(|p| p == d)) {

@@ -6,6 +6,7 @@
 
 import { xml, xmlAttr, hex6, kids, kid, rAttr } from './ooxml';
 import { applyColorMods, dmlFraction } from './dml-color';
+import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
@@ -209,7 +210,7 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
     const prst = pictureClip(o) ?? 'rect';
     body = `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
       `<xdr:blipFill><a:blip r:embed="${pic}"/>${crop ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
-      `<xdr:spPr>${xfrm}<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
+      `<xdr:spPr>${xfrm}<a:prstGeom prst="${prst}">${avLst(adjustGdFor(prst, o.clipAdj))}</a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
   } else if (isLine(o)) {
     body = `<xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr>` +
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${PRESET[o.shape!]}"><a:avLst/></a:prstGeom>${ln}</xdr:spPr></xdr:cxnSp>`;
@@ -283,9 +284,9 @@ export interface ReadAnchor {
  * not our structures' pictures). `image` gives a picture's data: URL from its relationship;
  * `place` turns an anchor element into a corner and size. Counts what can't be shown.
  */
-export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean): { objects: SheetObject[]; skipped: number } {
+export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean): { objects: SheetObject[]; skipped: number; reshaped: number } {
   const objects: SheetObject[] = [];
-  let skipped = 0;
+  let skipped = 0, reshaped = 0;
   for (const anchor of kids(dr.documentElement)) {
     if (!/Anchor$/.test(anchor.localName)) continue;
     const el = kids(anchor).find((k) => ['pic', 'sp', 'cxnSp', 'grpSp', 'graphicFrame', 'AlternateContent'].includes(k.localName));
@@ -339,7 +340,15 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       // cut to a shape in Excel (Picture Format ▸ Crop to Shape, a:prstGeom)
       const prst = kid(spPr, 'prstGeom')?.getAttribute('prst');
       const clip = prst ? pictureClip({ ...o, clip: prst }) : null;
-      if (clip) o.clip = clip;
+      if (clip) {
+        o.clip = clip;
+        // (its adjust values, written back while the picture is still cut to the shape: a rounded corner's size, a star's depth)
+        const gd = readAdjustGd(kid(spPr, 'prstGeom'));
+        if (gd) o.clipAdj = { prst: clip, gd };
+      } else if ((prst && prst !== 'rect') || kid(spPr, 'custGeom')) {
+        // (a shape this program doesn't draw, or one drawn by hand: shown as a rectangle, and said so)
+        reshaped++;
+      }
       if (ln && lineCol && lineCol !== 'none') { o.line = lineCol; if (lineW) o.lineW = lineW; }
       objects.push(o);
       continue;
@@ -396,5 +405,5 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     }
     objects.push(o);
   }
-  return { objects, skipped };
+  return { objects, skipped, reshaped };
 }

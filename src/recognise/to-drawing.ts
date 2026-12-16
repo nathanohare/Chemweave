@@ -262,15 +262,30 @@ export function readPlaced(g: ReadGraph): { atoms: ReadAtom[]; bonds: ReadBond[]
   if (!kekule) problems.push('An aromatic ring could not be given alternating double bonds; check its bonds.');
   const bondSum = atoms.map(() => 0);
   for (const b of bonds) { bondSum[b.a] += b.order; bondSum[b.b] += b.order; }
-  let missed = false;
+  const missed = new Set<number>();
   const stated = atoms.map((a, i) => {
     // (an aromatic atom in a ring left without its double bonds keeps the rule's hydrogens)
     if (a.z === undefined || (a.aromatic && unsolved.has(i))) return {};
     const { missedBond, ...s } = statedHydrogens(a, bondSum[i]);
-    if (missedBond) missed = true;
+    if (missedBond) missed.add(i);
     return s;
   });
-  if (missed) problems.push('A stereocenter was read with too few bonds; check its bonds.');
+  if (missed.size) problems.push('A stereocenter was read with too few bonds; check its bonds.');
+  // (a stereocentre read as one, [C@H] or [C@@H], with no wedge or hash of its own (one whose
+  // narrow end, `a`, is on it: the wide end of a neighbour's wedge gives it no configuration) is
+  // drawn flat: its configuration would be lost without a word, so it is reported)
+  // (an allene's middle carbon, [C@] between two double bonds, is a chiral axis, not a centre: its
+  // wedges are on the end carbons' other bonds, IUPAC 2013 P-93.5.7, so it is not reported here)
+  const wedged = new Set(bonds.flatMap((b) => (b.display === 'solid' ? [] : [b.a])));
+  const doubles = atoms.map(() => 0);
+  for (const b of bonds) if (b.order === 2) { doubles[b.a]++; doubles[b.b]++; }
+  // (only a carbon: a sulfoximine's S, [S@](=O)(=N), or a P or Se with two double bonds is a real
+  // centre, still reported)
+  const degree = atoms.map(() => 0);
+  for (const b of bonds) { degree[b.a]++; degree[b.b]++; }
+  const allene = (i: number) => atoms[i].z === 6 && doubles[i] === 2 && degree[i] === 2;
+  const flat = atoms.some((a, i) => a.centre && !wedged.has(i) && !missed.has(i) && !allene(i));
+  if (flat) problems.push('A stereocenter was read without a wedge or hash bond, so it is drawn without its stereochemistry; check it.');
   return { atoms, bonds, stated, problems };
 }
 

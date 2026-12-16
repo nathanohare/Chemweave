@@ -422,7 +422,8 @@ describe('Cut on a curved arrow with one of its joins pressed (#932, from #972)'
     // and Cut asks for the whole selection to go
     const { readFileSync } = await import('node:fs');
     const main = readFileSync('src/main.ts', 'utf8');
-    const body = main.slice(main.indexOf('async function cut('), main.indexOf('async function cut(') + 3000);
+    const start = main.indexOf('async function cut(');
+    const body = main.slice(start, main.indexOf('\n}\n', start));
     expect(body).toMatch(/deleteSelection\(\{[^}]*\bwhole: true[^}]*\}\)/);
   });
 });

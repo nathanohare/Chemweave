@@ -15,6 +15,7 @@
 import type { TextRun } from './model';
 import * as rt from './richtext';
 import { quoteSheet } from './sheet/refs';
+import { parseFormula, type Node } from './sheet/formula';
 import { caretPos, offsetAt, type TextLayout } from './text/layout';
 
 /** The colour Word, PowerPoint and Excel give links (their Hyperlink style). */
@@ -354,10 +355,18 @@ export function shownLinkAt(lay: TextLayout, x: number, y: number): string | nul
   return null;
 }
 
-/** Where a HYPERLINK formula links to, when its address is written in it (=HYPERLINK("https://…", "shown")). */
-export function linkOfFormula(input: string | undefined): string | null {
-  const m = input ? /^=\s*HYPERLINK\s*\(\s*"((?:[^"]|"")*)"/i.exec(input) : null;
-  return m ? normalizeLink(m[1].replace(/""/g, '"')) : null;
+/** The complete first argument of HYPERLINK. Calculated addresses need the cell's workbook. */
+export function linkOfFormula(input: string | undefined, calculate?: (address: Node) => unknown): string | null {
+  if (!input || !/^=\s*HYPERLINK\s*\(/i.test(input)) return null;
+  try {
+    const tree = parseFormula(input);
+    if (tree.t !== 'fn' || tree.name !== 'HYPERLINK' || !tree.args.length || tree.args.length > 2) return null;
+    const address = tree.args[0];
+    const value = address.t === 'str' ? address.v : calculate?.(address);
+    return typeof value === 'string' ? normalizeLink(value) : null;
+  } catch {
+    return null;
+  }
 }
 
 // ------------------------------------------------------------------ links in Office files

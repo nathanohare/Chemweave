@@ -2336,11 +2336,26 @@ export class Renderer {
       shaft(r.tail, r.head, r.headStyle, r.tailStyle);
     }
     const d = sub(r.head, r.tail), L = len(d);
-    if ((r.noGo || r.dipole) && L > 0.1 && !r.elbow) {
+    // (a square-bend arrow's marks go along its route, which can be long where its ends are close)
+    const route = (r.noGo || r.dipole) && r.elbow && !r.equilibrium && !r.shaftSpacing ? elbowRoute(r) : null;
+    const lengths = route?.slice(1).map((p, i) => len(sub(p, route[i]))) ?? [];
+    const distance = route ? lengths.reduce((a, b) => a + b, 0) : L;
+    if ((r.noGo || r.dipole) && distance > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
-      const arc = r.sweep && !r.bez?.length && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
-      let u = mul(d, 1 / L), n = perp(u);
+      const arc = !route && r.sweep && !r.bez?.length && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
+      let u = L > 0 ? mul(d, 1 / L) : { x: 1, y: 0 }, n = perp(u);
       const at = (t: number) => {
+        if (route) {
+          let left = t * distance;
+          for (const [i, length] of lengths.entries()) {
+            if (left <= length || i === lengths.length - 1) {
+              u = norm(sub(route[i + 1], route[i]));
+              n = perp(u);
+              return add(route[i], mul(u, left));
+            }
+            left -= length;
+          }
+        }
         if (!arc) return add(r.tail, mul(d, t));
         const ang = angleOf(sub(r.tail, arc.center)) + r.sweep * t;
         u = mul(fromAngle(ang + Math.PI / 2, 1), Math.sign(r.sweep)); n = perp(u);
@@ -2368,7 +2383,7 @@ export class Renderer {
       }
       if (r.dipole) {
         // the plus end: a stroke across the shaft, a head's half width in from the tail and as long as the head is wide (ChemDraw 25)
-        const c = at(Math.min(0.5, r.headWidth / L));
+        const c = at(Math.min(0.5, r.headWidth / distance));
         const h = r.headWidth;
         ctx.moveTo(c.x - n.x * h, c.y - n.y * h); ctx.lineTo(c.x + n.x * h, c.y + n.y * h);
       }
