@@ -12,7 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
-import { moveItemShape, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { atomsOf, moveItemShape, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { isNumberedList, STEP_MARK } from './step-list';
 
 export { isNumberedList };
@@ -257,7 +257,8 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     doc.updateArrow(r.id, fwd ? { head: add(r.head, d) } : { tail: add(r.tail, d) });
     const moving = new Set<Item>();
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
-    for (const it of moving) moveItem(doc, it, d);
+    const together = atomsOf(moving);
+    for (const it of moving) moveItem(doc, it, d, together);
   }
   lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }
@@ -265,10 +266,10 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
 /** The captions of a list still in the drawing, as they are now. */
 const live = (doc: Doc, cs: Caption[]): Caption[] => cs.map((c) => doc.captions.get(c.id)).filter((c): c is Caption => !!c);
 
-function moveItem(doc: Doc, it: Item, d: Vec): void {
+function moveItem(doc: Doc, it: Item, d: Vec, together: ReadonlySet<number>): void {
   if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
   else if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-  else if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
+  else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
 }
 
 /** A caption just added beside an arrow: counted as its text, then the arrow fitted and the text lined up. */
