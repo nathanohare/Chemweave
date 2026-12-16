@@ -1,0 +1,3 @@
+Changed: Check NMR Data and SI Project: a solvent written in an NMR report's header without its deuteration (acetone, chloroform, DMSO, benzene, tetrahydrofuran) is read as the fully deuterated solvent. Plain acetone gets a note that acetone-d₆ was assumed, and methanol-d is read as methanol-d₄ with a note asking you to check that was meant.
+Changed: Canvas: the crossed double bond style is now named Double (Either) in the Bond menu, the selection label and the file-save note.
+Changed: Canvas: Copy, Copy as CDXML Text and Copy as SVG copy only what is selected; with nothing selected they copy nothing and leave the clipboard as it was (before, they copied the whole drawing).

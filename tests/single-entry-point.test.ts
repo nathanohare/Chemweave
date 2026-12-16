@@ -46,7 +46,7 @@ export const RULES: EntryRule[] = [
     raw: 'extractDrawing',
     scope: ['src/'],
     owners: ['src/io/extract-drawing.ts', 'src/io/picture-embed.ts'],
-    known: { 'src/editor/editor.ts': 4, 'src/io/clipboard.ts': 3, 'src/io/ole-kept.ts': 1, 'src/io/pptx-write.ts': 3, 'src/main.ts': 7 },
+    known: { 'src/editor/editor.ts': 4, 'src/io/clipboard.ts': 3, 'src/io/ole-kept.ts': 1, 'src/io/pptx-write.ts': 3, 'src/main.ts': 6 },
     why: 'hidden items went out in PowerPoint structure pictures and the Ctrl+C metafile: a drawing reaches other programs by about ten paths, and the first fix covered the four menu exports (#1002)',
   },
   {

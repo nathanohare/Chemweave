@@ -80,6 +80,12 @@ export class DocBuilder {
     this.open = false;
   }
 
+  /** Bookmarks on a paragraph already ended (the first line of a paragraph read as lines: a mark that starts in a later line is the paragraph's, not that line's). */
+  addMarks(at: number, marks: string[]): void {
+    const p = this.paras[at];
+    if (p && marks.length) p.marks = [...(p.marks ?? []), ...marks];
+  }
+
   /** A table as a paragraph of its own. */
   table(o: Extract<DocObject, { kind: 'table' }>, ps: ParaStyle = {}): number {
     if (this.open) this.endPara({});

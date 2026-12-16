@@ -10,7 +10,8 @@ import { NUCLEI, SPECTRUM_TYPES, partText } from './fields';
 import { SYMBOLS } from '../chem/elements';
 import { fieldKeys, valuesOf, type Json, type SiCompound, type SiSection } from './project';
 import { parseMarkup } from './markup';
-import { findSolvent } from './nmr';
+import { findSolvent, headerSolvent } from './nmr';
+import { frequencyWritten } from '../chem/nmr/frequency';
 import { fieldDef } from './fields';
 import { markFloat } from './pyjson';
 
@@ -328,11 +329,12 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
   for (const r of fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []) {
     if (!r || typeof r !== 'object' || (r as Json).nucleus !== nucleus) continue;
     const text = parseMarkup(String((r as Json).text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
-    const freq = /(\d{2,4}(?:\.\d+)?)\s*MHz/i.exec(text);
-    const solvent = findSolvent(text);
+    const freq = frequencyWritten(text);
+    // (the header's solvent first, plain names too: "(400 MHz, acetone)" is acetone-d6)
+    const head = headerSolvent(text), solvent = head ? { written: head.name } : findSolvent(text);
     // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
     if (!freq && !solvent) continue;
-    return [freq ? `${freq[1]} MHz` : '', solvent ? solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)) : ''];
+    return [freq ? `${freq} MHz` : '', solvent ? solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)) : ''];
   }
   return ['', ''];
 }
