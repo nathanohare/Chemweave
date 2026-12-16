@@ -6337,7 +6337,8 @@ function officePictures(kind: 'pptx' | 'docx'): OfficePictureDeps {
     smiles: drawingSmiles,
     fonts: bundledFaces,
     bakePicture: (p) => fxPng(p, 'baked'),
-    effectsPicture: (p) => fxPng(p),
+    // (the picture an RTF or OpenDocument file keeps, at more than the screen's size; Word and PowerPoint files keep the effects as settings)
+    effectsPicture: (p) => fxPng(p, undefined, { large: true }),
     // (WebP for Word; GIF, BMP and WebP for RTF)
     pictureToPng: bitmapToPng,
     cropPicture: cropToPng,
@@ -19128,7 +19129,8 @@ function bondFromMenu(name: string): boolean {
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;
-        doc.updateBond(b.id, { order, display, ...(order !== b.order ? { dpos: 'auto' as const } : {}) });
+        // (an order chosen by hand replaces a ChemDraw order kept from the file, 2.5 shown as double)
+        doc.updateBond(b.id, { order, display, ...(order !== b.order ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
         dropSecondLine(doc, b.id);
         straightenAt(doc, b.id);
       }

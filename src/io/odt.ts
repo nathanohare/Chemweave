@@ -177,6 +177,8 @@ class OdtReader {
   private warnings = new Set<string>();
   /** Text (with repeated copies) still allowed in tables, across the whole document: MAX_TABLE_TEXT in all. */
   private tableRoom = MAX_TABLE_TEXT;
+  /** Pictures and other objects still allowed as copies of a repeated cell or row, across the whole document: MAX_TABLE_OBJECTS in all. */
+  private objectRoom = MAX_TABLE_OBJECTS;
   private page: Partial<DocText['page']> = {};
   /** How the page number fields read are written (the first one's style:num-format), for the document's. */
   private pageFormat: PageNumFormat | undefined;
@@ -504,13 +506,16 @@ class OdtReader {
             // (a paragraph after the item's first goes on in the item: no number or bullet of its own, OpenDocument 1.3 part 3, 5.3.3)
             let cont = false;
             const ks = kids(item);
+            // (where title paragraphs that no table follows end: not looked at again, as outside a list)
+            let plainTo = 0;
             for (let j = 0; j < ks.length; j++) {
               // (a table in the item is read with its title just above it and its notes just below, as one
               // outside a list is: they are its title and notes, not paragraphs of the item)
               let to = j + 1;
-              if (!into && isPara(ks[j]) && this.inStyle(ks[j], TITLE_STYLE)) {
+              if (!into && j >= plainTo && isPara(ks[j]) && this.inStyle(ks[j], TITLE_STYLE)) {
                 const got = this.captionParas(ks, j, TITLE_STYLE);
                 if (ks[got.to]?.localName === 'table') to = got.to + 1;
+                else plainTo = got.to;
               }
               if (ks[to - 1].localName === 'table') to = this.captionParas(ks, to, NOTES_STYLE).to;
               const k = ks[j];
@@ -816,7 +821,7 @@ class OdtReader {
     const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
     const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
     const mime = path ? pictureMime(path, bytes) : null;
-    if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); return; }
+    if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell, link); return; }
     if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
     const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
     const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
@@ -831,7 +836,7 @@ class OdtReader {
    * and style:vertical-rel, 20.290 and 20.387), its wrap (style:wrap and style:run-through, 20.393 and
    * 20.352) and its fill. One in the line of text (as-char) is placed at its paragraph.
    */
-  private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean): void {
+  private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): void {
     const inner: Into = { runs: [] as TextRun[], paras: [] as ParaStyle[], holder: 'box' };
     if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); return; }
     this.nest++;
@@ -870,7 +875,8 @@ class OdtReader {
       ...(lineLook ? { look: lineLook } : {}),
       ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}),
     };
-    this.holdObject(o, out, look, cell);
+    // (inside a link, as a picture is: the box keeps the link it was in)
+    this.holdObject(o, out, look, cell, link);
   }
 
   /**
@@ -945,7 +951,7 @@ class OdtReader {
       // (each table keeps its first row, as a later table met after the budget is spent would otherwise be left empty)
       if (this.tableRoom <= 0 && rows.length) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
-      let rowWeight = 0;
+      let rowWeight = 0, rowObjects = 0;
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
         if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
@@ -959,8 +965,13 @@ class OdtReader {
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
         // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
         const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
-        const fit = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, this.tableRoom - text) / copy)));
-        if (fit < times) this.warnings.add(LONG_TEXT_TABLE_NOTE);
+        // (and the objects they copy: a few bytes of text repeating a small picture would otherwise fill memory with objects, however little text it holds)
+        const objects = this.objectCount(cell);
+        const byText = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, this.tableRoom - text) / copy)));
+        const fit = objects ? Math.max(1, Math.min(byText, 1 + Math.floor(this.objectRoom / objects))) : byText;
+        if (fit < times) this.warnings.add(fit < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
+        this.objectRoom -= (fit - 1) * objects;
+        rowObjects += fit * objects;
         for (let i = 0; i < fit; i++) row.push(i ? this.cloneCell(cell) : cell);
         // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
         for (let i = fit; i < times; i++) row.push({ runs: [{ text: '' }] });
@@ -970,9 +981,11 @@ class OdtReader {
       widest = Math.max(widest, row.length);
       const weight = Math.max(1, rowWeight);
       const byText = 1 + Math.max(0, Math.floor(this.tableRoom / weight));
-      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText));
-      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
+      const byObjects = rowObjects ? 1 + Math.floor(this.objectRoom / rowObjects) : Infinity;
+      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText, byObjects));
+      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byObjects && byObjects < byText ? LONG_OBJECT_TABLE_NOTE : times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
       this.tableRoom -= Math.max(0, times - 1) * weight;
+      this.objectRoom -= Math.max(0, times - 1) * rowObjects;
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
         rows.push(i ? row.map((c) => this.cloneCell(c)) : row);
@@ -1017,6 +1030,29 @@ class OdtReader {
     return copy;
   }
 
+  /** How many objects (pictures, text boxes, nested tables and what they hold) a table cell holds, which a copy of the cell copies. */
+  private objectCount(cell: TableCell): number {
+    let n = 0;
+    const seen = new Set<number>();
+    const add = (runs: TextRun[]) => {
+      for (const r of runs) {
+        if (r.obj === undefined || seen.has(r.obj)) continue;
+        seen.add(r.obj);
+        const o = this.b.objects[r.obj];
+        if (!o) continue;
+        n++;
+        if ('runs' in o && Array.isArray(o.runs)) add(o.runs);
+        else if (o.kind === 'table') {
+          for (const row of o.table.rows) for (const c of row) add(c.runs);
+          if (o.table.title) add(o.table.title);
+          if (o.table.notes) add(o.table.notes);
+        }
+      }
+    };
+    add(cell.runs);
+    return n;
+  }
+
   /** About how many characters the objects a table cell holds take (a picture its data's), which a copy of the cell copies. */
   private objectWeight(cell: TableCell): number {
     let w = 0;
@@ -1059,6 +1095,10 @@ function shareCopy<T>(v: T, depth = 0): T {
 
 /** The most text (as characters of their cells' data) all the tables of a document read here hold, every repeated copy counted. */
 const MAX_TABLE_TEXT = 64_000_000;
+/** The most pictures and other objects the copies a repeated table cell or row makes hold, in all the tables of a document (the text budget counts their data, not how many there are). */
+const MAX_TABLE_OBJECTS = 10_000;
+/** Said when copies of a repeated cell or row past MAX_TABLE_OBJECTS were left out. */
+const LONG_OBJECT_TABLE_NOTE = 'Tables repeating too many pictures or other objects were cut to fewer rows or cells.';
 /** Said when table rows past MAX_TABLE_TEXT were left out. */
 const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
 
@@ -1397,7 +1437,10 @@ class OdtWriter {
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });
     // a bibliography in a line with other text, a table cell or a note: its entries on lines of their own (a paragraph of its own is written by body(), an entry to a paragraph)
     if (o.kind === 'bib') return (await this.bibEntries(r)).join('<text:line-break/>');
-    if (o.kind === 'textbox') return await this.textBox(o);
+    if (o.kind === 'textbox') {
+      const box = await this.textBox(o);
+      return r.link && box ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${box}</text:a>` : box;
+    }
     // (nothing above was written: said so, rather than left out without a word)
     this.deps.warn?.(o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' ? ODT_TABLES_NOTE : ODT_LEFT_OUT_NOTE);
     return '';
@@ -1570,12 +1613,15 @@ class OdtWriter {
     const runsOf = splitParagraphs(b.runs);
     const ps = fitParas(b.paras, runsOf.length);
     let out = '';
+    // (its bulleted and numbered paragraphs in lists, as the body's: with no list written they would lose their bullets and numbers)
+    const lists = new ListState(listInfo(ps));
     for (let p = 0; p < runsOf.length; p++) {
       const only = runsOf[p].filter((r) => r.text);
       const o = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-      if (o?.kind === 'table') { out += await this.table(o.table, 1000 + ++this.hfTables); continue; }
-      out += `<text:p text:style-name="${this.paraStyle(ps[p] ?? {}, 'Standard')}">${await this.runs(runsOf[p])}</text:p>`;
+      if (o?.kind === 'table') { out += lists.close(); out += await this.table(o.table, 1000 + ++this.hfTables); continue; }
+      out += `${lists.enter(ps[p] ?? {}, p)}<text:p text:style-name="${this.paraStyle(ps[p] ?? {}, 'Standard')}">${await this.runs(runsOf[p])}</text:p>`;
     }
+    out += lists.close();
     return out || '<text:p/>';
   }
   private hfTables = 0;
