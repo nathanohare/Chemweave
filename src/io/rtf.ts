@@ -4,6 +4,7 @@
 // page breaks, tabs, tables, pictures (PNG and JPEG), footnotes and the page's size and margins.
 // What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
 
+import { addUnique } from './add-unique';
 import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
 import { placeholderPicture } from './picture-placeholder';
 import * as rt from '../richtext';
@@ -31,7 +32,7 @@ import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
-import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { SEQ_HIDDEN_TEXT, seqShowsOther, type FieldObj } from '../document/fields';
@@ -499,7 +500,7 @@ class RtfReader {
     const parent = this.stack[this.stack.length - 1]?.dest;
     if (d === 'leveltxt' && parent !== 'leveltxt') this.endLevelText();
     if (d === 'fonttbl' && parent === 'fonttbl' && this.name) this.endFont();
-    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm && !this.marks.includes(nm)) this.marks.push(nm); }
+    if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm) addUnique(this.marks, nm); }
     if (d === 'listtxt' && parent !== 'listtxt') this.pendingText = this.listText;
     if (d === 'colortbl') return;
     // (a style's entry ends at its own group's end, not at a group inside it)
@@ -1051,8 +1052,12 @@ class RtfReader {
       // a page break after a table goes before the next paragraph, so the table is closed first
       // (in a note, a text box or a table cell it ends the paragraph but starts no page of the body: like \sect)
       case 'page': if (st.dest === 'text') { this.settleMaybe(); if (this.paraHasText()) this.par(); if (!this.ps.intbl) this.flushTable(); if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
+      // a column break ends its paragraph (no column break is kept: the text after it is a paragraph of its own, not joined to the text before)
+      case 'column': if (st.dest === 'text') { this.settleMaybe(); if (this.paraHasText()) this.par(); } return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
+        // (in a note or a table cell it ends the paragraph and starts no section, as \page starts no page there)
+        if (st.dest === 'text' && (this.note || this.ps.intbl)) { this.settleMaybe(); if (this.paraHasText()) this.par(); return; }
         if (st.dest === 'text' && !this.note) this.settleMaybe();
         if (st.dest === 'text' && !this.note && !this.ps.intbl) {
           // (a file saved here ends an empty paragraph before a section break with \\sect alone, as it ends the others: that paragraph is kept; another program's \\sect after text only ends its paragraph)
@@ -1734,6 +1739,9 @@ export interface RtfDeps {
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
   cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
+  /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a NUMPAGES field shows in the saved file; 1 when not laid out). */
+  pages?: string[];
+  pageCount?: number;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -1889,8 +1897,12 @@ class RtfWriter {
   private refDone = new Set<number>();
   private isCompound(id: number): boolean { const o = this.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND; }
 
+  /** How many pages the text has as laid out: what a header's or footer's NUMPAGES field shows (1 when not laid out). */
+  private pageTotal = 1;
+
   constructor(private t: DocText, private deps: RtfDeps) {
-    this.fields = fieldTexts(t);
+    this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
+    this.fields = fieldTexts(t, undefined, this.pageTotal);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
@@ -2181,7 +2193,7 @@ class RtfWriter {
     if (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages')) {
       // (the page number in the document's format, i, ii, iii and the like: shown so, as odt.ts shows it)
       const fmt = o.code === 'page' && this.pageFormat && this.pageFormat !== 'decimal' ? this.pageFormat : null;
-      const raw = shown || '1';
+      const raw = shown || (o.code === 'numpages' ? String(this.pageTotal) : '1');
       const text = fmt && /^\d+$/.test(raw) ? formatNumber(Number(raw), fmt) : raw;
       return this.field(o.code === 'page' ? ` PAGE ${this.pageSwitch()}` : ' NUMPAGES ', this.run({ ...r, obj: undefined, text }));
     }
@@ -2354,6 +2366,11 @@ class RtfWriter {
     let open = '';
     if (target !== undefined) { this.refOpen.add(target); open = `{\\*\\bkmkstart ${refMark(target)}}`; this.marksWritten.add(refMark(target).toLowerCase()); }
     return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps) + open + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+  }
+
+  /** A table's paragraph's bookmarks (moved onto it as a file was read), written just before the table, empty, so links to them still find it. */
+  private tableMarks(ps: ParaStyle): string {
+    return this.namedMarks(ps).map((m) => `{\\*\\bkmkstart ${rtfText(m)}}{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
@@ -2546,7 +2563,7 @@ class RtfWriter {
         const rs = runsOf[p], li = at(p);
         const only = rs.filter((r) => r.text);
         const tb = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-        if (tb?.kind === 'table') { out += await this.table(tb.table); continue; }
+        if (tb?.kind === 'table') { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
         out += `${await this.paragraph(paras[p], rs, li)}\\par `;
       }
       return out;
@@ -2583,7 +2600,7 @@ class RtfWriter {
       const li = at(p);
       // a table is a paragraph of its own
       const tb = tableAt(p);
-      if (tb) { out += await this.table(tb.table); continue; }
+      if (tb) { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
       out += `${await this.lines(g, runsOf, paras, li, at, false, false, ownOf)}\\par\n`;
     }
     return out;

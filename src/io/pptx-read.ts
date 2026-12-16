@@ -3031,7 +3031,7 @@ class Reader {
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
       // (text bolded, coloured or resized in PowerPoint, its words the same, is PowerPoint's)
       const same = JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === JSON.stringify(saved.plain) &&
-        (typeof saved.pt !== 'string' || saved.pt === printNow.text);
+        (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? slideTablePrint(tbl, (rid) => this.r.rels(s.path).get(rid)?.target).text : printNow.text));
       // columns PowerPoint has resized keep their new widths
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
       const own = same ? saved.table.rows : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));

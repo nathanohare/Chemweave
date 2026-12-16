@@ -113,9 +113,10 @@ const RUN_SKIP = new Set([...SKIP_ELS, 'hlinkClick', 'hlinkMouseOver']);
  * The print of DrawingML text (a txBody, or anything holding a:p paragraphs): the body's settings,
  * each paragraph's settings, and the text with how each piece of it looks. Runs that look the same
  * count as one (PowerPoint splits runs where its spell checker marks a word). Text with no words
- * prints as '' whatever its settings.
+ * prints as '' whatever its settings. `linkOf`: where a link's relationship id goes (the part's
+ * relationships): given, each run's link is part of its look (a link address changed in PowerPoint is a change).
  */
-export function textPrint(body: Element | null): string {
+export function textPrint(body: Element | null, linkOf?: (id: string) => string | undefined): string {
   if (!body) return '';
   const bits: string[] = [];
   let words = false;
@@ -130,7 +131,10 @@ export function textPrint(body: Element | null): string {
       const t = kid(k, 't')?.textContent ?? '';
       if (!t) continue;
       words = true;
-      const now = (k.localName === 'fld' ? `f${k.getAttribute('type') ?? ''}` : '') + canon(kid(k, 'rPr'), RUN_SKIP);
+      const click = linkOf ? kid(kid(k, 'rPr'), 'hlinkClick') : null;
+      const rid = click?.getAttributeNS(NS.r, 'id') ?? click?.getAttribute('r:id');
+      const link = click ? `>${rid ? linkOf!(rid) ?? '' : ''}|${click.getAttribute('action') ?? ''}` : '';
+      const now = (k.localName === 'fld' ? `f${k.getAttribute('type') ?? ''}` : '') + canon(kid(k, 'rPr'), RUN_SKIP) + link;
       if (now !== look) { flush(); look = now; }
       text += t;
     }
@@ -158,23 +162,25 @@ export function spPrPrint(spPr: Element | null, which: 'geom' | 'look', style: E
 /**
  * The prints of a PowerPoint table (a:tbl): `text`, its cells' text and how it looks; `frame`,
  * its style, joined cells and each cell's margins, lines and fill (not its column widths, which
- * are read from the file anyway).
+ * are read from the file anyway). `linkOf`: where a link's relationship id goes: given, the cells' links
+ * are part of `text`, which then starts with `L` (the prints stored before links were counted are compared without them).
  */
-export function slideTablePrint(tbl: Element | null): { text: string; frame: string } {
+export function slideTablePrint(tbl: Element | null, linkOf?: (id: string) => string | undefined): { text: string; frame: string } {
   const text: string[] = [], frame: string[] = [canon(kid(tbl, 'tblPr'))];
   for (const tr of kids(tbl, 'tr')) {
     for (const tc of kids(tr, 'tc')) {
-      text.push(textPrint(kid(tc, 'txBody')));
+      text.push(textPrint(kid(tc, 'txBody'), linkOf));
       const joined = ['gridSpan', 'rowSpan', 'hMerge', 'vMerge'].map((a) => setting(tc, a)).join(',');
       frame.push(`${joined}${canon(kid(tc, 'tcPr'))}`);
     }
     text.push('|');
     frame.push('|');
   }
-  return { text: printOf(text), frame: printOf(frame) };
+  return { text: `${linkOf ? 'L' : ''}${printOf(text)}`, frame: printOf(frame) };
 }
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
 /**
  * The print of a Word table (w:tbl): how its text looks and its cells' lines and shading. Word
@@ -184,8 +190,11 @@ const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
  * alignment; and each cell's span, lines and shading. `inserts`: text still tracked as inserted is
  * told from the same text accepted in Word, and the print starts with `i` to say so; the print
  * earlier builds stored has neither (a file saved by one is compared with `inserts` off).
+ * `linkOf`: where a link's relationship id goes (the part's relationships): given, the text's links
+ * are part of the print too (a link address changed in Word is a change), and the print starts with `L`;
+ * the prints stored before links were counted are compared without them.
  */
-export function wordTablePrint(tbl: Element | null, inserts = true): string {
+export function wordTablePrint(tbl: Element | null, inserts = true, linkOf?: (id: string) => string | undefined): string {
   const bits: string[] = [];
   const val = (el: Element | null) => el?.getAttributeNS(W, 'val') ?? el?.getAttribute('w:val') ?? null;
   const attr = (el: Element | null, a: string) => el?.getAttributeNS(W, a) ?? el?.getAttribute(`w:${a}`) ?? null;
@@ -207,7 +216,15 @@ export function wordTablePrint(tbl: Element | null, inserts = true): string {
         for (const r of Array.from(p.getElementsByTagNameNS(W, 'r'))) {
           // deleted text (tracked changes) isn't shown; text still tracked as inserted is told from the same text once it was accepted in Word (which it comes back as plain text then, not tracked again)
           let up = r.parentElement, gone = false, added = false;
-          for (; up && up !== p; up = up.parentElement) { if (up.localName === 'del' || up.localName === 'moveFrom') gone = true; else if (up.localName === 'ins' || up.localName === 'moveTo') added = true; }
+          let link = '';
+          for (; up && up !== p; up = up.parentElement) {
+            if (up.localName === 'del' || up.localName === 'moveFrom') gone = true;
+            else if (up.localName === 'ins' || up.localName === 'moveTo') added = true;
+            else if (linkOf && up.localName === 'hyperlink' && !link) {
+              const rid = up.getAttributeNS(R_NS, 'id') ?? up.getAttribute('r:id');
+              link = `${rid ? linkOf(rid) ?? '' : ''}#${attr(up, 'anchor') ?? ''}`;
+            }
+          }
           if (gone) continue;
           let t = '';
           for (const k of kids(r)) t += k.localName === 't' ? k.textContent ?? '' : k.localName === 'tab' ? '\t' : k.localName === 'br' ? '\n' : '';
@@ -218,7 +235,7 @@ export function wordTablePrint(tbl: Element | null, inserts = true): string {
             kid(rPr, 'u') && val(kid(rPr, 'u')) !== 'none' ? val(kid(rPr, 'u')) ?? 'single' : '',
             val(kid(rPr, 'sz')) ?? '', color(val(kid(rPr, 'color'))), attr(kid(rPr, 'rFonts'), 'ascii') ?? '',
             val(kid(rPr, 'vertAlign')) ?? '', val(kid(rPr, 'highlight')) ?? '', color(attr(kid(rPr, 'shd'), 'fill')),
-          ].join(',') + (inserts && added ? ',ins' : '');
+          ].join(',') + (inserts && added ? ',ins' : '') + (link ? `,>${link}` : '');
           if (now !== look) { flush(); look = now; }
           text += t;
         }
@@ -227,12 +244,13 @@ export function wordTablePrint(tbl: Element | null, inserts = true): string {
     }
     bits.push('|');
   }
-  return inserts ? `i${printOf(bits)}` : printOf(bits);
+  return `${linkOf ? 'L' : ''}${inserts ? 'i' : ''}${printOf(bits)}`;
 }
 
 /** Is a print stored with a kept Word table the print of this table as read (in the stored print's own form, as chartPrintMatches)? */
-export function wordTablePrintMatches(stored: string, tbl: Element | null): boolean {
-  return stored === wordTablePrint(tbl, stored.startsWith('i'));
+export function wordTablePrintMatches(stored: string, tbl: Element | null, linkOf?: (id: string) => string | undefined): boolean {
+  const links = stored.startsWith('L');
+  return stored === wordTablePrint(tbl, stored.slice(links ? 1 : 0).startsWith('i'), links ? linkOf ?? (() => undefined) : undefined);
 }
 
 /**
