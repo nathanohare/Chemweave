@@ -723,7 +723,8 @@ export function joback(json: string): JobackResult {
     // (a sulfoxide R2S=O and a sulfone R2SO2: two carbons and the =O)
     if (oxo && rest.length === 2 && rest.every(([b, bo]) => bo === 1 && z[b] === 6)) return 'Joback\'s method has no group for S with more than two bonds (sulfoxides, sulfones).';
     if (oxo) return 'Joback\'s method has no group for this S=O sulfur (sulfur oxides, sulfonic and sulfinic acids, sulfonamides, sulfates).';
-    if (nb[a].length === 1 && !hs[a]) return 'Joback\'s method has no group for an S with one bond and no hydrogen (a sulfur radical).';
+    // (a single bond only: a terminal S=P sulfur is no radical)
+    if (nb[a].length === 1 && nb[a][0][1] === 1 && !hs[a]) return 'Joback\'s method has no group for an S with one bond and no hydrogen (a sulfur radical).';
     return 'Joback\'s method has no group for an S bonded like this one.';
   };
   const terminal = (a: number) => nb[a].length === 1;

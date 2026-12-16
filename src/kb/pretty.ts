@@ -58,8 +58,8 @@ export function prettyChem(text: string, nuclei = false): string {
   let s = text
     // LD50, LC50, IC50, ED50
     .replace(/\b(LD|LC|IC|ED|EC)50\b/g, (_, a: string) => a + sub('50'))
-    // DMSO-d6, acetone-d6, THF-d8
-    .replace(/([A-Za-z)])-d(\d{1,2})\b/g, (_, a: string, d: string) => `${a}-d${sub(d)}`)
+    // DMSO-d6, acetone-d6, THF-d8 (with a Unicode hyphen too, kept as written: DMSO‑d6)
+    .replace(/([A-Za-z)])([-‐‑])d(\d{1,2})\b/g, (_, a: string, h: string, d: string) => `${a}${h}d${sub(d)}`)
     // formulas: a word of symbols and counts, standing alone, with a charge after it raised (NH₃⁺, Na⁺)
     .replace(/(^|[^A-Za-z0-9])([A-Z(\[](?:[A-Za-z0-9()[\]]*[A-Za-z0-9)\]])?)(?![A-Za-z0-9])(?:([+-])(?=$|[\s,.;:)\]–/]))?/g, (all, pre: string, w: string, c?: string, at?: number, whole?: string) => {
       const charge = c ? (c === '+' ? '⁺' : '⁻') : '';

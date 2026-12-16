@@ -11,7 +11,8 @@ import { toMolfile } from '../chem/molfile';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
-import { extensionOf } from '../io/files';
+import { extensionOf, SLIDES_OPEN_ONLY } from '../io/files';
+import { DOC_OPEN_ONLY } from '../io/doc-sniff';
 import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
 import { usedObjects } from '../document/document';
@@ -93,8 +94,16 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
       for (const g of groupedIonFragments(doc, atoms)) for (const x of g) atoms.add(x);
       ions = groupedIons(doc, atoms);
     }
+    // (a structure taken into this salt gives it its label when this one has none, compound 2: the
+    // anion's number is not lost because the cation is listed first. Only the label: the first
+    // structure taken in that has one)
+    let whole: P = p;
+    if (atoms.size > p.atoms.length && (p as { label?: string }).label === undefined) {
+      const q = parts.find((o) => o !== p && o.atoms.length && (o as { label?: string }).label !== undefined && o.atoms.every((a) => !taken.has(a) && atoms.has(a)));
+      if (q) whole = { ...p, label: (q as { label?: string }).label };
+    }
     for (const a of atoms) taken.add(a);
-    out.push({ ...p, atoms: [...atoms], ions });
+    out.push({ ...whole, atoms: [...atoms], ions });
   }
   return out;
 }
@@ -147,8 +156,12 @@ export interface FileReaders {
   slides(bytes: Uint8Array): Promise<Contents[]>;
 }
 
+// (Word's and PowerPoint's macro files and templates: Word's old binary .doc is no ZIP, and isn't searched)
+const WORD_ZIPS = ['docx', ...DOC_OPEN_ONLY.filter((x) => x !== 'doc')];
+const SLIDE_ZIPS = ['pptx', ...SLIDES_OPEN_ONLY];
+
 /** The kinds of file searched. */
-export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', 'docx', 'pptx', 'xlsx', 'xlsm', 'sdf', 'sd', ...FOREIGN_EXTENSIONS];
+export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', ...WORD_ZIPS, ...SLIDE_ZIPS, 'xlsx', 'xlsm', 'sdf', 'sd', ...FOREIGN_EXTENSIONS];
 
 // (a ZIP's whole signature, as opening a file checks: PK\x03\x04, or an empty one's PK\x05\x06)
 const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
@@ -196,9 +209,9 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     return scene ? foundIn(sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, { kind: 'drawing' }) : [];
   }
   if (!zip(bytes)) return [];
-  if (ext === 'docx') return foundInDocument(await read.document(bytes, name));
+  if (WORD_ZIPS.includes(ext)) return foundInDocument(await read.document(bytes, name));
   if (ext === 'xlsx' || ext === 'xlsm') return foundInWorkbook(await read.sheet(bytes, name));
-  if (ext === 'pptx') {
+  if (SLIDE_ZIPS.includes(ext)) {
     const slides = await read.slides(bytes);
     return slides.flatMap((c, i) => foundInContents(c, { kind: 'slide', slide: i }));
   }

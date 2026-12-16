@@ -124,14 +124,21 @@ const MAX_NAME_PARTS: usize = 64;
 const MAX_PLAN_CHARS: usize = 64_000_000;
 
 /// Whether `dir` treats upper- and lower-case names as the same file (Windows, and most macOS volumes).
+/// Read from the nearest folder name with letters in `dir`'s path, its case turned round, so
+/// nothing is written: a probe file made in `dir` and not removed would be unpacked into the project.
+/// (Unix only, where folders are told apart by device and inode; on Windows `unpack` takes every
+/// folder as case-insensitive without asking.)
 fn dir_is_case_insensitive(dir: &Path) -> bool {
-    let probe = dir.join(".~case-check-A");
-    if std::fs::File::create(&probe).is_err() {
-        return false;
+    for d in dir.ancestors() {
+        let Some(name) = d.file_name().and_then(|n| n.to_str()) else { continue };
+        let flipped: String = name.chars().map(|c| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }).collect();
+        if flipped == name {
+            continue;
+        }
+        let (Ok(a), Ok(b)) = (std::fs::metadata(d), std::fs::metadata(d.with_file_name(&flipped))) else { return false };
+        return same_file(&a, &b);
     }
-    let same = dir.join(".~case-check-a").exists();
-    let _ = std::fs::remove_file(&probe);
-    same
+    false
 }
 
 /// A zipped name as the names of its folders and file, split at "/" or "\\" with empty and "."
@@ -173,7 +180,8 @@ fn fit_name(s: String) -> String {
         return s;
     }
     let (stem, ext) = match s.rfind('.') {
-        Some(i) if i > 0 && s.len() - i <= 16 => (&s[..i], &s[i..]),
+        // (16 UTF-16 units at most, as unpack-memory.ts counts them)
+        Some(i) if i > 0 && s[i..].encode_utf16().count() <= 16 => (&s[..i], &s[i..]),
         _ => (s.as_str(), ""),
     };
     let room = MOST.saturating_sub(ext.encode_utf16().count());
@@ -187,7 +195,31 @@ fn fit_name(s: String) -> String {
         out.push(c);
     }
     out.push_str(ext);
+    // (a name cut to end in a space or a dot again, which Windows drops, ends in "_" instead, as
+    // windows_safe_name's own)
+    if out.ends_with(['.', ' ']) {
+        out.pop();
+        out.push('_');
+    }
     out
+}
+
+/// One folder or file name as it is unpacked on Windows: made safe (windows_safe_name) and cut to
+/// Windows' 255 characters (fit_name), as a name too long for Windows can't be made there either
+/// (as unpack-memory.ts safeSegment).
+fn seg_name(n: &str) -> String {
+    let safe = windows_safe_name(n);
+    let cut = fit_name(safe.clone());
+    if cut == safe {
+        return safe;
+    }
+    // (a cut can end in a space or dot, which Windows drops, or leave a device name, "aux    .x": made safe again)
+    let tidy = |t: &str| -> String {
+        let t = t.trim_end_matches([' ', '.']);
+        if t.is_empty() { "_".to_string() } else { t.to_string() }
+    };
+    let t = tidy(&cut);
+    if crate::windows_device_path(&t) { tidy(&fit_name(format!("_{t}"))) } else { t }
 }
 
 /// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
@@ -229,6 +261,8 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         mapped_dirs: Vec<String>,
         mapped_key: String,
         skipped: bool,
+        /// Written as it is kept (no "./" or "//" in its zipped name).
+        plain: bool,
     }
     let key_of = |s: &str| if case_insensitive { s.to_lowercase() } else { s.to_string() };
     let join_key = |parent: &str, seg: &str| -> String {
@@ -292,10 +326,17 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         if plan_chars > MAX_PLAN_CHARS {
             return Err(format!("{} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.", file.display()));
         }
-        planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false });
+        let plain = e.name().map(|n| n.replace('\\', "/") == parts.join("/")).unwrap_or(false);
+        planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false, plain });
     }
-    // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed)
-    planned.sort_by_key(|p| p.parts.last().map(|n| n.as_str()) != Some(PROJECT_FILE));
+    // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed;
+    // and of two such, the one written plainly, so "project.json" is kept and "./project.json" is
+    // the one renamed)
+    // (other files keep the zip's order)
+    planned.sort_by_key(|p| {
+        let project = p.parts.last().map(|n| n.as_str()) == Some(PROJECT_FILE);
+        (!project, !(project && p.plain))
+    });
     // (resolve folders one level at a time against mapped paths so every unmodified folder or file
     // under a mapped parent reserves its name before renamed folders at that level are allocated,
     // e.g. "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge into "_NUL/_AUX/")
@@ -312,7 +353,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             let p = &planned[idx];
             let raw = &p.parts[depth];
             let is_seg_dir = p.is_dir || depth + 1 < p.parts.len();
-            let unchanged = !rename_devices || windows_safe_name(raw) == *raw;
+            let unchanged = !rename_devices || seg_name(raw) == *raw;
             if unchanged {
                 let child_key = join_key(&p.mapped_key, raw);
                 reserved.insert(child_key.clone());
@@ -331,15 +372,16 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             let chosen = if !rename_devices {
                 raw
             } else {
-                let n = windows_safe_name(&raw);
+                let n = seg_name(&raw);
                 if n == raw {
                     n
                 } else {
-                    let map_key = (parent_key.clone(), raw);
+                    // (by the name's key, as unchanged folders merge: on Windows "NUL/" and "nul/" are one folder)
+                    let map_key = (parent_key.clone(), key_of(&raw));
                     if let Some(existing) = dir_map.get(&map_key) {
                         existing.clone()
                     } else {
-                        let base = fit_name(n);
+                        let base = n;
                         let start_key = join_key(&parent_key, &base);
                         let mut bump = bumps.get(&start_key).copied().unwrap_or(0);
                         let mut found_dir: Option<(String, String)> = None;
@@ -361,7 +403,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                             cand
                         } else {
                             // (refused rather than left out, so a later save never loses the folder)
-                            return Err(format!("{} could not be opened: no name Windows can make was left for its folder \"{}\".", file.display(), map_key.1));
+                            return Err(format!("{} could not be opened: no name Windows can make was left for its folder \"{raw}\".", file.display()));
                         }
                     }
                 }
@@ -377,6 +419,8 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     // (the files made so far in this unpack, keyed by mapped path: none is made twice, so a
     // second entry for the same file is renamed rather than written over it)
     let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // (renamed folder entries: noted at the end when no file in them was, so an empty "NUL/" isn't renamed unsaid)
+    let mut folder_notes: Vec<(String, String)> = Vec::new();
     for p in planned {
         if p.skipped {
             continue;
@@ -386,12 +430,19 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             continue;
         }
         let rel: PathBuf = if p.is_dir {
-            p.mapped_dirs.iter().collect()
+            let rel: PathBuf = p.mapped_dirs.iter().collect();
+            let orig_path = p.parts.join("/");
+            let final_path = rel.to_string_lossy().replace('\\', "/");
+            if final_path != orig_path {
+                folder_notes.push((orig_path, final_path));
+            }
+            rel
         } else {
             let orig_last = p.parts.last().unwrap();
             let (safe_last, file_changed) = if rename_devices {
-                let n = windows_safe_name(orig_last);
-                if n == *orig_last { (n, false) } else { (fit_name(n), true) }
+                let n = seg_name(orig_last);
+                let changed = n != *orig_last;
+                (n, changed)
             } else {
                 (orig_last.clone(), false)
             };
@@ -461,6 +512,15 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         // (when it last changed, as the zip says, so the project's files keep their times)
         if let Some(t) = entry.last_modified().and_then(system_time) {
             let _ = w.set_modified(t);
+        }
+    }
+    for (orig_path, final_path) in folder_notes {
+        let under = format!("{orig_path}/");
+        if !renamed.iter().any(|n| n.starts_with(&under)) {
+            let note = format!("{orig_path}/ → {final_path}/");
+            if noted.insert(note.clone()) {
+                renamed.push(note);
+            }
         }
     }
     let project = project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))?;
@@ -1342,6 +1402,11 @@ mod tests {
         assert_eq!(fitted.encode_utf16().count(), 255);
         assert!(fitted.starts_with("_aux") && fitted.ends_with(".cdxml"));
         assert_eq!(fit_name("short.md".to_string()), "short.md");
+        // (255 characters ending in a space: the "_" windows_safe_name adds is not cut off again)
+        let spaced = format!("{} ", "x".repeat(254));
+        let fitted = fit_name(windows_safe_name(&spaced));
+        assert_eq!(fitted.encode_utf16().count(), 255);
+        assert!(fitted.ends_with('_'));
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -1460,6 +1525,54 @@ mod tests {
             let (r, _) = unpack(&file, &base.join(format!("open-{tag}")), true).unwrap();
             assert_eq!(std::fs::read(r.join("_aux")).unwrap(), b"_aux");
             assert_eq!(std::fs::read(r.join("__aux/x.txt")).unwrap(), b"aux/x.txt");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn unpacks_a_long_name_a_case_variant_of_a_renamed_folder_and_an_empty_renamed_folder() {
+        let base = tmp("batch-50");
+        let file = base.join("p.chemsi");
+        let long = format!("{}.txt", "a".repeat(300));
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in ["project.json", long.as_str(), "NUL/a.txt", "nul/b.txt"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(b"x").unwrap();
+            }
+            z.add_directory("AUX/", SimpleFileOptions::default()).unwrap();
+            z.finish().unwrap();
+        }
+        let (root, renamed) = unpack(&file, &base.join("win"), true).unwrap();
+        // (a name over Windows' 255 characters is cut to fit, keeping its extension, as a renamed one is)
+        let cut = format!("{}.txt", "a".repeat(251));
+        assert!(root.join(&cut).is_file());
+        assert!(renamed.contains(&format!("{long} → {cut}")), "{renamed:?}");
+        // (a cut that ends in a space ends in "_" instead, as fit_name's own, and one that leaves a
+        // device name is made safe again)
+        assert_eq!(seg_name(&format!("{} {}", "a".repeat(254), "b".repeat(10))), format!("{}_", "a".repeat(254)));
+        let dev = seg_name(&format!("aux{}z.x", " ".repeat(300)));
+        assert!(!crate::windows_device_path(&dev) && dev.starts_with("_aux") && dev.ends_with(".x"), "{dev}");
+        // (on Windows "NUL/" and "nul/" are one folder, as "A/" and "a/" are)
+        assert!(root.join("_NUL/a.txt").is_file());
+        assert!(root.join("_NUL/b.txt").is_file());
+        assert!(renamed.contains(&"nul/b.txt → _NUL/b.txt".to_string()), "{renamed:?}");
+        // (an empty folder entry renamed is said too)
+        assert!(root.join("_AUX").is_dir());
+        assert!(renamed.contains(&"AUX/ → _AUX/".to_string()), "{renamed:?}");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn telling_whether_a_folder_is_case_insensitive_writes_nothing_into_it() {
+        let base = tmp("batch-50-case");
+        let dir = base.join("Project Folder");
+        std::fs::create_dir_all(&dir).unwrap();
+        let insensitive = dir_is_case_insensitive(&dir);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        // (where "project folder" can be made beside it, the two are different folders: case-sensitive)
+        if std::fs::create_dir(base.join("project folder")).is_ok() {
+            assert!(!insensitive);
         }
         std::fs::remove_dir_all(&base).unwrap();
     }

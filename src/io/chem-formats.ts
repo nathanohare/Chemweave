@@ -209,6 +209,37 @@ function bondSums(bonds: readonly FBond[]): Map<number, number> {
 /** Each atom's bonds, as indices into `bonds` in their order there. */
 const bondsByAtom = (bonds: readonly FBond[]): Map<number, number[]> => bondsByAtomIndex(bonds);
 
+/**
+ * Is bond i in a ring of up to seven atoms? Such a ring has its double bond cis, so a crossed
+ * (wavy) double bond there leaves no E or Z open and is written plain, not "either" (as
+ * group-smiles.ts: from eight atoms, E or Z, (E)-cyclooctene). byAtom from bondsByAtom.
+ */
+function inSmallRing(m: FMol, i: number, byAtom: Map<number, number[]>): boolean {
+  const { a, b } = m.bonds[i];
+  const seen = new Set([b]);
+  let front = [b];
+  for (let depth = 1; depth < 7 && front.length; depth++) {
+    const next: number[] = [];
+    for (const x of front) {
+      for (const j of byAtom.get(x) ?? []) {
+        const e = m.bonds[j];
+        if (j === i || e.hbond || e.dative || e.order < 1) continue;
+        const o = e.a === x ? e.b : e.a;
+        // (not through a metal, as an η² alkene drawn with a bond from each carbon, nor a label for a group)
+        const at = m.atoms[o];
+        const z = at && !at.label ? elementNumber(at.sym) : undefined;
+        if (z === undefined || isMetal(z)) continue;
+        if (o === a) return true;
+        if (seen.has(o)) continue;
+        seen.add(o);
+        next.push(o);
+      }
+    }
+    front = next;
+  }
+  return false;
+}
+
 /** The indices of the bonds touching any of these atoms, each once, in order (byAtom from bondsByAtom). */
 function bondIndicesAt(byAtom: Map<number, number[]>, ids: Iterable<number>): number[] {
   const ks = new Set<number>();
@@ -465,8 +496,10 @@ function v3Lines(lines: string[], from: number): { words: string[][]; end: numbe
     // a line ending in "-" goes on to the next (a writer breaks lines at 80 characters), except a
     // short line whose last word is a whole value ending in "-": LABEL=Cl- as a writer that doesn't
     // quote it leaves it (review F1c-R01)
+    // (spaces after the "-", which a text editor or a mail program can leave, don't stop it going on)
     const nextBody = v30Line(lines[i + 1] ?? '');
-    if (body.endsWith('-') && !(l.length < 79 && /(?:^|\s)[A-Za-z]+=[^\s"(=]+-$/.test(body) && nextBody !== null && /^\d+\s|^END\b/.test(nextBody))) { cur += body.slice(0, -1); continue; }
+    const ended = body.trimEnd();
+    if (ended.endsWith('-') && !(l.trimEnd().length < 79 && /(?:^|\s)[A-Za-z]+=[^\s"(=]+-$/.test(ended) && nextBody !== null && /^\d+\s|^END\b/.test(nextBody))) { cur += ended.slice(0, -1); continue; }
     cur += body;
     // a word runs to the next space outside quotes and brackets: ATOMS=(3 7 8) and LABEL="t Bu" are one
     // word each; a quote inside a quoted value is written twice (a bracket runs to the next ")" or
@@ -1703,10 +1736,11 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
     // an η³-allyl written CH2=CH–CH2 with its singly bonded end's valence, 3 (V3000 VAL=), as
     // toMolfile writes it for files: that end is drawn a plain carbon again, as it was drawn, not
     // "CH2", so the engine's molfile gives it as the allyl anion on the metal cation (C3H5⁻ Pd⁺)
+    // (and an η³-propargyl written CH2–C≡CH the same way, the anion C3H3⁻)
     if (c.ends.length === 3) {
       const chain = indicesAt(ends).map((k) => mol.bonds[k]).filter((b) => ends.has(b.a) && ends.has(b.b));
       const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
-      if (chain.length !== 2 || chain.some((b) => b.stereo) || [...chain.map((b) => b.order)].sort().join() !== '1,2' || stated.length !== 1) continue;
+      if (chain.length !== 2 || chain.some((b) => b.stereo) || !['1,2', '1,3'].includes([...chain.map((b) => b.order)].sort().join()) || stated.length !== 1) continue;
       if (c.ends.some((k) => mol.atoms[k].sym !== 'C' || mol.atoms[k].charge)) continue;
       const s0 = stated[0];
       const own = chain.filter((b) => b.a === s0 || b.b === s0);
@@ -1831,7 +1865,8 @@ export function engineMolfileOf(mol: string, style: DocStyle): string {
  */
 function keptHere(mol: string): boolean {
   const lines = mol.replace(/\r\n?/g, '\n').split('\n');
-  if (!OUR_HEADER.test(lines[1] ?? '') || !lines.some((l) => l.startsWith('M  END'))) return false;
+  // (M  END after the header and counts lines: a title may start with it)
+  if (!OUR_HEADER.test(lines[1] ?? '') || !lines.some((l, i) => i >= 4 && l.startsWith('M  END'))) return false;
   const counts = lines[3] ?? '';
   if (/V3000/.test(counts)) return true;
   const na = parseInt(counts.slice(0, 3), 10), nb = parseInt(counts.slice(3, 6), 10);
@@ -2125,7 +2160,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
     // (only beside an Abs structure, written as the absolute collection, is an and group one that the writer made)
     const mixed = m.atoms.some((a) => a.enh?.type === 'abs');
     for (const b of m.bonds) {
-      if (b.stereo !== 'wedge' && b.stereo !== 'hash') continue;
+      if ((b.stereo !== 'wedge' && b.stereo !== 'hash') || b.order !== 1) continue;
       const l = centres.get(top(b.a));
       if (l) l.push(b.a); else centres.set(top(b.a), [b.a]);
     }
@@ -2153,7 +2188,8 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
   // (only for a file's text: the chemistry engine writes 0 for every structure it makes, and a SMILES with @ is one enantiomer)
   const flag: ChiralFlag | null = absFlag(m) ? 'Absolute' : fromFile && !m.chiral && chiralPrefs.unflagged === 'absolute' ? 'Racemic' : null;
   if (!flag) return;
-  const wedged = new Set(m.bonds.filter((b) => (b.stereo === 'wedge' || b.stereo === 'hash') && !m.atoms[b.a]?.enh).map((b) => top(b.a)));
+  // (a wedge describes a centre only on a single bond: one read on a double bond, as a ChemDoodle file may have, is none)
+  const wedged = new Set(m.bonds.filter((b) => wedgedCentre(m, b)).map((b) => top(b.a)));
   for (const p of wedged) {
     const atoms = members.get(p) ?? [];
     if (atoms.length) addChiralFlag(doc, atoms, flag);
@@ -2166,7 +2202,12 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
  * chiral flag; a flag of 0 needs nothing, as a drawing without an Abs flag is written with 0.
  */
 function absFlag(m: FMol): boolean {
-  return !!m.chiral && m.bonds.some((b) => (b.stereo === 'wedge' || b.stereo === 'hash') && !m.atoms[b.a]?.enh);
+  return !!m.chiral && m.bonds.some((b) => wedgedCentre(m, b));
+}
+
+/** A wedge or hash on a single bond, its centre in no stereo group. */
+function wedgedCentre(m: FMol, b: FBond): boolean {
+  return (b.stereo === 'wedge' || b.stereo === 'hash') && b.order === 1 && !m.atoms[b.a]?.enh;
 }
 
 // ---------------------------------------------------------------- drawing → scene
@@ -2304,9 +2345,10 @@ function ctabOf(mols: FMol[]): [MAtom[], MBond[], CtabExtra] {
         ...(rg ? { rg: +rg[1] } : z === undefined && a.sym !== '*' ? { alias: a.sym } : {}), ...(a.enh ? { enh: a.enh } : {}),
       });
     }
-    for (const b of m.bonds) {
+    const byAtom = bondsByAtom(m.bonds);
+    for (const [k, b] of m.bonds.entries()) {
       bonds.push({ a: b.a + o, b: b.b + o, order: b.dative ? 9 : b.hbond ? 10 : b.order === 1.5 ? 4 : b.order === 0.5 ? 1 : b.order,
-        stereo: b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : b.stereo === 'wavy' ? (b.order === 2 ? 3 : 4) : 0,
+        stereo: b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : b.stereo === 'wavy' ? (b.order === 2 ? (inSmallRing(m, k, byAtom) ? 0 : 3) : 4) : 0,
         ...(b.endpts ? { endpts: b.endpts.map((k) => k + o), attach: b.attach === 'any' ? 'ANY' as const : 'ALL' as const } : {}) });
     }
     for (const g of m.sup ?? []) sgroups.push({ atoms: g.atoms.map((k) => k + o), label: g.label });
@@ -2651,6 +2693,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
     const key = `mol${i}`;
     nodes.push({ $ref: key });
     const sums = bondSums(m.bonds);
+    const byAtom = bondsByAtom(m.bonds);
     out[key] = {
       type: 'molecule',
       atoms: m.atoms.map((a, i) => {
@@ -2667,7 +2710,9 @@ export function writeKetFile(doc: Doc): WrittenChem {
           ...(a.enh ? { stereoLabel: a.enh.type === 'abs' ? 'abs' : `${a.enh.type === 'and' ? '&' : 'or'}${a.enh.group ?? 1}` } : {}),
         };
       }),
-      bonds: m.bonds.map((b) => ({ type: b.dative ? 9 : b.hbond ? 10 : b.order === 1.5 ? 4 : b.order === 0.5 ? 1 : b.order, atoms: [b.a, b.b], ...(b.stereo ? { stereo: b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : b.order === 2 ? 3 : 4 } : {}) })),
+      bonds: m.bonds.map((b, k) => ({ type: b.dative ? 9 : b.hbond ? 10 : b.order === 1.5 ? 4 : b.order === 0.5 ? 1 : b.order, atoms: [b.a, b.b],
+        // (a crossed double bond in a ring of up to seven atoms is cis: written plain, as in ctabOf)
+        ...(b.stereo && !(b.stereo === 'wavy' && b.order === 2 && inSmallRing(m, k, byAtom)) ? { stereo: b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : b.order === 2 ? 3 : 4 } : {}) })),
       ...(m.sup?.length ? { sgroups: m.sup.map((g) => ({ type: 'SUP', atoms: g.atoms, name: g.label })) } : {}),
     };
   });
@@ -2699,7 +2744,8 @@ export function writeChemDoodleJson(doc: Doc): WrittenChem & { leftOut: number }
     m: scene.mols.map((m) => ({
       // (h: hydrogens the drawing states, ChemDoodle's implicit hydrogen count override)
       a: m.atoms.map((a) => ({ x: +fx(a.x, 3), y: +fx(a.y, 3), ...(a.sym !== 'C' ? { l: a.sym } : {}), ...(a.charge ? { c: a.charge } : {}), ...(a.iso ? { m: a.iso } : {}), ...(a.rad === 2 ? { r: 1 } : a.rad ? { r: 2 } : {}), ...(a.hCount !== undefined ? { h: a.hCount } : {}) })),
-      b: m.bonds.map((b) => ({ b: b.a, e: b.b, ...(b.dative ? { o: 0 } : b.order !== 1 ? { o: b.order } : {}), ...(b.stereo ? { s: b.stereo === 'wedge' ? 'protruding' : b.stereo === 'hash' ? 'recessed' : 'ambiguous' } : {}) })),
+      // (a crossed double bond in a ring of up to seven atoms is cis: written plain, as in ctabOf)
+      b: m.bonds.map((b, k) => ({ b: b.a, e: b.b, ...(b.dative ? { o: 0 } : b.order !== 1 ? { o: b.order } : {}), ...(b.stereo && !(b.stereo === 'wavy' && b.order === 2 && inSmallRing(m, k, bondsByAtom(m.bonds))) ? { s: b.stereo === 'wedge' ? 'protruding' : b.stereo === 'hash' ? 'recessed' : 'ambiguous' } : {}) })),
     })),
     ...(scene.arrows.length ? { s: scene.arrows.map((r) => ({ t: 'Line', x1: +fx(r.x1, 3), y1: +fx(r.y1, 3), x2: +fx(r.x2, 3), y2: +fx(r.y2, 3), a: r.kind === 'retro' ? 'retrosynthetic' : r.kind === 'equilibrium' ? 'equilibrium' : r.kind === 'resonance' ? 'resonance' : 'synthetic' })) } : {}),
   };

@@ -294,7 +294,9 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   // say too (maintainer, 2026-11-23; it was left out before, review F1b-R12)
   // (a label read from a file whose hydrogens the file left to the rule, N with no NumHydrogens, has
   // the rule's: as this program's molfile says, shownValence)
-  const n = label && !(a.fileLabel && a.hByRule) ? labelHydrogens(label, a.z) : rule;
+  // (an aromatic carbon labelled C has its ring's count, as an unlabelled one has and as the molfile
+  // writer gives it: the label shows no hydrogens of its own there)
+  const n = label && !(a.fileLabel && a.hByRule) && !(aromatic && a.z === 6 && label === 'C') ? labelHydrogens(label, a.z) : rule;
   return n === null ? null : n + drawn;
 }
 
@@ -780,7 +782,13 @@ function ionicHapto(c: Contents): Contents {
   const metals = new Set(hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))));
   return {
     ...c,
-    atoms: c.atoms.map((a) => ((system.has(a.id) || metals.has(a.id)) && charge.has(a.id) && charge.get(a.id) !== a.charge ? { ...a, charge: charge.get(a.id)! } : a)),
+    // (a ring atom labelled with its bare symbol, C, is written as the molfile writer took it: as unlabelled, with its hydrogens)
+    atoms: c.atoms.map((a) => {
+      let out = a;
+      if ((system.has(a.id) || metals.has(a.id)) && charge.has(a.id) && charge.get(a.id) !== a.charge) out = { ...out, charge: charge.get(a.id)! };
+      if (system.has(a.id) && a.label && a.label === SYMBOLS[a.z] && !isMetalAtom(a)) out = { ...out, label: null };
+      return out;
+    }),
     bonds: c.bonds.map((b) => {
       const o = order.get(key(b.a1, b.a2));
       return system.has(b.a1) && system.has(b.a2) && o !== undefined && o !== b.order ? { ...b, order: o } : b;

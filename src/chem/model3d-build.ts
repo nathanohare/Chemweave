@@ -144,10 +144,15 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
     }
     // (more ions than atoms in the rest: an atom already used takes another ion, on its clear side,
     // by the same rule: the oppositely charged atom nearest the middle, else the outermost atom)
-    for (let k = 0; best < 0 && k < coreHeavy; k++) {
-      if (!q || Math.sign(c.getAtomCharge(k)) !== -Math.sign(q)) continue;
-      const d = Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
-      if (d < bestD) { bestD = d; best = k; }
+    // (every one looked at, not the first found: the nearest the middle wins)
+    if (best < 0) {
+      let near = -1, nearD = Infinity;
+      for (let k = 0; k < coreHeavy; k++) {
+        if (!q || Math.sign(c.getAtomCharge(k)) !== -Math.sign(q)) continue;
+        const d = Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
+        if (d < nearD) { nearD = d; near = k; }
+      }
+      if (near >= 0) { best = near; bestD = nearD; }
     }
     if (best < 0) {
       for (let k = 0; k < n; k++) {
