@@ -338,16 +338,23 @@ export class Recovery {
     const held = await this.held();
     for (const e of await this.store.list(FOLDER)) {
       if (!e.folder || e.name === keyPart(this.session)) continue;
-      const s = parseSession(await getText(this.store, `${FOLDER}/${e.name}/${MANIFEST}`));
-      // with no list to go by: what the folder holds (null when it can't be listed just now), and its
-      // age by the newest file in it (a folder's own time doesn't change with its files' on every system)
-      const inside = s ? undefined : await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
-      const last = s?.beat ?? (inside?.length ? Math.max(e.modified, ...inside.map((f) => f.modified)) : e.modified);
-      if (this.alive(s ?? { session: e.name, beat: last }, now, held)) continue; // still running (another window of the app)
-      // a list that can't be read (a read that failed this once, or a session that stopped before
-      // it wrote one) says nothing about the copies beside it: they stay until they are `days` old,
-      // and all of it stays while the folder can't be listed
-      if (!s && inside === null) continue;
+      const s = parseSession(await getText(this.store, `${FOLDER}/${e.name}/${MANIFEST}`).catch(() => null));
+      if (s && this.alive(s, now, held)) continue;
+      // A copy is written before its manifest. Even a valid list can be one write behind.
+      const inside = await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
+      // (a folder that can't be listed just now is never deleted, but one older than `days` isn't offered)
+      if (!inside) { if (s?.tabs.length && now - s.beat <= days * 86_400_000) out.push(s); continue; }
+      let last = s?.beat ?? inside.reduce((t, f) => Math.max(t, f.modified), e.modified);
+      if (!s && this.alive({ session: e.name, beat: last }, now, held)) continue;
+      if (s) {
+        const named = new Set(s.tabs.map((t) => t.file));
+        const extra = rebuiltSession(e.name, inside.filter((f) => !named.has(f.name)), false);
+        if (extra) {
+          s.tabs.push(...extra.tabs);
+          s.beat = last = Math.max(last, extra.beat);
+          s.offered = false;
+        }
+      }
       // (offered all the same, made up from the copies in its folder, rather than kept unseen until
       // it is `days` old)
       if (!s && now - last <= days * 86_400_000 && inside!.some((f) => f.name !== MANIFEST && f.name !== OFFERED)) {

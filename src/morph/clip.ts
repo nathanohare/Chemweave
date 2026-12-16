@@ -421,6 +421,8 @@ export interface Step {
   error?: string;
   /** `error` says what leftOut left out of the saved pairing, and some of the saved pairs, shifts or slides were used: the step is not paired wholly automatically. */
   kept?: boolean;
+  /** `kept`, and the saved pairing is "your pairs only" (exact): the atoms it does not name stay unpaired, not paired automatically. */
+  keptExact?: boolean;
   /** `error` says why the rotation could not be measured in 3-D (a solid turn was tried), so the atoms are carried across the page instead. */
   flat?: boolean;
 }
@@ -500,7 +502,9 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     let error = stray;
     // (the rest of the saved pairing is kept only when some pair, shift or slide of it survived: a lone stray entry leaves nothing)
     const usable = !!(cfg.pairs?.length || cfg.shifts?.length || cfg.slides?.length);
-    const keptNote = (e: string | undefined) => (e && e === stray && usable ? { kept: true } : {});
+    const keptNote = (e: string | undefined) => (e && e === stray && usable ? { kept: true, ...(cfg.exact ? { keptExact: true } : {}) } : {});
+    // (a 3-D turn reads only the saved pairs, not shifts or slides: it kept the pairing only when a pair survived)
+    const keptTurn = (e: string | undefined) => (e && e === stray && cfg.pairs?.length ? { kept: true } : {});
     let flat = false;
     // (what a turn step was tried from, kept even when the first fit fails, so Edit Pairing can measure it again with other pairs)
     let tried: SolidFrom | undefined;
@@ -514,7 +518,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
           const from: SolidFrom = { Bdrawn, SA, SB };
           tried = from;
           const { B, map, opt, turn } = solidTurn(A, from, cfg);
-          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}), ...keptNote(error) });
+          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}), ...keptTurn(error) });
           prev = B;
           continue;
         } catch (e) {
@@ -553,6 +557,10 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
   }
   return out;
 }
+
+/** The sentence a step's window row gives when part of its saved pairing was left out and the rest is kept. */
+export const keptText = (s: Pick<Step, 'error' | 'keptExact'>): string =>
+  `${s.error} The rest of the saved pairing is kept, and ${s.keptExact ? 'the other atoms stay unpaired' : 'the other atoms are paired automatically'}.`;
 
 /** What each step does (for the pairing editor and the tests). */
 export const stepSummary = (s: Step): StepSummary => summary(s.A, s.B, s.map, s.opt.kekule?.[0]);

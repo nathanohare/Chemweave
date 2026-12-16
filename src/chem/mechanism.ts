@@ -14,7 +14,7 @@ import { add, angleOf, arcCenter, DEG, dist, distToSegment, dot, fromAngle, mul,
 import type { Measure } from '../editor/arrange';
 import { bezPathAt, bezPoints, chordLocal, chordPoint } from '../objects';
 import { makePin, shapeAxis } from './pins';
-import { atomPickable } from '../editor/frames';
+import { atomDrawn, atomPickable } from '../editor/frames';
 import { throughPoints } from '../arrow-path';
 
 /**
@@ -110,14 +110,47 @@ export const isElectrons = (s: Shape | undefined): s is Shape =>
 export const isAtomSymbol = (s: Shape | undefined): s is Shape =>
   !!s && s.kind === 'symbol' && (s.symbol === 'CirclePlus' || isElectrons(s));
 
-/** The atom a drawn lone pair belongs to: the nearest within most of a bond length. */
-export function pairOwner(doc: Doc, pair: Shape): number | null {
+/**
+ * Who a drawn lone pair, dot or sign belongs to. Its pin first, when it is pinned to an atom (that atom, or none when it
+ * can't be picked); else the nearest atom that is drawn within most of a bond length (a multicentre point or a point of
+ * attachment is not an atom, so it has no lone pairs of its own; nor is an atom of a hidden figure or of a hidden
+ * ChemDraw object one that is there, though a symbol with only such atoms near it is theirs). `held`: it is an atom of a
+ * locked figure's (or only of a hidden one's) that it belongs to, which no pick reaches, so it is no visible atom's.
+ */
+function ownerOf(doc: Doc, pair: Shape): { owner: number | null; held: boolean } {
+  if (pair.pin?.on === 'atom') {
+    const a = doc.atoms.get(pair.pin.ref[0]);
+    if (a && !a.multi && !a.attach) return atomPickable(doc, a.id) ? { owner: a.id, held: false } : { owner: null, held: true };
+  }
   const c = shapeCentre(pair);
   let best: number | null = null, bestD = 0.7 * doc.style.bondLength;
-  // (a multicentre point or a point of attachment is not an atom, so it has no lone pairs of its own; nor is an atom
-  // of a hidden or locked figure or of a hidden ChemDraw object one a pair is stuck to, as no pick reaches it)
-  for (const a of doc.atoms.values()) { if (a.multi || a.attach || !atomPickable(doc, a.id)) continue; const d = dist(a, c); if (d < bestD) { bestD = d; best = a.id; } }
-  return best;
+  let unseen = false;
+  for (const a of doc.atomsNear(c, bestD)) {
+    if (a.multi || a.attach) continue;
+    if (!atomDrawn(doc, a.id)) { unseen = true; continue; }
+    const d = dist(a, c);
+    if (d < bestD) { bestD = d; best = a.id; }
+  }
+  // (no atom that is drawn is there, but one of a hidden figure is: the symbol is that figure's)
+  if (best === null) return { owner: null, held: unseen };
+  return atomPickable(doc, best) ? { owner: best, held: false } : { owner: null, held: true };
+}
+
+/**
+ * The atom a drawn lone pair belongs to: its pin's atom, else the nearest drawn atom within most of a bond length. A pair
+ * whose nearest atom is one of a locked figure's belongs to it, so it is no visible neighbour's (null), not the next atom
+ * out's.
+ */
+export function pairOwner(doc: Doc, pair: Shape): number | null {
+  return ownerOf(doc, pair).owner;
+}
+
+/**
+ * Is this drawn symbol one that is shown and an arrow or a reading may use: not hidden (in the Layers panel or as
+ * a ChemDraw object hidden in PowerPoint) and not on an atom of a locked figure?
+ */
+export function symbolShown(doc: Doc, s: Shape): boolean {
+  return !(s.hidden || s.ole?.hidden) && !ownerOf(doc, s).held;
 }
 
 /** The lone pairs (and radical dots and circled minus signs) drawn on an atom. */
@@ -681,20 +714,25 @@ export function pathClash(doc: Doc, m: Measure, pts: Vec[], tail: Vec, head: Vec
 /**
  * What an arrow end sits on: a drawn lone pair (or radical dot or circled charge), a bond or an
  * atom near the point, the gap between two atoms where a new bond would go, else the point
- * itself (Clean Up Arrow works out what an arrow was drawn from and to this way). `drawn`: the point is an
- * arrow end already drawn, whose gap may be wider than today's Settings give (up to ARROW_GAP_MAX), so a pair
- * that far off, with nothing else at the point, is the one it starts at.
+ * itself (Clean Up Arrow works out what an arrow was drawn from and to this way). `drawn`: the point is the tail of an
+ * arrow already drawn, whose gap may be wider than today's Settings give (up to ARROW_GAP_MAX), so a lone pair, radical
+ * dot or circled minus that far off, on the side of its atom the tail is on, is the one it starts at (looked for before
+ * a gap between two atoms, which that wide a tail can land near the middle of, unless that gap is between two other atoms
+ * and clearly nearer). Only electrons, never a circled plus, so a head near one is not taken for its atom.
  */
 export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn = false): PushEnd {
   const L = doc.style.bondLength;
   let best: PushEnd = { kind: 'point', p }, bestD = Infinity;
   for (const s of doc.shapes.values()) {
     if (!isAtomSymbol(s)) continue;
+    // (the distance first: whether it is shown is asked only of the few symbols at the point)
     const d = dist(shapeCentre(s), p);
-    if (d < 0.3 * L && d < bestD) { bestD = d; best = { kind: 'pair', id: s.id }; }
+    if (d < 0.3 * L && d < bestD && symbolShown(doc, s)) { bestD = d; best = { kind: 'pair', id: s.id }; }
   }
   if (best.kind === 'pair') return best;
   for (const a of doc.atoms.values()) {
+    // (an atom of a hidden figure or a hidden ChemDraw object is not drawn, so nothing sits on it)
+    if (!atomDrawn(doc, a.id)) continue;
     const boxes = m.atomBoxes(a);
     // a labelled atom is hit on or near its label's boxes (not in a circle as wide as the label,
     // which would cover the gaps beside a long label such as CO2Me); the atoms hit are then
@@ -711,20 +749,46 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn = false): PushEnd 
     const p1 = doc.atoms.get(b.a1)!, p2 = doc.atoms.get(b.a2)!;
     const midB = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
     const d = dist(midB, p);
+    if (d >= 0.3 * L || !atomDrawn(doc, b.a1)) continue;
     // (the nearest bond: one found later replaces an earlier one only when it is nearer)
     if (d < 0.3 * L && (best.kind === 'point' || d < bestD)) { bestD = d; best = { kind: 'bond', id: b.id }; }
   }
   if (best.kind !== 'point') return best;
+  // (a tail drawn with a wide gap sits that far beyond its pair's dots, on nothing else, and may be near the middle of two atoms)
+  const far = drawn ? widePair(doc, p) : null;
   const gap = gapAt(doc, p);
-  if (gap) return gap;
-  if (!drawn) return best;
-  // (a tail drawn with a wide gap sits that far beyond its pair's dots, on nothing else: the nearest pair in reach,
-  // whatever the setting is now)
-  let far: PushEnd = best, farD = 0.3 * L + ARROW_GAP_MAX;
+  if (far) {
+    // (the gap of a pair's own atom and another is where that pair's arrow goes, so the pair keeps it; a gap between two
+    // other atoms, clearly nearer the tail than the pair is, is what the tail is at)
+    if (gap && gap.kind === 'gap' && gap.a1 !== far.owner && gap.a2 !== far.owner) {
+      const a = doc.atoms.get(gap.a1)!, b = doc.atoms.get(gap.a2)!;
+      if (dist({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, p) + 0.1 * L < far.d) return gap;
+    }
+    return far.end;
+  }
+  return gap ?? best;
+}
+
+/**
+ * The lone pair, radical dot or circled minus a tail `p` drawn with a wide gap starts from: the nearest in reach, outward
+ * from its atom, unless an atom is nearer the tail than the pair is and within half a bond of it (a tail by an atom is at
+ * that atom, not at a pair beyond it).
+ */
+function widePair(doc: Doc, p: Vec): { end: PushEnd; d: number; owner: number } | null {
+  let far: { end: PushEnd; d: number; owner: number } | null = null, farD = 0.3 * doc.style.bondLength + ARROW_GAP_MAX;
   for (const s of doc.shapes.values()) {
-    if (!isAtomSymbol(s)) continue;
-    const d = dist(shapeCentre(s), p);
-    if (d < farD) { farD = d; far = { kind: 'pair', id: s.id }; }
+    if (!isElectrons(s)) continue;
+    const c = shapeCentre(s), d = dist(c, p);
+    if (d >= farD || s.hidden || s.ole?.hidden) continue;
+    const { owner, held } = ownerOf(doc, s);
+    // (the tail lies outward from the pair, as pushArrow builds it, not on the atom's far side)
+    if (held || owner === null || dot(sub(p, c), sub(c, doc.atoms.get(owner)!)) <= 0) continue;
+    farD = d;
+    far = { end: { kind: 'pair', id: s.id }, d, owner };
+  }
+  if (far) {
+    const near = Math.min(far.d, 0.5 * doc.style.bondLength);
+    for (const a of doc.atomsNear(p, near)) if (!a.multi && !a.attach && atomDrawn(doc, a.id) && dist(a, p) < near) return null;
   }
   return far;
 }
@@ -736,7 +800,7 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn = false): PushEnd 
  */
 export function gapAt(doc: Doc, p: Vec): PushEnd | null {
   const L = doc.style.bondLength;
-  const near = [...doc.atomsNear(p, 2 * L)].filter((a) => !a.multi);
+  const near = [...doc.atomsNear(p, 2 * L)].filter((a) => !a.multi && atomDrawn(doc, a.id));
   let best: PushEnd | null = null, bestD = 0.35 * L;
   for (let i = 0; i < near.length; i++) {
     for (let j = i + 1; j < near.length; j++) {

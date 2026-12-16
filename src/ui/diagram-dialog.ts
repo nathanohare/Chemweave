@@ -30,6 +30,7 @@ import { popupMenu } from './popup-menu';
 import type { RichField } from './rich-field';
 import { nameFields, type RichName } from './rich-names';
 import { bindSizeInputs } from './size-units';
+import { minOf } from '../io/min-max';
 
 export type DiagramStructureHooks = EnergyStructureHooks;
 
@@ -141,7 +142,7 @@ function applyWordsToRow(prev: DiagramRow, words: RichName, level: number, layou
 /** Move top-level block `fromTopIdx` to `toTopIdx` in a parallel array grouped by `rows`'s levels. */
 function moveParallelBlock<T>(rows: DiagramRow[], items: T[], fromTopIdx: number, toTopIdx: number): T[] {
   if (!rows.length) return [];
-  const top = Math.min(...rows.map((r) => r.level));
+  const top = minOf(rows.map((r) => r.level));
   const blocks: T[][] = [];
   rows.forEach((r, idx) => {
     if (!blocks.length || r.level <= top) blocks.push([items[idx]]);
@@ -655,7 +656,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           if (dragFrom === null || dragFrom === i) return;
           const fromIdx = dragFrom;
           dragFrom = null;
-          const topLevel = Math.min(...rows.map((r) => r.level));
+          const topLevel = minOf(rows.map((r) => r.level));
           if (!hier || rows[fromIdx].level <= topLevel) {
             if (!hier) {
               const [movedRow] = rows.splice(fromIdx, 1);

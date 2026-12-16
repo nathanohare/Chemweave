@@ -478,8 +478,21 @@ export function pastedMolfileQueries(text: string): { refused: string | null; no
   try { mol = readMolfile(text, { keepSup: true }); } catch { mol = null; }
   if (!mol) return { refused: null, notes: [] };
   const n = countQueries(mol, {});
-  if (n.queryAtoms || n.queryNotLists || n.queryEmptyLists) return { refused: 'The copied structure has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).', notes: [] };
+  if (n.queryAtoms || n.queryNotLists || n.queryEmptyLists) return { refused: COPIED_ATOM_LIST, notes: [] };
   return { refused: null, notes: queryNotes(n).map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`) };
+}
+
+const COPIED_ATOM_LIST = 'The copied structure has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).';
+
+/**
+ * A drawing pasted as a compound's structure (si-mode.ts Paste Structure, a ChemDraw copy), given
+ * how many element lists ([C,N]) the copy had (clipboard.ts pastedElementLists): refused when it had
+ * any, as a molfile's atom list is (pastedMolfileQueries). The drawing holds a list with no label
+ * text as a plain atom, carbon unless it names an element, which would give a formula the list
+ * never said.
+ */
+export function pastedDrawingRefusal(elementLists: number): string | null {
+  return elementLists > 0 ? COPIED_ATOM_LIST.replace('an atom list', 'an element list') : null;
 }
 
 function planStructure(ctx: LiveSiContext, c: SiCompound, value: unknown, replace: boolean): Planned {
