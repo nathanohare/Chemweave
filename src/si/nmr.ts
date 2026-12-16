@@ -18,7 +18,7 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { frequencyWritten, withoutFrequencies } from '../chem/nmr/frequency';
+import { reportFrequency, reportHeader, withoutFrequencies } from '../chem/nmr/frequency';
 import { reportSolvent } from '../chem/nmr/known-peaks';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
@@ -108,9 +108,10 @@ export const integration = (p: Peak): number | null => peakCount(p.details, 'H')
 
 const num = (t: string): number => Number(t.replace('−', '-'));
 
-/** The spectrometer frequency a report gives ("400 MHz"), or null. */
+/** The spectrometer frequency a report gives ("400 MHz"), or null: its header's, else one written before the
+ *  first shift, never a later one ("(cf. lit. 300 MHz, acetone)"). */
 export function frequency(text: string): number | null {
-  const f = frequencyWritten(text);
+  const f = reportFrequency(text);
   return f === null ? null : Number(f);
 }
 
@@ -128,6 +129,15 @@ export const solventOf = (text: string): string => headerSolvent(text)?.name ?? 
 export function headerSolvent(text: string): { name: string; written: string; plain: boolean; note: string | null } | null {
   const found = reportSolvent(plainChars(text));
   return found ? { name: found.solvent, written: found.written, plain: found.plain, note: found.note } : null;
+}
+/** The first part of the report's header that is none of its frequency, shift unit or temperature, as written
+ *  ("CHCl3" in "(61 MHz, CHCl3)"), whether it is a known solvent or not; '' when there is none. For a report
+ *  of a nucleus run in a protiated solvent, whose solvent is not read as a deuterated one. */
+export function headerWritten(text: string): string {
+  const head = reportHeader(plainChars(text));
+  if (!head) return '';
+  const part = `${head.before},${head.after}`.split(/[,;]/).map((x) => x.trim().replace(/^[\s:.=]+|[\s:.=]+$/g, '')).find((x) => x && !/^(?:δ|𝛿|ppm|δ\s*\/?\s*ppm|[-+]?\d+(?:[.,]\d+)?\s*(?:°\s*[CK]|K))$/i.test(x) && !/NMR/i.test(x));
+  return part ?? '';
 }
 /** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
 export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;

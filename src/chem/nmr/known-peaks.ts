@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { reportHeader } from './frequency';
+import { preambleEnd, reportHeaders } from './frequency';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
 
@@ -91,10 +91,11 @@ export const nmrSolventOf = (name: string, plain = false): string | null => solv
 /** The note for a header that gives the solvent as plain acetone (the maintainer's decision, 2026-12). */
 export const ACETONE_NOTE = 'The solvent is given as acetone, with no deuteration: acetone-d₆ was assumed. Check that this is what was meant.';
 /** The note for a header that gives the solvent as methanol-d (one deuterium, CH3OD). */
+export const ACETONE_D_NOTE = 'The solvent is given as acetone-d (one deuterium), which is read as acetone-d₆ ((CD₃)₂CO). Check whether acetone-d₆ was meant.';
 export const METHANOL_D_NOTE = 'The solvent is given as methanol-d (one deuterium, CH₃OD), which is read as methanol-d₄ (CD₃OD). Check whether methanol-d₄ was meant.';
 
 /** A solvent name that leaves the deuteration out or gives it wrong, which is read as the fully
- *  deuterated solvent all the same (the maintainer's decision, 2026-12): plain "acetone" is read as
+ *  deuterated solvent all the same (the maintainer's decision, 2026-12): plain "acetone" and "acetone-d" are read as
  *  acetone-d6, and "methanol-d" (one D, CH3OD) as methanol-d4 (CD3OD). `note` says so, for the person
  *  to check; null for any other name (the word itself only, case and outer spaces aside: "acet-one" and
  *  "acetone." are no acetone, and `headerSolventOf` reads neither as a solvent). Every other plain name
@@ -103,6 +104,7 @@ export const METHANOL_D_NOTE = 'The solvent is given as methanol-d (one deuteriu
 export function assumedDeuteration(name: string): { solvent: string; note: string } | null {
   const s = norm(name).trim();
   if (s === 'acetone') return { solvent: 'acetone-d6', note: ACETONE_NOTE };
+  if (s === 'acetone-d') return { solvent: 'acetone-d6', note: ACETONE_D_NOTE };
   if (s === 'methanol-d') return { solvent: 'CD3OD', note: METHANOL_D_NOTE };
   return null;
 }
@@ -110,33 +112,53 @@ export function assumedDeuteration(name: string): { solvent: string; note: strin
  *  `written`: the part of the header as the author wrote it; `plain`: it leaves the deuteration out (or
  *  gives it wrong), so `solvent` is the reading and not what was written; `note`: what to check. */
 export interface HeaderSolvent { solvent: string; written: string; plain: boolean; note: string | null }
+/** A part of a header as written: outer spaces, commas, colons and full stops off, and a bracket with no partner. */
+function tidy(part: string): string {
+  let t = part.trim().replace(/\s+/g, ' ').replace(/^[\s,;:.=]+|[\s,;:.=]+$/g, '');
+  if (t.startsWith('(') && !t.includes(')')) t = t.slice(1).trim();
+  if (t.endsWith(')') && !t.includes('(')) t = t.slice(0, -1).trim();
+  return t;
+}
 /** The solvent a report header names, from the text before and after its frequency, "(acetone, 400 MHz)"
- *  or "(400 MHz, acetone)": the first part (split at commas and semicolons) that is a solvent, plain
- *  names too, with the note of `assumedDeuteration` where it applies; null when it names none. */
+ *  or "(400 MHz, acetone)": the first part (split at commas and semicolons) that is a deuterated solvent
+ *  ("(400 MHz, acetone, CDCl3)" is CDCl3), else the first that is a plain name, with the note of
+ *  `assumedDeuteration` where it applies; null when it names none. */
 export function headerSolventOf(before: string, after: string): HeaderSolvent | null {
-  for (const part of `${before},${after}`.split(/[,;]/)) {
-    const written = part.trim().replace(/\s+/g, ' ');
-    const a = assumedDeuteration(part);
-    if (a) return { solvent: a.solvent, written, plain: true, note: a.note };
-    const k = solventKey(part.trim(), true);
-    // (acetone spelled any other way, "acet-one", is no solvent here: its deuteration is only assumed for the word itself)
-    if (k === 'acetone-d6' && squash(part) === 'acetone') continue;
-    if (k) return { solvent: k, written, plain: !looksDeuterated(written), note: null };
+  const parts = `${before},${after}`.split(/[,;]/).map((part) => part.replace(/^\s*(?:in|using|with)\s+/i, ''));
+  for (const deuterated of [true, false]) {
+    for (const part of parts) {
+      const written = tidy(part);
+      const a = assumedDeuteration(part);
+      if (a) { if (!deuterated) return { solvent: a.solvent, written, plain: true, note: a.note }; continue; }
+      const k = solventKey(part.trim(), true);
+      // (acetone spelled any other way, "acet-one", is no solvent here: its deuteration is only assumed for the word itself)
+      if (k === 'acetone-d6' && squash(part) === 'acetone') continue;
+      if (k && looksDeuterated(written) === deuterated) return { solvent: k, written, plain: !deuterated, note: null };
+    }
   }
   return null;
 }
 /** The solvent a whole report names, as the header readers of Check NMR Data and the SI Project both
- *  read it: the bracketed header's ("(400 MHz, CDCl3)", `reportHeader`), else, with no such header, a
- *  part of the text before the first δ that is a solvent's name on its own ("1H NMR, 400 MHz, acetone, δ …",
- *  "1H NMR (methanol-d), 400 MHz δ …"). null when it names none. */
+ *  read it: the bracketed header's ("(400 MHz, CDCl3)", `reportHeader`) when it names one; else a part of the
+ *  preamble (after the last "NMR" label, before the first δ, shift or colon) that is a solvent's name on its own
+ *  ("1H NMR, 400 MHz, acetone, δ …", "1H NMR (methanol-d) (400 MHz) δ …"); else a header after the shifts. null
+ *  when it names none. */
 export function reportSolvent(text: string): HeaderSolvent | null {
-  const head = reportHeader(text);
-  if (head) return headerSolventOf(head.before, head.after);
-  const d = text.indexOf('δ');
-  if (d < 0) return null;
-  // (the brackets' contents as parts of their own, a frequency in a part of its own is no solvent)
-  const parts = text.slice(0, d).replace(/[()]/g, ',');
-  return headerSolventOf(parts, '');
+  const heads = reportHeaders(text);
+  const early = heads.find((h) => !h.late);
+  const fromEarly = early ? headerSolventOf(early.before, early.after) : null;
+  if (fromEarly) return fromEarly;
+  let pre = text.slice(0, preambleEnd(text));
+  // (the header was read above and names no solvent: what is inside it is not read again, "(400 MHz, (acetone))")
+  if (early && early.index < pre.length) pre = pre.slice(0, early.index) + ',' + pre.slice(early.index + early.length);
+  let start = 0;
+  for (let m = /NMR/gi.exec(pre); m; m = /NMR/gi.exec(pre.slice(start))) start += m.index + 3;
+  // (the brackets' contents as parts of their own, "(acetone)", but not a formula's, "(CD3)2SO"; a frequency in a part of its own is no solvent)
+  const parts = pre.slice(start).replace(/\(([^()]*)\)(?![A-Za-z0-9])/g, ',$1,');
+  const fromParts = headerSolventOf(parts, '');
+  if (fromParts) return fromParts;
+  const late = heads.find((h) => h.late);
+  return late ? headerSolventOf(late.before, late.after) : null;
 }
 /** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
  *  with its plain name). */
