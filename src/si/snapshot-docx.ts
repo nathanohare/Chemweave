@@ -85,6 +85,21 @@ export function snapshotFolder(p: SiProject): SiFolder {
 }
 
 /** The folder a project file (.chemsi) is in, when the project is one (where its snapshots go); null for a project folder. */
+/**
+ * The snapshot's name for a project: beside a project file (.chemsi), the file's own name, which no
+ * other project file in that folder can share (two projects with one title in one folder would
+ * otherwise write over each other's snapshot); in a project folder, the project's title.
+ */
+export function snapshotNameOf(p: SiProject): string {
+  const file = besideFile.has(p) ? p.file : null;
+  if (file) {
+    const base = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+    const stem = base.toLowerCase().endsWith('.chemsi') ? base.slice(0, -'.chemsi'.length) : base;
+    if (stem.trim()) return snapshotDocxName(stem);
+  }
+  return snapshotDocxName(p.title);
+}
+
 export function besideFolderOf(p: SiProject): SiFolder | null {
   return besideFile.get(p) ?? null;
 }
@@ -167,7 +182,7 @@ async function lookAt(folder: SiFolder, name: string, known: Known | null): Prom
  */
 export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, 'compileHost' | 'docx'>, known: Known | null = null, stop?: () => boolean, notes?: string[]): Promise<Known | 'theirs' | 'stopped'> {
   const folder = snapshotFolder(p);
-  const name = snapshotDocxName(p.title);
+  const name = snapshotNameOf(p);
   if (stop?.()) return 'stopped';
   if ((await lookAt(folder, name, known)) === 'theirs') return 'theirs';
   if (stop?.()) return 'stopped';
@@ -175,6 +190,9 @@ export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, '
   const got = await compileSi(p, host.compileHost(p), undefined, { flagComments: true });
   if (stop?.()) return 'stopped';
   const bytes = await host.docx(got.doc, p, notes);
+  if (stop?.()) return 'stopped';
+  // (looked at again: Word may have saved the file while the project was compiled)
+  if ((await lookAt(folder, name, known)) === 'theirs') return 'theirs';
   if (stop?.()) return 'stopped';
   // (the project may have become read-only meanwhile; the folder asks it again as it writes)
   if (p.readOnly) throw new Error('the project is open read-only');
@@ -267,7 +285,7 @@ export class SnapshotKeeper {
     if (p.readOnly) return;
     const where = snapshotFolder(p).where;
     const due = this.dueOnOpen.delete(where);
-    const there = await snapshotFolder(p).exists(snapshotDocxName(p.title)).catch(() => true);
+    const there = await snapshotFolder(p).exists(snapshotNameOf(p)).catch(() => true);
     if ((!there || due) && s.gen === s.done) { s.gen++; this.arm(p, s); }
   }
 
@@ -326,7 +344,7 @@ export class SnapshotKeeper {
     if (s.gen === s.done) {
       if (why !== 'manual') return 'up-to-date';
       // (asked again with nothing changed: the snapshot written last, still there as it was written, is the answer)
-      const name = snapshotDocxName(p.title);
+      const name = snapshotNameOf(p);
       if (s.known?.name === name && (await lookAt(snapshotFolder(p), name, s.known).catch(() => 'absent')) === 'ours') return 'up-to-date';
     }
     if (s.timer) { clearTimeout(s.timer); s.timer = null; }
@@ -350,7 +368,7 @@ export class SnapshotKeeper {
         out = 'skipped';
       } else if (got === 'theirs') {
         out = 'theirs';
-        if (!s.said || s.runningWhy === 'manual') this.host.flash(`“${snapshotDocxName(p.title)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
+        if (!s.said || s.runningWhy === 'manual') this.host.flash(`“${snapshotNameOf(p)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
         s.said = true;
       } else {
         out = 'written';
@@ -361,7 +379,7 @@ export class SnapshotKeeper {
         // (one asked for says them with its message (saveNow); one made by itself says each note once for this project)
         if (s.runningWhy !== 'manual') {
           const fresh = notes.filter((n) => !s.saidNotes.has(n));
-          if (fresh.length) this.host.flash(`${snapshotDocxName(p.title)}: ${fresh.join(' ')}`, 9000);
+          if (fresh.length) this.host.flash(`${snapshotNameOf(p)}: ${fresh.join(' ')}`, 9000);
         }
         for (const n of notes) s.saidNotes.add(n);
       }
@@ -387,7 +405,7 @@ export class SnapshotKeeper {
     const out = await this.snapshot(p, 'manual');
     if (out === 'written' || out === 'up-to-date') {
       const notes = this.state(p).notes;
-      this.host.flash([`Saved “${snapshotDocxName(p.title)}” ${placeOf(p)}. This Word copy is a backup.`, ...notes].join(' '), notes.length ? 10000 : 6000);
+      this.host.flash([`Saved “${snapshotNameOf(p)}” ${placeOf(p)}. This Word copy is a backup.`, ...notes].join(' '), notes.length ? 10000 : 6000);
     }
     else if (out === 'read-only') this.host.flash('This SI project is open read-only, so its Word snapshot is not saved.');
     return out;

@@ -819,8 +819,9 @@ export class Workspace {
       let recovered: boolean | undefined;
       if (isOtherDocument(bytes, file) && !TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openDocument(bytes, name, ref, file, at);
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file, at);
-      else if (ext === 'docx' || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file, at);
-      else if (ext === 'pptx' || zip) ok = await this.openSlides(bytes, name, ref, at);
+      // (by name too: a Word or PowerPoint macro file or template with a password is a compound file, not a ZIP, and a damaged one is no Word file inside)
+      else if (ext === 'docx' || DOC_OPEN_ONLY.includes(ext) || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file, at);
+      else if (ext === 'pptx' || SLIDES_OPEN_ONLY.includes(ext) || zip) ok = await this.openSlides(bytes, name, ref, at);
       else if (isPictureFile(bytes, ext)) {
         // (opened as a new drawing: the picture's place isn't its file, so not in Recent and no stamp)
         ok = (await this.openPicture(bytes, name, at)).ok;

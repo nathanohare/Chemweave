@@ -32,7 +32,7 @@ import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } fr
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, listInfo, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
   PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
@@ -52,7 +52,8 @@ import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { countedDocText } from '../document/word-count';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -2316,6 +2317,12 @@ export class DocumentMode {
     this.clipPicture = null;
     this.clipFigure = null;
     const sel = ed.selected();
+    // (a numbered list copied from partway down keeps its numbers: its first item starts at the number it has here)
+    const first = sel.paras[0];
+    if (first?.list === 'number' && !first.cont) {
+      const n = listInfo(fitParas(ed.t.paras, paraCount(ed.text)))[ed.selectedParas()[0]]?.n;
+      if (n !== undefined && n !== listInfo([first])[0].n) sel.paras = [{ ...first, startAt: n, restart: undefined }, ...sel.paras.slice(1)];
+    }
     const shown = fieldTexts(f.t);
     // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
     const view = f.review;
@@ -6821,7 +6828,8 @@ export class DocumentMode {
     const status = document.querySelector<HTMLElement>('#doc-status');
     if (!f || !status) return;
     // the text as the markup view shows it (deleted text left out in Simple Markup and No Markup, as Word Count does)
-    const shown = (): string => f.t.runs.map((r) => (goneInView(r, f.review) ? '' : r.text)).join('');
+    // (and each table's cells' text, as Word Count counts it)
+    const shown = (): string => countedDocText(f.t, f.review);
     const count = (t: string) => t.split(/[\s￼]+/).filter((w) => /\p{L}|\p{N}/u.test(w)).length;
     const w = this.words;
     if (w?.f !== f) { const text = shown(); this.words = { f, t: f.t, view: f.review, text, n: count(text) }; }

@@ -172,7 +172,9 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
     if (open.length && open[open.length - 1][1] === level) html += '</li>';
     else {
       const type = kind === 'ol' ? olType(infos[i].marker, infos[i].n) : '';
-      html += `<${kind}${type} style="margin-top:0;margin-bottom:0">`;
+      // (a list that starts above 1, its own start or copied from partway down, keeps its first number)
+      const from = kind === 'ol' && infos[i].n !== undefined && infos[i].n !== 1 ? ` start="${infos[i].n}"` : '';
+      html += `<${kind}${type}${from} style="margin-top:0;margin-bottom:0">`;
       open.push([kind, level]);
     }
     // (a table in a list item goes in the item, after its text: review F2-R07)
@@ -353,6 +355,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     if (tag === 'LI' && listStack.length) {
       p.list = listStack[listStack.length - 1];
       if (listStack.length > 1) p.level = listStack.length - 1;
+      // (the first item of a numbered list that starts above 1, <ol start="3">, keeps that number)
+      const ol = el.parentElement;
+      const from = ol?.tagName === 'OL' && el === Array.from(ol.children).find((c) => c.tagName === 'LI') && ol.getAttribute('start')?.trim() ? Number(ol.getAttribute('start')) : NaN;
+      if (p.list === 'number' && Number.isInteger(from) && from >= 0 && from !== 1 && from <= 32767) p.startAt = from;
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
