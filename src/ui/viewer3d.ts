@@ -865,11 +865,12 @@ export class Viewer3d {
       solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: Math.round(parseFloat(got.charge) || 0), multiplicity: Math.max(1, Math.round(parseFloat(got.mult) || 1)),
       cores: Math.max(1, Math.round(parseFloat(got.cores) || 1)), memory: Math.max(1, Math.round(parseFloat(got.memory) || 4)), title: '',
     };
-    // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start)
-    const impossible = chargeProblem(m, o.charge, o.multiplicity);
-    if (impossible) { this.flash(`${impossible} Nothing was saved. Change Charge or Multiplicity and save again.`); return; }
     Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
     t.prefs.save();
+    // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start;
+    // the other settings are kept first, as the xTB dialog keeps its own)
+    const impossible = chargeProblem(m, o.charge, o.multiplicity);
+    if (impossible) { this.flash(`${impossible} No file was written. Change Charge or Multiplicity and save again; the other settings were kept.`); return; }
     const base = (this.box.title || 'conformer').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformer';
     const which = got.which === 'all' ? m.conformers.map((_, i) => i) : [this.conf];
     const files = which.map((i) => {

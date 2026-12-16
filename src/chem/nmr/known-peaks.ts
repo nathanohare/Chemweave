@@ -5,7 +5,7 @@
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
 import { preambleEnd, reportHeaders } from './frequency';
-import { columnNames, impurityPlainNames } from './solvents';
+import { columnNames, headerOnlyNames, impurityPlainNames } from './solvents';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
 
@@ -55,13 +55,13 @@ const squash = (t: string) => t.normalize('NFKC').toLowerCase().replace(/[^a-z0-
 const nonAscii = (t: string) => /[^\x00-\x7f]/.test(norm(t).replace(/[^\p{L}\p{N}]/gu, ''));
 /** The canonical key in SOLVENT_NAMES for a solvent name (subscripts, case and aliases aside), or
  *  null; `plain`: a plain name (PLAIN_NAMES) counts too. */
-function solventKey(solvent: string, plain = false): string | null {
+function solventKey(solvent: string, plain = false, header = false): string | null {
   // (a name with letters outside A-Z left after NFKC, "CDCl3/水", is compared only as text, so a
   // mixture never squashes into its first solvent)
   if (nonAscii(solvent)) return null;
   const s = squash(solvent);
   if (!s) return null;
-  return KEY_OF.get(s) ?? (plain ? PLAIN_KEY_OF.get(s) ?? null : null);
+  return KEY_OF.get(s) ?? (plain ? PLAIN_KEY_OF.get(s) ?? null : null) ?? (header ? HEADER_KEY_OF.get(s) ?? null : null);
 }
 /** Each squashed name's key, built once (the first solvent listing a name keeps it). */
 function keysOf(lists: Record<string, string[]>): Map<string, string> {
@@ -69,7 +69,7 @@ function keysOf(lists: Record<string, string[]>): Map<string, string> {
   for (const [k, names] of Object.entries(lists)) for (const n of names) if (!out.has(squash(n))) out.set(squash(n), k);
   return out;
 }
-const KEY_OF = keysOf(SOLVENT_NAMES), PLAIN_KEY_OF = keysOf(PLAIN_NAMES);
+const KEY_OF = keysOf(SOLVENT_NAMES), PLAIN_KEY_OF = keysOf(PLAIN_NAMES), HEADER_KEY_OF = keysOf(headerOnlyNames());
 /** The NMR solvent a name stands for (CDCl3, DMSO-d6 …: SOLVENT_NAMES's key), or null: chloroform-d,
  *  MeOD, dimethyl sulfoxide-d6, deuterium oxide and C5D5N as much as CDCl3. */
 export const nmrSolventOf = (name: string, plain = false): string | null => solventKey(name, plain);
@@ -105,18 +105,19 @@ function tidy(part: string): string {
   if (t.endsWith(')') && !t.includes('(')) t = t.slice(0, -1).trim();
   return t;
 }
-/** The solvent a report header names, from the text before and after its frequency, "(acetone, 400 MHz)"
+/** The solvent a report header names, from the text before and after its frequency (`bracketed`: they are the contents of a bracketed spectrometer header, where MeOH and DCM name a solvent too), "(acetone, 400 MHz)"
  *  or "(400 MHz, acetone)": the first part (split at commas and semicolons) that is a deuterated solvent
  *  ("(400 MHz, acetone, CDCl3)" is CDCl3), else the first that is a plain name, with the note of
  *  `assumedDeuteration` where it applies; null when it names none. */
-export function headerSolventOf(before: string, after: string): HeaderSolvent | null {
+export function headerSolventOf(before: string, after: string, bracketed = false): HeaderSolvent | null {
   const parts = `${before},${after}`.split(/[,;]/).map((part) => part.replace(/^\s*(?:in|using|with)\s+/i, ''));
   for (const deuterated of [true, false]) {
     for (const part of parts) {
       const written = tidy(part);
       const a = assumedDeuteration(part);
       if (a) { if (!deuterated) return { solvent: a.solvent, written, plain: true, note: a.note }; continue; }
-      const k = solventKey(part.trim(), true);
+      // (MeOH and DCM name a solvent only inside a bracketed spectrometer header, "(400 MHz, MeOH)", not in a preamble, where they are an eluent)
+      const k = solventKey(part.trim(), true, bracketed);
       // (acetone spelled any other way, "acet-one", is no solvent here: its deuteration is only assumed for the word itself)
       if (k === 'acetone-d6' && squash(part) === 'acetone') continue;
       if (k && looksDeuterated(written) === deuterated) return { solvent: k, written, plain: !deuterated, note: null };
@@ -132,7 +133,7 @@ export function headerSolventOf(before: string, after: string): HeaderSolvent | 
 export function reportSolvent(text: string): HeaderSolvent | null {
   const heads = reportHeaders(text);
   const early = heads.find((h) => !h.late);
-  const fromEarly = early ? headerSolventOf(early.before, early.after) : null;
+  const fromEarly = early ? headerSolventOf(early.before, early.after, true) : null;
   if (fromEarly) return fromEarly;
   let pre = text.slice(0, preambleEnd(text));
   // (the header was read above and names no solvent: what is inside it is not read again, "(400 MHz, (acetone))")
@@ -144,7 +145,7 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   const fromParts = headerSolventOf(parts, '');
   if (fromParts) return fromParts;
   const late = heads.find((h) => h.late);
-  return late ? headerSolventOf(late.before, late.after) : null;
+  return late ? headerSolventOf(late.before, late.after, true) : null;
 }
 /** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
  *  with its plain name). */

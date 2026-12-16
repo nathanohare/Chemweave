@@ -20,7 +20,7 @@ import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-deta
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 import { reportFrequency, reportHeader, withoutFrequencies } from '../chem/nmr/frequency';
 import { reportSolvent } from '../chem/nmr/known-peaks';
-import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent } from '../chem/nmr/solvents';
+import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
 export { SOLVENT_NAMES, findSolvent, plainSolvent };
 
@@ -66,7 +66,7 @@ export function frequency(text: string): number | null {
 
 /** The usual name of the solvent a report names, or '': the header's ("(400 MHz, acetone)", read as
  *  Check NMR Data reads it, plain names too) first, else the first one named anywhere in the text. */
-export const solventOf = (text: string): string => headerSolvent(text)?.name ?? findSolvent(text)?.name ?? '';
+export const solventOf = (text: string): string => headerSolvent(text)?.name ?? preferredSolvent(text)?.name ?? '';
 
 /** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", read as Check NMR Data
  *  reads it (`reportSolvent`: only the header before the first shift, or a solvent on its own before it): `name`,
@@ -195,7 +195,7 @@ export function couplings(text: string): Coupling[] {
     // (a nucleus's mass number, "1H-19F", "13C,1H" or "F-1H", is no integration)
     // (a label written J_1H-19F or J_{1H-19F}: its nuclei read without the _ and braces)
     const bare = read.replace(/^_?\{?|\}$/g, '').replace(/\([^()]*\)/g, '')
-      .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
+      .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑‒\/,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
     if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
     for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }

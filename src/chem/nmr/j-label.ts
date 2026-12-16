@@ -38,3 +38,10 @@ export const J_READ = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\
  * and a long list with no Hz after it fails at once instead of trying every way to split it.
  */
 export const J_ITALIC = /J(?=[ \t\u00a0]{0,3}\d|(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?)?\}?)?[ \t\u00a0]{0,3}(?:[=:≈~]|\d{1,5}(?:\.\d{1,5})?(?:[ \t\u00a0]{0,3}(?:,(?:[ \t\u00a0]{0,3}and)?|and|&)[ \t\u00a0]{0,3}\d{1,5}(?:\.\d{1,5})?)*[ \t\u00a0]{0,3}[Hh][Zz]))/g;
+
+/**
+ * A coupling written with an equals sign and no Hz ("J = 47.5", "J(H,F) = 47.5, 8.0", "JC–F ≈ 245"): its
+ * numbers are no shifts. Bounded like J_READ, so a long text of "J 1 J 1" is read in one pass. [0] starts with the
+ * character before the J (a letter before it is no J).
+ */
+export const J_ASSIGNED = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?)?\}?)?[ \t ]{0,3}[=≈~][ \t ]{0,3}\d+(?:[.,]\d+)?(?:[ \t ]{0,3}(?:,|and|&)[ \t ]{0,3}\d+(?:[.,]\d+)?)*/g;

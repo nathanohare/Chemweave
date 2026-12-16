@@ -54,7 +54,8 @@ for (const [k, row] of Object.entries(UNSAT_N_ROWS)) {
   const h = HAMMETT.find((x) => x.row === row);
   if (h && h.sm !== null && h.sp !== null) SIGMA[k] = [h.sm, h.sp, h.spMinus ?? h.sp];
 }
-// a quaternary ammonium group, N(CH3)3⁺, Table I no. 300 (σp 0.82; Hansch, Leo and Taft, "A survey of Hammett substituent constants and resonance and field parameters", Chem. Rev. 1991, 91, 165)
+// a quaternary ammonium group, N(CH3)3⁺, Table I no. 300 (σm 0.88, σp 0.82; Hansch, Leo and Taft, "A survey of Hammett substituent constants and resonance and field parameters", Chem. Rev. 1991, 91, 165).
+// (An ammonium with an H, NH3⁺, is not looked up: it is drawn as the neutral parent amine first, below, as the estimate is for that.)
 {
   const h = HAMMETT.find((x) => x.row === 300);
   if (h && h.sm !== null && h.sp !== null) SIGMA.NMe3 = [h.sm, h.sp, h.spMinus ?? h.sp];
@@ -168,8 +169,11 @@ export function estimatePka(json: string): PkaSite[] {
         return 'OR';
       case 7: {
         if (arom.has(x)) return 'aryl';
-        // (a nitro group: two terminal O, one of them double-bonded or charged; N(OH)OH, with an H on each, is no nitro group)
-        if (oxo(x).length === 2 || (others.filter((b) => z[b] === 8 && deg(b) === 1).length === 2 && others.filter((b) => z[b] === 8 && deg(b) === 1).every((b) => hs[b] === 0))) return 'NO2';
+        // (a nitro group: two terminal O, one of them double-bonded or charged, as the Joback check reads it; N(OH)OH, with an H on each O, is no nitro group)
+        const tO = others.filter((b) => z[b] === 8 && deg(b) === 1);
+        if (oxo(x).length === 2 || (tO.length === 2 && tO.every((b) => hs[b] === 0) && tO.some((b) => chg[b] !== 0 || nb[x].some(([n, bo]) => n === b && bo === 2)))) return 'NO2';
+        // (N,N-dihydroxy, N(OH)2, has no row in Table I: no Hammett constant, and not an amine's)
+        if (tO.length === 2 && tO.every((b) => hs[b] > 0) && chg[x] === 0) return 'NOH2';
         if (nb[x].some(([b, bo]) => b === from && bo === 3)) return 'CN';
         // an N with a double or triple bond (azide, azo, isocyanate, imine N, nitroso, isocyanide,
         // diazonium) is no amino group: its own Table I constants (UNSAT_N_ROWS), or none

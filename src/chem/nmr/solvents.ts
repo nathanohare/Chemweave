@@ -4,26 +4,30 @@
 //  - `names`: spellings that say the solvent is deuterated (CDCl3, chloroform-d, [D6]acetone);
 //  - `plain`: plain names (acetone, DMSO, THF) that a column or cell may use for the deuterated solvent;
 //  - `plainImpurity`: plain names that are also common impurities (chloroform, benzene, methanol): the
-//    solvent only where a header or a Solvent cell names it, never in a shift column's label.
+//    solvent only where a header or a Solvent cell names it, never in a shift column's label;
+//  - `headerOnly`: short plain spellings (MeOH, DCM) that name the solvent only inside a bracketed
+//    spectrometer header ("(400 MHz, MeOH)"): elsewhere they are an eluent or a protiated solvent, so
+//    no preamble, column or Solvent cell of the Knowledge Base reads them. CHCl3 is left out on purpose: it is
+//    the protiated formula, not a plain name (left for the maintainer).
 // A plain name stands for the fully deuterated solvent (the maintainer's decision, 2026-12); the header
 // readers add a note for acetone and methanol-d (known-peaks.ts, assumedDeuteration).
 // Spellings are compared in lower case with no spaces, subscripts as digits.
 
-export interface SolventRow { key: string; names: string[]; plain: string[]; plainImpurity: string[] }
+export interface SolventRow { key: string; names: string[]; plain: string[]; plainImpurity: string[]; headerOnly?: string[] }
 
 export const SOLVENTS: SolventRow[] = [
-  { key: 'CDCl3', names: ['CDCl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'CDCl3-d', '[D]chloroform'], plain: [], plainImpurity: ['chloroform', 'CHCl3'] },
-  { key: 'acetone-d6', names: ['acetone-d6', 'd6-acetone', '(CD3)2CO', 'CD3COCD3', '[D6]acetone', '[D6]-acetone'], plain: ['acetone'], plainImpurity: [] },
+  { key: 'CDCl3', names: ['CDCl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'CDCl3-d', '[D]chloroform', '[D]-chloroform'], plain: [], plainImpurity: ['chloroform'] },
   { key: 'DMSO-d6', names: ['DMSO-d6', 'd6-DMSO', '(CD3)2SO', 'CD3SOCD3', '[D6]DMSO', '[D6]-DMSO', 'dimethyl sulfoxide-d6', 'dimethylsulphoxide-d6'], plain: ['DMSO'], plainImpurity: [] },
+  { key: 'CD3OD', names: ['CD3OD', 'methanol-d4', 'd4-methanol', 'MeOD', 'MeOD-d4', 'd4-MeOH', 'MeOH-d4', 'd4-MeOD', 'CD3OD-d4', '[D4]methanol', '[D4]-methanol'], plain: [], plainImpurity: ['methanol'], headerOnly: ['MeOH'] },
+  { key: 'acetone-d6', names: ['acetone-d6', 'd6-acetone', '(CD3)2CO', 'CD3COCD3', '[D6]acetone', '[D6]-acetone'], plain: ['acetone'], plainImpurity: [] },
   { key: 'C6D6', names: ['C6D6', 'benzene-d6', 'd6-benzene', '[D6]benzene', '[D6]-benzene'], plain: [], plainImpurity: ['benzene'] },
+  { key: 'CD2Cl2', names: ['CD2Cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylene chloride-d2', 'DCM-d2', 'd2-DCM', '[D2]dichloromethane', '[D2]-dichloromethane'], plain: [], plainImpurity: ['dichloromethane'], headerOnly: ['DCM'] },
   { key: 'CD3CN', names: ['CD3CN', 'acetonitrile-d3', 'd3-acetonitrile', 'MeCN-d3', 'd3-MeCN', '[D3]acetonitrile', '[D3]-acetonitrile'], plain: [], plainImpurity: ['acetonitrile'] },
-  { key: 'CD3OD', names: ['CD3OD', 'methanol-d4', 'd4-methanol', 'MeOD', 'MeOD-d4', 'd4-MeOH', 'MeOH-d4', 'd4-MeOD', 'CD3OD-d4', '[D4]methanol', '[D4]-methanol'], plain: [], plainImpurity: ['methanol', 'MeOH'] },
   { key: 'D2O', names: ['D2O', 'deuterium oxide'], plain: [], plainImpurity: [] },
-  { key: 'CD2Cl2', names: ['CD2Cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylene chloride-d2', 'DCM-d2', 'd2-DCM', '[D2]dichloromethane', '[D2]-dichloromethane'], plain: [], plainImpurity: ['dichloromethane', 'DCM'] },
   { key: 'THF-d8', names: ['THF-d8', 'd8-THF', 'tetrahydrofuran-d8', 'C4D8O', '[D8]THF', '[D8]-THF'], plain: ['THF'], plainImpurity: ['tetrahydrofuran'] },
   { key: 'toluene-d8', names: ['toluene-d8', 'd8-toluene', 'C6D5CD3', 'C7D8', '[D8]toluene', '[D8]-toluene'], plain: ['toluene'], plainImpurity: [] },
-  { key: 'pyridine-d5', names: ['pyridine-d5', 'd5-pyridine', 'C5D5N', '[D5]pyridine', '[D5]-pyridine'], plain: ['pyridine'], plainImpurity: [] },
   { key: 'CD3NO2', names: ['CD3NO2', 'nitromethane-d3'], plain: [], plainImpurity: [] },
+  { key: 'pyridine-d5', names: ['pyridine-d5', 'd5-pyridine', 'C5D5N', '[D5]pyridine', '[D5]-pyridine'], plain: ['pyridine'], plainImpurity: [] },
 ];
 
 /** Plain names a report's text may name its solvent by anywhere, since they are no impurity there ("DMSO"). */
@@ -35,6 +39,8 @@ export const columnNames = (): Record<string, string[]> => Object.fromEntries(SO
 export const impurityPlainNames = (): Record<string, string[]> => Object.fromEntries(SOLVENTS.filter((s) => s.plainImpurity.length).map((s) => [s.key, s.plainImpurity]));
 /** Each solvent's key → the spellings the SI Project finds anywhere in a text (deuterated names, and "DMSO"). */
 export const textNames = (): Record<string, string[]> => Object.fromEntries(SOLVENTS.map((s) => [s.key, [...s.names, ...s.plain.filter((p) => IN_TEXT_PLAIN.has(p))]]));
+/** Each solvent's key → the short plain spellings only a bracketed spectrometer header reads (MeOH, DCM). */
+export const headerOnlyNames = (): Record<string, string[]> => Object.fromEntries(SOLVENTS.filter((s) => s.headerOnly?.length).map((s) => [s.key, s.headerOnly!]));
 /** The solvents' keys, in table order. */
 export const SOLVENT_KEYS: string[] = SOLVENTS.map((s) => s.key);
 
@@ -80,3 +86,22 @@ export function findSolvent(text: string): { name: string; written: string; star
   return { name: ALIASES.get(alias)!, written: plainChars(text.slice(begin, end)).replace(/\s+/g, ' ').trim(), start: begin, end };
 }
 
+/** The spellings that leave the deuteration out ("DMSO"), compared as `plainSolvent` does. */
+const PLAIN_SPELLINGS = new Set(SOLVENTS.flatMap((r) => r.plain.filter((p) => IN_TEXT_PLAIN.has(p))).map(plainSolvent));
+
+/**
+ * The NMR solvent a header names when it names several ("10% [D4]-methanol in CDCl3", "5% DMSO in D2O",
+ * "DMSO/CDCl3"): the one after "in", else the first with a deuterated spelling, else the first named.
+ * Both readers use it, so they agree.
+ */
+export function preferredSolvent(text: string): { name: string; written: string; start: number; end: number } | null {
+  const all: { name: string; written: string; start: number; end: number }[] = [];
+  for (let from = 0; all.length < 12 && from < text.length;) {
+    const f = findSolvent(text.slice(from));
+    if (!f) break;
+    all.push({ ...f, start: f.start + from, end: f.end + from });
+    from += Math.max(f.end, 1);
+  }
+  const after = all.find((f) => /(?:^|[^A-Za-z])in\s*$/i.test(text.slice(Math.max(0, f.start - 8), f.start)));
+  return after ?? all.find((f) => !PLAIN_SPELLINGS.has(plainSolvent(f.written))) ?? all[0] ?? null;
+}

@@ -25,6 +25,8 @@ export interface QmResult {
   free: number | null;
   /** Imaginary frequencies (null: no frequency job). */
   imaginary: number | null;
+  /** The job's route or input asks to move the atoms (an optimization, a scan or a path), so a frequency job before it was at another geometry. */
+  movesGeometry?: boolean;
   /** The level of theory, written the way papers do (B3LYP-D3(BJ)/def2-TZVP, SMD(THF)). */
   theory: string;
   atoms: QmAtom[];
@@ -508,10 +510,14 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const rootLeft = isExcitedEnergy(e) && tAt < 0 && groundLeft < 0 ? parts.map((p) => thermal(p) && isExcitedEnergy(p) && !sameRoot(p, e)).lastIndexOf(true) : -1;
   const out: QmResult = { ...e, unfinished };
   // (a frequency job with no thermochemistry (a stopped or cut-off log) still tells whether the molecule is a
-  // transition state: its imaginary count is kept when no job's thermal values are used, from the last such job on the energy's state)
+  // transition state: its imaginary count is kept when no job's thermal values are used, from the last such job on the
+  // energy's state, unless a later job moves the atoms (an optimization after it): its count is then of another geometry)
   if (tAt < 0 && e.imaginary === null) {
     const f = parts.map((p) => p.imaginary !== null && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e)).lastIndexOf(true);
-    if (f >= 0) out.imaginary = parts[f].imaginary;
+    if (f >= 0 && !parts.slice(f + 1).some((p) => p.movesGeometry)) {
+      out.imaginary = parts[f].imaginary;
+      out.note = [out.note, `The imaginary frequency count (${parts[f].imaginary}) is from job ${no(f)} of the log, which has no thermochemistry (the log stopped before it).`].filter(Boolean).join(' ');
+    }
   }
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
   if (tAt >= 0 && tAt !== eAt) {
@@ -683,6 +689,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   return {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
     theory, atoms, unfinished: !gaussianFinished(text),
+    ...(routeWords(routeLine).some((w) => /^(?:opt|irc|ircmax|scan)(?:$|[=(])/i.test(w)) ? { movesGeometry: true } : {}),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
     ...(cm ? { charge: Number(cm[1]), multiplicity: Number(cm[2]) } : {}),
     ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root.root, excitedSpin: root.spin } : {}),
@@ -853,7 +860,8 @@ function readOrca(text: string, name: string): QmResult {
   // one job (or jobs whose banners weren't found: the last job's level, as its energy is the last)
   // (each job's charge and multiplicity from its coordinates line, * xyz 0 1 or * xyzfile 1 2 …)
   const states = inputs.map(orcaState);
-  if (inputs.length < 2 || !banners.length) return { ...readOrcaJob(text, name, theories[theories.length - 1]), ...states[states.length - 1], unfinished };
+  const moves = inputs.map(orcaMoves);
+  if (inputs.length < 2 || !banners.length) return { ...readOrcaJob(text, name, theories[theories.length - 1]), ...states[states.length - 1], ...(moves[moves.length - 1] ? { movesGeometry: true } : {}), unfinished };
   // Each job at the level its banner's number names. Whether job 1 has a banner of its own isn't
   // relied on: text before the first banner is job 1 when that banner is a later job's, and only
   // the header (the input echoed) when it is job 1's own.
@@ -862,8 +870,15 @@ function readOrca(text: string, name: string): QmResult {
   banners.forEach((b, i) => jobs.push({ n: b.n, text: text.slice(b.at, banners[i + 1]?.at ?? text.length) }));
   return combineJobs(jobs.map((j) => {
     const k = Math.max(0, Math.min(j.n - 1, theories.length - 1));
-    return { ...readOrcaJob(j.text, name, theories[k]), ...states[k] };
+    return { ...readOrcaJob(j.text, name, theories[k]), ...states[k], ...(moves[k] ? { movesGeometry: true } : {}) };
   }), unfinished);
+}
+
+/** Whether an ORCA job's input asks to move the atoms: a simple-input word for an optimization, a transition-state search, a
+ *  nudged elastic band or a reaction path (Opt, OptTS, NEB, IRC …; ORCA 6.1 manual, "Geometry Optimizations, Surface Scans, Transition
+ *  States, MECPs, Conical Intersections", https://www.faccts.de/docs/orca/6.1/manual/), or a Scan in a %geom block. */
+function orcaMoves(input: string[]): boolean {
+  return input.some((l) => (/^\s*!/.test(l) && l.split(/\s+/).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
 }
 
 /** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1), if it has one. */
@@ -924,6 +939,9 @@ function levelText({ method, disp, basis, solv }: OrcaLevel): string {
 const SOLVATION_MODELS: Record<string, string> = { pcm: 'CPCM', cpcm: 'CPCM', cpcmc: 'CPCMC', smd: 'SMD', alpb: 'ALPB', gbsa: 'GBSA', ddcosmo: 'ddCOSMO', cosmo: 'COSMO' };
 
 /** The input file's lines → the parts of the level of theory they name ('' for a part not named). */
+/** An ORCA basis set's name, lower case (see orcaLevel). */
+const ORCA_BASIS = /^(?:(?:ma-)?(?:zora-|dkh-)?(?:ma-)?def2|(?:[a-z]+-){0,2}cc-p|3-21|4-31|6-21|6-31|6-311|sto-|(?:aug-)?pcseg|x2c-|sarc|lanl(?:2|08)|(?:aug-)?pc[js]?-\d|(?:s?aug-)?ano-|cep-|epr-|iglo-|sdd$|crenb[ls]$|d95|(?:def-)?(?:sv|svp|sv\(p\)|tzv|tzvp|tzvpp|tzv\(p\)|qzvp|qzvpp|dzp)$)/;
+
 function orcaLevel(input: string[]): OrcaLevel {
   const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => l.replace(/^\s*!/, '').replace(/#.*$/, '').trim().split(/\s+/)).filter(Boolean);
   let method = '', basis = '', disp = '', solv = '';
@@ -943,8 +961,12 @@ function orcaLevel(input: string[]): OrcaLevel {
       else if (!solv) solv = model;
       continue;
     }
-    // (the Pople sets 3-21G, 4-31G and 6-21G too; the Jensen pc-n sets, ANO-RCC, the LANL2 and CEP effective-core-potential sets: a basis the list didn't know was taken for no basis, and the job before's kept)
-    if (/^(def2|ma-def2|(aug-)?cc-p|3-21|4-31|6-21|6-31|6-311|sto-|pcseg|x2c-|sarc|lanl2|(aug-)?pc-\d|ano-|cep-)/.test(l)) { if (!basis) basis = basisName(w); continue; }
+    // (a basis set the list didn't know was taken for no basis, and the job before's kept. The families in the ORCA 6.1 manual's
+    // "Basis Sets" section (https://www.faccts.de/docs/orca/6.1/manual/): the def2 sets with their ma-, ZORA- and DKH- forms, the Dunning
+    // sets with their jun-, jul-, may-, apr-, aug- and d-aug- prefixes, the Pople sets (3-21G, 4-31G, 6-21G, 6-31G, 6-311G), the older
+    // Karlsruhe SV, SVP and TZVP, the Jensen pc-n, pcJ-n, pcS-n and pcseg sets with aug-, the EPR and IGLO sets, ANO-RCC, the LANL2 and
+    // LANL08, CEP, SDD and CRENBL effective-core-potential sets, D95, SARC and x2c)
+    if (ORCA_BASIS.test(l)) { if (!basis) basis = basisName(w); continue; }
     if (!method) method = methodName(w);
   }
   const block = input.join('\n');

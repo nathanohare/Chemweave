@@ -1,11 +1,11 @@
-Fixed: Estimate pKa: a trimethylammonio group on a ring now pulls like the published substituent constant, so 4-(trimethylammonio)benzoic acid comes out near 3.4 instead of 4.2.
-Fixed: Estimate pKa: a carbon with an N,N-dihydroxy group is no longer treated as a nitroalkane, so it gets no nitroalkane CH acidity.
-Fixed: Energy Diagram: a frequency job in a log with several jobs that stopped before its thermochemistry still tells that the molecule is a transition state (its imaginary frequency count is kept).
-Fixed: Export for QM: ORCA's ZINDO/1, ZINDO/2, ZINDO/S and INDO/S are kept as typed, not replaced by the B3LYP default.
-Fixed: Export for QM: a charge and multiplicity that no molecule of those atoms can have (water with charge +1 and multiplicity 1) is no longer saved; a message says what to change.
-Fixed: Check NMR Data: a peak list with no 1H or 13C heading is no longer read as 13C because of a coupling constant ("J = 47.5 Hz") or a spectrometer frequency ("400.1 MHz").
-Fixed: Energy Diagram: ORCA jobs naming LANL2DZ, pc-n, ANO-RCC or CEP-31G basis sets show that basis set instead of keeping the one from the job before.
-Fixed: Check NMR Data and SI Project: both read solvent spellings from one table, so [D]chloroform and [D6]-acetone are found everywhere, and a header such as "[D6]-DMSO + D2O" gives DMSO-d₆ in Check NMR Data too.
-Fixed: Check NMR Data and SI Project: the plain spellings CHCl3, MeOH and DCM in a header are read as chloroform, methanol and dichloromethane (their deuterated solvents), like the plain names.
-Fixed: Check NMR Data: coupling labels with a figure dash ("JC‒F") or a slash ("J 19F/1H") are read.
-Fixed: NMR Settings: a range typed as "0x10", "0b11" or "0o7" is rejected as not a number instead of being read as 16, 3 or 7.
+Fixed: Analysis: the pKa estimate for a ring with a trimethylammonio group uses its published substituent constant, so 4-(trimethylammonio)benzoic acid comes out near 3.4 instead of 4.2.
+Fixed: Analysis: the pKa estimate no longer takes N,N-dihydroxy (N(OH)2) for a nitro group: a carbon next to it gets no nitroalkane CH acidity, and on a ring it gets no substituent constant.
+Fixed: Energy Diagram: when a frequency job in a log stopped before its thermochemistry, the molecule is still marked as a transition state if it has one imaginary frequency, unless a later job optimizes the geometry again; a note says where the count came from.
+Fixed: 3-D Model: Export ▸ Gaussian/ORCA Input… keeps ORCA's ZINDO/1, ZINDO/2, ZINDO/S, ZNDDO/1 and ZNDDO/2 as typed instead of replacing them with B3LYP, and writes ZINDO/S for Gaussian as ZINDO.
+Fixed: 3-D Model: Export ▸ Gaussian/ORCA Input… refuses a charge and multiplicity that no molecule of those atoms can have (water with charge +1 and multiplicity 1, or a charge that leaves no electrons), says what to change, and keeps the other settings you typed.
+Fixed: Check NMR Data: a peak list with no 1H or 13C heading is no longer read as 13C because of a coupling ("J = 47.5 Hz" or "J = 47.5"), a frequency ("400.1 MHz", "400.13-MHz"), a width in Hz or a temperature ("298.2 K", "25.0 °C").
+Fixed: Energy Diagram: ORCA jobs naming more basis sets (LANL2DZ, pc-n, pcJ-n, ANO-RCC, CEP-31G, ZORA-def2, DKH-def2, jun-cc-pVTZ, EPR-II, IGLO-III, SDD, SVP, TZVP) show that basis set instead of keeping the one from the job before.
+Fixed: Check NMR Data and SI Project: both read solvent spellings from one table, so [D]-chloroform and [D6]-acetone are found, "[D6]-DMSO + D2O" gives DMSO-d₆, and "10% [D4]-methanol in CDCl3" gives CDCl₃ (the solvent after "in"). The Knowledge Base uses the same table for its solvent names.
+Fixed: Check NMR Data and SI Project: MeOH and DCM inside a spectrometer header, such as "(400 MHz, MeOH)", are read as methanol-d₄ and dichloromethane-d₂, like the plain names; an eluent such as "(DCM)" elsewhere in the text is not read as the NMR solvent.
+Fixed: Check NMR Data and SI Project: coupling labels with a figure dash ("J 1H‒F") or a slash ("J 19F/1H") no longer count their nuclei as hydrogens, so "(d, J 19F/1H 7.5 Hz, 2H)" is 2H; the SI Project reads these labels when the coupling is written with an equals sign.
+Fixed: NMR Settings: a range typed or stored as "0x10", "0b11" or "0o7" is rejected as not a number instead of being read as 16, 3 or 7.

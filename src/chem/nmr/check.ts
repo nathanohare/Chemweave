@@ -5,9 +5,9 @@
 
 import { charBefore, guarded } from '../../regex-behind';
 import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity } from './peak-details';
-import { J_READ, J_VALUE } from './j-label';
+import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
-import { findSolvent } from './solvents';
+import { preferredSolvent } from './solvents';
 import { reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets } from './frequency';
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
@@ -217,8 +217,11 @@ function pairedInside(t: string): (at: number) => boolean {
 }
 
 function guessNucleus(t: string): CheckNucleus {
-  // (a coupling constant, "J = 47.5 Hz", or a spectrometer frequency, "400.1 MHz", is no shift)
-  const shifts = withoutFrequencies(t).replace(/(?<![A-Za-z])\d?J[^()\n]*?\d\s*[Hh][Zz]/g, ' ').replace(/\d+(?:[.,]\d+)?\s*[Hh][Zz]\b/g, ' ');
+  // (a coupling constant, "J = 47.5 Hz" or "J = 47.5", a spectrometer frequency, "400.1 MHz" or "400.13-MHz", a width
+  // in Hz and a temperature, "298.2 K" or "25.0 °C", is no shift; every pattern is bounded, so a long text is read in one pass)
+  const shifts = withoutFrequencies(t).replace(J_READ, ' ').replace(J_ASSIGNED, ' ')
+    .replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}-?\s{0,3}[Mm][Hh][Zz]\b/g, ' ').replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}[Hh][Zz]\b/g, ' ')
+    .replace(/\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?:°\s{0,3}[CK]|K)\b/g, ' ');
   const v = [...shifts.matchAll(/\d+\.\d+/g)].map((m) => Number(m[0]));
   return v.some((x) => x > 20) ? '13C' : '1H';
 }
@@ -241,7 +244,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
   else if (head) {
     // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents)
-    const sol = findSolvent(head.before + ' ' + head.after);
+    const sol = preferredSolvent(head.before + ' ' + head.after);
     if (sol) out.solvent = sol.name;
   }
   // (a header after the shifts, "δ 7.26 (s, 1H) (400 MHz, CDCl3)", is taken out of the text; the shifts stay)
