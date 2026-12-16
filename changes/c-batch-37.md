@@ -1,0 +1,1 @@
+Fixed: Number Compounds and Add ID Label: a start of 0 is refused for a, b, c and i, ii, iii instead of giving the first ID twice, and a structure whose ID has a huge number (past a billion) no longer freezes the app when numbering or labeling more structures.

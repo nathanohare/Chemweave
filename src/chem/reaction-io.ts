@@ -333,7 +333,8 @@ export function v30Indent(lines: readonly string[]): number {
   for (const l of lines) {
     if (!l.startsWith('M  V30 ')) { cont = false; continue; }
     if (!cont) least = Math.min(least, l.length - 7 - l.slice(7).trimStart().length);
-    cont = l.endsWith('-');
+    // (spaces after the "-" don't stop it going on, as the molfile reader has it)
+    cont = l.trimEnd().endsWith('-');
   }
   return Number.isFinite(least) ? least : 0;
 }
@@ -381,7 +382,7 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
       const indent = v30Indent(block);
       const ctab = block.map((l, k, arr) => {
         const prev = k > 0 ? arr[k - 1] : '';
-        if (l.startsWith('M  V30 ') && prev.startsWith('M  V30 ') && prev.endsWith('-')) return 'M  V30 ' + v30Continued(l, indent);
+        if (l.startsWith('M  V30 ') && prev.startsWith('M  V30 ') && prev.trimEnd().endsWith('-')) return 'M  V30 ' + v30Continued(l, indent);
         const t = v30Line(l);
         return t === null ? l : 'M  V30 ' + t;
       });

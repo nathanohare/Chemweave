@@ -672,7 +672,13 @@ export function tsMarkPlaces(label: string): number[] {
 }
 
 /** A species named as a transition state: its label has a ‡ that is a mark, not part of a name (see tsMarkPlaces). */
-export const isTsLabel = (label: string): boolean => tsMarkPlaces(label).length > 0;
+export function isTsLabel(label: string): boolean {
+  // (read as drawn: a ‡ set as a superscript inside a name, a^{‡}b, is the name's; one followed by a
+  // raised or lowered letter, TS^{‡}_{a}, is still a mark)
+  if (!label.includes('‡')) return false;
+  const cs = chemRuns(label).flatMap((r) => [...r.text].map((c) => ({ c, level: !r.sub && !r.sup })));
+  return cs.some((x, i) => x.c === '‡' && !(/[\p{L}\p{N}]/u.test(cs[i - 1]?.c ?? '') && /\p{L}/u.test(cs[i + 1]?.c ?? '') && cs[i + 1].level));
+}
 
 /** A label's parts without its transition-state marks (a ‡ that is part of a name stays). */
 export function withoutTsMarks<P extends { text: string }>(parts: P[]): P[] {
