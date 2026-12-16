@@ -1068,7 +1068,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const anchors: string[] = [];
     // structures saved as ChemDraw objects
     const made: KeptSheetOle[] = [];
-    const pictures: { png: Uint8Array; key: string; name: string }[] = [];
+    const pictures: { png: Uint8Array; key: string; name: string; type?: string }[] = [];
     const pictureFor = new Map<string, string>();
     const drawingPath = `xl/drawings/drawing${drawingNo + 1}.xml`;
     const rowXml: string[] = [];
@@ -1414,8 +1414,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         if (!img) continue;
         imageNo++;
         const media = `xl/media/image${imageNo}.${img.ext}`;
-        pkg.defaultType(img.ext, img.mime);
-        pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media });
+        // (typed as picture-parts.ts places it: an unusual kind by an override of its own)
+        if (img.byDefault) pkg.defaultType(img.ext, img.mime);
+        pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media, ...(img.byDefault ? {} : { type: img.mime }) });
         pic = pkg.relate(drawingPath, REL.image, `../media/image${imageNo}.${img.ext}`);
       }
       const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
@@ -1433,7 +1434,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const sheetRels = path;
     if (anchors.length) {
       drawingNo++;
-      for (const p of pictures) pkg.add(p.name, p.png);
+      for (const p of pictures) pkg.add(p.name, p.png, p.type);
       pkg.add(drawingPath, `${HEAD}<xdr:wsDr xmlns:xdr="${XDR}" xmlns:a="${DML}" xmlns:r="${RNS}">${anchors.join('')}</xdr:wsDr>`, CT.drawing);
       const rid = pkg.relate(sheetRels, RELS.drawing, `../drawings/drawing${drawingNo}.xml`);
       drawingXml = `<drawing r:id="${rid}"/>`;

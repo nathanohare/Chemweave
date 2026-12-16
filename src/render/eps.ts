@@ -9,6 +9,7 @@
 import { Item, Seg, VecPath, outlineOfPrevious, parseColor } from './vector';
 import type { EmfBox } from './emf';
 import { textPieces, standardFont, type PdfImage } from '../io/pdf';
+import { visualText } from '../text/bidi';
 import { lzw } from './tiff';
 import { cropFraction } from './crop';
 
@@ -101,7 +102,10 @@ export async function itemsToEps(items: Item[], box: EmfBox, image: (src: string
       // (an outline drawn over its own letters: left out, the letters alone)
       if (paint.a <= 0 || !it.text || outlineOfPrevious(items, idx)) continue;
       body.push(`gsave ${paint.v} rg ${num(it.x)} ${num(it.y)} translate ${num(-(it.angle ?? 0))} rotate 1 -1 scale${it.stroke ? ' np' : ''}`);
-      for (const p of textPieces(it.text, it.widths)) {
+      // (right-to-left text: its letters in the order they are seen, as the screen and a PDF show them; show draws
+      // characters in the order given)
+      const seen = visualText(it.text, it.widths, !!it.rtl);
+      for (const p of textPieces(seen.text, seen.widths)) {
         const f = fontKey(p.symbol ? 'Symbol' : standardFont(it.family, it.bold, it.italic));
         // letters with only an outline (No fill): their outlines added to the path and stroked, not
         // filled by show (PostScript Language Reference, charpath: false keeps them for stroking)

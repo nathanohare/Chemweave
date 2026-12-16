@@ -942,7 +942,11 @@ export interface Motion { ownItems?: boolean; transition?: Transition; anims?: A
  * A notes page's text body as PowerPoint had it, saved again while the notes' text (and their
  * bold, italic and underlined words, `look`: notesLookKey's of them when read) are unchanged.
  */
-export interface NotesKept { text: string; xml: string; rels: KeptRel[]; look?: string }
+export interface NotesKept {
+  text: string; xml: string; rels: KeptRel[]; look?: string;
+  /** The notes page's other things (pictures, text boxes, shapes added in PowerPoint's Notes Page view), saved back whatever the notes say (coordinators #712). */
+  shapes?: { xml: string; rels: KeptRel[] }[];
+}
 const copyMotion = (m: Motion): Motion => ({
   ...(m.ownItems ? { ownItems: true } : {}),
   ...(m.transition ? { transition: { ...m.transition } } : {}),
@@ -2721,7 +2725,8 @@ export class Deck {
     const before = s.notes, keptBefore = s.notesKept;
     // (the notes as PowerPoint had them are written back while their text is the same: not once their
     // formatting is changed here, which they would undo)
-    const kept = JSON.stringify(was) === JSON.stringify(now) ? keptBefore : undefined;
+    // (the notes page's other things stay, whatever the notes now say: coordinators #712)
+    const kept = JSON.stringify(was) === JSON.stringify(now) ? keptBefore : keptBefore?.shapes?.length ? { text: '', xml: '', rels: [], shapes: keptBefore.shapes } : undefined;
     const put = (t: string, l: NotesLook | undefined, k: NotesKept | undefined) => {
       s.notes = t;
       if (l) s.notesLook = structuredClone(l); else delete s.notesLook;

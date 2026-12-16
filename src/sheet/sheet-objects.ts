@@ -5,7 +5,8 @@
 import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
-import { fromDataUrl } from '../render/images';
+import { fromDataUrl, showableSrc } from '../render/images';
+import { picturePart, pictureTypeOf } from '../io/picture-parts';
 import { shapeDef } from '../render/picture-fx';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
@@ -188,6 +189,22 @@ export function pictureClipPath(prst: string | null | undefined, w: number, h: n
   return def.draw(w, h).body.map((s) => (s[0] === 'Z' ? 'Z' : s[0] === 'C' ? `C${n(s[1])} ${n(s[2])} ${n(s[3])} ${n(s[4])} ${n(s[5])} ${n(s[6])}` : `${s[0]}${n(s[1])} ${n(s[2])}`)).join('');
 }
 
+/** Picture types a page shows itself (an EMF goes through its SVG: render/images.ts showableSrc). */
+const PAGE_SHOWS = /^data:image\/(png|jpeg|gif|svg\+xml|bmp|webp|avif|x-icon|vnd\.microsoft\.icon)[;,]/i;
+
+/**
+ * What a page can show for a sheet's picture (`src` kept as it is, for saving): itself, an EMF as SVG,
+ * or null for a kind no page shows (TIFF, WMF, HEIC, HD Photo, unknown bytes: shown as a gray box,
+ * as the sheet draws a picture it can't, not as a broken picture).
+ */
+export function pictureShown(src: string): string | null {
+  if (src.startsWith('data:image/x-emf')) return showableSrc(src);
+  return !src.startsWith('data:') || PAGE_SHOWS.test(src) ? src : null;
+}
+
+/** The gray of a picture that can't be shown (the sheet's, sheet-view.ts paintObject). */
+export const NO_PICTURE = '#f0f1f4';
+
 /** A shape (with its text) or picture as SVG, at its own size (for printing and pictures). */
 export function objectSvg(o: SheetObject): string {
   const look = objectLook(o);
@@ -198,14 +215,22 @@ export function objectSvg(o: SheetObject): string {
   const lw = (Number(look.lineW) * 4) / 3;
   const clip = o.kind === 'picture' ? pictureClipPath(pictureClip(o), o.w, o.h) : null;
   let defs = '';
-  if (o.kind === 'picture' && o.src) {
+  const shown = o.kind === 'picture' && o.src ? pictureShown(o.src) : null;
+  if (o.kind === 'picture' && o.src && !shown) {
+    const box = `<rect x="0" y="0" width="${o.w}" height="${o.h}" fill="${NO_PICTURE}"/>`;
+    if (clip) {
+      const cid = `sh-clip-${nextClipId++}`;
+      defs = `<defs><clipPath id="${cid}"><path d="${clip}"/></clipPath></defs>`;
+      parts.push(`<g clip-path="url(#${cid})">${box}</g>`);
+    } else parts.push(box);
+  } else if (o.kind === 'picture' && shown) {
     const c = pictureCrop(o);
     let img: string;
-    if (!c) img = `<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`;
+    if (!c) img = `<image href="${esc(shown)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`;
     else {
       // the whole picture drawn larger and moved, so only the part kept shows in the box
       const W = o.w / cropFraction(c.l, c.r), H = o.h / cropFraction(c.t, c.b);
-      img = `<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(o.src)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`;
+      img = `<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(shown)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`;
     }
     if (clip) {
       const cid = `sh-clip-${nextClipId++}`;
@@ -231,25 +256,32 @@ function lineD(o: SheetObject): string {
 }
 
 /** Bytes and type of a data: URL (pictures saved to .xlsx). */
-export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mime: string } | null {
+export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mime: string; byDefault: boolean } | null {
   // read as every other writer reads them: parameters such as ;charset=utf-8, and data that is not base64
-  let got: { mime: string; bytes: Uint8Array };
+  let got: { mime: string; bytes: Uint8Array; ext?: string };
   try { got = fromDataUrl(src); } catch { return null; }
   const { mime, bytes } = got;
-  if (!/^image\/[a-z+.-]+$/.test(mime)) return null;
+  if (!/^image\/[a-z0-9+.-]+$/.test(mime)) return null;
   // data that is not base64 is read as text (UTF-8): right for SVG, but a picture of raw bytes
   // written that way (data:image/gif,GIF89a…) would come out as different, broken bytes, so it is
   // left out, as it was before
   const comma = src.indexOf(',');
   if (mime !== 'image/svg+xml' && !/;\s*base64\s*$/i.test(src.slice(0, comma))) return null;
-  const ext = mime === 'image/jpeg' ? 'jpeg' : mime === 'image/gif' ? 'gif' : mime === 'image/bmp' ? 'bmp' : mime === 'image/svg+xml' ? 'svg' : 'png';
-  return { bytes, ext, mime };
+  // (each kind with its own extension, so the file's content types stay true: a WebP or EMF picture
+  // saved as .png gave every PNG in the file its type; and by the one table the reader and
+  // PowerPoint's writer use, picture-parts.ts, its usual type: image/x-png can't retype every PNG,
+  // and an unusual kind is typed by an override of its own, coordinators #701)
+  const place = picturePart(mime, got.ext, bytes);
+  if (!place) return null;
+  return { bytes, ext: place.ext, mime: place.type, byDefault: place.byDefault };
 }
 
-/** A picture file's bytes as a data: URL (by its name's extension); null for a kind a page can't show. */
+/**
+ * A picture file's bytes as a data: URL, its type by its name's extension (as the writer names
+ * them: picture-parts.ts), else by its first bytes; null for what is no picture.
+ */
 export function bytesDataUrl(bytes: Uint8Array, name: string): string | null {
-  const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  const mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'bmp' ? 'image/bmp' : ext === 'svg' ? 'image/svg+xml' : null;
+  const mime = pictureTypeOf(name, bytes);
   if (!mime) return null;
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
