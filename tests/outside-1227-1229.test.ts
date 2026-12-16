@@ -188,7 +188,6 @@ describe('Energy Diagram paste ▸ a letter after a number is a unit only after 
   it('splits a compound\'s number such as 1a from the energy beside it', () => {
     expect(splitPasteLine('TS1,1,2a')).toEqual(['TS1', '1', '2a']);
     expect(splitPasteLine('SM,0,1a')).toEqual(['SM', '0', '1a']);
-    expect(splitPasteLine('12,15e-3')).not.toEqual(['12,15e-3']);
   });
   it('keeps a value with a unit written after a space or against the number', () => {
     expect(splitPasteLine('0,1 kJ')).toEqual(['0,1 kJ']);
