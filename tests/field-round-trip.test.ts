@@ -580,7 +580,7 @@ const NOT_WALKED: Record<string, Record<string, string>> = {
     anims: "an animation names objects on the slide by id, so it needs a slide with objects (tests/slides-animation.test.ts)",
     canvas: 'a canvas slide is saved as a slide for each keyframe and read back as one (tests/canvas-slides.test.ts)',
     section: "a slide's section is saved as the deck's list of sections (PptxRead.sections, how many slides each) and set again from it when the deck is opened (tests/sections.test.ts)",
-    notesKept: 'the notes page as read from a file, written back as it was while the notes are unchanged (tests/notes.test.ts)',
+    notesKept: "the notes page as read from a file (needs one from a file): its notes written back as they were while unchanged (tests/pptx-lost-edits-b6.test.ts, tests/pptx-fidelity.test.ts), and its pictures, text boxes and shapes (NotesKept.shapes) whatever the notes say, also through Deck.setNotes (tests/pptx-mediums-1223.test.ts)",
   },
   TextRun: {
     text: 'the text itself: checked in every case',

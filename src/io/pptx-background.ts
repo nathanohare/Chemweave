@@ -169,11 +169,28 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
 
 // ---------------------------------------------------------------- a slide's own settings, as a print
 
+const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+
+/** Transition options' values when left out (ECMA-376 part 1, 19.7: ST_TransitionSideDirectionType and others), so writing one out prints the same. */
+const TRANSITION_DEFAULTS: Record<string, string> = { dir: 'l', thruBlk: '0', option: 'byObject' };
+
+/**
+ * An element as a print: its name, its attributes (but extension lists, `id`s that only number
+ * time nodes, and values left as their defaults), and its children, in order.
+ */
+function shapeOf(el: Element, defaults: Record<string, string>): string {
+  const attrs = [...el.attributes]
+    .filter((a) => !a.name.startsWith('xmlns') && !(a.localName === 'id' && el.localName === 'cTn') && defaults[a.localName] !== a.value && !(a.value === 'false' && defaults[a.localName] === '0'))
+    .map((a) => `${a.localName}=${a.value}`).sort().join(',');
+  return `${el.localName}(${attrs})[${kids(el).filter((k) => k.localName !== 'extLst').map((k) => shapeOf(k, defaults)).join(';')}]`;
+}
+
 /**
  * A print of a slide's own settings, as PowerPoint's Format Background, Transitions and Hide Slide
  * change them: its background (read as a background, so PowerPoint writing the same fill its own way
- * prints the same), its transition with its timing, and whether it is hidden or hides the master's
- * graphics. `picture` names a background picture by its bytes (its relationship id from the slide).
+ * prints the same), its transition with its timing (as read here, and as written: its kind, options,
+ * On Mouse Click and sound), its animations, and whether it is hidden or hides the master's
+ * graphics. `picture` names a background picture or a sound by its bytes (its relationship id from the slide).
  * Written in a canvas keyframe slide's tag, so a change made to these in PowerPoint is seen on
  * reading, as one to what the slide holds is (coordinators #710).
  */
@@ -200,6 +217,24 @@ export function slideSettingsPrint(sld: Element, transition: (sld: Element) => {
     const dir = t.kind === 'push' || t.kind === 'wipe' || t.kind === 'cover' ? t.dir ?? 'left' : '';
     bits.push(`${t.kind}:${dir}:${Math.round(t.dur * 1000)}:${t.advanceAfter ? Math.round(t.advanceAfter * 1000) : ''}`);
   }
+  // and the transition as written: its kind and options as PowerPoint names them (a kind read here
+  // as Fade is still another kind), On Mouse Click, and its sound (by the sound's bytes)
+  const tr = sld.getElementsByTagNameNS(NS_P, 'transition')[0];
+  if (tr) {
+    const click = tr.getAttribute('advClick');
+    if (click !== null && /^(0|false)$/.test(click)) bits.push('noclick');
+    for (const k of kids(tr)) {
+      if (k.localName === 'extLst') continue;
+      if (k.localName === 'sndAc') {
+        const st = kid(k, 'stSnd'), snd = kid(st, 'snd');
+        bits.push(st ? `snd:${picture(rAttr(snd, 'embed') ?? '')}:${snd?.getAttribute('name') ?? ''}:${st.getAttribute('loop') ?? ''}` : kid(k, 'endSnd') ? 'endsnd' : 'snd');
+      } else bits.push(`tr:${shapeOf(k, TRANSITION_DEFAULTS)}`);
+    }
+  }
+  // and its animations (the timing tree: what PowerPoint's Animations tab sets), but for the
+  // numbers that only count its time nodes
+  const timing = kids(sld).find((k) => k.localName === 'timing');
+  if (timing) bits.push(`anim:${shapeOf(timing, {})}`);
   let h = 0x811c9dc5;
   const s = bits.join('\u0001');
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }

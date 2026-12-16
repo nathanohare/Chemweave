@@ -25,8 +25,8 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0
 // A lossless WebP header, RIFF....WEBPVP8L, of a 4 x 3 picture (Google, "WebP Container Specification"
 // and "WebP Lossless Bitstream Specification" §3: 0x2f signature, then 14-bit width-1 and height-1).
 const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 26, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c, 14, 0, 0, 0, 0x2f, 3, 0x80, 0, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-// Bytes of a picture of a kind nothing here reads (the start of an ISO/IEC 23008-12 HEIF file: a
-// box size, then "ftyp" and the brand "heic"); only its type in [Content_Types].xml names it.
+// Bytes of a picture of a kind nothing here shows (the start of an ISO/IEC 23008-12 HEIF file: a
+// box size, then "ftyp" and the brand "heic").
 const HEIC = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0, 0, 0, 0, 0x6d, 0x69, 0x66, 0x31, 0x68, 0x65, 0x69, 0x63]);
 const opts: PptxOptions = {
   // (a structure's picture: its drawing's bounds with a margin round them)
@@ -48,7 +48,7 @@ const picXml = (id: number, rid: string) => `<p:pic><p:nvPicPr><p:cNvPr id="${id
  * type in [Content_Types].xml, or none, and bytes). `notes`: a notes page with these notes, a
  * picture and a text box added in Notes Page view.
  */
-function deck(more: { pic?: { ext: string; mime: string | null; bytes: Uint8Array }; notes?: string } = {}): Uint8Array {
+function deck(more: { pic?: { ext: string; mime: string | null; bytes: Uint8Array }; notes?: string; notesShapes?: (rid: string) => string } = {}): Uint8Array {
   const pkg = new Package();
   pkg.relate('', REL.officeDocument, 'ppt/presentation.xml');
   const P = 'ppt/presentation.xml';
@@ -85,8 +85,8 @@ function deck(more: { pic?: { ext: string; mime: string | null; bytes: Uint8Arra
     pkg.add(N, `${H}<p:notes ${X}><p:cSld><p:spTree>${GRP}` +
       '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>' +
       `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" dirty="0"/><a:t>${more.notes}</a:t></a:r></a:p></p:txBody></p:sp>` +
-      picXml(4, rid) +
-      `<p:sp><p:nvSpPr><p:cNvPr id="5" name="TextBox 4"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${20 * E}" y="${600 * E}"/><a:ext cx="${200 * E}" cy="${30 * E}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="none"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Ask about the yield</a:t></a:r></a:p></p:txBody></p:sp>` +
+      (more.notesShapes ? more.notesShapes(rid) : picXml(4, rid) +
+      `<p:sp><p:nvSpPr><p:cNvPr id="5" name="TextBox 4"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${20 * E}" y="${600 * E}"/><a:ext cx="${200 * E}" cy="${30 * E}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="none"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Ask about the yield</a:t></a:r></a:p></p:txBody></p:sp>`) +
       `</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`, ct('presentationml.notesSlide'));
   }
   return pkg.build();
@@ -116,7 +116,8 @@ describe('pictures of other types in a PowerPoint deck are saved back (#701)', (
     const media = Object.keys(files).filter((k) => k.startsWith('ppt/media/') && k.endsWith('.heic'));
     expect(media.length).toBe(1);
     expect(files[media[0]]).toEqual(HEIC);
-    expect(strFromU8(files['[Content_Types].xml'])).toMatch(/Extension="heic" ContentType="image\/heic"/);
+    // (typed by an override of its own, which can't retype any other part)
+    expect(strFromU8(files['[Content_Types].xml'])).toContain(`<Override PartName="/${media[0]}" ContentType="image/heic"/>`);
     expect(strFromU8(files[S])).toContain('<p:pic>');
   });
 
@@ -246,5 +247,184 @@ describe('a structure picture resized in PowerPoint (#230)', () => {
     const o = got.slides[0].contents.atoms.find((a) => a.z === 8)!, o0 = same.slides[0].contents.atoms.find((a) => a.z === 8)!;
     expect((o.s ?? 1) / (o0.s ?? 1)).toBeCloseTo(2, 3);
     expect((got.slides[0].contents.bonds[0].s ?? 1) / (same.slides[0].contents.bonds[0].s ?? 1)).toBeCloseTo(2, 3);
+  });
+});
+
+// ---------------------------------------------------------------- review fixes
+
+// The start of an enhanced metafile: EMR_HEADER, record type 1 and its size, then " EMF" (0x464D4520)
+// 40 bytes in (MS-EMF 2.3.4.2); the rest of the 88-byte header left as zeros.
+const EMF = (() => { const b = new Uint8Array(88); b[0] = 1; b[4] = 88; b.set([0x20, 0x45, 0x4d, 0x46], 40); return b; })();
+// The start of a little-endian TIFF file: "II", 42, then the first directory's offset (TIFF 6.0, section 2).
+const TIFF = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0, 0, 0, 0, 0]);
+const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+const sheetPictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
+const sheetPic = (src: string, col: number): SheetObject => ({ id: newObjectId(), kind: 'picture', at: { row: 1, col, dx: 0, dy: 0 }, w: 40, h: 30, src });
+async function sheetWith(srcs: string[]): Promise<Uint8Array> {
+  const wb = new Workbook();
+  wb.edit('add', () => { wb.sheet.setInput(0, 0, 'x'); wb.sheet.setObjects(srcs.map((src, k) => sheetPic(src, 1 + 3 * k))); });
+  return writeXlsx(wb, sheetPictures);
+}
+/** A one-slide deck saved here with these things on its slide. */
+async function savedDeck(make: (d: Doc) => void, more: Partial<DeckData['slides'][number]>[] = []): Promise<Record<string, Uint8Array>> {
+  const d = new Doc();
+  d.edit('make', () => make(d));
+  const master = Deck.blank(new Doc()).master;
+  const slides = [{ id: 1, layout: 'blank', doc: d, notes: '' }, ...more.map((m, k) => ({ id: 2 + k, layout: 'blank', doc: new Doc(), notes: '', ...m }))];
+  return unzipSync(await writePptx({ size: { w: 960, h: 540 }, master, slides } as DeckData, opts));
+}
+
+describe('review: Excel sheet pictures of other kinds open again (#701)', () => {
+  it('reads an EMF or TIFF picture saved with its own extension as that kind', async () => {
+    const { book } = await readXlsx(await sheetWith([`data:image/x-emf;base64,${b64(EMF)}`, `data:image/tiff;base64,${b64(TIFF)}`]));
+    const pics = book.sheet.objects.filter((o) => o.kind === 'picture');
+    expect(pics.map((o) => o.src?.slice(0, 16))).toEqual(['data:image/x-emf', 'data:image/tiff;']);
+    expect(pics.map((o) => o.src)).toEqual([`data:image/x-emf;base64,${b64(EMF)}`, `data:image/tiff;base64,${b64(TIFF)}`]);
+  });
+
+  it('saves old names of the usual types under their own (image/x-png, image/jpg), not retyping the file\'s other pictures', async () => {
+    const files = unzipSync(await sheetWith([`data:image/png;base64,${b64(PNG)}`, `data:image/x-png;base64,${b64(PNG.slice(0, 20))}`, `data:image/jpg;base64,${b64(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))}`]));
+    const types = strFromU8(files['[Content_Types].xml']);
+    expect(types).toContain('<Default Extension="png" ContentType="image/png"/>');
+    expect(types).toContain('<Default Extension="jpeg" ContentType="image/jpeg"/>');
+    expect(types).not.toMatch(/image\/x-png|image\/jpg"/);
+  });
+});
+
+describe('review: a picture\'s type never retypes another part (#701)', () => {
+  const pic = (src: string) => (d: Doc) => { d.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 200, y2: 180, src, px: { w: 40, h: 30 } }); };
+  it('keeps the package\'s own types when a picture claims a type named like them (image/rels)', async () => {
+    const files = await savedDeck(pic(`data:image/rels;base64,${b64(PNG)}`));
+    const types = strFromU8(files['[Content_Types].xml']);
+    // (ECMA-376 Part 2, 10.1.2.2: one Default per extension; rels stays the relationships type)
+    expect(types.match(/<Default Extension="rels"[^>]*>/g)).toEqual(['<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>']);
+    const media = Object.keys(files).filter((k) => k.startsWith('ppt/media/'));
+    expect(media.length).toBe(1);
+    expect(media[0].endsWith('.rels')).toBe(false);
+    expect(types).toContain(`<Override PartName="/${media[0]}" ContentType="image/rels"/>`);
+  });
+
+  it('saves image/x-png as a PNG, every PNG keeping image/png', async () => {
+    const files = await savedDeck((d) => { pic(`data:image/png;base64,${b64(PNG)}`)(d); pic(`data:image/x-png;base64,${b64(PNG.slice(0, 20))}`)(d); });
+    const types = strFromU8(files['[Content_Types].xml']);
+    expect(types).toContain('<Default Extension="png" ContentType="image/png"/>');
+    expect(types).not.toContain('image/x-png');
+  });
+});
+
+describe('review: pictures of unusual kinds in a deck are saved back (#701)', () => {
+  // HD Photo as PowerPoint names it (ECMA-376 Part 1, 15.2.14 and the hdphoto relationship), bytes of no kind read here
+  const ODD = new Uint8Array([0x49, 0x49, 0xbc, 0x01, 8, 0, 0, 0]);
+  it('keeps a picture whose type has dots or dashes (image/vnd.ms-photo), under its own extension', async () => {
+    const got = readPptx(deck({ pic: { ext: 'wdp', mime: 'image/vnd.ms-photo', bytes: ODD } }));
+    const files = await resave(got);
+    const media = Object.keys(files).filter((k) => k.startsWith('ppt/media/') && k.endsWith('.wdp'));
+    expect(media.length).toBe(1);
+    expect(files[media[0]]).toEqual(ODD);
+    expect(strFromU8(files['[Content_Types].xml'])).toContain(`<Override PartName="/${media[0]}" ContentType="image/vnd.ms-photo"/>`);
+  });
+
+  it('keeps a picture of no known kind, under its own extension', async () => {
+    const got = readPptx(deck({ pic: { ext: 'jxl', mime: null, bytes: ODD } }));
+    const files = await resave(got);
+    const media = Object.keys(files).filter((k) => k.startsWith('ppt/media/') && k.endsWith('.jxl'));
+    expect(media.length).toBe(1);
+    expect(files[media[0]]).toEqual(ODD);
+    expect(strFromU8(files[S])).toContain('<p:pic>');
+  });
+
+  it('knows TIFF and HEIC pictures by their first bytes', async () => {
+    // (a TIFF is one of the usual kinds, saved as .tiff; a HEIC keeps the name it came with, typed as HEIC)
+    const tiff = await resave(readPptx(deck({ pic: { ext: 'img', mime: null, bytes: TIFF } })));
+    expect(Object.keys(tiff).filter((k) => k.startsWith('ppt/media/') && k.endsWith('.tiff')).length).toBe(1);
+    expect(strFromU8(tiff['[Content_Types].xml'])).toContain('<Default Extension="tiff" ContentType="image/tiff"/>');
+    const heic = await resave(readPptx(deck({ pic: { ext: 'img', mime: null, bytes: HEIC } })));
+    const media = Object.keys(heic).filter((k) => k.startsWith('ppt/media/'));
+    expect(media.length).toBe(1);
+    expect(strFromU8(heic['[Content_Types].xml'])).toContain(`<Override PartName="/${media[0]}" ContentType="image/heic"/>`);
+  });
+
+  it('keeps a Slide Zoom whose picture is of an unusual kind', async () => {
+    const files = await savedDeck((d) => { d.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 260, y2: 190, src: `data:image/heic;base64,${b64(HEIC)}`, px: { w: 1, h: 1 }, link: '#slide=2', zoom: {} }); }, [{}]);
+    expect(strFromU8(files[S])).toContain('sldZmObj');
+    expect(Object.keys(files).some((k) => k.startsWith('ppt/media/') && k.endsWith('.heic'))).toBe(true);
+  });
+});
+
+describe('review: a connector between two things on a notes page (#712)', () => {
+  // ECMA-376 Part 1, 19.3.1.19 (cxnSp) with 20.1.2.2.36 (stCxn) and 20.1.2.2.13 (endCxn): two boxes
+  // with ids 7 and 9, joined by a connector
+  const box = (id: number, x: number) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Box ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x * E}" y="${600 * E}"/><a:ext cx="${50 * E}" cy="${30 * E}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:sp>`;
+  const shapes = () => box(7, 20) + box(9, 200) +
+    `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="11" name="Connector 10"/><p:cNvCxnSpPr><a:stCxn id="7" idx="3"/><a:endCxn id="9" idx="1"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="${70 * E}" y="${615 * E}"/><a:ext cx="${130 * E}" cy="0"/></a:xfrm><a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom></p:spPr></p:cxnSp>`;
+
+  it('still joins them when their ids are numbered again', async () => {
+    const got = readPptx(deck({ notes: 'Mention the yield.', notesShapes: shapes }));
+    const notes = strFromU8((await resave(got))['ppt/notesSlides/notesSlide1.xml']);
+    const named = new Map([...notes.matchAll(/<p:cNvPr id="(\d+)" name="([^"]*)"/g)].map((m) => [m[2], m[1]]));
+    const idOf = (name: string) => named.get(name);
+    const st = /<a:stCxn id="(\d+)"/.exec(notes)?.[1], end = /<a:endCxn id="(\d+)"/.exec(notes)?.[1];
+    expect(st).toBe(idOf('Box 7'));
+    expect(end).toBe(idOf('Box 9'));
+    expect(st).not.toBe(end);
+  });
+});
+
+describe('review: notes pages\' things kept through the deck (#712)', () => {
+  it('keeps them when Deck.setNotes gives new notes or clears them, and gives them back on Undo', () => {
+    const got = readPptx(deck({ notes: 'Mention the yield.' }));
+    const host = new Doc();
+    const d = Deck.blank(host);
+    d.attach();
+    d.slides[0].notes = got.slides[0].notes;
+    d.slides[0].notesKept = got.slides[0].notesKept;
+    const shapes = got.slides[0].notesKept!.shapes!;
+    expect(shapes.length).toBe(2);
+    d.setNotes('Mention the solvent.', 0);
+    expect(d.slides[0].notesKept?.shapes).toEqual(shapes);
+    d.setNotes('', 0);
+    expect(d.slides[0].notesKept?.shapes).toEqual(shapes);
+    d.undo();
+    d.undo();
+    expect(d.slides[0].notes).toBe('Mention the yield.');
+    expect(d.slides[0].notesKept).toEqual(got.slides[0].notesKept);
+  });
+});
+
+describe('review: a canvas keyframe slide\'s transition and animations as written (#710)', () => {
+  async function canvasDeck(own: Record<string, unknown> = {}): Promise<Record<string, Uint8Array>> {
+    const host = new Doc();
+    const d = Deck.blank(host);
+    d.attach();
+    d.addCanvasSlide();
+    host.edit('Text', () => { host.addCaption({ x: 1200, y: 100, runs: [{ text: 'Step two' }], justify: 'left' }); });
+    d.setCanvas({ keys: [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 960, y: 0, zoom: 1 }] });
+    const data = { size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, canvas: s.canvas, anims: s.anims, ...(s.canvas ? own : {}) })) };
+    return unzipSync(await writePptx(data, { async picture() { return null; }, async svgToPng() { return PNG; } }));
+  }
+  const edited = (files: Record<string, Uint8Array>, path: string, f: (x: string) => string) => zipSync({ ...files, [path]: strToU8(f(strFromU8(files[path]))) });
+  const P2 = 'ppt/slides/slide2.xml';
+
+  it('opens unchanged with a Fade of its own', async () => {
+    expect(readPptx(zipSync(await canvasDeck({ transition: { kind: 'fade', dur: 1 } }))).canvasEdited).toBeUndefined();
+  });
+
+  it('counts a transition of a kind read here as Fade (Dissolve), and On Mouse Click turned off, as changes', async () => {
+    const files = await canvasDeck({ transition: { kind: 'fade', dur: 1 } });
+    expect(strFromU8(files[P2])).toContain('<p:fade/>');
+    // ECMA-376 Part 1, 19.5.31 (dissolve) and 19.3.1.50 (transition advClick)
+    expect(readPptx(edited(files, P2, (x) => x.replaceAll('<p:fade/>', '<p:dissolve/>'))).canvasEdited).toBe(1);
+    expect(readPptx(edited(files, P2, (x) => x.replaceAll('<p:transition ', '<p:transition advClick="0" '))).canvasEdited).toBe(1);
+  });
+
+  it('counts a transition sound, or an animation added in PowerPoint, as changes', async () => {
+    const files = await canvasDeck({ transition: { kind: 'fade', dur: 1 } });
+    // ECMA-376 Part 1, 19.3.1.47 (sndAc) with 19.3.1.49 (stSnd): a sound whose file is a picture part here
+    const rels = strFromU8(files['ppt/slides/_rels/slide2.xml.rels']);
+    const withSound = { ...files, 'ppt/media/sound1.wav': new Uint8Array([0x52, 0x49, 0x46, 0x46]), 'ppt/slides/_rels/slide2.xml.rels': strToU8(rels.replace('</Relationships>', '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio" Target="../media/sound1.wav"/></Relationships>')) };
+    expect(readPptx(edited(withSound, P2, (x) => x.replaceAll('<p:fade/></p:transition>', '<p:fade/><p:sndAc><p:stSnd><p:snd r:embed="rId99" name="chimes.wav"/></p:stSnd></p:sndAc></p:transition>'))).canvasEdited).toBe(1);
+    // ECMA-376 Part 1, 19.5.87 (timing): an Appear on the slide's first shape, as PowerPoint writes one
+    const timing = '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>';
+    expect(readPptx(edited(files, P2, (x) => x.replace(/<\/p:transition><\/mc:Fallback><\/mc:AlternateContent>/, (m) => `${m}${timing}`))).canvasEdited).toBe(1);
   });
 });

@@ -36,7 +36,8 @@ import type { Embedded } from '../document/document';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
-import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { dataUrl, imageSize, pictureMime, pictureDataUrl } from '../render/images';
+import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
@@ -1078,7 +1079,7 @@ class Reader {
         else if (rel && /\/(image|hdphoto)$/.test(rel.type)) {
           const bytes = this.r.bytes(rel.target);
           const ext = rel.target.split('.').pop()!.toLowerCase();
-          if (bytes) kept = { type: rel.type, data: dataUrl(bytes, this.mediaMime(rel.target, bytes)), ext };
+          if (bytes) kept = { type: rel.type, data: this.mediaSrc(rel.target, bytes, this.mediaMime(rel.target, bytes)), ext };
         }
         if (kept) { rels.push(kept); e.setAttributeNS(NS.r, a.name, `__REL_${rels.length - 1}__`); continue; }
         // a link to a slide, or tags: they come off; anything else can't be kept
@@ -1908,8 +1909,16 @@ class Reader {
     const byExt = EXT_MIME[target.split('.').pop()!.toLowerCase()];
     if (byExt) return byExt;
     const declared = this.r.contentType(target)?.toLowerCase().trim();
-    if (declared && /^image\/[a-z0-9.+-]+$/.test(declared)) return declared;
-    return pictureMime(target, bytes) ?? 'application/octet-stream';
+    if (declared && /^image\/[a-z0-9.+-]+$/.test(declared)) return canonicalPicture(declared);
+    return pictureMime(target, bytes) ?? sniffPicture(bytes) ?? 'application/octet-stream';
+  }
+
+  /**
+   * A picture part as a data URL: a kind PowerPoint's usual list lacks carries the extension it had,
+   * so it is saved back under it (picture-parts.ts picturePart).
+   */
+  private mediaSrc(target: string, bytes: Uint8Array, mime: string): string {
+    return pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(target.split('.').pop()));
   }
 
   /** The picture of a blipFill (a picture's, or a background's). */
@@ -1939,7 +1948,7 @@ class Reader {
       : undefined;
     // (a crop that keeps next to nothing, as only a damaged file has, is read as none, as docx-read.ts and rtf.ts read one)
     const keeps = crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b);
-    return { src: dataUrl(bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop: keeps ? crop : null, mime, ...(inset ? { inset } : {}) };
+    return { src: this.mediaSrc(target, bytes, mime), px: imageSize(bytes, mime) ?? { w: 100, h: 100 }, crop: keeps ? crop : null, mime, ...(inset ? { inset } : {}) };
   }
 
   /** The drawing inside a picture (a metafile) copied from Chemweave, with the area it covered. */
