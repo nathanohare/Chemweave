@@ -116,6 +116,17 @@ export class Package {
   }
 
   /**
+   * Add a picture part placed by picture-parts.ts picturePart: typed by its extension's default
+   * (Office's usual kinds), or by a type of its own (any other kind, which so can't retype other parts).
+   */
+  addPicture(path: string, data: Uint8Array, place: { ext: string; type: string; byDefault: boolean }): void {
+    if (place.byDefault) {
+      this.defaultType(place.ext, place.type);
+      this.add(path, data);
+    } else this.add(path, data, place.type);
+  }
+
+  /**
    * Relate `from` (a part path, or '' for the package) to `target`; returns the relationship id.
    * `keepId` is the id a part kept from a file read uses for it (its XML refers to it).
    */

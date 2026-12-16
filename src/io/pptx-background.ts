@@ -3,8 +3,9 @@
 // PowerPoint's one to one, so they are PowerPoint's own backgrounds in a saved file, and
 // PowerPoint's come in as they were (the theme's background fills included).
 
-import { emu, fromEmu, hex6, kid, kids } from './ooxml';
+import { emu, fromEmu, hex6, kid, kids, rAttr } from './ooxml';
 import { dmlFraction } from './dml-color';
+import { maxOf } from './min-max';
 import {
   type Background, type GradientStop, type Sides, type TileAlign, type TileMirror,
   clamp01, isPatternId, pictureFrame, sortedStops,
@@ -165,4 +166,189 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
       default: return null;
     }
   }
+}
+
+// ---------------------------------------------------------------- a slide's own settings, as a print
+
+const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+
+/** Transition options' values when left out (ECMA-376 part 1, 19.7: ST_TransitionSideDirectionType and others), so writing one out prints the same. */
+const TRANSITION_DEFAULTS: Record<string, string> = { dir: 'l', thruBlk: '0', option: 'byObject' };
+
+/** How deep a print looks into an element (a damaged or hostile file nesting thousands deep is cut off there, never overflowing). */
+const PRINT_DEPTH = 64;
+
+/**
+ * An element as a print: its name, its attributes (but extension lists, `id`s that only number
+ * time nodes, and values left as their defaults), and its children, in order, to PRINT_DEPTH deep.
+ */
+function shapeOf(el: Element, defaults: Record<string, string>, depth = 0): string {
+  const attrs = [...el.attributes]
+    .filter((a) => !a.name.startsWith('xmlns') && !(a.localName === 'id' && el.localName === 'cTn') && defaults[a.localName] !== a.value && !(a.value === 'false' && defaults[a.localName] === '0'))
+    .map((a) => `${a.localName}=${a.value}`).sort().join(',');
+  const inside = depth >= PRINT_DEPTH ? '\u2026' : kids(el).filter((k) => k.localName !== 'extLst').map((k) => shapeOf(k, defaults, depth + 1)).join(';');
+  return `${el.localName}(${attrs})[${inside}]`;
+}
+
+/** The ids of a slide's things (cNvPr), in the order its shape tree holds them (walked without recursion). */
+function shapeIdsOf(sld: Element): string[] {
+  const out: string[] = [];
+  const tree = kid(kid(sld, 'cSld'), 'spTree');
+  const stack: Element[] = tree ? [tree] : [];
+  while (stack.length) {
+    const el = stack.pop()!;
+    if (el.localName === 'cNvPr') out.push(el.getAttribute('id') ?? '');
+    for (let c = el.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
+  }
+  return out;
+}
+
+/** The ids of the things (cNvPr) in a shape tree as written here, in order: the same list shapeIdsOf reads from it. */
+export function shapeIdsInXml(xml: string): string[] {
+  return [...xml.matchAll(/<(?:[\w.-]+:)?cNvPr\s(?:[^>]*?\s)?id="([^"]*)"/g)].map((m) => m[1]);
+}
+
+const num = (v: string | null | undefined): number | null => (v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+
+/**
+ * A slide's animations as PowerPoint's Animations tab and Animation Pane set them, one line for
+ * each effect: the thing it plays (by its place in the shape tree, and the paragraphs or part of it),
+ * which sequence it is in (the main one, or one set off by a click on a thing), where it stands in
+ * that sequence (its click, its group within the click, its place in the group: so On Click, With
+ * Previous and After Previous), whether the first click starts by itself, the effect (presetID,
+ * presetClass, presetSubtype), its delay, duration, repeats and rewind, and the values its Effect
+ * Options set (a motion path, a turn, a size, a colour, a filter). Then each video and sound's
+ * own playing settings.
+ * Not what PowerPoint writes its own way when it saves a slide nobody changed (ECMA-376 Part 1,
+ * 19.5.87 timing and on): the numbers of the time nodes (cTn id, and tn val naming them), the build
+ * list (bldLst), grpId, nodeType (the place in the sequence says it), fill, the sequence's
+ * prevCondLst and nextCondLst, the groups' delays (worked out from the effects' durations), and
+ * shape ids (renumbered things keep their place in the shape tree).
+ * Looked at only to PRINT_DEPTH deep, without recursion.
+ */
+function effectsOf(timing: Element, shapeIds: readonly string[]): string[] {
+  const at = new Map<string, number>();
+  shapeIds.forEach((id, k) => { if (!at.has(id)) at.set(id, k); });
+  const place = (spid: string | null) => { const k = spid === null ? undefined : at.get(spid); return k !== undefined ? `#${k}` : `?${spid ?? ''}`; };
+  // a target: the thing, and which part of it (paragraphs, characters, the background, a part of a chart or diagram)
+  const targetOf = (tgtEl: Element | null): string => {
+    if (!tgtEl) return '';
+    const sp = kid(tgtEl, 'spTgt');
+    if (!sp) return kids(tgtEl).map((k) => k.localName).join('+');
+    const what = kid(sp, 'txEl') ?? kid(sp, 'bg') ?? kid(sp, 'subSp') ?? kid(sp, 'oleChartEl') ?? kid(sp, 'graphicEl');
+    const range = what ? `${what.localName}${kids(what).map((r) => `${r.localName}:${[...r.attributes].map((a) => `${a.localName}=${a.value}`).sort().join(',')}`).join('')}${what.getAttribute('spid') ? `:${place(what.getAttribute('spid'))}` : ''}${what.getAttribute('type') ? `:${what.getAttribute('type')}:${what.getAttribute('lvl') ?? ''}` : ''}` : '';
+    return `${place(sp.getAttribute('spid'))}${range ? `/${range}` : ''}`;
+  };
+  // the element's place among its parent's elements
+  const indexOf = (el: Element) => { let k = 0; for (let c = el.previousElementSibling; c; c = c.previousElementSibling) k++; return k; };
+  const startOf = (ctn: Element | null) => kids(kid(ctn, 'stCondLst'), 'cond').map((c) => `${c.getAttribute('evt') ?? ''}@${c.getAttribute('delay') ?? ''}${kid(c, 'tgtEl') ? `>${targetOf(kid(c, 'tgtEl'))}` : ''}`).join('|');
+  const lines: string[] = [];
+  const stack: { el: Element; depth: number }[] = [{ el: timing, depth: 0 }];
+  while (stack.length) {
+    const { el, depth } = stack.pop()!;
+    if (el.localName === 'cTn' && (el.hasAttribute('presetClass') || el.hasAttribute('presetID'))) {
+      // its sequence, and its place there: each par it is in, up to the sequence
+      const path: number[] = [];
+      let seq: Element | null = null, first: Element | null = null;
+      for (let up: Element | null = el.parentElement; up && up !== timing; up = up.parentElement) {
+        if (up.localName === 'seq') { seq = up; break; }
+        if (up.localName === 'par') { path.unshift(indexOf(up)); first = up; }
+      }
+      // (the outer par, its click: whether it waits for a click or starts by itself)
+      const firstStart = kids(kid(kid(first, 'cTn'), 'stCondLst'), 'cond');
+      const starts = firstStart.some((c) => c.getAttribute('evt') === 'onBegin' || (c.getAttribute('delay') !== 'indefinite' && !c.getAttribute('evt'))) ? 'auto' : 'click';
+      const seqCtn = kid(seq, 'cTn');
+      const seqKey = seqCtn?.getAttribute('nodeType') === 'mainSeq' || !seqCtn ? 'main' : startOf(seqCtn);
+      const durs: number[] = [];
+      const looks: string[] = [];
+      const targets = new Set<string>();
+      const inner: Element[] = [el];
+      while (inner.length) {
+        const b = inner.pop()!;
+        if (b !== el && b.localName === 'cTn') { const d = num(b.getAttribute('dur')); if (d !== null) durs.push(d * (b.getAttribute('autoRev') === '1' || b.getAttribute('autoRev') === 'true' ? 2 : 1)); }
+        else if (b.localName === 'tgtEl') targets.add(targetOf(b));
+        else if (b.localName === 'animMotion') looks.push(`path=${(b.getAttribute('path') ?? '').replace(/\s+/g, ' ').trim()}`);
+        else if (b.localName === 'animRot') looks.push(`rot=${b.getAttribute('by') ?? ''}`);
+        else if (b.localName === 'animEffect') looks.push(`fx=${b.getAttribute('transition') ?? ''}:${b.getAttribute('filter') ?? ''}`);
+        else if (b.localName === 'by' || b.localName === 'to') {
+          const c = kids(b).find((k) => /Clr$/.test(k.localName));
+          looks.push(`${b.parentElement?.localName}.${b.localName}=${b.getAttribute('x') ?? ''},${b.getAttribute('y') ?? ''}${c ? `${c.localName}:${c.getAttribute('val') ?? ''}` : ''}${kid(b, 'strVal')?.getAttribute('val') ?? ''}`);
+        }
+        for (let c = b.lastElementChild; c; c = c.previousElementSibling) inner.push(c);
+      }
+      lines.push([
+        `seq=${seqKey}`, `at=${path.join('.')}`, `start=${starts}`,
+        `fx=${el.getAttribute('presetClass') ?? ''}:${el.getAttribute('presetID') ?? ''}:${el.getAttribute('presetSubtype') ?? '0'}`,
+        `delay=${kids(kid(el, 'stCondLst'), 'cond').map((c) => c.getAttribute('delay') ?? '').join('|')}`,
+        `dur=${durs.length ? maxOf(durs) : ''}`, `rep=${el.getAttribute('repeatCount') ?? ''}:${el.getAttribute('autoRev') ?? ''}`,
+        `on=${[...targets].sort().join(',')}`, looks.sort().join(','),
+      ].join(' '));
+      continue;
+    }
+    if (el.localName === 'cMediaNode') {
+      const tn = kid(el, 'cTn');
+      const holder = el.parentElement;
+      lines.push(`media=${holder?.localName ?? ''}:${holder?.getAttribute('fullScrn') ?? ''} ${[...el.attributes].map((a) => `${a.localName}=${a.value}`).sort().join(',')} rep=${tn?.getAttribute('repeatCount') ?? ''} show=${tn?.getAttribute('display') ?? ''} on=${targetOf(kid(el, 'tgtEl'))}`);
+      continue;
+    }
+    if (depth < PRINT_DEPTH && el.localName !== 'bldLst' && el.localName !== 'extLst') for (let c = el.lastElementChild; c; c = c.previousElementSibling) stack.push({ el: c, depth: depth + 1 });
+  }
+  return lines;
+}
+
+/**
+ * A print of a slide's own settings, as PowerPoint's Format Background, Transitions and Hide Slide
+ * change them: its background (read as a background, so PowerPoint writing the same fill its own way
+ * prints the same), its transition with its timing (as read here, and as written: its kind, options,
+ * On Mouse Click and sound), its animations, and whether it is hidden or hides the master's
+ * graphics. `picture` names a background picture or a sound by its bytes (its relationship id from the slide).
+ * Written in a canvas keyframe slide's tag, so a change made to these in PowerPoint is seen on
+ * reading, as one to what the slide holds is (coordinators #710).
+ */
+export function slideSettingsPrint(sld: Element, transition: (sld: Element) => { kind: string; dir?: string; dur: number; advanceAfter?: number } | undefined, picture: (embed: string) => string, shapeIds: readonly string[] = shapeIdsOf(sld)): string {
+  const yes = (v: string | null) => v !== null && /^(0|false)$/.test(v);
+  const bits: string[] = [yes(sld.getAttribute('show')) ? 'hidden' : '', yes(sld.getAttribute('showMasterSp')) ? 'nomaster' : ''];
+  const bg = kid(kid(sld, 'cSld'), 'bg');
+  const pr = kid(bg, 'bgPr'), ref = kid(bg, 'bgRef');
+  // (a color as the file names it: its value and every change made to it)
+  const colorOf = (el: Element | null): string | null => {
+    const c = kids(el).find((k) => /Clr$/.test(k.localName));
+    return c ? `${c.localName}:${c.getAttribute('val') ?? c.getAttribute('lastClr') ?? ''}${kids(c).map((m) => `/${m.localName}=${m.getAttribute('val') ?? ''}`).join('')}` : null;
+  };
+  if (pr) {
+    const fill = readFill(pr, { w: 1, h: 1 }, {
+      color: colorOf,
+      picture: (f) => ({ src: picture(rAttr(kid(f, 'blip'), 'embed') ?? ''), px: { w: 1, h: 1 }, crop: null }),
+      warn: () => undefined,
+    });
+    bits.push(fill ? JSON.stringify(fill) : 'bg');
+  } else if (ref) bits.push(`ref:${ref.getAttribute('idx') ?? ''}:${colorOf(ref) ?? ''}`);
+  const t = transition(sld);
+  if (t && (t.kind !== 'none' || t.advanceAfter)) {
+    const dir = t.kind === 'push' || t.kind === 'wipe' || t.kind === 'cover' ? t.dir ?? 'left' : '';
+    bits.push(`${t.kind}:${dir}:${Math.round(t.dur * 1000)}:${t.advanceAfter ? Math.round(t.advanceAfter * 1000) : ''}`);
+  }
+  // and the transition as written: its kind and options as PowerPoint names them (a kind read here
+  // as Fade is still another kind), On Mouse Click, and its sound (by the sound's bytes)
+  const tr = sld.getElementsByTagNameNS(NS_P, 'transition')[0];
+  if (tr) {
+    const click = tr.getAttribute('advClick');
+    if (click !== null && /^(0|false)$/.test(click)) bits.push('noclick');
+    for (const k of kids(tr)) {
+      if (k.localName === 'extLst') continue;
+      if (k.localName === 'sndAc') {
+        const st = kid(k, 'stSnd'), snd = kid(st, 'snd');
+        bits.push(st ? `snd:${picture(rAttr(snd, 'embed') ?? '')}:${snd?.getAttribute('name') ?? ''}:${st.getAttribute('loop') ?? ''}` : kid(k, 'endSnd') ? 'endsnd' : 'snd');
+      } else bits.push(`tr:${shapeOf(k, TRANSITION_DEFAULTS)}`);
+    }
+  }
+  // and its animations, as PowerPoint's Animations tab sets them (not as the timing tree is
+  // written, which PowerPoint writes its own way on saving)
+  const timing = kids(sld).find((k) => k.localName === 'timing');
+  const effects = timing ? effectsOf(timing, shapeIds) : [];
+  if (effects.length) bits.push(`anim:${effects.join('\u0002')}`);
+  let h = 0x811c9dc5;
+  const s = bits.join('\u0001');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16);
 }

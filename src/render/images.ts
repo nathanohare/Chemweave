@@ -177,18 +177,30 @@ export function dataUrl(bytes: Uint8Array, mime: string): string {
  * the type is given in lower case, as types are case-insensitive (RFC 2045, section 5.1), so
  * `data:IMAGE/PNG;base64,...` is the PNG picture every writer knows.
  */
-export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array } {
+export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array; ext?: string } {
   const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/is.exec(src);
   if (!m) throw new Error('Not a data URL');
   const mime = m[1].trim().toLowerCase();
   if (!mime) throw new Error('Not a data URL');
+  // (the extension a picture of an unusual kind had in the file it came from: pictureDataUrl)
+  const e = /;\s*ext=([a-z0-9]{1,12})\s*(?=;|$)/i.exec(m[2])?.[1]?.toLowerCase();
+  const ext = e ? { ext: e } : {};
   if (/;\s*base64\s*$/i.test(m[2])) {
     const bin = atob(m[3]);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return { mime, bytes };
+    return { mime, bytes, ...ext };
   }
-  return { mime, bytes: new TextEncoder().encode(decodeURIComponent(m[3])) };
+  return { mime, bytes: new TextEncoder().encode(decodeURIComponent(m[3])), ...ext };
+}
+
+/**
+ * A picture's data URL that also names the extension it had in the file it came from (a kind
+ * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name.
+ */
+export function pictureDataUrl(bytes: Uint8Array, mime: string, ext: string | undefined): string {
+  const url = dataUrl(bytes, mime);
+  return ext && /^[a-z0-9]{1,12}$/i.test(ext) ? url.replace(';base64,', `;ext=${ext.toLowerCase()};base64,`) : url;
 }
 
 const BY_EXTENSION: Record<string, string> = {
