@@ -4,6 +4,7 @@
 // makes one new group of everything.
 
 import { Doc } from '../model';
+import { orbitalIdSource } from '../chem/orbitals';
 import type { Selection } from './arrange';
 
 const empty = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
@@ -19,14 +20,17 @@ export function groupOf(doc: Doc, kind: 'atom' | 'bond' | 'caption' | 'arrow' | 
   }
 }
 
-/** Everything in a group, with the bonds of its structures. */
-export function groupMembers(doc: Doc, grp: number): Selection {
+/** Which members of a group count: false for one that can't be picked (a hidden or locked one), which a click on a visible sibling leaves alone. */
+export type MemberFilter = (kind: 'atom' | 'caption' | 'arrow' | 'shape', id: number) => boolean;
+
+/** Everything in a group, with the bonds of its structures (only the members `ok` allows, when given). */
+export function groupMembers(doc: Doc, grp: number, ok: MemberFilter = () => true): Selection {
   const sel = empty();
-  for (const a of doc.atoms.values()) if (a.grp === grp) sel.atoms.add(a.id);
+  for (const a of doc.atoms.values()) if (a.grp === grp && ok('atom', a.id)) sel.atoms.add(a.id);
   for (const b of doc.bonds.values()) if (sel.atoms.has(b.a1) && sel.atoms.has(b.a2)) sel.bonds.add(b.id);
-  for (const c of doc.captions.values()) if (c.grp === grp) sel.captions.add(c.id);
-  for (const r of doc.arrows.values()) if (r.grp === grp) sel.arrows.add(r.id);
-  for (const s of doc.shapes.values()) if (s.grp === grp) sel.shapes.add(s.id);
+  for (const c of doc.captions.values()) if (c.grp === grp && ok('caption', c.id)) sel.captions.add(c.id);
+  for (const r of doc.arrows.values()) if (r.grp === grp && ok('arrow', r.id)) sel.arrows.add(r.id);
+  for (const s of doc.shapes.values()) if (s.grp === grp && ok('shape', s.id)) sel.shapes.add(s.id);
   return sel;
 }
 
@@ -41,11 +45,11 @@ export function selectedGroups(doc: Doc, sel: Selection): Set<number> {
   return out;
 }
 
-/** The selection grown to the whole of every group it touches. */
-export function withGroups(doc: Doc, sel: Selection): Selection {
+/** The selection grown to the whole of every group it touches (without the members `ok` refuses, when given: a hidden member is not picked through a visible one). */
+export function withGroups(doc: Doc, sel: Selection, ok: MemberFilter = () => true): Selection {
   const out: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   for (const g of selectedGroups(doc, sel)) {
-    const m = groupMembers(doc, g);
+    const m = groupMembers(doc, g, ok);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of m[k]) out[k].add(id);
   }
   return out;
@@ -107,12 +111,12 @@ export function newBracketPair(doc: Doc): number {
   return top + 1;
 }
 
-/** The selection with the other half of every selected bracket pair added. */
-export function withBracketPartners(doc: Doc, sel: Selection): Selection {
+/** The selection with the other half of every selected bracket pair added (unless `ok` refuses it: a hidden half isn't picked through a visible one). */
+export function withBracketPartners(doc: Doc, sel: Selection, ok: (shape: number) => boolean = () => true): Selection {
   let out: Selection | null = null;
   for (const id of sel.shapes) {
     const p = bracketPartner(doc, id);
-    if (p === undefined || sel.shapes.has(p)) continue;
+    if (p === undefined || sel.shapes.has(p) || !ok(p)) continue;
     out ??= { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
     out.shapes.add(p);
   }
@@ -136,14 +140,15 @@ export function freshGroups(doc: Doc, added: Selection): void {
   for (const id of added.arrows) { const g = doc.arrows.get(id)?.grp; if (g !== undefined) doc.updateArrow(id, { grp: next(g) }); }
   for (const id of added.shapes) { const g = doc.shapes.get(id)?.grp; if (g !== undefined) doc.updateShape(id, { grp: next(g) }); }
   // pasted orbitals too: each is a new orbital, so parts copied from two grouped orbitals don't read as one
-  let top3 = 0;
-  for (const s of doc.shapes.values()) if (!added.shapes.has(s.id) && s.orb?.id !== undefined && s.orb.id > top3) top3 = s.orb.id;
+  const usedOrbs: number[] = [];
+  for (const s of doc.shapes.values()) if (!added.shapes.has(s.id) && s.orb?.id !== undefined) usedOrbs.push(s.orb.id);
+  const nextOrb = orbitalIdSource(usedOrbs);
   const orbs = new Map<number, number>();
   for (const id of added.shapes) {
     const o = doc.shapes.get(id)?.orb;
     if (o?.id === undefined) continue;
     let n = orbs.get(o.id);
-    if (n === undefined) orbs.set(o.id, (n = top3 + orbs.size + 1));
+    if (n === undefined) orbs.set(o.id, (n = nextOrb()));
     doc.updateShape(id, { orb: { ...o, id: n } });
   }
   // pasted bracket pairs too, so a copy's halves pair with each other and not with the original's

@@ -5,6 +5,8 @@
 // tables, pictures, footnotes and endnotes, links, and the page's size and margins from
 // styles.xml, with the master page's headers and footers. The page number and page count stay live fields; what ODT can't hold of ours (other fields, citations) is saved as the text it shows.
 
+import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
+import { placeholderPicture } from './picture-placeholder';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { xmlPart } from './xml';
 import * as rt from '../richtext';
@@ -18,7 +20,7 @@ import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, Tex
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, SHADOWS, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
+import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { bodyEmpty, bodyFromZones, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -236,7 +238,8 @@ class OdtReader {
     outer: for (const e of Array.from(body.getElementsByTagName('*'))) {
       const isTable = e.namespaceURI === NS.table && e.localName === 'table';
       if (!isTable && !(e.namespaceURI === NS.text && isPara(e))) continue;
-      for (let up: Element | null = e.parentElement; up && up !== body; up = up.parentElement) if (up.namespaceURI === NS.text && up.localName === 'tracked-changes') continue outer;
+      // (and a paragraph inside a drawing (a frame, a custom shape, a rectangle, a group...), such as a text box anchored to the page that comes first, is the drawing's, not the text's)
+      for (let up: Element | null = e.parentElement; up && up !== body; up = up.parentElement) if ((up.namespaceURI === NS.text && up.localName === 'tracked-changes') || up.namespaceURI === NS.draw) continue outer;
       first = e;
       break;
     }
@@ -1470,9 +1473,11 @@ class OdtWriter {
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
-      // (a drawing that can't be drawn is left out with the note below, never an aborted save)
+      // (a drawing that can't be drawn is a gray box with the note below, never an aborted save)
       let pic: Awaited<ReturnType<NonNullable<OdtDeps['picture']>>> = null;
       try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame); } catch { pic = null; }
+      // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
+      if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
       if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt, r.link);
     }
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });

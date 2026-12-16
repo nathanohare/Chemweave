@@ -5,8 +5,8 @@ import type { Bond, Doc } from '../model';
 
 type Opt<T> = [T, string];
 export const BOND_STYLES: Opt<Bond['display']>[] = [['solid', 'Plain'], ['wedge', 'Wedge'], ['hashWedge', 'Hashed wedge'], ['hollowWedge', 'Hollow wedge'], ['wavyWedge', 'Wavy wedge'], ['hash', 'Hashed'], ['bold', 'Bold'], ['dash', 'Dashed'], ['wavy', 'Wavy'], ['dative', 'Dative (arrow to the acceptor)'], ['hydrogen', 'Hydrogen bond (dotted, from the H)'], ['ionic', 'Ionic (dashed, from the + end)']];
-/** A double bond's styles: wavy is the crossed (either E or Z) double bond. */
-export const DOUBLE_STYLES: Opt<Bond['display']>[] = [['solid', 'Plain'], ['bold', 'Bold'], ['dash', 'Dashed'], ['wavy', 'Crossed (E or Z)'], ['wedge', 'Wedge'], ['hashWedge', 'Hashed wedge']];
+/** A double bond's styles: wavy is the crossed double bond, named Double (Either) in the menus (E or Z not given). */
+export const DOUBLE_STYLES: Opt<Bond['display']>[] = [['solid', 'Plain'], ['bold', 'Bold'], ['dash', 'Dashed'], ['wavy', 'Double (Either)'], ['wedge', 'Wedge'], ['hashWedge', 'Hashed wedge']];
 /** Triple, aromatic and quadruple bonds: no hollow or wavy wedge, and no dative, hydrogen or ionic bond (each a single bond). */
 const MULTIPLE_STYLES = BOND_STYLES.filter(([v]) => !['hollowWedge', 'wavyWedge', 'hydrogen', 'ionic', 'dative'].includes(v));
 

@@ -428,19 +428,19 @@ describe('Word groups: turns', () => {
   it('does not say it for a nested group that is not turned', async () => {
     const innerGrp = `<wpg:grpSp><wpg:nvGrpSpPr><wpg:cNvPr id="7" name="Inner"/><wpg:cNvGrpSpPr/></wpg:nvGrpSpPr><wpg:grpSpPr>${grpXf('')}</wpg:grpSpPr>${box(1, 'Inside', 'rect')}</wpg:grpSp>`;
     const { warnings } = await readDocx(wordFile(para(drawing(groupXml('', grpXf(''), innerGrp)))), deps);
-    expect(warnings.some((w) => w.includes('upright and unflipped') || w.includes('A group inside a Word group'))).toBe(false);
+    expect(warnings.some((w) => w.includes('automatically aligned upright') || w.includes('A group inside a Word group'))).toBe(false);
   });
   it('says an arrow or triangle in a flipped group, and a box in a quarter-turned one, came in upright', async () => {
     const flipped = await readDocx(wordFile(inGroup(box(1, 'Arrow', 'rightArrow'), grpXf(' flipH="1"'))), deps);
-    expect(flipped.warnings.some((w) => w.includes('upright and unflipped'))).toBe(true);
+    expect(flipped.warnings.some((w) => w.includes('automatically aligned upright'))).toBe(true);
     const turned = await readDocx(wordFile(inGroup(box(1, 'Plain', 'rect'), grpXf(' rot="5400000"'))), deps);
-    expect(turned.warnings.some((w) => w.includes('upright and unflipped'))).toBe(true);
+    expect(turned.warnings.some((w) => w.includes('automatically aligned upright'))).toBe(true);
   });
   it('says the text of a box in a group turned half way round came in upright, as Word turns it with the shape', async () => {
     const half = await readDocx(wordFile(inGroup(box(1, 'Words', 'rect'), grpXf(' rot="10800000"'))), deps);
-    expect(half.warnings.some((w) => w.includes('upright and unflipped'))).toBe(true);
+    expect(half.warnings.some((w) => w.includes('automatically aligned upright'))).toBe(true);
   });
-  const says = async (members: string, grp: string) => (await readDocx(wordFile(inGroup(members, grp)), deps)).warnings.some((w) => w.includes('upright and unflipped'));
+  const says = async (members: string, grp: string) => (await readDocx(wordFile(inGroup(members, grp)), deps)).warnings.some((w) => w.includes('automatically aligned upright'));
   it('says nothing for the text of a box that Word keeps upright (bodyPr upright), in a half-turned group', async () => {
     const kept = box(1, 'Words', 'rect').replace('<wps:bodyPr/>', '<wps:bodyPr upright="1"/>');
     expect(await says(kept, grpXf(' rot="10800000"'))).toBe(false);
@@ -460,7 +460,7 @@ describe('Word groups: turns', () => {
   it('says nothing for an empty box in a half-turned group, which looks the same turned', async () => {
     const empty = box(1, '', 'rect');
     const { warnings } = await readDocx(wordFile(inGroup(empty, grpXf(' rot="10800000"'))), deps);
-    expect(warnings.some((w) => w.includes('upright and unflipped'))).toBe(false);
+    expect(warnings.some((w) => w.includes('automatically aligned upright'))).toBe(false);
   });
 });
 
