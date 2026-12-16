@@ -80,7 +80,7 @@ import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
-import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
+import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeNoteMs, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
@@ -106,7 +106,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -1512,9 +1512,10 @@ function textSelected(): boolean {
   return !!s && !s.isCollapsed && s.toString().trim() !== '';
 }
 
-/** Copy the selection, or the whole drawing when nothing is selected. */
+/** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
-  return copyDrawing(doc, editor.hasSelection() ? editor.sel : null).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  if (!editor.hasSelection()) { flash(WHY.copy); return Promise.resolve(); }
+  return copyDrawing(doc, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
 async function cut(): Promise<void> {
@@ -5715,19 +5716,22 @@ function copyMolfile(): Promise<void> {
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
-/** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
+/** Copy the selection as CDXML text, for pasting into a text editor or script (nothing when nothing is selected). */
 function copyCdxmlText(): Promise<void> | void {
+  if (!editor.hasSelection()) { flash(WHY.copy); return; }
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
-  const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
-  const part = sel ? embedDrawingOf(doc, sel) : extractDrawing(withoutHidden(doc), null);
+  // (with something selected, never null)
+  const sel = chemistrySelection(doc, editor.sel, true)!;
+  const part = embedDrawingOf(doc, sel);
   if (isEmpty(part)) { flash(WHY.copy); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
 
-/** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
+/** Copy the selection as an SVG picture: structures, shapes, diagrams and pictures alike (nothing when nothing is selected). */
 async function copySvgOfSelection(): Promise<void> {
-  const sel = editor.hasSelection() ? editor.sel : null;
+  if (!editor.hasSelection()) { flash(WHY.copy); return; }
+  const sel = editor.sel;
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
@@ -11442,8 +11446,8 @@ function loadDocMode(): Promise<DocumentMode> {
         try {
           // (read as File ▸ Open reads it: a macro-enabled file or a template is the same package as a .docx, and the kinds of file are told apart)
           const { doc, warnings } = await (await import('./io/doc-files')).readDocumentFile(f.bytes, f.name, docRead);
-          if (warnings.length) flash(`${f.name}: ${warnings.join(' ')}`, 8000);
-          return { name: f.name, t: doc };
+          // (not flashed here: Compare's own result would replace it at once, so it carries them)
+          return { name: f.name, t: doc, ...(warnings.length ? { warnings } : {}) };
         } catch (e) {
           await showError(`Could not open ${f.name}: ${String(e)}`);
           return null;
@@ -13536,19 +13540,23 @@ async function compareSlides(): Promise<void> {
   if (others.length) {
     const got = await ask('Compare Presentations', [{
       name: 'with', label: 'Compare with', value: 'file',
-      options: [{ value: 'file', label: 'A PowerPoint file…' }, ...others.map((t, i) => ({ value: String(i), label: t.name }))],
+      options: [{ value: 'file', label: 'A PowerPoint File…' }, ...others.map((t, i) => ({ value: String(i), label: t.name }))],
     }], { ok: 'Compare', note: 'Each slide that differs in the other version is listed, to accept into this deck or reject.' });
     if (!got) return;
     pick = got.with;
   }
   let theirs: Deck;
   let name: string;
+  // (what reading a chosen file left out, such as pictures: said after the result, as Compare for documents says it)
+  let readNotes: string[] = [];
   if (pick === 'file') {
     const f = await openBytesDialog(SLIDES_PICK.label, SLIDES_PICK.types, SLIDES_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
     if (!f) return;
     try {
       // (with its sections and settings: the references its slides cite are in them, and Accept takes them along)
-      theirs = otherVersionOfFile((await import('./io/pptx-read')).readPptx(f.bytes));
+      const read = (await import('./io/pptx-read')).readPptx(f.bytes);
+      theirs = otherVersionOfFile(read);
+      readNotes = read.warnings;
     } catch (e) {
       flash(`Could not read ${f.name}: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return;
@@ -13562,7 +13570,7 @@ async function compareSlides(): Promise<void> {
   if (deckNow() !== d) return;
   // at the right of the window, clear of the slide list
   const n = slideCompare.start(d, theirs, name);
-  flash(n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`);
+  flash((n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`) + (readNotes.length ? ` ${name}: ${readNotes.join(' ')}` : ''), readNotes.length ? 8000 : undefined);
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
@@ -16800,7 +16808,7 @@ async function nmrSettings(): Promise<void> {
     size: size >= 6 && size <= 24 ? size : pk.size, place: r.plPlace === 'top' || r.plPlace === 'upright' ? r.plPlace : 'above' });
   // (both kinds of problem are said, one after the other)
   const rangeNote = nmrRangeMessage(bad, far, blank);
-  if (rangeNote) flash(rangeNote, [bad, far, blank].filter((l) => l.length).length > 1 ? 9000 : 6000);
+  if (rangeNote) flash(rangeNote, nmrRangeNoteMs(bad, far, blank));
   nmrPanel.settingsChanged(document.getElementById('analysis-body'));
 }
 
@@ -18146,9 +18154,8 @@ async function runAnalysis(force: boolean): Promise<void> {
   const counted = new Set<number>();
   for (const r of roots) {
     if (seen.has(r)) continue;
-    const f = doc.fragmentOf(r);
     // drawn counterions grouped with a charged structure count with it as one salt
-    for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
+    const f = saltFragment(doc, r);
     for (const x of f) seen.add(x);
     const ions = groupedIons(doc, f, editor.measure());
     for (const c of ions) counted.add(c.id);
@@ -19096,7 +19103,7 @@ function bondMenu(): MenuItem[] {
       as(1, 'wedge', 'Bold Wedged'), as(1, 'hollowWedge', 'Hollow Wedged'), as(1, 'wavyWedge', 'Wavy Wedged'), as(1, 'dative', 'Dative'), as(1, 'wavy', 'Wavy'),
     ] },
     { label: 'Double', items: [
-      as(2, 'solid', 'Plain'), as(2, 'bold', 'Bold'), as(2, 'dash', 'Dashed'), as(2, 'wavy', 'Crossed (E or Z)'),
+      as(2, 'solid', 'Plain'), as(2, 'bold', 'Bold'), as(2, 'dash', 'Dashed'), as(2, 'wavy', 'Double (Either)'),
       ...(doubles ? [null,
         { label: 'Second Line Style', items: (['plain', 'dash', 'bold', 'hash'] as const).map((v): MenuItem => ({ cmd: `bond-line2:${v}`, label: { plain: 'Plain', dash: 'Dashed', bold: 'Bold', hash: 'Hashed' }[v], checked: all((b) => (b.line2 ?? 'plain') === v) })) },
         { label: 'Second Line Position', items: (['auto', 'left', 'center', 'right'] as const).map((v): MenuItem => ({ cmd: `bond-pos:${v}`, label: { auto: 'Automatic', left: 'Left', center: 'Centered', right: 'Right' }[v], checked: all((b) => b.dpos === v) })) },
@@ -19119,7 +19126,8 @@ function bondFromMenu(name: string): boolean {
   const [kind, a, b2] = name.split(':');
   doc.edit('Bond Type', () => {
     for (const b of bonds) {
-      if (kind === 'bond-line2') doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] });
+      // (a second line is a double bond's: a bond of another order has none to style)
+      if (kind === 'bond-line2') { if (b.order === 2) doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] }); }
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;

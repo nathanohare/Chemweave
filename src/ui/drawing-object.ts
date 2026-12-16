@@ -20,6 +20,7 @@ const SHAPES: Record<string, string> = { line: 'Line', rect: 'Rectangle', oval: 
 /** "Double bond", "Hashed wedge bond (single)", "Aromatic bond". */
 export function bondLabel(order: number, display: string): string {
   const o = ORDERS[String(order)] ?? `order ${order}`;
+  if (order === 2 && display === 'wavy') return 'Double (Either) bond';
   const d = DISPLAYS[display];
   if (!d) return `${o[0].toUpperCase()}${o.slice(1)} bond`;
   return order === 1 ? `${d} bond` : `${d} bond (${o})`;

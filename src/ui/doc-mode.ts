@@ -47,6 +47,7 @@ import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
+import { compareMessage, documentStem } from '../document/compare-names';
 import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
@@ -107,7 +108,7 @@ import { FigureOffer } from './doc-figure-offer';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
 import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
-import type { FieldCode } from '../document/fields';
+import { SEQ_HIDDEN_TEXT, type FieldCode } from '../document/fields';
 import { docPagePrefs } from './mode-prefs';
 import { popupMenu } from './sheet-view';
 import { wordPasteChoices } from './paste-options';
@@ -204,8 +205,8 @@ export interface DocModeHost {
   reviewNameChanged?(): void;
   /** The documents open in tabs, by name (Review > Compare offers them). */
   openDocuments?(): { name: string; t: DocText }[];
-  /** Choose a Word file and read it (not opened in a tab). */
-  pickDocument?(): Promise<{ name: string; t: DocText } | null>;
+  /** Choose a document file (Word, RTF, OpenDocument or old Word) and read it (not opened in a tab); what the reader had to say about it comes with it. */
+  pickDocument?(): Promise<{ name: string; t: DocText; warnings?: string[] } | null>;
   /** Show a document made here (Compare's result) in a new tab, unsaved. */
   showDocument?(t: DocText, name: string): void;
   /** The person's saved Quick Parts (Insert > Quick Parts), and saving them with the settings. */
@@ -2321,6 +2322,8 @@ export class DocumentMode {
     this.clipFigure = null;
     const sel = ed.selected();
     const shown = fieldTexts(f.t);
+    // (a caption number shown as nothing is nothing in other programs, not an invisible character)
+    for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
     // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
     const view = f.review;
     const seen = (runs: TextRun[]) => shownOnly({ runs, paras: [] }, view).runs;
@@ -6119,7 +6122,7 @@ export class DocumentMode {
     const others = open.filter((d) => d.t !== f.t);
     const FILE = '__file';
     const choices = [here, ...others].map((d, i) => ({ value: String(i), label: d.name }));
-    choices.push({ value: FILE, label: 'Choose a Word file…' });
+    choices.push({ value: FILE, label: 'Choose a Document File…' });
     const got = await ask(combine ? 'Combine Documents' : 'Compare Documents', [
       { name: 'a', label: 'Original document', value: '0', options: choices },
       { name: 'b', label: 'Revised document', value: others.length ? '1' : FILE, options: choices },
@@ -6138,12 +6141,14 @@ export class DocumentMode {
     if (!a) return;
     const b = await take(got.b);
     if (!b) return;
+    // (what reading a chosen file left out, such as pictures, comes after the result: both go in the one status line)
+    const readNotes = [a, b].map((d) => ({ name: d.name, warnings: (d as { warnings?: string[] }).warnings }));
     if (a.t === b.t) { this.host.flash('Choose two different documents to compare.'); return; }
     const opts = { author: got.who.trim() || 'Revised', level: got.level === 'char' ? 'char' as const : 'word' as const };
     const { doc, changes } = combine ? combineDocuments(a.t, b.t, opts) : compareDocuments(a.t, b.t, opts);
-    const stem = (n: string) => n.replace(/\.docx$/i, '');
+    const stem = documentStem;
     this.host.showDocument?.(doc, combine ? `Combined ${stem(a.name)}` : `Compared ${stem(b.name)}`);
-    this.host.flash(changes ? `${changes} change${changes === 1 ? '' : 's'} found. Go through them with Review ▸ Next, Accept and Reject.` : 'The documents read the same: no changes found.', 7000);
+    this.host.flash(compareMessage(changes, readNotes), readNotes.some((d) => d.warnings?.length) ? 12000 : 7000);
   }
 
   /** The name put on your changes (kept in your settings). */

@@ -89,7 +89,7 @@ describe('crossed (either) double bonds in Marvin and CML files', () => {
       const out = write(crossed(false));
       expect(out.text).toContain('conventionValue="3"');
       // (Marvin's own form: no note; plain CML says other readers may not know it)
-      expect((out.notes ?? []).some((n) => /crossed/.test(n))).toBe(name === 'CML');
+      expect((out.notes ?? []).some((n) => /Double \(Either\) bonds/.test(n))).toBe(name === 'CML');
       const bonds = read(out.text)!.mols.flatMap((m) => m.bonds);
       expect(bonds.filter((b) => b.order === 2).map((b) => b.stereo)).toEqual(['wavy']);
     });
