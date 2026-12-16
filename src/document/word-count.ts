@@ -40,7 +40,6 @@ export function countText(text: string): TextCounts {
 
 export const addCounts = (a: TextCounts, b: TextCounts): TextCounts => ({ words: a.words + b.words, chars: a.chars + b.chars, charsWithSpaces: a.charsWithSpaces + b.charsWithSpaces, paras: a.paras + b.paras });
 
-const textOf = (runs: TextRun[], view?: ReviewView) => runs.map((r) => (r.obj !== undefined || (view && goneInView(r, view)) ? '' : r.text)).join('');
 
 /**
  * The text as counted: figures and other objects left out, and each table cell's text (of
@@ -61,6 +60,11 @@ function countedText(runs: TextRun[], objects: DocText['objects'], view: ReviewV
   return out;
 }
 
+/** The document's text as Word Count counts it (tables' text on lines of their own, objects left out): for the status bar's count. */
+export function countedDocText(t: Pick<DocText, 'runs' | 'objects'>, view?: ReviewView): string {
+  return countedText(t.runs, t.objects, view);
+}
+
 /**
  * The counts of a document: its text and the text in its tables, with the text of its text boxes
  * and notes when `extras` is on. `range` counts only the selected text (from the text itself).
@@ -68,26 +72,31 @@ function countedText(runs: TextRun[], objects: DocText['objects'], view: ReviewV
  * or No Markup, inserted text in Original) is left out, as Word's Word Count does.
  */
 export function countDocument(t: Pick<DocText, 'runs' | 'objects'>, extras: boolean, range?: [number, number], view?: ReviewView): TextCounts {
-  if (range) return countText(rangeText(t.runs, range, view));
+  if (range) return countText(rangeText(t, range, view));
   return countText(documentText(t, extras, view));
 }
 
-/** The text of a range of runs as counted: text the markup view hides left out. */
-export function rangeText(runs: TextRun[], range: [number, number], view?: ReviewView): string {
-  let text = '', at = 0;
-  for (const r of runs) {
+/**
+ * The text of a range of runs as counted: text the markup view hides left out, and a table in the
+ * range counted with its cells' text, as Word's does. `t.objects`: the document's objects (a text
+ * box's or cell's runs can hold tables too).
+ */
+export function rangeText(t: Pick<DocText, 'runs' | 'objects'>, range: [number, number], view?: ReviewView): string {
+  const picked: TextRun[] = [];
+  let at = 0;
+  for (const r of t.runs) {
     if (at >= range[1]) break;
     const a = Math.max(range[0], at), b = Math.min(range[1], at + r.text.length);
-    if (b > a && !(view && goneInView(r, view))) text += r.text.slice(a - at, b - at);
+    if (b > a) picked.push(a === at && b === at + r.text.length ? r : { ...r, text: r.text.slice(a - at, b - at) });
     at += r.text.length;
   }
-  return text;
+  return countedText(picked, t.objects, view);
 }
 
 /**
  * The whole document's text as Word Count counts it: its text and its tables' (each cell on
- * lines of its own), with the text of its text boxes and notes when `extras` is on (each on a
- * line of its own).
+ * lines of its own), with the text of its text boxes and notes (and their tables) when `extras`
+ * is on, each on lines of its own.
  */
 export function documentText(t: Pick<DocText, 'runs' | 'objects'>, extras: boolean, view?: ReviewView): string {
   let out = countedText(t.runs, t.objects, view);
@@ -97,7 +106,7 @@ export function documentText(t: Pick<DocText, 'runs' | 'objects'>, extras: boole
   for (const id of usedObjects(t)) {
     if (hidden.has(id)) continue;
     const o = t.objects[id];
-    if (o?.kind === 'textbox' || o?.kind === 'note') out += `\n${textOf(o.runs, view)}\n`;
+    if (o?.kind === 'textbox' || o?.kind === 'note') out += `\n${countedText(o.runs, t.objects, view)}\n`;
   }
   return out;
 }

@@ -32,7 +32,7 @@ import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } fr
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
   PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
@@ -2272,9 +2272,12 @@ export class DocumentMode {
       const ed = f.box.ed;
       if (ed.collapsed) return;
       // (as the markup view shows it, like the document's own text below)
-      const sel = shownOnly(ed.selected(), f.review);
-      e.clipboardData.setData('text/plain', richToPlain(sel));
-      e.clipboardData.setData('text/html', richToHtml(sel, { defaultSize: 11 }));
+      const picked = ed.selected();
+      const sel = shownOnly(picked, f.review);
+      // (other programs get the numbers a list shows here, copied from partway down too)
+      const shown = shownOnly({ runs: picked.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], picked.paras) }, f.review);
+      e.clipboardData.setData('text/plain', richToPlain(shown));
+      e.clipboardData.setData('text/html', richToHtml(shown, { defaultSize: 11, ownParas: sel.paras }));
       if (cut) ed.replaceSelection([], undefined, 'cut');
       return;
     }
@@ -2334,13 +2337,15 @@ export class DocumentMode {
     // fields show their text in other programs; figures are left out of plain text
     // (the paragraphs' styles fitted to what is left)
     const vis = shownOnly(sel, view);
-    const visible = vis.runs, visParas = vis.paras;
+    const visible = vis.runs, ownParas = vis.paras;
+    // (other programs get the numbers a list shows here, copied from partway down too)
+    const visParas = shownOnly({ runs: sel.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], sel.paras) }, view).paras;
     const plainRuns = visible.map((r) => (r.obj !== undefined ? { ...r, obj: undefined, text: shown.get(r.obj) ?? '' } : r));
     const plain = table ? tableTsv(table) : richToPlain({ runs: plainRuns, paras: visParas });
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
-    e.clipboardData.setData('text/html', table ? tableHtml(table) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t) : null; } }));
+    e.clipboardData.setData('text/html', table ? tableHtml(table) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t) : null; } }));
     const objects: Record<number, DocObject> = {};
     // with the structures in any table's cells
     const add = (id: number) => {
@@ -6833,7 +6838,7 @@ export class DocumentMode {
     const p = this.pickedCount;
     if (p && p.t === t && p.start === start && p.end === end && p.view === view) return p.n;
     const work = (): number | null => {
-      const text = rangeText(t.runs, [start, end], view);
+      const text = rangeText({ runs: t.runs, objects: f.t.objects }, [start, end], view);
       // a figure picked (a selection of the figure alone) is not a selection of words
       const n = text.split(OBJECT_CHAR).join('') ? countText(text).words : null;
       this.pickedCount = n === null ? null : { t, start, end, view, n };

@@ -401,7 +401,8 @@ class RtfReader {
     }
     // (input that stops inside a note or a text box keeps what was read of it)
     while (this.note) this.endNote();
-    if ((this.marks.length || this.xe.length || this.ta.length) && this.b.hasText) this.par();
+    // (a last paragraph the file ends without \\par keeps its own settings, as Word reads it)
+    if (this.b.hasText && (!this.ps.intbl || this.marks.length || this.xe.length || this.ta.length)) this.par();
     this.flushTable();
     // (the document's paper, \\paperw and the like, that \\sectd puts back; the first section's own on it)
     const paper = { ...this.b.doc.page, ...this.page };
@@ -674,11 +675,19 @@ class RtfReader {
     if (st.dest === 'skip') {
       if (w === 'bin') this.skipBin(n);
       else if (w === 'u') this.skipFallback(st.uc);
+      // (\\ucN still sets how many characters stand in for the \\u words after it in this group)
+      else if (w === 'uc') st.uc = n ?? 1;
       else if (w === 'pnlvlblt') this.setOuterList('bullet');
       else if (w === 'pnlvlbody' || w === 'pndec') this.setOuterList('number', true);
       return;
     }
-    if (st.dest === 'bkmk') return;
+    if (st.dest === 'bkmk') {
+      // (a bookmark's name: a \\u in it is its character, and what stands in for it is skipped)
+      if (w === 'uc') st.uc = n ?? 1;
+      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.chars(String.fromCharCode(code)); this.skipFallback(st.uc); }
+      else if (w === 'bin') this.skipBin(n);
+      return;
+    }
     // a style's own alignment in the stylesheet, kept for the paragraphs that name it
     // Normal's font and size (style 0, the one a paragraph with no \\sN has), which a plain header's text is shown in
     if (st.dest === 'stylesheet') {
@@ -700,6 +709,8 @@ class RtfReader {
       if (w === 'sn' && st.dest === 'sp') st.dest = 'sn';
       else if (w === 'sv' && st.dest === 'sp') st.dest = CROP_PROPS.has(this.spName.trim()) ? 'sv' : 'skip';
       else if (w === 'bin') this.skipBin(n);
+      else if (w === 'uc') st.uc = n ?? 1;
+      else if (w === 'u') this.skipFallback(st.uc);
       return;
     }
     switch (w) {
@@ -1021,6 +1032,8 @@ class RtfReader {
       case 'leveltext': this.st.dest = 'leveltxt'; this.levelText = ''; return;
       case 'levelnumbers': this.st.dest = 'skip'; return;
       case 'bin': this.skipBin(n); return;
+      case 'uc': this.st.uc = n ?? 1; return;
+      case 'u': this.skipFallback(this.st.uc); return;
     }
   }
 
@@ -1085,6 +1098,7 @@ class RtfReader {
         this.st.dest = 'text';
         return;
       case 'bin': this.skipBin(n); return;
+      case 'uc': this.st.uc = n ?? 1; return;
       case 'u': this.skipFallback(this.st.uc); return;
     }
   }
