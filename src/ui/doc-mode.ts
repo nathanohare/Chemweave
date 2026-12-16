@@ -6815,6 +6815,32 @@ export class DocumentMode {
   private words: { f: DocFile; t: DocText; view: ReviewView; text: string; n: number } | null = null;
   private wordTimer = 0;
 
+  /** The words of the selection last counted, so a caret or view change that keeps it isn't counted again. */
+  private pickedCount: { t: unknown; start: number; end: number; view: ReviewView; n: number } | null = null;
+
+  /**
+   * The number of words in the selected text, or null with nothing selected. Counted as the
+   * whole document's words are (text the markup view hides left out, a figure between words
+   * parting them), so the selection of all the text gives the same number as the document.
+   */
+  private pickedWords(f: DocFile, count: (t: string) => number): number | null {
+    const ed = f.textEd;
+    if (ed.collapsed) return null;
+    const { start, end } = ed, t = ed.t, view = f.review;
+    const p = this.pickedCount;
+    if (p && p.t === t && p.start === start && p.end === end && p.view === view) return p.n;
+    let text = '', at = 0;
+    for (const r of t.runs) {
+      if (at >= end) break;
+      const a = Math.max(start, at), b = Math.min(end, at + r.text.length);
+      if (b > a && !goneInView(r, view)) text += r.text.slice(a - at, b - at);
+      at += r.text.length;
+    }
+    const n = count(text);
+    this.pickedCount = { t, start, end, view, n };
+    return n;
+  }
+
   /** The status bar: the page the caret is on, and the words. */
   private updateStatus(): void {
     const f = this.file;
@@ -6846,7 +6872,9 @@ export class DocumentMode {
     const boxPage = !b ? undefined : b.hf ? b.hf.page : b.cell ? lay.tables.get(b.id)?.rows[b.cell.r]?.page : lay.notes.get(b.id)?.page ?? lay.objects.find((o) => o.id === b.id)?.page;
     const page = boxPage ?? lay.pages.findIndex((p) => c.line >= p.first && c.line < p.end);
     const words = this.words!.n;
-    const wordCount = `${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
+    // text selected (in the body, a text box, a note or a table cell): "12 of 340 words", as Word's status bar
+    const picked = this.pickedWords(f, count);
+    const wordCount = picked === null ? `${words.toLocaleString()} word${words === 1 ? '' : 's'}` : `${picked.toLocaleString()} of ${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
     // the views without pages have no page numbers to show
     const where = lay.pages.some((p) => p.section > 0) ? `  ·  Section ${(lay.pages[page]?.section ?? 0) + 1}` : '';
     status.textContent = continuous(f.view.kind) ? `${VIEW_LABEL[f.view.kind]}  ·  ${wordCount}` : `Page ${page + 1} of ${lay.pages.length}${where}  ·  ${wordCount}`;
