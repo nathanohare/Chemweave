@@ -19127,7 +19127,8 @@ function bondFromMenu(name: string): boolean {
   const [kind, a, b2] = name.split(':');
   doc.edit('Bond Type', () => {
     for (const b of bonds) {
-      if (kind === 'bond-line2') doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] });
+      // (a second line is a double bond's: a bond of another order has none to style)
+      if (kind === 'bond-line2') { if (b.order === 2) doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] }); }
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;
