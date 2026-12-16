@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // The status bar's word count with text selected in a document: "2 of 5 words", as Word's status
-// bar shows it (feedback issue #6), for a selection in the body and in a text box, and back to the
+// bar shows it (feedback issue #6), for a selection in the body, a text box and a table cell, and back to the
 // document's words once nothing is selected.
 import { describe, it, expect } from 'vitest';
 import { docMode, press } from './doc-mode-harness';
 import { objectRun } from '../src/document/document';
+import { countDocument } from '../src/document/word-count';
 
 const status = () => document.querySelector('#doc-status')!.textContent ?? '';
 
@@ -47,15 +48,54 @@ describe('Selected words in the status bar', () => {
     expect(status()).toContain('3 of 3 words');
   }, 60000);
 
-  it('counts a selection in a text box out of the document\'s words', async () => {
+  it('counts a selection in a text box or a table cell out of all the document\'s words, never more than all of them', async () => {
     const { dm, f } = await docMode({
-      runs: [{ text: 'Body text here ' }, objectRun(1, {})],
+      runs: [{ text: 'Body text ' }, objectRun(1, {}), objectRun(2, {})],
       paras: [{}],
-      objects: { 1: { kind: 'textbox', runs: [{ text: 'Box words go here' }], w: 200 } } as never,
+      objects: {
+        1: { kind: 'textbox', runs: [{ text: 'Box words go here' }], w: 200 },
+        2: { kind: 'table', table: { cols: [100, 100], rows: [[{ runs: [{ text: 'Benzoic acid' }] }, { runs: [{ text: 'Methanol' }] }]], head: 0 } },
+      } as never,
     });
+    const update = () => (dm as unknown as { updateStatus(): void }).updateStatus();
+    // body 2 + text box 4 + table cells 3
+    expect(status()).toMatch(/·\s+9 words$/);
     const box = f.editBox(1)!;
-    box.select(0, 9);
+    box.select(0, 17);
+    update();
+    expect(status()).toContain('4 of 9 words');
+    f.endBox();
+    const cell = f.editCell(2, 0, 0)!;
+    cell.select(0, 12);
+    update();
+    expect(status()).toContain('2 of 9 words');
+  }, 60000);
+
+  it('shows the document\'s words alone for a figure picked', async () => {
+    const { dm, f } = await docMode({
+      runs: [{ text: 'See ' }, objectRun(1, {}), { text: ' here' }],
+      paras: [{}],
+      objects: { 1: { kind: 'textbox', runs: [{ text: 'Note' }], w: 100 } } as never,
+    });
+    f.ed.select(4, 5);
     (dm as unknown as { updateStatus(): void }).updateStatus();
-    expect(status()).toContain('2 of 3 words');
+    expect(status()).toMatch(/·\s+3 words$/);
+  }, 60000);
+
+  it('counts a figure between two words as parting them, in the status bar and Review ▸ Word Count alike', async () => {
+    const { f } = await docMode({ runs: [{ text: 'ab' }, objectRun(1, {}), { text: 'cd' }], paras: [{}], objects: { 1: { kind: 'textbox', runs: [], w: 100 } } as never });
+    expect(countDocument(f.t, false).words).toBe(2);
+    f.ed.select(0, 5);
+    expect(status()).toContain('2 of 2 words');
+  }, 60000);
+
+  it('counts a long selection once the selecting stops, not on every move', async () => {
+    const { f } = await docMode({ runs: [{ text: 'word '.repeat(6000) }], paras: [{}] });
+    await new Promise((r) => setTimeout(r, 400));
+    f.ed.select(0, 25000);
+    // (meanwhile the document's words alone: nothing counted yet)
+    expect(status()).toMatch(/·\s+6,000 words$/);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(status()).toContain('5,000 of 6,000 words');
   }, 60000);
 });

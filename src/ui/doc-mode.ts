@@ -52,7 +52,8 @@ import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { countText, documentText, rangeText } from '../document/word-count';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -6817,28 +6818,36 @@ export class DocumentMode {
 
   /** The words of the selection last counted, so a caret or view change that keeps it isn't counted again. */
   private pickedCount: { t: unknown; start: number; end: number; view: ReviewView; n: number } | null = null;
+  private pickedTimer = 0;
 
   /**
-   * The number of words in the selected text, or null with nothing selected. Counted as the
-   * whole document's words are (text the markup view hides left out, a figure between words
-   * parting them), so the selection of all the text gives the same number as the document.
+   * The number of words in the selected text (in the body, a text box, a note or a table cell), or
+   * null with nothing selected, a figure picked, or text selected in a header or footer (whose words
+   * the document's count leaves out). Counted as Review ▸ Word Count counts a selection. A long
+   * selection is counted once the selecting stops, as the document's words are.
    */
-  private pickedWords(f: DocFile, count: (t: string) => number): number | null {
+  private pickedWords(f: DocFile): number | null {
     const ed = f.textEd;
-    if (ed.collapsed) return null;
+    if (ed.collapsed || f.box?.hf) return null;
     const { start, end } = ed, t = ed.t, view = f.review;
     const p = this.pickedCount;
     if (p && p.t === t && p.start === start && p.end === end && p.view === view) return p.n;
-    let text = '', at = 0;
-    for (const r of t.runs) {
-      if (at >= end) break;
-      const a = Math.max(start, at), b = Math.min(end, at + r.text.length);
-      if (b > a && !goneInView(r, view)) text += r.text.slice(a - at, b - at);
-      at += r.text.length;
-    }
-    const n = count(text);
-    this.pickedCount = { t, start, end, view, n };
-    return n;
+    const work = (): number | null => {
+      const text = rangeText(t.runs, [start, end], view);
+      // a figure picked (a selection of the figure alone) is not a selection of words
+      const n = text.split(OBJECT_CHAR).join('') ? countText(text).words : null;
+      this.pickedCount = n === null ? null : { t, start, end, view, n };
+      return n;
+    };
+    clearTimeout(this.pickedTimer);
+    if (end - start < 20000) return work();
+    this.pickedTimer = window.setTimeout(() => {
+      if (this.file !== f || typeof document === 'undefined') return;
+      work();
+      this.updateStatus();
+    }, 150);
+    // (meanwhile the last count, while a selection is being dragged longer or shorter)
+    return p?.t === t ? p.n : null;
   }
 
   /** The status bar: the page the caret is on, and the words. */
@@ -6846,9 +6855,10 @@ export class DocumentMode {
     const f = this.file;
     const status = document.querySelector<HTMLElement>('#doc-status');
     if (!f || !status) return;
-    // the text as the markup view shows it (deleted text left out in Simple Markup and No Markup, as Word Count does)
-    const shown = (): string => f.t.runs.map((r) => (goneInView(r, f.review) ? '' : r.text)).join('');
-    const count = (t: string) => t.split(/[\s￼]+/).filter((w) => /\p{L}|\p{N}/u.test(w)).length;
+    // the text as Review ▸ Word Count counts it: tables, text boxes and notes in; deleted text left
+    // out in Simple Markup and No Markup
+    const shown = (): string => documentText(f.t, true, f.review);
+    const count = (t: string) => countText(t).words;
     const w = this.words;
     if (w?.f !== f) { const text = shown(); this.words = { f, t: f.t, view: f.review, text, n: count(text) }; }
     else if (w.t !== f.t || w.view !== f.review) {
@@ -6873,7 +6883,7 @@ export class DocumentMode {
     const page = boxPage ?? lay.pages.findIndex((p) => c.line >= p.first && c.line < p.end);
     const words = this.words!.n;
     // text selected (in the body, a text box, a note or a table cell): "12 of 340 words", as Word's status bar
-    const picked = this.pickedWords(f, count);
+    const picked = this.pickedWords(f);
     const wordCount = picked === null ? `${words.toLocaleString()} word${words === 1 ? '' : 's'}` : `${picked.toLocaleString()} of ${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
     // the views without pages have no page numbers to show
     const where = lay.pages.some((p) => p.section > 0) ? `  ·  Section ${(lay.pages[page]?.section ?? 0) + 1}` : '';

@@ -26,7 +26,8 @@ const WORD = /\p{L}|\p{N}/u;
 /** The counts of a piece of plain text (figures and other objects left out). */
 export function countText(text: string): TextCounts {
   const clean = text.split(OBJECT_CHAR).join('');
-  const words = clean.split(/\s+/).filter((w) => WORD.test(w)).length;
+  // (a figure between two words parts them, as a space does)
+  const words = text.split(/[\s\uFFFC]+/).filter((w) => WORD.test(w)).length;
   const lines = clean.split('\n');
   const body = lines.join('');
   return {
@@ -52,7 +53,8 @@ function countedText(runs: TextRun[], objects: DocText['objects'], view: ReviewV
     if (view && goneInView(r, view)) continue;
     if (r.obj === undefined) { out += r.text; continue; }
     const o = objects[r.obj];
-    if (o?.kind !== 'table' || seen.has(r.obj)) continue;
+    // (a figure is kept as its mark, which parts the words either side and counts as no character)
+    if (o?.kind !== 'table' || seen.has(r.obj)) { out += OBJECT_CHAR; continue; }
     seen.add(r.obj);
     for (const row of o.table.rows) for (const c of row) out += `\n${countedText(c.runs, objects, view, seen)}\n`;
   }
@@ -66,23 +68,36 @@ function countedText(runs: TextRun[], objects: DocText['objects'], view: ReviewV
  * or No Markup, inserted text in Original) is left out, as Word's Word Count does.
  */
 export function countDocument(t: Pick<DocText, 'runs' | 'objects'>, extras: boolean, range?: [number, number], view?: ReviewView): TextCounts {
-  let out: TextCounts;
-  if (range) {
-    let text = '', at = 0;
-    for (const r of t.runs) {
-      const a = Math.max(range[0], at), b = Math.min(range[1], at + r.text.length);
-      if (b > a && !(view && goneInView(r, view))) text += r.text.slice(a - at, b - at);
-      at += r.text.length;
-    }
-    out = countText(text);
-  } else out = countText(countedText(t.runs, t.objects, view));
-  if (!extras || range) return out;
+  if (range) return countText(rangeText(t.runs, range, view));
+  return countText(documentText(t, extras, view));
+}
+
+/** The text of a range of runs as counted: text the markup view hides left out. */
+export function rangeText(runs: TextRun[], range: [number, number], view?: ReviewView): string {
+  let text = '', at = 0;
+  for (const r of runs) {
+    if (at >= range[1]) break;
+    const a = Math.max(range[0], at), b = Math.min(range[1], at + r.text.length);
+    if (b > a && !(view && goneInView(r, view))) text += r.text.slice(a - at, b - at);
+    at += r.text.length;
+  }
+  return text;
+}
+
+/**
+ * The whole document's text as Word Count counts it: its text and its tables' (each cell on
+ * lines of its own), with the text of its text boxes and notes when `extras` is on (each on a
+ * line of its own).
+ */
+export function documentText(t: Pick<DocText, 'runs' | 'objects'>, extras: boolean, view?: ReviewView): string {
+  let out = countedText(t.runs, t.objects, view);
+  if (!extras) return out;
   // (those still in the document: one whose place was deleted is gone from it, though kept until saving)
   const hidden = new Set(view ? t.runs.filter((r) => r.obj !== undefined && goneInView(r, view)).map((r) => r.obj) : []);
   for (const id of usedObjects(t)) {
     if (hidden.has(id)) continue;
     const o = t.objects[id];
-    if (o?.kind === 'textbox' || o?.kind === 'note') out = addCounts(out, countText(textOf(o.runs, view)));
+    if (o?.kind === 'textbox' || o?.kind === 'note') out += `\n${textOf(o.runs, view)}\n`;
   }
   return out;
 }
