@@ -12,12 +12,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { NICKNAMES, labelGraph } from '../src/chem/labels';
+import { NICKNAMES, labelGraph, labelGraphWithMass, labelOverValent } from '../src/chem/labels';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { writeMolFile } from '../src/io/chem-formats';
 import { countElectrons } from '../src/chem/electrons';
-import { labelTipBonds } from '../src/chem/label-tip';
+import { labelTip, labelTipBonds, labelTipJoins } from '../src/chem/label-tip';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -161,6 +161,55 @@ describe('acyloxy labels written on the left are esters, not peroxides', () => {
     expect(bad).toEqual([]);
   });
 
+  // Outside review of PR #1230. What is written before the C is read from the C and built on it as
+  // the rest of the label: a sulfonyl's S keeps its two O (MeSO2), a group in brackets before an atom
+  // is joined by its end next to that atom ((MeO)2CH by each MeO's O, (CH3CH2)2CH by each CH2), a
+  // chain link that comes first is joined by its end next to the C (the O of the last CH2CH2O),
+  // hydrogens written before an atom that the atom before has no room for are the next atom's
+  // (H3CH2C, MeOH2C), a whole-label name inside (NCN) and an S or P left between two of its valences
+  // (HSCH2 joined by its S, three bonds) are not taken, and O2C before the C stays a carboxyl. On a
+  // methyl group each is the methyl ester it names (PubChem, by CID: methyl methylsulfonylformate
+  // 13010848, methyl 2-(methylsulfonyl)acetate 2759918, methyl 2,2-dimethoxyacetate 66647, methyl
+  // 2-ethylbutanoate 69951, methyl 2-(2-methoxyethoxy)ethyl carbonate 10888474, monomethyl oxalate
+  // 425440, methyl propanoate 11124, methyl 2-methoxyacetate 80507, methyl N-cyanocarbamate 89023,
+  // methyl thioglycolate 16907, methyl 2-phosphanylacetate 17938831), with no atom flagged
+  it('reads sulfonyl, bracketed, chain-link and oxalyl groups before the C from the C', () => {
+    for (const [label, ester] of [
+      ['MeSO2CO2', 'COC(=O)S(C)(=O)=O'], ['MeS(O)2CO2', 'COC(=O)S(C)(=O)=O'], ['MeSO2CH2CO2', 'COC(=O)CS(=O)(=O)C'],
+      ['(MeO)2CHCO2', 'COC(C(=O)OC)OC'], ['(CH3CH2)2CHCO2', 'CCC(CC)C(=O)OC'], ['MeO(CH2CH2O)2CO2', 'COCCOCCOC(=O)OC'],
+      ['O2CCO2', 'COC(=O)C(=O)O'], ['H3CH2CCO2', 'CCC(=O)OC'], ['MeOH2CCO2', 'COCC(=O)OC'], ['NCNHCO2', 'COC(=O)NC#N'],
+      ['HSCH2CO2', 'COC(=O)CS'], ['H2PCH2CO2', 'COC(=O)CP'],
+    ] as const) {
+      const { doc, lab } = onMethyl(label);
+      expect([label, written(doc)]).toEqual([label, canon(ester)]);
+      expect([label, labelOverValent(label, 1)]).toEqual([label, []]);
+      expand(doc, lab);
+      expect([label, written(doc)]).toEqual([label, canon(ester)]);
+    }
+  });
+
+  // An acyloxy label whose part before the C can't be read whole (MeCHCO2, a CH short of a
+  // hydrogen; CH2CH2PhCO2, a CH2 with five bonds and one with three) is one that can't be read, and
+  // one only over a valence (Me2CO2, two methyls on the acyl C) is flagged: neither is read
+  // backwards as a peroxide with no flag, and no name meant only for a whole label (C2H4, ethylene)
+  // is taken from inside one (no source needed: counts of bonds and of flags)
+  it('leaves acyloxy labels that cannot be read whole unread or flagged, never a peroxide', () => {
+    for (const label of ['MeCHCO2', 'CH2CH2PhCO2']) expect([label, labelGraph(label, 1)]).toEqual([label, null]);
+    expect(labelOverValent('Me2CO2', 1).length).toBeGreaterThan(0);
+    for (const label of ['MeCHCO2', 'CH2CH2PhCO2', 'Me2CO2', 'C2H4ClCO2', 'NCNHCO2']) expect([label, chalcogenPairs(label, 1)]).toEqual([label, 0]);
+  });
+
+  // a mass number written before the label stays on the atom written after it, the C of CF3 in
+  // ¹³CF3CO2 (methyl trifluoroacetate, PubChem CID 9893, labelled on its CF3 carbon), not lost
+  // with the CF3 read as one abbreviation
+  it('keeps the 13C of 13CF3CO2 on the CF3 carbon', () => {
+    const g = labelGraphWithMass('CF3CO2', 13, 1)!;
+    const cf3 = g.atoms.findIndex((a, i) => a.z === 6 && g.bonds.filter((b) => (b.a === i || b.b === i) && g.atoms[b.a === i ? b.b : b.a].z === 9).length === 3);
+    expect(cf3).toBeGreaterThanOrEqual(0);
+    expect(g.atoms.map((a, i) => (a.iso ? i : -1)).filter((i) => i >= 0)).toEqual([cf3]);
+    expect(g.atoms[cf3].iso).toBe(13);
+  });
+
   // acetate on Pt joined by one O, κ¹-O (IUPAC Red Book 2005, IR-9.2.4.2, the kappa convention): one
   // X ligand, Pt(I), 11 electrons by either count (Crabtree, The Organometallic Chemistry of the
   // Transition Metals, 6th ed., section 2.4: carboxylates are X ligands when κ¹)
@@ -251,6 +300,19 @@ describe('a metal\'s one line to the Cl, Br or I of a haloalkyl label', () => {
     }
   });
 
+  // The Group Tooltip draws the halocarbon with its pair given at the Cl the line meets, Cl→*
+  // (chloromethane, PubChem CID 6327, as the ligand above), a structure the chemistry engine reads,
+  // not the CH2Cl group joined by its C
+  it('draws the tooltip of CH2Cl with the line at the Cl', () => {
+    const { doc, lab } = onePt('CH2Cl', 3);
+    const a = doc.atoms.get(lab)!;
+    const tip = labelTip(a.label!, labelTipBonds(doc, a), undefined, labelTipJoins(doc, a))!;
+    const m = RDKit.get_mol(tip.smiles);
+    expect(m).toBeTruthy();
+    m.delete();
+    expect(canon(tip.smiles)).toBe(canon('C[Cl]->*'));
+  });
+
   // A fluoroalkyl's F is no such donor (fluorocarbons hardly bind: Kulawiec and Crabtree 1990): the
   // line is the CH2F group's own, Pt–CH2F, an X ligand, Pt(I), 11 electrons (Crabtree, 6th ed., 2.4)
   it('leaves a line to the F of CH2F as the group\'s own bond', () => {
@@ -277,6 +339,27 @@ describe('a carboxylate ion written CH3CO2− on a metal gives it an O\'s pair',
       const c = countElectrons(doc, pt)[0];
       expect([label, c.oxidation, c.electrons, c.l, c.x]).toEqual([label, 0, 12, 1, 0]);
       expect([label, labelTipBonds(doc, doc.atoms.get(lab)!)]).toEqual([label, [0]]);
+      // (the Group Tooltip draws the ion giving its O⁻'s pair, a structure the chemistry engine reads)
+      const tip = labelTip(label, labelTipBonds(doc, doc.atoms.get(lab)!))!;
+      expect([label, canon(tip.smiles)]).toEqual([label, canon(ion.replace('[O-]', '[O-]->*'))]);
+    }
+  });
+});
+
+describe('a carboxylic acid label written MeCO2H on a metal gives it the OH O\'s pair, as AcOH does', () => {
+  // A carboxylic acid label with its H last (MeCO2H, CH3COOH, MeC(O)OH, PhCO2H) on a metal is the
+  // acid joined by its OH O, as AcOH is read: never a peroxide O–O. A neutral acid gives the Pt a
+  // lone pair, an L ligand: Pt(0), 12 electrons (Crabtree, The Organometallic Chemistry of the
+  // Transition Metals, 6th ed., section 2.4), with no bond counted at the label's tip. The acids:
+  // acetic acid and benzoic acid (PubChem CIDs 176, 243).
+  it('reads MeCO2H, CH3COOH, MeC(O)OH and PhCO2H on Pt as the acid joined by its O', () => {
+    for (const [label, acid] of [['MeCO2H', 'CC(=O)[OH]->[Pt]'], ['CH3COOH', 'CC(=O)[OH]->[Pt]'], ['MeC(O)OH', 'CC(=O)[OH]->[Pt]'], ['PhCO2H', 'O=C([OH]->[Pt])c1ccccc1']] as const) {
+      const { doc, pt, lab } = onePt(label);
+      expect([label, written(doc)]).toEqual([label, canon(acid)]);
+      const c = countElectrons(doc, pt)[0];
+      expect([label, c.oxidation, c.electrons, c.l, c.x]).toEqual([label, 0, 12, 1, 0]);
+      expect([label, labelTipBonds(doc, doc.atoms.get(lab)!)]).toEqual([label, [0]]);
+      expect([label, chalcogenPairs(label, 1), chalcogenPairs(label, 0)]).toEqual([label, 0, 0]);
     }
   });
 });
