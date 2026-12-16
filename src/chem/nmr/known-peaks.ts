@@ -32,7 +32,7 @@ const SOLVENT_PEAKS: Record<string, { h: string; c: string | null; water: string
 const SOLVENT_NAMES: Record<string, string[]> = {
   CDCl3: ['CDCl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'CDCl3-d'],
   'acetone-d6': ['acetone-d6', 'acetone', 'd6-acetone', '(CD3)2CO', 'CD3COCD3', '[D6]acetone'],
-  'DMSO-d6': ['DMSO-d6', 'DMSO', 'd6-DMSO', '(CD3)2SO', 'CD3SOCD3', '[D6]DMSO', 'dimethyl sulfoxide-d6', 'dimethyl sulphoxide-d6'],
+  'DMSO-d6': ['DMSO-d6', 'DMSO', 'd6-DMSO', '(CD3)2SO', 'CD3SOCD3', '[D6]DMSO', 'dimethyl sulfoxide-d6', 'dimethylsulphoxide-d6'],
   C6D6: ['C6D6', 'benzene-d6', 'd6-benzene', '[D6]benzene'],
   CD3CN: ['CD3CN', 'acetonitrile-d3', 'd3-acetonitrile', 'MeCN-d3', 'd3-MeCN', '[D3]acetonitrile'],
   CD3OD: ['CD3OD', 'methanol-d4', 'methanol-d', 'd4-methanol', 'MeOD', 'MeOD-d4', 'd4-MeOH', 'MeOH-d4', 'd4-MeOD', 'CD3OD-d4', '[D4]methanol'],
