@@ -1,0 +1,134 @@
+// Standing rule R8: chemistry values in tests come from a cited outside source, never from running
+// the code under test. Until now only the pull request template asked for it (B12), and hand-written
+// expected SMILES kept coming back wrong (#795, coordinators #701/#393/#180; #1138's 256 wrong
+// Kekulé forms). This check reads the lines a branch adds to test files and, on each line that
+// expects a SMILES or a mass (an expect, a toBe/toEqual, an expected or want value), asks for a
+// source within the eight lines above it or on the line itself: a PubChem CID, a DOI, a book, a
+// web page, "Source:"/"Ref:", or "no source needed: <why>" (for a value that is no chemistry fact,
+// such as the code's own output read back). It checks only added lines, so older tests stay as
+// they are until someone changes them.
+//   node scripts/smiles-citation-check.mjs [<base>]      (base: origin/staging)
+// Run by npm run precheck and on every pull request (.github/workflows/ci.yml, job "test sources").
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { isMain } from './is-main.mjs';
+
+/** A line that cites a source (or says why none is needed). */
+export const CITES = /\b(PubChem|CID[\s:#]*\d|CAS\b|ChemSpider|ChEBI|NIST|IUPAC|CRC|Merck Index|Reaxys|doi\b|DOI|ISBN|Miessler|Clayden|March's|Pretsch|Silverstein|textbook|Wikipedia|Source:|Sources:|Ref(?:erence)?s?[.:]|https?:\/\/|no source needed:)/i;
+
+/** A line that states what a test expects. */
+const EXPECTS = /\b(expect|toBe|toEqual|toStrictEqual|toContain|toMatch|toBeCloseTo|expected|want|wants)\b/;
+
+/** A line about a mass. */
+const MASS_WORD = /mass|m\/z|\bmz\b|\bmw\b|monoisotopic|molecular ?weight|formulaWeight/i;
+
+/** Element symbols a SMILES may write outside brackets (the organic subset) and aromatic ones. */
+const ORGANIC = /^(Cl|Br|B|C|N|O|P|S|F|I|b|c|n|o|p|s|\*)/;
+
+/**
+ * Whether `s` reads as a SMILES of at least three atoms: organic-subset atoms, bracket atoms, ring
+ * digits, bonds, branches and dots, with an upper-case or bracket atom or a ring digit (so "noon"
+ * and "cocoon" are words), and something only SMILES writes (a bond, branch, bracket, ring digit)
+ * or six or more atoms.
+ */
+export function looksLikeSmiles(s) {
+  if (s.length < 3 || s.length > 400 || !/^[A-Za-z0-9@+\-[\]()=#$\\/%.:*]+$/.test(s)) return false;
+  let atoms = 0, i = 0, upper = false, special = false;
+  while (i < s.length) {
+    const rest = s.slice(i);
+    if (rest[0] === '[') {
+      const end = rest.indexOf(']');
+      if (end < 2 || !/^\[\d*[A-Z][a-z]?|^\[\d*[bcnops]|^\[\d*se|^\[\d*as/.test(rest)) return false;
+      atoms++; upper = true; special = true; i += end + 1; continue;
+    }
+    const m = ORGANIC.exec(rest);
+    if (m) { atoms++; if (/[A-Z*]/.test(m[0][0])) upper = true; i += m[0].length; continue; }
+    if (/^%\d\d/.test(rest)) { special = upper = true; i += 3; continue; }
+    if (/^\d/.test(rest)) { if (!atoms) return false; special = upper = true; i++; continue; }
+    if (/^[-=#$\\/().:@+]/.test(rest)) { if (!atoms && rest[0] !== '(') return false; special = true; i++; continue; }
+    return false;
+  }
+  return atoms >= 3 && upper && (special || atoms >= 6);
+}
+
+/** The string literals on a line ('…', "…" and `…` with nothing interpolated). */
+export function literals(line) {
+  const out = [];
+  const re = /'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|`((?:[^`\\$]|\\.)*)`/g;
+  let m;
+  while ((m = re.exec(line))) out.push((m[1] ?? m[2] ?? m[3]).replace(/\\\\/g, '\\'));
+  return out;
+}
+
+/** What a line expects that needs a source: a SMILES, or a mass with three or more decimals. */
+export function chemistryValue(line) {
+  const code = line.replace(/\/\/.*$/, '');
+  if (!EXPECTS.test(code)) return null;
+  const smi = literals(code).find(looksLikeSmiles);
+  if (smi) return `the SMILES ${smi}`;
+  if (MASS_WORD.test(code)) { const m = /(?<![\w.])\d{1,4}\.\d{3,}(?![\w.])/.exec(code); if (m) return `the mass ${m[0]}`; }
+  return null;
+}
+
+/** Whether line `i` (0-based) of `lines` has a source on it or within the eight lines above. */
+export function cited(lines, i) {
+  for (let k = i; k >= Math.max(0, i - 8); k--) if (CITES.test(lines[k])) return true;
+  return false;
+}
+
+/** The problems in one file's new text, for the line numbers (1-based) the branch added. */
+export function problems(path, text, added) {
+  const lines = text.split('\n');
+  const out = [];
+  for (const n of added) {
+    const what = chemistryValue(lines[n - 1] ?? '');
+    if (what && !cited(lines, n - 1)) out.push(`${path}:${n}: ${what} has no source within eight lines above it (R8: a PubChem CID, DOI, book or "no source needed: <why>")`);
+  }
+  return out;
+}
+
+/** The added line numbers of each file in a unified diff with no context (git diff -U0). */
+export function addedLines(diff) {
+  const files = new Map();
+  let cur = null;
+  for (const line of diff.split('\n')) {
+    let m;
+    if ((m = /^\+\+\+ b\/(.*)$/.exec(line))) { cur = m[1]; files.set(cur, files.get(cur) ?? []); continue; }
+    if (line.startsWith('+++ ')) { cur = null; continue; }
+    if (cur && (m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line))) {
+      const start = Number(m[1]), count = m[2] === undefined ? 1 : Number(m[2]);
+      for (let k = 0; k < count; k++) files.get(cur).push(start + k);
+    }
+  }
+  return files;
+}
+
+const TEST_FILE = /^tests\/.*\.(ts|tsx|mts|js|mjs)$/;
+
+export function main(argv = process.argv.slice(2)) {
+  const base = argv[0] ?? 'origin/staging';
+  const git = (...a) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 256 << 20 });
+  try { git('rev-parse', '--verify', '-q', base); } catch { console.error(`No ${base} here: run git fetch origin staging (or name the base).`); return 2; }
+  // (the branch's own changes against where it left the base, committed or not)
+  const from = git('merge-base', base, 'HEAD').trim();
+  const diff = git('diff', '-U0', '--no-renames', '--diff-filter=AM', from, '--', 'tests/');
+  const files = addedLines(diff);
+  // (a new test file git doesn't know yet: every line of it)
+  for (const path of git('ls-files', '--others', '--exclude-standard', '--', 'tests/').split('\n').filter(Boolean)) {
+    if (TEST_FILE.test(path) && !files.has(path)) files.set(path, readFileSync(path, 'utf8').split('\n').map((_, i) => i + 1));
+  }
+  const out = [];
+  for (const [path, added] of files) {
+    if (!TEST_FILE.test(path) || !added.length) continue;
+    if (!existsSync(path)) continue;
+    out.push(...problems(path, readFileSync(path, 'utf8'), added));
+  }
+  if (out.length) {
+    console.log(`R8: ${out.length} expected chemistry value${out.length === 1 ? '' : 's'} without a source:\n  ${out.join('\n  ')}`);
+    return 1;
+  }
+  console.log('R8: every expected SMILES and mass this branch adds to the tests has a source.');
+  return 0;
+}
+
+if (isMain(import.meta.url)) process.exitCode = main();

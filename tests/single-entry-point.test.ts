@@ -68,7 +68,84 @@ export const RULES: EntryRule[] = [
     known: {},
     why: 'an atom of a drawing is read with its bonds there: a carbonyl written OC on a metal was read through its oxygen, and Map Atoms and the animation must read every atom the same way (#471)',
   },
+  {
+    use: 'ionCharge',
+    home: 'src/chem/species.ts',
+    raw: 'atomCharge',
+    scope: ['src/'],
+    owners: ['src/label-charge.ts', 'src/chem/species.ts'],
+    // (warnings.ts: a plain ring carbon's charge, where the two agree; it came in with #1181 while this check was being written)
+    known: { 'src/chem/aromatic.ts': 1, 'src/chem/warnings.ts': 1, 'src/io/chem-formats.ts': 1 },
+    why: "an atom's charge is read in many places, and a contracted label's group (BF4−) or a label's written charge (NMe3+) was missed by each new one: salts split or merged wrongly (#1153, #1165)",
+  },
+  {
+    use: 'labelJoinAt',
+    home: 'src/chem/labels.ts',
+    raw: 'labelAtomAt',
+    scope: ['src/'],
+    owners: ['src/chem/labels.ts'],
+    known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/molfile.ts': 1 },
+    why: 'which atom of a label a bond joins, and whether a line from a metal is a lone pair given to it, was read one way by the writer and another by the reader and the H count (#1133, #1168)',
+  },
 ];
+
+/**
+ * A raw form that is no single function: a way of writing a job that a helper does better, counted in
+ * the files where it may appear. As with RULES, a file may not gain one and a file that loses one
+ * must lower its number in `known`.
+ */
+export interface RawForm {
+  /** The helper to use instead. */
+  use: string;
+  /** What is counted, for the message. */
+  what: string;
+  /** Where the form is counted: path prefixes. */
+  scope: string[];
+  /** Whether a call is the raw form (the call's own text, comments left out by the parser). */
+  isRaw: (call: ts.CallExpression, sf: ts.SourceFile) => boolean;
+  /** Raw forms there were when the check began, per file (they may only go down). */
+  known: Record<string, number>;
+  why: string;
+}
+
+const calleeText = (c: ts.CallExpression, sf: ts.SourceFile): string => c.expression.getText(sf).replace(/\s+/g, '');
+
+export const RAW_FORMS: RawForm[] = [
+  {
+    use: 'drawnAtomIds (src/editor/frames.ts)',
+    what: 'doc.atoms.keys() or doc.atoms.values() taken as "every structure"',
+    scope: ['src/main.ts'],
+    isRaw: (c, sf) => /^doc\.atoms\.(keys|values)$/.test(calleeText(c, sf)),
+    known: { 'src/main.ts': 8 },
+    why: "a command with nothing picked works on what is drawn: every atom took in a hidden figure's and a hidden PowerPoint object's (#1154, #1165)",
+  },
+  {
+    use: 'writeDocx with a warn sink (src/io/docx-write.ts)',
+    what: 'writeDocx called without a warn function in its second argument',
+    scope: ['src/'],
+    isRaw: (c, sf) => /(^|\.)writeDocx$/.test(calleeText(c, sf)) && !/\bwarn\b/.test(c.arguments[1]?.getText(sf) ?? ''),
+    // (main.ts: the debugging hook window.__app.docxBytes)
+    known: { 'src/main.ts': 1 },
+    why: 'what Word export leaves out (notes, comments it cannot write) must reach the person: a call without a warn sink drops it silently (#1158)',
+  },
+];
+
+/** Raw forms per file, read with the TypeScript parser so comments and strings never count. */
+const parsed = new WeakMap<{ path: string; code: string }, ts.SourceFile>();
+export function rawFormCounts(form: RawForm, files: { path: string; code: string }[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const f of files) {
+    if (!form.scope.some((s) => f.path.startsWith(s))) continue;
+    // (each file parsed once for every form)
+    let sf = parsed.get(f);
+    if (!sf) { sf = ts.createSourceFile(f.path, f.code, ts.ScriptTarget.Latest, true, f.path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS); parsed.set(f, sf); }
+    let n = 0;
+    const visit = (node: ts.Node): void => { if (ts.isCallExpression(node) && form.isRaw(node, sf)) n++; ts.forEachChild(node, visit); };
+    visit(sf);
+    if (n) out[f.path] = n;
+  }
+  return out;
+}
 
 function walk(dir: string, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
@@ -142,6 +219,12 @@ describe('one way in (single entry points)', () => {
     });
   }
 
+  for (const form of RAW_FORMS) {
+    it(`${form.use} is used, not ${form.what}`, () => {
+      expect(problems({ use: form.use, raw: form.what, known: form.known, why: form.why } as EntryRule, rawFormCounts(form, files))).toEqual([]);
+    }, 60_000);
+  }
+
   it("each rule's files exist and export the functions it names", () => {
     const exports = (path: string, name: string): boolean =>
       existsSync(join(ROOT, path)) && readFileSync(join(ROOT, path), 'utf8').split('\n').some((l) => l.startsWith(`export function ${name}(`) || l.startsWith(`export async function ${name}(`));
@@ -166,6 +249,14 @@ describe('one way in (single entry points)', () => {
     expect(p).toHaveLength(2);
     expect(p[0]).toContain('src/new.ts has 1 use(s) of raw');
     expect(p[1]).toContain('src/old.ts now has 1 use(s) of raw, not 2');
+  });
+
+  it('counts a raw form by its call, not in comments or strings, and only in its scope', () => {
+    const form = RAW_FORMS[0];
+    const code = "const a = [...doc.atoms.keys()]; // doc.atoms.keys()\nconst s = 'doc.atoms.values()'; doc.atoms.values(); other.atoms.keys(); doc.atoms.get(1);";
+    expect(rawFormCounts(form, [{ path: 'src/main.ts', code }, { path: 'src/other.ts', code }])).toEqual({ 'src/main.ts': 2 });
+    const docx = RAW_FORMS[1];
+    expect(rawFormCounts(docx, [{ path: 'src/a.ts', code: "writeDocx(t, deps); (await import('./x')).writeDocx(t, { ...d, warn }); writeDocx(t, { ...d, warn: (n) => n });" }])).toEqual({ 'src/a.ts': 1 });
   });
 
   it('counts a function passed on or imported under another name, and not its own declaration', () => {

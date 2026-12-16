@@ -1,0 +1,89 @@
+// The shared case matrix and budget helpers (tests/matrix.ts), and one matrix put to work: atom
+// label layout across labels, attach sides, partner bonds, turns and flips.
+import { describe, expect, it } from 'vitest';
+import { ATTACH, BOND_DISPLAYS, FLIPS, LABELS, PARTNERS, RING_MIXES, ROTATIONS, UI_SIZES, caseName, cases, countCalls, manySmall, overBudget, resultSize, scalesLinearly, turn } from './matrix';
+import { labelSpec, layoutLabel, type LabelBond } from '../src/chem/labels';
+
+describe('case matrix', () => {
+  it('makes every combination, first axis slowest', () => {
+    expect(cases({ a: [1, 2], b: ['x', 'y', 'z'] })).toEqual([
+      { a: 1, b: 'x' }, { a: 1, b: 'y' }, { a: 1, b: 'z' },
+      { a: 2, b: 'x' }, { a: 2, b: 'y' }, { a: 2, b: 'z' },
+    ]);
+    expect(() => cases({ a: [1], b: [] })).toThrow(/axis "b" has no values/);
+    expect(caseName({ label: 'OMe', attach: ATTACH[1], n: 2 })).toBe('label=OMe attach=left n=2');
+  });
+
+  it('has the neighbours the repeat bugs missed', () => {
+    expect(BOND_DISPLAYS).toEqual(expect.arrayContaining(['solid', 'dative', 'ionic', 'hydrogen']));
+    expect(ROTATIONS).toEqual([0, 30, 90, 180]);
+    expect(FLIPS).toContain('horizontal');
+    expect(UI_SIZES.map((s) => s.name)).toEqual(['100%', 'Touch Mode', '250%', 'Touch Mode at 250%']);
+    expect(RING_MIXES.some((r) => r.ring.every((e) => e === 'C'))).toBe(true);
+    expect(RING_MIXES.filter((r) => r.ring.some((e) => e !== 'C')).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('turns and flips points', () => {
+    const near = (p: { x: number; y: number }, x: number, y: number) => { expect(p.x).toBeCloseTo(x, 9); expect(p.y).toBeCloseTo(y, 9); };
+    near(turn({ x: 1, y: 0 }, 90), 0, -1); // a quarter turn counterclockwise on paper (y down) points up
+    near(turn({ x: 1, y: 0 }, 180), -1, 0);
+    near(turn({ x: 1, y: 0 }, 0, 'horizontal'), -1, 0);
+    near(turn({ x: 0, y: 1 }, 0, 'vertical'), 0, -1);
+  });
+});
+
+describe('budget helpers', () => {
+  it('measures result size and counts work', () => {
+    expect(resultSize('abc')).toBe(3);
+    expect(resultSize(new Uint8Array(5))).toBe(5);
+    expect(resultSize({ a: 1 })).toBe(7);
+    const o = { f: (x: number) => x + 1 };
+    expect(countCalls(o, 'f', () => { o.f(1); o.f(2); })).toBe(2);
+    expect(o.f(1)).toBe(2); // put back
+    expect(overBudget(() => 'x'.repeat(10), { size: 5 }).problems).toEqual(['gave a result of size 10 (budget 5)']);
+    expect(overBudget(() => 'x', { size: 5, ms: 10_000 }).problems).toEqual([]);
+    expect(manySmall(3, (i) => i * 2)).toEqual([0, 2, 4]);
+  });
+
+  it('tells linear work from work over everything for each thing', () => {
+    expect(scalesLinearly((n) => n, 10, 1000).ok).toBe(true);
+    expect(scalesLinearly((n) => n * n, 10, 1000).ok).toBe(false);
+  });
+});
+
+describe('atom label layout across the matrix', () => {
+  // a stand-in for the font: every character 0.6 em wide (the layout's logic, not the font, is under test)
+  const font = { measure: (t: string, s: number) => t.length * s * 0.6 };
+  const measure = (t: string, s: number) => font.measure(t, s);
+  /** The bonds round the atom: the one it is attached by, and its partners spread round the other way. */
+  const bonds = (attach: { x: number; y: number }, partners: number, deg: number, flip: typeof FLIPS[number]): LabelBond[] => {
+    const dirs = [attach, ...Array.from({ length: partners }, (_, i) => {
+      const a = Math.atan2(attach.y, attach.x) + ((i + 1) * 2 * Math.PI) / (partners + 1);
+      return { x: Math.cos(a), y: Math.sin(a) };
+    })];
+    return dirs.map((d) => ({ ...turn(d, deg, flip), len: 30 }));
+  };
+
+  it('lays out every label on every side, turned and flipped, as finite boxes round the atom', () => {
+    const problems: string[] = [];
+    for (const c of cases({ label: LABELS, attach: ATTACH, partners: PARTNERS, deg: ROTATIONS, flip: FLIPS })) {
+      const spec = labelSpec(6, c.label, 0, 0, 1 + c.partners, 1 + c.partners)!;
+      const lay = layoutLabel(spec, bonds(c.attach, c.partners, c.deg, c.flip), 10, measure);
+      const bad = !lay.runs.length || !lay.boxes.length
+        || lay.boxes.some((b) => ![b.x1, b.y1, b.x2, b.y2].every(Number.isFinite) || b.x1 > b.x2 || b.y1 > b.y2 || b.x2 - b.x1 > 500 || b.y2 - b.y1 > 500);
+      if (bad) problems.push(caseName(c));
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('measures text in step with the number of labels (many small labels)', () => {
+    const work = (n: number) => countCalls(font, 'measure', () => {
+      for (const label of manySmall(n, (i) => LABELS[i % LABELS.length])) {
+        layoutLabel(labelSpec(6, label, 0, 0, 1, 1)!, [{ x: 1, y: 0, len: 30 }], 10, measure);
+      }
+    });
+    expect(work(20)).toBeGreaterThan(0);
+    const r = scalesLinearly(work, 20, 2000);
+    expect(r.ok, `measure calls grew ${r.ratio.toFixed(0)}× for 100× the labels (allowed ${r.allowed}×)`).toBe(true);
+  });
+});

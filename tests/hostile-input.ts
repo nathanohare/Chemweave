@@ -20,6 +20,12 @@ export interface Variant { name: string; text: string }
 /** How one variant ended: 'ok' (returned something), 'ok: nothing read' (null or an empty list), 'refused: <message>' (the reader's own Error), or a problem. */
 export interface Outcome { name: string; ms: number; result: string }
 
+/**
+ * A number given to an angle, sweep, rotation, step or length, in XML attributes (AngularSize="90"),
+ * key = value and "key": value forms; group 1 is everything up to the number, group 2 any quote.
+ */
+const ANGLE_ATTR = /\b((?:[\w:]*?(?:[Aa]ng(?:le|ular\w*)?|[Ss]weep|[Rr]ot(?:ation)?|[Ss]tep|[Ll]ength|swAng|stAng|adj\d*)\w*["']?)\s*[=:]\s*)(["']?)-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/g;
+
 /** The most cut points tried, spread evenly over the sample's lines (every line of a sample up to 40 lines). */
 const MAX_CUTS = 40;
 
@@ -43,6 +49,13 @@ export function hostileVariants(sample: string, o: { nest?: (depth: number) => s
   out.push({ name: 'negative numbers', text: sample.replace(/\b\d+\b/g, '-1') });
   out.push({ name: 'numbers with gaps', text: sample.replace(/\b\d+\b/g, (d) => String(Number(d) * 1000 + 7)) });
   out.push({ name: 'not numbers', text: sample.replace(/\b\d+(\.\d+)?\b/g, 'NaN') });
+  // numbers no drawing holds: an arc or angle past many turns, Infinity, and lengths next to nothing.
+  // Huge, NaN or Infinity angles hung the app three times (#1163, #1165, #1166) and a tiny bond length
+  // made a loop step 1e13 times; "huge numbers" above only replaces whole numbers.
+  out.push({ name: 'huge decimals', text: sample.replace(/(?<![\w.])-?\d+\.\d+(?![\w.])/g, '1e300') });
+  out.push({ name: 'Infinity for decimals', text: sample.replace(/(?<![\w.])-?\d+\.\d+(?![\w.])/g, 'Infinity') });
+  out.push({ name: 'tiny decimals', text: sample.replace(/(?<![\w.])(-?)\d+\.\d+(?![\w.])/g, '$11e-300') });
+  out.push({ name: 'angles and steps past many turns', text: sample.replace(ANGLE_ATTR, (_m, name: string, q: string) => `${name}${q}1e15`) });
   out.push({ name: 'NUL and stray bytes', text: sample.replace(/\n/g, '\0\n').replace(/ /g, '� ') });
   out.push({ name: 'Windows line ends', text: sample.replace(/\n/g, '\r\n') });
   // huge: the sample many times over (about 2 MB), one very long line, a long run of digits

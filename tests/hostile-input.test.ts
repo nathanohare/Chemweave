@@ -7,7 +7,7 @@
 // KNOWN_PROBLEMS holds what the harness found the day it began; it only shrinks. See
 // docs/developers.md, Rules for changes ("Hostile input").
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { hostileProblems, hostileVariants, runHostile } from './hostile-input';
 
@@ -209,9 +209,20 @@ describe('hostile input', () => {
       .toEqual(['src/a.ts#readA', 'src/a.ts#readB', 'src/a.ts#parseC', 'src/a.ts#readD']);
   });
 
+  it('makes the decimal and angle variants (#1163, #1165, #1166)', () => {
+    const sample = '<a:arc stAng="5400000" swAng="-90" wR="3"/> <b AngularSize="1.5" BondLength="14.4"/> {"rotation": 30, "x": 2.25}';
+    const v = Object.fromEntries(hostileVariants(sample).map((x) => [x.name, x.text]));
+    expect(v['angles and steps past many turns']).toBe('<a:arc stAng="1e15" swAng="1e15" wR="3"/> <b AngularSize="1e15" BondLength="1e15"/> {"rotation": 1e15, "x": 2.25}');
+    expect(v['huge decimals']).toBe(sample.replace('1.5', '1e300').replace('14.4', '1e300').replace('2.25', '1e300'));
+    expect(v['Infinity for decimals']).toContain('AngularSize="Infinity"');
+    expect(v['tiny decimals']).toContain('"x": 1e-300');
+  });
+
   for (const r of READERS) {
     it(`${r.fn}${r.name ? ` (${r.name})` : ''} (${r.entry}) survives hostile input`, async () => {
       const outcomes = await runHostile(r.entry, r.fn, hostileVariants(r.sample, { nest: r.nest, depth: r.depth, grow: r.grow, growTo: r.growTo, bigBytes: r.bigBytes }), undefined, r.args);
+      // scripts/apply-outside-patch.mjs reads each reader's outcomes before and after a patch
+      if (process.env.HOSTILE_OUTCOMES) appendFileSync(process.env.HOSTILE_OUTCOMES, `${JSON.stringify({ reader: `${r.entry}#${r.fn}${r.name ? ` (${r.name})` : ''}`, outcomes: outcomes.map((o) => ({ name: o.name, result: o.result.replace(/\(\d+ ms\)/, '(slow)') })) })}\n`);
       // the good sample is read (so the cut and lying versions start from a real file)
       expect(outcomes[0]).toMatchObject({ name: 'the sample', result: 'ok' });
       const known = KNOWN_PROBLEMS[r.fn] ?? [];
