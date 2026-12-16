@@ -96,7 +96,8 @@ describe('PowerPoint ▸ a table cell with a slide link keeps its formatting on 
     const model = tags.match(/val="(\{&quot;v&quot;:1,&quot;key&quot;[^"]*)"/);
     expect(model).not.toBeNull();
     const saved = JSON.parse(unescapeXml(model![1])) as { pt?: string };
-    const now = slideTablePrint(tbl, (rid) => r.rels(slide).get(rid)?.target).text;
+    // (this build's print leaves the links out: they are put back on the cells when read)
+    const now = slideTablePrint(tbl).text;
     expect(TAG.table).toBeTruthy();
     expect(saved.pt).toBe(now);
   });

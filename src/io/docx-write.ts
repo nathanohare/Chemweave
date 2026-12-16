@@ -517,8 +517,16 @@ class DocxWriter {
       }
     };
     walk(objectsInText(t.runs));
+    // (a name a paragraph keeps as its own bookmark, one a link goes to, is not given to a caption's as well: a count before the number then, as rtf.ts has it)
+    const kept = new Set<string>();
+    for (const ps of t.paras ?? []) for (const m of ps.marks ?? []) kept.add(m.toLowerCase());
+    const refName = (id: number): string => {
+      let name = `_Ref${100000000 + id}`;
+      for (let k = 1; kept.has(name.toLowerCase()); k++) name = `_Ref${k}${100000000 + id}`;
+      return name;
+    };
     for (const o of Object.values(t.objects)) {
-      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, `_Ref${100000000 + o.target}`);
+      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, refName(o.target));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
     // (kept even when empty while citations are in the text, so they open again as citations)
@@ -532,7 +540,7 @@ class DocxWriter {
     for (const id of compoundSeqs(t)) {
       const o = t.objects[id];
       if (o?.kind !== 'seq' || !o.si || !Object.keys(o.si).length) continue;
-      const name = this.bookmarks.get(id) ?? `_Ref${100000000 + id}`;
+      const name = this.bookmarks.get(id) ?? refName(id);
       this.bookmarks.set(id, name);
       (this.model.siLinks ??= {})[name] = o.si;
     }

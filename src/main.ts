@@ -18220,7 +18220,10 @@ async function refreshDescriptors(): Promise<void> {
         const { sig, current } = descriptorSigNow(doc, a, atoms, editor.measure(), groups);
         if (!atoms.size || current) continue;
         const drawing = doc.contentsKey;
-        if (descriptorFailed.get(drawing)?.get(c.id) === sig) continue;
+        // (remembered with what the caption shows, so a property turned on again, after all of them were
+        // turned off and nothing was left to show, is worked out rather than skipped until the structure changes)
+        const failKey = `${sig}\u0000${(a.show ?? newDescriptors()).join(',')}\u0000${a.adduct ?? adductSel.value}`;
+        if (descriptorFailed.get(drawing)?.get(c.id) === failKey) continue;
         const version = doc.version;
         const { r, refused, ex } = await weighed(atoms, groups);
         const name = (a.show ?? newDescriptors()).includes('name') ? await descriptorName(ex, r) : null;
@@ -18231,7 +18234,7 @@ async function refreshDescriptors(): Promise<void> {
           // (only an answer from the engine is remembered: one not loaded yet, or stopped, is asked again)
           if (!refused) continue;
           const tried = descriptorFailed.get(drawing) ?? new Map<number, string>();
-          tried.set(c.id, sig);
+          tried.set(c.id, failKey);
           descriptorFailed.set(drawing, tried);
           continue;
         }
@@ -18241,7 +18244,7 @@ async function refreshDescriptors(): Promise<void> {
         // last text rather than going blank, and isn't asked again until the structure changes)
         if (!runs.some((x) => x.text.trim())) {
           const tried = descriptorFailed.get(drawing) ?? new Map<number, string>();
-          tried.set(c.id, sig);
+          tried.set(c.id, failKey);
           descriptorFailed.set(drawing, tried);
           continue;
         }

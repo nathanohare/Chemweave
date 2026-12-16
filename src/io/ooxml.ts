@@ -162,13 +162,6 @@ export class Package {
     return this.rels.get(from)?.find((r) => r.id === id)?.target;
   }
 
-  /** Where relationship `id` of part `from` goes, as the reader finds it (a part's target as a package path, a web address as it is). */
-  resolvedTargetOf(from: string, id: string): string | undefined {
-    const key = this.byKey.get(partKey(from)) ?? this.relFrom.get(partKey(from)) ?? from;
-    const r = this.rels.get(key)?.find((x) => x.id === id);
-    return r ? (r.external ? r.target : resolvePath(from || 'x', r.target)) : undefined;
-  }
-
   has(path: string): boolean {
     return this.byKey.has(partKey(path));
   }
