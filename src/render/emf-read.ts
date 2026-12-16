@@ -123,17 +123,24 @@ type Bitmap = { kind: 'rgba'; w: number; h: number; rgba: Uint8Array; /** Its ro
 /**
  * How many pixels a device-independent bitmap holds: what its header says, or, for a JPEG or PNG
  * inside it (BI_JPEG, BI_PNG), what that picture's own header says, which is what is decoded when it
- * is drawn (a damaged or hostile file can give a small bitmap header to a huge picture).
+ * is drawn (a damaged or hostile file can give a small bitmap header to a huge picture). Null for a
+ * JPEG or PNG that isn't one (the browser decodes it by its own bytes, whatever the header names)
+ * or whose size can't be read: it isn't drawn, as EMF+ bitmaps of no readable size aren't (emf-plus.ts).
  */
-function dibPixels(bmi: Uint8Array, bits: Uint8Array): number {
+function dibPixels(bmi: Uint8Array, bits: Uint8Array): number | null {
   if (bmi.length < 12) return 0;
   const dv = new DataView(bmi.buffer, bmi.byteOffset, bmi.byteLength);
   if (dv.getUint32(0, true) === 12) return dv.getUint16(4, true) * Math.abs(dv.getInt16(6, true));
   const said = bmi.length < 16 ? 0 : Math.abs(dv.getInt32(4, true) * dv.getInt32(8, true));
   const comp = bmi.length >= 20 ? dv.getUint32(16, true) : 0;
   if (comp !== 4 && comp !== 5) return said;
-  const size = rasterSize(bits, comp === 4 ? 'image/jpeg' : 'image/png');
-  return size ? Math.max(said, size.w * size.h) : said;
+  // (the file's own first bytes: a PNG's signature, PNG specification 5.2; a JPEG's SOI marker and the
+  // next marker's FF, ITU T.81 B.1.1.2 and B.2.1)
+  const is = comp === 5
+    ? bits.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => bits[i] === v)
+    : bits.length >= 3 && bits[0] === 0xff && bits[1] === 0xd8 && bits[2] === 0xff;
+  const size = is ? rasterSize(bits, comp === 4 ? 'image/jpeg' : 'image/png') : null;
+  return size ? Math.max(said, size.w * size.h) : null;
 }
 
 /**
@@ -504,7 +511,8 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     }
     if (bmiOff + bmiSize > size || bitsOff + bitsSize > size) return;
     const bmi = bytes.subarray(off + bmiOff, off + bmiOff + bmiSize), bits = bytes.subarray(off + bitsOff, off + bitsOff + bitsSize);
-    if ((pixels += dibPixels(bmi, bits)) > 50e6) return;
+    const n = dibPixels(bmi, bits);
+    if (n === null || (pixels += n) > 50e6) return;
     const dib = decodeDib(bmi, bits, !!blend?.perPixel);
     if (!dib) return;
     let href: string;

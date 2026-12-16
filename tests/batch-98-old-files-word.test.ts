@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, type DocxDeps } from '../src/io/docx';
 import { writeDocumentFile, documentSaveNote } from '../src/io/doc-files';
+import { hasChangesAnywhere } from '../src/document/revisions';
 import { newDocument, paraFromStyle, runStyleOf, OBJECT_CHAR, type DocObject, type DocText } from '../src/document/document';
 import { Doc } from '../src/model';
 
@@ -89,11 +90,26 @@ describe('saved as RTF with tracked changes', () => {
     const rtf = new TextDecoder().decode(await writeDocumentFile(t, 'x.rtf', { async picture() { return null; }, async svgToPng() { return PNG; } }));
     // (RTF's revision mark for deleted text, \\deleted: RTF Specification 1.9.1, "Revision marks")
     expect(rtf).toMatch(/\\deleted[^}]*deleted/);
-    const note = documentSaveNote('x.rtf');
+    const note = documentSaveNote('x.rtf', hasChangesAnywhere(t));
     expect(note).not.toMatch(/and tracked changes are saved accepted/);
     expect(note).toMatch(/deleted text is still in the file/);
     // (OpenDocument accepts them all, and says so)
-    expect(documentSaveNote('x.odt')).toMatch(/tracked changes are saved accepted/);
+    expect(documentSaveNote('x.odt', hasChangesAnywhere(t))).toMatch(/tracked changes are saved accepted/);
+  });
+
+  it('a document with no tracked changes gets the shorter message, saying nothing of them', () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const plain: DocText = { ...d, runs: [{ ...N, text: 'Kept' }], paras: [paraFromStyle(d.styles.Normal, {})] };
+    expect(hasChangesAnywhere(plain)).toBe(false);
+    for (const name of ['x.rtf', 'x.odt']) {
+      const note = documentSaveNote(name, hasChangesAnywhere(plain));
+      expect(note).toMatch(/any structures are kept as pictures/);
+      expect(note).not.toMatch(/tracked/);
+    }
+    // a tracked change in a header counts
+    const inHeader: DocText = { ...plain, hf: { ...d.hf, bodies: { header: { runs: [{ ...N, text: 'x', rev: 'ins|Researcher|2026-01-05T09:00:00Z' }], paras: [paraFromStyle(d.styles.Normal, {})] } } } as DocText['hf'] };
+    expect(hasChangesAnywhere(inHeader)).toBe(true);
   });
 });
 

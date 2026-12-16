@@ -48,7 +48,8 @@ function svgImage(item: ImageItem): string {
 /**
  * The items with each cropped picture cut down to the part shown, for an SVG file someone else
  * gets: SVG crops with a clip, which leaves the whole picture in the file for anyone to uncrop.
- * A cropped picture whose pixels can't be read is left out (`missed`), rather than written whole.
+ * A cropped picture whose pixels can't be read, or that is too big to cut, is left out (`missed`), rather
+ * than written whole.
  */
 export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>): Promise<{ items: Item[]; missed: number }> {
   let missed = 0;
@@ -57,14 +58,22 @@ export async function cropPicturesForSvg(items: Item[], pixels: (src: string) =>
     const c = it.kind === 'image' ? it.crop : undefined;
     if (it.kind !== 'image' || !c || !(c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) { out.push(it); continue; }
     const px = await pixels(it.src).catch(() => null);
-    // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
-    // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
-    const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
-    if (!got) { missed++; continue; }
-    const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
-    let bin = '';
-    for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
-    const rest: ImageItem = { ...it, src: `data:image/png;base64,${btoa(bin)}` };
+    // (one too big to cut or to write as a PNG, past what the browser can hold, is left out too, never
+    // the whole printout or file lost for it)
+    let src: string | null = null;
+    try {
+      // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
+      // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
+      const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
+      if (got) {
+        const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
+        let bin = '';
+        for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
+        src = `data:image/png;base64,${btoa(bin)}`;
+      }
+    } catch { src = null; }
+    if (!src) { missed++; continue; }
+    const rest: ImageItem = { ...it, src };
     delete rest.crop;
     delete rest.px;
     out.push(rest);

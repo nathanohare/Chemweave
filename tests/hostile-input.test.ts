@@ -52,6 +52,8 @@ const CSV = 'name,m/z\nethanol,47.0491\n"a, quoted ""cell"" here",48.0525\n';
 const TSV = 'name\tm/z\nethanol\t47.0491\nmethanol\t33.0335\n';
 const HTML_TABLE = '<table>\n<tr><td>name</td><td>m/z</td></tr>\n<tr><td>ethanol</td><td>47.0491</td></tr>\n</table>';
 const PEAKS = '1H NMR (400 MHz, CDCl3) δ 3.69 (q, J = 7.0 Hz, 2H), 1.22 (t, J = 7.0 Hz, 3H). 13C NMR (101 MHz, CDCl3) δ 58.3, 18.4.';
+// an SVG declaring its namespace as an entity, as drawing programs write them (written here by hand)
+const SVG_ENTITIES = '<?xml version="1.0"?>\n<!DOCTYPE svg [\n<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n<!ATTLIST svg id CDATA #IMPLIED>\n]>\n<svg xmlns="&ns_svg;" width="10" height="10">\n<rect width="4" height="2"/>\n<text>&#169; Example Lab</text>\n</svg>\n';
 const FORMULA = 'SUM(A1:B2)*2+IF(C1>0,AVERAGE(D1:D9),-1)&"text"';
 
 /** A chain of n carbons with 2-D places, as a molfile (V2000 counts hold up to 999 atoms). */
@@ -90,6 +92,8 @@ export const READERS: Reader[] = [
   { entry: 'src/io/chem-formats.ts', fn: 'readKet', sample: KET, nest: jsonNest, grow: ketOf },
   { entry: 'src/io/chem-formats.ts', fn: 'readChemDoodleJson', sample: CDJSON, nest: jsonNest, grow: cdjsonOf },
   { entry: 'src/io/cml.ts', fn: 'readCml', sample: CML, nest: xmlNest, depth: XML_DEPTH, grow: cmlOf },
+  // (an SVG's DOCTYPE read by hand, withSvgEntities, before the browser's parser)
+  { entry: 'src/io/xml.ts', fn: 'parseSvgText', sample: SVG_ENTITIES },
   { entry: 'src/io/sheet-files.ts', fn: 'readSdRecords', sample: SDF },
   { entry: 'src/io/sheet-files.ts', fn: 'readSdf', sample: SDF, args: ['Sheet1'] },
   { entry: 'src/io/sheet-files.ts', fn: 'parseSdf', sample: SDF },
@@ -139,7 +143,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/io/workspace-file.ts#parseWorkspace', 'src/keep/shared.ts#parseLock', 'src/keep/restart.ts#parseRestart', 'src/keep/recovery.ts#parseSession',
   ],
   'a reply from a web service or an AI model': ['src/chem/names.ts#parseReply', 'src/ai/assistant.ts#parseAnswer', 'src/recognise/reader.ts#parseAiAnswer'],
-  'wraps another registered reader or the browser parser': ['src/document/references.ts#parseReferenceText', 'src/si/ms-read.ts#parseXml', 'src/io/xml.ts#parseNoDoctype', 'src/io/xml.ts#parseSvgText'],
+  'wraps another registered reader or the browser parser': ['src/document/references.ts#parseReferenceText', 'src/si/ms-read.ts#parseXml', 'src/io/xml.ts#parseNoDoctype'],
   'one piece of an SI paragraph, already cut from the file': [
     'src/si/si-import.ts#parseHrms', 'src/si/si-import.ts#parseIr', 'src/si/si-import.ts#parseRf', 'src/si/si-import.ts#parseYield', 'src/si/si-import.ts#parseMp',
     'src/si/si-import.ts#parseRotation', 'src/si/si-import.ts#parseEa', 'src/si/si-import.ts#parseDr', 'src/si/si-import.ts#parseEe', 'src/si/si-import.ts#parseCcdc',

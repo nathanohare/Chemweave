@@ -61,7 +61,8 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
-import { printSheet, previewPages, PrintedSheet } from './sheet-print';
+import { printSheet, previewPages, PrintedSheet, cropSheetPictures } from './sheet-print';
+import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
 import type { IssuePlace } from '../accessibility';
@@ -2438,7 +2439,7 @@ export class SheetMode {
   }
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
-  printedSheet(opts: { selection: boolean; ignoreArea: boolean; file: string }): PrintedSheet | null {
+  printedSheet(opts: { selection: boolean; ignoreArea: boolean; file: string; objects?: SheetObject[] }): PrintedSheet | null {
     const v = this.view, s = v.sheet, wb = this.book;
     if (!s || !wb) return null;
     v.commitEdit();
@@ -2452,7 +2453,12 @@ export class SheetMode {
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => v.rowHeight(m.r1 + i)).reduce((a, b) => a + b, 0) : v.rowHeight(r);
         return this.cellHtml(sh, r, c, true, { w, h });
       },
-    }, { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file });
+    }, { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: opts.file, ...(opts.objects ? { objects: opts.objects } : {}) });
+  }
+
+  /** The sheet's objects with its cropped pictures cut down to the part shown, for File ▸ Print (sheet-print.ts cropSheetPictures). */
+  async printedObjects(pixels: (src: string) => Promise<EmfPixels | null>): Promise<{ objects: SheetObject[]; missed: number }> {
+    return cropSheetPictures(this.view.sheet?.objects ?? [], pixels);
   }
 
   /** Split view's Insert: a drawing into the selected cell, as pasting one would. */

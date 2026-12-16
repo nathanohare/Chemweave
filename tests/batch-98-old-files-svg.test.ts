@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderEdited } from '../src/ui/si-crop';
 import { NO_CROP, type PictureEdit } from '../src/si/picture-edit';
-import { withSvgEntities, parseSvgText } from '../src/io/xml';
+import { withSvgEntities, parseSvgText, checkedSvgText } from '../src/io/xml';
 import { drawingInSvg } from '../src/io/ole-kept';
 
 const ILLUSTRATOR = '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n' +
@@ -55,7 +55,7 @@ describe('SVG entities written in', () => {
     // parameter and external entities, and other declarations
     expect(() => withSvgEntities('<!DOCTYPE svg [<!ENTITY % p "x">]><svg/>')).toThrow();
     expect(() => withSvgEntities('<!DOCTYPE svg [<!ENTITY e SYSTEM "file:///etc/passwd">]><svg>&e;</svg>')).toThrow();
-    expect(() => withSvgEntities('<!DOCTYPE svg [<!ATTLIST svg a CDATA "x">]><svg/>')).toThrow();
+    // (an attribute list adds no text: it is cut out with the DOCTYPE, not refused; see below)
     // quotes in an entity's text go into an attribute safely
     expect(parseSvgText(`<!DOCTYPE svg [<!ENTITY q 'say "hi"'>]><svg xmlns="http://www.w3.org/2000/svg" id="&q;"/>`).documentElement.id).toBe('say "hi"');
     // no DOCTYPE: the text as it is
@@ -67,5 +67,50 @@ describe('SVG entities written in', () => {
     expect(drawingInSvg(enc(LAUGHS))).toBeNull();
     expect(drawingInSvg(enc(ILLUSTRATOR))).toBeNull();
     expect(performance.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe('SVG declarations that add no text, and character references in entities', () => {
+  // (XML 1.0: element, attribute-list and notation declarations, §3.2, §3.3, §4.7; character references, §4.1)
+  const ATTLIST = '<?xml version="1.0"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n' +
+    '\t<!ATTLIST svg xmlns:xlink CDATA #FIXED "http://www.w3.org/1999/xlink">\n\t<!ELEMENT note (#PCDATA)>\n\t<!NOTATION png SYSTEM "image/png">\n]>\n' +
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="50" viewBox="0 0 100 50"><rect width="40" height="20"/></svg>';
+
+  it('an SVG whose DOCTYPE lists attributes, elements or notations is still cropped', async () => {
+    const got = await renderEdited('x.svg', enc(ATTLIST), edit);
+    expect(got?.svg).toBe(true);
+    // (a > inside a quoted default value is text, not the end of the declaration)
+    expect(parseSvgText('<!DOCTYPE svg [<!ATTLIST svg data-x CDATA "a>b">]><svg xmlns="http://www.w3.org/2000/svg"/>').getElementsByTagName('parsererror')).toHaveLength(0);
+  });
+
+  it('an entity holding a character reference is written in, and reads as that character', () => {
+    for (const ref of ['&#169;', '&#xA9;']) {
+      const doc = parseSvgText(`<!DOCTYPE svg [<!ENTITY copy "${ref} Example Lab">]><svg xmlns="http://www.w3.org/2000/svg"><text>&copy;</text></svg>`);
+      expect(doc.getElementsByTagName('parsererror')).toHaveLength(0);
+      expect(doc.documentElement.textContent).toBe('\u00a9 Example Lab');
+    }
+  });
+
+  it('every hostile declaration is still refused', () => {
+    // a parameter entity used in an attribute list, or one declared beside it
+    expect(() => withSvgEntities('<!DOCTYPE svg [<!ENTITY % p "x"><!ATTLIST svg %p; CDATA "y">]><svg/>')).toThrow();
+    expect(() => withSvgEntities('<!DOCTYPE svg [<!ATTLIST svg %p;>]><svg/>')).toThrow();
+    // an unclosed declaration
+    expect(() => withSvgEntities('<!DOCTYPE svg [<!ATTLIST svg a CDATA "x"]><svg/>')).toThrow();
+    // a named reference beside a character reference still nests: refused
+    expect(() => withSvgEntities('<!DOCTYPE svg [<!ENTITY a "x"><!ENTITY b "&#169;&a;">]><svg>&b;</svg>')).toThrow();
+    // (a character reference can't name an entity, so it can't swell: the bomb is still refused)
+    expect(() => withSvgEntities(LAUGHS)).toThrow();
+  });
+});
+
+describe('the SVG text kept is the text checked', () => {
+  it('a cropped SVG is saved with its plain entities written in and no DOCTYPE', async () => {
+    const got = await renderEdited('x.svg', enc(ILLUSTRATOR), edit);
+    const text = new TextDecoder().decode(got!.bytes);
+    expect(text).not.toContain('<!DOCTYPE');
+    expect(text).not.toContain('&ns_');
+    expect(text).toContain('xmlns:x="http://ns.adobe.com/Extensibility/1.0/"');
+    expect(checkedSvgText(LAUGHS)).toBeNull();
   });
 });

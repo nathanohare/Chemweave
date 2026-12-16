@@ -7,7 +7,7 @@ import { countElectrons } from '../src/chem/electrons';
 
 /** An EMF of StretchDIBits records, each holding a BI_PNG bitmap whose bitmap header says 1 × 1 and
  * whose PNG header says `w` × `h` (only the PNG's signature and header chunk are there). */
-function pngEmf(sizes: { w: number; h: number }[]): Uint8Array {
+function pngEmf(sizes: { w: number; h: number }[], head?: number[]): Uint8Array {
   const HEADER = 88, INFO = 80 + 40, PNG = 33;
   const size = INFO + PNG + 3; // (records are a multiple of four bytes long)
   const out = new Uint8Array(HEADER + size * sizes.length + 20);
@@ -28,7 +28,7 @@ function pngEmf(sizes: { w: number; h: number }[]): Uint8Array {
     dv.setUint32(o + 80, 40, true); dv.setInt32(o + 84, 1, true); dv.setInt32(o + 88, 1, true);
     dv.setUint16(o + 92, 1, true); dv.setUint32(o + 96, 5, true);
     // the PNG signature and IHDR chunk (PNG specification, 5.2 and 11.2.2): width, height
-    out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], o + INFO);
+    out.set(head ?? [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], o + INFO);
     dv.setUint32(o + INFO + 16, w); dv.setUint32(o + INFO + 20, h);
     o += size;
   });
@@ -44,6 +44,20 @@ describe('EMF pictures held in a bitmap record', () => {
     expect(images(pngEmf([{ w: 8000, h: 8000 }, { w: 8000, h: 8000 }]))).toBe(0);
     // small ones are still drawn
     expect(images(pngEmf([{ w: 16, h: 16 }, { w: 16, h: 16 }]))).toBe(2);
+  });
+});
+
+describe('EMF pictures held in a bitmap record that aren\'t what the bitmap says', () => {
+  const images = (bytes: Uint8Array) => emfToSvg(bytes)?.svg.match(/<image /g)?.length ?? 0;
+
+  it('a BI_PNG bitmap holding another kind of picture, or a PNG whose size can\'t be read, isn\'t drawn', () => {
+    // a JPEG's SOI and APP0 markers (ITU T.81 B.1.1.2) where a PNG should be: the browser would decode it
+    // as a JPEG, of whatever size it says, while the bytes where a PNG's size is read say 16 × 16
+    expect(images(pngEmf([{ w: 16, h: 16 }], [0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1]))).toBe(0);
+    // a PNG whose header gives no size
+    expect(images(pngEmf([{ w: 0, h: 0 }]))).toBe(0);
+    // a real PNG header is still drawn
+    expect(images(pngEmf([{ w: 16, h: 16 }]))).toBe(1);
   });
 });
 

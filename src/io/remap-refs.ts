@@ -65,6 +65,9 @@ export const REF_FIELDS: Record<RefKind, readonly string[]> = {
   s: ['ring', 'pin', 'frame'],
 };
 
+/** The reference fields saved as an object (the others are an id or a list of ids). */
+const OBJECT_FIELDS = new Set(['c.attach', 'r.step', 'r.pin', 's.pin', 'r.from', 'r.to', 'r.morph', 'a.turnMorph', 's.frame']);
+
 /**
  * A field's value naming the things it named by their new ids. With `strict`, undefined when
  * any of them is not there (the field is then best left as it was); otherwise those drop out
@@ -72,6 +75,10 @@ export const REF_FIELDS: Record<RefKind, readonly string[]> = {
  */
 export function remapField(kind: RefKind, field: string, v: unknown, idOf: IdOf, strict: boolean): unknown {
   if (v === undefined || v === null) return undefined;
+  const key = `${kind}.${field}`;
+  // (a damaged file's field of the wrong type, a number where a step or a morph was saved, names nothing)
+  if (OBJECT_FIELDS.has(key) && (typeof v !== 'object' || Array.isArray(v))) return undefined;
+  const arr = (l: unknown): unknown[] => (Array.isArray(l) ? l : []);
   let lost = false;
   const one = (k: RefKind, id: unknown): number | undefined => { const n = typeof id === 'number' ? idOf(k, id) : undefined; if (n === undefined) lost = true; return n; };
   const list = (k: RefKind, ids: unknown): number[] => (Array.isArray(ids) ? ids : []).map((id) => one(k, id)).filter((x): x is number => x !== undefined);
@@ -82,7 +89,6 @@ export function remapField(kind: RefKind, field: string, v: unknown, idOf: IdOf,
     return ref.length === q.ref.length ? { ...q, ref } : (lost = true, undefined);
   };
   let out: unknown;
-  const key = `${kind}.${field}`;
   switch (key) {
     case 'a.ringOf': case 's.ring': out = list('a', v); break;
     case 'b.crossing': out = list('b', v); break;
@@ -90,7 +96,7 @@ export function remapField(kind: RefKind, field: string, v: unknown, idOf: IdOf,
     case 'r.step': {
       const st = v as StepRoles;
       const ref = (r: string): string | null => { const k = r[0] as RefKind; const n = one(k, Number(r.slice(1))); return n === undefined ? null : k + n; };
-      const refs = (l: string[] | undefined) => (l ?? []).map(ref).filter((r): r is string => r !== null);
+      const refs = (l: unknown) => arr(l).filter((r): r is string => typeof r === 'string').map(ref).filter((r): r is string => r !== null);
       const o: StepRoles = { ...st, reactants: refs(st.reactants), products: refs(st.products), above: refs(st.above), below: refs(st.below) };
       if (st.plusses) o.plusses = refs(st.plusses);
       if (st.inside) o.inside = refs(st.inside);
@@ -108,11 +114,11 @@ export function remapField(kind: RefKind, field: string, v: unknown, idOf: IdOf,
     case 'r.reagentFor': out = one('r', v); break;
     case 'r.morph': case 'a.turnMorph': {
       const m = v as MorphStep;
-      const pairs = (l: number[][] | undefined, n: number) => (l ?? []).map((t) => list('a', t)).filter((t) => t.length === n);
+      const pairs = (l: unknown, n: number) => arr(l).map((t) => list('a', t)).filter((t) => t.length === n);
       const o: MorphStep = { ...m };
       if (m.pairs) o.pairs = pairs(m.pairs, 2) as [number, number][];
       if (m.shifts) o.shifts = pairs(m.shifts, 3) as [number, number, number][];
-      if (m.slides) o.slides = (m.slides ?? []).map((sl) => sl.map((t) => list('a', t))).filter((sl) => sl.every((t) => t.length === 2)) as [[number, number], [number, number]][];
+      if (m.slides) o.slides = arr(m.slides).map((sl) => arr(sl).map((t) => list('a', t))).filter((sl) => sl.every((t) => t.length === 2)) as [[number, number], [number, number]][];
       out = o;
       break;
     }

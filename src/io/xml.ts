@@ -121,9 +121,12 @@ const MOST_ENTITY_TEXT = 1_000_000;
  * SVG still reads (Adobe Illustrator declares its namespaces as entities and writes
  * xmlns:x="&ns_extend;") while a file whose entities swell into a huge text is refused before any
  * parser sees it. Only plain entities are written in: ones declared in the file itself whose text
- * holds no reference of its own (no & or %) and no markup (<), adding at most 1 MB in all. A
- * DOCTYPE declaring anything else (parameter or external entities, element or attribute lists) is
- * refused, as is one that can't be cut out cleanly. Throws when refused.
+ * holds no reference of its own (no & or %, but for character references such as &#169;, which
+ * can't name an entity) and no markup (<), adding at most 1 MB in all. Element, attribute-list and
+ * notation declarations add no text and are cut out with the DOCTYPE (an attribute's default value
+ * declared there is then not given). A DOCTYPE declaring anything else (parameter or external
+ * entities, references to parameter entities) is refused, as is one that can't be cut out cleanly.
+ * Throws when refused.
  */
 export function withSvgEntities(text: string): string {
   const refuse = () => new Error('This picture declares XML entities that are not allowed.');
@@ -131,7 +134,8 @@ export function withSvgEntities(text: string): string {
   const cut = withoutDoctype(text, subsets);
   if (!subsets.length) return cut;
   const values = new Map<string, string>();
-  const decl = /\s+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!ENTITY\s+([A-Za-z_][\w.-]*)\s*("[^"]*"|'[^']*')\s*>/y;
+  // (each declaration matched in one pass: its quoted strings, where a > is text, stepped over whole)
+  const decl = /\s+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!(?:ELEMENT|ATTLIST|NOTATION)\s[^<>"'%]*(?:(?:"[^"%]*"|'[^'%]*')[^<>"'%]*)*>|<!ENTITY\s+([A-Za-z_][\w.-]*)\s*("[^"]*"|'[^']*')\s*>/y;
   for (const subset of subsets) {
     decl.lastIndex = 0;
     while (decl.lastIndex < subset.length) {
@@ -139,7 +143,8 @@ export function withSvgEntities(text: string): string {
       if (!m) throw refuse();
       if (!m[1]) continue;
       const value = m[2].slice(1, -1);
-      if (/[&%<]/.test(value)) throw refuse();
+      // (a character reference, XML 1.0 §4.1, names a character, never an entity: it can't nest)
+      if (/[&%<]/.test(value.replace(/&#(?:[0-9]{1,7}|x[0-9A-Fa-f]{1,6});/g, ''))) throw refuse();
       // (the first declaration of a name is the one that counts, XML 1.0 §4.2; the quotes are written
       // as references, as the text may go into an attribute value)
       if (!values.has(m[1])) values.set(m[1], value.replace(/"/g, '&quot;').replace(/'/g, '&apos;'));
@@ -154,6 +159,18 @@ export function withSvgEntities(text: string): string {
     return v;
   });
   return out;
+}
+
+/**
+ * SVG text as it is checked, to be saved or passed on in place of the text given: its DOCTYPE cut
+ * out and its plain entities written in (withSvgEntities), so what is kept is what was checked and
+ * no later reader expands anything; null when refused or (where there is a parser) not well-formed.
+ */
+export function checkedSvgText(text: string): string | null {
+  let got: string;
+  try { got = withSvgEntities(text); } catch { return null; }
+  if (typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
+  return got;
 }
 
 /** SVG text parsed with only its plain entities written in (withSvgEntities); a parser error when refused. */

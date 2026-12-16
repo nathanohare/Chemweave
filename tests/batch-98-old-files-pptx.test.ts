@@ -53,3 +53,28 @@ describe('a slide\'s links tag naming no kind of thing', () => {
     expect(back.arrows.map((r) => r.id)).toContain(feeder?.reagentFor);
   });
 });
+
+describe('a slide\'s links tag with a field of the wrong type', () => {
+  it('an arrow\'s step or morph saved as a number is skipped and the rest of the slide is read', async () => {
+    const d = new Doc();
+    d.bulk(() => {
+      const main = d.addArrow({ ...ARROW });
+      d.addArrow({ ...ARROW, tail: { x: 0, y: 260 }, head: { x: 80, y: 260 }, reagentFor: main.id });
+    });
+    let found = false;
+    const back = await trip(d, (parts) => {
+      for (const k of Object.keys(parts)) {
+        if (!k.startsWith('ppt/tags/')) continue;
+        parts[k] = parts[k].replace(/(name="CHEMILLUSTRATOR_LINKS" val=")\[((?:(?!&quot;id&quot;:)[\s\S])*&quot;id&quot;:(\d+))/, (_m, a: string, rest: string, id: string) => {
+          found = true;
+          const bad = [`{&quot;step&quot;:{&quot;reactants&quot;:5}}`, `{&quot;morph&quot;:{&quot;pairs&quot;:3}}`, `{&quot;step&quot;:{&quot;reactants&quot;:[7,{}]}}`, `{&quot;morph&quot;:{&quot;slides&quot;:[1,[2]]}}`];
+          return `${a}[${bad.map((f) => `{&quot;k&quot;:&quot;r&quot;,&quot;id&quot;:${id},&quot;f&quot;:${f}},`).join('')}${rest}`;
+        });
+      }
+    });
+    expect(found).toBe(true);
+    expect(back.arrows).toHaveLength(2);
+    const feeder = back.arrows.find((r) => r.reagentFor !== undefined);
+    expect(back.arrows.map((r) => r.id)).toContain(feeder?.reagentFor);
+  });
+});

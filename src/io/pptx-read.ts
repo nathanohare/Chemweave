@@ -4188,16 +4188,19 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
     const k = e.k as RefKind;
     const id = idOf(k, e.id);
     if (id === undefined) continue;
-    const patch: Record<string, unknown> = {};
-    for (const [f, v] of Object.entries(e.f as Record<string, unknown>)) {
-      if (!REF_FIELDS[k].includes(f)) continue;
-      // (what is gone, deleted in PowerPoint, drops out: a frame keeps the members still there)
-      // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
-      // which something new on the slide can have by now)
-      patch[f] = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
-    }
-    if (!Object.keys(patch).length) continue;
-    if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);
+    // (an entry that still can't be read, whatever is damaged in it, is skipped: the rest of the slide is read)
+    try {
+      const patch: Record<string, unknown> = {};
+      for (const [f, v] of Object.entries(e.f as Record<string, unknown>)) {
+        if (!REF_FIELDS[k].includes(f)) continue;
+        // (what is gone, deleted in PowerPoint, drops out: a frame keeps the members still there)
+        // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
+        // which something new on the slide can have by now)
+        patch[f] = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
+      }
+      if (!Object.keys(patch).length) continue;
+      if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);
+    } catch { /* skipped */ }
   }
 }
 

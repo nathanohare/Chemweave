@@ -8,7 +8,7 @@ import { pictureDpi } from '../si/compile-doc';
 import { PICTURE_MIME } from './si-picture';
 import { ASPECTS, aspectCrop } from './picture-dialog';
 import { addInfo } from './info-tip';
-import { parseSvgText } from '../io/xml';
+import { checkedSvgText } from '../io/xml';
 
 const PREVIEW_W = 480, PREVIEW_H = 340;
 /** How near a handle a press takes it, in pixels. */
@@ -216,10 +216,11 @@ export function pixelBox(ow: number, oh: number, r: { x: number; y: number; w: n
 export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdit, maxSide = 0): Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null> {
   const kind = editableKind(rel);
   if (kind === 'svg') {
-    const got = editSvg(svgText(bytes), e);
+    const edited = editSvg(svgText(bytes), e);
+    // (a picture that isn't well-formed after the change, or is refused for its entities, is not
+    // saved; the text saved is the text checked: checkedSvgText)
+    const got = edited ? checkedSvgText(edited) : null;
     if (!got) return null;
-    // (a picture that isn't well-formed after the change is not saved)
-    if (typeof DOMParser !== 'undefined' && parseSvgText(got).getElementsByTagName('parsererror').length) return null;
     return { bytes: new TextEncoder().encode(got), svg: true, mime: 'image/svg+xml' };
   }
   if (kind !== 'bitmap') return null;
