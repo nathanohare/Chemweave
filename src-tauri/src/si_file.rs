@@ -1548,8 +1548,9 @@ mod tests {
         let cut = format!("{}.txt", "a".repeat(251));
         assert!(root.join(&cut).is_file());
         assert!(renamed.contains(&format!("{long} → {cut}")), "{renamed:?}");
-        // (a cut that ends in a space, or leaves a device name, is made safe again)
-        assert_eq!(seg_name(&format!("{} {}", "a".repeat(254), "b".repeat(10))), "a".repeat(254));
+        // (a cut that ends in a space ends in "_" instead, as fit_name's own, and one that leaves a
+        // device name is made safe again)
+        assert_eq!(seg_name(&format!("{} {}", "a".repeat(254), "b".repeat(10))), format!("{}_", "a".repeat(254)));
         let dev = seg_name(&format!("aux{}z.x", " ".repeat(300)));
         assert!(!crate::windows_device_path(&dev) && dev.starts_with("_aux") && dev.ends_with(".x"), "{dev}");
         // (on Windows "NUL/" and "nul/" are one folder, as "A/" and "a/" are)
