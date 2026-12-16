@@ -302,7 +302,12 @@ let lastCopy: string | null = null;
  * something else may be copied.
  */
 let writeRefused = false;
-if (typeof window !== 'undefined') for (const ev of ['blur', 'copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+if (typeof window !== 'undefined') {
+  for (const ev of ['copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+  // (the window itself losing focus: a blur is also seen, in the capture phase, as the focus moves between
+  // things inside the page, as a text box or atom label opens for Paste, which is no leaving of the window)
+  window.addEventListener('blur', (e) => { if (e.target === e.currentTarget) writeRefused = false; }, true);
+}
 /**
  * After a refused copy, anything the page then writes to the clipboard itself (text a command
  * copies, as Copy SMILES or a report's Copy, without forgetting the drawing first) is what Paste

@@ -14,6 +14,7 @@ import { ACS_1996 } from '../src/style';
 import { POINTS } from '../src/editor/arrange';
 import { newPlate, putPlate } from '../src/design/plates';
 import { moCaptionRoles } from '../src/design/mo';
+import { energyNumber, splitPasteLine } from '../src/ui/energy-dialog';
 
 beforeAll(() => {
   (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
@@ -133,5 +134,74 @@ describe('Erasing an atom and a bond together leaves Smart Scheme frames their o
     doc.edit('Erase', () => { doc.removeAtom(a[1]); });
     expect(atomsOf(doc, frames[0])).toEqual([a[0]]);
     expect(atomsOf(doc, frames[1])).toEqual([a[2]]);
+  });
+});
+
+describe('A refused copy stays refused while focus moves inside the page', () => {
+  const nav = navigator as unknown as { clipboard?: unknown };
+  const realClip = nav.clipboard;
+  const g = globalThis as unknown as { ClipboardItem?: unknown };
+  const realItem = g.ClipboardItem;
+  afterEach(async () => {
+    (await import('../src/io/clipboard')).forgetCopy();
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: realClip });
+    g.ClipboardItem = realItem;
+  });
+  async function refused() {
+    const clip = await import('../src/io/clipboard');
+    g.ClipboardItem = class { static supports() { return false; } constructor(public items: Record<string, unknown>) {} };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async () => { throw new Error('NotAllowedError'); } } });
+    const d = new Doc();
+    d.edit('Draw', () => { const a = d.addAtom(100, 100).id, b = d.addAtom(112.5, 92.8).id; d.addBond(a, b); });
+    await clip.copyDrawing(d, null);
+    expect(clip.copyWasRefused()).toBe(true);
+    return clip;
+  }
+  it('is not cleared when the drawing canvas loses focus to a text box', async () => {
+    const clip = await refused();
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    canvas.dispatchEvent(new Event('blur'));
+    expect(clip.copyWasRefused()).toBe(true);
+  });
+  it('is cleared when the window itself is left', async () => {
+    const clip = await refused();
+    window.dispatchEvent(new Event('blur'));
+    expect(clip.copyWasRefused()).toBe(false);
+  });
+});
+
+describe('Energy Diagram paste ▸ a line mixing commas with and without a space', () => {
+  it('splits every comma that is not a decimal comma', () => {
+    expect(splitPasteLine('TS,12, 15')).toEqual(['TS', '12', '15']);
+    expect(splitPasteLine('SM,, 5')).toEqual(['SM', '', '5']);
+    expect(splitPasteLine('SM,0, TS, 15')).toEqual(['SM', '0', 'TS', '15']);
+  });
+  it('still keeps a decimal comma in a cell beside a unit or in a bare number', () => {
+    expect(splitPasteLine('TS1, 0,1 Eh')).toEqual(['TS1', '0,1 Eh']);
+    expect(splitPasteLine('TS1, 1,5')).toEqual(['TS1', '1,5']);
+    expect(splitPasteLine('0,1 Eh, 0,2 Eh')).toEqual(['0,1 Eh', '0,2 Eh']);
+  });
+});
+
+describe('Energy Diagram paste ▸ a letter after a number is a unit only after a space or a unit\'s own name', () => {
+  it('splits a compound\'s number such as 1a from the energy beside it', () => {
+    expect(splitPasteLine('TS1,1,2a')).toEqual(['TS1', '1', '2a']);
+    expect(splitPasteLine('SM,0,1a')).toEqual(['SM', '0', '1a']);
+    expect(splitPasteLine('12,15e-3')).not.toEqual(['12,15e-3']);
+  });
+  it('keeps a value with a unit written after a space or against the number', () => {
+    expect(splitPasteLine('0,1 kJ')).toEqual(['0,1 kJ']);
+    expect(splitPasteLine('0,1kJ/mol')).toEqual(['0,1kJ/mol']);
+    expect(splitPasteLine('TS1,0,1 Eh')).toEqual(['TS1', '0,1 Eh']);
+  });
+});
+
+describe('Energy Diagram paste ▸ a long number followed by a letter is read at once', () => {
+  it('reads a line of tens of thousands of digits and a letter without stalling', () => {
+    const t0 = performance.now();
+    energyNumber('1'.repeat(40000) + 'x');
+    splitPasteLine('TS,' + '1'.repeat(40000) + 'x');
+    expect(performance.now() - t0).toBeLessThan(1500);
   });
 });
