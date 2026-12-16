@@ -214,20 +214,29 @@ class FieldStack {
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: { inCode: boolean; code: string; link?: string }[] = [];
   private links: { inCode: boolean; code: string; link?: string }[] = [];
-  /** Fields begun past the cap, not kept: their ends and separators are matched to them first. */
-  private flat = 0;
+  /** Fields begun past the cap, not kept: their ends and separators are matched to them first; each is true while still in its instruction. */
+  private flatCode: boolean[] = [];
+  /** How many of those are still in their instruction (what is read then is that instruction, not text). */
+  private flatInCode = 0;
+  /** Where the instruction of a field past the cap is read to and dropped. */
+  private sink = { inCode: true, code: '' };
+
+  private get flat(): number { return this.flatCode.length; }
 
   get length(): number { return this.all.length + this.flat; }
 
   begin(): void {
-    if (this.all.length >= MAX_FIELD_DEPTH) { this.flat++; return; }
+    if (this.all.length >= MAX_FIELD_DEPTH) { this.flatCode.push(true); this.flatInCode++; return; }
     const f = { inCode: true, code: '' };
     this.all.push(f);
     this.codes.push(f);
   }
 
   separate(): void {
-    if (this.flat) return;
+    if (this.flat) {
+      if (this.flatCode[this.flat - 1]) { this.flatCode[this.flat - 1] = false; this.flatInCode--; }
+      return;
+    }
     const f = this.all[this.all.length - 1];
     if (!f || !f.inCode) return;
     f.inCode = false;
@@ -237,7 +246,7 @@ class FieldStack {
   }
 
   end(): void {
-    if (this.flat) { this.flat--; return; }
+    if (this.flat) { if (this.flatCode.pop()) this.flatInCode--; return; }
     const f = this.all.pop();
     if (!f) return;
     if (f.inCode) this.codes.pop();
@@ -245,7 +254,10 @@ class FieldStack {
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
-  code(): { code: string } | undefined { return this.codes[this.codes.length - 1]; }
+  code(): { code: string } | undefined {
+    if (this.flatInCode) { this.sink.code = ''; return this.sink; }
+    return this.codes[this.codes.length - 1];
+  }
 
   /** The link the text read now is in, if any. */
   link(): string | undefined { return this.links[this.links.length - 1]?.link; }
@@ -878,6 +890,15 @@ class DocReader {
         if (p.rowEnd) {
           if (cell.length) endCell();
           if (p.cols && p.cols.length > cols.length) cols = p.cols;
+          // (a bookmark that starts at the row's end mark is on the last paragraph of the row's last cell, not on the paragraph after the table)
+          const lastCell = row[row.length - 1];
+          if (pendingMarks.length && lastCell) {
+            const n = paraCount(rt.plainText(lastCell.runs));
+            const paras = Array.from({ length: n }, (_, i) => lastCell.paras?.[i] ?? {});
+            paras[n - 1] = { ...paras[n - 1], marks: [...(paras[n - 1].marks ?? []), ...pendingMarks] };
+            lastCell.paras = paras;
+            pendingMarks = [];
+          }
           rows.push(row);
           row = [];
         } else endCell(cellEnding(p));
@@ -931,7 +952,9 @@ class DocReader {
     flushTable();
     // (bookmarks that started after the last paragraph mark: on the last paragraph, as the text there is its own, not dropped)
     if (pendingMarks.length) {
-      if (this.b.hasText) this.b.endPara({ marks: pendingMarks });
+      // (after a line break they are the paragraph's, on its first line; with no paragraph before, an empty one holds them)
+      if (lineOf) this.b.addMarks(lineAt, pendingMarks);
+      else if (this.b.hasText || !this.b.paraCount) this.b.endPara({ marks: pendingMarks });
       else this.b.addMarks(this.b.paraCount - 1, pendingMarks);
       pendingMarks = [];
     }

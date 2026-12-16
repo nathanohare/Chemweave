@@ -7,7 +7,7 @@ import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import type { LinkPlace } from '../links';
-import type { DocText } from './document';
+import { innerObjects, objectParas, type DocText } from './document';
 import { tocEntries, tocMarkPara } from './toc';
 
 /** Word's built-in bookmark for the start of the document. */
@@ -17,22 +17,54 @@ const HEADING_MARK = '_Heading';
 
 export interface Bookmark { name: string; para: number }
 
-/** Every bookmark, in the order of the text. */
-export function bookmarksOf(t: Pick<DocText, 'paras'>): Bookmark[] {
+/** What the bookmark search needs: the paragraphs, and (to look in table cells) the runs and objects. */
+type Marked = Pick<DocText, 'paras'> & Partial<Pick<DocText, 'runs' | 'objects'>>;
+
+/** The bookmarks on paragraphs inside table cells, as last found for these runs and objects (a link is looked up often: see bookmarkPara). */
+const cellMarked = new WeakMap<object, { runs: unknown; found: Bookmark[] }>();
+
+/** The bookmarks on paragraphs inside table cells (a table's own, as .doc and OpenDocument files keep them, also in a table inside a cell), each at the paragraph the table is in. */
+function cellBookmarks(t: Marked): Bookmark[] {
+  if (!t.runs || !t.objects) return [];
+  const kept = cellMarked.get(t.objects);
+  if (kept && kept.runs === t.runs) return kept.found;
+  const at = objectParas({ runs: t.runs, objects: t.objects });
+  // (a table inside a cell is at the same paragraph as the table round it)
+  const todo = [...at.keys()];
+  for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+    for (const inner of innerObjects(t.objects[id])) if (!at.has(inner)) { at.set(inner, at.get(id)!); todo.push(inner); }
+  }
   const out: Bookmark[] = [];
-  t.paras.forEach((p, i) => { for (const name of p?.marks ?? []) out.push({ name, para: i }); });
+  for (const [id, o] of Object.entries(t.objects)) {
+    if (o?.kind !== 'table') continue;
+    const para = at.get(Number(id));
+    if (para === undefined) continue;
+    for (const row of o.table.rows) for (const cell of row) for (const p of cell.paras ?? []) for (const name of p?.marks ?? []) out.push({ name, para });
+  }
+  cellMarked.set(t.objects, { runs: t.runs, found: out });
   return out;
 }
 
-/** The paragraph a bookmark is on (0 for _top), or -1 if there is no such bookmark. */
-export function bookmarkPara(t: Pick<DocText, 'paras'>, name: string): number {
+/** Every bookmark, in the order of the text (one on a paragraph in a table's cell is at the table's paragraph). */
+export function bookmarksOf(t: Marked): Bookmark[] {
+  const out: Bookmark[] = [];
+  t.paras.forEach((p, i) => { for (const name of p?.marks ?? []) out.push({ name, para: i }); });
+  const inCells = cellBookmarks(t);
+  if (!inCells.length) return out;
+  return [...out, ...inCells].map((b, k) => ({ b, k })).sort((x, y) => x.b.para - y.b.para || x.k - y.k).map((x) => x.b);
+}
+
+/** The paragraph a bookmark is on (0 for _top; for one in a table's cell, the table's paragraph), or -1 if there is no such bookmark. */
+export function bookmarkPara(t: Marked, name: string): number {
   if (name.toLowerCase() === TOP) return 0;
   const low = name.toLowerCase();
   const at = t.paras.findIndex((p) => p?.marks?.some((m) => m.toLowerCase() === low));
   if (at >= 0) return at;
-  // a contents line's link to its heading (made from the heading's paragraph, see tocMark)
+  // a contents line's link to its heading (made from the heading's paragraph, see tocMark); looked for before the cells, which cost a walk of the text
   const head = tocMarkPara(name);
-  return head >= 0 && head < t.paras.length ? head : -1;
+  if (head >= 0 && head < t.paras.length) return head;
+  const cell = cellBookmarks(t).find((b) => b.name.toLowerCase() === low);
+  return cell ? cell.para : -1;
 }
 
 /** The paragraphs with one bookmark more or fewer. */
@@ -53,13 +85,22 @@ export function addBookmark(t: DocText, para: number, name: string): DocText {
 
 export function removeBookmark(t: DocText, name: string): DocText {
   const low = name.toLowerCase();
-  if (!t.paras.some((p) => p?.marks?.some((m) => m.toLowerCase() === low))) return t;
-  return { ...t, paras: t.paras.map((p) => {
-    if (!p?.marks?.some((m) => m.toLowerCase() === low)) return p;
-    const marks = p.marks.filter((m) => m.toLowerCase() !== low);
+  const has = (p: ParaStyle | undefined) => !!p?.marks?.some((m) => m.toLowerCase() === low);
+  const without = (p: ParaStyle): ParaStyle => {
+    const marks = p.marks!.filter((m) => m.toLowerCase() !== low);
     const { marks: _m, ...rest } = p;
     return marks.length ? { ...rest, marks } : rest;
-  }) };
+  };
+  let out = t;
+  if (t.paras.some(has)) out = { ...out, paras: t.paras.map((p) => (has(p) ? without(p) : p)) };
+  // (one on a paragraph in a table's cell goes too, so a name is on one place only)
+  let objects = out.objects;
+  for (const [id, o] of Object.entries(t.objects)) {
+    if (o?.kind !== 'table' || !o.table.rows.some((row) => row.some((c) => c.paras?.some(has)))) continue;
+    const rows = o.table.rows.map((row) => row.map((c) => (c.paras?.some(has) ? { ...c, paras: c.paras.map((p) => (has(p) ? without(p) : p)) } : c)));
+    objects = { ...objects, [Number(id)]: { ...o, table: { ...o.table, rows } } };
+  }
+  return objects === out.objects ? out : { ...out, objects };
 }
 
 /** The places in a document a link can go to: the top, the headings, and the bookmarks you named. */

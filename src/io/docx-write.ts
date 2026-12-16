@@ -65,7 +65,8 @@ import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { PICTURE_LOST_NOTE } from './picture-note';
+import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
+import { placeholderPicture } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
 
@@ -1777,18 +1778,29 @@ class DocxWriter {
     return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
-  /** A drawing's picture from the `picture` dependency; null (said so, the drawing is left out) when it throws, never an aborted save. */
-  private async drawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
-    let pic: Awaited<ReturnType<DocxDeps['picture']>>;
+  /**
+   * A drawing's picture from the `picture` dependency. When it throws, or gives nothing for a drawing with something in it, a
+   * light gray stand-in at the drawing's size is made (said so, once), so the drawing stays in the file with its editable
+   * chemistry and opens again here; never an aborted save. Null only for a drawing with nothing in it and no picture.
+   */
+  private drawingPictures = new WeakMap<object, ReturnType<DocxDeps['picture']>>();
+  private drawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
+    // (asked for once for a drawing, whether it goes in as a ChemDraw object or, when that can't be, as a picture: the converter runs once and the note is said once)
+    let got = this.drawingPictures.get(o);
+    if (!got) { got = this.makeDrawingPicture(o); this.drawingPictures.set(o, got); }
+    return got;
+  }
+
+  private async makeDrawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
+    let pic: Awaited<ReturnType<DocxDeps['picture']>> = null;
     try {
       pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
-    } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
-      return null;
-    }
-    // (a converter that gives nothing for a drawing with something in it leaves it out too: said so; a figure still waiting for its structures has nothing to show)
-    if (!pic && !emptyContents(o.contents)) this.deps.warn?.(PICTURE_LOST_NOTE);
-    return pic;
+    } catch { pic = null; }
+    if (pic) return pic;
+    // (a figure still waiting for its structures has nothing to show)
+    if (emptyContents(o.contents)) return null;
+    this.deps.warn?.(PICTURE_STANDIN_NOTE);
+    return placeholderPicture(o.contents, o.frame);
   }
 
   /** A drawing's SMILES for its alternative text; null when there is none or the converter fails (it throws at once or rejects: never an aborted save). */
@@ -2954,7 +2966,8 @@ function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: 
     instr = ' FORMCHECKBOX ';
   } else if (o.type === 'drop') {
     const items = (o.items ?? []).slice(0, 25);
-    const at = Math.max(0, items.indexOf(o.value ?? ''));
+    // (no choice is the first entry, as formShown shows it; a blank choice is the blank entry)
+    const at = o.value === undefined ? 0 : Math.max(0, items.indexOf(o.value));
     kindXml = `<w:ddList>${at ? `<w:result w:val="${at}"/>` : ''}${items.map((x) => `<w:listEntry w:val="${xml(x)}"/>`).join('')}</w:ddList>`;
     instr = ' FORMDROPDOWN ';
   } else {
