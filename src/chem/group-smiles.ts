@@ -208,7 +208,13 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   if (!set.size) return { error: 'Select the atoms of the group first.' };
   // a dative, hydrogen or ionic bond inside the group isn't in its SMILES (no valence of its own),
   // so the label would lose it, and an atom joined only by one would be left out and then deleted
-  for (const b of doc.bonds.values()) if (set.has(b.a1) && set.has(b.a2) && outsideValence(b)) return { error: 'The group has a dative, hydrogen, ionic or partial bond inside it, which a label can\'t keep. Select a group joined by ordinary bonds.' };
+  // (and a quadruple bond, a Mo–Mo or Re–Re one: OpenSMILES writes it "$", but the group's SMILES here is made and
+  // read back with bond orders up to triple only, so the label would make it single and Expand Label couldn't bring it back)
+  for (const b of doc.bonds.values()) {
+    if (!set.has(b.a1) || !set.has(b.a2)) continue;
+    if (outsideValence(b)) return { error: 'The group has a dative, hydrogen, ionic or partial bond inside it, which a label can\'t keep. Select a group joined by ordinary bonds.' };
+    if (b.order === 4) return { error: 'The group has a quadruple bond inside it, which a label can\'t keep. Leave the group drawn out.' };
+  }
   // where it joins: one bond out of the selection, or a wavy attachment point
   const out: { inside: number; outside: number }[] = [];
   for (const id of set) for (const n of doc.neighbors(id)) if (!set.has(n.id)) out.push({ inside: id, outside: n.id });

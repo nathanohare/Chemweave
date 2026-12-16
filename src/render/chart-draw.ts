@@ -355,6 +355,11 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined }];
 }
 
+/** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
+function pairedXs(d: SeriesData): number[] {
+  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]));
+}
+
 /** The fitted line of each series (worked out once and shared by the drawing and the side panel). */
 export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
   return chart.series.map((s, i) => {
@@ -510,9 +515,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const growX = (v: number) => { if (Number.isFinite(v) && (v > 0 || !chart.x.log)) { if (v < xlo) xlo = v; if (v > xhi) xhi = v; } };
   // a bar whose end is an exact power of ten would sit on the log axis's lowest tick and have no height: when the axis
   // minimum is automatic (not set by hand) it starts a power of ten lower, as Excel's does, so the bar shows
-  const startBelowPower = () => {
-    const lowest = lim.l[0], set = (horizontal ? chart.x : chart.y).min;
-    if (logSide.l && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) growY(lowest / 10);
+  const startBelowPower = (side: 'l' | 'r' = 'l') => {
+    const lowest = lim[side][0], set = side === 'r' ? chart.y2?.min : (horizontal ? chart.x : chart.y).min;
+    if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
   if (stackable) {
@@ -530,9 +535,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
-      d.ys.forEach((v, j) => { grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
-    });    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule)
-    if (kind === 'column' || kind === 'bar') startBelowPower();
+      // (an XY point with no x of its own isn't drawn, so it doesn't stretch the value axis either)
+      d.ys.forEach((v, j) => { if (xy && !Number.isFinite(d.xs[j])) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
+    });
+    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a histogram's
+    // bins and a combo chart's columns, on whichever value axis they are measured)
+    if (kind === 'column' || kind === 'bar' || kind === 'histogram') startBelowPower();
+    else if (combo) for (const side of ['l', 'r'] as const) if (data.some((_, i) => isBar(i) && (onRight(i) ? 'r' : 'l') === side)) startBelowPower(side);
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
@@ -565,7 +574,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i];
     if (!f || !s.fit) return;
-    const xs = xy ? data[i].xs.filter(Number.isFinite) : data[i].ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
     growY(fitAt(f, a)); growY(fitAt(f, b));
@@ -899,7 +908,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i], d = data[i];
     if (!f || !s.fit || !d) return;
-    const xs = xy ? d.xs.filter(Number.isFinite) : d.ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     const a = least(xs), b = most(xs);
     for (let k = 0; k <= 40; k++) {
       const x = a + ((b - a) * k) / 40, y = fitAt(f, x);
@@ -910,7 +919,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i], d = data[i];
     if (!f || !s.fit || !d) return;
-    const xs = xy ? d.xs.filter(Number.isFinite) : d.ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     let a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (f.kind === 'log' || f.kind === 'power') a = Math.max(a, least(xs.filter((x) => x > 0)) * 0.01);
     const toX = (x: number) => (xAxis ? X(xAxis.frac(x)) : catAt(x - 1));

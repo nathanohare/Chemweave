@@ -209,6 +209,36 @@ export function bezPathAt(pts: Vec[], t: number): Vec {
   return bezAt(pts, Math.min(1, Math.max(0, t - k)), 3 * k);
 }
 
+/** A run of cubic curves (as bezPoints gives it) as a line of short straight pieces, `per` to a curve. */
+export function sampleBez(pts: Vec[], per = 48): Vec[] {
+  const n = (pts.length - 1) / 3;
+  const out: Vec[] = [];
+  for (let i = 0; i <= n * per; i++) out.push(bezPathAt(pts, i / per));
+  return out;
+}
+
+/** The length of a line through `pts`. */
+export function polylineLength(pts: Vec[]): number {
+  let s = 0;
+  for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]);
+  return s;
+}
+
+/** The point a fraction `t` (0 to 1) of the way along a line through `pts`, and the way the line runs there. */
+export function polylineAt(pts: Vec[], t: number): { at: Vec; dir: Vec } {
+  const want = polylineLength(pts) * Math.min(1, Math.max(0, t));
+  let gone = 0;
+  let dir: Vec = { x: 1, y: 0 };
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], l = dist(a, b);
+    if (l < 1e-9) continue;
+    dir = mul(sub(b, a), 1 / l);
+    if (gone + l >= want) return { at: add(a, mul(dir, want - gone)), dir };
+    gone += l;
+  }
+  return { at: pts[pts.length - 1] ?? { x: 0, y: 0 }, dir };
+}
+
 // ------------------------------------------------------------------ connectors
 
 /** Which way out of a shape each connection point faces (top, right, bottom, left). */
