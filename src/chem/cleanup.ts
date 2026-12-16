@@ -15,7 +15,7 @@ import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
-import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
+import { flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './ring-views';
 import { cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength, lonePairBent } from './chemgeom';
@@ -523,6 +523,7 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     const ct = cisTrans3d(p[0]!, p[1]!, p[2]!, p[3]!);
     return ct === 'c' ? 1 : ct === 't' ? -1 : 0;
   };
+  const puckeredAt = new Map<number, boolean>();
   // cis/trans: the lowest-numbered neighbour at each end, on the same side or not
   for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
@@ -543,8 +544,11 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
       return Math.abs(a) < 0.05 * l || Math.abs(c) < 0.05 * l ? 0 : Math.sign(a) * Math.sign(c);
     };
     // (a drawing turned in 3-D so the bond is seen edge-on has its picture in line, but its E or
-    // Z in its depths, which the molfile reads too: the new layout shows it; review of #795)
-    const was = sense(before) || sense3d(i, j, ri, rj), now = sense(after);
+    // Z in its depths, which the molfile reads too: the new layout shows it. Beside a chair or boat
+    // the depths come first, as the molfile reads them, since the ring's tilt can show the picture
+    // the other way round; review of #795)
+    const deep = [i, j, ...ni, ...nj].some((k) => puckeredSixRing(doc, ids[k], puckeredAt));
+    const was = deep ? sense3d(i, j, ri, rj) || sense(before) : sense(before) || sense3d(i, j, ri, rj), now = sense(after);
     if (!now || was === now) continue;
     const side = sideOf(i, j);
     const inRing = ni.some((x) => side.includes(x));

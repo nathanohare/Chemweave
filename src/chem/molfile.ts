@@ -9,8 +9,8 @@ import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMet
 import { laterJoinValence } from './later-joins';
 import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
-import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles, ringsThroughBond } from './aromatic';
-import { flatStandIn } from './ring-views';
+import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
+import { flatStandIn, puckeredSixRing } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { readSpecies } from './species';
 import { givenPairs } from './given-pairs';
@@ -1233,8 +1233,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
   // a double bond drawn in perspective (turned in 3-D, or beside a chair or boat) has its E or Z
   // read from its atoms' depths, where the picture seen edge-on can't tell it (coordinators #795);
-  // for the engine only, as a file keeps the drawing's own coordinates
-  if (!files) keepDepthDoubles(doc, inSet, atoms, bonds, attach);
+  // a saved or copied molfile too (MOL, SDF, RXN, CML), which another program reads E or Z from
+  // the same way (review of #795)
+  keepDepthDoubles(doc, inSet, atoms, bonds, attach);
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
@@ -1391,6 +1392,9 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
   return pos.slice(0, n).map((p) => { const dx = p.x - pos[0].x, dy = p.y - pos[0].y; return { x: x0 + dx * c - dy * s, y: y0 + dx * s + dy * c }; });
 }
 
+/** A fiftieth of a bond: a stereocentre's bond shorter in the page, or its bonds nearer a line, can't be read at all. */
+const UNREAD = 0.02;
+
 /**
  * Double bonds whose atoms have depth (a drawing in perspective: turned in 3-D, or a chain beside a
  * ring drawn as a chair or boat) say E or Z by where their atoms are in 3-D, which a turn keeps.
@@ -1398,8 +1402,9 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
  * written picture can't tell (a neighbour, or the bond itself, in line), a branch on one end is
  * turned about that end (a rigid turn in the page, which changes no configuration in it) to the
  * side its depths give. Where the picture can tell, it is what the engine reads, so a group moved
- * across by hand changes E or Z as it shows. For the engine only: a file keeps the drawing's own
- * coordinates. Only the molfile's coordinates move; the drawing is as it was.
+ * across by hand changes E or Z as it shows. Where no branch can be turned and the picture can't
+ * be read, the bond is written either (stereo 3), not E or Z perhaps the wrong way round. Only the molfile's coordinates move (the
+ * engine's, and a saved or copied one alike); the drawing is as it was.
  */
 function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: MBond[], attach: Map<number, number>): void {
   let deep = false;
@@ -1432,14 +1437,28 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
     return [...seen];
   };
   const move = (k: number, x: number, y: number) => { atoms[k] = { ...atoms[k], x, y }; };
+  // the stereocentres (the narrow end of a wedge or hash)
+  const stereoAt = new Set<number>();
+  for (const w of bonds) if (w.order === 1 && (w.stereo === 1 || w.stereo === 6)) stereoAt.add(w.a);
+  // `forced`: a last try, which moves a stereocentre whose picture can't be read at all (its bonds
+  // in a line, or one of no length, as a drawing turned exactly edge-on has them), and gathers such
+  // centres in `unread`, written with no wedge: read by the molfile's rounding they would come out
+  // either way, so they are given as not known rather than perhaps the wrong way round
+  let forced = false;
+  const unread = new Set<number>();
   // n's branch moved out along e→n to a bond length from e (a bond seen end-on, its atoms one
   // over the other): the bond keeps its direction in the page, so a stereocentre at n reads as it
-  // did. false when the bond has no direction left to keep and the branch holds more than n.
+  // did. false when the bond has no direction left to keep and a stereocentre is on it.
   const lengthen = (e: number, n: number, part: number[]): boolean => {
     const dx = atoms[n].x - atoms[e].x, dy = atoms[n].y - atoms[e].y, len = Math.hypot(dx, dy);
     if (len >= 0.3) return true;
-    // (under the molfile's rounding a bond has no direction to keep)
-    if (len < 1e-3 && part.length > 1) return false;
+    // (under the molfile's rounding a bond has no direction to keep, and a stereocentre on it
+    // would read by that rounding)
+    if (len < 1e-3) {
+      const on = [e, n].filter((k) => stereoAt.has(k));
+      if (on.length && !forced) return false;
+      for (const k of on) unread.add(k);
+    }
     const [ux, uy] = len < 1e-3 ? [1, 0] : [dx / len, dy / len];
     const mx = atoms[e].x + ux - atoms[n].x, my = atoms[e].y + uy - atoms[n].y;
     for (const k of part) move(k, atoms[k].x + mx, atoms[k].y + my);
@@ -1454,69 +1473,69 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
     const s = (dx * ey - dy * ex) / l;
     return Math.abs(s) < IN_LINE_SINE ? 0 : Math.sign(s);
   };
-  // the stereocentres whose picture can't be read for sure (a bond to it seen end-on, or its
-  // bonds all in a line): turned, the molfile's rounding could read them the other way round
-  const stereoAt = new Set<number>();
-  for (const w of bonds) if (w.order === 1 && (w.stereo === 1 || w.stereo === 6)) stereoAt.add(w.a);
-  // (the bond to e, about which the branch turns, is lengthened along itself: not counted short)
+  // a stereocentre whose picture can't be read at all (a bond to it of almost no length in the page,
+  // or its bonds all in a line, within a fiftieth of a bond): turned, the molfile's rounding could
+  // read it the other way round. Any other turns rigidly with its branch and reads as it did.
+  // (The bond to e, about which the branch turns, is lengthened along itself: not counted short.)
   const shaky = (e: number, k: number): boolean => {
     if (!stereoAt.has(k)) return false;
     const dirs = nbrsOf(k).map((o) => [atoms[o].x - atoms[k].x, atoms[o].y - atoms[k].y]);
-    if (nbrsOf(k).some((o, i) => o !== e && Math.hypot(dirs[i][0], dirs[i][1]) < 0.3)) return true;
-    return dirs.every(([x, y]) => dirs.every(([u, v]) => Math.abs(x * v - y * u) < IN_LINE_SINE * Math.hypot(x, y) * Math.hypot(u, v)));
+    if (nbrsOf(k).some((o, i) => o !== e && Math.hypot(dirs[i][0], dirs[i][1]) < UNREAD)) return true;
+    return dirs.every(([x, y]) => dirs.every(([u, v]) => Math.abs(x * v - y * u) < UNREAD * Math.hypot(x, y) * Math.hypot(u, v)));
+  };
+  // a branch may be moved: none of its stereocentres unreadable, or (forced) those noted as such
+  const free = (e: number, part: number[]): boolean => {
+    const bad = part.filter((k) => shaky(e, k));
+    if (bad.length && !forced) return false;
+    for (const k of bad) unread.add(k);
+    return true;
   };
   // turn n's branch rigidly about the end e so the bond e–n is 120° from e's partner, on side `want`
-  // (not a branch with a stereocentre whose picture can't be read: left as it is; review of #795)
-  const place = (P: number, Q: number, e: number, partner: number, n: number, want: number): boolean => {
+  const place = (P: number, Q: number, e: number, n: number, want: number): boolean => {
     if (side(P, Q, e, n) === want) return true;
-    const part = branch(e, n);
-    if (!part || part.some((k) => shaky(e, k)) || !lengthen(e, n, part)) return false;
-    const base = Math.atan2(atoms[partner].y - atoms[e].y, atoms[partner].x - atoms[e].x);
-    const now = Math.atan2(atoms[n].y - atoms[e].y, atoms[n].x - atoms[e].x);
-    const dx = atoms[Q].x - atoms[P].x, dy = atoms[Q].y - atoms[P].y;
-    for (const turn of [2 * Math.PI / 3, -2 * Math.PI / 3]) {
-      const t = base + turn;
-      if (Math.sign(dx * Math.sin(t) - dy * Math.cos(t)) !== want) continue;
-      const ox = atoms[e].x, oy = atoms[e].y;
-      const c = Math.cos(t - now), s = Math.sin(t - now);
-      for (const k of part) {
-        const x = atoms[k].x - ox, y = atoms[k].y - oy;
-        move(k, ox + x * c - y * s, oy + x * s + y * c);
-      }
-      return true;
+    // (n's branch turned about e; or, where it holds a stereocentre whose picture can't be read,
+    // the rest turned about e instead (the double bond's other end with all on it), which leaves
+    // that centre's picture as it is; review of #795)
+    const own = branch(e, n);
+    const noted = [...unread];
+    const undo = (was: MAtom[]) => { restore(was); unread.clear(); for (const k of noted) unread.add(k); };
+    if (own) {
+      const was = atoms.slice();
+      if (free(e, own) && lengthen(e, n, own) && turnTo(P, Q, e, n, own, want)) return true;
+      undo(was);
+    }
+    const rest = branch(n, e)?.filter((k) => k !== e);
+    if (rest) {
+      const was = atoms.slice();
+      if (free(n, rest) && lengthen(n, e, [e, ...rest]) && turnTo(P, Q, e, n, rest, want)) return true;
+      undo(was);
     }
     return false;
   };
-  // is this atom in a six-membered ring of single bonds that is puckered in 3-D, as a chair or
-  // boat is (a flat ring stays flat however it is turned)?
-  const puckeredAt = new Map<number, boolean>();
-  const puckered = (id: number): boolean => {
-    let got = puckeredAt.get(id);
-    if (got !== undefined) return got;
-    got = false;
-    for (const bid of doc.adj.get(id) ?? []) {
-      if (got) break;
-      for (const r of ringsThroughBond(doc, bid, 6, (e) => e.order === 1 && !outsideValence(e))) {
-        const p = r.map(at3);
-        if (r.length !== 6 || p.some((v) => !v)) continue;
-        const pts = p as V3[];
-        const c = [0, 1, 2].map((k) => pts.reduce((t, v) => t + v[k], 0) / 6);
-        // the ring's mean plane (Newell's normal), and how far its atoms stand off it against its bonds
-        const nrm = [0, 0, 0];
-        let bond = 0;
-        pts.forEach((v, i) => {
-          const w = pts[(i + 1) % 6];
-          nrm[0] += (v[1] - w[1]) * (v[2] + w[2]); nrm[1] += (v[2] - w[2]) * (v[0] + w[0]); nrm[2] += (v[0] - w[0]) * (v[1] + w[1]);
-          bond += Math.hypot(v[0] - w[0], v[1] - w[1], v[2] - w[2]) / 6;
-        });
-        const ln = Math.hypot(...nrm);
-        if (!ln || !bond) continue;
-        if (pts.some((v) => Math.abs((v[0] - c[0]) * nrm[0] + (v[1] - c[1]) * nrm[1] + (v[2] - c[2]) * nrm[2]) / ln > 0.1 * bond)) { got = true; break; }
+  // the atoms `part` turned rigidly about e, so the bond e–n is 120° from e's partner on the double
+  // bond, with n on side `want` of the line P→Q (n in `part`, or e's partner and the line with it)
+  const turnTo = (P: number, Q: number, e: number, n: number, part: number[], want: number): boolean => {
+    const partner = e === P ? Q : P;
+    const ox = atoms[e].x, oy = atoms[e].y;
+    const was = part.map((k) => atoms[k]);
+    const moved = part.includes(n);
+    for (const turn of [2 * Math.PI / 3, -2 * Math.PI / 3]) {
+      const base = Math.atan2(atoms[partner].y - oy, atoms[partner].x - ox);
+      const now = Math.atan2(atoms[n].y - oy, atoms[n].x - ox);
+      const by = moved ? base + turn - now : now - turn - base;
+      const c = Math.cos(by), sn = Math.sin(by);
+      for (const k of part) {
+        const x = atoms[k].x - ox, y = atoms[k].y - oy;
+        move(k, ox + x * c - y * sn, oy + x * sn + y * c);
       }
+      if (side(P, Q, e, n) === want) return true;
+      part.forEach((k, i) => { atoms[k] = was[i]; });
     }
-    puckeredAt.set(id, got);
-    return got;
+    return false;
   };
+  // is this atom in a chair or boat (puckered in 3-D)?
+  const puckeredAt = new Map<number, boolean>();
+  const puckered = (id: number): boolean => puckeredSixRing(doc, id, puckeredAt);
   const restore = (was: MAtom[]) => { for (let k = 0; k < was.length; k++) atoms[k] = was[k]; };
   const seen = new Set<number>();
   for (const id of inSet) for (const bid of doc.adj.get(id) ?? []) {
@@ -1547,12 +1566,6 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
     const want = cisTrans3d(pts[0]!, pts[1]!, pts[2]!, pts[3]!);
     if (!want) continue;
     const was = atoms.slice();
-    // (the bond itself seen end-on: its far end's side moved out to a bond length, along the
-    // bond as it is in the page)
-    if (endOn) {
-      const part = branch(P, Q);
-      if (!part || !lengthen(P, Q, part)) continue;
-    }
     // one end's first neighbour kept on its side (or given one, when it lies in line with the
     // bond), its second one across from it, and the other end's put to match: from either end,
     // all or nothing
@@ -1560,13 +1573,56 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
       const E = attach.get(e)!, R = attach.get(partner)!;
       const s = side(P, Q, E, attach.get(mine[0])!) || 1;
       const t = want === 'c' ? s : -s;
-      return place(P, Q, E, R, attach.get(mine[0])!, s) && (mine.length < 2 || place(P, Q, E, R, attach.get(mine[1])!, -s))
-        && place(P, Q, R, E, attach.get(theirs[0])!, t) && (theirs.length < 2 || place(P, Q, R, E, attach.get(theirs[1])!, -t));
+      return place(P, Q, E, attach.get(mine[0])!, s) && (mine.length < 2 || place(P, Q, E, attach.get(mine[1])!, -s))
+        && place(P, Q, R, attach.get(theirs[0])!, t) && (theirs.length < 2 || place(P, Q, R, attach.get(theirs[1])!, -t));
     };
-    const turned = atoms.slice();
-    if (from(b.a1, b.a2, o1, o2)) continue;
-    restore(turned);
-    if (!from(b.a2, b.a1, o2, o1)) restore(was);
+    // (the bond itself seen end-on: one end's side moved out to a bond length, along the bond as
+    // it is in the page; the other end's where the first holds a stereocentre)
+    const apart = (): boolean => {
+      if (!endOn) return true;
+      const q = branch(P, Q);
+      if (q && lengthen(P, Q, q)) return true;
+      restore(was);
+      const p = branch(Q, P);
+      return !!p && lengthen(Q, P, p);
+    };
+    // (each end's neighbours then read as wanted, or nothing is moved)
+    const done = () => {
+      const s1 = side(P, Q, P, attach.get(o1[0])!), s2 = side(P, Q, Q, attach.get(o2[0])!);
+      return !!s1 && s2 === (want === 'c' ? s1 : -s1) && (o1.length < 2 || side(P, Q, P, attach.get(o1[1])!) === -s1)
+        && (o2.length < 2 || side(P, Q, Q, attach.get(o2[1])!) === -s2);
+    };
+    const attempt = (): boolean => {
+      unread.clear();
+      if (!apart()) return false;
+      const turned = atoms.slice(), noted = [...unread];
+      if (from(b.a1, b.a2, o1, o2) && done()) return true;
+      restore(turned);
+      unread.clear();
+      for (const k of noted) unread.add(k);
+      return from(b.a2, b.a1, o2, o1) && done();
+    };
+    forced = false;
+    let placed = attempt();
+    if (!placed) {
+      restore(was);
+      forced = true;
+      placed = attempt();
+      forced = false;
+    }
+    if (placed) {
+      for (const w of bonds) if (unread.has(w.a) && w.order === 1 && (w.stereo === 1 || w.stereo === 6)) w.stereo = 0;
+      for (const k of unread) stereoAt.delete(k);
+      continue;
+    }
+    // (no branch could be turned to its side, as when rings hold the neighbours: a picture that can
+    // be read is left as it is, as the engine was shown it before; one that can't (in line) would
+    // be read by the molfile's rounding, so the bond is written either, rather than E or Z perhaps
+    // the wrong way round)
+    restore(was);
+    if (endOn || [...o1, ...o2].some((o, i) => !side(P, Q, i < o1.length ? P : Q, attach.get(o)!))) {
+      for (const w of bonds) if (w.order === 2 && pairKey(w.a, w.b) === pairKey(P, Q)) w.stereo = 3;
+    }
   }
 }
 

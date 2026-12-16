@@ -1289,3 +1289,37 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
   if (lay) applyLayout(doc, lay);
   return view;
 }
+
+/**
+ * Is this atom in a six-membered ring of single bonds that is puckered in 3-D, as a chair or boat
+ * is (a flat ring stays flat however it is turned)? Read from the atoms' depths; false where any
+ * ring atom has none. `cache` keeps the answers by atom for one drawing as it is.
+ */
+export function puckeredSixRing(doc: Doc, id: number, cache?: Map<number, boolean>): boolean {
+  let got = cache?.get(id);
+  if (got !== undefined) return got;
+  got = false;
+  const at3 = (k: number): V3 | null => { const a = doc.atoms.get(k); return a && a.depth !== undefined ? [a.x, a.y, a.depth] : null; };
+  for (const bid of doc.adj.get(id) ?? []) {
+    if (got) break;
+    for (const r of ringsThroughBond(doc, bid, 6, (e) => e.order === 1 && !outsideValence(e))) {
+      const p = r.map(at3);
+      if (r.length !== 6 || p.some((v) => !v)) continue;
+      const pts = p as V3[];
+      const c = [0, 1, 2].map((k) => pts.reduce((t, v) => t + v[k], 0) / 6);
+      // the ring's mean plane (Newell's normal), and how far its atoms stand off it against its bonds
+      const nrm = [0, 0, 0];
+      let bond = 0;
+      pts.forEach((v, i) => {
+        const w = pts[(i + 1) % 6];
+        nrm[0] += (v[1] - w[1]) * (v[2] + w[2]); nrm[1] += (v[2] - w[2]) * (v[0] + w[0]); nrm[2] += (v[0] - w[0]) * (v[1] + w[1]);
+        bond += Math.hypot(v[0] - w[0], v[1] - w[1], v[2] - w[2]) / 6;
+      });
+      const ln = Math.hypot(...nrm);
+      if (!ln || !bond) continue;
+      if (pts.some((v) => Math.abs((v[0] - c[0]) * nrm[0] + (v[1] - c[1]) * nrm[1] + (v[2] - c[2]) * nrm[2]) / ln > 0.1 * bond)) { got = true; break; }
+    }
+  }
+  cache?.set(id, got);
+  return got;
+}

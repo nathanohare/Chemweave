@@ -11,6 +11,11 @@
 //   trisubstituted alkene beside the ring), (E)-1-(but-1-en-1-yl)-4-methylcyclohexane;
 // - (E)- and (Z)-but-2-ene and (Z)-1-chloro-2-fluoroethene, drawn flat; but-2-ene drawn straight
 //   on, its E or Z not given (OpenSMILES 3.9: a double bond with no / or \ has none);
+// - (Z)-5-cyclohexylpent-3-en-1-ol and a 6-cyclohexyl-1,5-difluorohexa-2,5-diene, drawn flat
+//   (a ring bond seen end-on);
+// - (E)-(2-fluorovinyl)cyclohexane beside a chair or boat through Clean Up;
+// - (E)-4-fluorohex-2-en-1-ol with its centre written with @ (OpenSMILES 3.8); (E)-prop-1-enyl-
+//   cyclohexane;
 // - (E)-pent-2-ene, its methyl moved across by hand to give (Z)-pent-2-ene; (E)-hex-2-ene and
 //   (E)-1-chloro-2-fluoroethene through Clean Up;
 // - (1S)- and (1R)-type allylic stereocentres beside (E)- and (Z)-alkenes: 3-chloro-3-fluoroprop-
@@ -43,6 +48,17 @@ let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); Resources.registerFromNodejs(); }, 30000);
 const canonical = (smi: string): string => { const m = RDKit.get_mol(smi); try { return m.get_smiles(); } finally { m.delete(); } };
 const smilesOf = (doc: Doc): string => canonical(toMolfile(doc, doc.atoms.keys()).molblock);
+/** The engine's CIP labels, by molfile atom index (R or S) and bond (`i-j`: E or Z). */
+const labels = (doc: Doc, mb = toMolfile(doc, doc.atoms.keys()).molblock): Map<string, string> => {
+  const m = RDKit.get_mol(mb);
+  try {
+    const t = JSON.parse(m.get_stereo_tags());
+    const out = new Map<string, string>();
+    for (const [i, l] of t.CIP_atoms ?? []) if (l !== '(?)') out.set(String(i), l);
+    for (const [i, j, l] of t.CIP_bonds ?? []) if (l !== '(?)') out.set(`${Math.min(i, j)}-${Math.max(i, j)}`, l);
+    return out;
+  } finally { m.delete(); }
+};
 
 function drawn(smi: string): Doc {
   const m = RDKit.get_mol(smi);
@@ -102,7 +118,7 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
     turned(doc, 0, 80, 0);
     expect(smilesOf(doc)).toBe(canonical('C/C=C/C1CCC(C)CC1'));
   });
-  for (const smi of ['C/C=C/C', 'C/C=C\\C', 'F/C=C\\Cl']) {
+  for (const smi of ['C/C=C/C', 'C/C=C\\C', 'F/C=C\\Cl', 'OCC/C=C\\CC1CCCCC1', 'FC/C=C\\C\\C(F)=C/C1CCCCC1']) {
     it(`${smi} drawn flat, turned edge-on`, () => {
       for (const [x, y, z] of [[90, 0, 0], [0, 90, 0], [270, 0, 0], [0, 270, 0], [90, 37, 0]] as const) {
         const doc = drawn(smi);
@@ -127,22 +143,37 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
     expect(wrong).toEqual([]);
   }, 60_000);
   it('a stereocentre next to the double bond keeps its configuration at every turn', () => {
-    const marks = (smi: string) => (smi.match(/@+|[/\\]/g) ?? []).length;
+    // (a centre or E/Z lost seen edge-on, its bonds then in line, is another matter: only one read
+    // the other way round is checked, in every trial, by the engine's labels atom by atom)
     const wrong: string[] = [];
-    const angles: [number, number, number][] = [[80, 0, 0], [280, 0, 0], [90, 0, 0], [267, 108, 0]];
+    const angles: [number, number, number][] = [[80, 0, 0], [280, 0, 0], [90, 0, 0], [0, 90, 0], [267, 108, 0]];
     for (let x = 0; x < 360; x += 15) for (let y = 0; y < 360; y += 15) angles.push([x, y, 0]);
-    for (const smi of ['C/C=C\\[C@H](F)Cl', 'C/C=C/[C@H](F)Cl', 'C/C=C/[C@H](C)O', 'C/C=C\\[C@@H](C)O']) {
+    for (const smi of ['C/C=C\\[C@H](F)Cl', 'C/C=C/[C@H](F)Cl', 'C/C=C/[C@H](C)O', 'C/C=C\\[C@@H](C)O', 'OC/C=C/[C@H](F)CC']) {
+      const was = labels(drawn(smi));
       for (const [x, y, z] of angles) {
         const doc = drawn(smi);
-        // (a centre or E/Z lost seen edge-on, its bonds then in line, is another matter, not
-        // checked here: only one read the other way round, with as many marks as written)
         if (!turned(doc, x, y, z)) continue;
-        const got = smilesOf(doc);
-        if (got !== canonical(smi) && marks(got) === marks(canonical(smi))) wrong.push(`${smi} ${x},${y},${z}: ${got}`);
+        const now = labels(doc);
+        for (const [k, l] of now) if (was.get(k) && was.get(k) !== l) wrong.push(`${smi} ${x},${y},${z}: ${k} ${was.get(k)} -> ${l}`);
       }
     }
     expect(wrong).toEqual([]);
-  }, 60_000);
+  }, 120_000);
+  it('a double bond next to a stereocentre seen edge-on keeps its E or Z (review of #795)', () => {
+    // (E)-1-chloro-1-fluorobut-2-ene and (E)-4-fluorohex-2-en-1-ol, each with its centre; turned
+    // so the double bond and the centre's bonds lie in a line, the branch holding the centre can't
+    // be turned, so the other end is
+    for (const smi of ['C/C=C/[C@H](F)Cl', 'OC/C=C/[C@H](F)CC']) {
+      for (const [x, y, z] of [[0, 90, 0], [90, 0, 0]] as const) {
+        const doc = drawn(smi);
+        turned(doc, x, y, z);
+        const got = labels(doc), was = labels(drawn(smi));
+        const ez = [...was].filter(([k]) => k.includes('-'));
+        expect(ez.length, smi).toBe(1);
+        for (const [k, l] of ez) expect(got.get(k), `${smi} ${x},${y},${z}`).toBe(l);
+      }
+    }
+  });
   it('a group moved across a turned double bond by hand changes its E or Z, as the picture shows', () => {
     for (const [x, y, z] of [[0, 75, 0], [0, 45, 0], [75, 0, 0]] as const) {
       const doc = drawn('C/C=C/CC');
@@ -174,21 +205,36 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
       }
     }
   }, 60_000);
-  it('a molfile saved or copied keeps the drawing\'s own coordinates', () => {
-    const doc = drawn('C/C=C/C');
-    turned(doc, 0, 90, 0);
-    // the drawing seen edge-on: its four carbons in a line in the page
-    const xy = (mb: string) => [...mb.matchAll(/^(?:M {2}V30 \d+ C\s+|\s*)(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+-?\d+\.\d+\s*(?:C\s|0)/gm)].map((m) => [+m[1], +m[2]]);
-    const inLine = (p: number[][]) => {
-      const [a, b] = [p[0], p[p.length - 1]];
-      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      return p.every((q) => Math.abs((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) / l < 0.05 * l);
-    };
-    const file = xy(toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock);
-    expect(file).toHaveLength(4);
-    expect(inLine(file)).toBe(true);
-    // (the engine is shown it moved, to read its E from its depths)
-    expect(inLine(xy(toMolfile(doc, doc.atoms.keys()).molblock))).toBe(false);
+  it('Clean Up of a double bond beside a chair or boat turned nearly edge-on keeps its E or Z (review of #795)', () => {
+    for (const smi of ['F/C=C/C1CCCCC1', 'C/C=C/C1CCC(C)CC1']) {
+      for (const shape of ['chair', 'boat'] as RingStep[]) {
+        for (const [x, y, z] of [[0, 80, 0], [0, 90, 0], [80, 0, 0]] as const) {
+          const doc = drawn(smi);
+          shaped(doc, shape);
+          turned(doc, x, y, z);
+          expect(smilesOf(doc)).toBe(canonical(smi));
+          const ed = editorOf(doc);
+          for (const o of cleanUpOptions(doc, doc.fragments()[0])) {
+            ed.applyCleanUp([o]);
+            expect(smilesOf(doc), `${smi} ${shape} ${x},${y},${z} ${o.label}`).toBe(canonical(smi));
+            doc.undo();
+          }
+        }
+      }
+    }
+  }, 60_000);
+  it('a molfile saved or copied keeps E or Z seen edge-on, V2000 and V3000 alike (review of #795)', () => {
+    for (const smi of ['C/C=C/C', 'C/C=C/C1CCCCC1']) {
+      const was = labels(drawn(smi));
+      for (const [x, y, z] of [[0, 90, 0], [90, 0, 0]] as const) {
+        const doc = drawn(smi);
+        turned(doc, x, y, z);
+        for (const v3000 of [false, true]) {
+          const got = labels(doc, toMolfile(doc, doc.atoms.keys(), '', { files: true, v3000 }).molblock);
+          expect([...got], `${smi} ${x},${y},${z}${v3000 ? ' V3000' : ''}`).toEqual([...was]);
+        }
+      }
+    }
   });
   it('with its real 3-D shape, at y = 150°', async () => {
     const host: PerspectiveHost = { pose: async (mb, cues, L) => buildPose(mb, cues, L), smiles: async (mb) => canonical(mb) };
