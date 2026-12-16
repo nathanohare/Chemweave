@@ -1807,6 +1807,25 @@ class LabelBuilder {
   }
 
   /**
+   * Does the label read whole as built: no atom over its valence, no abbreviation's or R group's
+   * first atom joined by more than its one bond (Me in the middle of a chain), and no atom whose
+   * hydrogens are written left short of its lowest valence (the CH of a chain that ends there)?
+   */
+  whole(): boolean {
+    if (this.overValent().length) return false;
+    return this.g.atoms.every((a, i) => {
+      if (this.body.has(i) || (a.dummy && !this.heads.has(i))) return true;
+      if (this.heads.has(i)) {
+        let joins = i === 0 ? this.ext : 0;
+        for (const b of this.g.bonds) { const o = b.a === i ? b.b : b.b === i ? b.a : -1; if (o >= 0 && !this.body.has(o)) joins++; }
+        return joins <= 1;
+      }
+      const low = a.hCount === undefined ? undefined : lowestValence(a.z, a.charge);
+      return low === undefined || this.used(i) >= low;
+    });
+  }
+
+  /**
    * Is a single I right after an aryl group (atom `b`, its head) a hypervalent centre holding the
    * rest of the label, as in PhICl2, PhIO2, PhI(OAc)2, PhIO and ArI(OAc)2? Only when the aryl has
    * no room left and everything after the I is its ligands (see hypervalentLigands). Not after a
@@ -2131,8 +2150,12 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
   if (items.some(isBond)) return null;
   const hFirst = hydrogensFirst(items, ext);
   if (hFirst) return hFirst;
-  const acid = carboxylateFirst(items);
-  if (acid) return acid;
+  const back = readBackwards(items, ext);
+  return carboxylateFirst(items, ext, back !== null) ?? back;
+}
+
+/** reversedItems for a label with no bond written in it and no hydrogens first to swap (hydrogensFirst). */
+function readBackwards(items: Item[], ext: number): Item[] | null {
   // (a group in what is read backwards is joined by the end written next to the atom)
   const flip = (its: Item[]): Item[] => its.map((it) => ('group' in it && !it.hang ? { ...it, rev: true } : it));
   const mirror = (): Item[][] | null => {
@@ -2265,37 +2288,133 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
 }
 
 /**
- * A carboxylate or carbonate written on the left of a structure, ending in a bare C and then O2
- * (MeCO2, CH3CO2, PhCH2CO2, CF3CO2, HCO2, MeOCO2; or S2, MeCS2): joined by one O, the other the
- * C's oxo, with what is written before the C on it, –O–C(=O)R, as O2CMe is read (acetate: IUPAC
- * 2013 P-65.6.3.2). Read as written backwards it would be a peroxide, O–O–C. What is written before
- * the C is read as on the left of a structure too (MeO from its O, PhCH2 and CH3CH2 from their
- * CH2), and hydrogens alone before it (HCO2, a formate) are the C's. A charge written after the O2
- * (MeCO2−) is the joining O's, a carboxylate's. Null for anything else.
+ * An acyloxy, carbonate or carboxylate label written on the left of a structure, ending in a bare C
+ * and then its two O (MeCO2, CH3CO2, PhCH2CO2, CF3CO2, HCO2, MeOCO2; spelled COO, C(O)O, as in
+ * CH3COO and MeC(O)O; or with S, MeCS2, MeC(O)S): joined by the last O or S, the other the C's oxo,
+ * with what is written before the C on it, –O–C(=O)R, as O2CMe is read (acetate: IUPAC 2013
+ * P-65.6.3.2). Read as written backwards it would be a peroxide, O–O–C. Only for a label that
+ * can't be joined by its first atom as written (`backwards`: readBackwards reads it from its end; or
+ * a group or halogen first, or a first reading that isn't whole, the over-full CH3 of CH3CO2 or the
+ * short CH of HCOO): CH2CO2−, NHCH2CO2 and (CH2)2CO2 are joined by their first atom, a carboxylic acid
+ * or carboxylate. What is before the C is read from its end next to the C (acylBefore); null when
+ * that can't be read, so the label is read as it was before.
  */
-function carboxylateFirst(items: Item[]): Item[] | null {
-  const n = items.length;
-  const o = items[n - 1], c = items[n - 2];
-  if (n < 3 || !('tok' in o) || o.tok.kind !== 'el' || (o.tok.text !== 'O' && o.tok.text !== 'S') || o.tok.count !== 2) return null;
-  if (!c || !('tok' in c) || c.tok.kind !== 'el' || c.tok.text !== 'C' || c.tok.count > 1 || c.tok.charge || c.tok.mass) return null;
-  const before = items.slice(0, n - 2);
-  if (before.some(isBond)) return null;
-  const one = (charge = ''): Item => ({ tok: { ...o.tok, count: 1, explicit: false, charge } });
-  // (a formate, HCO2: the H is the C's)
-  const head = [one(o.tok.charge)];
-  if (before.every(isH)) return before.reduce((t, h) => t + ('tok' in h ? h.tok.count : 0), 0) === 1 ? [...head, c, ...before, one()] : null;
-  // (what is before the C, joined to it by the end written next to it: as reversedItems reads it,
-  // or atom by atom from that end with each atom's hydrogens after it, CH3CH2 as CH2CH3; else as written)
-  const units: Item[][] = [];
-  for (const it of before) {
-    const last = units[units.length - 1];
-    if (isH(it) && last) last.push(it);
-    else units.push([it]);
+function carboxylateFirst(items: Item[], ext: number, backwards: boolean): Item[] | null {
+  const tail = acylTail(items);
+  if (!tail) return null;
+  const before = items.slice(0, items.length - tail.n);
+  if (!before.length || before.some(isBond)) return null;
+  // (joined by its first atom when it reads whole that way and isn't otherwise read backwards: a
+  // carboxylic acid or carboxylate written forwards)
+  if (!backwards && !terminal(items[0])) {
+    const fwd = new LabelBuilder(ext);
+    fwd.seq(items);
+    if (fwd.finish() && fwd.whole()) return null;
   }
-  const flipped = units.reverse().flat().map((it) => ('group' in it && !it.hang ? { ...it, rev: true } : it));
-  const fits = (its: Item[]) => { const b = new LabelBuilder(1); b.seq(its); return !!b.finish() && !b.overValent().length; };
-  const on = [reversedItems(before, 1), before, isH(before[0]) ? null : flipped].find((x): x is Item[] => !!x && fits(x)) ?? reversedItems(before, 1) ?? before;
-  return [...head, c, one(), { group: on, count: 1, charge: '', hang: true }];
+  // (a formate, HCO2: the H is the C's)
+  if (before.every(isH)) return before.length === 1 && 'tok' in before[0] && before[0].tok.count <= 1 ? [tail.join, tail.c, before[0], tail.oxo] : null;
+  const on = acylBefore(before);
+  return on ? [tail.join, tail.c, tail.oxo, { group: on, count: 1, charge: '', hang: true }] : null;
+}
+
+/**
+ * A carboxylate ion written with its charge after the O2 (CH3CO2−, PhCO2−, HCO2−, MeCO2−), read on
+ * its own (no bond to the structure) from the O that carries the charge, as it is read when joined by
+ * one bond (carboxylateFirst) and as AcO− is: the same ion, with that O first, so it is the O that
+ * gives a metal its pair along a line drawn to the label (labelDonates), not the C written first, which
+ * has none to give. Null for anything else (CH2CO2−, joined by its CH2, as written).
+ */
+function carboxylateAnion(items: Item[]): Item[] | null {
+  const tail = acylTail(items);
+  if (!tail || !('tok' in tail.join) || !tail.join.tok.charge || signedCharge(tail.join.tok.charge) >= 0) return null;
+  return carboxylateFirst(items, 1, readBackwards(items, 1) !== null);
+}
+
+/**
+ * The end of an acyloxy label (carboxylateFirst): a bare C, then O2 or S2 (CO2, CS2), two O written
+ * apart (COO) or an oxo in brackets and an O or S (C(O)O, C(O)S). `n`: how many items that is; `join`,
+ * the O or S that joins the structure (with any charge written after it), `oxo` the C's double-bonded
+ * one, each as one atom. Null for anything else.
+ */
+function acylTail(items: Item[]): { n: number; c: Item; join: Item; oxo: Item } | null {
+  const el = (it: Item | undefined, syms: string[]): it is { tok: Token } => !!it && 'tok' in it && it.tok.kind === 'el' && syms.includes(it.tok.text) && !it.tok.mass;
+  const one = (it: { tok: Token }, charge = ''): Item => ({ tok: { ...it.tok, count: 1, explicit: false, charge } });
+  const bareC = (it: Item | undefined) => el(it, ['C']) && it.tok.count <= 1 && !it.tok.charge;
+  const k = items.length;
+  const last = items[k - 1], mid = items[k - 2];
+  // (CO2, CS2)
+  if (el(last, ['O', 'S']) && last.tok.count === 2 && bareC(mid)) return { n: 2, c: mid, join: one(last, last.tok.charge), oxo: one(last) };
+  if (!el(last, ['O', 'S']) || last.tok.count > 1) return null;
+  // (COO)
+  if (el(mid, ['O']) && mid.tok.count <= 1 && !mid.tok.charge && last.tok.text === 'O' && bareC(items[k - 3])) return { n: 3, c: items[k - 3], join: last, oxo: mid };
+  // (C(O)O, C(O)S, C(S)S: a bare O or S in brackets)
+  const g = mid && 'group' in mid ? mid : null;
+  const inner = g && g.count === 1 && !g.charge && g.group.length === 1 ? g.group[0] : undefined;
+  if (inner && el(inner, ['O', 'S']) && inner.tok.count <= 1 && !inner.tok.charge && bareC(items[k - 3])) return { n: 3, c: items[k - 3], join: last, oxo: one(inner) };
+  return null;
+}
+
+/**
+ * What is written before the C of an acyloxy label (carboxylateFirst), read from its end next to that
+ * C, as a group joined there: MeCH(OH) as CH(OH)Me (a lactate), (CH3)3C as C(CH3)3, CH3CH2 as
+ * CH2CH3, MeO as OMe, CH3CO as COCH3 (a pyruvate), O2N as NO2, NC as CN. Each atom keeps the
+ * hydrogens written after it and the groups that hang off it: an abbreviation, R or halogen written
+ * next to it (before it at the start, PhCH2, F3C, after it otherwise, CF3), a group in brackets
+ * that is no chain link ((OH), (Me)2, (O)), and an O after a C that has room for it only as its oxo
+ * (the C=O of an acyl, CH3CO). An abbreviation spelled with others at its start (CpMe) is that one
+ * group. Null when that reading has an abbreviation joined twice or an atom with its hydrogens
+ * written left short (it is no group read whole), rather than another, wrong, molecule; kept when an
+ * atom is over its valence, which shows the label flagged.
+ */
+function acylBefore(written: Item[]): Item[] | null {
+  // (an abbreviation spelled with others at its start, CpMe, MeCp, COMe: that one group)
+  let before = written;
+  for (let k = written.length; k >= 2; k--) {
+    const text = written.slice(0, k).map(itemText).join('');
+    if (written.slice(0, k).every((x) => 'tok' in x) && NICKNAMES[text]) { before = [{ tok: { kind: 'nick', text, count: 1, charge: '' } }, ...written.slice(k)]; break; }
+  }
+  type Unit = { at: Item; hs: Item[]; hangs: Item[] };
+  const units: Unit[] = [];
+  let lead: Item[] = [];
+  const oxoGroup = (it: Item) => 'group' in it && it.count === 1 && !it.charge && it.group.length === 1 && 'tok' in it.group[0]
+    && it.group[0].tok.kind === 'el' && (it.group[0].tok.text === 'O' || it.group[0].tok.text === 'S') && it.group[0].tok.count <= 1 && !it.group[0].tok.charge;
+  const bonds = (its: Item[]) => its.reduce((t, x) => t + ligandBonds(x), 0);
+  for (const it of before) {
+    const u = units[units.length - 1];
+    if (isH(it)) { if (u) u.hs.push(it); else lead.push(it); continue; }
+    if (terminal(it) || oxoGroup(it)) { if (u) u.hangs.push(it); else lead.push(it); continue; }
+    // (a bare O after a C whose other bonds leave room for it only as a C=O: an acyl, CH3CO, PhCO, HCO)
+    if (u && 'tok' in it && it.tok.kind === 'el' && it.tok.text === 'O' && it.tok.count <= 1 && !it.tok.charge && 'tok' in u.at && u.at.tok.kind === 'el'
+      && u.at.tok.text === 'C' && u.at.tok.count <= 1 && !u.at.tok.charge) {
+      const h = u.hs.reduce((t, x) => t + ('tok' in x ? x.tok.count : 0), 0);
+      if ((units.length > 1 ? 1 : 0) + h + bonds(u.hangs) === 1) { u.hangs.push(it); continue; }
+    }
+    // (hydrogens and groups written before the first atom are its own: HO, F3C, PhCH2, (CH3)3C)
+    const hs = lead.filter(isH), hangs = lead.filter((x) => !isH(x));
+    units.push({ at: it, hs, hangs });
+    lead = [];
+  }
+  let out: Item[];
+  if (!units.length) {
+    // (one group alone, Me, Ph, Cl, tBu, R: as it is)
+    if (lead.length !== 1 || isH(lead[0])) return null;
+    out = lead;
+  } else {
+    if (lead.length) return null;
+    // (a chain link read backwards, (CH2)2, is joined by its end written next to the C; and the
+    // atoms read last that spell an abbreviation so, NO2 for O2N, C6F5 for F5C6, are that group)
+    const parts = units.reverse().map((u) => [('group' in u.at ? { ...u.at, rev: true } : u.at), ...u.hs, ...u.hangs]);
+    out = parts.flat();
+    for (let k = 0; k < parts.length; k++) {
+      const text = parts.slice(k).flat().map(itemText).join('');
+      if (NICKNAMES[text]) { out = [...parts.slice(0, k).flat(), { tok: { kind: 'nick', text, count: 1, charge: '' } }]; break; }
+    }
+  }
+  // (one that isn't whole only because an atom is over its valence is kept, so the label is shown
+  // flagged, HMBCO2 with hexamethylbenzene, which has no room for the bond; not read as a peroxide)
+  const b = new LabelBuilder(1);
+  b.seq(out);
+  return b.finish() && (b.whole() || b.overValent().length) ? out : null;
 }
 
 /**
@@ -2498,7 +2617,7 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
       const t = rev.map(itemText).join('');
       if (NICKNAMES[t]) nick = t;
       else items = rev;
-    } else if (items && ext === 0) items = hydrogensFirst(items, 0) ?? leadingGroupsFirst(items) ?? items;
+    } else if (items && ext === 0) items = carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? leadingGroupsFirst(items) ?? items;
   }
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];
@@ -2718,19 +2837,27 @@ const SOFT_DONORS = new Set([15, 16]);
  * or S with its two (a thioether's) on a chelate's arm gives a metal its lone pair along a line drawn
  * to it, as an amine's N does (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th
  * ed., section 4.2: phosphines; thioethers are L ligands too): the P of Ph2PCH2CH2 or the S of
- * MeSCH2CH2 joined to the metal by its CH2 too. So does a halogen with its one bond (a halocarbon's,
- * the Cl of ClCH2CH2 or CH2CH2Cl joined by its CH2 too: Kulawiec and Crabtree, Coord. Chem. Rev.
- * 1990, 99, 89, halocarbons bind metals as L ligands), which the molfile writer saves as given.
+ * MeSCH2CH2 joined to the metal by its CH2 too.
  */
-const PAIR_DONORS = new Map([[15, 3], [16, 2], [9, 1], [17, 1], [35, 1], [53, 1]]);
+const PAIR_DONORS = new Map([[15, 3], [16, 2]]);
+/**
+ * A Cl, Br or I with its one bond, to a carbon that has no double bond to anything else, gives a
+ * metal its lone pair along a line drawn to it, one line or a chelate's arm: an alkyl or aryl
+ * halide is a neutral L ligand (Kulawiec and Crabtree, Coord. Chem. Rev. 1990, 99, 89,
+ * "Coordination chemistry of halocarbons": iodo-, bromo- and chlorocarbons; fluorocarbons hardly
+ * bind), as the N of CH2NH2 does. Not F, not a halogen on another element (the Cl of SnCl3, SiCl3
+ * or CH2ZnCl: a bridging halide, left as before), and not an acyl halide's (COCl).
+ */
+const HALOCARBON_DONORS = new Set([17, 35, 53]);
 
 /**
  * Which atom of a label a bond that meets its character `at` joins (labelAtomAt), and whether the
  * bond gives a metal that atom's lone pair. A single line from a metal to a later N or O that is full
  * with the label's own bonds and hydrogens, the N of CH2NH2 or the O of CH2O, is the atom's lone pair
  * given to the metal (Miessler, Inorganic Chemistry, 5th ed., ch. 9: amines and carbonyl O are
- * σ-donors), and on a chelate's arm a later P with three bonds, S with two or halogen with one (PAIR_DONORS): it takes
- * none of the label's valence, so the label is read without it (`ext` less one).
+ * σ-donors), as is a later Cl, Br or I on a carbon (HALOCARBON_DONORS), and on a chelate's arm a
+ * later P with three bonds or S with two (PAIR_DONORS): it takes none of the label's valence, so the
+ * label is read without it (`ext` less one).
  * `ext`: the label's valence with this bond; `takes`: the valence the bond takes (0 for a dative one);
  * `toMetal`: the bond's other end is a metal and the label's own first atom isn't one (a metal-first
  * label, CuNH2, joins a metal at its metal, as the molfile writer joins it).
@@ -2747,10 +2874,16 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
         // CH2SCH3 stays the S's own bond, as the label's first atom would be left short without it)
         return n !== undefined && ext >= 2 && !atom!.aromatic && valenceOfBonds(g!.bonds.filter((b) => b.a === d || b.b === d).map((b) => b.order), z) + (atom!.hCount ?? 0) === n;
       };
+      const halocarbon = (z: number) => {
+        const own = g!.bonds.filter((b) => b.a === d || b.b === d);
+        const c = own.length === 1 && own[0].order === 1 && !atom!.hCount ? (own[0].a === d ? own[0].b : own[0].a) : -1;
+        return HALOCARBON_DONORS.has(z) && c >= 0 && g!.atoms[c].z === 6 && !g!.atoms[c].dummy
+          && !g!.bonds.some((b) => (b.a === c || b.b === c) && b.order >= 2);
+      };
       // (the atom's room for the line as an ordinary bond, in the label read without it, its first
       // atom keeping all the label's other bonds, ext − 1: counted one short, the O of CH2CH(Me)O
       // joined on by its CH2 too was taken for a full O)
-      if (atom && !atom.charge && ((FULL_DONORS.has(atom.z) && labelAtomAt(label, ext - 1, at, 1, false, ext - 1) === null) || full(atom.z))) return { k: d, gives: true };
+      if (atom && !atom.charge && ((FULL_DONORS.has(atom.z) && labelAtomAt(label, ext - 1, at, 1, false, ext - 1) === null) || full(atom.z) || halocarbon(atom.z))) return { k: d, gives: true };
     }
   }
   return { k: labelAtomAt(label, ext, at, takes, toMetal), gives: false };
