@@ -11621,7 +11621,7 @@ const SPECTRA_START = { nmr_links: true, link_back: true } as const;
 
 /**
  * The Word snapshots of the open SI projects (si/snapshot-docx.ts): each project compiled as
- * Compile to Document compiles it (in its own drawing style), saved as "<title> (Snapshot).docx"
+ * Compile to Document compiles it (in its own drawing style), saved as "<project file name> (Snapshot).docx"
  * in its folder every few minutes while it changes, when it closes, and on Ctrl+S.
  */
 let siSnapshots: SnapshotKeeperT | null = null;
