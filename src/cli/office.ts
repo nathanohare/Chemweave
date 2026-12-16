@@ -8,7 +8,7 @@
 import { Doc } from '../model';
 import { ACS_1996, type DocStyle } from '../style';
 import { recordPicture } from '../render/picture';
-import { bakedPart } from '../render/picture-fx';
+import { bakedPart, hasFx, hidesPart } from '../render/picture-fx';
 import { cliMeasure, cliBundledFaces } from './png-fonts';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml } from '../io/cdx';
@@ -19,6 +19,7 @@ import { defaultMaster, WIDE } from '../deck/deck';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../document/document';
 import * as rt from '../richtext';
 import { zipHas } from '../io/ooxml';
+import { PICTURE_STANDIN_NOTE } from '../io/picture-note';
 import { installDom, molToSmiles } from './engine';
 import { picturePng, svgPng } from './png';
 import type { Drawing, Written } from './ops';
@@ -62,7 +63,7 @@ export interface OfficeOptions {
 function pictures(o: OfficeOptions): OfficePictureDeps {
   return {
     png: async (_d, pic, dpi) => (await picturePng(pic, { dpi })).png,
-    svgToPng: (svg, w) => svgPng(svg, w),
+    svgToPng: (svg, w, h) => svgPng(svg, w, h),
     measure: cliMeasure,
     cdxMeasure: cliMeasure,
     smiles: (d) => drawingSmilesWith(d, (mb) => molToSmiles(mb).catch(() => null)),
@@ -72,17 +73,32 @@ function pictures(o: OfficeOptions): OfficePictureDeps {
 }
 
 /**
- * What to tell about the pictures in a drawing that have Picture Format settings Office can't work
- * out itself (a removed background, sharpening: bakedPart): Node has no canvas to work them in (the app
- * bakes them into the picture PowerPoint and Word show, bakePicture), so such a picture is saved as the
- * original photo with its settings kept beside it, and shows whole in Office until the file is opened and
- * saved in the app. The other settings (brightness, contrast, recolor, a shape) are written as Office's
- * own, and need no note.
+ * What to tell about the pictures in a drawing that have Picture Format settings the command line can't
+ * apply. Node has no canvas to work them in (the app bakes a removed background and sharpening into the
+ * picture PowerPoint and Word show, bakePicture). In a PowerPoint file such a picture is saved as the
+ * original photo with its settings kept beside it, and shows whole until the file is opened and saved in
+ * the app. A Word file holds the drawing as one picture drawn the way the command line draws it: a picture
+ * whose settings hide part of it (Crop to Shape, a removed background, Transparent Color: hidesPart) is
+ * left out of that picture, never drawn whole (fxSrcToShare); any other setting (brightness, contrast,
+ * recolor, sharpening, transparency) is not applied, and the picture is the plain photo.
  */
-export function pictureSettingsNotes(doc: Doc): string[] {
-  let n = 0;
-  for (const s of doc.shapes.values()) if (s.kind === 'picture' && bakedPart(s.fx)) n++;
-  return n ? [`${n === 1 ? 'a picture has' : `${n} pictures have`} Picture Format settings (a removed background or sharpening) that the command line cannot work in: ${n === 1 ? 'it is' : 'they are'} saved as the original photo, whole, with the settings kept for Chemweave; open the file in Chemweave and save it again to work them in`] : [];
+export function pictureSettingsNotes(doc: Doc, format: OfficeFormat = 'pptx'): string[] {
+  let n = 0, hidden = 0, plain = 0;
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'picture' || s.hidden) continue;
+    if (format === 'pptx') {
+      if (bakedPart(s.fx)) n++;
+    } else if (hidesPart(s.fx)) hidden++;
+    else if (hasFx(s.fx)) plain++;
+  }
+  const some = (k: number, one: string, many: string) => (k === 1 ? one : `${k} ${many}`);
+  if (format === 'pptx') {
+    return n ? [`${some(n, 'a picture has', 'pictures have')} Picture Format settings (a removed background or sharpening) that the command line cannot apply: ${n === 1 ? 'it is' : 'they are'} saved as the original photo, whole, with the settings kept for Chemweave; open the file in Chemweave and save it again to apply them`] : [];
+  }
+  const out: string[] = [];
+  if (hidden) out.push(`${some(hidden, 'a picture has', 'pictures have')} Picture Format settings that hide part of it (Crop to Shape, a removed background or a Transparent Color), which the command line cannot apply and Word cannot show: ${hidden === 1 ? 'it is' : 'they are'} left out of the Word file; open the drawing in Chemweave and save it as a Word file there`);
+  if (plain) out.push(`${some(plain, 'a picture has', 'pictures have')} Picture Format settings (brightness, contrast, recolor, sharpening or transparency) that the Word file does not apply: ${plain === 1 ? 'it is' : 'they are'} saved as the plain photo; open the drawing in Chemweave and save it as a Word file there`);
+  return out;
 }
 
 /** A drawing on one blank wide slide, as a PowerPoint file. */
@@ -105,8 +121,11 @@ async function docxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const para = paraFromStyle(base.styles.Normal, {});
   const { scale, rot, flipH, flipV } = d.figureTransform ?? {};
   const t: DocText = { ...base, drawingStyle: { ...d.doc.style }, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [para], objects: { 1: { kind: 'drawing', contents: d.doc.contents(), scale, rot, flipH, flipV } } };
-  const notes: string[] = pictureSettingsNotes(d.doc);
-  const data = await writeDocx(t, { ...docxDepsWith(pictures(o)), warn: (w) => { if (!notes.includes(w)) notes.push(w); } }, d.name);
+  const notes: string[] = pictureSettingsNotes(d.doc, 'docx');
+  // (a drawing of nothing but pictures that settings hide is a gray box: the note for them says that, so the writer's own is left out)
+  const onlyHidden = ![...d.doc.shapes.values()].some((s) => s.kind !== 'picture' || (!s.hidden && !hidesPart(s.fx))) && !d.doc.atoms.size && !d.doc.arrows.size && !d.doc.captions.size;
+  if (onlyHidden && notes.length) notes[0] = notes[0].replace('left out of the Word file', 'left out of the Word file, which holds a gray box in its place');
+  const data = await writeDocx(t, { ...docxDepsWith(pictures(o)), warn: (w) => { if (!notes.includes(w) && !(onlyHidden && w === PICTURE_STANDIN_NOTE)) notes.push(w); } }, d.name);
   return { data, notes };
 }
 

@@ -24,6 +24,7 @@ import type { Selection } from '../editor/editor';
 import { splitSlide } from './split-slide';
 import { plainText } from '../richtext';
 import { SAME_VIEW, viewBetween } from './turn3d';
+import { minOf } from '../io/min-max';
 
 // ---------------------------------------------------------------- transitions
 
@@ -436,7 +437,7 @@ export function splitParas(parts: Part[], anims: Anim[], paraCount: (captionId: 
   if (!split.size) return parts;
   return parts.flatMap((p) => {
     if (p.kind !== 'text' || p.para !== undefined) return [p];
-    const id = Math.min(...p.sel.captions);
+    const id = minOf(p.sel.captions);
     if (!split.has(id)) return [p];
     return Array.from({ length: Math.max(1, paraCount(id)) }, (_, k): Part => ({ kind: 'text', sel: p.sel, para: k }));
   });
