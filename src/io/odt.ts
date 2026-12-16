@@ -347,6 +347,8 @@ class OdtReader {
   private plainHf(b: HfBody): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
+    // (a list item keeps its marker: only its paragraphs say so)
+    if (ps.list) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
@@ -1475,6 +1477,8 @@ class OdtWriter {
   private async object(r: TextRun): Promise<string> {
     const o = this.t.objects[r.obj!];
     if (!o) return '';
+    // (a caption number that is shown as nothing is written as nothing: its count is in the numbers written after it, and a zero width space would be text)
+    if (o.kind === 'seq' && o.hidden) return '';
     // (a header's page number made for the writing has no text worked out: the first page's)
     const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? (o.code === 'numpages' ? String(this.pageTotal) : '1') : undefined);
     if (shown !== undefined && o.kind !== 'note') {
