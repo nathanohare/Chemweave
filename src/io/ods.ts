@@ -10,7 +10,7 @@ import { Workbook, CellStyle } from '../sheet/workbook';
 import { quoteSheets, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import { dateSerial } from '../sheet/dates';
-import { kids, kid, unzipPackage, ZipTooBigError } from './ooxml';
+import { kids, kid, unzipPackage, PackageError } from './ooxml';
 import { textInput } from './xlsx';
 import { readTyped } from '../sheet/values';
 import { DEFAULT_COL_W } from '../sheet/layout';
@@ -285,7 +285,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   try {
     files = unzipPackage(bytes);
   } catch (e) {
-    throw e instanceof ZipTooBigError ? e : new Error('This is not an OpenDocument spreadsheet (or it is damaged).');
+    throw e instanceof PackageError ? e : new Error('This is not an OpenDocument spreadsheet (or it is damaged).');
   }
   if (files['META-INF/manifest.xml'] && /encryption-data/.test(strFromU8(files['META-INF/manifest.xml']))) {
     throw new Error('This spreadsheet is protected with a password. Open it in LibreOffice, take the password off, and save it again.');
@@ -299,6 +299,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // (styles.xml is optional: a damaged one, an unclosed comment or an entity, costs the cells' looks, not the values)
   let stylesDoc: Document | null = null, stylesLost = false;
   try { stylesDoc = parse('styles.xml'); } catch { stylesLost = true; }
+  // (one that fails to parse is no document: the same said)
+  if (!stylesDoc && files['styles.xml']) stylesLost = true;
   const styles = readStyles([stylesDoc, content]);
   const tables = kids(sheet, 'table');
   if (!tables.length) throw new Error('This spreadsheet has no sheets.');

@@ -635,7 +635,7 @@ class DocxWriter {
     const pr = this.t.props ?? {};
     const kept = this.t.kept?.docProps;
     pkg.add('docProps/core.xml', corePropsXml(kept, { set: { title: pr.title || title || null, subject: pr.subject ?? null, creator: pr.author ?? null, keywords: pr.keywords ?? null, created: pr.created } }), DOCX_CT.core);
-    pkg.add('docProps/app.xml', appPropsXml(kept, '', { Company: pr.company ?? null }), DOCX_CT.app);
+    pkg.add('docProps/app.xml', appPropsXml(kept, '', { Company: pr.company ?? null, Manager: pr.manager }), DOCX_CT.app);
     // Zotero's document preferences (its style and settings) as custom document properties, with
     // other programs' data kept from the file read: custom XML (Chem4Word's structures written
     // afresh where they were changed here), custom properties and add-ins' settings
@@ -2143,9 +2143,15 @@ class DocxWriter {
     // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own; and each name once)
     const forms = new Set<string>();
     if (table && ps?.marks?.length) {
-      for (const row of table.rows) for (const cell of row) for (const r of cell.runs) {
-        const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined;
+      // (those in a table inside a cell too)
+      const todo = table.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs)));
+      const walked = new Set<number>();
+      for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+        if (walked.has(id)) continue;
+        walked.add(id);
+        const o = this.t.objects[id];
         if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n)) forms.add(n); }
+        else for (const inner of innerObjects(o)) todo.push(inner);
       }
     }
     const seen = new Set<string>();
@@ -2429,9 +2435,15 @@ class DocxWriter {
       blockTo(ps[p]?.cc, runs.map((r) => r.obj));
       // what its fields show when saved (Word works them out again on each page)
       const showFields = (rs: TextRun[]) => {
-        for (const r of rs) {
-          const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
-          if (o?.kind === 'field' && !this.shown.has(r.obj!)) this.shown.set(r.obj!, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal));
+        // (those in a text box, and in a table inside a cell, too)
+        const todo = objectsInText(rs);
+        const walked = new Set<number>();
+        for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+          if (walked.has(id)) continue;
+          walked.add(id);
+          const o = t.objects[id];
+          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal));
+          else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };
       showFields(runs);

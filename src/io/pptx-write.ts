@@ -1360,7 +1360,10 @@ class Writer {
     }
     // groups as PowerPoint's: what is in one group and stacked together goes in a group (not
     // one with animated things in it: PowerPoint animates a group only as a whole)
-    const animated = new Set((s.anims ?? []).map((a) => targetGroup(doc, a.target)).filter((g) => g !== undefined));
+    // (an animation that is not written, its object or its trigger a picture that could not be saved, aims at nothing: it keeps no group from being one)
+    // the animations that are written: their object and trigger were saved
+    const saved = (a: Anim) => !!spids.get(targetKey(a.target))?.length && (!a.trigger || spids.get(targetKey(a.trigger))?.[0] !== undefined);
+    const animated = new Set((s.anims ?? []).filter(saved).map((a) => targetGroup(doc, a.target)).filter((g) => g !== undefined));
     const wrapped: string[] = [];
     for (let k = 0; k < out.length - first;) {
       const g = grpOf[k];
@@ -1414,8 +1417,6 @@ class Writer {
       const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));
       part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
     }
-    // the animations that are written: their object and trigger were saved
-    const saved = (a: Anim) => !!spids.get(targetKey(a.target))?.length && (!a.trigger || spids.get(targetKey(a.trigger))?.[0] !== undefined);
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
     const linksTag = slideLinks(doc);
@@ -2241,7 +2242,7 @@ class Writer {
     const tbl = `<a:tbl><a:tblPr${flags}><a:tableStyleId>${styleId}</a:tableStyleId></a:tblPr><a:tblGrid>${grid}</a:tblGrid>${rows.join('')}</a:tbl>`;
     // with prints of its text and its cells as written, to tell what PowerPoint changed (native-print.ts)
     const tblEl = fragment(tbl);
-    const pr = tblEl ? slideTablePrint(tblEl, (rid) => (this.curPath ? this.pkg.targetOf(this.curPath, rid) : undefined)) : null;
+    const pr = tblEl ? slideTablePrint(tblEl, (rid) => (this.curPath ? this.pkg.resolvedTargetOf(this.curPath, rid) : undefined)) : null;
     const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, table: t, plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +

@@ -27,7 +27,7 @@ import { POINTS, rotation, snapshot, transform, mirrorX, mirrorY } from '../edit
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
 import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
-import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
+import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
 import { readCdxml, soundOrbitalTag } from './cdxml';
 import { orbitalIdSource } from '../chem/orbitals';
@@ -3044,9 +3044,14 @@ class Reader {
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
+      // (the print over the links' targets: as package paths, as this build writes it, or as the relationship has them written, relative to the slide, as an earlier build stored it)
+      const linkPrint = (raw: boolean) => slideTablePrint(tbl, (rid) => {
+        const r = this.r.rels(s.path).get(rid);
+        return r && raw && !r.external ? relativeTarget(s.path, r.target) : r?.target;
+      }).text;
       // (text bolded, coloured or resized in PowerPoint, its words the same, is PowerPoint's)
       const same = JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === JSON.stringify(saved.plain) &&
-        (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? slideTablePrint(tbl, (rid) => this.r.rels(s.path).get(rid)?.target).text : printNow.text));
+        (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? linkPrint(false) : printNow.text) || (saved.pt.startsWith('L') && saved.pt === linkPrint(true)));
       // columns PowerPoint has resized keep their new widths
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
       const own = same ? saved.table.rows : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));

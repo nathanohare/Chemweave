@@ -7,6 +7,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
+import { bookmarksOf } from './bookmarks';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -21,6 +22,8 @@ export interface DocProps {
   subject?: string;
   author?: string;
   company?: string;
+  /** Written as the Manager property of a Word file (an SI snapshot says which project file it is of); no field shows it. */
+  manager?: string;
   keywords?: string;
   /** When the document was first made and last saved (ISO dates). */
   created?: string;
@@ -139,22 +142,22 @@ function marksOf(t: FieldDoc): Map<string, number> {
   const out = new Map<string, number>();
   const add = (m: string, i: number) => { const k = m.toLowerCase(); if (!out.has(k)) out.set(k, i); };
   t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, i); });
-  const objects = t.objects;
-  if (!objects) return out;
-  const seen = new Set<number>();
-  const inTable = (id: number, para: number) => {
-    const o = objects[id];
-    if (o?.kind !== 'table' || seen.has(id)) return;
-    seen.add(id);
-    for (const row of o.table.rows) for (const cell of row) {
-      for (const p of cell.paras ?? []) for (const m of p?.marks ?? []) add(m, para);
-      for (const r of cell.runs) if (r.obj !== undefined) inTable(r.obj, para);
-    }
+  // (the same places the bookmark list shows: table cells, text boxes and notes)
+  for (const b of bookmarksOf(t)) add(b.name, b.para);
+  return out;
+}
+
+/** The words of each bookmarked paragraph inside a text box, a note or a table's cell (lower-case names; the first of a name). */
+function innerMarkedText(t: FieldDoc): Map<string, string> {
+  const out = new Map<string, string>();
+  const take = (runs: TextRun[], paras: ParaStyle[] | undefined) => {
+    if (!paras?.some((p) => p?.marks?.length)) return;
+    const lines = paraTexts(runs);
+    paras.forEach((p, i) => { for (const m of p?.marks ?? []) { const k = m.toLowerCase(); if (!out.has(k)) out.set(k, (lines[i] ?? '').trim()); } });
   };
-  let para = 0;
-  for (const r of t.runs) {
-    if (r.obj !== undefined) inTable(r.obj, para);
-    else for (const ch of r.text) if (ch === '\n') para++;
+  for (const o of Object.values(t.objects ?? {})) {
+    if (o?.kind === 'textbox' || o?.kind === 'note') take(o.runs ?? [], o.paras);
+    else if (o?.kind === 'table') for (const row of o.table.rows) for (const cell of row) take(cell.runs, cell.paras);
   }
   return out;
 }
@@ -170,7 +173,7 @@ function paraTexts(runs: TextRun[]): string[] {
  * What a field shows. `para` is the paragraph it is in; `pages` (when laid out) each paragraph's
  * page number, and `pageCount` how many pages there are.
  */
-export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: number) => string, pageCount?: number, cache?: { marks?: Map<string, number>; texts?: string[] }): string {
+export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: number) => string, pageCount?: number, cache?: { marks?: Map<string, number>; texts?: string[]; inner?: Map<string, string> }): string {
   const props = t.props ?? {};
   const date = (iso: string | undefined) => {
     const d = iso ? new Date(iso) : fieldEnv.now();
@@ -196,6 +199,13 @@ export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: nu
   if (at === undefined) return 'Error! Bookmark not defined.';
   if (o.code === 'pageref') return pages?.(at) || '1';
   if (o.code === 'abovebelow') return at < para || (at === para) ? 'above' : 'below';
+  // (a bookmark on a paragraph inside a text box, a note or a table's cell: that paragraph's words, not those of the paragraph the object is in)
+  const key = o.target!.toLowerCase();
+  if (!t.paras[at]?.marks?.some((m) => m.toLowerCase() === key)) {
+    const inner = cache ? (cache.inner ??= innerMarkedText(t)) : innerMarkedText(t);
+    const got = inner.get(key);
+    if (got !== undefined) return got;
+  }
   const texts = cache ? (cache.texts ??= paraTexts(t.runs)) : paraTexts(t.runs);
   return (texts[at] ?? '').trim();
 }

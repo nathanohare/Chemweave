@@ -21,7 +21,7 @@ export interface Bookmark { name: string; para: number }
 type Marked = Pick<DocText, 'paras'> & Partial<Pick<DocText, 'runs' | 'objects'>>;
 
 /** The bookmarks on paragraphs inside table cells, text boxes and notes, as last found for these runs and objects (a link is looked up often: see bookmarkPara). */
-const cellMarked = new WeakMap<object, { runs: unknown; found: Bookmark[] }>();
+const cellMarked = new WeakMap<object, { runs: unknown; found: Bookmark[]; first: Map<string, number> }>();
 
 /** The bookmarks on paragraphs inside table cells, text boxes and notes (a table's own, as .doc and OpenDocument files keep them, also in a table inside a cell), each at the paragraph the table is in. */
 function cellBookmarks(t: Marked): Bookmark[] {
@@ -43,7 +43,9 @@ function cellBookmarks(t: Marked): Bookmark[] {
     if (o.kind !== 'table') { for (const p of o.paras ?? []) for (const name of p?.marks ?? []) out.push({ name, para }); continue; }
     for (const row of o.table.rows) for (const cell of row) for (const p of cell.paras ?? []) for (const name of p?.marks ?? []) out.push({ name, para });
   }
-  cellMarked.set(t.objects, { runs: t.runs, found: out });
+  const first = new Map<string, number>();
+  for (const b of out) { const k = b.name.toLowerCase(); if (!first.has(k)) first.set(k, b.para); }
+  cellMarked.set(t.objects, { runs: t.runs, found: out, first });
   return out;
 }
 
@@ -77,8 +79,11 @@ export function bookmarkPara(t: Marked, name: string): number {
   // a contents line's link to its heading (made from the heading's paragraph, see tocMark); looked for before the cells, which cost a walk of the text
   const head = tocMarkPara(name);
   if (head >= 0 && head < t.paras.length) return head;
-  const cell = cellBookmarks(t).find((b) => b.name.toLowerCase() === low);
-  return cell ? cell.para : -1;
+  // (by the index made with the list, not a search of it)
+  cellBookmarks(t);
+  // (an index made for other runs, or with no runs given, is not this text's)
+  const kept = t.objects ? cellMarked.get(t.objects) : undefined;
+  return (t.runs && kept && kept.runs === t.runs ? kept.first.get(low) : undefined) ?? -1;
 }
 
 /** The paragraphs with one bookmark more or fewer. */
@@ -110,6 +115,11 @@ export function removeBookmark(t: DocText, name: string): DocText {
   // (one on a paragraph in a table's cell goes too, so a name is on one place only)
   let objects = out.objects;
   for (const [id, o] of Object.entries(t.objects)) {
+    // (and one in a text box or a note, which the bookmark list shows too)
+    if ((o?.kind === 'textbox' || o?.kind === 'note') && o.paras?.some(has)) {
+      objects = { ...objects, [Number(id)]: { ...o, paras: o.paras.map((p) => (has(p) ? without(p) : p)) } };
+      continue;
+    }
     if (o?.kind !== 'table' || !o.table.rows.some((row) => row.some((c) => c.paras?.some(has)))) continue;
     const rows = o.table.rows.map((row) => row.map((c) => (c.paras?.some(has) ? { ...c, paras: c.paras.map((p) => (has(p) ? without(p) : p)) } : c)));
     objects = { ...objects, [Number(id)]: { ...o, table: { ...o.table, rows } } };

@@ -1,7 +1,7 @@
 // Telling the other word processors' files apart, and the note after saving one, without
 // loading their readers and writers (which load the first time a document is opened or saved).
 
-import { cfbStreams, isCfb } from './cfb';
+import { cfbPeek, isCfb } from './cfb';
 
 const MIME = 'application/vnd.oasis.opendocument.text';
 const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
@@ -23,7 +23,7 @@ export function isOdt(bytes: Uint8Array): boolean {
 export function isDoc(bytes: Uint8Array): boolean {
   if (!isCfb(bytes)) return false;
   try {
-    return cfbStreams(bytes).has('WordDocument');
+    return cfbPeek(bytes, { WordDocument: 1 }).has('WordDocument');
   } catch {
     return false;
   }

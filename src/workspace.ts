@@ -25,7 +25,7 @@ import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/
 import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
-import { PASSWORD_NOTE, passwordProtected, zipHas } from './io/ooxml';
+import { PASSWORD_NOTE, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
 import { networkPath } from './io/path-name';
 import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
@@ -842,7 +842,7 @@ export class Workspace {
       let recovered: boolean | undefined;
       // (one with a password to open, named as something other than an Office file whose reader says so itself (.csv, .rtf, .doc, .xls,
       // .xltx ...): said so, not read as text or called damaged)
-      if (!PASSWORD_SAID_BY_READER.includes(ext) && passwordProtected(bytes)) throw new Error(PASSWORD_NOTE);
+      if (!PASSWORD_SAID_BY_READER.includes(ext) && passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
       if (isOtherDocument(bytes, file) && !TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openDocument(bytes, name, ref, file, at);
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file, at);
       // (by name too: a Word or PowerPoint macro file or template with a password is a compound file, not a ZIP, and a damaged one is no Word file inside)

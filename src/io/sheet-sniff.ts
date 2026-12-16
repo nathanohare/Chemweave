@@ -2,7 +2,7 @@
 // and writers (which load the first time a sheet file is opened or saved).
 
 import type { Workbook } from '../sheet/workbook';
-import { cfbStreams, isCfb } from './cfb';
+import { cfbPeek, isCfb } from './cfb';
 
 /** Is this an OpenDocument spreadsheet? (Its first file, `mimetype`, says so, uncompressed.) */
 export function isOds(bytes: Uint8Array): boolean {
@@ -15,7 +15,7 @@ export function isOds(bytes: Uint8Array): boolean {
 export function isXls(bytes: Uint8Array): boolean {
   if (!isCfb(bytes)) return false;
   try {
-    const s = cfbStreams(bytes);
+    const s = cfbPeek(bytes, { Workbook: 1, Book: 1 });
     return s.has('Workbook') || s.has('Book');
   } catch {
     return false;

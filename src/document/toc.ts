@@ -9,7 +9,7 @@ import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
 import { fitParas, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
 import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
-import { SEQ_HIDDEN_TEXT } from './fields';
+import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { parseRev } from './revisions';
 
 export interface TocEntry {
