@@ -14,10 +14,9 @@
 // file's SVG. The editable drawing a person reopens (Embed Source, ChemDraw's copy, a Word object's
 // data, a Slides file's tag, Chemweave's own clipboard formats) keeps everything, hidden things too.
 
-import { Doc, DATA_FRAME_KINDS, frozenStereo, type Shape } from '../model';
+import { Doc, frozenStereo } from '../model';
 import type { Selection } from '../editor/editor';
-import { plainText } from '../richtext';
-import { withoutHidden, isHidden } from '../live/visible';
+import { withoutHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside } from './picture-drawing';
@@ -45,50 +44,13 @@ export function snapshotOf(doc: Doc): Doc {
  * changed.
  */
 export function embedDrawingOf(doc: Doc, sel: Selection | null = null): Doc {
-  // (a ChemDraw object from PowerPoint hidden there is left out whole: its structures and arrows too)
-  const hiddenCaptions = [...doc.captions.values()].filter(isHidden);
-  const hiddenShapes = new Set([...doc.shapes.values()].filter(isHidden).map((s) => s.id));
-  const hiddenOle = [...doc.atoms.values()].some(isHidden) || [...doc.arrows.values()].some(isHidden);
-  // (nothing hidden, the usual case: no look through the whole drawing for it)
-  if (!hiddenCaptions.length && !hiddenShapes.size && !hiddenOle) return sel ? extractDrawing(doc, sel) : snapshotOf(doc);
+  // (nothing hidden, the usual case: withoutHidden gives the drawing itself, so a copy of it is taken)
   const shown = withoutHidden(doc);
-  const part = sel ? extractDrawing(shown, sel) : shown;
-  const words = new Set(hiddenCaptions.map((c) => plainText(c.runs)).filter((t) => t));
-  // (a kept ChemDraw object that names a hidden thing, or names nothing, is left out by withoutHidden)
-  part.bulk(() => {
-    for (const s of [...part.shapes.values()]) {
-      const patch = framePatch(part, s, hiddenCaptions, hiddenShapes, words);
-      if (patch) part.updateShape(s.id, patch);
-    }
-  });
-  return part;
-}
-
-/** What a frame's own data must lose for the hidden things, or null when it holds nothing of them. */
-function framePatch(part: Doc, s: Shape, hiddenCaptions: { id: number; x: number; y: number }[], hiddenShapes: Set<number>, words: Set<string>): Partial<Shape> | null {
-  const f = s.frame;
-  const data = DATA_FRAME_KINDS.some((k) => s[k] !== undefined);
-  if (!f && !data && !s.madeLabels) return null;
-  const patch: Partial<Shape> = {};
-  let touched = false;
-  if (f) {
-    touched = f.captions.some((id) => hiddenCaptions.some((c) => c.id === id)) || f.shapes.some((id) => hiddenShapes.has(id));
-    // (a frame that follows its members forgets the ones that are gone)
-    patch.frame = { ...f, atoms: f.atoms.filter((id) => part.atoms.has(id)), captions: f.captions.filter((id) => part.captions.has(id)), arrows: f.arrows.filter((id) => part.arrows.has(id)), shapes: f.shapes.filter((id) => part.shapes.has(id)) };
-  }
-  // (a label the frame drew from its data, hidden by hand: its words are in the frame's labels and data too; a frame
-  // with no list of members is told by the label's place)
-  if (s.madeLabels?.some((m) => words.has(m.text))) touched = true;
-  if (data && !touched) {
-    const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
-    touched = hiddenCaptions.some((c) => c.x >= x1 && c.x <= x2 && c.y >= y1 && c.y <= y2);
-  }
-  // (such a frame is left as the plain frame it draws: no data to draw it again from, and no labels to remember)
-  if (touched && (data || s.madeLabels)) {
-    for (const k of DATA_FRAME_KINDS) if (s[k] !== undefined) patch[k] = undefined;
-    patch.madeLabels = undefined;
-  }
-  return patch;
+  if (shown === doc) return sel ? extractDrawing(doc, sel) : snapshotOf(doc);
+  // (a ChemDraw object from PowerPoint hidden there is left out whole, its structures and arrows too, and so is a kept
+  // ChemDraw object that names a hidden thing or names nothing, and what a frame drawn from data remembers of a hidden
+  // label: all by withoutHidden, which every Copy As CDXML and Live Link's drawing read use too)
+  return sel ? extractDrawing(shown, sel) : shown;
 }
 
 /**

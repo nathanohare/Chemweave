@@ -174,6 +174,15 @@ export function keptWritten(doc: Doc, text: string): (string | null | undefined)
 }
 const lastKept = new WeakMap<Doc, { text: string; els: (string | null | undefined)[]; kept: Doc['kept'] }>();
 
+/** Whether `e` is where the CDXML reader keeps a ChemDraw object it doesn't show (Doc.kept): on the page, or in a group on it. */
+function keptPlace(e: Element, page: Element): boolean {
+  for (let p = e.parentElement; p; p = p.parentElement) {
+    if (p === page) return true;
+    if (p.nodeName !== 'group' && p.nodeName !== 'altgroup') return false;
+  }
+  return false;
+}
+
 class CdxmlWriter {
   private x!: XMLDocument;
   private root!: Element;
@@ -3257,7 +3266,8 @@ class CdxmlWriter {
     });
     // One the file holds that the drawing no longer has (a paste saved, then undone; one left out of a picture's drawing
     // with a hidden thing it names, withoutHidden) is taken out: found by its id, or, an element with no id of its own,
-    // by its XML as it was read (CDXML's chemical properties and bracketed groups need no id)
+    // by its XML as it was read (CDXML's chemical properties and bracketed groups need no id), and only where the
+    // reader keeps one, on the page or in its groups: a like element inside a structure or text is not one
     const left = [...inFile.values()].flat();
     const gone = new Set(left.map((j) => heldEls?.[j]).filter((id): id is string => !!id));
     const bare = new Map<string, number>();
@@ -3270,7 +3280,7 @@ class CdxmlWriter {
         const id = e.getAttribute('id');
         if (id && gone.has(id)) {
           gone.delete(id);
-        } else if (ser && !id && tags.has(e.nodeName)) {
+        } else if (ser && !id && tags.has(e.nodeName) && keptPlace(e, this.page)) {
           const xml = ser.serializeToString(e);
           const n = bare.get(xml);
           if (!n) continue;
