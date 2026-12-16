@@ -309,6 +309,21 @@ const BOX_TAKES: Record<OwnBox, (kind: string) => boolean> = {
   textbox: (k) => !LISTS_AND_BOXES.includes(k),
 };
 
+/**
+ * The target of a reference pasted with `ids` (its id in the copy → here): its pasted caption, or
+ * the caption it pointed to here when that was not copied. A compound number pasted as another
+ * mention of the number still here (pastedObjects makes it a reference to that number): that number.
+ * Pasted into a box (`placed`, the objects the box took): a caption copied but left out of the box
+ * points at nothing (-1), as one not copied from another document does.
+ */
+function pastedTarget(target: number, ids: Map<number, number>, objects: Record<number, DocObject>, placed?: Set<number>): number {
+  const id = ids.get(target);
+  if (id === undefined) return target;
+  const to = objects[id];
+  if (to?.kind === 'ref') return to.target;
+  return !placed || placed.has(id) ? id : -1;
+}
+
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
   view: DocView;
@@ -2606,8 +2621,7 @@ export class DocumentMode {
     });
     for (const id of placed) {
       const o = all[id];
-      // a pasted reference keeps pointing at its pasted caption, or at the caption it pointed to here
-      objects[id] = o.kind === 'ref' && ids.has(o.target) && placed.has(ids.get(o.target)!) ? { ...o, target: ids.get(o.target)! } : o;
+      objects[id] = o.kind === 'ref' ? { ...o, target: pastedTarget(o.target, ids, all, placed) } : o;
     }
     // (references for the citations placed only)
     const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
@@ -2629,11 +2643,7 @@ export class DocumentMode {
     const remap = (runs: TextRun[]) => runs.map((r) => (r.obj !== undefined ? { ...r, obj: ids.get(r.obj) } : r)).filter((r) => r.obj !== undefined || !r.text.includes(OBJECT_CHAR));
     for (const [, id] of ids) {
       const o = objects[id];
-      if (o.kind === 'ref' && ids.has(o.target)) {
-        // (a compound number pasted as another mention of the number still here: that number is the target)
-        const to = objects[ids.get(o.target)!];
-        objects[id] = { ...o, target: to?.kind === 'ref' ? to.target : ids.get(o.target)! };
-      }
+      if (o.kind === 'ref') objects[id] = { ...o, target: pastedTarget(o.target, ids, objects) };
       // the structures in a pasted table's cells are its own copies
       if (o.kind === 'table') objects[id] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map((cell) => ({ ...cell, runs: remap(cell.runs) }))) } };
       // and the citations in a pasted footnote
@@ -5017,7 +5027,7 @@ export class DocumentMode {
     if (!sec.hf.bodies) { this.host.flash('This section\'s header and footer are plain text already.'); return; }
     // (the text typed into each is kept: only pictures, tables and formatting are taken out)
     const hf = plainHf(sec.hf, f.t, Math.max(36, sec.page.w - sec.page.left - sec.page.right));
-    if (!hf) { this.host.flash('The header and footer were left as they are: as plain text they would lose a date, the number of pages, text after the page number or where a page number goes. Take those out first, or type the text in their place.', 9000); return; }
+    if (!hf) { this.host.flash('The header and footer were left as they are: as plain text (one line of left, center and right text) they would lose a date, the number of pages, a field that changes (Above or Below, Bookmark Text, File Name), a second line, text after the page number or where a page number goes. Take those out first, or type the text in their place.', 9000); return; }
     this.setSection({ hf }, 'Plain Header and Footer');
   }
 

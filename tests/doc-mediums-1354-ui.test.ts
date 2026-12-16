@@ -227,3 +227,34 @@ describe('Edit Link after the link\'s text was changed with Track Changes on', (
     expect(linkAsked[0]).toBe('50 mg');
   }, 60000);
 });
+
+describe('Paste in a text box of a compound number copied there (review of the box paste)', () => {
+  it('pastes another mention of the same compound, not a reference to itself', async () => {
+    const { dm, f, ta } = await docMode({
+      runs: [{ text: 'Body ' }, objectRun(4, {})], paras: [{}],
+      objects: { 5: { kind: 'seq', name: 'Compound' }, 4: { kind: 'textbox', runs: [{ text: 'See ' }, objectRun(5, {})], paras: [{}], w: 100, h: 50, float: {} } } as never,
+    });
+    expect((dm as never as Private).startBox(4)).toBe(true);
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const copy = clipEvent('copy');
+    ta.dispatchEvent(copy.e);
+    ed.setCaret(ed.text.length, false);
+    ta.dispatchEvent(clipEvent('paste', copy.set).e);
+    await vi.waitFor(() => expect(f.box!.ed.t.runs.filter((r) => r.obj !== undefined).length).toBe(2));
+    const pasted = f.box!.ed.t.runs.filter((r) => r.obj !== undefined)[1].obj!;
+    expect(f.t.objects[pasted]).toEqual({ kind: 'ref', target: 5 });
+  }, 60000);
+
+  it('a reference whose caption came with the copy but not into the box points at nothing, not at an id of the other document', async () => {
+    const { dm, f } = await docMode({
+      runs: [{ text: 'Body ' }, objectRun(4, {})], paras: [{}],
+      objects: { 4: { kind: 'textbox', runs: [{ text: '' }], paras: [{}], w: 100, h: 50, float: {} } } as never,
+    });
+    expect((dm as never as Private).startBox(4)).toBe(true);
+    const own = { runs: [{ text: 'see ' }, objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'ref', target: 2 }, 2: { kind: 'seq', name: 'Figure' } }, from: 'another', box: 'textbox' };
+    (dm as never as { pasteOwnInBox(o: unknown, k: string): void }).pasteOwnInBox(own, 'textbox');
+    const id = f.box!.ed.t.runs.find((r) => r.obj !== undefined)!.obj!;
+    expect(f.t.objects[id]).toEqual({ kind: 'ref', target: -1 });
+  }, 60000);
+});

@@ -9,7 +9,7 @@ Fixed: Document: subscripts and superscripts in a Zotero bibliography (SO₄²�
 Fixed: Document: the links of a table of contents go to the right heading after a paragraph is added above it on the same page.
 Fixed: Document: Accept and Reject in a table cell decide the cell's own change, not one selected in the text before the cell was clicked.
 Fixed: Document: the letter of a compound number put into a table cell (1a) is kept when typing goes on in the cell.
-Fixed: Document: Plain Text for headers and footers keeps the text typed into a header that held a picture, with its title or author fields as their text and its page number in its place, taking out the picture; a header with a date or the number of pages is left as it is, and a message says why.
+Fixed: Document: Plain Text for headers and footers keeps the text typed into a header that held a picture, with its title or author fields as their text and its page number in its place, taking out the picture; a header with a date, the number of pages, another field plain text can't keep (Above or Below, Bookmark Text, File Name) or a second line is left as it is, and a message says why.
 Fixed: Document: cutting and pasting the text of a header, footer, note or text box within the same kind of box brings back its picture, page number or other fields with it, with Paste on the ribbon as with Ctrl+V.
 Fixed: Document: Insert Citation in a table cell puts the citation in the cell, and no longer changes a citation picked in the text before the cell was clicked.
 Fixed: Document: changing only the text of a link to a hidden bookmark (one Word made) keeps the link going to that bookmark.

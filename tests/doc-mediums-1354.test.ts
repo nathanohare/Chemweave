@@ -198,6 +198,21 @@ describe('Plain Text for a header with a picture and fields (review of the fix a
     const of = doc([objectRun(7, {}), { text: '\tPage ' }, objectRun(1, {}), { text: ' of ' }, objectRun(2, {})], { 1: { kind: 'field', code: 'page' }, 2: { kind: 'field', code: 'numpages' } });
     expect(plainHf(of.hf, of, 400)).toBeNull();
   });
+  it('is not made plain when it would freeze Above or Below, Bookmark Text or File Name (review of the repair)', () => {
+    for (const code of ['abovebelow', 'ref', 'filename'] as const) {
+      const t = doc([{ text: 'See ' }, objectRun(7, {}), objectRun(1, {})], { 1: { kind: 'field', code, target: 'Results' } });
+      expect(plainHf(t.hf, t, 400), code).toBeNull();
+    }
+  });
+  it('is not made plain when it has a second line or text after a third tab, rather than running them together', () => {
+    const two = doc([objectRun(7, {}), { text: 'Left\tRight\nSecond line' }], {});
+    expect(plainHf(two.hf, two, 400)).toBeNull();
+    const four = doc([objectRun(7, {}), { text: 'A\tB\tC\tD' }], {});
+    expect(plainHf(four.hf, four, 400)).toBeNull();
+    // (an empty line or tab left at the end loses nothing)
+    const end = doc([objectRun(7, {}), { text: 'A\tB\tC\t\n' }], {});
+    expect(plainHf(end.hf, end, 400)!.header).toEqual(['A', 'B', 'C']);
+  });
 });
 
 describe('Raise Charge Digits and a count ending in 1, typed with a charge digit 1 (review of the fix above)', () => {

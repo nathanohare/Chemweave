@@ -224,8 +224,11 @@ export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>
   return out;
 }
 
-/** Fields whose text changes (with the day, the save, the pages): as plain text they would stop changing. */
-const CHANGING = new Set(['date', 'time', 'printdate', 'savedate', 'numpages', 'pageref']);
+/**
+ * Fields whose text changes (with the day, the save, the pages, the place on the page, the
+ * bookmarked text, the file's name): as plain text they would stop changing.
+ */
+const CHANGING = new Set(['date', 'time', 'printdate', 'savedate', 'numpages', 'pageref', 'abovebelow', 'ref', 'filename']);
 
 /**
  * Header & Footer ▸ Plain Text: every header and footer of `hf` as plain left, centre and right
@@ -233,8 +236,10 @@ const CHANGING = new Set(['date', 'time', 'printdate', 'savedate', 'numpages', '
  * header that holds a picture, which is kept only in its body), a field such as the title or
  * author as the text it shows, and its page number where it was. Text a tracked change deleted is
  * left out. Null when plain text can't keep what one of them shows: a field whose text changes
- * (a date, the number of pages), text after the page number in its part, two page numbers, or a
- * first or even page's number in another place than the plain settings put it.
+ * (a date, the number of pages, "above" or "below", a bookmark's text, the file's name), text
+ * after the page number in its part, two page numbers, a second line (or text after a third tab:
+ * plain text has one line of three parts), or a first or even page's number in another place than
+ * the plain settings put it.
  */
 export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' | 'runs' | 'paras' | 'props'>, textW: number): HeaderFooter | null {
   let out: HeaderFooter = { ...hf };
@@ -246,6 +251,8 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
     if (exact) { out = exact; continue; }
     const parts = ['', '', ''];
     let zone = 0, field = -1;
+    // (past the one line of three parts: a new paragraph, or a tab after the right part)
+    let past = false;
     const prefix = out.prefix ?? '';
     for (const r of body.runs) {
       // (text deleted with Track Changes on isn't the header's text)
@@ -254,6 +261,7 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
         const o = t.objects[r.obj];
         // (pictures, structures and the like are what is taken out)
         if (o?.kind !== 'field') continue;
+        if (past) return null;
         if (o.code === 'page') {
           if (field >= 0) return null;
           field = zone;
@@ -269,9 +277,11 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
       }
       for (const ch of r.text) {
         if (ch === '\t' && zone < 2) { zone++; continue; }
+        if (ch === '\n' || ch === '\t') { past = true; continue; }
+        if (past && ch.trim()) return null;
         // (text after the page number in its part: the plain header puts the number last)
         if (field === zone && ch.trim()) return null;
-        parts[zone] += ch === '\n' || ch === '\t' ? ' ' : ch;
+        parts[zone] += ch;
       }
     }
     const zones = parts.map((x) => x.replace(/\s+/g, ' ').trim()) as [string, string, string];
