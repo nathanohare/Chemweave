@@ -58,27 +58,39 @@ export function fileKey(path: string): string {
   return fnv64(new TextEncoder().encode(norm));
 }
 
+const TOO_LATE = 'Version History took too long to answer';
+
 /**
  * Each file's list being read and written again (by its folder): one change at a time, so a save's
  * version and a removal or tidy that overlap it (each reads the list, then writes it whole) can't
  * write over each other's change. Shared by every Versions in this window (two Keepers of the same
  * files wait for each other too); another window of the app has its own, and isn't waited for.
  */
-const TOO_LATE = 'Version History took too long to answer';
 const chains = new Map<string, Promise<unknown>>();
 
-/** Run `f` after the changes to the same list started before it, waiting `ms` at most for each one. */
-function serial<T>(id: string, f: (live: () => boolean) => Promise<T>, ms: number): Promise<T> {
-  // (one that never ends, a store call that hangs, fails after `ms`, so it doesn't hold every later save)
+/**
+ * Run `f` after the changes to the same list started before it. The caller of one that takes more than `ms`
+ * is told so; the next change waits for the stalled one to finish (`settleMs` at most), so a write that
+ * lands late can't land after a later change's and put its old list back.
+ */
+function serial<T>(id: string, f: (live: () => boolean) => Promise<T>, ms: number, settleMs: number): Promise<T> {
+  let settled: Promise<unknown> = Promise.resolve();
+  // (one that never ends, a store call that hangs, fails after `ms`, so it doesn't hold the caller)
   const run = (): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // (one that has given up must not write its list when its store call finally answers: a later change has gone ahead since)
     let live = true;
-    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { live = false; reject(new Error('Version History took too long to answer')); }, ms); });
-    return Promise.race([f(() => live), late]).finally(() => clearTimeout(timer));
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { live = false; reject(new Error(TOO_LATE)); }, ms); });
+    const work = f(() => live);
+    settled = work.then(() => {}, () => {});
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
   };
   const p = (chains.get(id) ?? Promise.resolve()).then(run, run);
-  const tail = p.catch(() => {});
+  const tail = p.then(() => {}, () => {}).then(() => {
+    // (the stalled call itself is waited for, for a longer time than the caller is: one that never answers is let go in the end)
+    let cap: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([settled, new Promise((res) => { cap = setTimeout(res, settleMs); })]).finally(() => clearTimeout(cap));
+  });
   chains.set(id, tail);
   void tail.then(() => { if (chains.get(id) === tail) chains.delete(id); });
   return p;
@@ -87,6 +99,8 @@ function serial<T>(id: string, f: (live: () => boolean) => Promise<T>, ms: numbe
 export class Versions {
   /** How long one change to a list may take before the next one goes ahead (milliseconds). */
   static waitMs = 30_000;
+  /** How many times `waitMs` the next change waits for one that went past it to finish, before it goes ahead anyway. */
+  static settleTimes = 4;
   /** Files already saved once in this session (their "before" version is kept). */
   private seen = new Set<string>();
   constructor(private store: KeepStore, private now: () => number = Date.now) {}
@@ -97,7 +111,7 @@ export class Versions {
 
   /** Run `f` after the changes to the same file's list started before it (`id`: the file's folder name). */
   private serial<T>(id: string, f: (live: () => boolean) => Promise<T>): Promise<T> {
-    return serial(`${FOLDER}/${id}`, f, Versions.waitMs);
+    return serial(`${FOLDER}/${id}`, f, Versions.waitMs, Versions.waitMs * Versions.settleTimes);
   }
 
   /**
@@ -169,7 +183,14 @@ export class Versions {
     const stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
     let file = `${stamp}-${how}.${keyPart(opts.ext.toLowerCase())}`;
     for (let n = 2; idx.versions.some((v) => v.file === file); n++) file = `${stamp}-${how}-${n}.${keyPart(opts.ext.toLowerCase())}`;
+    // (a call that was given up on keeps nothing: the list it read is behind by now)
+    if (!live()) throw new Error(TOO_LATE);
     await this.store.put(`${this.folder(path)}/${file}`, data);
+    if (!live()) {
+      // (the copy landed after the give-up, and nothing will list it: taken out again, or left for the tidy-up)
+      await this.store.remove(`${this.folder(path)}/${file}`).catch(() => {});
+      throw new Error(TOO_LATE);
+    }
     idx.versions.push({ file, at: now, how, size: data.length, hash });
     await this.prune(idx, opts, live);
     return true;
@@ -185,9 +206,9 @@ export class Versions {
       const idx = await this.index(path, true);
       idx.versions = idx.versions.filter((x) => x.file !== v.file);
       if (!live()) throw new Error(TOO_LATE);
-      await this.store.remove(`${this.folder(path)}/${keyPart(v.file)}`);
-      if (!live()) throw new Error(TOO_LATE);
+      // (the list first, then the file: one that stops between the two leaves an unlisted copy, which the tidy-up takes, not a listed version without its file)
       await this.writeIndex(idx);
+      await this.store.remove(`${this.folder(path)}/${keyPart(v.file)}`);
     });
   }
 
@@ -214,13 +235,17 @@ export class Versions {
         for (const f of there) {
           if (f.name === INDEX || listed.has(f.name)) { kept.push(f); continue; }
           if (f.modified > 0 && opts.days > 0 && now - f.modified > opts.days * 86_400_000) {
+            if (!live()) throw new Error(TOO_LATE);
             const gone = await this.store.remove(`${FOLDER}/${e.name}/${f.name}`).then(() => true, () => false);
             if (!gone) kept.push(f);
           } else {
             kept.push(f);
           }
         }
-        if (!idx.versions.length && kept.every((f) => f.name === INDEX)) await this.store.remove(`${FOLDER}/${e.name}`);
+        if (!idx.versions.length && kept.every((f) => f.name === INDEX)) {
+          if (!live()) throw new Error(TOO_LATE);
+          await this.store.remove(`${FOLDER}/${e.name}`);
+        }
       });
     }
   }

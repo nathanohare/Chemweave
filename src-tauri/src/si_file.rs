@@ -552,7 +552,8 @@ fn write_kept_hidden(project: &Path, kept: &[String]) -> Result<(), String> {
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let temp = project.join(format!("{KEPT_HIDDEN}.{}-{n}.writing", std::process::id()));
     std::fs::write(&temp, bytes).map_err(|e| format!("Could not write {}: {e}", list.display()))?;
-    std::fs::rename(&temp, &list).map_err(|e| {
+    // (tried again for a moment when a virus scanner or a sync tool holds the list: rename_retrying)
+    rename_retrying(&temp, &list).map_err(|e| {
         let _ = std::fs::remove_file(&temp);
         format!("Could not write {}: {e}", list.display())
     })

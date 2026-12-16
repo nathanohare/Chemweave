@@ -2,7 +2,8 @@
 // asked, never over the file being read (even when asked), each output name used once per run,
 // and the same rules for converting a file wherever the request came from.
 
-import { readFile, writeFile, mkdir, realpath, stat, rename, unlink, chmod } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, realpath, stat, rename, unlink, open } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { uniqueName } from '../io/batch-convert';
 import { readDrawings, unreadNote, writeAll, writeDrawing, formatOfName, safeStem, type OutFormat, type Drawing } from './ops';
@@ -47,23 +48,58 @@ async function isInput(path: string, inputs: Inputs): Promise<boolean> {
   return (!!id && inputs.ids.has(id)) || inputs.paths.has(await real(path));
 }
 
+/** Why a temporary file can't be made beside a file that can be written: its folder can't be written, or a name that long can't be made. */
+const NO_TEMP = new Set(['EACCES', 'EPERM', 'EROFS', 'ENAMETOOLONG']);
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 /**
  * Write over a file (or make it) so that a write that fails part way leaves the old file as it was:
- * the new contents go to a temporary file beside it, which then takes its place (the file a link
- * points to, when it is one, with its permissions).
+ * the new contents go to a temporary file beside it (made with the file's permissions), which is
+ * flushed and then takes its place. The file a link points to, when it is one, is the one replaced.
+ * A file with other names (a hard link), or one whose folder can't be written, is written in place:
+ * a new file would leave the other names on the old one, or fail where the old way worked.
  */
 export async function replaceFile(path: string, data: Uint8Array | string): Promise<void> {
   const target = await realpath(path).catch(() => path);
   const old = await stat(target).catch(() => null);
-  if (!old || !old.isFile()) { await writeFile(target, data, { flag: 'w' }); return; }
-  const temp = join(dirname(target), `.${basename(target)}.${process.pid}.${Date.now().toString(36)}.tmp`);
+  if (!old || !old.isFile() || old.nlink > 1) { await writeFile(target, data, { flag: 'w' }); return; }
+  const temp = join(dirname(target), `.${basename(target).slice(0, 100)}.${randomBytes(8).toString('hex')}.tmp`);
+  const mode = old.mode & 0o7777;
+  let made = false;
   try {
-    await writeFile(temp, data, { flag: 'wx' });
-    await chmod(temp, old.mode & 0o7777).catch(() => {});
-    await rename(temp, target);
-  } catch (e) {
-    await unlink(temp).catch(() => {});
-    throw e;
+    let fh;
+    try {
+      fh = await open(temp, 'wx', mode);
+      made = true;
+    } catch (e) {
+      // (nothing of the data was read yet: it goes into the file itself)
+      if (NO_TEMP.has((e as NodeJS.ErrnoException).code ?? '')) { await writeFile(target, data, { flag: 'w' }); return; }
+      throw e;
+    }
+    try {
+      await fh.writeFile(data);
+      // (the permissions of the file it replaces, which the process's umask may have narrowed; the temporary file was made with them, so one that can't be changed is no wider)
+      await fh.chmod(mode).catch(() => {});
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    // bounded: five tries at most, then the error is thrown
+    for (let tries = 0; ; tries++) {
+      try {
+        await rename(temp, target);
+        break;
+      } catch (e) {
+        // (Windows: the file is held for a moment by a virus scanner or an indexer)
+        const code = (e as NodeJS.ErrnoException).code;
+        if (process.platform !== 'win32' || (code !== 'EPERM' && code !== 'EBUSY') || tries >= 4) throw e;
+        await wait(50 * (tries + 1));
+      }
+    }
+    made = false;
+  } finally {
+    // (only the file made here: a name taken by another write is never removed)
+    if (made) await unlink(temp).catch(() => {});
   }
 }
 

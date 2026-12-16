@@ -135,7 +135,7 @@ import { drawnAtomIds } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
-import { PerDrawing, selectionKey, newmanMethodOf, webSavedOverCheck, analysisCurrent, oneBySalt, fileChecksUnchanged, OpenedWindows } from './ui/shell-guards';
+import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, oneBySalt, fileChecksUnchanged, OpenedWindows } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
@@ -3467,6 +3467,7 @@ async function redoNewman(id: number): Promise<void> {
   const d = doc.shapes.get(id)?.newman;
   if (!d?.link || structureKey(doc, doc.fragmentOf(d.link.front)) === d.link.key) return;
   const { front, back } = d.link;
+  const basis = newmanBasis(d);
   try {
     const w = newmanWork(front, back);
     // (the conformer is for the structure as it is now: the link is stamped with this key, never one read after the wait)
@@ -3480,10 +3481,12 @@ async function redoNewman(id: number): Promise<void> {
     if (structureKey(doc, w.ids) !== worked) { if (!newmanRedo.has(key, id)) void redoNewman(id); return; }
     const shape = doc.shapes.get(id);
     if (!shape?.newman?.link || !doc.atoms.has(front) || !doc.atoms.has(back)) return;
-    // (its look, turn, mark and kind as they are now: the person may have changed them while the conformer was worked out)
-    const now = shape.newman;
-    const choice: NewmanChoice = { reversed: false, kind: now.kind, source: d.source === 'drawn' ? 'drawn' : 'stable', index: 0, turn: now.turn, method, mark: !!now.mark, linked: true, ...lookChoice(now.look) };
-    editor.putNewmanProjection(newmanData(w, choice, conf, front, back, now.look), { id, mark: now.mark ? now.mark.color : null, amend: step });
+    // (its kind, turn, mark and look as they are now: the person may have changed them while the conformer was worked out;
+    // one whose method or source was changed meanwhile, in its dialog, is not worked out here: that change did it)
+    const now = newmanAfterWait(basis, shape.newman);
+    if (!now) return;
+    const choice: NewmanChoice = { reversed: false, kind: now.kind, source: d.source === 'drawn' ? 'drawn' : 'stable', index: 0, turn: now.turn, method, mark: now.marked, linked: true, ...lookChoice(now.look) };
+    editor.putNewmanProjection(newmanData(w, choice, conf, front, back, now.look), { id, mark: shape.newman.mark ? shape.newman.mark.color : null, amend: step });
   } catch (e) {
     flash(`The Newman projection couldn't be recalculated: ${(e as Error).message}`);
   }
@@ -3772,9 +3775,9 @@ const nmrPanel = new NmrPanel({
 async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum, 'id' | 'saved'>[], notes: string[] = []): Promise<void> {
   // (the file the structure is in: a canvas live beside a document, once clicked, rather than the document;
   // taken before the waits below, so a tab switched to meanwhile is not recorded as the source)
-  const t = ws.mainOf(focusTab());
-  const lib = await useLibrary();
-  const [w] = await weighMolfiles([molblock]);
+  let waited: [Library, Awaited<ReturnType<typeof weighMolfiles>>[number] | undefined] | undefined;
+  const t = await takenBefore(() => ws.mainOf(focusTab()), async () => { const l = await useLibrary(); waited = [l, (await weighMolfiles([molblock]))[0]]; });
+  const [lib, w] = waited!;
   if (!w) { flash('This structure could not be read for the Compound Library.'); return; }
   const { addStructures } = await import('./ui/compound-library');
   const now = Date.now();
@@ -4335,11 +4338,11 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   }
   if (!chem.ready) return engineDownText();
   const here = sameDrawing('The structure');
-  // (the selection as the person accepted the proposal: one changed while the engine reads the SMILES is not the one replaced)
-  const picked = selectionKey(editor.sel.atoms);
+  // (the selection and the structures it belongs to as the person accepted the proposal: changed while the engine reads the SMILES, they are not what is replaced)
+  const picked = replaceTargetKey(editor.sel.atoms, editor.sel.atoms.size ? chosenStructures() : []);
   const mb = await chem.smilesToMol(a.smiles).catch(() => null);
   if (here.left()) return 'Another drawing is showing now, so the structure was not drawn.';
-  if (a.replace && picked !== selectionKey(editor.sel.atoms)) return 'The selection changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
+  if (a.replace && picked !== replaceTargetKey(editor.sel.atoms, editor.sel.atoms.size ? chosenStructures() : [])) return 'The selection or the structure changed while the structure was read, so nothing was replaced. Select the structure to replace and try again.';
   if (!mb) return `The proposed structure (${a.smiles}) doesn't read as a valid structure, so it wasn't drawn.`;
   if (target !== 'drawing') {
     return copiedFor(a.smiles, 'Copied the structure as SMILES: paste it into a drawing, a cell or the document.', 'Copied the structure as SMILES.', (m) => flash(m));
@@ -9131,16 +9134,21 @@ window.addEventListener('pointerup', (e) => {
     const r = overlay.getBoundingClientRect(), v = renderer.view;
     const x = (e.clientX - r.left - v.ox) / v.scale, y = (e.clientY - r.top - v.oy) / v.scale;
     if (x < box.x1 || x > box.x2 || y < box.y1 || y > box.y2) return;
-    refsBox.open(slideBoxOnScreen(box), 'tick');
+    // (its library group is read the first time it is needed, as the References window reads it)
+    const slide = s;
+    void continueAfter(useLibrary(), () => deckNow() !== d || d.current !== slide || ws.active.mode !== 'slides' || refsBox.isOpen).then((go) => { if (go) refsBox.open(slideBoxOnScreen(box), 'tick'); });
   }, 0);
 }, true);
 
 /** Insert ▸ Citation: pick a reference for the text being typed on the slide. */
-function insertCitation(): void {
+async function insertCitation(): Promise<void> {
   const d = deckNow();
   if (!d?.current || ws.active.mode !== 'slides' || d.current.canvas) { flash('Citations go in a slide\'s text.'); return; }
   const cap = editor.typingCaption;
   if (!cap) { flash('Click in the text where the citation goes, then Insert ▸ Citation.', 6000); return; }
+  const slide = d.current;
+  // (the library's references are listed from the start: read the first time it is needed, as the References window reads it)
+  if (!(await continueAfter(useLibrary(), () => deckNow() !== d || d.current !== slide || ws.active.mode !== 'slides' || editor.typingCaption !== cap))) return;
   refsBox.open(slideBoxOnScreen(cap.box()), 'cite');
 }
 
@@ -9243,8 +9251,7 @@ async function insertReference(): Promise<void> {
   const groups = (): RefGroup[] => refHolders().map((h) => ({ key: h.key, name: h.name, refs: h.refs(), style: h.citeStyle() }));
   const here = sameDrawing('The reference');
   // (the saved library is read the first time it is needed: its references are listed from the start, as the References window lists them)
-  await useLibrary().catch(() => {});
-  if (here.left()) return;
+  if (!(await continueAfter(useLibrary(), () => here.left()))) return;
   const got = await chooseRefsToInsert(groups(), async () => {
     const asked = await ask('Reference by DOI', [{ name: 'doi', label: 'DOI', value: '' }], { ok: 'Look Up', note: 'Paste a DOI (10.1000/xyz123) or a doi.org link. Details are fetched from Crossref (requires internet).' });
     if (!asked?.doi.trim()) return null;
@@ -12607,9 +12614,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && ref.kind === 'handle') {
-      const now = await stampOf(ref);
-      // (a stamp that couldn't be read at open or after the last save: the file may have changed since, so asked, as the desktop app does)
-      const seen = webSavedOverCheck(st.stamp, now);
+      const { now, missing } = await readWebStamp(ref.handle);
+      // (a stamp that couldn't be read at open, after the last save or now: the file may have changed since, so asked, as the desktop app does)
+      const seen = webSavedOverCheck(st.stamp, now, missing);
       if (seen) {
         const unknown = seen === 'unknown';
         if (how === 'autosaved') {
@@ -14130,7 +14137,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'zotero-unlink': () => void zoteroSlides('removeCodes'),
   'references-slide': () => void referencesSlide(),
   'insert-reference': () => void insertReference(),
-  'insert-citation': () => insertCitation(),
+  'insert-citation': () => void insertCitation(),
   'compound-library': () => void openCompoundLibrary(),
   'knowledge-base': () => openKnowledgeBase(),
   'ligand-library': () => openLigandLibrary(),
@@ -17697,7 +17704,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: FragmentResult[]; frags: Set<number>[]; molblocks: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number } | null = null;
+let lastAnalysis: { results: FragmentResult[]; frags: Set<number>[]; molblocks: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -17937,8 +17944,8 @@ $('#analysis-body').addEventListener('click', (e) => {
   if (!b || !lastAnalysis) return;
   const [kind, n] = b.dataset.insert!.split(':');
   const r = lastAnalysis.results[Number(n)], frag = lastAnalysis.frags[Number(n)];
-  // (the numbers are for the drawing as it was when they were worked out: not put in the drawing once it has changed, before they are worked out again)
-  if ((kind === 'hrms' || kind === 'ea') && !analysisCurrent(lastAnalysis, doc.contentsKey, doc.version)) { flash('The structure just changed, so these numbers are being worked out again. Try again in a moment.'); return; }
+  // (the results and structures are for the drawing as it was when they were worked out: nothing from them goes in the drawing once it has changed, before they are calculated again)
+  if (!analysisCurrent(lastAnalysis, doc.contentsKey, doc.version, doc.restores)) { flash('The structure just changed, so the analysis is being calculated again. Try again in a moment.'); return; }
   if (kind === 'formula') { if (frag) void attachDescriptors([frag]); return; }
   if (kind === 'cas') {
     const st = r?.smiles ? casStateOf(r.smiles) : null;
@@ -18244,7 +18251,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   }
   const seq = ++analysisSeq;
   // (another run, or another drawing, came up while the engine worked: this run's ids mean nothing in it)
-  const shownKey = doc.contentsKey, shownVersion = doc.version;
+  const shownKey = doc.contentsKey, shownVersion = doc.version, shownRestores = doc.restores;
   const stale = () => seq !== analysisSeq || doc.contentsKey !== shownKey;
   const t0 = performance.now();
   // (a numbered repeat group is drawn out in full here: the molecule is the one its label says)
@@ -18265,7 +18272,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     polymers.push(w.polymer);
   }
   if (stale()) return;
-  lastAnalysis = { results, frags, molblocks: exports.map((e) => e.molblock), shown: shownKey, version: shownVersion };
+  lastAnalysis = { results, frags, molblocks: exports.map((e) => e.molblock), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);

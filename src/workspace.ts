@@ -225,6 +225,8 @@ export interface WorkspaceHooks {
 const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json', 'rtf', 'odt']);
 
 /** What each kind of tab saves as (the first is the default). */
+const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXCHANGE], slides: [PPTX], design: [PPTX], sheet: [XLSX, XLSM, CSV, SDF], document: [DOCX, RTF, ODT], si: [] };
+
 /**
  * The extension a copy of a tab is written with: its own when the file type can be saved, else the mode's
  * first type; a workbook with macros (a macro-enabled template, .xltm) falls to .xlsm, which keeps them.
@@ -234,8 +236,6 @@ export function copyExtension(mode: Mode, name: string, macros: boolean): string
   if (SAVE_TYPES[mode].some((x) => x.extension === own)) return own;
   return mode === 'sheet' && macros ? XLSM.extension : SAVE_TYPES[mode][0].extension;
 }
-
-const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXCHANGE], slides: [PPTX], design: [PPTX], sheet: [XLSX, XLSM, CSV, SDF], document: [DOCX, RTF, ODT], si: [] };
 
 /** What each chemistry format is called in messages. */
 const FORMAT_NAMES: Record<ChemFormat, string> = { mol: 'molfile', sdf: 'SD file', rxn: 'RXN file', mrv: 'Marvin document', ket: 'Ketcher file', cml: 'CML file', cdjson: 'ChemDoodle JSON file' };
