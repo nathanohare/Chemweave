@@ -60,7 +60,7 @@ import {
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
 import type { ArtIds, MasterPrint } from './pptx-read';
-import { bgXml, slideSettingsPrint, type BlipIds } from './pptx-background';
+import { bgXml, shapeIdsInXml, slideSettingsPrint, type BlipIds } from './pptx-background';
 import { addChart, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
 import { isChartEx } from '../sheet/chart';
@@ -1329,7 +1329,7 @@ class Writer {
       const { keep, ...where } = s.part;
       // (and a print of its background, transition and Hide Slide, as written: a change to those in
       // PowerPoint is a change to the slide too, coordinators #710)
-      const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; });
+      const look = slideSettingsPrint(new DOMParser().parseFromString(`<p:sld ${XMLNS}${showAttrs}><p:cSld>${bg}</p:cSld>${transitionXml(s.transition)}${timing()}</p:sld>`, 'application/xml').documentElement, (x) => readTransition(x, () => undefined), (rid) => { const b = this.bgPictures.get(rid); return b ? bytesHash(b) : ''; }, shapeIdsInXml(`${GROUP}${out.join('')}`));
       part = { [TAG.canvasPart]: JSON.stringify({ ...where, print: slidePrintXml(`<p:spTree ${XMLNS}>${GROUP}${out.join('')}</p:spTree>`), look }), ...(keep ? { [TAG.canvasKeep]: JSON.stringify(keep) } : {}) };
     }
     // the animations that are written: their object and trigger were saved

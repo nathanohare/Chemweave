@@ -17,9 +17,10 @@ import { Deck } from '../src/deck/deck';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
+import { slideSettingsPrint } from '../src/io/pptx-background';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
-import { newObjectId, type SheetObject } from '../src/sheet/sheet-objects';
+import { newObjectId, objectSvg, pictureShown, type SheetObject } from '../src/sheet/sheet-objects';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 // A lossless WebP header, RIFF....WEBPVP8L, of a 4 x 3 picture (Google, "WebP Container Specification"
@@ -424,7 +425,153 @@ describe('review: a canvas keyframe slide\'s transition and animations as writte
     const withSound = { ...files, 'ppt/media/sound1.wav': new Uint8Array([0x52, 0x49, 0x46, 0x46]), 'ppt/slides/_rels/slide2.xml.rels': strToU8(rels.replace('</Relationships>', '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio" Target="../media/sound1.wav"/></Relationships>')) };
     expect(readPptx(edited(withSound, P2, (x) => x.replaceAll('<p:fade/></p:transition>', '<p:fade/><p:sndAc><p:stSnd><p:snd r:embed="rId99" name="chimes.wav"/></p:stSnd></p:sndAc></p:transition>'))).canvasEdited).toBe(1);
     // ECMA-376 Part 1, 19.5.87 (timing): an Appear on the slide's first shape, as PowerPoint writes one
-    const timing = '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>';
+    const timing = '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>' +
+      '<p:par><p:cTn id="5" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="6" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="2"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>' +
+      '</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>';
     expect(readPptx(edited(files, P2, (x) => x.replace(/<\/p:transition><\/mc:Fallback><\/mc:AlternateContent>/, (m) => `${m}${timing}`))).canvasEdited).toBe(1);
+  });
+});
+
+describe('review 2: a canvas keyframe slide\'s animations as PowerPoint sets them (#710)', () => {
+  /** A canvas slide whose second keyframe fades in its caption on a click. */
+  async function animatedDeck(): Promise<Record<string, Uint8Array>> {
+    const host = new Doc();
+    const d = Deck.blank(host);
+    d.attach();
+    d.addCanvasSlide();
+    let id = 0;
+    host.edit('Text', () => { id = host.addCaption({ x: 1200, y: 100, runs: [{ text: 'Step two' }], justify: 'left' }).id; });
+    d.setCanvas({ keys: [{ id: 1, x: 0, y: 0, zoom: 1 }, { id: 2, x: 960, y: 0, zoom: 1 }] });
+    d.setAnims([...(d.slides[d.index].anims ?? []), { target: { kind: 'caption', id }, effect: 'fade', start: 'click', dur: 0.5, delay: 0 }]);
+    const data = { size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes, canvas: s.canvas, anims: s.anims })) };
+    return unzipSync(await writePptx(data, { async picture() { return null; }, async svgToPng() { return PNG; } }));
+  }
+  const edited = (files: Record<string, Uint8Array>, path: string, f: (x: string) => string) => zipSync({ ...files, [path]: strToU8(f(strFromU8(files[path]))) });
+  const P3 = 'ppt/slides/slide3.xml';
+
+  /**
+   * The slide as PowerPoint writes the same animations again on saving it unchanged (ECMA-376 Part 1,
+   * 19.5.87 timing and on): its time nodes numbered afresh, the shape given a new id (19.3.1.12 cNvPr,
+   * with the spTgt naming it, 19.5.72), no build list (19.5.14 bldLst), another grpId, no nodeType,
+   * fill or presetSubtype="0" (19.5.33 cTn), and no prevCondLst or nextCondLst on the sequence (19.5.65 seq).
+   */
+  function resavedByPowerPoint(x: string): string {
+    const spid = /<p:spTgt spid="(\d+)"/.exec(x)![1];
+    const fresh = String(Number(spid) + 50);
+    let n = 100;
+    return x
+      .replaceAll(`<p:cNvPr id="${spid}"`, `<p:cNvPr id="${fresh}"`)
+      .replaceAll(`spid="${spid}"`, `spid="${fresh}"`)
+      .replace(/<p:cTn id="\d+"/g, () => `<p:cTn id="${++n}"`)
+      .replace(/<p:bldLst>.*?<\/p:bldLst>/, '')
+      .replace(/ grpId="0"/g, ' grpId="3"')
+      .replace(/ nodeType="(clickEffect|withEffect|afterEffect)"/g, '')
+      .replace(/ fill="hold"/g, '')
+      .replace(/ presetSubtype="0"/g, '')
+      .replace(/<p:prevCondLst>.*?<\/p:prevCondLst>/, '')
+      .replace(/<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt\/><\/p:tgtEl><\/p:cond><\/p:nextCondLst>/, '');
+  }
+
+  it('opens unchanged when PowerPoint wrote its animations its own way', async () => {
+    const files = await animatedDeck();
+    const xml = strFromU8(files[P3]);
+    expect(xml).toContain('presetClass="entr"');
+    expect(readPptx(zipSync(files)).canvasEdited).toBeUndefined();
+    const again = resavedByPowerPoint(xml);
+    expect(again).not.toContain('<p:bldLst>');
+    expect(again).not.toContain('nodeType="clickEffect"');
+    expect(readPptx(edited(files, P3, resavedByPowerPoint)).canvasEdited).toBeUndefined();
+  });
+
+  it('counts another effect, delay or duration set in PowerPoint as a change', async () => {
+    const files = await animatedDeck();
+    // (ECMA-376 Part 1, 19.5.33 cTn presetID: 10 is Fade, 2 Fly In; 19.5.25 cond delay; the behaviour's cTn dur)
+    expect(readPptx(edited(files, P3, (x) => x.replace('presetID="10"', 'presetID="2"'))).canvasEdited).toBe(1);
+    expect(readPptx(edited(files, P3, (x) => x.replace(/(presetClass="entr"[^>]*><p:stCondLst><p:cond delay=")0"/, '$1500"'))).canvasEdited).toBe(1);
+    expect(readPptx(edited(files, P3, (x) => x.replace(/(<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="\d+" dur=")500"/, '$11000"'))).canvasEdited).toBe(1);
+    // and an effect made With Previous (its click's group joins the one before)
+    expect(readPptx(edited(files, P3, (x) => x.replace(/(<p:par><p:cTn id="\d+" fill="hold"><p:stCondLst>)<p:cond delay="indefinite"\/>(<\/p:stCondLst><p:childTnLst><p:par><p:cTn id="\d+" fill="hold"><p:stCondLst><p:cond delay="0"\/><\/p:stCondLst><p:childTnLst><p:par><p:cTn id="\d+" presetID="10")/, '$1<p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>$2'))).canvasEdited).toBe(1);
+  });
+
+  it('reads a timing tree nested thousands deep without failing', async () => {
+    const files = await animatedDeck();
+    // (2000 levels of par, cTn and childTnLst: past what a print made by recursion could take)
+    const deep = 2000;
+    const nest = `${'<p:par><p:cTn><p:childTnLst>'.repeat(deep)}${'</p:childTnLst></p:cTn></p:par>'.repeat(deep)}`;
+    const xml = strFromU8(files[P3]).replace('</p:tnLst>', `${nest}</p:tnLst>`);
+    const sld = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
+    expect(sld.localName).toBe('sld');
+    expect(() => slideSettingsPrint(sld, () => undefined, () => '')).not.toThrow();
+    // (and the slide still opens as the canvas's keyframe: nothing PowerPoint's Animations tab sets was added)
+    expect(readPptx(zipSync({ ...files, [P3]: strToU8(xml) })).canvasEdited).toBeUndefined();
+  }, 120000);
+});
+
+describe('review 2: an unusual picture wherever a deck holds one (#701)', () => {
+  // HD Photo bytes (ECMA-376 Part 1, 15.2.14: PowerPoint's hdphoto pictures, saved as .wdp), of no kind read here
+  const ODD = new Uint8Array([0x49, 0x49, 0xbc, 0x01, 8, 0, 0, 0]);
+  const wdp = `data:image/vnd.ms-photo;base64,${b64(ODD)}`;
+  /** The .wdp part saved, its bytes, and whether it is typed as HD Photo. */
+  const wdpOf = (files: Record<string, Uint8Array>) => {
+    const media = Object.keys(files).filter((k) => k.startsWith('ppt/media/') && k.endsWith('.wdp'));
+    return { media, same: media.length === 1 && files[media[0]].every((v, k) => v === ODD[k]), typed: media.length === 1 && strFromU8(files['[Content_Types].xml']).includes(`<Override PartName="/${media[0]}" ContentType="image/vnd.ms-photo"/>`) };
+  };
+  /** Two sections of a slide each, the first slide's Summary Zoom going to the second section. */
+  async function summaryZoomDeck(): Promise<Record<string, Uint8Array>> {
+    const d = new Doc();
+    d.edit('make', () => { d.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 260, y2: 190, src: wdp, px: { w: 1, h: 1 }, link: '#slide=2', zoom: { summary: true } }); });
+    const master = Deck.blank(new Doc()).master;
+    const slides = [{ id: 1, layout: 'blank', doc: d, notes: '' }, { id: 2, layout: 'blank', doc: new Doc(), notes: '' }];
+    return unzipSync(await writePptx({ size: { w: 960, h: 540 }, master, slides, sections: [{ name: 'One', count: 1 }, { name: 'Two', count: 1 }] } as DeckData, opts));
+  }
+  const cases: [string, () => Promise<Record<string, Uint8Array>>, string][] = [
+    ['a Summary Zoom', summaryZoomDeck, 'psuz'],
+    // (a video's poster: the picture PowerPoint shows until it plays; the video's bytes, an MP4's ftyp box, ISO/IEC 14496-12 4.3)
+    ['a video\'s poster', () => savedDeck((d) => { d.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 260, y2: 190, src: wdp, px: { w: 1, h: 1 }, video: { src: `data:video/mp4;base64,${b64(new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]))}` } }); }), 'videoFile'],
+    // (another program's object, as Word and PowerPoint keep one: an OLE package, and the picture shown for it)
+    ['an embedded object\'s picture', () => savedDeck((d) => { d.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 260, y2: 190, src: wdp, px: { w: 1, h: 1 }, embed: { prog: 'Package', part: 'ole', ext: 'bin', data: `data:application/octet-stream;base64,${b64(new Uint8Array([1, 2, 3]))}` } }); }), 'oleObj'],
+  ];
+  it.each(cases)('keeps it as %s, under its own extension and type', async (_what, make, mark) => {
+    const files = await make();
+    expect(strFromU8(files[S])).toContain(mark);
+    const got = wdpOf(files);
+    expect(got.media.length).toBe(1);
+    expect(got.same).toBe(true);
+    expect(got.typed).toBe(true);
+  });
+
+  it('keeps a kept ChemDraw object\'s HD Photo preview typed as HD Photo, not as unknown bytes', async () => {
+    // a structure saved as a ChemDraw object, read again without our tags (so it is kept as the file had it)
+    const d = new Doc();
+    d.edit('Draw', () => { const a = d.addAtom(300, 300), b = d.addAtom(330, 300); d.addBond(a.id, b.id); });
+    const master = Deck.blank(new Doc()).master;
+    const first = unzipSync(await writePptx({ size: { w: 960, h: 540 }, master, slides: [{ layout: 'blank', doc: d, notes: '' }] } as DeckData, { ...opts, chemdrawObjects: true }));
+    first[S] = strToU8(strFromU8(first[S]).replace(/(<p:graphicFrame>.*?)<p:nvPr><p:custDataLst>.*?<\/p:custDataLst><\/p:nvPr>/, '$1<p:nvPr/>'));
+    const got = readPptx(zipSync(first));
+    expect(got.oleKept?.size).toBe(1);
+    // (its preview read with only its file's extension to say its kind, as PowerPoint's .wdp previews are)
+    for (const k of got.oleKept!.values()) { k.picture = ODD; k.pictureExt = 'wdp'; }
+    const slides = got.slides.map((s, k) => ({ layout: s.layout, doc: docOf(got, k), notes: s.notes }));
+    const files = unzipSync(await writePptx({ size: got.size, master: got.master, slides, oleKept: got.oleKept } as DeckData, { ...opts, chemdrawObjects: true }));
+    expect(strFromU8(files[S])).toContain('oleObj');
+    const out = wdpOf(files);
+    expect(out.same).toBe(true);
+    expect(out.typed).toBe(true);
+  });
+});
+
+describe('review 2: a sheet picture of a kind no page shows (#701)', () => {
+  it('is kept with its bytes, and drawn and printed as a gray box, not as a broken picture', async () => {
+    const tiff = `data:image/tiff;base64,${b64(TIFF)}`;
+    const { book } = await readXlsx(await sheetWith([tiff, `data:image/png;base64,${b64(PNG)}`]));
+    const [t, p] = book.sheet.objects.filter((o) => o.kind === 'picture');
+    // (its bytes as the file had them, to save back)
+    expect(t.src).toBe(tiff);
+    expect(pictureShown(t.src!)).toBeNull();
+    expect(pictureShown(p.src!)).toBe(p.src);
+    const svg = objectSvg(t);
+    expect(svg).not.toContain('<image');
+    expect(svg).toContain('fill="#f0f1f4"');
+    expect(objectSvg(p)).toContain(`<image href="${p.src}"`);
   });
 });

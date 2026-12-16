@@ -29,6 +29,12 @@ const OTHER_EXT: Record<string, string> = Object.assign(Object.create(null) as R
   'image/heic': 'heic', 'image/heif': 'heif', 'image/heic-sequence': 'heics', 'image/heif-sequence': 'heifs', 'image/avif': 'avif',
 });
 
+/** Those other types by their usual extension (the first type named for one), for a picture whose type isn't given. */
+const EXT_OTHER: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
+  wdp: 'image/vnd.ms-photo', hdp: 'image/vnd.ms-photo', jxr: 'image/jxr', ico: 'image/vnd.microsoft.icon',
+  heic: 'image/heic', heif: 'image/heif', heics: 'image/heic-sequence', heifs: 'image/heif-sequence', avif: 'image/avif',
+});
+
 /**
  * Extensions a picture never takes: the package's own and other parts' (relationships, XML, embedded
  * objects, fonts, workbooks, sound and video), whose default type a picture's would replace.
@@ -60,8 +66,9 @@ export function picturePart(mime: string | undefined, sourceExt?: string, bytes?
   let m = canonicalPicture(mime ?? '');
   const se = sourceExt?.toLowerCase();
   if (!PICTURE_EXT[m] && !m.startsWith('image/')) {
-    // (no picture type given: by its name, else by its first bytes)
-    const known = (se && EXT_PICTURE[se]) || (bytes ? sniffPicture(bytes) : null);
+    // (no picture type given: by its name, else by its first bytes, else by its name among the other
+    // kinds Office files hold, as a preview read with its extension only is: HD Photo's .wdp)
+    const known = (se && EXT_PICTURE[se]) || (bytes ? sniffPicture(bytes) : null) || (se && EXT_OTHER[se]);
     if (known) m = known;
   }
   if (PICTURE_EXT[m]) return { ext: PICTURE_EXT[m], type: m, byDefault: true };
