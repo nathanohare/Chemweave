@@ -13,7 +13,7 @@ import { arrowBox, boxOf } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
-import { labelBonds, labelSpec, layoutLabel } from './labels';
+import { labelBonds, labelLook, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
@@ -502,6 +502,8 @@ export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
     atomBoxes(a: Atom): Rect[] {
       const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
       if (!spec) return [];
+      // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
+      Object.assign(spec, labelLook(a));
       const k = a.s ?? 1;
       const lay = layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
       const m = doc.style.marginWidth * k;

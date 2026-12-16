@@ -389,6 +389,26 @@ describe('a text box in a group whose child coordinates differ from its place', 
     expect(down.mid.y).toBeCloseTo(2 * gy - plain.mid.y, 3);
   });
 
+  it('running down with a turn of its own, in a flipped group, is mirrored about the middle of its text (outside review)', async () => {
+    // (its turn put back the other way about its middle, not its start, which swung the text away)
+    const at = (flip: string) => {
+      const box = textBox(`<a:p>${run('A tilted line running down')}</a:p>`, '<a:bodyPr vert="vert" wrap="none" rtlCol="0"/>', [3048000, 2921000, 2000000, 500000]).replace('<a:xfrm>', '<a:xfrm rot="1800000">');
+      const g = group(box, [3000000, 2000000], [3000000, 2000000]).replace('<a:xfrm><a:off x="1000000" y="1000000"/>', `<a:xfrm${flip}><a:off x="1000000" y="1000000"/>`);
+      const d = new Doc();
+      d.restoreContents(readPptx(deck(g)).slides[0].contents);
+      const c = [...d.captions.values()].find((x) => x.runs.some((r) => r.text.includes('tilted')))!;
+      const b = plainMeasure(d).captionBox(c);
+      return { mid: { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, h: b.y2 - b.y1 };
+    };
+    const plain = at(''), across = at(' flipH="1"'), down = at(' flipV="1"');
+    const gx = 2500000 / 12700, gy = 2000000 / 12700;
+    expect(plain.h).toBeGreaterThan(60);
+    expect(across.mid.x).toBeCloseTo(2 * gx - plain.mid.x, 3);
+    expect(across.mid.y).toBeCloseTo(plain.mid.y, 3);
+    expect(down.mid.x).toBeCloseTo(plain.mid.x, 3);
+    expect(down.mid.y).toBeCloseTo(2 * gy - plain.mid.y, 3);
+  });
+
   it('in a flipped group in another flipped the same way is back where it started', async () => {
     const g = (inner: string) => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${nextId++}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>`
       + '<p:grpSpPr><a:xfrm flipH="1"><a:off x="1000000" y="1000000"/><a:ext cx="3000000" cy="2000000"/><a:chOff x="1000000" y="1000000"/><a:chExt cx="3000000" cy="2000000"/></a:xfrm></p:grpSpPr>'

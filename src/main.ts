@@ -6998,7 +6998,7 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
 slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
   // (beside the selection as drawn: the editor's box, remembered until the drawing or selection changes)
-  anchor: () => commentAnchor(editor.sel, () => editor.selBox()),
+  anchor: (fit) => commentAnchor(editor.sel, () => editor.selBox(), fit),
   view: () => renderer.view,
   askName: () => askReviewName(() => storeSettings()),
   flash,

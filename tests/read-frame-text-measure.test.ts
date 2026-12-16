@@ -140,3 +140,42 @@ describe('a slide read from a PowerPoint file, its frame saved without its membe
     expect([...d.shapes.values()].find((s) => s.frame)!.frame!.captions).not.toContain(title.id);
   });
 });
+
+describe('a centered or right-aligned text in a hand-made ChemDraw file with no box saved', () => {
+  // (p is the text's middle or right end, as ChemDraw saves it and as a text box's p is read here)
+  const page = (just: string) => '<?xml version="1.0" encoding="UTF-8"?><CDXML><fonttable><font id="3" charset="iso-8859-1" name="Arial"/></fonttable>'
+    + `<page id="1"><t id="5" p="200 100" Justification="${just}"><s font="3" size="10" face="0">A line of text</s></t></page></CDXML>`;
+  const box = (just: string) => {
+    const d = readCdxml(page(just)).doc;
+    return plainMeasure(d).captionBox([...d.captions.values()][0]);
+  };
+  it('is laid out from p as its alignment says, not starting at p (outside review)', () => {
+    const right = box('Right'), mid = box('Center'), left = box('Left');
+    expect(left.x2 - left.x1).toBeGreaterThan(40);
+    expect(left.x1).toBeCloseTo(200, 0);
+    expect(right.x2).toBeCloseTo(200, 0);
+    expect((mid.x1 + mid.x2) / 2).toBeCloseTo(200, 0);
+  });
+});
+
+describe('a label centred on its atom', () => {
+  it('is measured centred, as drawn, not running right from its first letter (outside review)', () => {
+    const d = new Doc();
+    const id = d.edit('m', () => {
+      const c = d.addAtom(100, 100, 6).id, si = d.addAtom(130, 100, 14).id;
+      d.addBond(c, si, 1);
+      d.updateAtom(si, { label: 'SiMe3' });
+      return si;
+    });
+    const mid = (a: Parameters<Measure['atomBoxes']>[0]) => {
+      const bs = plainMeasure(d).atomBoxes(a);
+      return (Math.min(...bs.map((b) => b.x1)) + Math.max(...bs.map((b) => b.x2))) / 2;
+    };
+    const plain = mid(d.atoms.get(id)!);
+    d.edit('c', () => d.updateAtom(id, { centred: true }));
+    const centred = mid(d.atoms.get(id)!);
+    // (left as it was: the first letter on the atom, the rest running right)
+    expect(plain).toBeGreaterThan(135);
+    expect(centred).toBeCloseTo(130, 0);
+  });
+});

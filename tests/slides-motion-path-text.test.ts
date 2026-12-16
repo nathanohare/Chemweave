@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
 import { AnimationUI, markerBox } from '../src/ui/animation-ui';
-import { commentAnchor } from '../src/ui/slide-comments';
+import { commentAnchor, freeSpot } from '../src/ui/slide-comments';
 import { newAnim, slideParts, type Anim } from '../src/deck/animation';
 import { plainMeasure } from '../src/chem/reaction';
 
@@ -77,6 +77,18 @@ describe('a new slide comment beside the selection', () => {
   const sel = (captions: number[]) => ({ atoms: new Set<number>(), captions: new Set(captions), arrows: new Set<number>(), shapes: new Set<number>() });
   it('goes just right of the selection as drawn, level with its top', () => {
     expect(commentAnchor(sel([1]), () => ({ x1: 100, y1: 90, x2: 230.5, y2: 110 }))).toEqual({ x: 234.5, y: 90 });
+  });
+  it('goes just left of a selection at the slide\'s right edge, not over it (outside review)', () => {
+    // (a 960-point slide, a 40-point marker at scale 1; kept on the slide, a marker on the right sat over the text)
+    const b = { x1: 800, y1: 90, x2: 955, y2: 110 };
+    const fit = { slideW: 960, markerW: 40 };
+    const at = freeSpot(commentAnchor(sel([1]), () => b, fit)!, [], { w: 960, h: 540 }, 1);
+    expect(at.x + fit.markerW).toBeLessThanOrEqual(b.x1);
+    expect(at.y).toBe(90);
+    // (with room on the right, still on the right)
+    expect(commentAnchor(sel([1]), () => ({ x1: 100, y1: 90, x2: 230.5, y2: 110 }), fit)).toEqual({ x: 234.5, y: 90 });
+    // (a selection across the whole slide: no room either side, so on the right as before)
+    expect(commentAnchor(sel([1]), () => ({ x1: 10, y1: 90, x2: 955, y2: 110 }), fit)).toEqual({ x: 959, y: 90 });
   });
   it('goes in the corner with nothing selected, without measuring anything', () => {
     let asked = false;

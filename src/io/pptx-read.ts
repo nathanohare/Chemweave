@@ -3854,11 +3854,17 @@ function poseNew(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boole
     for (const id of framed.keys()) sel.captions.delete(id);
     // text running down or up mirrored with the rest: a flip turns its box the other way, not its
     // direction (each flip negates the turn; the quarter its direction gives is put back)
+    // (turned about the middle of its text as laid out, where the mirror put it, not about its start;
+    // outside review)
     const upright = () => {
       for (const id of sel.captions) {
         const cap = doc.captions.get(id);
         const q = quarterOf(cap?.dir);
-        if (cap && q) doc.updateCaption(id, { rot: normDegrees((cap.rot ?? 0) + 2 * q) });
+        if (!cap || !q) continue;
+        const rot = normDegrees((cap.rot ?? 0) + 2 * q);
+        const mid = (b: Rect) => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+        const was = mid(m.captionBox(cap)), now = mid(m.captionBox({ ...cap, rot }));
+        doc.updateCaption(id, { rot, x: cap.x + was.x - now.x, y: cap.y + was.y - now.y });
       }
     };
     // (text without a kept frame is mirrored about the middle of its text as laid out, not about its
