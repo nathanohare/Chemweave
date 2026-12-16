@@ -39,4 +39,15 @@ describe('R groups after a named group on an atom, in a label with no bond', () 
     expect(rGroups('PhPR3')).toBe(1);
     expect(rGroups('CH2PhR2')).toBe(1);
   });
+
+  it('reads R2 and R3 as numbered when counting them would put too many bonds on the atom (outside review of PR #1205)', () => {
+    // (a neutral amine N or phosphine P makes three bonds, a silane Si four, one of them to the drawing)
+    expect(rNumberDigits('NHMeR2')).toEqual([5]);
+    expect(rGroups('NHMeR2')).toBe(1);
+    expect(rGroups('PPhR3')).toBe(1);
+    expect(rGroups('SiMeR3')).toBe(1);
+    expect(rGroups('SiMe2R3')).toBe(1);
+    expect(rGroups('SiMeR2')).toBe(2);
+  });
 });
+

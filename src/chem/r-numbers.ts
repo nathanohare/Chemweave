@@ -46,7 +46,13 @@ export function rNumberDigits(text: string): number[] {
       const atoms = toks.slice(lead);
       // (a word, not atoms: left alone; a group alone before R, AcR1 or PhR1, is R¹: the group has
       // no room for R groups to count)
-      if (atoms.some((a) => GROUPS.has(a) || elementNumber(a) === undefined)) continue;
+      if (atoms.some((a) => elementNumber(a) === undefined && !GROUPS.has(a))) continue;
+      // (groups written after the atom, NMeR2, NHMeR2, PPhR3+: each takes one of its places, as an H
+      // does; any other word with a group in it is left alone; outside review of PR #1205)
+      const after = atoms.findIndex((a) => GROUPS.has(a));
+      if (after >= 0 && !(after >= 1 && elementNumber(atoms[0]) !== undefined && atoms[0] !== 'H' && atoms.slice(1).every((a) => a === 'H' || GROUPS.has(a)))) continue;
+      const groupsAfter = after >= 0 ? atoms.filter((a) => GROUPS.has(a)).length : 0;
+      if (after >= 0) atoms.splice(0, atoms.length, atoms[0], ...atoms.slice(1).filter((a) => a === 'H'));
       // the atom the R groups hang on, and the hydrogens written on it: those after it (CHR2), or
       // before it when nothing else is (HNR2), not every H in the word (NHCHR2 is CH with R2)
       let k = atoms.length - 1;
@@ -66,7 +72,7 @@ export function rNumberDigits(text: string): number[] {
       // (an onium, PhNHR2+ or PhPR3+, has the fourth bond the group took: R2 and R3 count again;
       // not a + joining another formula, PhNHR2+HCl; a salt's anion after it, PhPR3+Br-, is still one)
       const onium = full && /^[+⁺](?:$|[^A-Za-z(]|[A-Z][a-z]?[-−⁻])/.test(text.slice(at + 1 + m[1].length));
-      const free = room - hs - (full && before.every((a) => a === 'H') ? lead : 0) + (onium ? 1 : 0);
+      const free = room - hs - groupsAfter - (full && before.every((a) => a === 'H') ? lead : 0) + (onium ? 1 : 0);
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;
