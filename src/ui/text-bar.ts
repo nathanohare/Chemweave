@@ -206,7 +206,8 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   };
   // a drop-down whose button goes out of view (another ribbon tab, the File page) or under a window
   // closes with it, so it neither stays over them nor takes the Esc meant for the window
-  const isModal = (x: Element) => { try { return x.matches(':modal'); } catch { return true; } };
+  // (modal-guard marks every window opened with showModal(); a tool window opened with show() is not one)
+  const isModal = (x: Element) => { if (x.classList.contains('is-modal')) return true; try { return x.matches(':modal'); } catch { return false; } };
   const covered = (): boolean => {
     const id = !symbols.hidden ? 'symbols' : !spacing.hidden ? 'spacing' : null;
     const b = id ? buttons.get(id) : undefined;
