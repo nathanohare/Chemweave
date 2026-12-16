@@ -81,7 +81,7 @@ export function looksNumeric(s: string): boolean {
 /**
  * Whether a piece of a pasted line is one energy written with a decimal comma that nothing else in it
  * could be read differently: a digit on each side of the one comma, and either a unit after the number
- * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol") or thousands
+ * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol", "0,1 a.u.", "0,1kT", "0,1cm-1"), an exponent ("1,5e-3") or thousands
  * marks before the comma ("1.234,5", "1 234,5"). A bare "1,5" is no such value here (it may be two cells:
  * "12,15" after a name), and "1,234.5" and "1,234,567" write their commas as thousands marks.
  */
@@ -92,9 +92,13 @@ function commaValue(s: string): boolean {
   if (!bare) return false;
   let text = bare.text, unit = bare.unit !== undefined;
   if (!unit) {
-    const m = /^([+\-−–]?[\d.,\s]*\d)\s*[A-Za-zµμ°][A-Za-zµμ°/·\s^\-−–⁻¹0-9]*$/.exec(text);
+    // (after a space, or one of the units tables write against the number: "0,1kJ"; a letter right after
+    // the digits is no unit, as in "1,2a", a compound's number)
+    const m = /^([+\-−–]?[\d.,\s]*\d)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.|kT|cm-1|cm⁻¹)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·.\s^\-−–⁻¹0-9]*$/.exec(text);
     if (m) { text = m[1]; unit = true; }
   }
+  // (an exponent is written only by a number: "1,5e-3" is one energy)
+  if (!unit && /^[+\-−–]?\d+,\d+e[+\-−–]?\d+$/i.test(text)) return true;
   if ((text.match(/,/g) ?? []).length !== 1 || !/\d,\d/.test(text) || text.lastIndexOf(',') < text.lastIndexOf('.') || energyNumber(text) === null) return false;
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
 }
@@ -111,13 +115,24 @@ export function splitPasteLine(ln: string): string[] {
   const clean = ln.trim();
   if (!clean.includes(',')) return [clean];
   // (one number with a decimal comma and a unit or footnote mark after it, "0,1 Eh" or "-1,5 kcal/mol*", is one cell too)
-  const bare = numberText(clean)?.text;
-  if (isDecimalCommaNumber(clean) || (bare && isDecimalCommaNumber(bare)) || commaValue(clean)) return [clean];
+  const whole = (p: string): boolean => {
+    const bare = numberText(p)?.text;
+    return isDecimalCommaNumber(p) || !!(bare && isDecimalCommaNumber(bare)) || commaValue(p);
+  };
+  if (whole(clean)) return [clean];
   const isValue = (p: string) => energyNumber(p) !== null || commaValue(p);
-  // (a comma and a space between cells: the commas inside a cell are decimal commas)
+  // (a comma and a space between cells: a decimal comma in a cell stays, and any other comma in one
+  // ends a cell, as it does in a line with no comma and space: "TS,12, 15" is three cells)
   if (/,\s/.test(clean)) {
     const parts = clean.split(/,\s+/).map((s) => s.trim());
-    if (parts.length >= 2 && parts.some(isValue)) return parts;
+    if (parts.length >= 2 && parts.some(isValue)) {
+      return parts.flatMap((p) => {
+        // (a part that is a number as it stands, "1,234.5" with thousands marks, stays whole)
+        if (!p.includes(',') || whole(p) || energyNumber(p) !== null) return [p];
+        const cells = splitPasteLine(p);
+        return cells.length > 1 ? cells : p.split(',').map((c) => c.trim());
+      });
+    }
   }
   // (a name, then a value that can only be one number: its own comma is a decimal comma, "SM,1,0 kcal/mol";
   // with no unit or thousands marks "TS,12,15" is three cells, as it always was)
@@ -206,7 +221,7 @@ export function energyNumber(t: string, unit?: string): number | null {
   } else s = s.replace(',', '.');
   // (the whole text must be the number, so "12abc" or "1.2.3" is no number rather than 12 or 1.2:
   // a sign, digits with a decimal point, and an exponent, 1.5e-3, which may also be written with −)
-  if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return null;
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i.test(s)) return null;
   const v = Number(s);
   return isFinite(v) ? v : null;
 }
