@@ -150,10 +150,14 @@ export function estimatePka(json: string): PkaSite[] {
       case 15: return 'P';
       case 8:
         if (hs[x]) return 'OH';
-        // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is no ether O: with the ring N
-        // on that carbon it is a vinylogous amide, so it takes the amide's constants (CONH2, Table I
-        // of the Chem. Rev. 1991 survey), not a ketone's
-        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) return 'CONR2';
+        // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is no ether O: as a
+        // vinylogous amide it takes the amide's constants (CONH2, Table I of the Chem. Rev. 1991
+        // survey), not a ketone's; with a ring O and no ring N on that carbon (a 2-pyrone or a
+        // coumarin) it is a lactone's C=O, so an ester's (CO2Me)
+        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) {
+          const ring = heavy(from).filter((b) => b !== x && arom.has(b));
+          return ring.some((b) => z[b] === 8) && !ring.some((b) => z[b] === 7) ? 'CO2R' : 'CONR2';
+        }
         if (others.some(isCarbonyl)) return 'OCOR';
         if (others.some((b) => arom.has(b))) return 'OAr';
         return 'OR';
@@ -340,9 +344,11 @@ export function estimatePka(json: string): PkaSite[] {
         // boric acid itself, B(OH)3, a Lewis acid that takes OH− rather than losing a proton: its
         // measured pKa, 9.27 (CRC Handbook of Chemistry and Physics, 84th ed., Dissociation
         // Constants of Inorganic Acids and Bases, 20 °C), as the Acids and Bases table uses
-        if (deg(c) === 3 && heavy(c).every((b) => z[b] === 8 && hs[b] && deg(b) === 1)) { add(a, 'acid', 9.27, 'boric acid'); continue; }
+        // (B itself with no H and no charge: [BH-](O)(O)O, a hydroxyborohydride, is not boric acid)
+        if (deg(c) === 3 && !hs[c] && !chg[c] && heavy(c).every((b) => z[b] === 8 && hs[b] && deg(b) === 1)) { add(a, 'acid', 9.27, 'boric acid'); continue; }
         // a boronic acid has one B–C bond; borate esters have none, and a borinic acid, R2B–OH,
-        // two: the rules have no value for them
+        // two: the rules have no value for them (nor for a boronate or B–H, [BH-](c1ccccc1)(O)O: as for boric acid)
+        if (hs[c] || chg[c]) continue;
         if (heavy(c).filter((b) => z[b] === 6).length !== 1) continue;
         const ar = attachedAryl(c);
         const h = ar !== undefined ? hammett(ar, c, { ortho: 'max' }) : null;

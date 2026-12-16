@@ -204,9 +204,12 @@ export function medianBond(sc: MScene): number {
     if (p && q) L.push(Math.hypot(q.x - p.x, q.y - p.y));
   }
   // (a bond whose atoms are on top of each other, or all but, says nothing of the scale: one
-  // under TINY_BOND of the median of the others is left out)
+  // under TINY_BOND of the longest is left out, so a pose whose bonds are mostly collapsed still
+  // takes its scale from the real ones)
   const some = L.filter((l) => l > 0);
-  const kept = some.length ? some.filter((l) => l > TINY_BOND * median(some)) : [];
+  if (!some.length) return 1;
+  const cut = TINY_BOND * some.reduce((m, l) => (l > m ? l : m), 0);
+  const kept = some.filter((l) => l > cut);
   return kept.length ? median(kept) : 1;
 }
 
@@ -474,6 +477,8 @@ export function setupTurn(A: MScene, Bdrawn: MScene, SA: MScene | null, SB: MSce
   const sa = SA ?? A, sb = SB ?? Bdrawn;
   const [solid, how] = given && !guided ? [given, 'your pairing'] : pairSolid(sa, sb);
   const fit = fitFrom(sa, sb, solid);
+  // (a turn can't be measured from one or two atoms: say so rather than report a measured 0°)
+  if (fit.n < 3) throw new TurnError('fewer than three of the paired atoms have 3-D positions in both poses');
   let pairs: NodeMap, toPose: NodeMap;
   if (guided) {
     const d = pairDrawn(A, Bdrawn, sa, sb, solid);
