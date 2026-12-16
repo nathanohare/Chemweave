@@ -9,6 +9,8 @@ import type { Doc, OrbitalTag, Shape } from '../model';
 import type { Vec } from '../geom';
 import { ORBITAL_LOBE } from '../design/geo';
 import { makePin, shapeAxis } from './pins';
+import { MAX_OBJECT_ID } from '../io/xml';
+import { maxOf } from '../io/min-max';
 
 export type OrbitalKind = 's' | 'p' | 'd' | 'dz2' | 'sp' | 'sp2' | 'sp3' | 'lobe';
 export type OrbitalLook = 'shaded' | 'colour' | 'outline';
@@ -185,11 +187,28 @@ export function orbitalAtom(doc: Doc, parts: Shape[]): number | undefined {
   return id !== undefined && doc.atoms.has(id) ? id : undefined;
 }
 
+/**
+ * Orbital numbers no orbital has yet, one at a time (OrbitalTag.id): each one above the numbers `used`,
+ * and once those reach the largest number a file keeps for an id (2^32 − 1), the lowest numbers
+ * not used, so a number is never one a file would not keep.
+ */
+export function orbitalIdSource(used: Iterable<number>): () => number {
+  const taken = new Set<number>(used);
+  let top = Math.max(0, maxOf(taken)), low = 0;
+  return () => {
+    let n: number;
+    if (top < MAX_OBJECT_ID) n = ++top;
+    else { n = low + 1; while (taken.has(n)) n++; low = n; }
+    taken.add(n);
+    return n;
+  };
+}
+
 /** An orbital number no orbital in the drawing has yet (OrbitalTag.id). */
 function newOrbitalId(doc: Doc): number {
-  let top = 0;
-  for (const s of doc.shapes.values()) if (s.orb?.id !== undefined && s.orb.id > top) top = s.orb.id;
-  return top + 1;
+  const used: number[] = [];
+  for (const s of doc.shapes.values()) if (s.orb?.id !== undefined) used.push(s.orb.id);
+  return orbitalIdSource(used)();
 }
 
 /** A group number no one has yet. */

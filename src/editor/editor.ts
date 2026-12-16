@@ -91,7 +91,7 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
-import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
+import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { withCompoundParts } from './compound-parts';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
@@ -841,6 +841,10 @@ export class Editor {
       if (tidyFocal(this.doc, before, this.drawFrom) > 0) queueMicrotask(() => this.onFocalLost());
       // a turn step's hand pairing whose atom was taken away or split off moves to its structure's other atoms
       tidyTurnMorph(this.doc, before);
+    };
+    // what the change let go of changed some frames' contents (a piece of a Smart Scheme's structure kept in it): refitted again
+    doc.afterForget = (before) => {
+      for (const s of this.doc.shapes.values()) if (s.frame?.fit) { refitChangedFrames(this.doc, before, this.measure()); break; }
     };
   }
 

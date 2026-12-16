@@ -2071,6 +2071,8 @@ export class Doc {
    * before); changes made here join the same undo step (frames follow what they surround).
    */
   beforeCommit: ((before: ReadonlyMap<string, Entity | null>) => void) | null = null;
+  /** Called after what names atoms the change took away has let go of them (chem/gone-atoms.ts), with the same record (frames fit what they hold now). */
+  afterForget: ((before: ReadonlyMap<string, Entity | null>) => void) | null = null;
   atoms = new Map<number, Atom>();
   bonds = new Map<number, Bond>();
   captions = new Map<number, Caption>();
@@ -2182,7 +2184,7 @@ export class Doc {
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
-      if (tx.before.size) forgetGoneAtoms(this, tx.before);
+      if (tx.before.size) { forgetGoneAtoms(this, tx.before); if (this.afterForget) this.afterForget(new Map(tx.before)); }
     } finally {
       this.tx = null;
       this.record(tx);
@@ -2267,7 +2269,7 @@ export class Doc {
       fn();
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
-      if (tx.before.size) forgetGoneAtoms(this, tx.before);
+      if (tx.before.size) { forgetGoneAtoms(this, tx.before); if (this.afterForget) this.afterForget(new Map(tx.before)); }
     } finally {
       this.tx = null;
     }

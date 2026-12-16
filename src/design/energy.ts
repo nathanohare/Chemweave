@@ -21,6 +21,7 @@ import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
 import { minOf } from '../io/min-max';
+import { freshGroups } from '../editor/groups';
 
 /** A species at one column: its name and energy (null: this pathway has nothing in that column). */
 export interface EnergyPoint {
@@ -1561,6 +1562,11 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, wit
     rest.pin = { ...rest.pin, ref: ref as number[], ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
     if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
     out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
+  }
+  // (a copy's groups and orbitals are its own, as a paste's are: two items holding the same structure
+  // would otherwise share a group number and an orbital number, and read as one orbital)
+  if ([...out.atoms.map((id) => doc.atoms.get(id)), ...out.captions.map((id) => doc.captions.get(id)), ...out.shapes.map((id) => doc.shapes.get(id))].some((e) => e && ('orb' in e && e.orb ? true : e.grp !== undefined))) {
+    freshGroups(doc, { atoms: new Set(out.atoms), bonds: new Set(), captions: new Set(out.captions), arrows: new Set(), shapes: new Set(out.shapes) });
   }
   return out;
 }

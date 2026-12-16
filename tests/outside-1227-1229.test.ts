@@ -17,6 +17,12 @@ import { moCaptionRoles } from '../src/design/mo';
 import { energyNumber, splitPasteLine } from '../src/ui/energy-dialog';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { plainMeasure } from '../src/chem/reaction';
+import { orbitalParts, putOrbital, type OrbitalSpec } from '../src/chem/orbitals';
+import { extractDrawing, insertDrawing } from '../src/io/clipboard';
+import { Deck } from '../src/deck/deck';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 
 beforeAll(() => {
   (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
@@ -273,5 +279,183 @@ describe('Energy Diagram species ▸ a file geometry never hides a drawn structu
     const bare = count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }, { label: 'SM', g: 0 }));
     expect(bare.atoms).toBe(5);
     expect(count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }, { label: 'SM', g: 0, geom }))).toEqual(bare);
+  });
+});
+
+const MAX_ID = 2 ** 32 - 1;
+const orbSpec = (angle: number): OrbitalSpec => ({ kind: 'p', look: 'shaded', angle, size: 30 });
+const noSel = (shapes: number[]) => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set(shapes) });
+
+describe('Orbital numbers stay within the size a file keeps for an id', () => {
+  /** A drawing whose one orbital already has the largest number a file keeps. */
+  function atTop() {
+    const doc = new Doc();
+    let top: number[] = [];
+    doc.edit('Orbital', () => {
+      top = putOrbital(doc, orbSpec(0), { x: 0, y: 0 }, undefined, 3);
+      for (const id of top) doc.updateShape(id, { orb: { ...doc.shapes.get(id)!.orb!, id: MAX_ID } });
+    });
+    return { doc, top };
+  }
+  it('gives a new orbital a number a file would keep', () => {
+    const { doc } = atTop();
+    let made: number[] = [];
+    doc.edit('Orbital', () => { made = putOrbital(doc, orbSpec(90), { x: 80, y: 0 }, undefined, 4); });
+    const n = doc.shapes.get(made[0])!.orb!.id!;
+    expect(Number.isInteger(n) && n > 0 && n <= MAX_ID).toBe(true);
+    expect(n).not.toBe(MAX_ID);
+  });
+  it('numbers the parts of an older file as it is copied within that size', () => {
+    const { doc, top } = atTop();
+    let old: number[] = [];
+    doc.edit('Old file', () => {
+      old = putOrbital(doc, orbSpec(90), { x: 80, y: 0 }, undefined, 4);
+      for (const id of old) { const { id: _gone, ...rest } = doc.shapes.get(id)!.orb!; doc.updateShape(id, { orb: rest }); }
+    });
+    const copy = extractDrawing(doc, noSel([...old]));
+    for (const sh of copy.shapes.values()) expect(sh.orb!.id! <= MAX_ID).toBe(true);
+    const all = extractDrawing(doc, noSel([...top, ...old]));
+    const ids = [...all.shapes.values()].map((x) => x.orb!.id!);
+    expect(ids.every((n) => n > 0 && n <= MAX_ID)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+  });
+  it('numbers a pasted orbital within that size, apart from the orbital already there', () => {
+    const { doc, top } = atTop();
+    const src = extractDrawing(doc, noSel(top));
+    const pasted = [...insertDrawing(doc, src, { x: 0, y: 60 }).shapes];
+    expect(pasted.length).toBe(top.length);
+    const n = doc.shapes.get(pasted[0])!.orb!.id!;
+    expect(n > 0 && n <= MAX_ID && n !== MAX_ID).toBe(true);
+  });
+  it('keeps the number of a CDXML orbital lobe only when it is a whole number a file keeps', () => {
+    const read = (id: number) => {
+      const doc = new Doc();
+      let made: number[] = [];
+      doc.edit('Orbital', () => {
+        made = putOrbital(doc, orbSpec(0), { x: 0, y: 0 }, undefined, 3);
+        for (const m of made) doc.updateShape(m, { orb: { ...doc.shapes.get(m)!.orb!, id } });
+      });
+      const back = readCdxml(writeCdxml(doc, { name: 'o.cdxml', textMeasure: (t, z) => t.length * z * 0.5 })).doc;
+      return [...back.shapes.values()].filter((x) => x.orb).map((x) => x.orb!.id);
+    };
+    expect(read(5)).toEqual([5, 5]);
+    for (const bad of [1.5, 0, 2 ** 32, -3]) expect(read(bad)).toEqual([undefined, undefined]);
+  });
+});
+
+describe('A PowerPoint orbital tag is read only when it is sound', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const opts: PptxOptions = {
+    async picture() { return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', png: PNG, box: { x1: 0, y1: 0, x2: 10, y2: 10 } }; },
+    async svgToPng() { return PNG; },
+  };
+  const SLIDE2 = 'ppt/slides/slide2.xml';
+  async function deckOf(fill: (host: Doc) => void): Promise<Record<string, Uint8Array>> {
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    deck.addSlide('blank');
+    host.edit('Draw', () => fill(host));
+    return unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((sl, i) => ({ layout: sl.layout, doc: deck.docOf(i), notes: sl.notes })) }, opts));
+  }
+  it('does not throw when a tag\'s part is not a number and the orbital is then edited', async () => {
+    const p = await deckOf((host) => { putOrbital(host, { kind: 'sp3', look: 'shaded', angle: 300, size: 20 }, { x: 300, y: 300 }, undefined, 3); });
+    const xml = strFromU8(p[SLIDE2]);
+    expect(xml).toContain('&quot;part&quot;:0');
+    const bad = xml.replace(/&quot;part&quot;:\d+/g, '&quot;part&quot;:{&quot;toString&quot;:null}');
+    const shapes = [...readPptx(zipSync({ ...p, [SLIDE2]: new Uint8Array(strToU8(bad)) })).slides[1].contents.shapes.values()];
+    const read = new Doc();
+    read.edit('Read', () => { for (const sh of shapes) { const { id: _id, ...rest } = sh; read.addShape(rest); } });
+    for (const sh of read.shapes.values()) expect(() => orbitalParts(read, sh.id)).not.toThrow();
+  });
+  it('keeps two orbitals apart when their groups are grouped together in PowerPoint', async () => {
+    const p = await deckOf((host) => {
+      const a = putOrbital(host, { kind: 'sp3', look: 'shaded', angle: 300, size: 20 }, { x: 200, y: 300 }, undefined, 3);
+      const b = putOrbital(host, { kind: 'sp3', look: 'shaded', angle: 120, size: 20 }, { x: 400, y: 300 }, undefined, 4);
+      // (two copies of one orbital, as a duplicate in PowerPoint keeps its tag: the same orbital number)
+      for (const id of [...a, ...b]) host.updateShape(id, { orb: { ...host.shapes.get(id)!.orb!, id: 1 } });
+    });
+    const xml = strFromU8(p[SLIDE2]);
+    const first = xml.indexOf('<p:grpSp>'), last = xml.lastIndexOf('</p:grpSp>') + '</p:grpSp>'.length;
+    expect((xml.match(/<p:grpSp>/g) ?? []).length).toBe(2);
+    const frame = '<a:off x="0" y="0"/><a:ext cx="9144000" cy="6858000"/><a:chOff x="0" y="0"/><a:chExt cx="9144000" cy="6858000"/>';
+    const outer = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="900" name="Group 900"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>${frame}</a:xfrm></p:grpSpPr>${xml.slice(first, last)}</p:grpSp>`;
+    const regrouped = xml.slice(0, first) + outer + xml.slice(last);
+    const back = new Doc();
+    const shapes = [...readPptx(zipSync({ ...p, [SLIDE2]: new Uint8Array(strToU8(regrouped)) })).slides[1].contents.shapes.values()].filter((x) => x.orb);
+    back.edit('Read', () => { for (const sh of shapes) { const { id: _id, ...rest } = sh; back.addShape(rest); } });
+    const ids = [...back.shapes.values()].map((x) => x.id);
+    expect(ids.length).toBe(4);
+    const one = orbitalParts(back, ids[0]).map((x) => x.id);
+    expect(one.length).toBe(2);
+    expect(one).not.toContain(ids[2]);
+  });
+});
+
+describe('Orbitals pinned into a diagram keep their own groups and orbital numbers', () => {
+  it('reads two copies of one pinned orbital placed in a drawing as two orbitals', () => {
+    const src = new Doc();
+    src.edit('Structure', () => {
+      const a = src.addAtom(0, 0).id;
+      putOrbital(src, orbSpec(0), { x: 0, y: 0 }, a);
+    });
+    const contents = src.contents();
+    expect(contents.shapes.some((x) => x.orb)).toBe(true);
+    return import('../src/design/energy').then(({ placeContents }) => {
+      const doc = new Doc();
+      let one: { shapes: number[] } = { shapes: [] }, two: { shapes: number[] } = { shapes: [] };
+      doc.edit('Place', () => { one = placeContents(doc, contents, 0, 0, true); two = placeContents(doc, contents, 100, 0, true); });
+      expect(one.shapes.length).toBe(2);
+      const parts = orbitalParts(doc, one.shapes[0]).map((x) => x.id).sort((x, y) => x - y);
+      expect(parts).toEqual([...one.shapes].sort((x, y) => x - y));
+      expect(orbitalParts(doc, two.shapes[0]).map((x) => x.id)).not.toContain(one.shapes[0]);
+    });
+  });
+});
+
+describe('Copying a drawing with many unnumbered grouped orbitals reads each orbital once', () => {
+  it('looks the parts of an orbital up once, not once for each part', () => {
+    const doc = new Doc();
+    const n = 120;
+    const all: number[] = [];
+    doc.edit('Orbitals', () => {
+      for (let i = 0; i < n; i++) {
+        for (const id of putOrbital(doc, orbSpec(0), { x: i * 70, y: 0 }, undefined, i + 1)) {
+          const { id: _gone, ...rest } = doc.shapes.get(id)!.orb!;
+          doc.updateShape(id, { orb: rest });
+          all.push(id);
+        }
+      }
+    });
+    // (each lookup of an orbital's parts goes through every shape of the drawing once)
+    const real = doc.shapes.values.bind(doc.shapes);
+    let walks = 0;
+    doc.shapes.values = (() => { if (++walks > 4 * n) throw new Error('too many walks'); return real(); }) as never;
+    const copy = extractDrawing(doc, noSel(all));
+    expect(walks).toBeLessThanOrEqual(2 * n);
+    expect(copy.shapes.size).toBe(all.length);
+  });
+});
+
+describe('A Smart Scheme frame is fitted again to what it holds after a piece is kept in it', () => {
+  it('keeps the piece cut off in the same change as a text is deleted inside the frame', () => {
+    const doc = new Doc();
+    const a: number[] = [];
+    let frame = 0, cap = 0;
+    doc.edit('build', () => {
+      for (let i = 0; i < 3; i++) a.push(doc.addAtom(i * 40, 0, 6).id);
+      for (let i = 0; i < 2; i++) doc.addBond(a[i], a[i + 1], 1);
+      cap = doc.addCaption({ x: 0, y: -20, runs: [{ text: 'note' }], justify: 'left' } as never).id;
+      frame = doc.addShape({ kind: 'rect', x1: -10, y1: -30, x2: 90, y2: 10, smart: { species: [] }, frame: { atoms: [a[0]], captions: [cap], arrows: [], shapes: [], padX: 6, padY: 6, fit: true } } as never).id;
+    });
+    const { ed } = setup(doc);
+    void ed;
+    const bond = [...doc.bonds.values()].find((b) => (b.a1 === a[1] && b.a2 === a[2]))!.id;
+    doc.edit('Erase', () => { doc.removeBond(bond); doc.removeCaption(cap); });
+    const box = doc.shapes.get(frame)!;
+    expect(doc.shapes.get(frame)!.frame!.atoms).toContain(a[2]);
+    const x = doc.atoms.get(a[2])!.x;
+    expect(Math.min(box.x1, box.x2)).toBeLessThanOrEqual(x);
+    expect(Math.max(box.x1, box.x2)).toBeGreaterThanOrEqual(x);
   });
 });
