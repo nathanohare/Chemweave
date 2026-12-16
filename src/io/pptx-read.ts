@@ -59,6 +59,7 @@ import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objec
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
+import { placeholderPng } from './picture-placeholder';
 import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { readMasterHF } from '../deck/notes-pages';
@@ -2289,6 +2290,8 @@ class Reader {
     const target = this.r.rels(from).get(rAttr(kid(pic, 'blipFill', 'blip'), 'embed') ?? '')?.target;
     const png = target && /\.png$/i.test(target) ? this.r.bytes(target) : null;
     if (!svg || !png) return;
+    // (the gray stand-in a save wrote where a picture could not be made is never kept: the next save draws the structure again)
+    if (sameBytes(png, placeholderPng())) return;
     const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((x) => x.id >= mark).map((x) => x.id));
     this.picPending.push({ sel: { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, svg, png, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 } });
   }

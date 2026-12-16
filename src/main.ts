@@ -11442,8 +11442,8 @@ function loadDocMode(): Promise<DocumentMode> {
         try {
           // (read as File ▸ Open reads it: a macro-enabled file or a template is the same package as a .docx, and the kinds of file are told apart)
           const { doc, warnings } = await (await import('./io/doc-files')).readDocumentFile(f.bytes, f.name, docRead);
-          if (warnings.length) flash(`${f.name}: ${warnings.join(' ')}`, 8000);
-          return { name: f.name, t: doc };
+          // (not flashed here: Compare's own result would replace it at once, so it carries them)
+          return { name: f.name, t: doc, ...(warnings.length ? { warnings } : {}) };
         } catch (e) {
           await showError(`Could not open ${f.name}: ${String(e)}`);
           return null;
@@ -13536,19 +13536,23 @@ async function compareSlides(): Promise<void> {
   if (others.length) {
     const got = await ask('Compare Presentations', [{
       name: 'with', label: 'Compare with', value: 'file',
-      options: [{ value: 'file', label: 'A PowerPoint file…' }, ...others.map((t, i) => ({ value: String(i), label: t.name }))],
+      options: [{ value: 'file', label: 'A PowerPoint File…' }, ...others.map((t, i) => ({ value: String(i), label: t.name }))],
     }], { ok: 'Compare', note: 'Each slide that differs in the other version is listed, to accept into this deck or reject.' });
     if (!got) return;
     pick = got.with;
   }
   let theirs: Deck;
   let name: string;
+  // (what reading a chosen file left out, such as pictures: said after the result, as Compare for documents says it)
+  let readNotes: string[] = [];
   if (pick === 'file') {
     const f = await openBytesDialog(SLIDES_PICK.label, SLIDES_PICK.types, SLIDES_PICK.extra).catch(async (e) => { await showError(String(e)); return null; });
     if (!f) return;
     try {
       // (with its sections and settings: the references its slides cite are in them, and Accept takes them along)
-      theirs = otherVersionOfFile((await import('./io/pptx-read')).readPptx(f.bytes));
+      const read = (await import('./io/pptx-read')).readPptx(f.bytes);
+      theirs = otherVersionOfFile(read);
+      readNotes = read.warnings;
     } catch (e) {
       flash(`Could not read ${f.name}: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return;
@@ -13562,7 +13566,7 @@ async function compareSlides(): Promise<void> {
   if (deckNow() !== d) return;
   // at the right of the window, clear of the slide list
   const n = slideCompare.start(d, theirs, name);
-  flash(n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`);
+  flash((n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`) + (readNotes.length ? ` ${name}: ${readNotes.join(' ')}` : ''), readNotes.length ? 8000 : undefined);
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
