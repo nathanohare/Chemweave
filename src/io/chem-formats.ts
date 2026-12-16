@@ -678,9 +678,16 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     const heads = new Set(crossing.map((b) => (inG.has(b.a) ? b.a : b.b)));
     if (heads.size > 1) continue;
     const head = crossing.length ? [...heads][0] : g.atoms[0];
-    const ext = crossing.reduce((t, b) => t + Math.round(b.order), 0);
     const outside = crossing.map((b) => mol.atoms[b.a === head ? b.b : b.a]);
-    const reading = labelAsWritten(g.label, ext, outside);
+    // (the valence counted with a dative join as a single bond, as written here, or without it, CO2 on
+    // a metal: whichever reads the group as the label; coordinators #1078)
+    let ext = labelValence(crossing, false);
+    let reading = labelAsWritten(g.label, ext, outside);
+    const ownExt = labelValence(crossing);
+    if (ownExt !== ext && !(reading && sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near))) {
+      const own = labelAsWritten(g.label, ownExt, outside, true);
+      if (own && sameAsLabel(g.label, own, mol, g.atoms, ownExt, crossing.length ? head : undefined, near)) { ext = ownExt; reading = own; }
+    }
     // Old files written here can use a one-atom group as an alias with an unreadable label.
     if (!reading && (!ours || g.atoms.length !== 1)) continue;
     const was = mol.atoms[head];
@@ -718,10 +725,24 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
   return { ...mol, atoms, bonds };
 }
 
-/** A label's graph as the molfile writer expands it, or null when it can't be read. */
-function labelAsWritten(label: string, ext: number, outside: FAtom[]): MiniGraph | null {
+/**
+ * The valence a label takes from its bonds to the rest (`own`: a dative or hydrogen bond takes none,
+ * as Contract Label counts since PR #1074; BIOVIA CTfile Formats: V3000 bond type 9 coordination,
+ * 10 hydrogen bond). Files written here before, and other programs, can count such a bond as single.
+ */
+function labelValence(crossing: readonly FBond[], own = true): number {
+  return crossing.reduce((t, b) => t + (own && (b.dative || b.hbond) ? 0 : Math.round(b.order)), 0);
+}
+
+/**
+ * A label's graph as the molfile writer expands it, or null when it can't be read. `bonded`: the
+ * label is bonded, by dative bonds only when `ext` is 0, so it is read from its text as the writer
+ * reads a bonded label (atomLabelGraph), its first atom the one joined, not as a lone species.
+ */
+function labelAsWritten(label: string, ext: number, outside: FAtom[], bonded = false): MiniGraph | null {
   if (isCarbonylLabel(label) && outside.some((a) => a && !a.label && isMetal(elementNumber(a.sym) ?? 0))) return CARBONYL_AS_DRAWN;
   let g: MiniGraph | null = null;
+  if (!ext && bonded) return labelGraph(label, 0);
   if (!ext) { const sp = readSpecies(label, { fragments: true }); if (sp && !sp.expected && !sp.graph.atoms.some((a) => a.dummy)) g = sp.graph; }
   return g ?? labelGraph(label, ext) ?? (ext ? null : labelGraph(label, 1));
 }
@@ -1095,6 +1116,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         if (f.order === 1 && sv === 'W') f.stereo = 'wedge';
         else if (f.order === 1 && sv === 'H') f.stereo = 'hash';
         else if (f.order === 1 && (sv === 'S' || st?.getAttribute('convention') === 'MDL' && st.getAttribute('conventionValue') === '4')) f.stereo = 'wavy';
+        // (a crossed (either) double bond: MDL conventionValue 3, as Marvin writes it; coordinators #1078)
+        else if (f.order === 2 && st?.getAttribute('convention') === 'MDL' && st.getAttribute('conventionValue') === '3') f.stereo = 'wavy';
         bonds.push(f);
       }
     }
@@ -1147,9 +1170,16 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const head = child.atoms.indexOf(first);
     const placeholder = atoms[i];
     const crossing = bondsOf(i);
-    const ext = crossing.reduce((t, b) => t + Math.round(b.order), 0);
     const outside = crossing.map((b) => atoms[b.a === i ? b.b : b.a]);
-    const reading = labelAsWritten(placeholder.sym, ext, outside);
+    // (a dative join counted as a single bond or as none, as for a molfile's group: coordinators #1078)
+    let ext = labelValence(crossing, false);
+    let reading = labelAsWritten(placeholder.sym, ext, outside);
+    const ownExt = labelValence(crossing);
+    const childIds0 = child.atoms.map((_, k) => k);
+    if (ownExt !== ext && !(reading && sameAsLabel(placeholder.sym, reading, child, childIds0, ext, crossing.length ? head : undefined, child.bonds))) {
+      const own = labelAsWritten(placeholder.sym, ownExt, outside, true);
+      if (own && sameAsLabel(placeholder.sym, own, child, childIds0, ownExt, crossing.length ? head : undefined, child.bonds)) { ext = ownExt; reading = own; }
+    }
     if (reading && !child.leftOut && sameAsLabel(placeholder.sym, reading, child, child.atoms.map((_, k) => k), ext, crossing.length ? head : undefined, child.bonds)) {
       // The label keeps the group's charge, less the charge already in its text.
       const net = child.atoms.reduce((t, a) => t + (a.charge ?? 0), 0);
@@ -2310,7 +2340,6 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
 function bondNotes(mols: FMol[], dativeKept: boolean): string[] {
   const bonds = mols.flatMap((m) => m.bonds);
   return [
-    ...(bonds.some((b) => b.order === 2 && b.stereo === 'wavy') ? ['crossed (either) double bonds written as plain double bonds (the format has no mark for them here)'] : []),
     ...(bonds.some((b) => b.hbond) ? ['hydrogen bonds written as single bonds (the format has no hydrogen bond)'] : []),
     ...(!dativeKept && bonds.some((b) => b.dative) ? ['dative bonds written as single bonds (plain CML has no dative bond)'] : []),
   ];
@@ -2569,6 +2598,10 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     // (a wavy bond as Marvin writes it, the molfile's bond stereo 4 "either", which the reader
     // here takes in both formats; review F548)
     if (b.stereo === 'wavy' && b.order === 1) return `${open}><bondStereo convention="MDL" conventionValue="4"/></bond>`;
+    // (a crossed double bond, the molfile's "either" double bond (V2000 stereo 3), as Marvin writes it
+    // (RDKit's Marvin reader and writer: MDL conventionValue 3); one in a ring of up to seven atoms
+    // is cis and written plain, as in ctabOf; coordinators #1078)
+    if (b.stereo === 'wavy' && b.order === 2 && !inSmallRing(m, i, byAtom)) return `${open}><bondStereo convention="MDL" conventionValue="3"/></bond>`;
     return st ? `${open}><bondStereo>${st}</bondStereo></bond>` : `${open}/>`;
   };
   const lines = [`${indent}<molecule ${mrv ? 'molID' : 'id'}="${id}"${m.name && !mrv ? ` title="${att(m.name)}"` : ''}>`, `${indent}  <atomArray>`];
