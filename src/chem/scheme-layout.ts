@@ -362,7 +362,16 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
   }
   // a row of a wrapped scheme goes on from the last product of the row above
   linkRows(all, items, bond);
-  const steps = all.filter(({ roles }) => isStep(roles) || roles.above.length || roles.below.length);
+  // (a step with an arrow, structure or text in a locked figure is left as it is: laying it out as if that moved would plan its
+  // other parts for a place it never takes; the other steps are still tidied)
+  const held = figureHeld(doc).locked;
+  const touchesLocked = (ref: string): boolean => {
+    const it = find(ref);
+    return !!it && (it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked));
+  };
+  const steps = all
+    .filter(({ roles }) => isStep(roles) || roles.above.length || roles.below.length)
+    .filter(({ arrow, roles }) => !held.arrows.has(arrow.id) && !(['reactants', 'products', 'above', 'below', 'plusses'] as const).some((k) => (roles[k] ?? []).some(touchesLocked)));
   if (!steps.length) return null;
 
   const used = new Set<Item>();
@@ -596,7 +605,7 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
-      if (it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption))) continue;
+      if (it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption)) || (it.shape !== undefined && doc.shapes.get(it.shape)?.locked)) continue;
       if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));

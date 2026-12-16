@@ -4148,7 +4148,11 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
   if (cmd === 'close-split') return ws.split ? null : 'No split screen: drag a tab down into the window to show it beside the tab you are working on.';
   const mode = menuMode();
   if (mode === 'sheet') return sheetMode?.cannotRun(cmd, lazy);
-  if (mode === 'drawing' || mode === 'slides' || mode === 'design') return whyDrawingCannotRun(cmd, lazy);
+  if (mode === 'drawing' || mode === 'slides' || mode === 'design') {
+    const why = whyDrawingCannotRun(cmd, lazy);
+    // (the menu's tooltip gives the reason the click does: Lock Structures, not what is missing)
+    return why && editor.structuresLocked && lockedCommand(cmd) ? LOCKED_WHY : why;
+  }
   return undefined;
 }
 
@@ -4744,6 +4748,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     // dragging it move all of it (review F020)
     selectPastedReaction(made, caps, arrows);
     await keepPasteInside();
+    if (editor.structuresLocked) flash('Reaction pasted as it came: Lock Structures is on, so it was not tidied.', 6000);
   } catch (err) {
     // (a paste that failed half-way is taken back whole: Doc.edit keeps what was done before a throw)
     if (!placed && doc.topStep !== stepBefore) {
@@ -4872,6 +4877,8 @@ async function smartClean(): Promise<void> {
   const s = editor.sel;
   const arrows = [...s.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r);
   if (arrows.length && !s.atoms.size && !s.captions.size && !s.shapes.size && arrows.every((r) => isCurved(r) && !r.step)) { COMMANDS['clean-up-arrow'](); return; }
+  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so)
+  if (editor.structuresLocked && !s.atoms.size) { flash(LOCKED_WHY, 6000); return; }
   if (!editor.schemeInContext()) { await cleanUpStructures(); return; }
   const here = sameDrawing('The clean-up', 'done');
   const seeds = await engineLayouts();

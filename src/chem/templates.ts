@@ -300,7 +300,7 @@ export function atomPlacements(t: Template, a: Vec, dir: Vec, L: number, byBond:
 }
 
 /** How crowded a placement would be: atoms of the drawing close to the new atoms. */
-export function crowdingOf(doc: Doc, t: Template, pl: Placement, ignore: Set<number>): number {
+export function crowdingOf(doc: Doc, t: Template, pl: Placement, ignore: Set<number>, ok?: (atomId: number) => boolean): number {
   const L = pl.scale;
   let c = 0;
   for (const p of templatePoints(t, pl)) {
@@ -309,7 +309,7 @@ export function crowdingOf(doc: Doc, t: Template, pl: Placement, ignore: Set<num
       if (ignore.has(a.id) || !atomDrawn(doc, a.id)) continue;
       const d = dist(a, p);
       // lands on an atom: shared, not crowded (but not on a locked figure's, which a template does not join: atomAt)
-      if (d < L * 0.3 && atomPickable(doc, a.id)) continue;
+      if (d < L * 0.3 && atomPickable(doc, a.id) && (!ok || ok(a.id))) continue;
       c += (L * 1.2 - d) / L;
     }
   }
@@ -331,6 +331,8 @@ export interface PlaceOptions {
   depth?: number[];
   /** Depths to give drawn atoms that have none (the ring a 3-D fusion goes onto). */
   atomDepth?: Map<number, number>;
+  /** An atom the template may share by landing on it: the editor passes what Lock Structures holds. */
+  ok?: (atomId: number) => boolean;
 }
 
 /**
@@ -352,7 +354,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   t.atoms.forEach(([, , el, charge, label, more], i) => {
     let id = opts.existing?.get(i);
     if (id === undefined && !opts.noMerge) {
-      const hit = atomAt(doc, pts[i], tol, used);
+      const hit = atomAt(doc, pts[i], tol, used, opts.ok);
       if (hit) id = hit.id;
     }
     if (id !== undefined) {

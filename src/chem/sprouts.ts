@@ -63,51 +63,54 @@ export function ringModeDir(doc: Doc, id: number): Vec {
  * new end of a bond, the =CH2 of 8 (so 1 or 0 next gives E or Z), the new methyl of 4, the far
  * side of a new ring.
  */
-export function sproutGroup(doc: Doc, id: number, kind: SproutKind): number | null {
+export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId: number) => boolean): number | null {
   const a = doc.atoms.get(id);
   if (!a) return null;
   const deg = doc.degree(id);
   const aromatic = isAromaticAtom(doc, id);
   const busy = deg >= 3 || aromatic;
   const L = bondLength(doc, a);
+  // (what Lock Structures holds is never joined by a new atom: ok)
+  const bond = (from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6): Atom => bondTo(doc, from, p, order, display, z, false, ok);
+  const grow = (atomId: number, order = 1, display: BondDisplay = 'solid', z = 6): Atom => sprout(doc, atomId, order, display, z, undefined, ok);
   const far = (ids: number[]) => ids[Math.floor(ids.length / 2)];
   switch (kind) {
-    case 'bond': return sprout(doc, id).id;
+    case 'bond': return grow(id).id;
     case 'ring-bond': {
       // on an atom that already has two bonds, 0 reaches across a hexagon (√3 bond lengths)
       const len = deg >= 2 ? Math.sqrt(3) * L : L;
-      return bondTo(doc, a, add(a, mul(ringModeDir(doc, id), len))).id;
+      return bond(a, add(a, mul(ringModeDir(doc, id), len))).id;
     }
     case 'carbonyl': {
-      if (deg === 2 && !aromatic) { sprout(doc, id, 2, 'solid', 8); return id; }
+      if (deg === 2 && !aromatic) { grow(id, 2, 'solid', 8); return id; }
       // an end atom becomes the C=O and the chain carries on past it (so 2 then o makes an ester
       // or acid); on a ring or branch point a new C=O is grown first
-      const c = busy ? sprout(doc, id) : a;
+      const c = busy ? grow(id) : a;
       if (doc.degree(c.id) === 1) {
         // the chain carries on zig-zag and the O takes the other side
-        const next = bondTo(doc, c, add(c, mul(sproutDir(doc, c.id), L)));
-        bondTo(doc, c, add(c, mul(sproutDir(doc, c.id), L)), 2, 'solid', 8);
+        const next = bond(c, add(c, mul(sproutDir(doc, c.id), L)));
+        bond(c, add(c, mul(sproutDir(doc, c.id), L)), 2, 'solid', 8);
         return next.id;
       }
       const [d1, d2] = sproutPair(doc, c.id);
-      bondTo(doc, c, add(c, mul(d1, L)), 2, 'solid', 8);
-      return bondTo(doc, c, add(c, mul(d2, L))).id;
+      bond(c, add(c, mul(d1, L)), 2, 'solid', 8);
+      return bond(c, add(c, mul(d2, L))).id;
     }
     case 'phenyl': {
-      const base = deg >= 2 ? sprout(doc, id) : a;
-      return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), 6, L), { aromatic: true, existing: [base.id], scale: a.s }));
+      const base = deg >= 2 ? grow(id) : a;
+      return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), 6, L), { aromatic: true, existing: [base.id], scale: a.s, ok }));
     }
     case 'wedge':
     case 'hash-wedge': {
       const disp: BondDisplay = kind === 'wedge' ? 'wedge' : 'hashWedge';
-      if (aromatic) return sprout(doc, sprout(doc, id).id, 1, disp).id;
+      if (aromatic) return grow(grow(id).id, 1, disp).id;
       if (deg === 1) {
         // an end atom gets a methyl on the zig-zag side and the wedge in the gap left
-        const me = sprout(doc, id);
-        sprout(doc, id, 1, disp);
+        const me = grow(id);
+        grow(id, 1, disp);
         return me.id;
       }
-      return sprout(doc, id, 1, disp).id;
+      return grow(id, 1, disp).id;
     }
     case 'cyclohexyl':
     case 'cyclopentyl':
@@ -115,34 +118,34 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind): number | nu
     case 'cyclopropyl': {
       const n = kind === 'cyclohexyl' ? 6 : kind === 'cyclopentyl' ? 5 : kind === 'cyclobutyl' ? 4 : 3;
       // on a CH2 in a chain every size is a spiro ring; on an end atom the small rings hang off a bond
-      const base = busy || n <= 4 && deg !== 2 ? sprout(doc, id) : a;
-      return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), n, L), { existing: [base.id], scale: a.s }));
+      const base = busy || n <= 4 && deg !== 2 ? grow(id) : a;
+      return far(placeRing(doc, ringOnAtom(base, ringDir(doc, base.id), n, L), { existing: [base.id], scale: a.s, ok }));
     }
     case 'methylidene': {
-      const base = busy ? sprout(doc, id) : a;
-      return sprout(doc, base.id, 2).id;
+      const base = busy ? grow(id) : a;
+      return grow(base.id, 2).id;
     }
     case 'dimethyl': {
-      const base = deg >= 3 ? sprout(doc, id) : a;
+      const base = deg >= 3 ? grow(id) : a;
       const [d1, d2] = sproutPair(doc, base.id);
-      bondTo(doc, base, add(base, mul(d1, L)));
-      return bondTo(doc, base, add(base, mul(d2, L))).id;
+      bond(base, add(base, mul(d1, L)));
+      return bond(base, add(base, mul(d2, L))).id;
     }
     case 'tbu': {
       if (deg === 2 && !aromatic) {
         // on a CH2 in a chain: a wedged and a plain methyl (a quaternary stereocentre)
         const [d1, d2] = sproutPair(doc, id);
-        bondTo(doc, a, add(a, mul(d1, L)), 1, 'wedge');
-        return bondTo(doc, a, add(a, mul(d2, L))).id;
+        bond(a, add(a, mul(d1, L)), 1, 'wedge');
+        return bond(a, add(a, mul(d2, L))).id;
       }
-      const c = sprout(doc, id);
+      const c = grow(id);
       const dir = norm(sub(c, a));
-      for (const ang of [0, 90, -90]) bondTo(doc, c, add(c, mul(fromAngle(angleOf(dir) + ang * DEG), L)));
+      for (const ang of [0, 90, -90]) bond(c, add(c, mul(fromAngle(angleOf(dir) + ang * DEG), L)));
       return c.id;
     }
     case 'alkyne': {
-      const c1 = sprout(doc, id);
-      return bondTo(doc, c1, add(c1, mul(norm(sub(c1, a)), L)), 3).id;
+      const c1 = grow(id);
+      return bond(c1, add(c1, mul(norm(sub(c1, a)), L)), 3).id;
     }
     case 'sulfonyl': {
       // An end atom becomes S with a methyl beyond it (R–SO2–Me); a middle atom becomes SO2
@@ -150,15 +153,15 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind): number | nu
       let s: Atom = a;
       let next = id;
       if (busy || deg === 0) {
-        s = sprout(doc, id, 1, 'solid', 16);
-        next = sprout(doc, s.id).id;
+        s = grow(id, 1, 'solid', 16);
+        next = grow(s.id).id;
       } else {
         doc.updateAtom(id, { z: 16, label: null, fileLabel: false, charge: 0 });
-        if (deg === 1) next = sprout(doc, id).id;
+        if (deg === 1) next = grow(id).id;
       }
       const [d1, d2] = sproutPair(doc, s.id);
-      bondTo(doc, s, add(s, mul(d1, L)), 2, 'solid', 8);
-      bondTo(doc, s, add(s, mul(d2, L)), 2, 'solid', 8);
+      bond(s, add(s, mul(d1, L)), 2, 'solid', 8);
+      bond(s, add(s, mul(d2, L)), 2, 'solid', 8);
       return next;
     }
   }
@@ -169,7 +172,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind): number | nu
  * On a bond of a ring drawn as a chair, 9 fuses it trans and 0 cis; elsewhere the chair goes on
  * whichever way round is least crowded. Call inside an edit.
  */
-export function fuseChair(doc: Doc, bondId: number, second: boolean): number[] | null {
+export function fuseChair(doc: Doc, bondId: number, second: boolean, ok?: (atomId: number) => boolean): number[] | null {
   const t = templateById('chair');
   const b = doc.bonds.get(bondId);
   if (!t?.fuse || !b) return null;
@@ -177,7 +180,7 @@ export function fuseChair(doc: Doc, bondId: number, second: boolean): number[] |
   const in3d = fusions3d(doc, t, bondId);
   if (in3d?.length) {
     const f = in3d[second && in3d.length > 1 ? 1 : 0];
-    return placeTemplate(doc, t, { origin: { x: 0, y: 0 }, scale: f.len, angle: 0, mirror: false, pts: f.pts }, { existing: f.existing, move: f.move, depth: f.depth, atomDepth: f.atomDepth, scale: b.s, noMerge: true });
+    return placeTemplate(doc, t, { origin: { x: 0, y: 0 }, scale: f.len, angle: 0, mirror: false, pts: f.pts }, { existing: f.existing, move: f.move, depth: f.depth, atomDepth: f.atomDepth, scale: b.s, noMerge: true, ok });
   }
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
   const ends = [[b.a1, b.a2], [b.a2, b.a1]];
@@ -185,10 +188,10 @@ export function fuseChair(doc: Doc, bondId: number, second: boolean): number[] |
   fusePlacements(t, p, q).forEach((pl, i) => {
     if (pl.mirror !== second) return;
     const e = ends[i % 2];
-    const crowd = crowdingOf(doc, t, pl, new Set(e));
+    const crowd = crowdingOf(doc, t, pl, new Set(e), ok);
     if (!best || crowd < best.crowd - 1e-9) best = { pl, ends: e, crowd };
   });
   if (!best) return null;
   const { pl, ends: e } = best;
-  return placeTemplate(doc, t, pl, { existing: new Map([[t.fuse[0], e[0]], [t.fuse[1], e[1]]]), scale: b.s });
+  return placeTemplate(doc, t, pl, { existing: new Map([[t.fuse[0], e[0]], [t.fuse[1], e[1]]]), scale: b.s, ok });
 }

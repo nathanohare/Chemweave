@@ -342,6 +342,8 @@ export interface PlaceOptions {
   scale?: number;
   /** The atom or bond the ring is drawn on, whose look its new atoms and bonds take (see lookFrom). */
   like?: Atom | Bond;
+  /** An atom the ring may join: the editor passes what Lock Structures holds (a locked atom is never joined). */
+  ok?: (atomId: number) => boolean;
 }
 
 /**
@@ -402,11 +404,11 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
  * The atoms a ring at these points would reuse (as placeRing finds them), without changing anything:
  * the existing atom at each point, or undefined where a new one would be made.
  */
-export function ringAtomsAt(doc: Doc, pts: Vec[], existing?: (number | undefined)[]): (number | undefined)[] {
+export function ringAtomsAt(doc: Doc, pts: Vec[], existing?: (number | undefined)[], ok?: (atomId: number) => boolean): (number | undefined)[] {
   const tol = dist(pts[0], pts[1]) * MERGE_FRACTION;
   const used = new Set<number>();
   return pts.map((p, i) => {
-    const id = existing?.[i] ?? atomAt(doc, p, tol, used)?.id;
+    const id = existing?.[i] ?? atomAt(doc, p, tol, used, ok)?.id;
     if (id !== undefined) used.add(id);
     return id;
   });
@@ -427,7 +429,7 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
   for (let i = 0; i < n; i++) {
     let id = opts.existing?.[i];
     if (id === undefined) {
-      const hit = atomAt(doc, pts[i], tol, used);
+      const hit = atomAt(doc, pts[i], tol, used, opts.ok);
       id = hit ? hit.id : doc.addAtom(pts[i].x, pts[i].y, 6, look.atom).id;
     }
     used.add(id);
@@ -534,10 +536,10 @@ function sideOf(doc: Doc, start: number, pivot: number): Set<number> | null {
 }
 
 /** Sprout a bond from an atom in the automatic direction. */
-export function sprout(doc: Doc, atomId: number, order = 1, display: BondDisplay = 'solid', z = 6, dir?: Vec): Atom {
+export function sprout(doc: Doc, atomId: number, order = 1, display: BondDisplay = 'solid', z = 6, dir?: Vec, ok?: (atomId: number) => boolean): Atom {
   const a = doc.atoms.get(atomId)!;
   const d = dir ?? sproutDir(doc, atomId, order);
-  return bondTo(doc, a, add(a, mul(d, bondLength(doc, a))), order, display, z);
+  return bondTo(doc, a, add(a, mul(d, bondLength(doc, a))), order, display, z, false, ok);
 }
 
 /**

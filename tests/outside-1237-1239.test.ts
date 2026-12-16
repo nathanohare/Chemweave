@@ -15,18 +15,22 @@ import { LOCKED_WHY } from '../src/editor/can-run';
 import { atomPickable } from '../src/editor/frames';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { Sketcher, type SketchHost } from '../src/editor/sketch';
-import { bondTo } from '../src/chem/chemgeom';
+import { bondTo, freeRing, sproutDir } from '../src/chem/chemgeom';
+import { sproutGroup } from '../src/chem/sprouts';
+import { planCleanUp } from '../src/chem/scheme-layout';
 import { plainMeasure } from '../src/chem/reaction';
 import { ringAround } from '../src/chem/hapto';
 import { counterionPartner } from '../src/chem/counterion';
 import { arrowGaps, cleanUpArrow, pairOwner, pushArrow, pushEndAt, pushPins, symbolShown, type PushEnd } from '../src/chem/mechanism';
 import { crowdingOf, freePlacement, templateById } from '../src/chem/templates';
 import { flagOwners } from '../src/chem/chiral-flag';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { fitAlongside } from '../src/chem/push-electrons';
 import { buildSteps, keptText, planOf } from '../src/morph/clip';
 import { AnimateDialog } from '../src/ui/animate-dialog';
 import { arialWidth } from '../src/text-metrics';
 import type { MorphStep } from '../src/model';
-import type { Vec } from '../src/geom';
+import { dist, type Vec } from '../src/geom';
 import ts from 'typescript';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -199,6 +203,32 @@ describe('Clean Up Reaction and Smart Clean ▸ a locked figure\'s structure and
     arial(() => ed.cleanUpReaction());
     expect(where()).toEqual(before);
   });
+  it('leaves the arrow of a step whose product is locked where it is, rather than fitting it to a place the product never takes', () => {
+    const { doc } = scheme();
+    const arrow = [...doc.arrows.values()][0];
+    const before = JSON.stringify([arrow.tail, arrow.head]);
+    const { ed } = editor(doc);
+    expect(arial(() => planCleanUp(doc, plainMeasure(doc)))).toBeNull();
+    expect(arial(() => ed.cleanUpReaction())).toBe(false);
+    const after = doc.arrows.get(arrow.id)!;
+    expect(JSON.stringify([after.tail, after.head])).toBe(before);
+  });
+  it('still tidies a free step beside a step with a locked structure', () => {
+    const { doc } = scheme();
+    let free!: number;
+    doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 300).id, b = doc.addAtom(14, 300).id;
+      doc.addBond(a, b, 1);
+      doc.addArrow({ tail: { x: 35, y: 300 }, head: { x: 72, y: 300 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
+      const p = hexagon(doc, 110, 300, doc.style.bondLength);
+      free = p[0];
+    });
+    const plan = arial(() => planCleanUp(doc, plainMeasure(doc)));
+    expect(plan).not.toBeNull();
+    expect(free).toBeGreaterThan(0);
+    const arrows = [...doc.arrows.values()];
+    expect([...plan!.arrows.keys()]).toEqual([arrows[1].id]);
+  });
   it('does nothing under Lock Structures', () => {
     const { doc } = scheme();
     const before = JSON.stringify([...doc.atoms.values()].map((a) => [a.x, a.y]));
@@ -226,6 +256,14 @@ describe('Lock messages ▸ commands that work on structures say that they are l
     expect(f('clean-up')).toBe(false);
     expect(f('clean-up-reaction')).toBe(true);
   });
+  it('says so for Show/Hide Terminal Methyls and Show/Hide Explicit Hydrogens with nothing selected', () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => { hexagon(doc, 200, 200, doc.style.bondLength); });
+    const { ed } = editor(doc);
+    ed.structuresLocked = true;
+    expect(ed.toggleChainEnds()).toBe(LOCKED_WHY);
+    expect(ed.toggleHydrogens()).toBe(LOCKED_WHY);
+  });
   it('command() asks before it gives a command\'s own reason', () => {
     const at = mainText.indexOf('function command(name: string)');
     const body = mainText.slice(at, at + 20000);
@@ -233,6 +271,33 @@ describe('Lock messages ▸ commands that work on structures say that they are l
     expect(body.indexOf('lockedCommand(name)')).toBeLessThan(body.indexOf('whyCannotRun(name)'));
     expect(body).toContain('LOCKED_WHY');
     expect(LOCKED_WHY).toContain('locked');
+  });
+});
+
+describe('Smart Clean ▸ with an arrow selected under Lock Structures it says the structures are locked', () => {
+  const run = (locked: boolean) => {
+    const said: string[] = [];
+    const calls: string[] = [];
+    const editorStub = {
+      structuresLocked: locked,
+      sel: { atoms: new Set<number>(), captions: new Set<number>(), shapes: new Set<number>(), arrows: new Set([7]) },
+      schemeInContext: () => { calls.push('scheme'); return false; },
+    };
+    const smartClean = runnable<() => Promise<void>>(mainBody('async function smartClean('), 'smartClean', {
+      finishTyping: () => undefined, smartIsCycle: () => false, editor: editorStub, doc: { arrows: new Map([[7, { id: 7 }]]) }, isCurved: () => false,
+      COMMANDS: {}, flash: (m: string) => said.push(m), LOCKED_WHY, cleanUpStructures: async () => { calls.push('structures'); },
+      sameDrawing: () => ({ left: () => false }), engineLayouts: async () => [],
+    });
+    return smartClean().then(() => ({ said, calls }));
+  };
+  it('gives the lock message and does not go on', async () => {
+    expect(await run(true)).toEqual({ said: [LOCKED_WHY], calls: [] });
+  });
+  it('goes on as before when the structures are not locked', async () => {
+    expect((await run(false)).calls).toEqual(['scheme', 'structures']);
+  });
+  it('a reaction pasted under Lock Structures says it was not tidied', () => {
+    expect(mainBody('async function pasteReaction(')).toContain("if (editor.structuresLocked) flash('Reaction pasted as it came: Lock Structures is on, so it was not tidied.'");
   });
 });
 
@@ -288,7 +353,7 @@ describe('Check Figure for Journal ▸ the Select message depends on what the is
 
 // ---------------------------------------------------------------- bonds under Lock Structures
 
-describe('Bond and Chain tools ▸ a bond drawn near a locked structure under Lock Structures makes a new atom', () => {
+describe('Lock Structures ▸ a bond, chain, ring, template or group drawn on a locked structure makes new atoms', () => {
   it('bondTo does not join an atom the caller refuses', () => {
     const doc = new Doc();
     let from!: ReturnType<Doc['addAtom']>, locked = 0;
@@ -299,9 +364,46 @@ describe('Bond and Chain tools ▸ a bond drawn near a locked structure under Lo
     expect(to.id).not.toBe(locked);
     expect(doc.degree(locked)).toBe(0);
   });
-  it('the editor passes what Lock Structures holds to every bond it draws to a point', () => {
-    const src = readFileSync(join(__dirname, '..', 'src/editor/editor.ts'), 'utf8');
-    expect(src.split('this.pickableAtom);').length - 1).toBeGreaterThanOrEqual(4);
+  it('a ring clicked on empty space with a vertex on a locked atom adds six atoms and leaves that atom alone', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const centre = { x: 200, y: 200 };
+    let held = 0;
+    doc.edit('Draw', () => { held = doc.addAtom(freeRing(centre, 6, L)[2].x, freeRing(centre, 6, L)[2].y).id; });
+    const { p, ed } = editor(doc);
+    ed.structuresLocked = true;
+    const before = doc.atoms.size;
+    doc.edit('Ring', () => p.ringClick(null, centre, 6, false, false, false));
+    expect(doc.atoms.size - before).toBe(6);
+    expect(doc.degree(held)).toBe(0);
+  });
+  it('the same ring on a free atom still shares it', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const centre = { x: 200, y: 200 };
+    let held = 0;
+    doc.edit('Draw', () => { held = doc.addAtom(freeRing(centre, 6, L)[2].x, freeRing(centre, 6, L)[2].y).id; });
+    const { p } = editor(doc);
+    const before = doc.atoms.size;
+    doc.edit('Ring', () => p.ringClick(null, centre, 6, false, false, false));
+    expect(doc.atoms.size - before).toBe(5);
+    expect(doc.degree(held)).toBe(2);
+  });
+  it('a bond grown from an atom toward a locked one makes a new atom there, as a free one is joined', () => {
+    const grow = (refuse: boolean) => {
+      const doc = new Doc();
+      const L = doc.style.bondLength;
+      let from = 0, target = 0;
+      doc.edit('Draw', () => {
+        from = doc.addAtom(100, 100).id;
+        const d = sproutDir(doc, from);
+        target = doc.addAtom(100 + d.x * L, 100 + d.y * L).id;
+      });
+      doc.edit('Add Bond', () => { sproutGroup(doc, from, 'bond', (id) => !(refuse && id === target)); });
+      return { size: doc.atoms.size, degree: doc.degree(target) };
+    };
+    expect(grow(true)).toEqual({ size: 3, degree: 0 });
+    expect(grow(false)).toEqual({ size: 2, degree: 1 });
   });
 });
 
@@ -356,6 +458,23 @@ describe('Clean Up Arrow ▸ the wide search is for tails, for electrons, on the
     const { doc, m, L } = pairScene();
     expect(pushEndAt(doc, m, { x: 100 - 0.3 * L - 12, y: 100 }, true)).toMatchObject({ kind: 'point' });
   });
+  it('still reads a head drawn 8 points beyond a lone pair bar as pointing at its atom', () => {
+    const { doc, m, L, o } = pairScene();
+    const r = { tail: { x: 100 - 3 * L, y: 100 - 2 * L }, head: { x: 100 + 0.3 * L + 8, y: 100 }, sweep: 1 };
+    expect(cleanUpArrow(doc, m, r)?.end).toMatchObject({ kind: 'atom', id: o });
+  });
+  it('does not take a tail 5 points from an atom for a lone pair 19 points away on the other side of it', () => {
+    const { doc, m, L, c } = pairScene();
+    const at = { x: doc.atoms.get(c)!.x - 5, y: 100 };
+    expect(pushEndAt(doc, m, at, true).kind).not.toBe('pair');
+    expect(L).toBeGreaterThan(0);
+  });
+  it('keeps a gap between two other atoms that is clearly nearer the tail than the pair is', () => {
+    const { doc, m, L } = pairScene();
+    let a1 = 0, a2 = 0;
+    doc.edit('Draw', () => { a1 = doc.addAtom(122, 100 - L, 6).id; a2 = doc.addAtom(122, 100 + L, 6).id; });
+    expect(pushEndAt(doc, m, { x: 122, y: 100 }, true)).toEqual({ kind: 'gap', a1, a2 });
+  });
   it('still takes a tail beyond the pair, on its outer side', () => {
     const { doc, m, L, bar } = pairScene();
     expect(pushEndAt(doc, m, { x: 100 + 0.3 * L + 12, y: 100 }, true)).toEqual({ kind: 'pair', id: bar });
@@ -399,6 +518,41 @@ describe('Clean Up Arrow ▸ a lone pair or dot of a hidden or locked figure is 
     expect(symbolShown(doc, bar)).toBe(false);
     expect(pushEndAt(doc, plainMeasure(doc), { x: 100 + 0.3 * L + 12, y: 100 }, true).kind).toBe('point');
   });
+  it('passes over a lone pair on an atom of a hidden figure', () => {
+    const { doc } = heldRing('hidden');
+    const L = doc.style.bondLength;
+    doc.edit('Draw', () => { doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: 200 + 1.3 * L - 1.12, y1: 197, x2: 200 + 1.3 * L + 1.12, y2: 203 }); });
+    const bar = [...doc.shapes.values()].find((s) => s.symbol === 'LonePairBar')!;
+    expect(symbolShown(doc, bar)).toBe(false);
+    expect(pushEndAt(doc, plainMeasure(doc), { x: 200 + 1.3 * L, y: 200 }, true).kind).not.toBe('pair');
+  });
+  it('reading an arrow end stays within a few passes over the atoms with sixty lone pairs and two hundred atoms', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    doc.edit('Draw', () => {
+      for (let i = 0; i < 200; i++) doc.addAtom((i % 20) * 3 * L, Math.floor(i / 20) * 3 * L, 6);
+      for (let i = 0; i < 60; i++) doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: i * 3 * L + 0.3 * L, y1: 0, x2: i * 3 * L + 0.3 * L + 2, y2: 1.5 });
+    });
+    const m = plainMeasure(doc);
+    let n = 0;
+    const real = doc.atoms.values.bind(doc.atoms);
+    (doc.atoms as unknown as { values: () => Iterable<unknown> }).values = function* () { for (const a of real()) { if (++n > 3 * 200) throw new Error('too many atoms visited'); yield a; } };
+    expect(() => pushEndAt(doc, m, { x: 7 * L, y: 5 * L + 1 }, true)).not.toThrow();
+    expect(() => pushEndAt(doc, m, { x: 0.3 * L + 6, y: 0.5 }, true)).not.toThrow();
+  });
+});
+
+describe('Clean Up Arrow ▸ an arrow end is not on an atom or bond of a hidden figure', () => {
+  it('reads a point on a hidden figure\'s atom or bond as the point itself, and a locked one\'s as the atom', () => {
+    const hidden = heldRing('hidden'), locked = heldRing('locked');
+    const L = hidden.doc.style.bondLength;
+    const onAtom = { x: 200 + L, y: 200 };
+    const a0 = hidden.doc.atoms.get(hidden.ids[0])!, a1 = hidden.doc.atoms.get(hidden.ids[1])!;
+    const onBond = { x: (a0.x + a1.x) / 2, y: (a0.y + a1.y) / 2 };
+    expect(pushEndAt(hidden.doc, plainMeasure(hidden.doc), onAtom).kind).toBe('point');
+    expect(pushEndAt(hidden.doc, plainMeasure(hidden.doc), onBond).kind).toBe('point');
+    expect(pushEndAt(locked.doc, plainMeasure(locked.doc), onAtom)).toEqual({ kind: 'atom', id: locked.ids[0] });
+  });
 });
 
 describe('Make S-Shaped Arrow and Attach to Structure ▸ an arrow tail drawn with a wide gap is stuck to its lone pair\'s atom', () => {
@@ -426,11 +580,13 @@ describe('Make S-Shaped Arrow and Attach to Structure ▸ an arrow tail drawn wi
     expect(w.doc.arrows.get(w.arrow.id)!.pin?.tail).toMatchObject({ on: 'atom' });
     expect(w.doc.arrows.get(w.arrow.id)!.pin?.tail?.ref[0]).toBe(w.o);
   });
-  it('the editor asks for a drawn tail in both commands, not in the live drag snap', () => {
-    const src = readFileSync(join(__dirname, '..', 'src/editor/editor.ts'), 'utf8');
-    expect(src).toContain('const from = tailEnd(doc, pushEndAt(doc, m, r.tail, true), r.tail);');
-    expect(src).toContain('start: tailEnd(doc, pushEndAt(doc, m, r.tail, true), r.tail)');
-    expect(pushPins).toBeDefined();
+  it('Make S-Shaped Arrow starts the arrow at the bar, not at the gap between the oxygen and the carbon', () => {
+    const w = wide();
+    const { ed } = editor(w.doc);
+    ed.selectOnly({ kind: 'arrow', id: w.arrow.id });
+    expect(ed.setArrowS(true)).toBe(1);
+    // (read as a start in the gap, the tail would sit near the middle of the two atoms, 114 points along)
+    expect(w.doc.arrows.get(w.arrow.id)!.tail.x).toBeLessThan(110);
   });
 });
 
@@ -562,19 +718,35 @@ describe('Animate Reaction ▸ a 3-D turn step says the saved pairing is kept on
 // ---------------------------------------------------------------- symbols beside held atoms
 
 describe('Lone pairs and signs ▸ one beside a hidden or locked atom is not credited to a visible neighbour', () => {
-  it('gives a pair nearer a locked atom than a free one to neither', () => {
+  /** A locked or hidden figure's atom at (100, 100), a free atom 0.7 bond lengths to its right, and a pair between them nearer the figure's. */
+  function between(how: 'locked' | 'hidden', pinned: boolean) {
     const doc = new Doc();
     const L = doc.style.bondLength;
     let pair = 0, free = 0;
     doc.edit('Draw', () => {
       const held = doc.addAtom(100, 100, 8).id;
-      doc.addShape({ kind: 'rect', x1: 60, y1: 60, x2: 140, y2: 140, energy: {} as never, locked: true, frame: frameOf([held]) } as never);
+      doc.addShape({ kind: 'rect', x1: 60, y1: 60, x2: 140, y2: 140, energy: {} as never, [how]: true, frame: frameOf([held]) } as never);
       free = doc.addAtom(100 + 0.7 * L, 100, 8).id;
       pair = doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 100 + 0.2 * L - 1.12, y1: 100, x2: 100 + 0.2 * L + 1.12, y2: 100 }).id;
     });
-    expect(pairOwner(doc, doc.shapes.get(pair)!)).toBeNull();
-    expect(symbolShown(doc, doc.shapes.get(pair)!)).toBe(false);
-    expect(free).toBeGreaterThan(0);
+    // (put in by the drawing when the symbol was added: kept for the pinned case, taken off for the other)
+    if (!pinned) doc.edit('Unpin', () => doc.updateShape(pair, { pin: undefined }));
+    return { doc, pair: doc.shapes.get(pair)!, free, pin: doc.shapes.get(pair)!.pin };
+  }
+  it('gives a pair nearer a locked atom than a free one to neither', () => {
+    const { doc, pair } = between('locked', false);
+    expect(pairOwner(doc, pair)).toBeNull();
+    expect(symbolShown(doc, pair)).toBe(false);
+  });
+  it('gives a pair pinned to the free atom to the free atom, whatever is nearer', () => {
+    const { doc, pair, free, pin } = between('locked', true);
+    expect(pin?.on).toBe('atom');
+    expect(pairOwner(doc, pair)).toBe(free);
+    expect(symbolShown(doc, pair)).toBe(true);
+  });
+  it('gives a pair nearer a hidden figure\'s atom to the free one, which is the nearest atom that is drawn', () => {
+    const { doc, pair, free } = between('hidden', false);
+    expect(pairOwner(doc, pair)).toBe(free);
   });
   it('still gives a pair beside a free atom, with a hidden one further off, to the free one', () => {
     const doc = new Doc();
@@ -592,34 +764,85 @@ describe('Lone pairs and signs ▸ one beside a hidden or locked atom is not cre
 // ---------------------------------------------------------------- Draw Next Intermediate alongside
 
 describe('Draw Next Intermediate ▸ a flip to bring a structure alongside does not stretch a third new bond', () => {
-  it('keeps the flip from being chosen when it lengthens a link', () => {
-    const src = readFileSync(join(__dirname, '..', 'src/chem/push-electrons.ts'), 'utf8');
-    expect(src).toContain('longest(mirrored) <= longest(placed)');
+  /** A three-atom chain of three anchors and a three-atom chain to bring alongside them by three new bonds, with loose atoms of a third structure. */
+  function run(sc: { a: Vec[]; b: Vec[]; s: Vec[] }) {
+    const doc = new Doc();
+    const A: number[] = [], B: number[] = [];
+    let lin: number[] | null = null;
+    doc.edit('Draw', () => {
+      sc.a.forEach((q) => A.push(doc.addAtom(q.x, q.y, 6).id));
+      doc.addBond(A[0], A[1], 1); doc.addBond(A[1], A[2], 1);
+      sc.b.forEach((q) => B.push(doc.addAtom(q.x, q.y, 6).id));
+      doc.addBond(B[0], B[1], 1); doc.addBond(B[1], B[2], 1);
+      sc.s.forEach((q) => doc.addAtom(q.x, q.y, 6));
+      lin = fitAlongside(doc, A.map((x, i) => [x, B[i]] as [number, number]), new Set(B), new Set()) as number[] | null;
+    });
+    const links = A.map((x, i) => dist(doc.atoms.get(x)!, doc.atoms.get(B[i])!));
+    return { lin, links, flipped: !!lin && lin[0] * lin[3] - lin[1] * lin[2] < 0, L: doc.style.bondLength };
+  }
+  it('keeps the unflipped place when the flip, which clears a third structure better, would leave a link 73 points long', () => {
+    const r = run({
+      a: [{ x: 0, y: 0 }, { x: 21.6, y: 11.52 }, { x: 43.2, y: 0 }],
+      b: [{ x: 30.5369, y: -27.568 }, { x: 50.1628, y: -43.7527 }, { x: 2.7474, y: -52.553 }],
+      s: [{ x: 35.3906, y: -14.0191 }, { x: 38.5284, y: -26.593 }],
+    });
+    expect(r.lin).not.toBeNull();
+    expect(r.flipped).toBe(false);
+    for (const l of r.links) expect(l).toBeLessThan(1.05 * r.L);
+  });
+  it('still flips when the unflipped place runs into the other structure and no flip is better than it', () => {
+    const r = run({
+      a: [{ x: 0, y: 0 }, { x: 21.6, y: 11.52 }, { x: 43.2, y: 0 }],
+      b: [{ x: 44.8334, y: -39.7717 }, { x: 16.6876, y: -22.1778 }, { x: 18.9494, y: -41.6235 }],
+      s: [],
+    });
+    expect(r.lin).not.toBeNull();
+    expect(r.flipped).toBe(true);
   });
 });
 
 // ---------------------------------------------------------------- chiral flags
 
-describe('Chiral flags ▸ a loose flag beside a hidden or locked figure belongs to none of its structures', () => {
-  function flagged(how: 'locked' | 'free') {
+describe('Chiral flags ▸ a loose flag beside a hidden figure belongs to none of its structures, and a locked figure keeps its own', () => {
+  function flagged(how: 'locked' | 'hidden' | 'free', y = 120) {
     const doc = new Doc();
     let flag = 0, a = 0;
     doc.edit('Draw', () => {
       a = doc.addAtom(100, 100, 6).id;
       const b = doc.addAtom(114, 100, 6).id;
       doc.addBond(a, b, 1);
-      if (how === 'locked') doc.addShape({ kind: 'rect', x1: 60, y1: 60, x2: 160, y2: 140, energy: {} as never, locked: true, frame: frameOf([a, b]) } as never);
-      flag = doc.addShape({ kind: 'symbol', symbol: 'Absolute', x1: 100, y1: 120, x2: 130, y2: 130 }).id;
+      if (how !== 'free') doc.addShape({ kind: 'rect', x1: 60, y1: 60, x2: 160, y2: 140, energy: {} as never, [how]: true, frame: frameOf([a, b]) } as never);
+      flag = doc.addShape({ kind: 'symbol', symbol: 'Absolute', x1: 100, y1: y, x2: 130, y2: y + 10 }).id;
       doc.updateShape(flag, { pin: undefined });
     });
     return { doc, flag, a };
   }
-  it('is not given to the locked figure\'s structure', () => {
-    const { doc } = flagged('locked');
+  /** Where the flag's graphic sits in the CDXML written: inside a fragment, or on the page. */
+  const parentOf = (doc: Doc) => {
+    const x = new DOMParser().parseFromString(writeCdxml(doc), 'text/xml');
+    const g = [...x.getElementsByTagName('graphic')].find((e) => e.getAttribute('SymbolType') === 'Absolute' || e.getElementsByTagName('represent').length === 0 && e.getAttribute('GraphicType') === 'Symbol');
+    return g?.parentElement?.tagName;
+  };
+  it('is not given to a hidden figure\'s structure', () => {
+    const { doc } = flagged('hidden');
     expect(flagOwners(doc).size).toBe(0);
+  });
+  it('is given to a locked figure\'s structure, as locking changes nothing in what is saved', () => {
+    const { doc, flag, a } = flagged('locked');
+    expect(flagOwners(doc).get(Math.min(...doc.fragmentOf(a)))?.id).toBe(flag);
   });
   it('is still given to a free structure beside it', () => {
     const { doc, flag, a } = flagged('free');
     expect(flagOwners(doc).get(Math.min(...doc.fragmentOf(a)))?.id).toBe(flag);
+  });
+  it('goes to the free structure when the hidden figure is the nearer one', () => {
+    const { doc, flag } = flagged('hidden');
+    let free = 0;
+    doc.edit('Draw', () => { free = doc.addAtom(100, 150, 6).id; doc.addBond(free, doc.addAtom(114, 150, 6).id, 1); });
+    expect(flagOwners(doc).get(Math.min(...doc.fragmentOf(free)))?.id).toBe(flag);
+  });
+  it('is written outside a hidden figure\'s fragment and inside a locked one\'s', () => {
+    expect(parentOf(flagged('hidden', 105).doc)).toBe('page');
+    expect(parentOf(flagged('locked', 105).doc)).toBe('fragment');
   });
 });
