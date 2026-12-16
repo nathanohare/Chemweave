@@ -134,6 +134,16 @@ describe('keeping the open tabs for the restart', () => {
     expect(await restartWaiting(store)).toBe(false);
   });
 
+  it('a restart that kept no tabs, with no damaged list, is still a restart', async () => {
+    // (only a list kept for the damaged-list note is "no restart"; one with nothing worth keeping
+    // still marks the sessions before it as offered)
+    const store = memoryStore();
+    await store.put('restart/tabs.json', bytes(JSON.stringify({ kind: 'restart', made: 3000, tabs: [] })));
+    const r = await reopenAfterRestart(workspace().ws, store, hooks());
+    expect(r?.made).toBe(3000);
+    expect(r?.noTabs).toBeUndefined();
+  });
+
   it('says where a damaged list went even when this restart’s own list can’t be written', async () => {
     const store = memoryStore();
     const { ws } = workspace();

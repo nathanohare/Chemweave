@@ -154,7 +154,9 @@ export function stableId(prefix: string, raw: unknown): string {
  * quotes a " is written twice, as in a CSV file; a backslash is just a backslash.
  */
 export function formatTags(tags: readonly string[]): string {
-  return tags.map((t) => /[,;"\r\n]/.test(t) || t.trim() !== t || t.startsWith('“') ? `"${t.replace(/"/g, '""')}"` : t).join(', ');
+  // (a line break in a tag, which only an edited file can give, is written as a space: the one-line
+  // Tags box and an SD file's data item can't hold one)
+  return tags.map((raw) => raw.replace(/\r\n?|\n/g, ' ')).map((t) => /[,;"]/.test(t) || t.trim() !== t || t.startsWith('“') ? `"${t.replace(/"/g, '""')}"` : t).join(', ');
 }
 
 /**

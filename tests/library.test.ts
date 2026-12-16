@@ -52,6 +52,12 @@ describe('the library file', () => {
     expect(parseTags('"a\\b, c"')).toEqual(['a\\b, c']);
   });
 
+  it('writes a line break inside a tag as a space, so the one-line Tags box and an SD item keep it whole', async () => {
+    const { formatTags } = await import('../src/library/library');
+    expect(formatTags(['a\nb', 'c\r\nd, e'])).toBe('a b, "c d, e"');
+    expect(parseTags(formatTags(['a\nb', 'c\r\nd, e']))).toEqual(['a b', 'c d, e']);
+  });
+
   it('tidies tags', () => {
     expect(parseTags('ligand, Pd;  ligand ,, review')).toEqual(['ligand', 'Pd', 'review']);
     expect(tagsOf([{ tags: ['a', 'b'] }, { tags: ['b'] }, {}])).toEqual([['b', 2], ['a', 1]]);

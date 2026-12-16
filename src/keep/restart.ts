@@ -454,7 +454,7 @@ export interface RestartResult {
   failed: string[];
   /** When the list was made (as the app began closing for the update). */
   made: number;
-  /** The list named no tabs (kept only to say where a damaged list was set aside): no restart
+  /** The list named no tabs and was kept only to say where a damaged list was set aside: no restart
    * happened at `made`, so the recovery copies of sessions before it are still offered. */
   noTabs?: boolean;
   /** Why the update didn't install, when it didn't. */
@@ -485,7 +485,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
     // read stays where it is, and is tried again quietly at the next start)
     const aside = await setAside(store, list).catch(() => undefined);
     if (already > 0) return null;
-    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside: aside.to } : {}), ...(aside?.left ? { asideLeft: true } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length ? {} : { noTabs: true }) };
+    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside: aside.to } : {}), ...(aside?.left ? { asideLeft: true } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length || !list.damaged ? {} : { noTabs: true }) };
   }
   // (counted first: should opening one stop the app, the next start knows)
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ ...list, tries })).catch(() => {});
@@ -638,5 +638,5 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   } else {
     await clear(store);
   }
-  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length ? {} : { noTabs: true }) };
+  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length || !list.damaged ? {} : { noTabs: true }) };
 }
