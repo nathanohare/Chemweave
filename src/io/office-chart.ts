@@ -3,11 +3,11 @@
 // Excel workbook embedded beside it, which their Edit Data opens. Reading takes the chart and
 // puts the numbers it cached back into cells.
 
-import { Package, PackageReader, kids, NS, REL } from './ooxml';
+import { Package, PackageReader, kids, rAttr, NS, REL } from './ooxml';
 import { applyColorMods, themeColorHex } from './dml-color';
 import { chartXml, readChartXml, levelBlock, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
-import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
+import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
@@ -33,15 +33,18 @@ function relative(from: string, to: string): string {
  * print (native-print.ts) to keep with our copy of it. Histograms and box charts go in the newer
  * chart part of Office 2016 (chartEx), which the caller wraps for older programs.
  */
-export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<{ rid: string; print: string }> {
+export async function addChart(pkg: Package, from: string, dir: string, n: number, box: ChartBox, w: number, h: number, taken?: (path: string) => boolean): Promise<{ rid: string; print: string; keptBook: boolean }> {
   const ex = isChartEx(box.chart.kind);
   const path = `${dir}/charts/${ex ? 'chartEx' : 'chart'}${n}.xml`;
   // (past any part of that name already written or still to be written, such as an embedded Excel
   // worksheet of the same number, which would otherwise be overwritten: coordinators #708)
   let book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}.xlsx`;
   for (let k = 2; pkg.has(book) || taken?.(book); k++) book = `${dir}/embeddings/Microsoft_Excel_Worksheet${n}_${k}.xlsx`;
-  // (made afresh from the chart's data on every save: undated, so the same chart saves the same bytes)
-  pkg.add(book, await writeXlsx(boxBook(box).wb, NO_PICTURES, { undated: true }));
+  // (the workbook the chart came with while its data is unchanged, with its formulas and other
+  // sheets: coordinators #736; else made afresh from the chart's data: undated, so the same chart
+  // saves the same bytes)
+  const original = keptBookBytes(box);
+  pkg.add(book, original ?? await writeXlsx(boxBook(box).wb, NO_PICTURES, { undated: true }));
   pkg.defaultType('xlsx', CT_XLSX);
   const rid = pkg.relate(path, REL_PACKAGE, relative(path, book));
   const sized = { ...box.chart, w: Math.round(w * PX_PER_PT), h: Math.round(h * PX_PER_PT) };
@@ -50,7 +53,65 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
     : chartXml(sized, boxData(box)).replace(/<\/c:chartSpace>$/, `<c:externalData r:id="${rid}"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>`);
   pkg.add(path, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${body}`, ex ? CT_CHARTEX : CT_CHART);
   if (ex) addChartExStyle(pkg, path, n);
-  return { rid: pkg.relate(from, ex ? REL_CHARTEX : REL_CHART, relative(from, path)), print: chartPrintXml(body, sized.w, sized.h) };
+  return { rid: pkg.relate(from, ex ? REL_CHARTEX : REL_CHART, relative(from, path)), print: chartPrintXml(body, sized.w, sized.h), keptBook: !!original };
+}
+
+/** The bytes of a box's own workbook (ChartBox.book), while its data and references are still the ones it came with; else null. */
+export function keptBookBytes(box: ChartBox): Uint8Array | null {
+  const b = box.book;
+  if (!b?.xlsx || b.key !== boxBookKey(box)) return null;
+  try {
+    const bin = atob(b.xlsx);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    // (a workbook is a zip: anything else is not written)
+    return out.length > 4 && out[0] === 0x50 && out[1] === 0x4b ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A box as a file keeps it in its own copy of the chart (Word's model part, PowerPoint's tag):
+ * without its workbook's bytes, which the file has embedded beside the chart, only whether the
+ * workbook written was the one it came with (`kept`).
+ */
+export function keptCopy(box: ChartBox, kept: boolean): ChartBox {
+  const { book, ...rest } = box;
+  // (always with the key of the data the embedded workbook goes with, the one written here as
+  // well as the chart's original: a chart read back holds the file's workbook, so a copy that
+  // said so only from the second save on would change the file's tag on a save with no edit)
+  return { ...rest, book: { xlsx: '', key: kept && book ? book.key : boxBookKey(box) } };
+}
+
+/**
+ * The box to show for a chart that is still the one made or kept here (`chosen`, from the file's own
+ * copy `kept`), with the workbook the file has embedded (`got`, readChart) while the chart in the
+ * file makes the same references as our copy: the chart's original when that was the one written
+ * (kept with the key it was read with), else the one written here, as Office may have edited it
+ * since (Edit Data: a formula, another sheet), kept while the data stays as it is now. Never a
+ * workbook from the copy itself (it holds none: keptCopy).
+ */
+export function withFileBook(chosen: ChartBox, kept: ChartBox, got: { box: ChartBox; xlsx?: string }): ChartBox {
+  const { book: _own, ...rest } = chosen;
+  if (!got.xlsx || JSON.stringify(chartRefs(got.box.chart)) !== JSON.stringify(chartRefs(kept.chart))) return rest;
+  return { ...rest, book: { xlsx: got.xlsx, key: kept.book?.key || boxBookKey(rest) } };
+}
+
+/** The most bytes of a chart's embedded workbook kept to save back as it was. */
+const MAX_BOOK_BYTES = 32 * 1024 * 1024;
+
+/** A chart part's embedded workbook (c:externalData or cx:externalData to a package part, an .xlsx), as base64; undefined when it has none. */
+function embeddedBook(pkg: PackageReader, path: string, doc: Document): string | undefined {
+  const ext = Array.from(doc.getElementsByTagNameNS(C_NS, 'externalData')).concat(Array.from(doc.getElementsByTagNameNS(CX_NS, 'externalData')))[0];
+  const id = ext ? rAttr(ext, 'id') : null;
+  const rel = id ? pkg.rels(path).get(id) : undefined;
+  if (!rel || rel.external || !/\.xlsx$/i.test(rel.target)) return undefined;
+  const bytes = pkg.bytes(rel.target);
+  if (!bytes || bytes.length < 4 || bytes.length > MAX_BOOK_BYTES || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return undefined;
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
 /** A cache's point count: a whole number from 0 to 100000 (the points past that left out, and counted in `cut`). */
@@ -148,7 +209,7 @@ const CACHE_TOTAL = 1_000_000;
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string> } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -166,8 +227,13 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   if (theme) themeLook(got.chart, theme, map);
   // (and whether some of its numbers were too many to keep: the reader says so)
   const cut = { values: 0 };
-  const box = boxFromCaches(got.chart, cachesOf(doc, cut), cut);
-  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map };
+  let box = boxFromCaches(got.chart, cachesOf(doc, cut), cut);
+  // (its data workbook as embedded, with its formulas and other sheets, kept to save back while the
+  // chart's data is unchanged; not when its references had to be moved to fit the cached values
+  // on one sheet, as they no longer name the workbook's cells: coordinators #736)
+  const xlsx = embeddedBook(pkg, path, doc);
+  if (xlsx && !cut.values && JSON.stringify(chartRefs(box.chart)) === JSON.stringify(chartRefs(got.chart))) box = { ...box, book: { xlsx, key: boxBookKey(box) } };
+  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx } : {}) };
 }
 
 /** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */

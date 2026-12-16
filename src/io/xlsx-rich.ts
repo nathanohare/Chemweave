@@ -129,19 +129,31 @@ export function writeRichParts(pkg: Package, trees: KeptTree[], main: string): v
   }
 }
 
-/** Each cell's pointer to its rich value (vm), by the cell it belongs to: an edited cell is a new one, and has none. */
-const pointers = new WeakMap<Cell, number>();
-
-/** After a file is read: the cells that pointed at rich values, by sheet and cell key. */
+/**
+ * After a file is read: the cells that pointed at rich values, by sheet and cell key. Each keeps
+ * its pointer in the cell itself (Cell.rich), so it goes where the cell goes (a sort, rows put in
+ * or taken out) and stays while the cell is only formatted; anything typed, pasted or filled in is
+ * a new cell without it (coordinators #772).
+ */
 export function keepPointers(book: Workbook, found: Map<Sheet, Map<number, number>>): void {
   for (const [s, list] of found) for (const [k, vm] of list) {
     const cell = s.cells.get(k);
-    if (cell && book.sheets.includes(s)) pointers.set(cell, vm);
+    // (each cell read from an Excel file is its own object, and nothing is recorded while a file is read)
+    if (cell && book.sheets.includes(s)) cell.rich = { vm, ...(cell.input !== undefined ? { input: cell.input } : {}) };
   }
 }
 
-/** A cell's pointer to its rich value, while the cell is as it was read. */
-export const pointerOf = (cell: Cell | undefined): number | undefined => (cell ? pointers.get(cell) : undefined);
+/**
+ * A cell's pointer to its rich value, while it holds what was read with it (a formula read there
+ * may have moved with it: a sort moves its references); a value written over it (Goal Seek, a
+ * formula turned into its value) is not the picture.
+ */
+export function pointerOf(cell: Cell | undefined): number | undefined {
+  const p = cell?.rich;
+  if (!p) return undefined;
+  const formula = (t: string | undefined) => !!t?.startsWith('=');
+  return cell!.input === p.input || (formula(cell!.input) && formula(p.input)) ? p.vm : undefined;
+}
 
 const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
