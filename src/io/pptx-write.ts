@@ -1870,10 +1870,16 @@ class Writer {
       ...(!m.audio && m.across ? { across: true } : {}), ...(!m.audio && m.hide ? { hide: true } : {}),
     };
     const tags = Object.keys(own).length ? `<p:custDataLst><p:tags r:id="${this.addTags(from, { [TAG.media]: JSON.stringify({ v: 1, ...own }) })}"/></p:custDataLst>` : '';
-    return `<p:pic><p:nvPicPr><p:cNvPr id="${id}"${nameAttrs(s?.name?.trim() || name, s?.hidden)}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>` +
+    // (its crop, outline, Picture Format settings and alt text as a picture's: picXml; a video is not flipped, flipsFreely, and
+    // the shape's one click is the media's, so a link has no place on it)
+    const fx = tidyFx(s?.fx);
+    const crop = s?.crop && (s.crop.l || s.crop.t || s.crop.r || s.crop.b)
+      ? `<a:srcRect l="${Math.round(s.crop.l * 100000)}" t="${Math.round(s.crop.t * 100000)}" r="${Math.round(s.crop.r * 100000)}" b="${Math.round(s.crop.b * 100000)}"/>` : '';
+    const descr = s?.alt?.trim();
+    return `<p:pic><p:nvPicPr><p:cNvPr id="${id}"${nameAttrs(s?.name?.trim() || name, s?.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>` +
       `<p:nvPr>${m.audio ? `<a:audioFile r:link="${link}"/>` : `<a:videoFile r:link="${link}"/>`}${tags}<p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}">${p14}</p:ext></p:extLst></p:nvPr></p:nvPicPr>` +
-      `<p:blipFill><a:blip r:embed="${blip}">${svgExt}</a:blip><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-      `<p:spPr>${xfrm(box, rotAttr(s?.rot))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+      `<p:blipFill><a:blip r:embed="${blip}">${blipEffectsXml(fx)}${svgExt}</a:blip>${crop}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+      `<p:spPr>${xfrm(box, rotAttr(s?.rot))}${pictureLookXml(s?.look, fx)}</p:spPr></p:pic>`;
   }
 
   /**
