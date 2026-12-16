@@ -1,1 +1,2 @@
 Under the hood: New checks for this week's repeat bug causes: more single-way-in rules, hostile numbers for angles and steps, a lint for loops without a bound, a shared test matrix with work budgets, a source check for SMILES and masses in tests, a before-and-after comparison for outside patches, and the essentials sweep (Touch Mode and 250%) on pull requests that change layout.
+Fixed: Canvas: in a short window in Touch Mode, a toolbox kept at a corner no longer hangs over the status bar when the drawing area is shorter than its title; the title moves up instead.

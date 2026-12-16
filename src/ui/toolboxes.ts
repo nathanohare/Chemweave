@@ -997,8 +997,13 @@ export class Toolboxes {
       if (!f.offsetWidth) continue;
       // (at least its title shows above the status bar, to drag it by: a big one in Touch Mode)
       const least = Math.max(40, (f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0) + 8);
-      if (st.places[id]?.corner) this.toCorner(f);
-      else {
+      if (st.places[id]?.corner) {
+        this.toCorner(f);
+        // (a drawing area shorter than the title, in a short window in Touch Mode: the title moves up
+        // over the rows above rather than down over the status bar, as a toolbox placed by hand does)
+        const top = f.getBoundingClientRect().top;
+        if (top > bottom - least) f.style.top = `${Math.max(0, Math.floor(bottom - least))}px`;
+      } else {
         const r = f.getBoundingClientRect();
         const x = Math.max(0, Math.min(r.left, innerWidth - Math.min(r.width, innerWidth))), y = Math.max(0, Math.min(r.top, bottom - least));
         if (x !== r.left) f.style.left = `${x}px`;
