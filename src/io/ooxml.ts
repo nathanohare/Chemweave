@@ -253,9 +253,12 @@ export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 export function resolvePath(from: string, target: string): string {
   // some writers give a target with Windows backslashes (media\image1.png)
   target = target.replace(/\\/g, '/');
-  if (target.startsWith('/')) return target.slice(1);
-  const parts = from.split('/');
-  parts.pop();
+  // (a target from the package root, "/xl/../media/a.png", has its . and .. taken out too: ECMA-376
+  // Part 2 §9.3.4 resolves a relative reference against the source part, and an absolute one
+  // is a part name with no dot segments, so one is settled here)
+  const root = target.startsWith('/');
+  const parts = root ? [] : from.split('/');
+  if (!root) parts.pop();
   for (const seg of target.split('/')) {
     if (seg === '..') parts.pop();
     else if (seg && seg !== '.') parts.push(seg);
@@ -341,6 +344,9 @@ export function partText(b: Uint8Array): string {
   return strFromU8(b);
 }
 
+/** Where Strict Open XML's names live (after http://). */
+const STRICT_HOST = 'purl.oclc.org/ooxml/';
+
 /**
  * A Strict Office Open XML part's text with its namespaces and relationship types made the usual
  * (Transitional) ones, so the readers find their elements. Office saves Strict files (Excel's "Strict
@@ -349,6 +355,67 @@ export function partText(b: Uint8Array): string {
  * such as percentages ("50%" for 50000) in DrawingML, are not changed here.
  */
 export function fromStrict(text: string): string {
+  if (!text.includes(STRICT_HOST)) return text;
+  const out: string[] = [];
+  // only the markup is changed, never text between tags, a comment or CDATA: a cell or a hyperlink
+  // that holds one of these addresses as its own words keeps them (and so does a relationship's
+  // Target, where the address is a real link); namespace declarations, relationship types and
+  // attributes that are wholly a Strict address (graphicData's uri) are where Strict writes its own
+  // (a string scan with indexOf, not a pattern built from the text: the maintainer; only a tag that holds
+  // an address is cut out and rewritten, so a part of millions of tags is scanned in one pass)
+  let copied = 0, at = 0;
+  // (where the next quote of each kind and the next address are, found again only once passed: no search repeats)
+  let dq = -2, sq = -2, url = -2;
+  for (let guard = 0; at < text.length && guard <= text.length; guard++) {
+    const lt = text.indexOf('<', at);
+    if (lt < 0) break;
+    let end: number;
+    let markup = false;
+    if (text.startsWith('<!--', lt)) { end = text.indexOf('-->', lt + 4); end = end < 0 ? text.length : end + 3; }
+    else if (text.startsWith('<![CDATA[', lt)) { end = text.indexOf(']]>', lt + 9); end = end < 0 ? text.length : end + 3; }
+    else if (text.startsWith('<?', lt) || text.startsWith('<!', lt)) { end = text.indexOf('>', lt + 2); end = end < 0 ? text.length : end + 1; }
+    else {
+      markup = true;
+      // the end of the tag, past quoted values
+      let i = lt + 1;
+      end = text.length;
+      for (let hop = 0; hop <= text.length; hop++) {
+        const gt = text.indexOf('>', i);
+        if (gt < 0) break;
+        if (dq !== -1 && dq < i) dq = text.indexOf('"', i);
+        if (sq !== -1 && sq < i) sq = text.indexOf("'", i);
+        const q = dq < 0 ? sq : sq < 0 ? dq : dq < sq ? dq : sq;
+        if (q < 0 || q > gt) { end = gt + 1; break; }
+        const close = text.indexOf(text[q], q + 1);
+        if (close < 0) break;
+        i = close + 1;
+      }
+    }
+    if (markup) {
+      if (url !== -1 && url < lt) url = text.indexOf(STRICT_HOST, lt);
+      if (url >= 0 && url < end) {
+        const was = text.slice(lt, end), now = strictTag(was);
+        if (now !== was) { out.push(text.slice(copied, lt), now); copied = end; }
+      }
+    }
+    at = end;
+  }
+  out.push(text.slice(copied));
+  return out.join('');
+}
+
+/** The Strict names in one tag's xmlns declarations, relationship Type and attributes that are wholly a Strict address, made Transitional. */
+function strictTag(tag: string): string {
+  return tag.replace(/(\s)([\w.:-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (all, sp: string, name: string, eq: string, value: string) => {
+    if (name === 'xmlns' || name.startsWith('xmlns:') || name === 'Type') return sp + name + eq + strictNames(value);
+    // (an address as the whole value, such as graphicData's uri; a link's Target stays as it is)
+    const inner = value.slice(1, -1);
+    if (name !== 'Target' && inner.startsWith(`http://${STRICT_HOST}`) && !inner.includes(' ')) return sp + name + eq + strictNames(value);
+    return all;
+  });
+}
+
+function strictNames(text: string): string {
   return text.replace(/http:\/\/purl\.oclc\.org\/ooxml\/(?:officeDocument\/(\w+)(\/\w+)?|(drawingml|wordprocessingml|presentationml|spreadsheetml|schemaLibrary)\/(\w+))/g,
     (_all, doc?: string, rel?: string, family?: string, name?: string) => {
       const rename = (n: string) => (n === 'extendedProperties' ? 'extended-properties' : n === 'customProperties' ? 'custom-properties' : n);
