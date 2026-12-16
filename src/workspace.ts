@@ -795,8 +795,10 @@ export class Workspace {
     const alreadyOpen = (): boolean => {
       const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
       if (!same) return false;
-      this.activate(same);
-      if (same.dirty) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
+      // (`at.behind`: the tab stays where it is, behind the tab showing, as a tab reopened after an
+      // update does; else it comes to the front)
+      if (!at.behind) this.activate(same);
+      if (same.dirty && !at.behind) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
       return true;
     };
     if (alreadyOpen()) return true;

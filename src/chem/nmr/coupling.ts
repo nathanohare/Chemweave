@@ -176,7 +176,10 @@ export function predictCouplings(g: JGraph): Coupling[] {
         }
         if (!at[q.n].h) continue;
         if (at[q.n].arom && at[p.n].arom) add(q.n, fi, 8.8, 'HF-ortho');
-        else if (q.o === 2 && !at[q.n].arom) vinylHF(fi, p.n, q);
+        // (an H on a C=C across from one F; not on a CF2= carbon, whose cis and trans couplings are
+        // not vinyl fluoride's and have no checked source here, nor on an imine's N–H: those keep
+        // the 20 Hz below, as before)
+        else if (q.o === 2 && !at[q.n].arom && isC(q.n) && isC(p.n) && nbs[p.n].filter((x) => at[x.n].el === 'F').length === 1) vinylHF(fi, p.n, q);
         else if (p.o === 2 || q.o === 2) add(q.n, fi, 20, 'HF-vic-sp2');
         else {
           // H-C-C-F through a carbon with no H: CF3 12.8 Hz to a CH3 (CH3CF3) and 8.4-10.8 to a CH2
@@ -199,27 +202,24 @@ export function predictCouplings(g: JGraph): Coupling[] {
   return dedupe(out);
 
   /**
-   * H–C=C–F: the proton cis or trans to the fluorine across the double bond. Vinyl fluoride: 3J(H,F)
-   * cis 20.1 Hz, trans 52.4 Hz (Emsley, Phillips and Wray, Prog. Nucl. Magn. Reson. Spectrosc.
-   * 1976, 10, 83, section 4.3.2). A terminal =CH2 has one proton of each: proton 0 is cis to the
-   * fluorine (on a CF2= carbon, cis to the first F and trans to the second), proton 0 being the
-   * one trans to the H across the bond (see spectrum.ts). One H takes its side from the bond's E/Z
-   * label (CIP: the fluorine outranks H, C, N and O, not Cl, Br, I, S, P or Si) or, in a small
-   * ring, is cis; with neither, the mean of the two.
+   * H–C=C–F, one fluorine on its carbon: the proton cis or trans to it across the double bond.
+   * Vinyl fluoride: 3J(H,F) cis 20.1 Hz, trans 52.4 Hz (Emsley, Phillips and Wray, Prog. Nucl.
+   * Magn. Reson. Spectrosc. 1976, 10, 83, section 4.3.2), taken for every such alkene. A terminal
+   * =CH2 has one proton of each: proton 0 is cis to the fluorine, proton 0 being the one trans to
+   * the H across the bond (see spectrum.ts). One H takes its side from the bond's E/Z label (CIP:
+   * the fluorine outranks H, C, N and O, not Cl, Br, I, S, P or Si) or, in a small ring, is cis;
+   * with neither, the mean of the two. The kind ('HF-cis', 'HF-trans') is the geometry's.
    */
   function vinylHF(fi: number, c: number, q: Nb): void {
     const CIS = 20.1, TRANS = 52.4;
-    const fs = nbs[c].filter((x) => at[x.n].el === 'F' && (!at[x.n].iso || at[x.n].iso === 19)).map((x) => x.n).sort((x, y) => x - y);
-    const first = fs.indexOf(fi) <= 0;
+    const k = (cis: boolean) => (cis ? 'HF-cis' : 'HF-trans');
     if (at[q.n].h === 2) {
-      // (fs.length 2: the first F is cis to proton 0, the second trans to it)
-      out.push({ a: Math.min(q.n, fi), b: Math.max(q.n, fi), j: first ? CIS : TRANS, kind: 'HF-cis', hk: 0 });
-      out.push({ a: Math.min(q.n, fi), b: Math.max(q.n, fi), j: first ? TRANS : CIS, kind: 'HF-trans', hk: 1 });
+      out.push({ a: Math.min(q.n, fi), b: Math.max(q.n, fi), j: CIS, kind: k(true), hk: 0 });
+      out.push({ a: Math.min(q.n, fi), b: Math.max(q.n, fi), j: TRANS, kind: k(false), hk: 1 });
       return;
     }
-    if (fs.length === 2) { add(q.n, fi, first ? CIS : TRANS, first ? 'HF-cis' : 'HF-trans'); return; }
     const r = ring.bond[q.bond];
-    if (r && r <= 7) { add(q.n, fi, CIS, 'HF-cis'); return; }
+    if (r && r <= 7) { add(q.n, fi, CIS, k(true)); return; }
     const ez = g.bonds[q.bond].ez;
     if (ez !== 'E' && ez !== 'Z') { add(q.n, fi, (CIS + TRANS) / 2, 'HF-vic-sp2'); return; }
     // the fluorine is its carbon's higher-ranked substituent unless the other is heavier than F
@@ -227,7 +227,7 @@ export function predictCouplings(g: JGraph): Coupling[] {
     const fTop = !other || (elementNumber(at[other.n].el) ?? 0) < 9;
     // (the H's own carbon: its other substituent always outranks the H)
     const cisToH = (ez === 'E') === fTop;
-    add(q.n, fi, cisToH ? CIS : TRANS, cisToH ? 'HF-cis' : 'HF-trans');
+    add(q.n, fi, cisToH ? CIS : TRANS, k(cisToH));
   }
 
   function firstRingHetero(i: number): string {

@@ -31,7 +31,7 @@ vi.mock('../src/ui/ask', () => ({ ask: vi.fn(async () => true) }));
 import { Doc } from '../src/model';
 import { Workspace, type WorkspaceHooks, type Tab } from '../src/workspace';
 import { writeCdxml } from '../src/io/cdxml-write';
-import type { DocText } from '../src/document/document';
+import { newDocument, type DocText } from '../src/document/document';
 import { memoryStore } from '../src/keep/store';
 import { keepForRestart, reopenAfterRestart, type RestartHooks } from '../src/keep/restart';
 
@@ -93,5 +93,50 @@ describe('reopening the tabs after an update', () => {
     expect(b.entered.filter((e) => tabs.includes(e.tab)).map((e) => tabs.indexOf(e.tab))).toEqual([1]);
     // each tab has its own drawing
     expect(tabs.map((t) => b.ws.docOf(t).atoms.size)).toEqual([1, 2, 3, 1]);
+  });
+
+  it('opens a document and its other window behind too, and the untouched new tab goes', async () => {
+    const store = memoryStore();
+    const a = workspace();
+    disk.set('/w/one.cdxml', { data: drawing(1), modified: 50 });
+    await a.ws.openBytes(drawing(1), 'one.cdxml', { kind: 'path', path: '/w/one.cdxml' });
+    const text = bytes(JSON.stringify(newDocument()));
+    disk.set('/w/notes.docx', { data: text, modified: 50 });
+    await a.ws.openBytes(text, 'notes.docx', { kind: 'path', path: '/w/notes.docx' });
+    const doc = a.ws.active;
+    expect(doc.mode).toBe('document');
+    a.ws.newWindow();
+    a.ws.activate(a.ws.tabs.find((t) => t.name === 'one.cdxml')!);
+    expect(await keepForRestart(a.ws, store, hooks())).toEqual([]);
+
+    const b = workspace();
+    const spare = b.ws.active;
+    const r = await reopenAfterRestart(b.ws, store, hooks());
+    expect(r?.opened).toBe(3);
+    const tabs = b.ws.tabs;
+    // (the new, untouched tab the app started with is gone)
+    expect(tabs.includes(spare)).toBe(false);
+    expect(tabs.map((t) => t.mode)).toEqual(['drawing', 'document', 'document']);
+    expect(tabs[2].windowOf).toBe(tabs[1]);
+    expect(b.ws.active).toBe(tabs[0]);
+    // only the tab that was showing came to the front, once
+    expect(b.entered.filter((e) => tabs.includes(e.tab)).map((e) => tabs.indexOf(e.tab))).toEqual([0]);
+  });
+
+  it('leaves a file already open where it is when it is opened behind the tab showing', async () => {
+    const w = workspace();
+    for (const n of ['one', 'two']) {
+      disk.set(`/w/${n}.cdxml`, { data: drawing(1), modified: 50 });
+      await w.ws.openBytes(drawing(1), `${n}.cdxml`, { kind: 'path', path: `/w/${n}.cdxml` });
+    }
+    const showing = w.ws.active;
+    expect(showing.name).toBe('two.cdxml');
+    const before = w.entered.length;
+    expect(await w.ws.openBytes(drawing(1), 'one.cdxml', { kind: 'path', path: '/w/one.cdxml' }, 'one.cdxml', null, { behind: true })).toBe(true);
+    expect(w.ws.active).toBe(showing);
+    expect(w.entered.length).toBe(before);
+    // (opened in front, as File ▸ Open does, it comes to the front)
+    await w.ws.openBytes(drawing(1), 'one.cdxml', { kind: 'path', path: '/w/one.cdxml' });
+    expect(w.ws.active.name).toBe('one.cdxml');
   });
 });
