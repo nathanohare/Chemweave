@@ -1,5 +1,7 @@
-Fixed: Files: a metal label with hydrides and neutral ligands, such as HCo(CO)4, RuH2(PPh3)4 or PtHCl(PPh3)2, keeps its hydrides in saved MOL and SDF files, so other programs read the same formula as Chemweave.
-Fixed: Canvas: Check Structure now warns when a tin, lead or aluminum label states more hydrogens than the atom has room for, such as SnH3 on two carbons or SnH5, instead of dropping them silently.
-Fixed: Canvas: a tin label with its hydrogens, such as SnH2, between two 1½ bonds keeps those hydrogens in the formula.
-Fixed: Canvas: a bare Pb or Al label with bonds no longer gains a hydrogen in the formula, as a bare Sn label already didn't.
-Fixed: Canvas: an H-Dot or H-Dash on a ring-fusion carbon now shows its live R/S label without a wedge drawn.
+Fixed: Files: a transition-metal label with hydrides and neutral ligands, such as HCo(CO)₄, RuH₂(PPh₃)₄ or PtHCl(PPh₃)₂, keeps its hydrides in saved MOL and SDF files, so other programs read the same formula as Chemweave. (A main-group hydride label with a ligand, and a one-atom metal label such as PtH with ligands drawn to it, are not covered yet.)
+Fixed: Canvas: Check Structure now warns when a tin, lead or aluminum label states more hydrogens than the atom has room for, such as SnH₃ on two carbons, SnH₃ on a carbon and a metal, SnH₅ or SnH₄⁻, instead of dropping them silently.
+Fixed: Canvas: a tin label with its hydrogens, such as SnH₂, between two 1½ bonds keeps those hydrogens in the formula.
+Fixed: Canvas: a bare Pb, Al, Mg, Ga or In label with bonds no longer gains a hydrogen in the formula or in saved files, and comes back as that label when the file is opened again (Me₃Pb, not Me₃PbH).
+Fixed: Canvas: an H-Dot or H-Dash on a carbon, such as at a ring fusion, now shows the carbon's live R/S label without a wedge drawn.
+Fixed: Files: a lead or aluminum label with its hydrogens, such as PbH₃ or AlH₂, keeps them in saved CML files and in Chem4Word structures in Word, instead of coming back with the hydrogens the chemistry engine gives it.
+Fixed: Files: a neutral ligand label on a metal, such as PPh₃, PMe₃, NH₃, CO or an NH₂CH₂CH₂ chelate, is saved in MOL and SDF files with a coordination bond, so other programs read the ligand's own hydrogens and a CO can be read at all.

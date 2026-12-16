@@ -396,7 +396,7 @@ function statedValence(ga: { z: number; hCount?: number; charge: number }, used:
 export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>, kekule?: ReadonlyMap<number, number>): number | undefined {
   const shown = labelHydrogens(label, z);
   if (shown === null || z === 1) return undefined;
-  // (tin, lead, aluminium: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
+  // (tin, lead, aluminum: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
   // (a 1½ bond counts as the file writes it, `kekule`: single or double, or aromatic, 1½, so an SnH2
   // between two 1½ bonds keeps its hydrogens)
   if (STATED_H(z) && shown) {
@@ -878,17 +878,23 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
   // (pairs given to each metal so far, by the metal's id)
   const took = new Map<number, number>();
-  if (!files) for (const id of ids) {
+  // (a file's bonds from a label that gives its lone pair, PPh3 on Pt)
+  const fileDonor = new Set<number>();
+  for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (isMetalAtom(a) || charged.has(id)) continue;
     const mb = metalBonds(id);
     if (!mb.length) continue;
+    // (in a file too, a label's donor bond is a coordination bond, type 9: as an ordinary bond, a
+    // reader gives PPh3's P or NH3's N one hydrogen more or less, and CO's carbon can't be read;
+    // review of the #1300 fix. An unlabelled atom's bonds go to a file as drawn)
     if (a.label) {
       const others = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !mb.includes(b)).reduce((s, b) => s + b.order, 0);
       // (a label whose first atom gives its lone pair, NH3 or PPh3 on a metal: the bonds that meet that atom)
-      if (labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined)) for (const b of mb) if (!joinedLater.has(b.id)) dative.add(b.id);
+      if (labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined)) for (const b of mb) if (!joinedLater.has(b.id)) { dative.add(b.id); if (files) fileDonor.add(b.id); }
       continue;
     }
+    if (files) continue;
     // as many as the atom's hydrogens were worked out with stay ordinary (see Doc.valenceSum)
     let own = 0;
     for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b)) own += b.order; }
@@ -920,7 +926,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const acceptor = donor === b.a1 ? b.a2 : b.a1;
     const d = doc.atoms.get(donor)!;
     // (a labelled donor too, THF on AlCl3: its first atom, the one bonded, takes the + charge)
-    if (!ATE.has(doc.atoms.get(acceptor)!.z) || isMetalAtom(d)) continue;
+    // (not a file's label donor: as before, the file holds the bond as drawn, a coordination bond)
+    if ((files && fileDonor.has(bid)) || !ATE.has(doc.atoms.get(acceptor)!.z) || isMetalAtom(d)) continue;
     dative.delete(bid);
     charged.set(donor, (charged.get(donor) ?? 0) + 1);
     charged.set(acceptor, (charged.get(acceptor) ?? 0) - 1);
@@ -987,7 +994,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's;
       // outside review of PR #1203)
       const later = !a.group && !carbonyl ? laterJoinValence(doc, id, a.label, own, (b) => !dative.has(b.id)) : 0;
-      g = carbonyl && files ? CARBONYL_AS_DRAWN : carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own - later);
+      // (in a file, a CO whose bond to the metal is written as a coordination bond, as the engine's
+      // M←C⁻≡O⁺: M←C≡O with a neutral O is refused by every reader; review of the #1300 fix)
+      g = carbonyl && files && own ? CARBONYL_AS_DRAWN : carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own - later);
       // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
       // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
       // drawn one is, and the giving atom keeps its own hydrogens)

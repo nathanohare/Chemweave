@@ -284,8 +284,16 @@ function enhIn(v: string | null): Atom['enhStereo'] | undefined {
 
 /** The hydrogens on an atom for CML's hydrogenCount (drawn ones included), or null when not known: a group label, or a count that depends on an aromatic ring. */
 function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
-  if (a.z === 1 || !hasImplicitH(a.z) || cmlElementType(a) !== SYMBOLS[a.z]) return null;
+  if (a.z === 1 || cmlElementType(a) !== SYMBOLS[a.z]) return null;
   const { sum, drawn, aromatic } = stats.get(a.id) ?? NO_BONDS;
+  // (a lead or aluminum label with its hydrogens, PbH3 or a bare bonded Pb: its count, where the
+  // reader gives the same label back (statedHLabel); left out, the engine gave the atom its own
+  // hydrogens; review of the #1300 fix)
+  if (!hasImplicitH(a.z)) {
+    const label = a.label ? labelWithoutCharge(a.label, a.z) : null;
+    const shown = label === null ? null : labelHydrogens(label, a.z);
+    return shown !== null && statedHLabel(a.z, shown, sum, a.charge, a.radical) === label ? shown + drawn : null;
+  }
   const label = a.label && labelWithoutCharge(a.label, a.z);
   // (an aromatic atom's count depends on its ring, except a singlet carbene's, which has none beside its bonds)
   const rule = aromatic && a.radical !== 'singlet' ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
