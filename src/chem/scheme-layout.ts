@@ -590,10 +590,13 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
   doc.edit(label, () => {
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
+    // (a locked figure's structures, text and arrows stay where they are, whatever the plan makes of the rest)
+    const locked = figureHeld(doc).locked;
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
+      if (it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption))) continue;
       if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
@@ -607,6 +610,7 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
       added.set(p.arrow, [...(added.get(p.arrow) ?? []), 'c' + c.id]);
     }
     for (const [id, a] of plan.arrows) {
+      if (locked.arrows.has(id)) continue;
       const plusses = [...(a.step.plusses ?? []), ...(added.get(id) ?? [])];
       const { plusses: _, ...rest } = a.step;
       const step: StepRoles = plusses.length ? { ...rest, plusses } : rest;

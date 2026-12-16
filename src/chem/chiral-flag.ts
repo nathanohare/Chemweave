@@ -12,6 +12,7 @@
 
 import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
 import { arialWidth } from '../text-metrics';
+import { atomPickable } from '../editor/frames';
 import { maxOf, minOf } from '../io/min-max';
 
 export type ChiralFlag = 'Absolute' | 'Relative' | 'Racemic';
@@ -93,7 +94,8 @@ export function flagOwners(doc: Doc): Map<number, Shape> {
     const c = centre(s);
     const best = new Map<number, number>();
     for (const a of doc.atomsNear(c, LOOSE_REACH * L)) {
-      if (a.multi) continue;
+      // (not an atom of a hidden or locked figure: a loose flag beside one is no flag of it, as flagHome leaves it unpinned)
+      if (a.multi || !atomPickable(doc, a.id)) continue;
       const d = Math.hypot(a.x - c.x, a.y - c.y), k = keyOf(a.id);
       if (d <= LOOSE_REACH * L && d < (best.get(k) ?? Infinity)) best.set(k, d);
     }

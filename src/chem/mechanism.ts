@@ -110,14 +110,30 @@ export const isElectrons = (s: Shape | undefined): s is Shape =>
 export const isAtomSymbol = (s: Shape | undefined): s is Shape =>
   !!s && s.kind === 'symbol' && (s.symbol === 'CirclePlus' || isElectrons(s));
 
-/** The atom a drawn lone pair belongs to: the nearest within most of a bond length. */
+/**
+ * The atom a drawn lone pair belongs to: the nearest within most of a bond length. A multicentre point or a
+ * point of attachment is not an atom, so it has no lone pairs of its own; nor is an atom of a hidden or locked
+ * figure or of a hidden ChemDraw object one a pair is stuck to, as no pick reaches it. A pair whose nearest atom
+ * is one of those belongs to it, so it is no visible neighbour's (null), not the next atom out's.
+ */
 export function pairOwner(doc: Doc, pair: Shape): number | null {
   const c = shapeCentre(pair);
   let best: number | null = null, bestD = 0.7 * doc.style.bondLength;
-  // (a multicentre point or a point of attachment is not an atom, so it has no lone pairs of its own; nor is an atom
-  // of a hidden or locked figure or of a hidden ChemDraw object one a pair is stuck to, as no pick reaches it)
-  for (const a of doc.atoms.values()) { if (a.multi || a.attach || !atomPickable(doc, a.id)) continue; const d = dist(a, c); if (d < bestD) { bestD = d; best = a.id; } }
-  return best;
+  for (const a of doc.atoms.values()) { if (a.multi || a.attach) continue; const d = dist(a, c); if (d < bestD) { bestD = d; best = a.id; } }
+  return best !== null && atomPickable(doc, best) ? best : null;
+}
+
+/**
+ * Is this drawn symbol one that is shown and an arrow or a reading may use: not hidden (in the Layers panel or as
+ * a ChemDraw object hidden in PowerPoint) and not on an atom of a hidden or locked figure?
+ */
+export function symbolShown(doc: Doc, s: Shape): boolean {
+  if (s.hidden || s.ole?.hidden) return false;
+  if (pairOwner(doc, s) !== null) return true;
+  // (no owner: a loose symbol, unless an atom that can't be picked is what it sits on)
+  const c = shapeCentre(s);
+  for (const a of doc.atoms.values()) if (!a.multi && !a.attach && dist(a, c) < 0.7 * doc.style.bondLength) return false;
+  return true;
 }
 
 /** The lone pairs (and radical dots and circled minus signs) drawn on an atom. */
@@ -681,15 +697,17 @@ export function pathClash(doc: Doc, m: Measure, pts: Vec[], tail: Vec, head: Vec
 /**
  * What an arrow end sits on: a drawn lone pair (or radical dot or circled charge), a bond or an
  * atom near the point, the gap between two atoms where a new bond would go, else the point
- * itself (Clean Up Arrow works out what an arrow was drawn from and to this way). `drawn`: the point is an
- * arrow end already drawn, whose gap may be wider than today's Settings give (up to ARROW_GAP_MAX), so a pair
- * that far off, with nothing else at the point, is the one it starts at.
+ * itself (Clean Up Arrow works out what an arrow was drawn from and to this way). `drawn`: the point is the tail of an
+ * arrow already drawn, whose gap may be wider than today's Settings give (up to ARROW_GAP_MAX), so a lone pair, radical
+ * dot or circled minus that far off, on the side of its atom the tail is on, is the one it starts at (looked for before
+ * a gap between two atoms, which that wide a tail can land near the middle of). Only tails: a head that far off is not
+ * taken to point at one.
  */
 export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn = false): PushEnd {
   const L = doc.style.bondLength;
   let best: PushEnd = { kind: 'point', p }, bestD = Infinity;
   for (const s of doc.shapes.values()) {
-    if (!isAtomSymbol(s)) continue;
+    if (!isAtomSymbol(s) || !symbolShown(doc, s)) continue;
     const d = dist(shapeCentre(s), p);
     if (d < 0.3 * L && d < bestD) { bestD = d; best = { kind: 'pair', id: s.id }; }
   }
@@ -715,15 +733,21 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn = false): PushEnd 
     if (d < 0.3 * L && (best.kind === 'point' || d < bestD)) { bestD = d; best = { kind: 'bond', id: b.id }; }
   }
   if (best.kind !== 'point') return best;
-  const gap = gapAt(doc, p);
-  if (gap) return gap;
-  if (!drawn) return best;
-  // (a tail drawn with a wide gap sits that far beyond its pair's dots, on nothing else: the nearest pair in reach,
-  // whatever the setting is now)
-  let far: PushEnd = best, farD = 0.3 * L + ARROW_GAP_MAX;
+  // (a tail drawn with a wide gap sits that far beyond its pair's dots, on nothing else, and may be near the middle of two atoms)
+  const far = drawn ? widePair(doc, p) : null;
+  if (far) return far;
+  return gapAt(doc, p) ?? best;
+}
+
+/** The lone pair, radical dot or circled minus a tail `p` drawn with a wide gap starts from: the nearest in reach, outward from its atom. */
+function widePair(doc: Doc, p: Vec): PushEnd | null {
+  let far: PushEnd | null = null, farD = 0.3 * doc.style.bondLength + ARROW_GAP_MAX;
   for (const s of doc.shapes.values()) {
-    if (!isAtomSymbol(s)) continue;
-    const d = dist(shapeCentre(s), p);
+    if (!isElectrons(s) || !symbolShown(doc, s)) continue;
+    const c = shapeCentre(s), o = pairOwner(doc, s);
+    // (the tail lies outward from the pair, as pushArrow builds it, not on the atom's far side)
+    if (o === null || dot(sub(p, c), sub(c, doc.atoms.get(o)!)) <= 0) continue;
+    const d = dist(c, p);
     if (d < farD) { farD = d; far = { kind: 'pair', id: s.id }; }
   }
   return far;
@@ -812,7 +836,7 @@ export function sameEnd(a: PushEnd, b: PushEnd): boolean {
  */
 export function cleanUpArrow(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'bez' | 'id'>>): PushArrow | null {
   const from = tailEnd(doc, pushEndAt(doc, m, r.tail, true), r.tail);
-  let to = headEnd(doc, pushEndAt(doc, m, r.head, true), r.head);
+  let to = headEnd(doc, pushEndAt(doc, m, r.head), r.head);
   if (sameEnd(from, to)) to = { kind: 'point', p: r.head };
   if (from.kind === 'point' && to.kind === 'point') return freeArc(doc, m, r);
   return pushArrow(doc, m, from, to, { s: isSBez(r.bez), self: r.id });
@@ -825,7 +849,7 @@ export function arrowClash(doc: Doc, m: Measure, r: Arrow): number {
   for (const end of ['tail', 'head'] as const) {
     const pin = r.pin?.[end];
     if (pin) for (const id of pin.on === 'atom' ? pin.ref.slice(0, 1) : pin.ref.slice(0, 2)) own.add(id);
-    else for (const id of endAtoms(doc, pushEndAt(doc, m, r[end], true))) own.add(id);
+    else for (const id of endAtoms(doc, pushEndAt(doc, m, r[end], end === 'tail'))) own.add(id);
   }
   const pts = arrowPath(r, 28);
   return pathClash(doc, m, pts.slice(1, -1), r.tail, r.head, own, r.id);

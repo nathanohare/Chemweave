@@ -94,15 +94,15 @@ export function lookFrom(doc: Doc, from: Atom | Bond | undefined): { atom: Parti
   };
 }
 
-/** An existing atom at p (within the merge distance), ignoring `except`. */
-export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>): Atom | undefined {
+/** An existing atom at p (within the merge distance), ignoring `except`, and any atom `ok` refuses (the editor passes what Lock Structures holds). */
+export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>, ok?: (atomId: number) => boolean): Atom | undefined {
   let best: Atom | undefined;
   let bd = tol;
   for (const a of doc.atomsNear(p, tol)) {
     // (a ring's middle, where a metal's hapto bond ends, is not an atom to join; nor is an atom of a
     // ChemDraw object hidden in the Selection Pane, which isn't shown and can't be picked; nor one of a
     // hidden or locked figure's structures: atomPickable)
-    if (except?.has(a.id) || a.multi || !atomPickable(doc, a.id)) continue;
+    if (except?.has(a.id) || a.multi || !atomPickable(doc, a.id) || (ok && !ok(a.id))) continue;
     const d = dist(a, p);
     if (d <= bd) { bd = d; best = a; }
   }
@@ -454,9 +454,9 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
  * Returns the new or joined atom. A bond already there takes the new order and look, unless
  * `keep` (a chain drawn along it, which leaves a double bond double).
  */
-export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6, keep = false): Atom {
+export function bondTo(doc: Doc, from: Atom, p: Vec, order = 1, display: BondDisplay = 'solid', z = 6, keep = false, ok?: (atomId: number) => boolean): Atom {
   const L = bondLength(doc, from);
-  const hit = atomAt(doc, p, L * MERGE_FRACTION, new Set([from.id]));
+  const hit = atomAt(doc, p, L * MERGE_FRACTION, new Set([from.id]), ok);
   const look = lookFrom(doc, from);
   const to = hit ?? doc.addAtom(p.x, p.y, z, look.atom);
   const ex = doc.bondBetween(from.id, to.id);

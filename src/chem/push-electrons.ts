@@ -11,11 +11,12 @@ import type { Arrow, Atom, Doc, Shape } from '../model';
 import { Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
+import { maxOf } from '../io/min-max';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
-import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
+import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolPin, symbolShown, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
@@ -73,7 +74,7 @@ export function arrowEnd(doc: Doc, m: Measure, r: Arrow, which: 'tail' | 'head')
     return b ? { kind: 'bond', id: b.id } : { kind: 'gap', a1, a2 };
   }
   const p = r[which];
-  const e = pushEndAt(doc, m, p, true);
+  const e = pushEndAt(doc, m, p, which === 'tail');
   if (which === 'head') return headEnd(doc, e, p);
   const t = tailEnd(doc, e, p);
   if (t.kind !== 'pair') return t;
@@ -282,7 +283,7 @@ export function pushedAtoms(reading: PushReading): Set<number> {
 function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
   const out = new Map<number, Shape[]>();
   for (const s of doc.shapes.values()) {
-    if (!isAtomSymbol(s)) continue;
+    if (!isAtomSymbol(s) || !symbolShown(doc, s)) continue;
     const o = s.pin?.on === 'atom' && atoms.has(s.pin.ref[0]) ? s.pin.ref[0] : pairOwner(doc, s);
     if (o === null || !atoms.has(o)) continue;
     out.set(o, [...(out.get(o) ?? []), s]);
@@ -635,7 +636,9 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
     const flip: Lin = [u.x * u.x - u.y * u.y, 2 * u.x * u.y, 2 * u.x * u.y, u.y * u.y - u.x * u.x];
     const mirrored = (id: number) => add(ends[0], apply(flip, sub(placed(id), ends[0])));
     const turned = overlap(mirrored, hard) === 0 ? overlap(mirrored, soft) : null;
-    if (turned !== null && (plain === null || turned < plain)) {
+    // (a flip over the line through the first two linked atoms moves a third one: it must not leave a new bond longer than the placement without it)
+    const longest = (at: (id: number) => Vec) => maxOf(links.map(([a, b]) => dist(doc.atoms.get(a)!, at(b))));
+    if (turned !== null && (plain === null || turned < plain) && longest(mirrored) <= longest(placed) + 1e-6) {
       // (an atom drawn in perspective, a chair's or a 3-D template's, has its depth turned over too, as
       // Flip does (turnDepthsOver): mirrored on the page with its depth kept, its stereocentre would invert)
       const deep: number[] = [];
