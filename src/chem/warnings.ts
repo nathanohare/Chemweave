@@ -159,7 +159,11 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
       // writer joins it there: only the rest count on the first atom, and the later ones on theirs)
       const later = metal || a.group ? null : laterJoins(doc, a, ext, ext !== bonds);
       const headExt = later ? Math.max(0, ext - later.taken) : ext;
-      const over = metal || a.group ? [] : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? [])];
+      // (on a metal's label, only hydrogens written on its first atom past a main-group metal's highest
+      // valence: SnH3 on two carbons, SnH5, which the engine can't take as written; a ligand count is not checked)
+      const over = a.group ? [] : metal
+        ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
+        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? [])];
       if (over.length) {
         const o = over[0];
         const charge = maxValence(o.z, a.charge) === o.max ? a.charge : 0;

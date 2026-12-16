@@ -393,14 +393,26 @@ function statedValence(ga: { z: number; hCount?: number; charge: number }, used:
  * Undefined for any other label, for a count the rule already gives
  * or one above it, and beside a 1½ or partial bond, where the count depends on the ring.
  */
-export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>): number | undefined {
+export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>, kekule?: ReadonlyMap<number, number>): number | undefined {
   const shown = labelHydrogens(label, z);
   if (shown === null || z === 1) return undefined;
   // (tin, lead, aluminium: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
+  // (a 1½ bond counts as the file writes it, `kekule`: single or double, or aromatic, 1½, so an SnH2
+  // between two 1½ bonds keeps its hydrogens)
   if (STATED_H(z) && shown) {
-    const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => b.order);
-    if (orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
+    const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id))
+      .map((b) => (b.order === 1.5 ? kekule?.get(b.id) ?? 1.5 : b.order));
+    if (orders.some((o) => o !== 1 && o !== 1.5 && o !== 2 && o !== 3)) return undefined;
     return statedValence({ z, hCount: shown, charge }, orders.reduce((t, o) => t + o, 0));
+  }
+  // (a bare Pb or Al on a structure shows no hydrogens, as a bare Sn: its bonds only, Me3Pb not Me3PbH)
+  if (STATED_H(z) && shown === 0 && maxValence(z, charge) !== undefined) {
+    const self = doc.atoms.get(id);
+    if (self?.fileLabel && self.hByRule) return undefined;
+    const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => b.order);
+    if (!orders.length || orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
+    const own = orders.reduce((t, o) => t + o, 0);
+    return own > maxValence(z, charge)! ? undefined : own;
   }
   if (!hasImplicitH(z)) return undefined;
   // (a ChemDraw file's label with no hydrogen count of its own: its hydrogens are the rule's, as ChemDraw reads it)
@@ -1050,7 +1062,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // double bond may have changed)
     const inHapto = hv === undefined && g.atoms.length === 1 && a.label !== SYMBOLS[a.z] && (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
     const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
-    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule) : undefined;
+    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
@@ -1230,6 +1242,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (pick.b === k) [pick.a, pick.b] = [k, pick.a];
     pick.stereo = a.hDot === 'dot' ? 6 : 1;
   }
+  if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups);
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
@@ -1384,6 +1397,45 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
   const turn = Math.atan2(away.y, away.x) - Math.atan2(pos[0].y - pos[n].y, pos[0].x - pos[n].x);
   const c = Math.cos(turn), s = Math.sin(turn);
   return pos.slice(0, n).map((p) => { const dx = p.x - pos[0].x, dy = p.y - pos[0].y; return { x: x0 + dx * c - dy * s, y: y0 + dx * s + dy * c }; });
+}
+
+/**
+ * A file's metal hydride in a label that also has coordination bonds to the metal (the H of
+ * HCo(CO)4, RuH2(PPh3)4 or PtHCl(PPh3)2): its hydrogens are written as atoms of the label's group,
+ * not as the metal's valence. Readers count a coordination bond toward the valence of the atom it
+ * goes to or not (RDKit does, this program's reader doesn't), so a valence alone loses the
+ * hydrogens in one of them; hydrogen atoms read the same in every reader, and inside the label's superatom group they come back as the label. (A
+ * one-atom label, PtH with a dative bond drawn to it, has no group and keeps its valence: a group
+ * of one atom reads back as a label on a carbon.)
+ */
+function hydridesAsAtoms(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], sgroups: MSgroup[]): void {
+  const n = atoms.length;
+  for (let i = 0; i < n; i++) {
+    const t = atoms[i];
+    const z = elementNumber(t.sym);
+    // (a transition metal: a main-group one, Sn or Al, has a highest valence the hydrogens and the
+    // coordination bond together would pass in a reader that counts it)
+    if (t.val === undefined || z === undefined || z === 1 || hasImplicitH(z) || maxValence(z) !== undefined) continue;
+    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    if (!mine.some((b) => b.order === 9 && b.b === i)) continue;
+    const used = mine.reduce((s, b) => s + (b.order === 9 || b.order === 10 ? 0 : b.order === 4 ? 1.5 : b.order), 0);
+    const h = Math.round(t.val - used);
+    // (at most eight, as the molfile reader takes)
+    if (h <= 0 || h > 8) continue;
+    const sg = sgroups.find((g) => g.atoms.includes(i));
+    if (!sg) continue;
+    const { val: _val, ...rest } = t;
+    atoms[i] = rest;
+    // bounded: h is at most 8
+    for (let k = 0; k < h; k++) {
+      const ang = Math.PI / 4 + (k * 2 * Math.PI) / Math.max(h, 4);
+      sg.atoms.push(atoms.length);
+      inLabel.push(atoms.length);
+      bonds.push({ a: i, b: atoms.length, order: 1, stereo: 0 });
+      atoms.push({ sym: 'H', x: t.x + 0.6 * Math.cos(ang), y: t.y + 0.6 * Math.sin(ang), charge: 0, iso: 0 });
+      map.push(-1);
+    }
+  }
 }
 
 /**
