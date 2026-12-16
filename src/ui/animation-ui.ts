@@ -10,7 +10,8 @@ import { foldIntoInfo } from './info-tip';
 import type { Doc } from '../model';
 import type { Deck } from '../deck/deck';
 import type { Selection } from '../editor/editor';
-import { selectionBox, POINTS } from '../editor/arrange';
+import { selectionBox } from '../editor/arrange';
+import { plainMeasure } from '../chem/reaction';
 import {
   TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
   mainAnims, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
@@ -913,11 +914,14 @@ export class AnimationUI {
     const size = this.hooks.deck()?.size ?? { w: 960, h: 540 };
     const held = new Map<Part, { x: number; y: number }>();
     const pickedNow = this.current();
+    // (text measured as it is laid out, as the show measures it: a text box's path starts from its
+    // middle, not from its corner)
+    const m = plainMeasure(doc);
     ctx.save();
     for (const [ai, a] of anims.entries()) {
       if (a.effect !== 'path') continue;
       const p = partOf(parts, a.target);
-      const b = p && selectionBox(doc, p.sel, POINTS);
+      const b = p && selectionBox(doc, p.sel, m);
       if (!p || !b) continue;
       const o = held.get(p) ?? { x: 0, y: 0 };
       const cx = (b.x1 + b.x2) / 2 + o.x, cy = (b.y1 + b.y2) / 2 + o.y;
@@ -943,7 +947,7 @@ export class AnimationUI {
     ctx.save();
     ctx.font = `${11 * k}px system-ui, sans-serif`;
     for (const [p, l] of labels) {
-      const b = selectionBox(doc, p.sel, POINTS);
+      const b = selectionBox(doc, p.sel, m);
       if (!b) continue;
       const text = l.join(', ');
       const w = ctx.measureText(text).width + 8 * k, h = 15 * k;

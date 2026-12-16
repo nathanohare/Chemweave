@@ -6997,7 +6997,7 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
   anchor: () => {
     const s = editor.sel;
-    const b = s.atoms.size + s.captions.size + s.arrows.size + s.shapes.size ? selectionBox(doc, s, POINTS) : null;
+    const b = s.atoms.size + s.captions.size + s.arrows.size + s.shapes.size ? selectionBox(doc, s, plainMeasure(doc)) : null;
     return b ? { x: b.x2 + 4, y: b.y1 } : null;
   },
   view: () => renderer.view,
