@@ -531,12 +531,15 @@ export function deleteRow(t: TableData, r: number): TableData {
   return shifted({ ...t, rows, head: r < t.head ? t.head - 1 : t.head, ...rowHeights(t, (h) => h.splice(r, 1)) }, t, { axis: 'row', at: r, delta: -1, keep: new Set(t.cols.map((_, c) => c).filter((c) => { const o = coveringCell(t, r, c); return o.r === r && o.c === c && rowSpanOf(t, r, c) > 1; })) });
 }
 
-/** Each column's alignment as drawn: the table's own, else the first column left and the others centred. */
-function defaultAligns(t: TableData): Justify[] {
-  return t.cols.map((_, k) => t.align?.[k] ?? (k === 0 ? 'left' : 'center'));
+/**
+ * Each column's alignment as drawn: the table's own, else the first column left and the others `rest`
+ * (centred in a drawing's table; a Document's table is left, as its cells show it: docCellAlign).
+ */
+function defaultAligns(t: TableData, rest: Justify = 'center'): Justify[] {
+  return t.cols.map((_, k) => t.align?.[k] ?? (k === 0 ? 'left' : rest));
 }
 
-export function insertColumn(t: TableData, at: number, width = t.cols[Math.max(0, Math.min(at, t.cols.length - 1))] ?? 60): TableData {
+export function insertColumn(t: TableData, at: number, width = t.cols[Math.max(0, Math.min(at, t.cols.length - 1))] ?? 60, rest: Justify = 'center'): TableData {
   const cols = [...t.cols];
   cols.splice(at, 0, width);
   const rows = t.rows.map((row) => {
@@ -551,12 +554,12 @@ export function insertColumn(t: TableData, at: number, width = t.cols[Math.max(0
   });
   // (column alignments not set yet are the defaults, the first column left and the rest centred: written out
   // first, or the old first column would move to the second place and change from left to centred)
-  const align = defaultAligns(t);
-  align.splice(at, 0, 'center');
+  const align = defaultAligns(t, rest);
+  align.splice(at, 0, rest);
   return shifted({ ...t, cols, rows, align }, t, { axis: 'col', at, delta: 1 });
 }
 
-export function deleteColumn(t: TableData, c: number): TableData {
+export function deleteColumn(t: TableData, c: number, rest: Justify = 'center'): TableData {
   if (t.cols.length <= 1) return t;
   const rows = t.rows.map((row) => {
     const out = [...row];
@@ -570,7 +573,7 @@ export function deleteColumn(t: TableData, c: number): TableData {
     out.splice(c, 1);
     return out.map((cell) => (cell.span === undefined && cell.rowSpan === undefined ? cell : tidySpan(cell)));
   });
-  const align = defaultAligns(t).filter((_, k) => k !== c);
+  const align = defaultAligns(t, rest).filter((_, k) => k !== c);
   return shifted({ ...t, cols: t.cols.filter((_, k) => k !== c), rows, align }, t, { axis: 'col', at: c, delta: -1, keep: new Set(t.rows.map((_, r) => r).filter((r) => (t.rows[r][c]?.span ?? 1) > 1 && !isCovered(t, r, c))) });
 }
 
@@ -691,8 +694,8 @@ export function setColumnWidth(t: TableData, c: number, w: number): TableData {
   return { ...t, cols };
 }
 
-export function setColumnAlign(t: TableData, c: number, a: Justify): TableData {
-  const align = t.cols.map((_, k) => t.align?.[k] ?? (k === 0 ? 'left' : 'center'));
+export function setColumnAlign(t: TableData, c: number, a: Justify, rest: Justify = 'center'): TableData {
+  const align = defaultAligns(t, rest);
   align[c] = a;
   // the cells of the column take it too
   const rows = t.rows.map((row) => row.map((cell, k) => {

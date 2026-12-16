@@ -19,7 +19,7 @@ import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx } from './picture-xml';
-import { DEFAULT_MARGINS, builtInStyle, type TableStyleDef } from '../document/table-styles';
+import { DEFAULT_MARGINS, builtInStyle, resolveTable, type TableStyleDef } from '../document/table-styles';
 import { keepDirectBorders, readBorder, readBorders, readLook as readTableLook, readMargins, readRowHeight, readTableFloat, readTableStyle, readTableWidth, sameStyle, styleIsRich } from './docx-table-styles';
 import { cleanBorders } from '../document/para-borders';
 import { gradFirst, gradientOk } from './docx-write';
@@ -30,7 +30,7 @@ import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { drawingInEmf } from '../render/emf';
-import { BULLETS, BULLET_LIBRARY, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, type NumFormat } from '../text/paragraphs';
+import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
 import { documentMeasure } from '../text/font-measure';
@@ -49,7 +49,7 @@ import { coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin,
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
-import { wordTablePrint, chartPrintMatches } from './native-print';
+import { wordTablePrintMatches, chartPrintMatches } from './native-print';
 import { citationNumbers, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
 import { retypedDiagram } from '../design/diagrams';
@@ -557,6 +557,32 @@ class DocxReader {
   private a(el: Element | null | undefined, name = 'val'): string | null {
     if (!el) return null;
     return el.getAttributeNS(this.W, name) ?? el.getAttribute('w:' + name);
+  }
+
+  /**
+   * The colour a shading element (w:shd) fills with, as six hex digits, or null: its theme colour
+   * (w:themeFill, with w:themeFillTint or w:themeFillShade: ECMA-376 Part 1, 17.3.4, which wins over
+   * w:fill when given) from the document's theme, else w:fill. The tint and shade are worked as
+   * DrawingML's, which Word's own colours agree with closely; Word writes w:fill beside them as well.
+   */
+  private shadeFill(shd: Element | null | undefined): string | null {
+    if (!shd) return null;
+    const ok = (v: string | null | undefined) => (v && /^[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
+    const tf = this.a(shd, 'themeFill');
+    if (tf) {
+      const theme = (this.chartTheme ??= themeColorsOf(this.pkg, this.main));
+      const name = ({ dark1: 'dk1', light1: 'lt1', dark2: 'dk2', light2: 'lt2', text1: 'dk1', background1: 'lt1', text2: 'dk2', background2: 'lt2', hyperlink: 'hlink', followedHyperlink: 'folHlink' } as Record<string, string>)[tf] ?? tf;
+      const base = ok(theme?.[name]);
+      if (base) {
+        const mods: { localName: string; getAttribute(n: string): string | null }[] = [];
+        for (const [attr, op] of [['themeFillTint', 'tint'], ['themeFillShade', 'shade']] as const) {
+          const v = this.a(shd, attr);
+          if (v && /^[0-9a-f]{1,2}$/i.test(v)) mods.push({ localName: op, getAttribute: () => String(Math.round((parseInt(v, 16) / 255) * 100000)) });
+        }
+        return applyColorMods(base, mods).toLowerCase().replace(/^#/, '');
+      }
+    }
+    return ok(this.a(shd, 'fill'));
   }
 
   /** A switch (bold, keep with next): on unless it says 0, false or off. */
@@ -1855,7 +1881,7 @@ class DocxReader {
         else if (sc) scheme = sc;
       } else {
         const b = SYMBOL_BULLETS[level.text] ?? level.text;
-        if (b !== BULLETS[ilvl % BULLETS.length] && BULLET_LIBRARY.includes(b)) bullet = b;
+        if (b !== defaultBullet(ilvl) && BULLET_LIBRARY.includes(b)) bullet = b;
       }
     }
     // a paragraph that carries on the list item above (Shift+Enter), as written here: our hidden
@@ -3300,6 +3326,7 @@ class DocxReader {
     const rh = at >= 0 ? this.stack.splice(at, 1)[0].rh : null;
     const g = this.newGroup();
     const pics = groupPictures(group);
+    const members = pics.found.length + pics.shapes.length + 1;
     if (pics.skipped) this.warn('shapes');
     // (written back as one group while its pictures stay together in this paragraph: audit G2-14)
     const root = groupSpace(kid(group, 'grpSpPr', 'xfrm'));
@@ -3310,11 +3337,11 @@ class DocxReader {
     const gt = xfrmTurn(kid(group, 'grpSpPr', 'xfrm'));
     const turned = !!(gt.rot || gt.flipH || gt.flipV);
     const a = ((gt.rot ?? 0) * Math.PI) / 180;
-    for (const found of pics.found) {
+    const onePicture = (found: (typeof pics.found)[number]): void => {
       const { pic, w, h } = found;
       let { x, y } = found;
       const size = { w: round(w * kx), h: round(h * ky) };
-      if (size.w <= 0 || size.h <= 0) continue;
+      if (size.w <= 0 || size.h <= 0) return;
       if (turned) {
         let dx = (x + w / 2) * kx - shown.w / 2, dy = (y + h / 2) * ky - shown.h / 2;
         if (gt.flipH) dx = -dx;
@@ -3335,16 +3362,19 @@ class DocxReader {
       delete fl.align;
       const fx = box.localName === 'anchor' ? effectBeyond(box, look ?? undefined) : null;
       if (fx) fl.effect = fx;
-      if (rh !== null) this.stack.push({ fl, rh });
+      // (each member just above the one before it in the group's drawing order, between the group's place in the stack and the next figure's: a picture in front of a shape stays in front)
+      if (rh !== null) this.stack.push({ fl, rh: rh + found.order / members });
       const pr = kid(pic, 'nvPicPr', 'cNvPr');
       const pane = this.paneOf(pr, box);
       if (pane.name) fl.name = pane.name;
+      // (hidden in the Selection Pane on its own cNvPr, besides the group's: ECMA-376 Part 1, DrawingML cNvPr hidden)
+      if (pane.hidden) fl.hidden = true;
       const descr = pr?.getAttribute('descr')?.trim() ?? '';
       const name = this.model?.floats?.[Number(pr?.getAttribute('id'))]?.was ?? pr?.getAttribute('name') ?? '';
       this.wordPicture(pic, name, descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
-    }
+    };
     let left = false;
-    for (const found of pics.shapes) {
+    const oneShape = (found: (typeof pics.shapes)[number]): void => {
       const { sp, x, y, w, h } = found;
       const size = { w: round(w * kx), h: round(h * ky) };
       // where it goes in the group, in points (worked out in points, so a group with no height or width, all its
@@ -3359,7 +3389,7 @@ class DocxReader {
         at = { x: cx - (w * kx) / 2, y: cy - (h * ky) / 2 };
       }
       // (a straight line or connector may have no width or no height: read as a line still)
-      if (size.w < 0 || size.h < 0 || (size.w <= 0 && size.h <= 0)) { left = true; continue; }
+      if (size.w < 0 || size.h < 0 || (size.w <= 0 && size.h <= 0)) { left = true; return; }
       const place = (look: FigureLook | null): Float => {
         const [pl, pt] = lookExtent(look ?? undefined);
         const fl: Float = { ...base, x: round(base.x + at.x - pl), y: round(base.y + at.y - pt), group: g };
@@ -3368,11 +3398,21 @@ class DocxReader {
         delete fl.align;
         const fx = box.localName === 'anchor' ? effectBeyond(box, look ?? undefined) : null;
         if (fx) fl.effect = fx;
-        if (rh !== null) this.stack.push({ fl, rh });
+        // (hidden in the Selection Pane on the shape's own wps:cNvPr, besides the group's: as a picture's above)
+        if (yes(kid(sp, 'cNvPr')?.getAttribute('hidden') ?? null)) fl.hidden = true;
+        if (rh !== null) this.stack.push({ fl, rh: rh + found.order / members });
         return fl;
       };
       // (the name '' so a shape named Shape 3 in the group isn't taken for this file's own Shape 3)
       if (!this.wordShape(sp, '', size, place, r, ctx, true, turned ? gt : undefined)) left = true;
+    };
+    // (pictures and shapes in the order the group draws them: in an inline group, which has no place in the stack, the order they are put in the text is what puts one in front of another)
+    if (rh === null) {
+      const inOrder = [...pics.found.map((f) => ({ at: f.order, run: () => onePicture(f) })), ...pics.shapes.map((f) => ({ at: f.order, run: () => oneShape(f) }))].sort((x, y) => x.at - y.at);
+      for (const m of inOrder) m.run();
+    } else {
+      for (const f of pics.found) onePicture(f);
+      for (const f of pics.shapes) oneShape(f);
     }
     if (left && !pics.skipped) this.warn('shapes');
   }
@@ -3659,8 +3699,8 @@ class DocxReader {
         const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
-        const shd = kid(tcPr, 'shd')?.getAttributeNS(W_NS, 'fill');
-        row.push({ cell: vmerge ? { runs: [] } : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd && /^[0-9a-f]{6}$/i.test(shd) ? { fill: `#${shd.toLowerCase()}` } : {}) });
+        const shd = this.shadeFill(kid(tcPr, 'shd'));
+        row.push({ cell: vmerge ? { runs: [] } : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd ? { fill: `#${shd}` } : {}) });
       }
       grid.push(row);
     }
@@ -3755,7 +3795,7 @@ class DocxReader {
       // print only): Word's text and lines in our table
       // (and content controls put round its text in Word, which the table as made here hasn't, #758)
       const controlled = table.rows.some((row) => row.some((c) => c.runs.some((r) => r.cc) || c.paras?.some((p) => p.cc)));
-      const printed = typeof mine.pr === 'string' && mine.pr !== wordTablePrint(tbl);
+      const printed = typeof mine.pr === 'string' && !wordTablePrintMatches(mine.pr, tbl);
       if ((controlled || printed) && final.rows.length === table.rows.length && final.cols.length === table.cols.length) {
         final.rows = final.rows.map((row, ri) => row.map((c, ci) => {
           const theirs = table.rows[ri][ci];
@@ -3789,7 +3829,7 @@ class DocxReader {
     const np = mergeP(this.docDefaults.p, this.chain('paragraph', this.defaultPara).p);
     this.used.add(this.defaultPara);
     this.out.push({
-      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: np.before, spaceAfter: np.after, ...carry, marks: this.tableMarks(carry.marks), section: carry.section ?? this.takeBreak() }),
+      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: np.before, spaceAfter: np.after, ...carry, marks: this.tableMarks(carry.marks), section: carry.section ?? this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) }),
       runs: ctx.pieces[0].runs, mark: this.runStyle(normal), style: 'Normal', contextual: false, table: true, ...this.takeCellNums(),
     });
   }
@@ -3820,7 +3860,7 @@ class DocxReader {
     }
     const ours = builtInStyle(id);
     if (!chain.length) return ours && styleIsRich(ours) ? id : null;
-    const def = readTableStyle(id, name, chain, this.a.bind(this), this.on.bind(this));
+    const def = readTableStyle(id, name, chain, this.a.bind(this), this.on.bind(this), (shd) => this.shadeFill(shd));
     if (!styleIsRich(def) && !Object.values(def.parts.whole?.borders ?? {}).some((b) => b && b.style !== 'none')) return null;
     if (!(ours && sameStyle(ours, def))) this.tableStyles[id] = def;
     return id;
@@ -3862,7 +3902,7 @@ class DocxReader {
     // (Word's tables have at most 63 columns; one saved here, whose file has this program's own part,
     // as wide as its grid, which sets out each of its columns)
     const most = tableColumnLimit(!!this.model, cols.length);
-    type Cell = { cell: TableCell; span: number; borders: Element | null; vm: 'restart' | 'continue' | null };
+    type Cell = { cell: TableCell; span: number; borders: Element | null; vm: 'restart' | 'continue' | null; /** The table's own shading (w:tblPr/w:shd), which a cell with no fill of its own and none from the table's style takes. */ tfill?: string };
     const grid: Cell[][] = [];
     // heading rows: Repeat Header Rows on, or off as this program writes heading rows that don't repeat
     let head = 0, counting = true;
@@ -3904,17 +3944,21 @@ class DocxReader {
           const outerRoom = this.cellRoom;
           if (room && room > 0) this.cellRoom = room;
           let cell: TableCell;
-          const fill = this.a(kid(tcPr, 'shd'), 'fill');
+          // (the cell's own shading, else its row's exception (w:tblPrEx/w:shd), which are drawn over the table's style; the table's own
+          // (w:tblPr/w:shd) is drawn under the cells (ECMA-376 Part 1, Table Shading and Table Style Conditional Formatting: the table is drawn first, the style over it, the cell last), so it only fills a cell the style gives no fill: tfill, below)
+          const own = this.shadeFill(kid(tcPr, 'shd')) ?? this.shadeFill(kid(kid(tr, 'tblPrEx'), 'shd'));
+          const tableFill = own ? null : this.shadeFill(kid(tblPr, 'shd'));
+          const fill = own ?? tableFill;
           // (a cell with a color under its paragraphs, its own or its table style's: white paragraph shading in it shows)
           const outerShaded = this.cellShaded;
-          this.cellShaded = outerShaded || styleShades || (!!fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toLowerCase() !== 'ffffff');
+          this.cellShaded = outerShaded || styleShades || (!!fill && fill !== 'ffffff');
           try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; this.cellShaded = outerShaded; }
-          if (fill && /^[0-9a-f]{6}$/i.test(fill) && (fill.toLowerCase() !== 'ffffff' || styleShades || outerShaded)) cell.fill = `#${fill.toLowerCase()}`;
+          if (own && (own !== 'ffffff' || styleShades || outerShaded)) cell.fill = `#${own}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;
           const mar = readMargins(kid(tcPr, 'tcMar'), this.a.bind(this));
           if (vm !== 'continue' && Object.keys(mar).length) cell.pad = mar;
-          row.push({ cell, span, borders: kid(tcPr, 'tcBorders'), vm });
+          row.push({ cell, span, borders: kid(tcPr, 'tcBorders'), vm, ...(tableFill && vm !== 'continue' && (tableFill !== 'ffffff' || styleShades) ? { tfill: tableFill } : {}) });
         }
         grid.push(row);
       }
@@ -3936,6 +3980,8 @@ class DocxReader {
     // (a merge carries on only in a cell starting in its column and as wide as its first cell, as
     // the drawn-table reader reads them: another is no part of it, and the merge ends there)
     const open = new Map<number, { cell: TableCell; span: number }>();
+    // the cells the table's own shading (w:tblPr/w:shd) is for if its style gives them none
+    const tableShade: { r: number; c: number; fill: string }[] = [];
     // each cell's own lines, where it sits in the table (a merged cell's from each of its rows)
     const own: (CellBorders | undefined)[][] = [];
     for (const row of grid) {
@@ -3955,6 +4001,7 @@ class DocxReader {
         if (top) top.rowSpan = (top.rowSpan ?? 1) + 1;
         else for (const [k, o] of [...open]) if (k < at + c.span && k + o.span > at) open.delete(k);
         const cell = top ? { runs: [] } : c.span > 1 ? { ...c.cell, span: Math.min(c.span, cols.length - at) } : c.cell;
+        if (c.tfill && !top) tableShade.push({ r: table.rows.length, c: at, fill: c.tfill });
         out.push(cell);
         if (c.vm === 'restart') open.set(at, { cell, span: c.span });
         for (let k = 1; k < c.span && out.length < cols.length; k++) out.push({ runs: [] });
@@ -4005,6 +4052,14 @@ class DocxReader {
       // a table with no style keeps its Table Style Options for when it gets one (all off: none of its own)
       table.look = look;
     }
+    // the table's own shading (w:tblPr/w:shd) is under the cells: a cell with no fill of its own gets it only where its style (the header row's, a band's) gives none
+    if (tableShade.length) {
+      const drawn = resolveTable(table, this.tableStyles).fill;
+      for (const t of tableShade) {
+        const cell = table.rows[t.r]?.[t.c];
+        if (cell && !cell.fill && !drawn[t.r]?.[t.c]) cell.fill = `#${t.fill}`;
+      }
+    }
     // heading rows that only look like headings (no Repeat Header Rows in Word): not repeated when saved either
     if (!head && table.head) table.noRepeat = true;
     if (heights.some(Boolean)) table.rowH = heights;
@@ -4049,7 +4104,7 @@ class DocxReader {
     this.emitObject(ctx, { kind: 'table', table }, normal);
     this.used.add(this.defaultPara);
     this.out.push({
-      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: 0, spaceAfter: 0, marks: this.tableMarks(), section: this.takeBreak() }),
+      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: 0, spaceAfter: 0, marks: this.tableMarks(), section: this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) }),
       runs: ctx.pieces[0].runs, mark: this.runStyle(normal), style: 'Normal', contextual: false, table: true, ...this.takeCellNums(),
     });
     this.cellNums = outerNums;
@@ -4431,6 +4486,8 @@ class DocxReader {
               break;
             }
             case 'drawing': case 'object': rich = true; break;
+            // a tracked insertion or deletion (ECMA-376 Part 1, 17.13.5.18 ins, 17.13.5.14 del): the three places hold plain text only, so the header is kept as Word's paragraphs, where the change shows
+            case 'ins': case 'del': case 'moveFrom': case 'moveTo': rich = true; visit(c); break;
             default: visit(c);
           }
         }
@@ -4902,10 +4959,12 @@ function groupSpace(xf: Element | null): { off: { x: number; y: number }; ext: {
  * own units (EMU, from its top left), and its shapes and text boxes (wps:wsp) placed the same way.
  * `skipped`: anything else was in it (a chart, ink, a graphic frame).
  */
-export function groupPictures(group: Element): { found: { pic: Element; x: number; y: number; w: number; h: number }[]; shapes: { sp: Element; x: number; y: number; w: number; h: number }[]; skipped: boolean } {
-  const found: { pic: Element; x: number; y: number; w: number; h: number }[] = [];
-  const shapes: { sp: Element; x: number; y: number; w: number; h: number }[] = [];
+export function groupPictures(group: Element): { found: { pic: Element; x: number; y: number; w: number; h: number; order: number }[]; shapes: { sp: Element; x: number; y: number; w: number; h: number; order: number }[]; skipped: boolean } {
+  const found: { pic: Element; x: number; y: number; w: number; h: number; order: number }[] = [];
+  const shapes: { sp: Element; x: number; y: number; w: number; h: number; order: number }[] = [];
   let skipped = false;
+  // each picture's and shape's place in the group's drawing order (the order of its children: a later one is in front of an earlier one)
+  let order = 0;
   // a point in a group's children's units to the outer group's (an affine map per axis: v·k + d)
   type Map1 = { kx: number; dx: number; ky: number; dy: number };
   const walk = (g: Element, sp: ReturnType<typeof groupSpace>, outer: Map1, depth: number) => {
@@ -4924,8 +4983,8 @@ export function groupPictures(group: Element): { found: { pic: Element; x: numbe
         const x = emuOf(off?.getAttribute('x')) || 0, y = emuOf(off?.getAttribute('y')) || 0;
         const w = emuOf(ext?.getAttribute('cx')) || 0, h = emuOf(ext?.getAttribute('cy')) || 0;
         const at = { x: x * m.kx + m.dx, y: y * m.ky + m.dy, w: w * m.kx, h: h * m.ky };
-        if (n === 'pic') found.push({ pic: c, ...at });
-        else shapes.push({ sp: c, ...at });
+        if (n === 'pic') found.push({ pic: c, ...at, order: order++ });
+        else shapes.push({ sp: c, ...at, order: order++ });
       } else if (n === 'grpSp' && depth < 20) walk(c, groupSpace(kid(c, 'grpSpPr', 'xfrm')), m, depth + 1);
       else skipped = true;
     }

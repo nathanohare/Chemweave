@@ -199,6 +199,8 @@ export function patchParas(paras: ParaStyle[], first: number, last: number, patc
 
 /** Bullets for each level, as PowerPoint and Word use them. All can be saved for ChemDraw. */
 export const BULLETS = ['•', '–', '•', '–', '»'];
+/** The bullet a list level shows when the paragraph names none (levels 0 to 8; a level out of that range is read as the nearest). */
+export function defaultBullet(level: number): string { return BULLETS[Math.max(0, Math.min(8, level)) % BULLETS.length]; }
 
 /** How a level's numbers are written, by Word's names. */
 export type NumFormat = 'decimal' | 'lowerLetter' | 'upperLetter' | 'lowerRoman' | 'upperRoman';
