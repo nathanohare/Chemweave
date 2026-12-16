@@ -13,7 +13,7 @@ import { MOST_UNPACKED } from './inflate-capped';
 import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
 import type { Measure, Selection } from '../editor/arrange';
 import { fillFrameMembers } from '../editor/frames';
-import { followIds, READING_IDS, remapField, REF_FIELDS, type RefKind } from './remap-refs';
+import { followIds, READING_IDS, remapField, REF_FIELDS, wellFormedField, type RefKind } from './remap-refs';
 import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
@@ -80,8 +80,7 @@ import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
 import { GROUP_LIMIT, groupNumberSource, newGroupNumber } from '../group-numbers';
-import { depthCentres } from '../chem/ring-views';
-import { possibleStereocentres, stereoAnchor, stereoSense } from '../chem/stereo';
+import { chiralShown } from '../chem/shown-configuration';
 import { plainMeasure } from '../chem/reaction';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
@@ -191,36 +190,6 @@ const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', '
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
 const BOX_WARNING = 'Some shapes and pictures had a position or size that could not be read, and were put in a default place and size.';
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
-
-/** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
-function chiralShown(doc: Doc, before: number): boolean {
-  for (const b of doc.bonds.values()) {
-    if (b.a1 < before || b.a2 < before) continue;
-    // (only on a single bond, or a 1½ one the molfile writer writes single: a wedge on a double bond says nothing of a configuration, stereoSense)
-    if ((b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') && stereoSense(b) !== null) return true;
-  }
-  // (a plain bold or dashed bond is a line weight, unless the engine reads it for a centre: a
-  // Haworth ring's front edge, #321 on #1148)
-  let centres: Set<number> | null = null;
-  for (const b of doc.bonds.values()) {
-    if (b.a1 < before || b.a2 < before || (b.display !== 'bold' && b.display !== 'dash')) continue;
-    const at = stereoAnchor(doc, b);
-    if (at === null) continue;
-    centres ??= possibleStereocentres(doc, [...doc.atoms.keys()].filter((id) => id >= before));
-    if (centres.has(at)) return true;
-  }
-  for (const a of doc.atoms.values()) if (a.id >= before && a.hDot) return true;
-  // (or by a ring drawn in perspective: a chair's configuration is in its shape and depths, its
-  // bonds plain, #321 on #1148)
-  const seen = new Set<number>();
-  for (const a of doc.atoms.values()) {
-    if (a.id < before || seen.has(a.id)) continue;
-    const f = doc.fragmentOf(a.id);
-    for (const x of f) seen.add(x);
-    if (f.size >= 6 && depthCentres(doc, f).size) return true;
-  }
-  return false;
-}
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
 function boxOf(xfrmEl: Element | null, t: Xf, onBad?: () => void): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
@@ -4413,22 +4382,29 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   let list: unknown;
   try { list = JSON.parse(tag); } catch { return; }
   if (!Array.isArray(list)) return;
-  const idOf = (k: RefKind, id: number) => saved[k]?.get(id);
+  // (only the kinds of thing there are: a damaged tag naming 'constructor' or another name every
+  // object has is skipped, not read as one)
+  const idOf = (k: RefKind, id: number) => (Object.hasOwn(saved, k) ? saved[k].get(id) : undefined);
   for (const e of list as { k?: unknown; id?: unknown; f?: unknown }[]) {
-    if (!e || typeof e !== 'object' || typeof e.id !== 'number' || typeof e.k !== 'string' || !(e.k in REF_FIELDS) || !e.f || typeof e.f !== 'object') continue;
+    if (!e || typeof e !== 'object' || typeof e.id !== 'number' || typeof e.k !== 'string' || !Object.hasOwn(REF_FIELDS, e.k) || !e.f || typeof e.f !== 'object') continue;
     const k = e.k as RefKind;
     const id = idOf(k, e.id);
     if (id === undefined) continue;
-    const patch: Record<string, unknown> = {};
-    for (const [f, v] of Object.entries(e.f as Record<string, unknown>)) {
-      if (!REF_FIELDS[k].includes(f)) continue;
-      // (what is gone, deleted in PowerPoint, drops out: a frame keeps the members still there)
-      // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
-      // which something new on the slide can have by now)
-      patch[f] = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
-    }
-    if (!Object.keys(patch).length) continue;
-    if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);
+    // (an entry that still can't be read, whatever is damaged in it, is skipped: the rest of the slide is read)
+    try {
+      const patch: Record<string, unknown> = {};
+      for (const [f, v] of Object.entries(e.f as Record<string, unknown>)) {
+        // (a field of the wrong type, in a damaged file, names nothing: the thing keeps what it has,
+        // such as the reaction step its step tag gave it)
+        if (!REF_FIELDS[k].includes(f) || !wellFormedField(k, f, v)) continue;
+        // (what is gone, deleted in PowerPoint, drops out: a frame keeps the members still there)
+        // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
+        // which something new on the slide can have by now)
+        patch[f] = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
+      }
+      if (!Object.keys(patch).length) continue;
+      if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);
+    } catch { /* skipped */ }
   }
 }
 

@@ -20,6 +20,7 @@ import { parseNoDoctype, withoutDoctype } from '../io/xml';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
+import { bracketsFor } from './cdxml-brackets';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
 export const READER_VERSION = 5;
@@ -820,7 +821,8 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
   const ser = new XMLSerializer();
   for (const f of frags) {
     try {
-      const molblock = cdxmlMol(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${ser.serializeToString(f.el)}</page></CDXML>`);
+      // (with the repeat brackets round its atoms, which are kept beside the fragment, not in it)
+      const molblock = cdxmlMol(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${[f.el, ...bracketsFor([f.el], root)].map((e) => ser.serializeToString(e)).join('')}</page></CDXML>`);
       if (!molblock) continue;
       const smi = await toSmiles(molblock);
       if (smi) out.set(f.id, smi);
@@ -833,10 +835,17 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
 let cdxmlMol: ((cdxml: string) => string | null) | null = null;
 export async function loadCdxmlReader(): Promise<void> {
   if (cdxmlMol) return;
-  const [{ readCdxml: read }, { toMolfile }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile')]);
+  const [{ readCdxml: read }, { toMolfile }, { repeatGroups }, { drawingMolfileToKeep }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile'), import('../chem/polymer'), import('../io/chem-formats')]);
   cdxmlMol = (cdxml) => {
     const { doc } = read(cdxml);
     if (!doc.atoms.size) return null;
+    // (a structure with repeat brackets is kept as an SI compound drawn here is: the whole molecule,
+    // its numbered groups drawn out as multiple groups, read back as drawn, CH3–[CH2]4–CH3 as hexane
+    // and never the propane its drawn atoms alone are)
+    if (repeatGroups(doc).length) {
+      const kept = drawingMolfileToKeep(doc);
+      return toMolfile(doc, doc.atoms.keys()).unknownLabels.length ? null : kept;
+    }
     const m = toMolfile(doc, doc.atoms.keys());
     return m.unknownLabels.length ? null : m.molblock;
   };

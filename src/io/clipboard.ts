@@ -20,6 +20,7 @@ import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
+import { NOTHING_TO_COPY } from '../editor/can-run';
 import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, type TableData } from '../model';
@@ -529,7 +530,7 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
-      if (ex.generic.length) return null;
+      if (ex.generic.length || ex.repeatLeft) return null;
       // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
       let sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
       // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
@@ -550,7 +551,7 @@ async function structureSmiles(part: Doc): Promise<string | null> {
     const rxn = await reactionSmilesOf(part).catch(() => null);
     if (rxn) return rxn;
     const ex = smilesMolfile(part, part.atoms.keys());
-    return ex.generic.length ? null : (await smilesMaker(ex.molblock))?.trim() || null;
+    return ex.generic.length || ex.repeatLeft ? null : (await smilesMaker(ex.molblock))?.trim() || null;
   } catch {
     return null;
   }
@@ -682,7 +683,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   if (nativeClipboard) await fxDrawingReady(part);
   const pic = isEmpty(part) ? null : recordPicture(part);
-  if (!pic) { taken(false, true); return 'There is nothing to copy.'; }
+  if (!pic) { taken(false, true); return NOTHING_TO_COPY; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   // The drawings on the clipboard (Chemweave's formats, Embed Source, ChemDraw's copy) are the editable drawing, so they
