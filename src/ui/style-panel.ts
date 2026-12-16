@@ -804,7 +804,7 @@ export class StylePanel {
       if (!l.label.trim()) { into.append(first ? 'A level with no name' : 'a level with no name'); return; }
       richInto(mo, l.label, into);
     };
-    for (const bad of fillProblems(mo.levels).slice(0, 2)) {
+    for (const bad of fillProblems(mo.levels, mo).slice(0, 2)) {
       const w = document.createElement('p');
       w.className = 'mo-warning';
       w.setAttribute('role', 'status');
