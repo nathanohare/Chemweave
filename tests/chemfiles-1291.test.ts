@@ -8,7 +8,13 @@
 // so the formulas are H4Sn and CH6Sn. Ammonia borane is H3N→BH3 (PubChem, ammonia borane),
 // three H on the N and on the B. The 1-azaallyl anion CH2–CH–N is C2H4N⁻ (ethanimine, CH3CH=NH, PubChem,
 // ethanimine, C2H5N, less one H), so (η³-1-azaallyl)PdCl is C2H4ClNPd. CD3 is a trideuteriomethyl, its
-// three H of mass number 2 (IUPAC Red Book, 2005: D is ²H).
+// three H of mass number 2 (IUPAC Red Book, 2005: D is ²H). Stannocene is Sn(C5H5)2, C10H10Sn, tin(II)
+// with two η⁵-Cp and no hydrogen on the tin (PubChem, stannocene; Greenwood and Earnshaw, ch. 10.3).
+// Phosphine borane is H3P→BH3 (PubChem, phosphine borane): three H on the P; PH2–BH2 drawn with a
+// single bond has two on each (P and B trivalent). Dithioformate is HCS2⁻ (as formate, IUPAC Red
+// Book IR-8), so CpFe(η³-S2CH) is C6H6FeS2. An O with one single bond and nothing else is OH (O
+// divalent, IUPAC Gold Book, valence); an S, P or O between two such O, drawn with single bonds and
+// with no room for a double bond (S and O divalent, P trivalent with its methyl), leaves each O an OH.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, type Arrow } from '../src/model';
@@ -19,6 +25,7 @@ import { formulaFromJson } from '../src/chem/formula';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { bracketsAround } from '../src/objects';
+import { implicitHydrogens } from '../src/chem/elements';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -158,5 +165,201 @@ describe('a reaction arrow made plain in a CDXML file', () => {
     expect(out).not.toMatch(/<scheme /);
     const [again] = [...readCdxml(out).doc.arrows.values()];
     expect([again.kind, again.step ?? null]).toEqual(['plain', null]);
+  });
+});
+
+/** CpFe with a three-atom chain of the given elements bonded η³ to the Fe through its middle (single bonds), and the chain's atom ids. */
+const ironWithChain = (zs: [number, number, number], o: { charge?: number; methyl?: boolean; hapto?: boolean } = {}) => {
+  const d = new Doc();
+  let chain: number[] = [], fe = 0;
+  d.edit('a', () => {
+    fe = d.addAtom(0, 0, 26).id;
+    const L = d.style.bondLength;
+    const r = Array.from({ length: 5 }, (_, i) => { const t = (-90 + i * 72) * Math.PI / 180; return d.addAtom(Math.cos(t) * L * 0.85, Math.sin(t) * L * 0.34 + 30).id; });
+    r.forEach((a, i) => d.addBond(a, r[(i + 1) % 5], 1.5, 'solid', { circle: true }));
+    bondHapto(d, fe, r);
+    chain = [d.addAtom(-14, -30, zs[0]).id, d.addAtom(0, -38, zs[1], o.charge ? { charge: o.charge } : {}).id, d.addAtom(14, -30, zs[2]).id];
+    d.addBond(chain[0], chain[1], 1);
+    d.addBond(chain[1], chain[2], 1);
+    if (o.methyl) d.addBond(chain[1], d.addAtom(0, -52).id, 1);
+    if (o.hapto !== false) bondHapto(d, fe, chain);
+  });
+  return { d, chain, fe };
+};
+const hOf = (d: Doc, id: number) => { const a = d.atoms.get(id)!; return implicitHydrogens(a.z, d.valenceSum(id), a.charge); };
+
+describe('an η³ carboxylate\'s carbon', () => {
+  it('has one hydrogen, as formate\'s, drawn O–C–O with single bonds', () => {
+    const { d, chain } = ironWithChain([8, 6, 8]);
+    expect(chain.map((id) => hOf(d, id))).toEqual([0, 1, 0]);
+    expect(formulaOf(writeMolFile(d).text)).toBe('C6H6FeO2');
+  });
+});
+
+describe('an η³ chain whose O ends the molfile writer leaves as drawn', () => {
+  it('keeps each O an OH on the canvas and in CDXML: O–S–O, O–P(CH3)–O, O–O–O, a charged middle', () => {
+    for (const [zs, o] of [[[8, 16, 8], {}], [[8, 15, 8], { methyl: true }], [[8, 8, 8], {}], [[8, 7, 8], { charge: 1 }]] as const) {
+      const { d, chain } = ironWithChain(zs as unknown as [number, number, number], o);
+      expect([hOf(d, chain[0]), hOf(d, chain[2])]).toEqual([1, 1]);
+      const os = [...parse(writeCdxml(d)).getElementsByTagName('n')].filter((n) => n.getAttribute('Element') === '8' && n.getAttribute('NumHydrogens') !== null);
+      expect(os.filter((n) => n.getAttribute('NumHydrogens') === '1')).toHaveLength(2);
+    }
+  });
+});
+
+describe('an unlabelled tin with hapto bonds saved to a molfile', () => {
+  it('leaves stannocene\'s tin to the engine: C10H10Sn', () => {
+    const d = new Doc();
+    d.edit('a', () => {
+      const sn = d.addAtom(0, 0, 50).id;
+      const L = d.style.bondLength;
+      for (const dy of [-30, 30]) {
+        const r = Array.from({ length: 5 }, (_, i) => { const t = (-90 + i * 72) * Math.PI / 180; return d.addAtom(Math.cos(t) * L * 0.85, Math.sin(t) * L * 0.34 + dy).id; });
+        r.forEach((a, i) => d.addBond(a, r[(i + 1) % 5], 1.5, 'solid', { circle: true }));
+        bondHapto(d, sn, r);
+      }
+    });
+    expect([formulaOf(toMolfile(d, d.atoms.keys()).molblock), formulaOf(writeMolFile(d).text)]).toEqual(['C10H10Sn', 'C10H10Sn']);
+  });
+});
+
+describe('a hapto bond added to or taken off a chain in a CDXML file', () => {
+  it('saves each O of the chain again with its new hydrogens', () => {
+    // added: the O–C–O was drawn beside the Fe, then bonded η³ to it
+    const { d } = ironWithChain([8, 6, 8], { hapto: false });
+    const back = readCdxml(writeCdxml(d)).doc;
+    const os = () => [...back.atoms.values()].filter((a) => a.z === 8).map((a) => a.id);
+    const feB = [...back.atoms.values()].find((a) => a.z === 26)!.id;
+    const cB = [...back.atoms.values()].find((a) => a.z === 6 && (back.adj.get(a.id) ?? []).every((bid) => { const b = back.bonds.get(bid)!; return back.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!.z === 8; }))!.id;
+    expect([...parse(writeCdxml(back)).getElementsByTagName('n')].filter((n) => n.getAttribute('Element') === '8').map((n) => n.getAttribute('NumHydrogens'))).toEqual(['1', '1']);
+    back.edit('Hapto', () => { bondHapto(back, feB, [os()[0], cB, os()[1]]); });
+    const added = writeCdxml(back);
+    expect([...parse(added).getElementsByTagName('n')].filter((n) => n.getAttribute('Element') === '8').map((n) => n.getAttribute('NumHydrogens'))).toEqual(['0', '0']);
+    // taken off again, in the file saved with it
+    const again = readCdxml(added).doc;
+    const centre = [...again.atoms.values()].find((a) => a.multi?.length === 3)!;
+    again.edit('Delete', () => again.removeAtom(centre.id));
+    expect([...parse(writeCdxml(again)).getElementsByTagName('n')].filter((n) => n.getAttribute('Element') === '8').map((n) => n.getAttribute('NumHydrogens'))).toEqual(['1', '1']);
+  });
+});
+
+describe('an η³ chain with an O, S or P end saved to a molfile and opened again', () => {
+  it('opens formate, dithioformate and a 1-phosphaallyl with their atoms plain', () => {
+    for (const [zs, want] of [[[8, 6, 8], 'C6H6FeO2'], [[16, 6, 16], 'C6H6FeS2'], [[6, 6, 15], null]] as const) {
+      const { d } = ironWithChain(zs as unknown as [number, number, number]);
+      const e = new Doc();
+      e.edit('Paste', () => { addMolfile(e, writeMolFile(d).text, 0, 0, { fromFile: true }); });
+      expect([...e.atoms.values()].filter((a) => !a.multi && a.z !== 26).map((a) => a.label ?? null).filter(Boolean)).toEqual([]);
+      const before = formulaOf(toMolfile(d, d.atoms.keys()).molblock);
+      if (want) expect(before).toBe(want);
+      expect(formulaOf(toMolfile(e, e.atoms.keys()).molblock)).toBe(before);
+    }
+  });
+});
+
+describe('a bond made dative, or plain again, in a CDXML file', () => {
+  it('saves the new hydrogen counts of a P→B bond and of an N→B bond made single again', () => {
+    const d = new Doc();
+    d.edit('a', () => { d.addBond(d.addAtom(0, 0, 15).id, d.addAtom(14.4, 0, 5).id, 1); });
+    const back = readCdxml(writeCdxml(d)).doc;
+    expect(nodeOf(writeCdxml(back), 15).getAttribute('NumHydrogens')).toBe('2');
+    const [bid] = [...back.bonds.keys()];
+    back.edit('Dative', () => back.updateBond(bid, { display: 'dative' }));
+    expect(nodeOf(writeCdxml(back), 15).getAttribute('NumHydrogens')).toBe('3');
+    const n = new Doc();
+    n.edit('a', () => { n.addBond(n.addAtom(0, 0, 7).id, n.addAtom(14.4, 0, 5).id, 1, 'solid', { display: 'dative' }); });
+    const nb = readCdxml(writeCdxml(n)).doc;
+    expect(nodeOf(writeCdxml(nb), 7).getAttribute('NumHydrogens')).toBe('3');
+    const [nbid] = [...nb.bonds.keys()];
+    nb.edit('Single', () => nb.updateBond(nbid, { display: undefined }));
+    expect(nodeOf(writeCdxml(nb), 7).getAttribute('NumHydrogens')).toBe('2');
+  });
+});
+
+/** A row: a structure, an arrow, a structure, an arrow, a structure; the CDXML with both arrows in one step. */
+const twoArrowsOneStep = () => {
+  const d = new Doc();
+  d.edit('a', () => {
+    for (const x of [0, 100, 200]) d.addBond(d.addAtom(x, 0).id, d.addAtom(x + 14.4, 0).id, 1);
+    d.addArrow({ ...ARROW, tail: { x: 30, y: 0 }, head: { x: 80, y: 0 } });
+    d.addArrow({ ...ARROW, tail: { x: 130, y: 0 }, head: { x: 180, y: 0 } });
+  });
+  const doc = parse(writeCdxml(d));
+  const steps = [...doc.getElementsByTagName('step')];
+  expect(steps).toHaveLength(2);
+  const ids = steps.map((st) => st.getAttribute('ReactionStepArrows'));
+  steps[0].setAttribute('ReactionStepArrows', ids.join(' '));
+  steps[1].parentNode!.removeChild(steps[1]);
+  return { xml: new XMLSerializer().serializeToString(doc), ids: ids as string[] };
+};
+const stepArrows = (xml: string) => [...parse(xml).getElementsByTagName('step')].map((st) => st.getAttribute('ReactionStepArrows'));
+
+describe('one arrow of a step with two arrows made plain in a CDXML file', () => {
+  it('keeps the step for the other arrow, whichever is made plain', () => {
+    for (const which of [0, 1]) {
+      const { xml, ids } = twoArrowsOneStep();
+      const back = readCdxml(xml).doc;
+      const arrows = [...back.arrows.values()].sort((p, q) => p.tail.x - q.tail.x);
+      back.edit('Arrow Type', () => back.updateArrow(arrows[which].id, { kind: 'plain' }));
+      const out = writeCdxml(back);
+      expect(stepArrows(out)).toEqual([ids[1 - which]]);
+      const again = [...readCdxml(out).doc.arrows.values()].sort((p, q) => p.tail.x - q.tail.x);
+      expect([!!again[which].step, !!again[1 - which].step]).toEqual([false, true]);
+    }
+  });
+});
+
+describe('a reaction arrow put in a chart in a CDXML file', () => {
+  it('loses its reaction step', () => {
+    const d = new Doc();
+    d.edit('a', () => {
+      d.addBond(d.addAtom(0, 0).id, d.addAtom(14.4, 0).id, 1);
+      d.addBond(d.addAtom(100, 0).id, d.addAtom(114.4, 0).id, 1);
+      d.addArrow({ ...ARROW, tail: { x: 30, y: 0 }, head: { x: 80, y: 0 } });
+    });
+    const back = readCdxml(writeCdxml(d)).doc;
+    const [r] = [...back.arrows.values()];
+    back.edit('Chart', () => back.addShape({ kind: 'rect', x1: 20, y1: -20, x2: 90, y2: 20, energy: {} as never, frame: { atoms: [], captions: [], arrows: [r.id], shapes: [], padX: 4, padY: 4, fit: false } } as never));
+    expect(writeCdxml(back)).not.toMatch(/<step /);
+  });
+});
+
+describe('a file\'s step on an arrow that is no reaction arrow', () => {
+  it('is left as the file has it when the drawing is saved', () => {
+    const d = new Doc();
+    d.edit('a', () => {
+      d.addBond(d.addAtom(0, 0).id, d.addAtom(14.4, 0).id, 1);
+      d.addBond(d.addAtom(100, 0).id, d.addAtom(114.4, 0).id, 1);
+      d.addArrow({ ...ARROW, tail: { x: 30, y: 0 }, head: { x: 80, y: 0 } });
+      d.addArrow({ ...ARROW, headStyle: 'none', tail: { x: 30, y: 40 }, head: { x: 80, y: 40 } });
+    });
+    const doc = parse(writeCdxml(d));
+    const line = [...doc.getElementsByTagName('arrow')].find((e) => e.getAttribute('ArrowheadHead') === null && e.getAttribute('ArrowheadType') === null) ?? [...doc.getElementsByTagName('arrow')][1];
+    const [st] = [...doc.getElementsByTagName('step')];
+    st.setAttribute('ReactionStepArrows', line.getAttribute('id')!);
+    const back = readCdxml(new XMLSerializer().serializeToString(doc)).doc;
+    const plain = [...back.arrows.values()].find((a) => a.headStyle === 'none')!;
+    expect(plain.step).toBeTruthy();
+    back.edit('Move', () => back.updateAtom([...back.atoms.keys()][0], { x: -5 }));
+    expect(stepArrows(writeCdxml(back))).toContain(line.getAttribute('id'));
+  });
+});
+
+describe('a plain arrow made a reaction arrow in a CDXML file', () => {
+  it('gets a reaction step', () => {
+    const d = new Doc();
+    d.edit('a', () => {
+      d.addBond(d.addAtom(0, 0).id, d.addAtom(14.4, 0).id, 1);
+      d.addBond(d.addAtom(100, 0).id, d.addAtom(114.4, 0).id, 1);
+      d.addArrow({ ...ARROW, kind: 'plain', tail: { x: 30, y: 0 }, head: { x: 80, y: 0 } });
+    });
+    const xml = writeCdxml(d);
+    expect(xml).not.toMatch(/<step /);
+    const back = readCdxml(xml).doc;
+    const [r] = [...back.arrows.values()];
+    expect(r.kind).toBe('plain');
+    back.edit('Arrow Type', () => back.updateArrow(r.id, { kind: 'reaction' }));
+    const [again] = [...readCdxml(writeCdxml(back)).doc.arrows.values()];
+    expect(again.step).toBeTruthy();
   });
 });

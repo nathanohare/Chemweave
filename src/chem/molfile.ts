@@ -5,7 +5,7 @@
 import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, joinValence, otherIsMetal, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { laterJoinValence } from './later-joins';
 import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
@@ -389,11 +389,16 @@ function statedValence(ga: { z: number; hCount?: number; charge: number }, used:
 /**
  * The valence to write for an unlabelled atom of an element whose hydrogens the engine works out
  * otherwise than the app's rule (STATED_H with a rule of its own: tin): its bonds as written and the
- * rule's hydrogens. Undefined for any other atom, a radical, or one beside a 1½ or partial bond.
+ * rule's hydrogens. Undefined for any other atom, a radical, one beside a 1½ bond, or one
+ * with a dative bond or a bond to an η-bonded ligand's centre.
  */
 function unlabelledStatedValence(doc: Doc, id: number, a: { z: number; charge: number; radical?: string | null }, dative: Set<number>, kekule: ReadonlyMap<number, number>, extraCharge: number): number | undefined {
   if (!STATED_H(a.z) || !hasImplicitH(a.z) || a.radical) return undefined;
-  const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => kekule.get(b.id) ?? b.order);
+  // (not one bonded to an η-bonded ring or chain's centre, stannocene's Sn, or with a dative bond:
+  // the engine's own count stands there, as before)
+  const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
+  if (bonds.some((b) => b.display === 'dative' || dative.has(b.id) || doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.multi)) return undefined;
+  const orders = bonds.filter((b) => !outsideValence(b)).map((b) => kekule.get(b.id) ?? b.order);
   if (orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
   const h = implicitHydrogens(a.z, doc.valenceSum(id), a.charge);
   return statedValence({ z: a.z, hCount: h, charge: a.charge + extraCharge }, orders.reduce((t, o) => t + o, 0));
@@ -611,7 +616,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
    * there is no such pattern). Null when it is too big to work out here (left as before).
    */
   /** The usual valence of a ring atom in an η-bonded ligand (B, C, N, O, Si, P, S, Ge, As, Se, Sb, Te). */
-  const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 8: 2, 14: 4, 15: 3, 16: 2, 32: 4, 33: 3, 34: 2, 51: 3, 52: 2 };
+  const VALENCE = ETA_LIGAND_VALENCE;
   /** The ring atoms of an η-bonded ligand other than carbon that take a double bond where they have room (Si, Ge, N, P, As, Sb). */
   const NEEDS_DOUBLE = new Set([14, 32, 7, 15, 33, 51]);
   /** Chalcogens: at an η-bonded chain's end (a carboxylate's O–C–O, a dithiocarboxylate's S), one takes a double bond or is the anion. */
