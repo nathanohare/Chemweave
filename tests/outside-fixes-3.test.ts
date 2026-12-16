@@ -280,7 +280,8 @@ describe('DOCX reader ▸ a closed Word freeform past the point limit is cut but
     expect(boxes).toHaveLength(1);
     expect(boxes[0].fill).toBe('#ff0000');
     expect(warnings).toContain(PATHS_NOTE);
-  });
+  // (a file past the 100,000-point limit takes several seconds to read on a slow CI runner)
+  }, 30_000);
 });
 
 describe('DOCX reader ▸ a kept Word shape whose fill cannot be read is said to come in unfilled or white', () => {
