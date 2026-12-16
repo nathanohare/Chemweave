@@ -1190,6 +1190,13 @@ export class SheetView {
       const img = o.src ? this.objectImage(o.src) : null;
       const c = pictureCrop(o);
       const clip = pictureClip(o);
+      // (a flipped picture is mirrored whole, its clip shape too: a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6)
+      const flipped = !!(o.flipH || o.flipV);
+      if (flipped) {
+        ctx.save();
+        ctx.translate(o.flipH ? w : 0, o.flipV ? h : 0);
+        ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
+      }
       if (clip) {
         ctx.save();
         ctx.beginPath();
@@ -1209,6 +1216,7 @@ export class SheetView {
         if (clip) { ctx.beginPath(); traceShape(ctx, clip, 0, 0, w, h); ctx.stroke(); }
         else ctx.strokeRect(0, 0, w, h);
       }
+      if (flipped) ctx.restore();
       return;
     }
     if (isLine(o)) {
@@ -2027,11 +2035,11 @@ export class SheetView {
     const s = this.sheet!;
     const ctx = this.ctx;
     const v = s.values.get(keyOf(r, c)) ?? null;
-    style = this.chemLook(style, v);
-    const shown = formatValue(v, style?.numFmt);
-    let text = shown.text;
     // part of the text bold, italic… (typed text only, shown as typed)
     const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined;
+    style = this.chemLook(style, v, runs);
+    const shown = formatValue(v, style?.numFmt);
+    let text = shown.text;
     let looks = runs && runs.map((x) => x.text).join('') === text ? looksOf(text, runs) : undefined;
     // the whole cell struck through, lowered or raised (the Font group, G5-26): drawn as runs, which
     // take those from the cell's look
@@ -2157,8 +2165,8 @@ export class SheetView {
   }
 
   /** The cell's look with chemistry on where its text has a formula in it (see showsChem). */
-  private chemLook(style: CellStyle | undefined, v: unknown): CellStyle | undefined {
-    return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem) ? { ...style, chem: true } : style;
+  private chemLook(style: CellStyle | undefined, v: unknown, runs?: TextRun[]): CellStyle | undefined {
+    return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem, runs) ? { ...style, chem: true } : style;
   }
 
   private piecesWidth(text: string, style: CellStyle | undefined): number {
@@ -3772,7 +3780,8 @@ export class SheetView {
       const c = s.cells.get(k)!;
       const style = s.styleAt(r, index);
       if (c.structure) w = Math.max(w, this.host.structureBox(c.structure).w * STRUCTURE_SCALE + 2 * PAD);
-      const look = this.chemLook(style, s.values.get(k) ?? null);
+      const value = s.values.get(k) ?? null;
+      const look = this.chemLook(style, value, typeof value === 'string' ? runsOf(c) : undefined);
       if (c.structure) continue;
       w = Math.max(w, (look?.chem ? this.piecesWidth(s.shownText(r, index), look) / this.zoom : this.textWidth(s.shownText(r, index), this.font(style, 1))) + 10);
     }
@@ -4087,8 +4096,10 @@ export class SheetView {
   /** A tip for a cell: an error's reason, or that a value was typed over a calculated one. */
   /** Where a cell links to: its own link, or the address in its HYPERLINK formula. */
   linkOf(r: number, c: number): string | null {
-    const cell = this.sheet?.cell(r, c);
-    return cell?.link ?? linkOfFormula(cell?.input);
+    const s = this.sheet;
+    if (!s) return null;
+    return s.cell(r, c)?.link ?? linkOfFormula(s.formulas.get(keyOf(r, c)),
+      (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
   }
 
   private tipFor(r: number, c: number): string {

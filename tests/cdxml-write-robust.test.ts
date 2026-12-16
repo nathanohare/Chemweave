@@ -940,6 +940,21 @@ describe('arrow marks and open freeform curves (ChemDraw parity)', () => {
     expect(back.map((a) => [a.noGo, a.noGoKind, a.dipole])).toEqual([[true, 'hash', undefined], [true, undefined, undefined], [false, undefined, true]]);
   });
 
+  it('keeps the no-go cross or hash and the dipole stroke of a square-bend arrow through CDXML and CDX', () => {
+    const doc = newDoc();
+    const elbow = (extra: object) => straight({ elbow: true, head: { x: 60, y: 30 }, ...extra });
+    doc.edit('Add', () => {
+      doc.addArrow(elbow({ noGo: true }));
+      doc.addArrow(elbow({ noGo: true, noGoKind: 'hash' }));
+      doc.addArrow(elbow({ dipole: true }));
+    });
+    const xml = writeCdxml(doc);
+    for (const back of [readCdxml(xml).doc, readCdxml(viaCdx(xml)).doc]) {
+      const got = [...back.arrows.values()];
+      expect(got.map((a) => [!!a.elbow, a.noGo, a.noGoKind, a.dipole])).toEqual([[true, true, undefined, undefined], [true, true, 'hash', undefined], [true, false, undefined, true]]);
+    }
+  });
+
   it('writes an open freeform curve as a plain ChemDraw curve: three points to a knot, no Closed, dashed as CurveType 2', () => {
     const doc = newDoc();
     // start, then two handles and a point for each of two segments, on the page

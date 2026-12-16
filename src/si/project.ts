@@ -942,9 +942,20 @@ export class SiProject {
   }
 
   /** Files sent to the Trash as one entry, as SI Assistant's Trash shows and restores them. */
-  async trashFiles(paths: string[], kind: string, name: string, extra: Json): Promise<void> {
+  /** Move files into one new Trash entry; the entry's path (null when none of them was there). */
+  async trashFiles(paths: string[], kind: string, name: string, extra: Json): Promise<string | null> {
     this.checkWritable();
-    await this.moveToTrash(paths, kind, name, extra);
+    return this.moveToTrash(paths, kind, name, extra);
+  }
+
+  /**
+   * Put a file just sent to the Trash (`entry`, from trashFiles) back at `path`, and drop the entry
+   * when that leaves it empty: for a change that could not finish after the file went. Whether it went back.
+   */
+  async untrash(entry: string, path: string): Promise<boolean> {
+    const back = await this.folder.move(join(entry, nameOf(path)), path).then(() => true, () => false);
+    if (back) await this.dropEntry(entry);
+    return back;
   }
 
   async saveReferences(): Promise<void> {
@@ -2310,9 +2321,11 @@ export class SiProject {
       c.folder = dest;
       moved = true;
     }
+    // (the boxes' own files from before go to the Trash only once all is saved: `after`)
+    const after: (() => Promise<void>)[] = [];
     if (src.scheme && src.scheme !== dst.scheme) {
       try {
-        await E.compoundLeaving(this, src.scheme, c.id);
+        await E.compoundLeaving(this, src.scheme, c.id, true, after);
       } catch (e) {
         if (moved && await this.folder.move(c.folder, was).then(() => true, () => false)) { this.renameKnown(c.folder, was); c.folder = was; }
         throw e;
@@ -2326,6 +2339,7 @@ export class SiProject {
     if (dst.scheme) E.syncChildren(dst.scheme);
     if (src.list !== dst.list) await this.saveContainer(src);
     await this.saveContainer(dst);
+    await E.runAfter(after);
   }
 
   /** A compound page made a scheme page (Change to Reaction Scheme…): the new scheme page takes its place, with the compound as the product of its one step (its data and ID kept). */

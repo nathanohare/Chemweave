@@ -593,7 +593,8 @@ describe('Check Figure for Journal ▸ "select the issue" says when structures a
     const src = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8');
     const at = src.indexOf('select: (where) => {');
     const body = src.slice(at, at + 1500);
-    expect(body).toContain('editor.structuresLocked');
+    // (whether the issue touches something held: Lock Structures included, asked of the editor)
+    expect(body).toContain('editor.touchesHeld(where)');
     expect(body).toContain('That is in structures that are locked or hidden');
     expect(body).toContain('That is part of a picture, chart or table');
   });

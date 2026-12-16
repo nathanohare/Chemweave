@@ -27,7 +27,7 @@ import { unitEntry } from './units';
 /** Typing that starts as a number (the only kind that can carry a unit). */
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
-import { MolProps } from './properties';
+import { MolProps, molIdentity } from './properties';
 import { formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
@@ -3971,9 +3971,9 @@ export class Workbook {
   }
 
   /** A formula written for cell `home`, worked out as if moved to (row, col) of a sheet (conditional formatting's formula rules). */
-  formulaAt(s: Sheet, formula: string, home: { row: number; col: number }, row: number, col: number): Value {
+  formulaAt(s: Sheet, formula: string | Node, home: { row: number; col: number }, row: number, col: number): Value {
     // read once, then moved as a tree for each cell
-    const tree = this.parse(formula.startsWith('=') ? formula : '=' + formula);
+    const tree = typeof formula === 'string' ? this.parse(formula.startsWith('=') ? formula : '=' + formula) : formula;
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
@@ -4349,7 +4349,7 @@ export class Workbook {
             // a structure, or text that reads as SMILES (a heading doesn't, and counts as none)
             const m = h!.molecule({ sheet: s.name, row, col });
             failure ??= m instanceof ChemistryEngineError ? m : s.chemistryFailureAt(keyOf(row, col));
-            line.push(m === null ? null : isError(m) ? (m.code === '#BUSY!' ? m : null) : m.inchikey || m.smiles);
+            line.push(m === null ? null : isError(m) ? (m.code === '#BUSY!' ? m : null) : molIdentity(m));
           }
           out.push(line);
         }

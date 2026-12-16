@@ -71,6 +71,101 @@ const hooks = (live = view(2)): RestartHooks => ({ liveView: () => live });
 beforeEach(() => { disk.clear(); });
 
 describe('keeping the open tabs for the restart', () => {
+  it('does not overwrite an unreadable restart list or remove its copies', async () => {
+    const store = memoryStore();
+    const { ws } = workspace();
+    const key = 'restart/tabs.json';
+    const copy = 'restart/told-0.cdxml';
+    const list = bytes(JSON.stringify({ kind: 'restart', made: 1, active: 0, tabs: [{ name: 'Example', copy: 'told-0.cdxml' }] }));
+    await store.put(key, list);
+    await store.put(copy, bytes('unsaved'));
+    const unavailable = {
+      ...store,
+      get: async (k: string) => k === key ? null : store.get(k),
+      getChecked: async (k: string) => { if (k === key) throw new Error('busy'); return store.get(k); },
+    };
+    await expect(keepForRestart(ws, unavailable, hooks(), 2000)).rejects.toThrow();
+    expect(await store.get(key)).toEqual(list);
+    expect(await store.get(copy)).toEqual(bytes('unsaved'));
+  });
+
+  it('sets a damaged restart list aside with its copies and installs, saying so at the next start', async () => {
+    const store = memoryStore();
+    const { ws } = workspace();
+    const key = 'restart/tabs.json';
+    await store.put(key, bytes('{'));
+    await store.put('restart/told-0.cdxml', bytes('unsaved'));
+    // the update goes on (before: it stopped at every try, as the damaged list never changes)
+    expect(await keepForRestart(ws, store, hooks(), 3000)).toEqual([]);
+    const aside = (await store.list('restart/given-up')).map((f) => f.name);
+    expect(aside).toHaveLength(1);
+    const to = `restart/given-up/${aside[0]}`;
+    expect(await store.get(`${to}/tabs.json`)).toEqual(bytes('{'));
+    expect(await store.get(`${to}/told-0.cdxml`)).toEqual(bytes('unsaved'));
+    expect(await store.get('restart/told-0.cdxml')).toBeNull();
+    const list = parseRestart(new TextDecoder().decode((await store.get(key))!));
+    expect(list?.damaged).toBe(to);
+    expect((await reopenAfterRestart(workspace().ws, store, hooks()))?.damaged).toBe(to);
+    // a later update finds a good list
+    expect(await keepForRestart(ws, store, hooks(), 4000)).toEqual([]);
+    // the copy left over from the damaged list's restart can't be read: nothing moves and the update stops
+    const second = memoryStore();
+    await second.put(key, bytes('not json'));
+    await second.put('restart/told-1.cdxml', bytes('unsaved'));
+    const busy = { ...second, getChecked: async (k: string) => { if (k.endsWith('.cdxml')) throw new Error('busy'); return second.get(k); } };
+    await expect(keepForRestart(ws, busy, hooks(), 5000)).rejects.toThrow(/couldn’t be read/);
+    expect(await second.get(key)).toEqual(bytes('not json'));
+    expect(await second.get('restart/told-1.cdxml')).toEqual(bytes('unsaved'));
+  });
+
+  it('after a failed update, the note about a damaged list is no restart, so it hides no later crash’s copies', async () => {
+    const store = memoryStore();
+    const { ws } = workspace();
+    await store.put('restart/tabs.json', bytes('{'));
+    // (a save that stopped half way left its temporary file, which the desktop store won't read)
+    await store.put('restart/.~saving.t1-0.cdxml', bytes('half'));
+    const strict = { ...store, getChecked: async (k: string) => { if (k.includes('/.~saving.')) throw new Error('not a keep name'); return store.get(k); } };
+    expect(await keepForRestart(ws, strict, hooks(), 3000)).toEqual([]);
+    const [aside] = (await store.list('restart/given-up')).map((f) => `restart/given-up/${f.name}`);
+    // the update then fails: only its own copies go, the note about the damaged list stays
+    await forgetRestart(store, 3000);
+    const r = await reopenAfterRestart(workspace().ws, store, hooks());
+    expect(r).toMatchObject({ opened: 0, damaged: aside, noTabs: true });
+    expect(await restartWaiting(store)).toBe(false);
+  });
+
+  it('a restart that kept no tabs, with no damaged list, is still a restart', async () => {
+    // (only a list kept for the damaged-list note is "no restart"; one with nothing worth keeping
+    // still marks the sessions before it as offered)
+    const store = memoryStore();
+    await store.put('restart/tabs.json', bytes(JSON.stringify({ kind: 'restart', made: 3000, tabs: [] })));
+    const r = await reopenAfterRestart(workspace().ws, store, hooks());
+    expect(r?.made).toBe(3000);
+    expect(r?.noTabs).toBeUndefined();
+  });
+
+  it('says where a damaged list went even when this restart’s own list can’t be written', async () => {
+    const store = memoryStore();
+    const { ws } = workspace();
+    await store.put('restart/tabs.json', bytes('{'));
+    let writes = 0;
+    const failing = { ...store, put: async (k: string, b: Uint8Array) => { if (k === 'restart/tabs.json' && writes++ > 0) throw new Error('disk full'); return store.put(k, b); } };
+    await expect(keepForRestart(ws, failing, hooks(), 3000)).rejects.toThrow();
+    const [aside] = (await store.list('restart/given-up')).map((f) => `restart/given-up/${f.name}`);
+    expect((await reopenAfterRestart(workspace().ws, store, hooks()))?.damaged).toBe(aside);
+  });
+
+  it('keeps a blank workbook whose first cell is committed while opening a drawing', async () => {
+    const { ws } = workspace({
+      leave: (t) => { if (t.book) t.book.edit('Type', () => t.book!.sheet.setInput(0, 0, 'pending')); },
+    });
+    const sheet = ws.newSheet();
+    expect(await ws.openBytes(drawing(2), 'Example.cdxml', { kind: 'none' })).toBe(true);
+    expect(ws.tabs).toContain(sheet);
+    expect(sheet.book!.sheet.cell(0, 0)?.input).toBe('pending');
+    expect(sheet.dirty).toBe(true);
+  });
+
   it('copies unsaved and never-saved tabs, lists saved ones by their file, and leaves the files on disk alone', async () => {
     const store = memoryStore();
     const { ws, host } = workspace();
@@ -246,6 +341,24 @@ describe('a restart that goes wrong', () => {
     const second = parseRestart(new TextDecoder().decode((await store.get('restart/tabs.json'))!))!;
     expect(second.tabs.map((t) => t.copy)).toEqual([expect.stringMatching(/^t1jk-/), first.tabs[0].copy]);
     for (const t of second.tabs) expect(store.files.has(`restart/${t.copy}`)).toBe(true);
+  });
+
+  it('an earlier list that is there but can’t be read is never written over, and the copies it names are not deleted', async () => {
+    const { store, ws } = await oneUnsaved();
+    expect(await keepForRestart(ws, store, hooks(), 1000)).toEqual([]);
+    const listBytes = (await store.get('restart/tabs.json'))!;
+    const first = parseRestart(new TextDecoder().decode(listBytes))!;
+    expect(store.files.has(`restart/${first.tabs[0].copy}`)).toBe(true);
+    // (the desktop store reads a file it can't read as missing with get; getChecked throws then)
+    const locked = Object.assign(store, {
+      get: async (key: string) => (key === 'restart/tabs.json' ? null : store.files.get(key)?.data.slice() ?? null),
+      getChecked: async (key: string) => { if (key === 'restart/tabs.json') throw new Error('The process cannot access the file'); return store.files.get(key)?.data.slice() ?? null; },
+    });
+    await expect(keepForRestart(ws, locked, hooks(), 2000)).rejects.toThrow(/couldn’t be read/);
+    // nothing written over it, nothing deleted, no copies of this attempt left
+    expect(store.files.get('restart/tabs.json')!.data).toEqual(listBytes);
+    expect(store.files.has(`restart/${first.tabs[0].copy}`)).toBe(true);
+    expect([...store.files.keys()].filter((k) => k.startsWith('restart/t1jk-'))).toEqual([]);
   });
 
   it('gives up on a list after several starts that didn’t finish it (a file that stops the app as it opens)', async () => {
