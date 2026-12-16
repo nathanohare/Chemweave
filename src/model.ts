@@ -22,6 +22,7 @@ import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/la
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
+import { cisTrans3d } from './chem/perspective';
 
 /**
  * 'dative' is a coordinate bond, drawn as an arrow from the donor (a1) to the acceptor (a2).
@@ -558,6 +559,13 @@ export interface Bond {
    * on one of its ring bonds.
    */
   faceGuessed?: boolean;
+  /**
+   * A wavy bond a chair or boat drew for a group whose face was not given: drawn flat again, it is
+   * a plain bond again (a wavy bond drawn by hand stays wavy). Kept on the bond, so undo, copy, a
+   * save and a recolor keep it; dropped whenever the bond's look is set (wavy again by hand too)
+   * or its order changes.
+   */
+  shapeWavy?: boolean;
   /** Show this double bond's E/Z label when it has one. */
   showStereo?: boolean;
   /** Where the E/Z label sits, relative to the middle of the bond. */
@@ -2786,10 +2794,79 @@ export class Doc {
   }
 
   moveAtoms(ids: Iterable<number>, dx: number, dy: number): void {
-    for (const id of ids) {
+    const list = [...ids];
+    const doubles = this.depthDoubles(list);
+    for (const id of list) {
       const a = this.atoms.get(id);
       // (a 3-D place kept with it, in the page's frame, moves with it: see Atom.xyz)
       if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy, ...(a.xyz ? { xyz: [a.xyz[0] + dx, a.xyz[1] + dy, a.xyz[2]] as [number, number, number] } : {}) });
+    }
+    if (doubles.length) this.recheckDepthDoubles(doubles, new Set(list));
+  }
+
+  /**
+   * The double bonds by the atoms `ids` drawn in perspective (both ends and the first other
+   * neighbour of each, by id, with depths: as keepDepthDoubles in the molfile reads them), with
+   * where those four atoms are now. See recheckDepthDoubles.
+   */
+  private depthDoubles(ids: number[]): { bond: number; four: number[]; was: [number, number, number][] }[] {
+    if (!ids.some((id) => this.atoms.get(id)?.depth !== undefined)) return [];
+    const near = new Set(ids);
+    for (const id of ids) for (const o of this.neighbors(id)) near.add(o.id);
+    const out: { bond: number; four: number[]; was: [number, number, number][] }[] = [];
+    const seen = new Set<number>();
+    for (const id of near) for (const bid of this.adj.get(id) ?? []) {
+      const b = this.bonds.get(bid)!;
+      if (b.order !== 2 || seen.has(bid)) continue;
+      seen.add(bid);
+      const first = (end: number, partner: number) => this.neighbors(end).map((a) => a.id).filter((o) => o !== partner).sort((p, q) => p - q)[0];
+      const four = [b.a1, b.a2, first(b.a1, b.a2), first(b.a2, b.a1)];
+      const at = four.map((k) => (k === undefined ? undefined : this.atoms.get(k)));
+      if (at.some((a) => a?.depth === undefined)) continue;
+      out.push({ bond: bid, four, was: at.map((a) => [a!.x, a!.y, a!.depth!]) });
+    }
+    return out;
+  }
+
+  /**
+   * A group moved across a double bond's line in the page by hand (or the line moved past it)
+   * changes the bond's E or Z, as the picture shows. Depths kept from a turn, or from a chair or
+   * boat beside it, would still say the old one where the molfile reads E or Z from depths (the
+   * bond seen nearly edge-on, or beside a chair or boat: keepDepthDoubles), so the moved neighbour's
+   * depth is set to the nearest that reads the other way round in 3-D too (a later turn keeps it),
+   * or dropped (the picture then decides) where none does. Review of #795.
+   */
+  private recheckDepthDoubles(doubles: { bond: number; four: number[]; was: [number, number, number][] }[], moved: Set<number>): void {
+    // cis (1) or trans (−1) as the picture shows it: the two neighbours on one side of the bond's line or not
+    const picture = (p: [number, number, number][]) => {
+      const side = (k: number) => Math.sign((p[1][0] - p[0][0]) * (p[k][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[k][0] - p[0][0]));
+      return side(2) * side(3);
+    };
+    const read = (p: [number, number, number][]) => { const ct = cisTrans3d(p[0], p[1], p[2], p[3]); return ct === 'c' ? 1 : ct === 't' ? -1 : 0; };
+    for (const { bond, four, was } of doubles) {
+      const at = four.map((k) => this.atoms.get(k));
+      if (!this.bonds.has(bond) || at.some((a) => a?.depth === undefined)) continue;
+      const now = at.map((a) => [a!.x, a!.y, a!.depth!] as [number, number, number]);
+      const p0 = picture(was), p1 = picture(now);
+      if (!p0 || !p1 || p0 === p1) continue;
+      // (E or Z as the picture now shows it)
+      const want = p1;
+      // the neighbour to set: one that moved (or the first)
+      const k = moved.has(four[2]) || !moved.has(four[3]) ? 2 : 3;
+      const L = Math.hypot(was[1][0] - was[0][0], was[1][1] - was[0][1], was[1][2] - was[0][2]) || 1;
+      // (the depth nearest the one that puts it in the plane of the bond and the other end's
+      // neighbour, so a flat alkene stays flat and a later turn's picture shows what its depths
+      // say; within two bonds of where it was)
+      const [e, f, o] = k === 2 ? [now[0], now[1], now[3]] : [now[1], now[0], now[2]];
+      const ax = [f[0] - e[0], f[1] - e[1], f[2] - e[2]], ov = [o[0] - e[0], o[1] - e[1], o[2] - e[2]];
+      const nrm = [ax[1] * ov[2] - ax[2] * ov[1], ax[2] * ov[0] - ax[0] * ov[2], ax[0] * ov[1] - ax[1] * ov[0]];
+      const z0 = now[k][2];
+      const flat = Math.abs(nrm[2]) > 0.05 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
+      const zs = [flat, z0];
+      for (let j = 1; j <= 40; j++) zs.push(z0 + j * L / 20, z0 - j * L / 20);
+      const near = zs.filter((z) => Math.abs(z - z0) <= 2 * L).sort((p, q) => Math.abs(p - flat) - Math.abs(q - flat));
+      const best = near.find((z) => read(now.map((v, i) => (i === k ? [v[0], v[1], z] as [number, number, number] : v))) === want);
+      if (best !== now[k][2]) this.updateAtom(four[k], { depth: best });
     }
   }
 
@@ -2831,6 +2908,9 @@ export class Doc {
     const next: Bond = { ...b, ...patch, id };
     // (a ChemDraw order kept from the file goes once the bond is given another order)
     if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
+    // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
+    // chair's; a recolor or another change that leaves its look keeps it)
+    if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom

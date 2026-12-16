@@ -42,7 +42,7 @@ import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
-import { freshBox, type ChartBox } from '../sheet/chart-box';
+import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
@@ -849,6 +849,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (lookB && extra.highlight) extra.hl = lookB;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SPOKES_TAG)) extra.spokes = true;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FACE_GUESSED_TAG)) extra.faceGuessed = true;
+      if (display === 'wavy' && kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SHAPE_WAVY_TAG)) extra.shapeWavy = true;
       const bond = doc.addBond(a1, a2, order, display, extra);
       if (chairWedge) chairWedges.set(bond.id, chairWedge);
       from('b', bond.id, b);
@@ -1706,7 +1707,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === CHART_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as ChartBox : undefined;
-              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(got);
+              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(withoutBook(got));
             } catch { chart = undefined; }
             let math: ShapeMath | undefined;
             try {
@@ -2547,6 +2548,8 @@ export const HIGHLIGHT_TAG = 'Chem Illustrator highlight';
 export const SPOKES_TAG = 'Chem Illustrator spokes';
 /** A ring S=O's =O that a chair or boat placed with no face given (Bond.faceGuessed). */
 export const FACE_GUESSED_TAG = 'Chem Illustrator face guessed';
+/** A wavy bond a chair or boat drew for a group of no given face (Bond.shapeWavy). */
+export const SHAPE_WAVY_TAG = 'Chem Illustrator shape wavy';
 /** How a highlight is drawn (its shape, size, shadow…), when not the usual look. */
 export const HIGHLIGHT_LOOK_TAG = 'Chem Illustrator highlight look';
 /** The tag that keeps a contracted label's group (SMILES), so its chemistry comes back with the file. */

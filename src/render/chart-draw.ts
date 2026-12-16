@@ -367,6 +367,33 @@ export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
 
 interface LegendItem { name: string; color: string; kind: 'line' | 'box' | 'fit'; marker?: MarkerShape; dash?: number[]; line?: boolean }
 
+/** Is the chart 100% stacked (columns, bars or areas, each category's stack as shares of its whole)? */
+export const percentStacked = (chart: Chart): boolean => !!chart.stacked && !!chart.percent && (chart.kind === 'column' || chart.kind === 'bar' || chart.kind === 'area');
+
+/**
+ * Each value as its share of its category's whole, the sum of the category's values without their
+ * signs (as Excel draws a 100% stacked chart); error amounts scaled with it.
+ */
+export function percentData(data: SeriesData[]): SeriesData[] {
+  const n = Math.max(0, ...data.map((d) => d.ys.length));
+  const whole = Array.from({ length: n }, (_, j) => data.reduce((t, d) => t + (Number.isFinite(d.ys[j]) ? Math.abs(d.ys[j]) : 0), 0));
+  const share = (v: number, j: number) => (Number.isFinite(v) && whole[j] > 0 ? v / whole[j] : Number.isFinite(v) ? 0 : v);
+  const scale = (xs: number[] | undefined) => xs?.map((v, j) => (whole[j] > 0 ? v / whole[j] : 0));
+  return data.map((d) => ({ ...d, ys: d.ys.map(share), ...(d.plus ? { plus: scale(d.plus) } : {}), ...(d.minus ? { minus: scale(d.minus) } : {}) }));
+}
+
+/**
+ * A 100% stacked chart's value axis: in percent unless given a format of its own, each of its
+ * bounds and unit kept only where it is a share (0 to 1, as Excel keeps them): one set for the
+ * values before the chart was made 100% would squash it. The same axis is drawn here and saved
+ * (xlsx-chart.ts chartXml).
+ */
+export function percentAxis(a: ChartAxis): ChartAxis {
+  const share = (v: number | undefined): v is number => v !== undefined && Math.abs(v) <= 1 + 1e-9;
+  const { min, max, step, ...rest } = a;
+  return { ...rest, numFmt: a.numFmt ?? '0%', ...(share(min) ? { min } : {}), ...(share(max) ? { max } : {}), ...(share(step) ? { step } : {}) };
+}
+
 /**
  * Draw a chart, and say where its parts went. On a dashboard, `shown` is the same chart's data
  * with its own pick applied: the bars, slices, nodes and bands the pick leaves out are faded, the
@@ -374,7 +401,10 @@ interface LegendItem { name: string; color: string; kind: 'line' | 'box' | 'fit'
  */
 export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number, h: number, shown?: SeriesData[]): ChartHits {
   // a histogram is drawn as columns of the counts in its bins
-  const data = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
+  const raw = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
+  // 100% stacked: each category's stack as shares of its whole (labels still say the values)
+  const pct = percentStacked(chart);
+  const data = pct ? percentData(raw) : raw;
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, ...more });
@@ -543,7 +573,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
 
-  const valueAxisDef = horizontal ? chart.x : chart.y;
+  // (a 100% stacked chart's value axis in percent, unless given a format of its own)
+  const valueAxisDef0 = horizontal ? chart.x : chart.y;
+  const valueAxisDef = pct ? percentAxis(valueAxisDef0) : valueAxisDef0;
   const catAxisDef = horizontal ? chart.y : chart.x;
   const barsOn = (side: boolean) => data.some((_, i) => isBar(i) && onRight(i) === side);
   const zero = kind === 'column' || kind === 'bar' || kind === 'area' || kind === 'histogram' || (combo && barsOn(false)) ? 'always' : 'auto';
@@ -929,7 +961,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
       const fmt = chart.series[i].labelFmt;
-      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
+      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
       const e = endOf(i, j, v);
       if (horizontal) {
         text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));
