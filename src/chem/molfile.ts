@@ -920,7 +920,21 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => kekule.get(b.id) ?? b.order));
       // (a CO on a metal: carbon monoxide to the engine, and in a file M–C≡O as drawn, not a formyl group)
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
-      g = carbonyl && files ? CARBONYL_AS_DRAWN : carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own);
+      // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's:
+      // the label is read with only the rest on its first atom, as the warnings read it (laterJoins),
+      // or the first atom has no room left for its own groups; outside review of PR #1203)
+      let later = 0;
+      if (!a.group && !carbonyl) {
+        for (const bid of doc.adj.get(id) ?? []) {
+          const b = doc.bonds.get(bid)!;
+          const at = b.a1 === id ? b.beginAttach : b.a2 === id ? b.endAttach : undefined;
+          // (a metal's line is left as it was: one to a later N or O is its lone pair, read below)
+          if (!at || outsideValence(b) || dative.has(b.id) || otherIsMetal(doc, b, id)) continue;
+          const k = labelAtomAt(a.label, own, at, joinValence(b), false);
+          if (k) later += joinValence(b);
+        }
+      }
+      g = carbonyl && files ? CARBONYL_AS_DRAWN : carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own - later);
       // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
       // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
       // drawn one is, and the giving atom keeps its own hydrogens)

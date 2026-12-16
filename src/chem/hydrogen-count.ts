@@ -7,7 +7,7 @@
 // hydrogens (OH for a hydroxyl radical, CH for a methine), the way ChemDraw does, and writes the
 // count back out from that label. A label can always be typed over by hand.
 
-import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
+import { hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from './elements';
 
 /** Electrons a radical keeps from bonding: 1 for a doublet, 2 for a singlet or a triplet. */
 export function radicalElectrons(r: 'singlet' | 'doublet' | 'triplet' | undefined): number {
@@ -49,6 +49,11 @@ export function ruleHydrogens(z: number, bondOrderSum: number, charge: number, r
  * drawn), or null when the valence rule already gives that many (so the atom needs no label).
  */
 export function statedHLabel(z: number, stated: number, bondOrderSum: number, charge: number, radical?: 'singlet' | 'doublet' | 'triplet'): string | null {
-  if (!hasImplicitH(z) || z === 1 || !Number.isFinite(stated) || stated < 0) return null;
+  if (z === 1 || !Number.isFinite(stated) || stated < 0) return null;
+  // (tin, lead, aluminium and the others whose hydrogens a label states (statedH) keep them written,
+  // SnH4, PbH4, AlH3, even when the rule would give as many: a bare Sn or Pb is read without them;
+  // outside review of PR #1203)
+  if (statedH(z) && stated > 0) return hLabel(z, stated);
+  if (!hasImplicitH(z)) return null;
   return stated === ruleHydrogens(z, bondOrderSum, charge, radical) ? null : hLabel(z, stated);
 }

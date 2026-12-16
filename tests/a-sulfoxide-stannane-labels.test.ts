@@ -12,6 +12,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
+import { addMolfile } from '../src/io/chem-formats';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -62,6 +63,18 @@ describe('a double bond drawn to the S or P of a label joins that atom', () => {
     });
     expect(formulaOf(doc)).toBe('C3H9OP');
   });
+
+  it('keeps the oxo of C(O)P(CH3)2 on its carbon when the =O is drawn to the P (outside review of PR #1203)', () => {
+    // (CH₃–C(=O)–P(=O)(CH₃)₂, an acylphosphine oxide, C₄H₉O₂P: the carbon keeps its own =O with the
+    // methyl at it and the P, and the =O drawn to the P is the P's)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const c = doc.addAtom(-20, 0, 6), o = doc.addAtom(20, 20, 8), a = doc.addAtom(20, 0, 6, { label: 'C(O)P(CH3)2' });
+      doc.addBond(c.id, a.id, 1, 'solid', { endAttach: 0 });
+      doc.addBond(o.id, a.id, 2, 'solid', { endAttach: 4 });
+    });
+    expect(formulaOf(doc)).toBe('C4H9O2P');
+  });
 });
 
 describe('a single bond drawn to the S of a thioether label', () => {
@@ -93,6 +106,28 @@ describe('a typed tin hydride keeps its hydrogens', () => {
     doc.edit('d', () => { sn = doc.addAtom(0, 0, 6).id; });
     { const ed = editorOn(doc); doc.edit('Label', () => ed.applyLabel(sn, 'SnH4')); }
     expect(formulaOf(doc)).toBe('H4Sn');
+  });
+
+  it('keeps the hydrogens of SnH3, SnH4, PbH4 and AlH3 when the saved molfile is opened again (outside review of PR #1203)', () => {
+    // (plumbane PbH₄ and alane AlH₃, Greenwood & Earnshaw, ch. 10 and 7)
+    const reopened = (doc: Doc): string => {
+      const back = new Doc();
+      back.edit('Paste', () => addMolfile(back, toMolfile(doc, [...doc.atoms.keys()]).molblock, 0, 0));
+      return formulaOf(back);
+    };
+    const onBond = new Doc();
+    let sn = 0;
+    onBond.edit('d', () => { const c = onBond.addAtom(0, 0, 6); const s = onBond.addAtom(20, 0, 6); sn = s.id; onBond.addBond(c.id, s.id); });
+    { const ed = editorOn(onBond); onBond.edit('Label', () => ed.applyLabel(sn, 'SnH3')); }
+    expect(reopened(onBond)).toBe('CH6Sn');
+    for (const [label, formula] of [['SnH4', 'H4Sn'], ['PbH4', 'H4Pb'], ['AlH3', 'AlH3']]) {
+      const doc = new Doc();
+      let id = 0;
+      doc.edit('d', () => { id = doc.addAtom(0, 0, 6).id; });
+      { const ed = editorOn(doc); doc.edit('Label', () => ed.applyLabel(id, label)); }
+      expect(formulaOf(doc)).toBe(formula);
+      expect(reopened(doc)).toBe(formula);
+    }
   });
 
   it('still turns a typed OH on a bond into the plain O', () => {
