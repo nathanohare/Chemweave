@@ -18,7 +18,7 @@ export const X_BUDGET = 4;
 /** |J| / shift difference below which two atoms' protons are left to first order. */
 const WEAK = 0.02;
 /** |J| / shift difference from which pairs alike by symmetry that cannot all join one cluster
- *  join as many as fit; below it (shifts more than 10 J apart, within about 5% of J of first
+ *  join as many as fit; below it (shifts more than 20 J apart, within about 5% of J of first
  *  order) none of them do, so the copies are simulated alike. */
 const TIE_PARTIAL = 0.05;
 

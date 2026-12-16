@@ -36,6 +36,39 @@ describe('a density in a unit the readers do not take', () => {
   });
 });
 
+describe('a density\'s unit written after its temperature, or on the next line', () => {
+  it('is still the number\'s unit, so g/L, kg/m³ and lb/gal are not read as g/mL', () => {
+    // (1.2 kg/m³ is 0.0012 g/mL, a gas's density, outside the 0.05 to 25 g/mL the readers take:
+    // 1 kg/m³ = 0.001 g/mL, BIPM, The International System of Units, 9th ed., 2019, table 8)
+    for (const t of ['1.2 at 20 °C (g/L)', '1.2 @ 20 °C, g/L', '1.2 (20 °C, g/L)', '1.2 at 20 °C (kg/m3)', '1.2 at 20 deg C (kg/m3)', '1.2 at 20 °C (lb/gal)', '1.2 (units: g/L)']) {
+      expect(readDensity([t]), t).toBeNull();
+      expect(densityCell(t)?.value ?? null, t).toBeNull();
+    }
+    for (const t of ['1.2 (g/L)\nat 20 °C', '1.2 (g/L)\r\nfoo', '1.2\n(g/L)']) expect(readDensity([t]), JSON.stringify(t)).toBeNull();
+    for (const t of ['1.2 [g/L]', '1.2 – g/L']) expect(densityCell(t)?.value ?? null, t).toBeNull();
+  });
+  it('reads one whose unit after the temperature is g/mL, or written as words, and leaves another value\'s unit alone', () => {
+    // (1 g/cm³ = 1 g/mL = 1 g/cc; 1050 kg/m³ = 1.05 g/mL: BIPM, SI Brochure, 9th ed., 2019, table 8)
+    for (const t of ['1.2 at 20 °C (g/mL)', '1.2 (g/cu.cm)', '1.2 (g/c.c.)', '1.2 (grams per cubic centimeter)']) {
+      expect(readDensity([t]), t).toBeCloseTo(1.2, 9);
+      expect(densityCell(t)?.value, t).toBeCloseTo(1.2, 9);
+    }
+    expect(densityCell('Density: 1.2 at 20 °C (g/mL)')?.value).toBeCloseTo(1.2, 9);
+    expect(readDensity(['1050 at 20 °C (kg/m3)'])).toBeCloseTo(1.05, 9);
+    expect(densityCell('1050 at 20 °C (kg/m3)')?.value).toBeCloseTo(1.05, 9);
+    expect(readDensity(['0.79 at 20 °C, 6.59 lb/gal\n'])).toBe(0.79);
+    expect(densityCell('0.79 @ 20 °C, 6.59 lb/gal')?.value).toBe(0.79);
+  });
+});
+
+describe('a density written in kg/m^3', () => {
+  it('is read by the Analysis panel as a thousandth, as kg/m3 is', () => {
+    // (1050 kg/m³ = 1.05 g/mL: 1 kg/m³ = 0.001 g/mL, BIPM, SI Brochure, 9th ed., 2019, table 8)
+    expect(readDensity(['1050 kg/m^3'])).toBeCloseTo(1.05, 9);
+    expect(readDensity(['1,050 kg/m ^ 3 at 20 °C'])).toBeCloseTo(1.05, 9);
+  });
+});
+
 describe('a single point paired with another level\'s frequencies', () => {
   const job = (route: string, body: string[], first = false) => [
     ...(first ? [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.'] : []),
@@ -81,6 +114,12 @@ describe('a single point paired with another level\'s frequencies', () => {
     expect(r.free).toBeCloseTo(-76.408, 9);
     expect(r.note).toMatch(/not corrected/);
     expect(r.note).not.toMatch(/add job/);
+  });
+  it('says so at the same level too', () => {
+    const noE = job('#p freq b3lyp/6-31g(d)', [' Sum of electronic and thermal Enthalpies=           -76.385000', ' Sum of electronic and thermal Free Energies=        -76.408000'], true);
+    const same = readQmOutput([noE, job('#p b3lyp/6-31g(d) geom=check guess=read', [' SCF Done:  E(RB3LYP) =  -76.4100000     A.U. after    9 cycles'])].join('\n'), 'h2o.log')!;
+    expect(same.free).toBeCloseTo(-76.408, 9);
+    expect(same.note).toMatch(/job 1's electronic energy was not found/);
   });
 });
 

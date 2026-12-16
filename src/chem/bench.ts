@@ -15,7 +15,10 @@
 const toNum = (s: string) => Number(s.replace('−', '-').replace(/,/g, ''));
 
 const TEMPERATURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*[−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
-const DENSITY = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(g(?:m|rams?)?\s*\/\s*(?:cu\s*-?\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m3|m³|cu\s*m|L\b|l\b)|g\s*\/\s*(?:L|l|liter|litre)\b)/gi;
+const DENSITY = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(g(?:m|rams?)?\s*\/\s*(?:cu\s*-?\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m\s*\^?\s*3|m³|cu\s*m|L\b|l\b)|g\s*\/\s*(?:L|l|liter|litre)\b)/gi;
+// a temperature written after a density ("at 20 °C", "@ 25", "20 °C/4 °C", "at 20 deg C"): with
+// "at" or "@" before it, or a degree or C, F or K after it
+const TEMPERATURE_CLAUSE = /^(?:(?:at|@) ?[−-]? ?\d+(?:\.\d+)?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]\b)?|[−-]? ?\d+(?:\.\d+)? ?(?:°|deg(?:rees?)?\.?)? ?[CFK]\b)(?: ?\/ ?[−-]? ?\d+(?:\.\d+)?(?: ?(?:°|deg(?:rees?)?\.?)? ?[CFK]\b)?)?/i;
 /**
  * The unit written right after a number with no unit the readers take ("1.2 (g/mL)", "1.05, g/mL",
  * "1.2/L", "1.2 (g L−1)"; a range's second number is passed over): 'g/mL' for g/mL and the units
@@ -25,15 +28,23 @@ const DENSITY = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\
  * value's ("0.79 at 20 °C, 6.59 lb/gal"), is not this number's.
  */
 export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null {
-  const s = rest.replace(/^\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?[(,]?\s*/i, '');
+  // (whitespace as one space, so a line break after the unit is read like any other text)
+  let s = rest.replace(/\s+/g, ' ').replace(/^ ?(?:(?:to|-|–) ?\d+(?:\.\d+)? ?)?/i, '');
+  // the temperature it was measured at and a "units:" label come before the unit, not instead of it
+  // ("1.2 at 20 °C (kg/m3)", "1.2 (20 °C, g/L)", "1.2 (units: g/L)"); a unit with its own number
+  // before it is that number's ("0.79 at 20 °C, 6.59 lb/gal"), so the reading stops there
+  for (let was = ''; was !== s;) {
+    was = s;
+    s = s.replace(/^[ ([,:–—-]+/, '').replace(TEMPERATURE_CLAUSE, '').replace(/^units? ?:?/i, '');
+  }
   const m = /^(kilograms?|kg|milligrams?|mg|[µμu]g|grams?|gms?|g|pounds?|lbs?|oz)(?![a-z])(\s*\/\s*|\s*per\s+|\s*[·⋅]\s*|\s+)?(.*)$/i.exec(s);
   if (!m) return /^\/\s*[a-z\d]/i.test(s) ? 'other' : null;
   const [, mass, sep = '', tail] = m;
-  const vol = /^(cu\s*-?\s*(?:cm|dm|m)|[cd]?m\s*(?:3|³|\^\s*3|[-−⁻]\s*3|⁻³)|cc|ml|millilit(?:er|re)s?|l|lit(?:er|re)s?)(?![a-z0-9])/i.exec(tail)?.[1];
+  const vol = /^(cu\.?\s*-?\s*(?:cm|dm|m)|cubic\s+(?:centi|deci)?met(?:er|re)s?|[cd]?m\s*(?:3|³|\^\s*3|[-−⁻]\s*3|⁻³)|c\.\s*c\.?|cc|ml|millilit(?:er|re)s?|l|lit(?:er|re)s?)(?![a-z0-9])/i.exec(tail)?.[1];
   // (a mass with no "/" or "per" counts only with a volume after it, "g L−1", "g cm−3")
   if (!/\/|per/i.test(sep) && !vol) return /[·⋅]/.test(sep) ? 'other' : null;
   if (!vol) return 'other';
-  const v = vol.toLowerCase().replace(/[\s^⁻−-]/g, '').replace('³', '3');
+  const v = vol.toLowerCase().replace(/[\s^⁻−.-]/g, '').replace('³', '3').replace(/^cubic(centi|deci)?met(?:er|re)s?$/, (_, p) => (p === 'centi' ? 'cucm' : p === 'deci' ? 'cudm' : 'cum'));
   const g = /^(?:g|gms?|grams?)$/i.test(mass), kg = /^(?:kg|kilograms?)$/i.test(mass);
   if (g && /^(?:cucm|cm3|cc|ml|millilit(?:er|re)s?)$/.test(v)) return 'g/mL';
   if (kg && /^(?:cudm|dm3|l|lit(?:er|re)s?)$/.test(v)) return 'g/mL';

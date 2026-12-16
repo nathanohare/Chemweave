@@ -519,8 +519,11 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
       out.enthalpy = corr(t.enthalpy); out.free = corr(t.free);
     }
     const what = e.energyFrom ?? 'electronic';
-    if (t.theory !== e.theory || composite || eComposite) {
-      out.theory = `${e.theory}//${t.theory}`;
+    // (uncorrected values are always said so, at the same level too; it is always the frequency job's
+    // energy that is missing, as the energy job is one with an energy when any job has one, and a log
+    // with none is not read)
+    if (t.theory !== e.theory || composite || eComposite || raw) {
+      if (t.theory !== e.theory || composite || eComposite) out.theory = `${e.theory}//${t.theory}`;
       const from = `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'})`;
       out.note = composite
         ? `${from}; job ${no(tAt)}'s enthalpy and free energy are its own composite method's, so they are not used.`
