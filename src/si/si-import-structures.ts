@@ -9,6 +9,7 @@
 // (`facts`), so this runs after analyse(), before the review window.
 
 import { cdxToCdxml } from '../io/cdx';
+import { bracketsFor } from './cdxml-brackets';
 import { withoutDoctype } from '../io/xml';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
 import { bareId, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
@@ -139,7 +140,10 @@ export function drawingLabels(cdxml: string): string[] {
 function molOf(frags: Element[], tools: Pick<StructureTools, 'molfileOf'>): string | null {
   const ser = new XMLSerializer();
   try {
-    return tools.molfileOf(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${frags.map((f) => ser.serializeToString(f)).join('')}</page></CDXML>`);
+    // (with the repeat brackets round their atoms, which are kept beside the fragments, not in them)
+    const root = frags[0]?.ownerDocument?.documentElement;
+    const all = [...frags, ...(root ? bracketsFor(frags, root) : [])];
+    return tools.molfileOf(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${all.map((f) => ser.serializeToString(f)).join('')}</page></CDXML>`);
   } catch {
     return null;
   }

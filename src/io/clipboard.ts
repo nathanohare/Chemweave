@@ -530,7 +530,7 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
-      if (ex.generic.length) return null;
+      if (ex.generic.length || ex.repeatLeft) return null;
       // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
       let sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
       // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
@@ -551,7 +551,7 @@ async function structureSmiles(part: Doc): Promise<string | null> {
     const rxn = await reactionSmilesOf(part).catch(() => null);
     if (rxn) return rxn;
     const ex = smilesMolfile(part, part.atoms.keys());
-    return ex.generic.length ? null : (await smilesMaker(ex.molblock))?.trim() || null;
+    return ex.generic.length || ex.repeatLeft ? null : (await smilesMaker(ex.molblock))?.trim() || null;
   } catch {
     return null;
   }

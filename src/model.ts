@@ -554,9 +554,15 @@ export interface Bond {
   /**
    * A double bond to a group (a ring S=O's =O) that a chair or boat put axial or equatorial with no
    * face given: its place there says nothing about the centre, so it is not read as a
-   * configuration (as a wavy bond would say, which a double bond can't be). It is never cleared
-   * (changing the bond's order or color keeps it): the centre's configuration is given by a wedge
-   * on one of its ring bonds.
+   * configuration (as a wavy bond would say, which a double bond can't be). On a double bond it
+   * is never cleared (changing the bond's order or color keeps it): the centre's configuration is
+   * given by a wedge on one of its ring bonds. Also a single bond to a group that starts with a
+   * double bond (a vinyl, acyl or carboxyl group) that the chair or boat placed with no face
+   * given, where a wavy bond would also say the group's E or Z is not known. There it means only
+   * "this group's face was never given", and goes once a face is given: a wedge drawn on the bond
+   * (a wedge, hashed or hollow wedge; another look, plain bold say, keeps it), or the ring redrawn
+   * (layoutRing) with a face read for the group from elsewhere (a wedge on a ring bond at its
+   * centre), or drawn flat, where the next chair notes it again if no face is given by then.
    */
   faceGuessed?: boolean;
   /**
@@ -2917,6 +2923,12 @@ export class Doc {
     // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
     // chair's; a recolor or another change that leaves its look keeps it)
     if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;
+    // (a single bond's face the chair noted as not given is given once a wedge is drawn on it; any
+    // other look, plain bold say, gives no face and keeps the note; a ring S=O's =O keeps its note,
+    // as Bond.faceGuessed says)
+    if ('display' in patch && next.order === 1 && !('faceGuessed' in patch)
+      && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
+    if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
     // (a dashed, bold or hashed second line is a double bond's: a bond given another order loses it, so it doesn't come back when the bond is made double again)
     if (('order' in patch || 'line2' in patch) && next.order !== 2 && next.line2) delete next.line2;
