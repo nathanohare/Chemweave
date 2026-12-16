@@ -1,0 +1,1 @@
+Fixed: Canvas: a label such as NMeR₂, PhPR₂, PhPR₃⁺ or NHPhR₂⁺ on an atom with no bond is read with as many R groups as it shows, in its formula and in the R-group table; where that many would be more bonds than the atom makes, as in NHMeR₂ or PPhR₃, the 2 or 3 is read as the R group's number.

@@ -1,0 +1,1 @@
+Fixed: SI Live Preview: typing a backslash into a compound name right before an italic word's end, such as after "tert" in *tert*-butyl, no longer turns that end into a printed asterisk and italicizes the rest of the name.

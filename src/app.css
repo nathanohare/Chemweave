@@ -2013,6 +2013,7 @@ body.doc-reading #doc-pane.nav-open > :not(#doc-nav) { margin-left: 0; }
 /* the document's page count, views and zoom: on the right of the window's one status bar */
 #doc-statusbar { flex: none; display: flex; align-items: center; gap: 4px; font-size: var(--fs-sm); color: var(--muted); }
 #doc-statusbar[hidden] { display: none; }
+#doc-status { white-space: nowrap; }
 
 .doc-ribbon, .ribbon.tabbed { flex-direction: column; padding: 0; overflow: visible; }
 .rb-tabs { display: flex; gap: 2px; padding: 3px 8px 0; background: var(--bar); }

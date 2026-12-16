@@ -267,6 +267,9 @@ export function kekulize(doc: Doc, bonds: Iterable<number>, failed?: { rings: nu
   const changed = rings.filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length;
   if (failed) failed.rings = rings.length - changed;
   if (!done.size) return -1;
+  // (every ring of the systems changed, not only those among the bonds picked: one ring of a
+  // circled naphthalene picked gives both their double bonds, and says two)
+  const all = Math.max(changed, ringsAmong(doc, done, 8, circledBond).filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length);
   for (const id of [...todo]) if (!done.has(id)) todo.delete(id);
   const paired = new Set([...chosen].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }));
   const atoms = [...new Set([...todo].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
@@ -276,7 +279,7 @@ export function kekulize(doc: Doc, bonds: Iterable<number>, failed?: { rings: nu
     const a = doc.atoms.get(id)!;
     if (a.ringH === 'circle' && a.label === SYMBOLS[a.z] + 'H' && !paired.has(id) && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) === 1) doc.updateAtom(id, { label: null });
   }
-  return changed;
+  return all;
 }
 
 /**
