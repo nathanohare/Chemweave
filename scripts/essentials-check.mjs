@@ -10,6 +10,16 @@ export const ESSENTIAL = [
   '#tabs .tab-ctl', '#btn-search', '.win-controls > button', '#btn-settings', 'footer button', '.toolbox .tb-head',
 ];
 
+/** The window sizes swept: wide, narrow and short (a laptop split in two, a phone, a window dragged low). */
+export const SWEEP = [[1366, 768], [1100, 700], [1024, 700], [800, 600], [900, 400], [390, 700], [390, 300]];
+/** The sizes swept with Touch Mode's bigger buttons. */
+export const TOUCH = [[1366, 768], [1024, 700], [600, 260], [390, 300]];
+/**
+ * The sizes swept on a screen at 250% (a 4K screen at Windows' recommended scaling is 1536 × 864 in
+ * the page's own pixels): the 250% buttons of #1167 and the Touch Mode break of #1091 only showed there.
+ */
+export const AT_250 = [[1536, 864], [1024, 700], [768, 432]];
+
 /** What must show in every window, whatever its size (but in Focus View): the open files' list, New Tab, the open file's tab and Search. */
 export const REQUIRED = ['#tabs .tab-list', '#tabs .tab-add', '#tabs .tab.active', '#btn-search'];
 
