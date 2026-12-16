@@ -10,7 +10,7 @@
 // changes can be recovered (`source.json` beside it says which file it came from).
 
 import { isSnapshotDocx } from './snapshot-docx';
-import { windowsSafeName } from './ids';
+import { fitName, windowsSafeName } from './ids';
 import type { FolderEntry, SiFolder } from './folder';
 
 /** The extension of an SI project file. */
@@ -114,7 +114,8 @@ export function renamedNote(renamed: readonly string[]): string {
   for (const r of renamed) {
     const cut = r.indexOf(' → ');
     const oldPath = cut >= 0 ? r.slice(0, cut) : r;
-    if (oldPath.split('/').some((part) => part !== '' && windowsSafeName(part) !== part)) unsafe++;
+    // (a name too long for Windows, cut to fit, is one Windows can't use too)
+    if (oldPath.split('/').some((part) => part !== '' && fitName(windowsSafeName(part)) !== part)) unsafe++;
   }
   const reason = unsafe === renamed.length
     ? `${one ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} Windows can't use`

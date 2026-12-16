@@ -7,7 +7,7 @@
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
-import { windowsSafeName } from './ids';
+import { fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 export { windowsSafeName };
 
@@ -26,21 +26,15 @@ export const MAX_UNPACKED = 1024 ** 3;
 /** Why a file could not be opened as an SI project (the message is for the person). */
 export class SiUnpackError extends Error {}
 
-/** A name cut to fit Windows' 255 UTF-16 units, keeping its extension (as si_file.rs fit_name). */
-function fitName(s: string): string {
-  const MOST = 255;
-  if (s.length <= MOST) return s;
-  const i = s.lastIndexOf('.');
-  const hasExt = i > 0 && s.length - i <= 16;
-  const stem = hasExt ? s.slice(0, i) : s;
-  const ext = hasExt ? s.slice(i) : '';
-  const room = Math.max(0, MOST - ext.length);
-  let cut = Math.min(stem.length, room);
-  if (cut > 0 && cut < stem.length && stem.charCodeAt(cut - 1) >= 0xd800 && stem.charCodeAt(cut - 1) <= 0xdbff) cut--;
-  const out = stem.slice(0, cut) + ext;
-  // (a name cut to end in a space or a dot again, which Windows drops, ends in "_" instead, as
-  // windowsSafeName's own)
-  return /[. ]$/.test(out) ? out.slice(0, -1) + '_' : out;
+/** One folder or file name as the web version keeps it: made safe for Windows, and cut to its 255 UTF-16 units (a long name Windows could not make either, as the desktop app). */
+function safeSegment(s: string): string {
+  const safe = windowsSafeName(s);
+  const cut = fitName(safe);
+  if (cut === safe) return safe;
+  // (a cut can end in a space or dot, which Windows drops, or leave a device name, "aux    .x": made safe again)
+  const tidy = (t: string): string => t.replace(/[ .]+$/, '') || '_';
+  const t = tidy(cut);
+  return isDeviceName(t) ? tidy(fitName('_' + t)) : t;
 }
 
 /** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
@@ -58,7 +52,7 @@ function rawEntryParts(name: string): string[] | null {
 export function entryPath(name: string): string | null {
   const parts = rawEntryParts(name);
   if (!parts) return null;
-  return parts.map((p) => { const s = windowsSafeName(p); return s === p ? s : fitName(s); }).join('/');
+  return parts.map(safeSegment).join('/');
 }
 
 /**
@@ -146,7 +140,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     for (const idx of active) {
       const p = planned[idx];
       const raw = p.parts[depth];
-      if (windowsSafeName(raw) === raw) {
+      if (safeSegment(raw) === raw) {
         const childKey = joinKey(p.mappedKey, raw);
         reserved.add(childKey);
         if (depth + 1 < p.parts.length) mappedDirs.add(childKey);
@@ -156,17 +150,18 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
       const p = planned[idx];
       if (depth + 1 >= p.parts.length) continue;
       const raw = p.parts[depth];
-      const n = windowsSafeName(raw);
+      const n = safeSegment(raw);
       let chosen: string;
       if (n === raw) {
         chosen = n;
       } else {
-        const mapKey = `${p.mappedKey}\0${raw}`;
+        // (by the name's case-folded key, as unchanged folders merge: "NUL/" and "nul/" are one folder)
+        const mapKey = `${p.mappedKey}\0${raw.toLowerCase()}`;
         const existing = dirMap.get(mapKey);
         if (existing !== undefined) {
           chosen = existing;
         } else {
-          const base = fitName(n);
+          const base = n;
           const startKey = joinKey(p.mappedKey, base);
           let bump = bumps.get(startKey) ?? 0;
           let found: [string, string] | null = null;
@@ -197,9 +192,8 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   for (const p of planned) {
     if (p.skipped) continue;
     const origLast = p.parts[p.parts.length - 1];
-    const safeLast0 = windowsSafeName(origLast);
-    const fileChanged = safeLast0 !== origLast;
-    const safeLast = fileChanged ? fitName(safeLast0) : safeLast0;
+    const safeLast = safeSegment(origLast);
+    const fileChanged = safeLast !== origLast;
     const dirPrefix = p.mappedDirs.length ? p.mappedDirs.join('/') + '/' : '';
     const relKey = joinKey(p.mappedKey, safeLast);
     let chosenLast = safeLast;

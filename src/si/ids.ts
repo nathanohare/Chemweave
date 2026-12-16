@@ -37,6 +37,23 @@ export function windowsSafeName(name: string): string {
   return s;
 }
 
+/** A name cut to fit Windows' 255 UTF-16 units, keeping its extension (as src-tauri/src/si_file.rs fit_name). */
+export function fitName(s: string): string {
+  const MOST = 255;
+  if (s.length <= MOST) return s;
+  const i = s.lastIndexOf('.');
+  const hasExt = i > 0 && s.length - i <= 16;
+  const stem = hasExt ? s.slice(0, i) : s;
+  const ext = hasExt ? s.slice(i) : '';
+  const room = Math.max(0, MOST - ext.length);
+  let cut = Math.min(stem.length, room);
+  if (cut > 0 && cut < stem.length && stem.charCodeAt(cut - 1) >= 0xd800 && stem.charCodeAt(cut - 1) <= 0xdbff) cut--;
+  const out = stem.slice(0, cut) + ext;
+  // (a name cut to end in a space or a dot again, which Windows drops, ends in "_" instead, as
+  // windowsSafeName's own)
+  return /[. ]$/.test(out) ? out.slice(0, -1) + '_' : out;
+}
+
 /** A short folder-safe name from a display name: "1-(4-Methoxyphenyl)ethan-1-ol" → "1-4-methoxyphenyl-ethan-1-ol". */
 export function slugify(name: string, maxLen = 40): string {
   // accents are dropped (é → e); any other character outside A–Z and 0–9 (β, –) separates
