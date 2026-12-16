@@ -343,21 +343,21 @@ describe('Orbital numbers stay within the size a file keeps for an id', () => {
   });
 });
 
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const opts: PptxOptions = {
+  async picture() { return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', png: PNG, box: { x1: 0, y1: 0, x2: 10, y2: 10 } }; },
+  async svgToPng() { return PNG; },
+};
+const SLIDE2 = 'ppt/slides/slide2.xml';
+async function deckOf(fill: (host: Doc) => void): Promise<Record<string, Uint8Array>> {
+  const host = new Doc();
+  const deck = Deck.blank(host);
+  deck.attach();
+  deck.addSlide('blank');
+  host.edit('Draw', () => fill(host));
+  return unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((sl, i) => ({ layout: sl.layout, doc: deck.docOf(i), notes: sl.notes })) }, opts));
+}
 describe('A PowerPoint orbital tag is read only when it is sound', () => {
-  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const opts: PptxOptions = {
-    async picture() { return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', png: PNG, box: { x1: 0, y1: 0, x2: 10, y2: 10 } }; },
-    async svgToPng() { return PNG; },
-  };
-  const SLIDE2 = 'ppt/slides/slide2.xml';
-  async function deckOf(fill: (host: Doc) => void): Promise<Record<string, Uint8Array>> {
-    const host = new Doc();
-    const deck = Deck.blank(host);
-    deck.attach();
-    deck.addSlide('blank');
-    host.edit('Draw', () => fill(host));
-    return unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((sl, i) => ({ layout: sl.layout, doc: deck.docOf(i), notes: sl.notes })) }, opts));
-  }
   it('does not throw when a tag\'s part is not a number and the orbital is then edited', async () => {
     const p = await deckOf((host) => { putOrbital(host, { kind: 'sp3', look: 'shaded', angle: 300, size: 20 }, { x: 300, y: 300 }, undefined, 3); });
     // (the orbital's tag is kept in the slide's tag parts)
@@ -370,6 +370,9 @@ describe('A PowerPoint orbital tag is read only when it is sound', () => {
     read.edit('Read', () => { for (const sh of shapes) { const { id: _id, ...rest } = sh; read.addShape(rest); } });
     for (const sh of read.shapes.values()) expect(() => orbitalParts(read, sh.id)).not.toThrow();
   });
+});
+
+describe('Orbitals grouped together in PowerPoint stay two orbitals', () => {
   it('keeps two orbitals apart when their groups are grouped together in PowerPoint', async () => {
     const p = await deckOf((host) => {
       const a = putOrbital(host, { kind: 'sp3', look: 'shaded', angle: 300, size: 20 }, { x: 200, y: 300 }, undefined, 3);
