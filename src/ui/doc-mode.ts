@@ -52,8 +52,8 @@ import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
+import { countText, documentText, rangeText } from '../document/word-count';
 import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
-import { countedDocText } from '../document/word-count';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -238,7 +238,7 @@ const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$)/;
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -6823,15 +6823,50 @@ export class DocumentMode {
   private words: { f: DocFile; t: DocText; view: ReviewView; text: string; n: number } | null = null;
   private wordTimer = 0;
 
+  /** The words of the selection last counted, so a caret or view change that keeps it isn't counted again. */
+  private pickedCount: { t: unknown; start: number; end: number; view: ReviewView; n: number | null } | null = null;
+  private pickedTimer = 0;
+
+  /**
+   * The number of words in the selected text (in the body, a text box, a note or a table cell), or
+   * null with nothing selected, a figure picked, or text selected in a header or footer (whose words
+   * the document's count leaves out). Counted as Review ▸ Word Count counts a selection. A long
+   * selection is counted once the selecting stops, as the document's words are.
+   */
+  private pickedWords(f: DocFile): number | null {
+    const ed = f.textEd;
+    if (ed.collapsed || f.box?.hf) return null;
+    const { start, end } = ed, t = ed.t, view = f.review;
+    const p = this.pickedCount;
+    if (p && p.t === t && p.start === start && p.end === end && p.view === view) return p.n;
+    const work = (): number | null => {
+      const text = rangeText({ runs: t.runs, objects: f.t.objects }, [start, end], view);
+      // a figure picked (a selection of the figure alone) is not a selection of words
+      const n = text.split(OBJECT_CHAR).join('') ? countText(text).words : null;
+      // (kept when null too: a long selection of only figures or hidden text is not counted over and over)
+      this.pickedCount = { t, start, end, view, n };
+      return n;
+    };
+    clearTimeout(this.pickedTimer);
+    if (end - start < 20000) return work();
+    this.pickedTimer = window.setTimeout(() => {
+      if (this.file !== f || typeof document === 'undefined') return;
+      work();
+      this.updateStatus();
+    }, 150);
+    // (meanwhile the last count, while a selection is being dragged longer or shorter)
+    return p?.t === t ? p.n : null;
+  }
+
   /** The status bar: the page the caret is on, and the words. */
   private updateStatus(): void {
     const f = this.file;
     const status = document.querySelector<HTMLElement>('#doc-status');
     if (!f || !status) return;
-    // the text as the markup view shows it (deleted text left out in Simple Markup and No Markup, as Word Count does)
-    // (and each table's cells' text, as Word Count counts it)
-    const shown = (): string => countedDocText(f.t, f.review);
-    const count = (t: string) => t.split(/[\s￼]+/).filter((w) => /\p{L}|\p{N}/u.test(w)).length;
+    // the text as Review ▸ Word Count counts it: tables, text boxes and notes in; deleted text left
+    // out in Simple Markup and No Markup
+    const shown = (): string => documentText(f.t, true, f.review);
+    const count = (t: string) => countText(t).words;
     const w = this.words;
     if (w?.f !== f) { const text = shown(); this.words = { f, t: f.t, view: f.review, text, n: count(text) }; }
     else if (w.t !== f.t || w.view !== f.review) {
@@ -6855,7 +6890,9 @@ export class DocumentMode {
     const boxPage = !b ? undefined : b.hf ? b.hf.page : b.cell ? lay.tables.get(b.id)?.rows[b.cell.r]?.page : lay.notes.get(b.id)?.page ?? lay.objects.find((o) => o.id === b.id)?.page;
     const page = boxPage ?? lay.pages.findIndex((p) => c.line >= p.first && c.line < p.end);
     const words = this.words!.n;
-    const wordCount = `${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
+    // text selected (in the body, a text box, a note or a table cell): "12 of 340 words", as Word's status bar
+    const picked = this.pickedWords(f);
+    const wordCount = picked === null ? `${words.toLocaleString()} word${words === 1 ? '' : 's'}` : `${picked.toLocaleString()} of ${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
     // the views without pages have no page numbers to show
     const where = lay.pages.some((p) => p.section > 0) ? `  ·  Section ${(lay.pages[page]?.section ?? 0) + 1}` : '';
     status.textContent = continuous(f.view.kind) ? `${VIEW_LABEL[f.view.kind]}  ·  ${wordCount}` : `Page ${page + 1} of ${lay.pages.length}${where}  ·  ${wordCount}`;
