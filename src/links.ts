@@ -57,12 +57,17 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
     // (nothing but invisible characters is no file)
     if (!s.replace(/\p{Cf}/gu, '')) return null;
     // (the plain spaces typed right before it: a tab or line break before them is no part of a name)
-    return (/ *$/.exec(typed.slice(0, typed.indexOf(s)))?.[0] ?? '') + s;
+    // (counted back from the name, not found with / *$/, which tries every start in a long run of
+    // spaces that ends in a tab)
+    const before = typed.slice(0, typed.indexOf(s));
+    let i = before.length;
+    while (i > 0 && before[i - 1] === ' ') i--;
+    return before.slice(i) + s;
   }
   const doi = doiOf(s);
   if (doi) return `https://doi.org/${doi}`;
   if (kind === 'doi') return /^10\./.test(s) ? `https://doi.org/${s}` : null;
-  if (kind === 'mail' || (!/^\w+:/.test(s) && /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(s))) return /^mailto:/i.test(s) ? s : `mailto:${s}`;
+  if (kind === 'mail' || (!/^\w+:/.test(s) && mailLike(s))) return /^mailto:/i.test(s) ? s : `mailto:${s}`;
   if (s.startsWith('#')) return s;
   if (/^www\./i.test(s)) return `https://${s}`;
   if (/^[a-z][\w+.-]*:\/\//i.test(s) || /^mailto:/i.test(s)) return s;
@@ -106,9 +111,28 @@ export function filePath(link: string): string {
   return p;
 }
 
+/**
+ * Whether text is written as an e-mail address: one @, text before it, and after it a name with a
+ * point inside it, none of them spaces or slashes. (Read by hand: the regular expression for it,
+ * /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/, tries every point of a long run of them before it fails.)
+ */
+function mailLike(s: string): boolean {
+  const at = s.indexOf('@');
+  if (at <= 0 || s.indexOf('@', at + 1) >= 0 || /[\s/]/.test(s)) return false;
+  const host = s.slice(at + 1);
+  return host.length >= 3 && host.slice(1, -1).includes('.');
+}
+
+/** `word` without the punctuation after it (a full stop ends the sentence, not the link), counted back from its end. */
+function withoutTrailingPunctuation(word: string): string {
+  let i = word.length;
+  while (i > 0 && '.,;:!?)]\'"’”'.includes(word[i - 1])) i--;
+  return word.slice(0, i);
+}
+
 /** Text that a word processor turns into a link once it is typed (Word's AutoFormat as You Type). */
 export function typedLink(word: string): string | null {
-  const w = word.replace(/[.,;:!?)\]'"’”]+$/, '');
+  const w = withoutTrailingPunctuation(word);
   if (w.length < 4) return null;
   if (/^(https?|ftp):\/\/[^\s/$.?#].\S*$/i.test(w)) return w;
   if (/^www\.[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(w)) return `https://${w}`;
@@ -119,7 +143,7 @@ export function typedLink(word: string): string | null {
 
 /** The length of a typed link's text, without the punctuation after it (a full stop ends the sentence, not the link). */
 export function typedLinkLength(word: string): number {
-  return word.replace(/[.,;:!?)\]'"’”]+$/, '').length;
+  return withoutTrailingPunctuation(word).length;
 }
 
 // ------------------------------------------------------------------ links in runs
