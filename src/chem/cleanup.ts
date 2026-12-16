@@ -603,6 +603,15 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     for (let k = 0; k < out.length; k++) for (const w of cov[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
     return out;
   };
+  // (what moves with a side: the side, and whatever hangs from it by a hydrogen, ionic or partial
+  // bond only, a water or a counterion, so it isn't left behind where the other side lands; not an
+  // atom of the side that stays, whose bond to the moving side is stretched instead)
+  const carried = (move: number[], stay: number[]) => {
+    const seen = new Set([...move, ...stay]);
+    const out = [...move];
+    for (let k = 0; k < out.length; k++) for (const w of nbr[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
+    return out;
+  };
   // cis/trans: the lowest-numbered neighbour at each end, on the same side or not (as drawn, or
   // as `given`: read from the drawing a flat stand-in was made from)
   for (const { bid, i, j, ni, nj, was: drawnWas } of doubleBondReadings(doc, ids, index, cov, before)) {
@@ -617,7 +626,7 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
       if (inRing) continue;
       const [end, far, r] = ni.length === 1 ? [i, j, ri] : nj.length === 1 ? [j, i, rj] : [-1, -1, -1];
       if (end < 0) continue;
-      const hang = sideOf(end, r);
+      const hang = carried(sideOf(end, r), sideOf(r, end));
       const want = angleOf(sub(after[end], after[far])), got = angleOf(sub(after[r], after[end]));
       const t = want - got, cs = Math.cos(t), sn = Math.sin(t);
       for (const a of hang) {
@@ -634,7 +643,7 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
       continue;
     }
     const other = sideOf(j, i);
-    const [pivot, move] = side.length <= other.length ? [i, side] : [j, other];
+    const [pivot, move] = side.length <= other.length ? [i, carried(side, other)] : [j, carried(other, side)];
     const p0 = after[pivot], axis = sub(after[pivot === i ? j : i], p0);
     // (across the bond's direction, not divided by its squared length, which runs out of range on
     // a structure drawn very small or very large)

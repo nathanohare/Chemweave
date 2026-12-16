@@ -8,10 +8,10 @@ import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
 import { enhancedGroupsFor, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
-import { mirrorRule, turnedHDot } from './stereo';
+import { mirrorRule, possibleStereocentres, turnedHDot } from './stereo';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
-import { elementNumber, SYMBOLS } from './elements';
+import { elementNumber, implicitHydrogens, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { circleRing, takesBonds } from './aromatic';
 import { bondHapto } from './hapto';
@@ -35,6 +35,10 @@ function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad
     ...(hd === 'dot' || hd === 'dash' ? { hDot: hd } : {}),
     ...(esOk ? { enhStereo: es!.type === 'abs' ? { type: 'abs' as const } : { type: es!.type, ...(es!.group !== undefined ? { group: es!.group } : {}) } } : {}),
   };
+}
+/** A template atom's enhanced stereo, when it is one Chemweave reads (a hand-edited settings file's other values are not). */
+export function templateEnhStereo(more: TemplateAtomMore | undefined): EnhancedStereo | undefined {
+  return moreOf(more).enhStereo;
 }
 /** A template atom's H-Dot or H-Dash as placed: turned over (dot for dash) when the template is placed as its mirror image, so it is the same molecule. */
 export function placedHDot(more: TemplateAtomMore | undefined, mirror: boolean): 'dot' | 'dash' | undefined {
@@ -395,7 +399,8 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   // (only a ring drawn in perspective with its bonds, axial and equatorial or up and down, or a
   // sawhorse has such bond ends: elsewhere, a steroid's or camphor's too, a carbon on one bond is a
   // methyl of the structure, kept, and the valence check shows an atom it overfills)
-  const stubOf = (k: number, from: number) => bondEnds && at[k] === undefined && tDegree[k] === 1 && t.atoms[k][2] === 'C' && !t.atoms[k][3] && !t.atoms[k][4] && !t.atoms[k][5]
+  // (not the atom a join bonds to, opts.bondFrom's: left out, its join would go to the full atom)
+  const stubOf = (k: number, from: number) => bondEnds && at[k] === undefined && !(opts.bondFrom !== undefined && k === t.attach) && tDegree[k] === 1 && t.atoms[k][2] === 'C' && !t.atoms[k][3] && !t.atoms[k][4] && !t.atoms[k][5]
     && t.bonds.some(([p, q, o, d]) => ((p === k && q === from) || (q === k && p === from)) && o === 1 && (!d || d === 'solid'));
   t.atoms.forEach((_, i) => {
     const sid = at[i];
@@ -417,6 +422,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       else skip.add(k);
     }
   });
+  const sharedMarks: [number, 'dot' | 'dash' | undefined, EnhancedStereo | undefined][] = [];
   t.atoms.forEach(([, , el, charge, label, more], i) => {
     let id = at[i];
     // (a bond end left out is the atom it hangs from, in the list of atoms placed)
@@ -432,10 +438,10 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       if (opts.move?.has(i)) doc.updateAtom(id, { x: pts[i].x, y: pts[i].y, ...(depth ? { depth: depth[i] } : {}) });
       else if (depth && doc.atoms.get(id)!.depth === undefined) doc.updateAtom(id, { depth: depth[i] });
       // (a shared atom keeps its own H mark and enhanced stereo; one with none takes the
-      // template's, as placed: a saved trans-decalin fused onto a drawn ring keeps its fusion H's)
+      // template's, as placed: a saved trans-decalin fused onto a drawn ring keeps its fusion H's;
+      // given below, once every bond is made, only where the atom can still carry it)
       const own = doc.atoms.get(id)!;
-      if (hDot && !own.hDot) doc.updateAtom(id, { hDot });
-      if (es && !own.enhStereo) doc.updateAtom(id, { enhStereo: es });
+      if ((hDot && !own.hDot) || (es && !own.enhStereo)) sharedMarks.push([id, hDot && !own.hDot ? hDot : undefined, es && !own.enhStereo ? es : undefined]);
     } else {
       const z = elementNumber(el) ?? 6;
       id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...m, ...(hDot ? { hDot } : {}), ...(es ? { enhStereo: es } : {}), ...(depth ? { depth: depth[i] } : {}) }).id;
@@ -503,6 +509,20 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, bo, display ?? 'solid', extra);
   }
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
+  // A shared atom takes the template's H mark only when it is still a carbon with one hydrogen
+  // (three bonds, as a ring-fusion CH: IUPAC 2006 ST-1.11, H-Dot/H-Dash mark that hydrogen), and its
+  // enhanced stereo only when it can still be a stereocentre: fused by its central bond onto a ring
+  // bond whose atoms have a group of their own, a decalin's fusion carbon has four carbons, no H.
+  if (sharedMarks.length) {
+    const centres = possibleStereocentres(doc, sharedMarks.flatMap(([id]) => [...doc.fragmentOf(id)]));
+    for (const [id, hDot, es] of sharedMarks) {
+      const a = doc.atoms.get(id)!;
+      const cov = (doc.adj.get(id) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!));
+      const oneH = a.z === 6 && !a.label && !a.charge && !a.radical && cov.length === 3 && implicitHydrogens(6, doc.valenceSum(id), 0) === 1;
+      if (hDot && oneH) doc.updateAtom(id, { hDot });
+      if (es && centres.has(id)) doc.updateAtom(id, { enhStereo: es });
+    }
+  }
   if (depth) layerByDepth(doc, ids);
   for (const ring of t.circle ?? []) circleRing(doc, ring.map((i) => ids[i]));
   for (const [kind, x1, y1, x2, y2] of t.shapes ?? []) {

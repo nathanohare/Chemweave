@@ -6,11 +6,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { Doc, PARTIAL, type Atom } from '../src/model';
-import { freePlacement, parseOwnTemplates, placeTemplate, templateById, templateFromAtoms } from '../src/chem/templates';
+import { freePlacement, parseOwnTemplates, placeTemplate, templateById, templateFromAtoms, type Template } from '../src/chem/templates';
+import { distinctChoices, drawnSignature } from '../src/chem/template-choices';
 import { fusions3d } from '../src/chem/fuse3d';
 import { readPlaced } from '../src/recognise/to-drawing';
 import type { ReadGraph } from '../src/recognise/molscribe';
-import { cleanUpWays } from '../src/chem/cleanup';
+import { cleanUpWays, keepStereo } from '../src/chem/cleanup';
 
 // ------------------------------------------------------------------ saved templates
 
@@ -76,6 +77,27 @@ describe('Save as Template keeps H-Dot, H-Dash and enhanced stereo', () => {
     expect(out.atoms.get(q)!.hDot).toBeUndefined();
     expect(out.atoms.get(q)!.enhStereo).toBeUndefined();
   });
+
+  it('does not put an H mark on a fused carbon left with no hydrogen, nor enhanced stereo on an atom that cannot be a stereocentre', () => {
+    const doc = new Doc();
+    const [back] = parseOwnTemplates(JSON.parse(JSON.stringify([templateFromAtoms(doc, decalin(doc), 'trans-Decalin', 'own-1359')!])));
+    // a drawn chain C-C(p)-N(q)-C: fused by the decalin's central bond onto p-q, p has four carbons
+    // (no hydrogen: an H-Dot or H-Dash marks a hydrogen, IUPAC 2006 ST-1.11) and q is an amine N
+    // bonded to three carbons, which inverts and is no stereocentre (Eliel & Wilen 1994, 8-6, nitrogen
+    // inversion); neither takes the template's marks
+    const out = new Doc();
+    const [p, q] = out.edit('a', () => {
+      const a = out.addAtom(0, 0, 6), b = out.addAtom(0, 14, 7);
+      const r = out.addAtom(0, -14, 6), s = out.addAtom(0, 28, 6);
+      out.addBond(a.id, b.id); out.addBond(r.id, a.id); out.addBond(b.id, s.id);
+      return [a.id, b.id];
+    });
+    out.edit('p', () => placeTemplate(out, back, { origin: { x: 0, y: 7 }, angle: 0, scale: 14, mirror: false }, { existing: new Map([[0, p], [1, q]]) }));
+    expect(out.degree(p)).toBe(4);
+    expect(out.atoms.get(p)!.hDot).toBeUndefined();
+    expect(out.atoms.get(q)!.hDot).toBeUndefined();
+    expect(out.atoms.get(q)!.enhStereo).toBeUndefined();
+  });
 });
 
 // ------------------------------------------------------------------ structure reader
@@ -100,6 +122,13 @@ describe('a stereocentre read without a wedge is reported', () => {
     const wedge = shared.bonds.find((b) => b.display !== 'solid')!;
     expect([wedge.a, wedge.b].sort()).toEqual([1, 2]);
     expect(shared.problems.some((p) => /without a wedge or hash/.test(p))).toBe(true);
+  });
+  // penta-2,3-diene, CH3-CH=C=CH-CH3: a chiral allene, its chirality an axis through the middle
+  // carbon, which has two double bonds and is no stereocentre (IUPAC 2013 recommendations, P-93.5.7)
+  it('says nothing about an allene\'s middle carbon read as [C@]', () => {
+    const allene = readPlaced(graph(['C', 'C', '[C@]', 'C', 'C'], [[0, 1, 1], [1, 2, 2], [2, 3, 2], [3, 4, 1]]));
+    expect(allene.bonds.filter((b) => b.order === 2)).toHaveLength(2);
+    expect(allene.problems.some((p) => /without a wedge or hash/.test(p))).toBe(false);
   });
   it('says nothing when the wedge was read', () => {
     const wedged = readPlaced(graph(['C', '[C@@H]', 'O', 'C', 'C'], [[0, 1, 1], [1, 2, 5], [1, 3, 1], [3, 4, 1]]));
@@ -168,6 +197,31 @@ describe('Clean Up keeps an alkene E when a hydrogen bond is drawn across it', (
       }
     }
   });
+  it('moves a water hydrogen-bonded to a side it mirrors along with that side', () => {
+    // a water hydrogen-bonded to each end's O (O1 and O6), and a layout that comes out Z: putting it
+    // back to E mirrors one side, which takes its water along (each O...O kept the length it was)
+    for (const kind of ['hydrogen', 'ionic', 'partial'] as const) {
+      const doc = new Doc();
+      const ids = butenal(doc, () => {});
+      const link = (a: number, b: number) => kind === 'partial' ? doc.addBond(a, b, PARTIAL) : doc.addBond(a, b, 1, kind);
+      const [w1, w6] = doc.edit('w', () => {
+        const a = doc.addAtom(-L, L, 8).id, b = doc.addAtom(L * 5.3, 0, 8).id;
+        link(a, ids[0]); link(b, ids[5]);
+        return [a, b];
+      });
+      const all = [...ids, w1, w6];
+      const before = all.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y }; });
+      // O1, C2, C3, C4, C5, O6, then the two waters: C2 and C5 on the same side of C3=C4 (Z)
+      const after = [[-1.5, 0.87], [-0.5, 0.87], [0, 0], [1, 0], [1.5, 0.87], [2.5, 0.87], [-2, 1.73], [3, 1.73]].map(([x, y]) => ({ x: x * L, y: y * L }));
+      const d = (a: number, b: number) => Math.hypot(after[a].x - after[b].x, after[a].y - after[b].y);
+      const o1w = d(6, 0), o6w = d(7, 5);
+      expect(keepStereo(doc, all, before, after)).not.toBeNull();
+      expect(side(after.slice(0, 6))).toBe(-1);
+      expect(d(6, 0)).toBeCloseTo(o1w, 6);
+      expect(d(7, 5)).toBeCloseTo(o6w, 6);
+      for (let a = 0; a < after.length; a++) for (let b = a + 1; b < after.length; b++) expect(d(a, b)).toBeGreaterThan(L * 0.5);
+    }
+  });
 });
 
 // ------------------------------------------------------------------ 3-D fusion
@@ -206,5 +260,53 @@ describe('fusing a chair with axial and equatorial bonds at a ring nitrogen', ()
     const ids = doc.edit('p', () => placeTemplate(doc, t, freePlacement({ x: 0, y: 0 }, 14), { existing: new Map([[host, c]]), noMerge: true }));
     expect(ids[0]).not.toBe(c);
     expect(doc.bondBetween(c, ids[0])).toBeTruthy();
+  });
+});
+
+// ------------------------------------------------------------------ template choices and joins
+
+describe('the ways a saved template with enhanced stereo is offered', () => {
+  // three centres in a row, the outer two told apart only by their enhanced-stereo groups (MDL
+  // enhanced stereo, V3000 STEABS / STERAC: centres in one AND group are inverted together)
+  const row = (es: ({ type: 'abs' } | { type: 'and'; group: number })[]): Template => ({
+    id: 'own-row', name: 'Row', group: 'own', attach: 0,
+    atoms: [[-1, 0, 'C', 0, '', { es: es[0] }], [0, 0, 'C', 0, '', { es: es[1] }], [1, 0, 'C', 0, '', { es: es[2] }]],
+    bonds: [[0, 1, 1, 'bold'], [1, 2, 1, 'bold']],
+  });
+  const way = (angle: number) => ({ origin: { x: 50, y: 50 }, scale: 14, angle, mirror: false });
+
+  it('tells apart two turns that group other centres together (&1 &1 &2 turned round)', () => {
+    const t = row([{ type: 'and', group: 1 }, { type: 'and', group: 1 }, { type: 'and', group: 2 }]);
+    expect(drawnSignature(t, way(0))).not.toBe(drawnSignature(t, way(Math.PI)));
+    // (&1 &2 &1 turned round groups the same centres: the same drawing)
+    const u = row([{ type: 'and', group: 1 }, { type: 'and', group: 2 }, { type: 'and', group: 1 }]);
+    expect(drawnSignature(u, way(0))).toBe(drawnSignature(u, way(Math.PI)));
+  });
+  it('keeps both turns of a template whose ends differ only by abs and &1', () => {
+    const t = row([{ type: 'abs' }, { type: 'abs' }, { type: 'and', group: 1 }]);
+    const choices = [0, Math.PI].map((a) => ({ pl: way(a), existing: new Map<number, number>() }));
+    expect(distinctChoices(new Doc(), t, choices, true)).toHaveLength(2);
+  });
+  it('reads a hand-edited enhanced-stereo value that is not one as no mark, without an error', () => {
+    const t = row([{ type: 'abs' }, { type: 'abs' }, { type: 'abs' }]);
+    (t.atoms[0][5] as { es: unknown }).es = { type: { toString: null } };
+    expect(() => drawnSignature(t, way(0))).not.toThrow();
+  });
+});
+
+describe('a sawhorse joined by a bond, its central atom landing on a full atom', () => {
+  it('keeps the join on the sawhorse atom it is made to, not on the full atom', () => {
+    // a neutral amine N with three bonds is full (Clayden, Greeves & Warren, Organic Chemistry, 2nd
+    // ed., 2012, ch. 4): a fourth bond to it would need N+
+    const t = templateById('sawhorse-staggered')!;
+    const doc = new Doc();
+    const [n, from] = doc.edit('a', () => {
+      const nn = doc.addAtom(0, 0, 7), m1 = doc.addAtom(-14, 0, 6), m2 = doc.addAtom(0, -14, 6), x = doc.addAtom(200, 200, 6);
+      doc.addBond(nn.id, m1.id); doc.addBond(nn.id, m2.id);
+      return [nn.id, x.id];
+    });
+    doc.edit('p', () => placeTemplate(doc, t, freePlacement({ x: 0, y: 0 }, 14), { existing: new Map([[0, n]]), noMerge: true, bondFrom: from }));
+    expect(doc.bondBetween(from, n)).toBeFalsy();
+    expect(doc.degree(from)).toBe(1);
   });
 });
