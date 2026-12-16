@@ -289,7 +289,8 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     values, filters, hidden,
     layout: tabular ? 'tabular' : compact && on(t.getAttribute('compact'), true) ? 'compact' : 'outline',
     subtotals, grandRows: on(t.getAttribute('colGrandTotals'), true), grandCols: on(t.getAttribute('rowGrandTotals'), true),
-    last: { r1: at.row, c1: R.c1, r2: R.r2, c2: R.c2 },
+    // (a report filter fills two columns, its name and its value, even over a report one column wide)
+    last: { r1: at.row, c1: R.c1, r2: R.r2, c2: nf && at.row < R.r1 ? Math.max(R.c2, R.c1 + 1) : R.c2 },
   };
   if (rowsX.includes(-2)) pt.valuesOnRows = true;
   if (descending.length) pt.descending = descending;

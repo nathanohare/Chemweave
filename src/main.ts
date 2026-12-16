@@ -228,7 +228,7 @@ import { refreshZooms, summaryParts, zoomGrid, zoomShape } from './deck/zoom';
 import { AUDIO_TYPES, VIDEO_TYPES, mediaMime, probeAudio, probeVideo, speakerPng, filmPng } from './deck/media';
 import { newChartBox, sizedBox } from './sheet/chart-box';
 import { chartBoxPng } from './render/chart-box-paint';
-import { cropPicturesForSvg, itemsToSvg } from './render/svg';
+import { cropPagesForSvg, cropPicturesForSvg, itemsToSvg } from './render/svg';
 import { itemsToEmfWithPictures, type EmfBox } from './render/emf';
 import type { Item } from './render/vector';
 import { PAPERS, defaultPaper, orient, placeIn, inside, placeSvg, pageSvg } from './print-layout';
@@ -10491,26 +10491,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   // (each picture read once, however many slides it is on, and let go after its last cropped copy: a
   // deck of different large photos never holds all their pixels at once)
   let missed = 0;
-  const uses = new Map<string, number>();
-  for (const p of pages) for (const it of p.items) if (it.kind === 'image' && it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0)) uses.set(it.src, (uses.get(it.src) ?? 0) + 1);
-  const read = new Map<string, ReturnType<typeof imagePixels>>();
-  const pixelsOnce = (src: string) => {
-    let got = read.get(src);
-    if (!got) got = imagePixels(src);
-    const left = (uses.get(src) ?? 1) - 1;
-    uses.set(src, left);
-    if (left > 0) read.set(src, got); else read.delete(src);
-    // (and no more than a few at once: a picture used again much later is read again then)
-    while (read.size > 3) read.delete(read.keys().next().value!);
-    return got;
-  };
   try {
-    for (const p of pages) {
-      if (!p.items.some((it) => it.kind === 'image' && it.crop)) continue;
-      const cut = await cropPicturesForSvg(p.items, pixelsOnce);
-      p.items = cut.items;
-      missed += cut.missed;
-    }
+    missed = await cropPagesForSvg(pages, (src) => imagePixels(src));
     const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
@@ -10518,7 +10500,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture' : `${missed} cropped pictures`} that could not be read left out` : ''}`, missed ? 8000 : undefined);
+  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out` : ''}`, missed ? 8000 : undefined);
 }
 
 // ---------------------------------------------------------------- printing
@@ -10555,18 +10537,40 @@ async function printNow(): Promise<void> {
     ], { ok: 'Print…', note: 'Paper, orientation, margins, scaling, titles, headers and footers are in File ▸ Print (Page Setup… has them all). Copies and the printer are chosen in the next window: set its paper to match.' });
     if (!v) return;
     Object.assign(printChoices, v);
-    const got = sheetMode.printedSheet({ selection: v.sheet === 'sel', ignoreArea: v.sheet === 'used', file: tab.name });
+    // (cropped pictures cut down to the part shown, as below for the other modes)
+    const how = { selection: v.sheet === 'sel', ignoreArea: v.sheet === 'used' };
+    const cut = await sheetMode.printedObjects(how, (src) => imagePixels(src));
+    if (focusTab() !== tab) return;
+    // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
+    if (sheetMode.view.sheet !== cut.sheet) { flash('Nothing was printed: the sheet changed while its pictures were made ready. Print again.', 8000); return; }
+    const got = sheetMode.printedSheet({ ...how, file: tab.name, cut });
     if (!got) { flash('There is nothing in this sheet to print.'); return; }
     printPages({ pages: got.pages, w: got.w, h: got.h });
+    if (cut.missed) flash(`${cut.missed === 1 ? 'One cropped picture could not be read or cut and was' : `${cut.missed} cropped pictures could not be read or cut and were`} left out of the printout.`, 8000);
     return;
   }
+  // cropped pictures cut down to the part shown, as Export to PDF has them: under a clip the cropped-away
+  // part would still be in a PDF printed from here for anyone to take out (one that can't be read is left out)
+  let missed = 0;
+  const cut = async (lists: Item[][]): Promise<Item[][]> => {
+    const pages = lists.map((items) => ({ items }));
+    missed += await cropPagesForSvg(pages, (src) => imagePixels(src));
+    return pages.map((p) => p.items);
+  };
+  const print = (what: { pages: string[]; w: number; h: number }) => {
+    // (the tab gone to or closed while its pictures were cut: nothing printed for it)
+    if (focusTab() !== tab) return;
+    printPages(what);
+    if (missed) flash(`${missed === 1 ? 'One cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out of the printout.`, 8000);
+  };
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     // the pages as laid out on screen
     if (figures.takeLoadingSeen()) docMode?.fontsChanged();
     const pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
     if (!pages.length) return;
-    printPages({ pages: pages.map(pageSvgOf), w: pages[0].w, h: pages[0].h });
+    missed += await cropPagesForSvg(pages, (src) => imagePixels(src));
+    print({ pages: pages.map(pageSvgOf), w: pages[0].w, h: pages[0].h });
     return;
   }
   if (deck) {
@@ -10574,8 +10578,10 @@ async function printNow(): Promise<void> {
     // (each slide split once, however many keyframes it prints: review F327)
     const split = new Map<number, ReturnType<typeof slidePages>>();
     const pagesOf = (i: number) => { let p = split.get(i); if (!p) { p = slidePages(deck, i); split.set(i, p); } return p; };
-    const slide = (i: number, k = 0) => { const p = pagesOf(i)[k]; return itemsToSvg(recordSlide(p.page, p.doc), { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }); };
-    if (tab.mode === 'design') { printPages({ pages: [slide(deck.index)], w: deck.size.w, h: deck.size.h }); return; }
+    // (each slide's picture, its keyframe k: those of a printout cut together, each picture read once)
+    const slides = async (list: [number, number][]) => (await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc); })))
+      .map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }));
+    if (tab.mode === 'design') { print({ pages: await slides([[deck.index, 0]]), w: deck.size.w, h: deck.size.h }); return; }
     const m = deck.master;
     const v = await ask('Print', [
       { name: 'handout', label: 'Layout', value: printChoices.handout, options: [
@@ -10589,11 +10595,12 @@ async function printNow(): Promise<void> {
     ], { ok: 'Print…', note: 'Full-page slides print at the slide\'s shape and notes pages at 7.5 × 10 in, scaled to the paper in the next window. Handouts and notes use the header and footer from Insert ▸ Header & Footer ▸ Notes and Handouts.' });
     if (!v) return;
     Object.assign(printChoices, v);
-    if (v.handout === '1') { printPages({ pages: deck.slides.flatMap((_, i) => pagesOf(i).map((_p, k) => slide(i, k))), w: deck.size.w, h: deck.size.h }); return; }
+    if (v.handout === '1') { print({ pages: await slides(deck.slides.flatMap((_, i) => pagesOf(i).map((_p, k): [number, number] => [i, k]))), w: deck.size.w, h: deck.size.h }); return; }
+    const firsts = await slides(deck.slides.map((_, i): [number, number] => [i, 0]));
     if (v.handout === 'notes') {
       const size = notesPageSize(m.notesPage);
-      const pages = deck.slides.map((s, i) => notesPageSvg(m, deck.size, slide(i), s.notes, i + 1, (t, k) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial'), placeSvg));
-      printPages({ pages, w: size.w, h: size.h });
+      const pages = deck.slides.map((s, i) => notesPageSvg(m, deck.size, firsts[i], s.notes, i + 1, (t, k) => measureText(t, k, m.notesPage?.font || m.bodyFont || 'Arial'), placeSvg));
+      print({ pages, w: size.w, h: size.h });
       return;
     }
     const setup: HandoutSetup = v.handout === 'master' ? { ...(m.handout ?? defaultHandout()) } : { ...(m.handout ?? defaultHandout()), perPage: Number(v.handout) as HandoutSetup['perPage'] };
@@ -10601,11 +10608,11 @@ async function printNow(): Promise<void> {
     const paper = PAPERS[v.paper] ?? PAPERS.letter;
     const pages: string[] = [];
     for (let first = 0, page = 1; first < deck.slides.length; first += setup.perPage, page++) {
-      const svgs = deck.slides.slice(first, first + setup.perPage).map((_, k) => slide(first + k));
+      const svgs = firsts.slice(first, first + setup.perPage);
       pages.push(handoutPageSvg(m, deck.size, setup, svgs, page, placeSvg, paper));
     }
     const L = handoutLayout(deck.size, setup, paper);
-    printPages({ pages, w: L.page.w, h: L.page.h });
+    print({ pages, w: L.page.w, h: L.page.h });
     return;
   }
   const pic = recordPicture(doc, 4);
@@ -10627,8 +10634,9 @@ async function printNow(): Promise<void> {
       const sheet = pg.name ? SHEETS[pg.name] : undefined;
       const [W, H] = sheet ? (pg.w > pg.h ? [sheet.h, sheet.w] : [sheet.w, sheet.h]) : [pg.w + 72, pg.h + 72];
       const mx = (W - pg.w) / 2, my = (H - pg.h) / 2;
-      const pages = list.map(({ c, r }) => pageSvg(W, H, [placeSvg(itemsToSvg(pic.items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }), { x: mx, y: my, w: pg.w, h: pg.h })]));
-      printPages({ pages, w: W, h: H });
+      const [items] = await cut([pic.items]);
+      const pages = list.map(({ c, r }) => pageSvg(W, H, [placeSvg(itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }), { x: mx, y: my, w: pg.w, h: pg.h })]));
+      print({ pages, w: W, h: H });
       return;
     }
   }
@@ -10642,7 +10650,8 @@ async function printNow(): Promise<void> {
   const b = pic.box, w = b.x2 - b.x1, h = b.y2 - b.y1;
   const page = orient(PAPERS[v.paper] ?? PAPERS.letter, v.orient as 'auto', w, h);
   const at = placeIn(w, h, inside(page, 36), v.size as 'actual');
-  printPages({ pages: [pageSvg(page.w, page.h, [placeSvg(itemsToSvg(pic.items, b), at)])], w: page.w, h: page.h });
+  const [items] = await cut([pic.items]);
+  print({ pages: [pageSvg(page.w, page.h, [placeSvg(itemsToSvg(items, b), at)])], w: page.w, h: page.h });
 }
 
 /**
