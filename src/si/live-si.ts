@@ -473,7 +473,8 @@ export function molfileProblems(text: string): string[] {
  */
 export function pastedMolfileQueries(text: string): { refused: string | null; notes: string[] } {
   let mol: ReturnType<typeof readMolfile> = null;
-  try { mol = readMolfile(text); } catch { mol = null; }
+  // (with its superatom groups kept: a group hides the atoms under it, an atom list among them)
+  try { mol = readMolfile(text, { keepSup: true }); } catch { mol = null; }
   if (!mol) return { refused: null, notes: [] };
   const n = countQueries(mol, {});
   if (n.queryAtoms || n.queryNotLists || n.queryEmptyLists) return { refused: 'The copied structure has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).', notes: [] };
