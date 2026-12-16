@@ -263,13 +263,15 @@ describe('Energy Diagram species ▸ a file geometry never hides a drawn structu
     dc.edit('Energy', () => { putEnergy(dc, plainMeasure(dc), d, { x: 0, y: 0 }); });
     return { atoms: dc.atoms.size, shapes: dc.shapes.size };
   };
+  // (the same diagram with the geometry left off: what the geometry must not change)
   it('draws both hand-drawn structures when a geometry comes first', () => {
-    const drawnOnly = count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }));
-    expect(drawnOnly.atoms).toBe(5);
-    expect(count(make({ label: 'SM', g: 0, geom }, { label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }))).toEqual(drawnOnly);
+    const bare = count(make({ label: 'SM', g: 0 }, { label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }));
+    expect(bare.atoms).toBe(5);
+    expect(count(make({ label: 'SM', g: 0, geom }, { label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }))).toEqual(bare);
   });
   it('draws the same when the geometry comes last', () => {
-    const drawnOnly = count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }));
-    expect(count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }, { label: 'SM', g: 0, geom }))).toEqual(drawnOnly);
+    const bare = count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }, { label: 'SM', g: 0 }));
+    expect(bare.atoms).toBe(5);
+    expect(count(make({ label: 'SM', g: 0, drawn: two }, { label: 'SM', g: 0, drawn: three }, { label: 'SM', g: 0, geom }))).toEqual(bare);
   });
 });
