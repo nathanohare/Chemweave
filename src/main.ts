@@ -1512,9 +1512,10 @@ function textSelected(): boolean {
   return !!s && !s.isCollapsed && s.toString().trim() !== '';
 }
 
-/** Copy the selection, or the whole drawing when nothing is selected. */
+/** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
-  return copyDrawing(doc, editor.hasSelection() ? editor.sel : null).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  if (!editor.hasSelection()) { flash(WHY.copy); return Promise.resolve(); }
+  return copyDrawing(doc, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
 async function cut(): Promise<void> {
@@ -5715,8 +5716,9 @@ function copyMolfile(): Promise<void> {
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
-/** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
+/** Copy the selection as CDXML text, for pasting into a text editor or script (nothing when nothing is selected). */
 function copyCdxmlText(): Promise<void> | void {
+  if (!editor.hasSelection()) { flash(WHY.copy); return; }
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
   const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
@@ -5725,9 +5727,10 @@ function copyCdxmlText(): Promise<void> | void {
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
 
-/** Copy the selection (or the whole drawing) as an SVG picture: structures, shapes, diagrams and pictures alike. */
+/** Copy the selection as an SVG picture: structures, shapes, diagrams and pictures alike (nothing when nothing is selected). */
 async function copySvgOfSelection(): Promise<void> {
-  const sel = editor.hasSelection() ? editor.sel : null;
+  if (!editor.hasSelection()) { flash(WHY.copy); return; }
+  const sel = editor.sel;
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)

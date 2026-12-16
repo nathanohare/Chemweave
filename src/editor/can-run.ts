@@ -43,7 +43,7 @@ export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to
 /** The reasons, once each: the commands' own messages use these too. */
 export const WHY = {
   cut: 'Select something to cut.',
-  copy: 'There is nothing to copy.',
+  copy: 'Select something to copy.',
   copySmiles: 'There is no structure to copy.',
   noStep: 'No reaction step found: draw the starting materials, an arrow and the products.',
   goTo: 'Select something first, then Go to Selection brings it into view.',
@@ -123,16 +123,17 @@ const atomsOrBonds: Need = (p) => p.atoms + p.bonds > 0;
 const structure: Need = (p) => p.structure;
 const curved: Need = (p) => p.curved;
 const geo: Need = (p) => p.geo;
-const something: Need = (p) => p.any || !p.empty;
 // Arrange in a Row/Column/Grid works on everything when nothing is selected
 const setOut: Need = (p) => (p.any ? p.count >= 2 : !p.empty);
 
 /** Each command's need and its reason. */
 export const NEEDS: Record<string, [Need, Why]> = {
   cut: [any, 'cut'],
-  copy: [something, 'copy'],
-  'copy-cdxml': [something, 'copy'],
-  'copy-svg': [something, 'copy'],
+  // (Copy and its Copy As CDXML and SVG copy only what is selected: with nothing selected they copy
+  // nothing and leave the clipboard as it was, as the maintainer decided)
+  copy: [any, 'copy'],
+  'copy-cdxml': [any, 'copy'],
+  'copy-svg': [any, 'copy'],
   'copy-smiles': [(p) => p.drawnAtoms > 0, 'copySmiles'],
   'copy-reaction-smiles': [(p) => p.drawnArrows > 0, 'noStep'],
   'copy-rxn': [(p) => p.drawnArrows > 0, 'noStep'],
