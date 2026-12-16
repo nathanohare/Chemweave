@@ -342,7 +342,8 @@ export class Recovery {
       if (s && this.alive(s, now, held)) continue;
       // A copy is written before its manifest. Even a valid list can be one write behind.
       const inside = await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
-      if (!inside) { if (s?.tabs.length) out.push(s); continue; }
+      // (a folder that can't be listed just now is never deleted, but one older than `days` isn't offered)
+      if (!inside) { if (s?.tabs.length && now - s.beat <= days * 86_400_000) out.push(s); continue; }
       let last = s?.beat ?? inside.reduce((t, f) => Math.max(t, f.modified), e.modified);
       if (!s && this.alive({ session: e.name, beat: last }, now, held)) continue;
       if (s) {

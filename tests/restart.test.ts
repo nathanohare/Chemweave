@@ -118,6 +118,33 @@ describe('keeping the open tabs for the restart', () => {
     expect(await second.get('restart/told-1.cdxml')).toEqual(bytes('unsaved'));
   });
 
+  it('after a failed update, the note about a damaged list is no restart, so it hides no later crash’s copies', async () => {
+    const store = memoryStore();
+    const { ws } = workspace();
+    await store.put('restart/tabs.json', bytes('{'));
+    // (a save that stopped half way left its temporary file, which the desktop store won't read)
+    await store.put('restart/.~saving.t1-0.cdxml', bytes('half'));
+    const strict = { ...store, getChecked: async (k: string) => { if (k.includes('/.~saving.')) throw new Error('not a keep name'); return store.get(k); } };
+    expect(await keepForRestart(ws, strict, hooks(), 3000)).toEqual([]);
+    const [aside] = (await store.list('restart/given-up')).map((f) => `restart/given-up/${f.name}`);
+    // the update then fails: only its own copies go, the note about the damaged list stays
+    await forgetRestart(store, 3000);
+    const r = await reopenAfterRestart(workspace().ws, store, hooks());
+    expect(r).toMatchObject({ opened: 0, damaged: aside, noTabs: true });
+    expect(await restartWaiting(store)).toBe(false);
+  });
+
+  it('says where a damaged list went even when this restart’s own list can’t be written', async () => {
+    const store = memoryStore();
+    const { ws } = workspace();
+    await store.put('restart/tabs.json', bytes('{'));
+    let writes = 0;
+    const failing = { ...store, put: async (k: string, b: Uint8Array) => { if (k === 'restart/tabs.json' && writes++ > 0) throw new Error('disk full'); return store.put(k, b); } };
+    await expect(keepForRestart(ws, failing, hooks(), 3000)).rejects.toThrow();
+    const [aside] = (await store.list('restart/given-up')).map((f) => `restart/given-up/${f.name}`);
+    expect((await reopenAfterRestart(workspace().ws, store, hooks()))?.damaged).toBe(aside);
+  });
+
   it('keeps a blank workbook whose first cell is committed while opening a drawing', async () => {
     const { ws } = workspace({
       leave: (t) => { if (t.book) t.book.edit('Type', () => t.book!.sheet.setInput(0, 0, 'pending')); },

@@ -68,6 +68,21 @@ describe('recovery copies', () => {
     expect((await next.leftOver(7))[0].offered).toBe(true);
   });
 
+  it('offers a session whose folder can’t be listed only while it is younger than the days kept', async () => {
+    let now = 10_000_000;
+    const base = memoryStore(() => now);
+    const old = new Recovery(base, 'old', () => now);
+    await old.copy([copyable(1)]);
+    // (the session's own folder can't be listed just now: never deleted, as before)
+    const store = { ...base, list: async (k: string) => { if (k === 'recovery/old') throw new Error('busy'); return base.list(k); } };
+    const next = new Recovery(store, 'next', () => now);
+    now += STALE_MS + 1;
+    expect((await next.leftOver(7)).map((s) => s.session)).toEqual(['old']);
+    now += 8 * 86_400_000;
+    expect(await next.leftOver(7)).toEqual([]);
+    expect(await base.get('recovery/old/tab-1.cdxml')).not.toBeNull();
+  });
+
   it('copies tabs with unsaved changes, only when they changed, and drops copies of saved tabs', async () => {
     let now = 5_000_000;
     const store = memoryStore(() => now);

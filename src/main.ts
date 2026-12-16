@@ -16095,10 +16095,13 @@ async function reopenTabsAfterUpdate(): Promise<number | null> {
   const { reopenAfterRestart, MAX_TRIES } = await import('./keep/restart');
   const r = await reopenAfterRestart(ws, keepStore(), restartHooks).catch(() => null);
   if (!r) return null;
+  // (a list naming no tabs, kept only to say where a damaged list went, is no restart: the copies
+  // of an app that stopped after it was written are still offered)
+  const made = r.noTabs ? null : r.made;
   if (r.gaveUp) {
     const where = await keepStore().where().catch(() => 'the app’s data folder');
-    flash(`The tabs open before the update couldn’t be reopened (tried ${MAX_TRIES} times). Their unsaved changes are kept in ${r.aside ? `the folder ${r.aside}` : 'the restart folder'} of ${where}${r.aside && r.asideLeft ? ' (those that couldn’t be read just now stay in the restart folder)' : ''}.`, 20000);
-    return r.made;
+    flash(`The tabs open before the update couldn’t be reopened (tried ${MAX_TRIES} times). Their unsaved changes are kept in ${r.aside ? `the folder ${r.aside}` : 'the restart folder'} of ${where}${r.aside && r.asideLeft ? ' (those that couldn’t be read just now stay in the restart folder)' : ''}.${r.damaged ? ` A damaged list of tabs from an earlier restart was set aside with its copies in the folder ${r.damaged}.` : ''}`, 20000);
+    return made;
   }
   const notes = [
     r.note ? ` The update didn’t install: ${r.note}.` : '',
@@ -16108,8 +16111,10 @@ async function reopenTabsAfterUpdate(): Promise<number | null> {
     r.failed.length ? ` Couldn’t reopen the unsaved changes to ${r.failed.join(', ')}; they are tried again at the next start.` : '',
     r.damaged ? ` A damaged list of tabs from an earlier restart was set aside with its copies in the folder ${r.damaged} of ${await keepStore().where().catch(() => 'the app’s data folder')}.` : '',
   ].join('');
-  if (r.opened || notes) flash(`Reopened ${r.opened} tab${r.opened === 1 ? '' : 's'} as ${r.opened === 1 ? 'it was' : 'they were'}${r.note ? '' : ' before the update'}.${notes}`, notes ? 15000 : 5000);
-  return r.made;
+  // (nothing reopened: the notes alone)
+  if (r.opened) flash(`Reopened ${r.opened} tab${r.opened === 1 ? '' : 's'} as ${r.opened === 1 ? 'it was' : 'they were'}${r.note ? '' : ' before the update'}.${notes}`, notes ? 15000 : 5000);
+  else if (notes) flash(notes.trim(), 15000);
+  return made;
 }
 
 const updates = new UpdateUI({
@@ -18525,7 +18530,9 @@ async function rGroupTable(): Promise<void> {
   placeTable(t, 'R-group table', top);
   const bad = masses.filter((m) => !m).length;
   flash(cols.formula && bad
-    ? `Table created. ${bad} compound${bad === 1 ? '\'s' : 's\''} formula couldn't be determined (an empty or unrecognized group, or a repeat group that can\'t be counted) and shows ?. Double-click the cell to enter it.`
+    ? (bad === 1
+      ? 'Table created. 1 compound’s formula couldn’t be determined (an empty or unrecognized group, or a repeat group that can’t be counted) and shows ?. Double-click the cell to enter it.'
+      : `Table created. ${bad} compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?. Double-click a cell to enter one.`)
     : 'Made the table. Double-click any cell to change it; the Style panel has its rows, columns and lines.', 8000);
 }
 
@@ -18592,6 +18599,8 @@ async function expandGeneric(): Promise<void> {
   const raw = combinations(indices.map((i) => choiceOf(sites[i], i)), EXPAND_MAX * 4);
   if (raw.length > EXPAND_MAX * 4) { flash('There are too many combinations to check. Give fewer choices and expand again.', 8000); return; }
   const rest = raw.filter((p) => validPick(varying, p));
+  // (every combination puts two groups on one ring atom, or more than its hydrogens make room for)
+  if (raw.length && !rest.length) { flash('Nothing to expand: no combination of these positions fits the ring (each ring atom takes only as many groups as it has hydrogens). Change the positions and expand again.', 8000); return; }
   if (rest.length * (table ? tableRows.length : 1) > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
   if (table) {
     const tableNums = rowNumbers(tableRows.length, got.prefix);

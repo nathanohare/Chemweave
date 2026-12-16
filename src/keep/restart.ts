@@ -157,6 +157,9 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
     throw new Error(unread);
   }) : undefined;
   if (!earlier && !damaged && (await store.list(FOLDER)).some((f) => f.name === LIST)) throw new Error(unread);
+  // (where it went is written down at once, so it is said at the next start even if the app stops
+  // before this restart's own list is written: a list naming no tabs, which reopens nothing)
+  if (damaged) await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ kind: 'restart', made: now, tabs: [], active: -1, damaged } satisfies RestartList)).catch(() => {});
   ws.noteChange(); // (the tab showing: its unsaved mark as it is now)
   const lost: string[] = [];
   const tabs: RestartTab[] = [];
@@ -321,7 +324,9 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
  */
 async function setAsideDamaged(store: KeepStore, bytes: Uint8Array, now: number): Promise<string> {
   const to = `${FOLDER}/${GIVEN_UP}/${keyPart(`damaged-${stemOf(now)}`)}`;
-  const files = (await store.list(FOLDER)).filter((f) => !f.folder && f.name !== LIST);
+  // (a half-written copy left by a save that stopped, .~saving.<name>, can't be read through the
+  // store, and is no copy: it is left where it is)
+  const files = (await store.list(FOLDER)).filter((f) => !f.folder && f.name !== LIST && !f.name.startsWith('.~saving.'));
   const got: [string, Uint8Array][] = [];
   for (const f of files) {
     const b = await getChecked(store, `${FOLDER}/${f.name}`);
@@ -449,6 +454,9 @@ export interface RestartResult {
   failed: string[];
   /** When the list was made (as the app began closing for the update). */
   made: number;
+  /** The list named no tabs (kept only to say where a damaged list was set aside): no restart
+   * happened at `made`, so the recovery copies of sessions before it are still offered. */
+  noTabs?: boolean;
   /** Why the update didn't install, when it didn't. */
   note?: string;
   /** A damaged list from an earlier restart was set aside, with its copies, in this folder of the keep folder. */
@@ -477,7 +485,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
     // read stays where it is, and is tried again quietly at the next start)
     const aside = await setAside(store, list).catch(() => undefined);
     if (already > 0) return null;
-    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside: aside.to } : {}), ...(aside?.left ? { asideLeft: true } : {}) };
+    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside: aside.to } : {}), ...(aside?.left ? { asideLeft: true } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length ? {} : { noTabs: true }) };
   }
   // (counted first: should opening one stop the app, the next start knows)
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ ...list, tries })).catch(() => {});
@@ -630,5 +638,5 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   } else {
     await clear(store);
   }
-  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}) };
+  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length ? {} : { noTabs: true }) };
 }

@@ -148,9 +148,13 @@ export function stableId(prefix: string, raw: unknown): string {
   return `${prefix}-${a.toString(16).padStart(8, '0')}${b.toString(16).padStart(8, '0')}`;
 }
 
-/** Quote tags that contain separators so they survive an edit, including a collection-only edit. */
+/**
+ * Quote tags that contain separators so they survive an edit, including a collection-only edit (a
+ * tag that begins with a curly quote too, which would otherwise be read as quoted). Inside the
+ * quotes a " is written twice, as in a CSV file; a backslash is just a backslash.
+ */
 export function formatTags(tags: readonly string[]): string {
-  return tags.map((t) => /[,;"\r\n]/.test(t) || t.trim() !== t ? JSON.stringify(t) : t).join(', ');
+  return tags.map((t) => /[,;"\r\n]/.test(t) || t.trim() !== t || t.startsWith('“') ? `"${t.replace(/"/g, '""')}"` : t).join(', ');
 }
 
 /**
@@ -158,14 +162,12 @@ export function formatTags(tags: readonly string[]): string {
  * (“1,2-addition”, as text pasted from a word processor has them) quote a tag as straight ones do.
  */
 export function parseTags(text: string): string[] {
-  const fields = text.replace(/\r\n?/g, '\n').match(/[ \t]*(?:"(?:[^"\\]|\\.)*"|“[^“”]*”)[ \t]*(?=[,;\n]|$)|[^,;\n]+/g) ?? [];
+  const fields = text.replace(/\r\n?/g, '\n').match(/[ \t]*(?:"(?:[^"]|"")*"|“[^“”]*”)[ \t]*(?=[,;\n]|$)|[^,;\n]+/g) ?? [];
   return uniq(fields.map((field) => {
     const t = field.trim();
     if (t.startsWith('“') && t.endsWith('”') && t.length > 1) return t.slice(1, -1);
-    if (t.startsWith('"') && t.endsWith('"')) {
-      try { return JSON.parse(t) as string; }
-      catch { /* Keep an unfinished or malformed quoted tag as typed. */ }
-    }
+    // (an unfinished quoted tag is kept as typed)
+    if (/^"(?:[^"]|"")*"$/.test(t)) return t.slice(1, -1).replace(/""/g, '"');
     return t;
   }).filter(Boolean));
 }

@@ -140,3 +140,49 @@ it('checks positional assignments beyond the first 201 combinations of a table r
   // Four distinct positions assigned once each give 4! permutations.
   expect(buildVariant).toHaveBeenCalledTimes(24);
 });
+
+it('says only the notes, not “Reopened 0 tabs”, after a failed update, and keeps a crash’s copies offered', async () => {
+  const flash = vi.fn();
+  const code = fn('async function reopenTabsAfterUpdate(').replace("await import('./keep/restart')", 'restartModule');
+  const result = { opened: 0, missing: [], moved: [], separate: [], failed: [], made: 3000, damaged: 'restart/given-up/damaged-1', noTabs: true };
+  const reopen = run<() => Promise<number | null>>(code, 'reopenTabsAfterUpdate', {
+    restartModule: { reopenAfterRestart: async () => result, MAX_TRIES: 3 }, ws: {}, restartHooks: {},
+    keepStore: () => ({ where: async () => 'the data folder' }), flash, baseName: (p: string) => p,
+  });
+  // (no restart happened at `made`: Keeper.start then offers sessions that stopped before it)
+  expect(await reopen()).toBeNull();
+  expect(flash.mock.calls[0][0]).toMatch(/^A damaged list of tabs from an earlier restart was set aside/);
+  // a real restart still says how many came back, and returns when it was made
+  Object.assign(result, { opened: 2, noTabs: undefined });
+  expect(await reopen()).toBe(3000);
+  expect(flash.mock.calls[1][0]).toMatch(/^Reopened 2 tabs as they were before the update\. A damaged list/);
+});
+
+it('says no position fits, not “type at least one choice”, when every combination is rejected', async () => {
+  const ring = [1, 2, 3, 4];
+  // (two attachments on a ring whose atoms have no hydrogens to give up)
+  const sites = [{ kind: 'position', point: 5, sub: 1, ring, order: 1, hydrogens: [0, 0, 0, 0] }, { kind: 'position', point: 6, sub: 1, ring, order: 1, hydrogens: [0, 0, 0, 0] }];
+  const buildVariant = vi.fn(() => ({ atoms: new Map() }));
+  const flash = vi.fn();
+  const expand = run<() => Promise<void>>(fn('async function expandGeneric('), 'expandGeneric', {
+    editor: { sel: { atoms: new Set([1]) } }, sameDrawing: () => ({ left: () => false }),
+    doc: { atoms: new Map(ring.map((i) => [i, {}])), fragmentOf: () => ring, topStep: 1 },
+    genericSites: () => sites, combinations, validPick, splitChoices, buildVariant, EXPAND_MAX: 200,
+    rGroupLast: { rows: [], labels: [], prefix: '' }, ask: async () => ({ prefix: '', dedupe: 'false' }), flash, rowNumbers, rowsForLabels,
+  });
+  await expand();
+  expect(buildVariant).not.toHaveBeenCalled();
+  expect(flash.mock.calls.at(-1)?.[0]).toMatch(/no combination of these positions fits the ring/);
+});
+
+it('writes the R-Group Table message for several unknown formulas in the plural', () => {
+  expect(main).toContain('compounds’ formulas couldn’t be determined (empty or unrecognized groups, or repeat groups that can’t be counted) and show ?.');
+  expect(main).not.toMatch(/compound\$\{bad === 1 \? '\\'s' : 's\\''\} formula/);
+});
+
+it('words a failed Windows clipboard write plainly, after “Could not copy: ”', () => {
+  const write = between(source('src-tauri/src/clipboard.rs'), 'pub fn write(owner:', 'fn read_ids(');
+  // (the Windows format names, CF_DIB and the like, mean nothing to the person copying)
+  expect(write).not.toMatch(/Err\(format!\("Could not (copy|register)[^"]*\{name\}/);
+  expect(write).not.toMatch(/Err\("Could not/);
+});

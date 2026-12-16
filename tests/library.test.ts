@@ -45,6 +45,13 @@ describe('the library file', () => {
     expect(parseTags('“1,2-addition”\r\n“first; second”')).toEqual(['1,2-addition', 'first; second']);
   });
 
+  it('keeps a tag in curly quotes and a typed backslash as they are through the editing box', async () => {
+    const { formatTags } = await import('../src/library/library');
+    const tags = ['“kinetics”', 'C:\\b\\n', 'say "hi", then \\"go\\"'];
+    expect(parseTags(formatTags(tags))).toEqual(tags);
+    expect(parseTags('"a\\b, c"')).toEqual(['a\\b, c']);
+  });
+
   it('tidies tags', () => {
     expect(parseTags('ligand, Pd;  ligand ,, review')).toEqual(['ligand', 'Pd', 'review']);
     expect(tagsOf([{ tags: ['a', 'b'] }, { tags: ['b'] }, {}])).toEqual([['b', 2], ['a', 1]]);

@@ -419,6 +419,12 @@ describe('Make Editable: boxes round structures, and formulas as the text reader
     expect(chemWord('CH,Cl,,')).toBe('CH2Cl2,');
   });
 
+  it('repairs the dropped subscript of 1,1-dichloroethane read as CH3CHCl,', () => {
+    // PubChem CID 6365, 1,1-dichloroethane, C2H4Cl2 (CH3CHCl2).
+    expect(chemWord('CH3CHCl,')).toBe('CH3CHCl2');
+    expect(chemWord('CH3CHCl,,')).toBe('CH3CHCl2,');
+  });
+
   it('keeps the comma after a formula read right that only ends like dichloromethane or a carbonate', () => {
     // PubChem CID 11, 1,2-dichloroethane, C2H4Cl2 (ClCH2CH2Cl); CID 7503, benzyl chloride, C7H7Cl
     // (PhCH2Cl); CID 6344, dichloromethane, CH2Cl2 (also written ClCH2Cl); CID 180, acetone, C3H6O
