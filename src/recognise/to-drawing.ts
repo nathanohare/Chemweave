@@ -3,7 +3,7 @@
 // aromatic given alternating double bonds, and the layout of the picture kept.
 
 import type { Doc } from '../model';
-import { elementNumber, GROUP_LIKE } from '../chem/elements';
+import { elementNumber, GROUP_LIKE, hasImplicitH, statedH } from '../chem/elements';
 import { ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import type { ReadGraph } from './molscribe';
 
@@ -237,6 +237,12 @@ export function addRead(doc: Doc, g: ReadGraph, w: number, h: number, cx: number
 function statedHydrogens(a: ReadAtom, bondOrderSum: number): { radical?: 'doublet' | 'triplet'; label?: string; missedBond?: boolean } {
   if (!a.bracket || a.z === undefined || a.z === 1) return {};
   const rule = ruleHydrogens(a.z, bondOrderSum, a.charge);
+  // (an element whose hydrogens a label states, [PbH4], [AlH3], or [SnH4] at its rule's count: kept
+  // in its label, as a file's are; rule 6 review of the follow-up to PR #1203)
+  if (statedH(a.z) && a.h > 0 && (!hasImplicitH(a.z) || a.h === rule)) {
+    const label = statedHLabel(a.z, a.h, bondOrderSum, a.charge);
+    if (label) return { label };
+  }
   if (a.h >= rule) return {};
   const short = rule - a.h;
   const label = statedHLabel(a.z, a.h, bondOrderSum, a.charge);
