@@ -251,6 +251,9 @@ function styleDecl(el: Element, prop: string): string | null {
   return null;
 }
 
+/** How many tags deep htmlToRich follows a page's tags. */
+const MAX_DEPTH = 200;
+
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
@@ -281,6 +284,10 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   let pendingItem: ParaStyle | null = null;
   // the number of a Word list's last item at each level (Word's HTML: paragraphs with the number in front)
   const wordNums: (number | undefined)[] = [];
+  // the Start At each <ol>'s last item had (undefined: none)
+  const itemAt = new WeakMap<Element, number | undefined>();
+  // how deep the walk is in the page's tags (past the limit a tag's text is read as plain text)
+  let depth = 0;
   // a line break has just been made, and no text has come since: the source's own line break
   // and indent after a <br> are not text (the next text starts at its first letter)
   let justBroke = false;
@@ -368,7 +375,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const msoList = /mso-list\s*:\s*l\d+\s+level(\d+)/i.exec(el.getAttribute('style') ?? '');
     if (tag === 'LI' && listStack.length) {
       p.list = listStack[listStack.length - 1];
-      if (listStack.length > 1) p.level = listStack.length - 1;
+      // (a level is 0 to 8, as a list has nine)
+      if (listStack.length > 1) p.level = Math.min(8, listStack.length - 1);
       // (an item with its own number, <li value="7">, or the first of a list that starts above 1,
       // <ol start="3">, keeps that number; read as a browser reads them, digits only)
       if (p.list === 'number') {
@@ -376,21 +384,36 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         const value = listNumber(el.getAttribute('value'));
         const start = value === null && ol?.tagName === 'OL' ? listNumber(ol.getAttribute('start')) : null;
         let first = false;
-        if (start !== null) { let c = ol!.firstElementChild; while (c && c.tagName !== 'LI') c = c.nextElementSibling; first = c === el; }
+        if (ol?.tagName === 'OL') { let c = ol.firstElementChild; while (c && c.tagName !== 'LI') c = c.nextElementSibling; first = c === el; }
         const n = value ?? (first ? start : null);
-        if (n !== null && (value !== null || n !== 1)) p.startAt = n;
+        const at = n !== null && (value !== null || n !== 1) ? n : undefined;
+        if (at !== undefined) p.startAt = at;
+        // (a list that comes right after another numbered list is a list of its own, as a browser shows it: it begins again, at its own number)
+        const last = started ? paras[paras.length - 1] : undefined;
+        // (not the first list inside an item of another: there the item above already starts it)
+        const nested = !ol?.previousElementSibling && ol?.parentElement?.tagName === 'LI';
+        if (first && last?.list === 'number' && !nested) p.restart = true;
+        // (an item with its own number begins again at the number the item before had: <li value=3> twice is 3, 3; one that only goes on, 3 then 4, needs no restart)
+        else if (at !== undefined && value !== null && ol && itemAt.get(ol) === at) p.restart = true;
+        if (ol) itemAt.set(ol, at);
       }
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
       p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,6}[.)]/.test(marker) ? 'number' : 'bullet';
-      const level = Number(msoList[1]) - 1;
+      // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
+      const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
       // (a number other than the one after the item before, "3." first: the list starts or starts again there)
       const num = p.list === 'number' ? /^\(?(\d{1,5})[.)]/.exec(marker ?? '') : null;
       if (num) {
         const n = Number(num[1]);
-        if (n !== (wordNums[Math.max(0, level)] ?? 0) + 1) p.startAt = n;
+        const before = wordNums[Math.max(0, level)];
+        if (n !== (before ?? 0) + 1) {
+          p.startAt = n;
+          // (the same number again, "3." after "3.": the list begins again there)
+          if (before !== undefined) p.restart = true;
+        }
         wordNums[Math.max(0, level)] = n;
         wordNums.length = Math.max(0, level) + 1;
       } else wordNums.length = Math.max(0, level);
@@ -406,6 +429,16 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   };
 
   const walk = (node: Node, c: Ctx) => {
+    if (depth >= MAX_DEPTH) {
+      // (a page nested thousands deep: its text is read without its tags, not by a recursion that would run out of stack)
+      const t = (node.textContent ?? '').replace(/[\r\n\t ]+/g, ' ').replace(/\u00a0/g, ' ');
+      if (!skipping && t.trim()) addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+      return;
+    }
+    depth++;
+    try { walkIn(node, c); } finally { depth--; }
+  };
+  const walkIn = (node: Node, c: Ctx) => {
     for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
       if (ch.nodeType === 8) {
         // Word wraps the bullet or number of a list item in [if !supportLists] … [endif]

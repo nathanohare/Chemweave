@@ -9,6 +9,7 @@ import type { DocxReadDeps } from './docx-read';
 import { readRtf, writeRtf } from './rtf';
 import { readOdt, writeOdt } from './odt';
 import { readDoc } from './doc-binary';
+import { PASSWORD_NOTE, passwordProtected } from './ooxml';
 import { isRtf, isOdt, isDoc } from './doc-sniff';
 export { DOC_OPEN_ONLY, isOtherDocument, documentSaveNote } from './doc-sniff';
 
@@ -16,6 +17,8 @@ const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase() ?
 
 /** Open a document file of any of these kinds. */
 export async function readDocumentFile(bytes: Uint8Array, name: string, deps: DocxReadDeps = {}): Promise<{ doc: DocText; warnings: string[] }> {
+  // (a file with a password to open is a compound file whatever its name says)
+  if (passwordProtected(bytes)) throw new Error(PASSWORD_NOTE);
   if (isRtf(bytes)) return readRtf(bytes);
   if (isOdt(bytes)) return readOdt(bytes);
   if (isDoc(bytes)) return readDoc(bytes);
@@ -30,8 +33,8 @@ export async function readDocumentFile(bytes: Uint8Array, name: string, deps: Do
 export async function writeDocumentFile(t: DocText, name: string, deps: DocxDeps, notes?: string[]): Promise<Uint8Array> {
   const ext = extOf(name);
   const warn = (n: string) => { if (notes && !notes.includes(n)) notes.push(n); };
-  if (ext === 'rtf') return writeRtf(t, { effectsPicture: deps.effectsPicture, picture: deps.picture, pictureToPng: deps.pictureToPng, svgToPng: deps.svgToPng, cropPicture: deps.cropPicture, warn });
-  if (ext === 'odt') return writeOdt(t, { effectsPicture: deps.effectsPicture, picture: deps.picture, pictureToPng: deps.pictureToPng, cropPicture: deps.cropPicture, svgToPng: deps.svgToPng, warn });
+  if (ext === 'rtf') return writeRtf(t, { effectsPicture: deps.effectsPicture, picture: deps.picture, pictureToPng: deps.pictureToPng, svgToPng: deps.svgToPng, cropPicture: deps.cropPicture, pages: deps.pages?.(t), pageCount: deps.pageCount?.(t), warn });
+  if (ext === 'odt') return writeOdt(t, { effectsPicture: deps.effectsPicture, picture: deps.picture, pictureToPng: deps.pictureToPng, cropPicture: deps.cropPicture, svgToPng: deps.svgToPng, pages: deps.pages?.(t), pageCount: deps.pageCount?.(t), warn });
   return (await import('./docx-write')).writeDocx(t, { ...deps, warn });
 }
 

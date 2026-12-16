@@ -108,7 +108,7 @@ import { FigureOffer } from './doc-figure-offer';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
 import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
-import type { FieldCode } from '../document/fields';
+import { SEQ_HIDDEN_TEXT, type FieldCode } from '../document/fields';
 import { docPagePrefs } from './mode-prefs';
 import { popupMenu } from './sheet-view';
 import { wordPasteChoices } from './paste-options';
@@ -2322,6 +2322,8 @@ export class DocumentMode {
     this.clipFigure = null;
     const sel = ed.selected();
     const shown = fieldTexts(f.t);
+    // (a caption number shown as nothing is nothing in other programs, not an invisible character)
+    for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
     // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
     const view = f.review;
     const seen = (runs: TextRun[]) => shownOnly({ runs, paras: [] }, view).runs;
