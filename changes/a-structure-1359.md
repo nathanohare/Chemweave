@@ -1,0 +1,4 @@
+Fixed: Templates: a structure saved with Save as Template keeps its ring-fusion H-Dot and H-Dash marks and its enhanced stereo (&1, or1) labels; placed as a mirror image, the H marks turn over so it is the same molecule, and its AND and OR groups get numbers of their own.
+Fixed: Structure recognition: a stereocenter read without a wedge or hash bond is now flagged for a closer look on the review screen, instead of being drawn flat without a word.
+Fixed: Canvas: Clean Up no longer turns an E alkene into Z when a hydrogen bond is drawn from one end's group to the other's; a hydrogen bond no longer counts as closing a ring there.
+Fixed: Templates: fusing a chair drawn with axial and equatorial bonds onto a ring nitrogen no longer gives the nitrogen a fourth bond; the bond end there is left out.

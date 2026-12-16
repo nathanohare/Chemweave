@@ -7,7 +7,7 @@ import data from './templates.json';
 import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
-import { outsideValence, radicalElectrons, type Doc, type BondDisplay } from '../model';
+import { enhancedGroupsFor, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
 import { mirrorRule } from './stereo';
 import { atomDrawn } from '../editor/frames';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
@@ -18,17 +18,28 @@ import { bondHapto } from './hapto';
 
 /**
  * x, y, element, then charge and a text label (such as CH2OH) when there is one, then the atom's
- * isotope (mass number) and radical when it has either (a saved template keeps a ¹³C or a radical dot).
+ * isotope (mass number), radical, H-Dot or H-Dash and enhanced stereo when it has any (a saved
+ * template keeps a ¹³C, a radical dot, a ring-fusion H mark or an &1 label).
  */
 export type TemplateAtom = [number, number, string, number?, string?, TemplateAtomMore?];
-/** An atom's isotope and radical, kept in a template. */
-export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet' }
+/** An atom's isotope, radical, ring-fusion H mark (H-Dot or H-Dash) and enhanced stereo, kept in a template. */
+export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo }
 const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
-/** A template atom's isotope and radical as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
-function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad'] } {
+/** A template atom's extras as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
+function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo } {
   if (!m || typeof m !== 'object') return {};
-  const { iso, rad } = m as TemplateAtomMore;
-  return { ...(Number.isInteger(iso) && iso! > 0 ? { isotope: iso } : {}), ...(RADICALS.includes(rad as never) ? { radical: rad } : {}) };
+  const { iso, rad, hd, es } = m as TemplateAtomMore;
+  const esOk = !!es && typeof es === 'object' && (es.type === 'abs' || ((es.type === 'and' || es.type === 'or') && (es.group === undefined || (Number.isInteger(es.group) && es.group > 0))));
+  return {
+    ...(Number.isInteger(iso) && iso! > 0 ? { isotope: iso } : {}), ...(RADICALS.includes(rad as never) ? { radical: rad } : {}),
+    ...(hd === 'dot' || hd === 'dash' ? { hDot: hd } : {}),
+    ...(esOk ? { enhStereo: es!.type === 'abs' ? { type: 'abs' as const } : { type: es!.type, ...(es!.group !== undefined ? { group: es!.group } : {}) } } : {}),
+  };
+}
+/** A template atom's H-Dot or H-Dash as placed: turned over (dot for dash) when the template is placed as its mirror image, so it is the same molecule. */
+export function placedHDot(more: TemplateAtomMore | undefined, mirror: boolean): 'dot' | 'dash' | undefined {
+  const hd = moreOf(more).hDot;
+  return hd && mirror ? (hd === 'dot' ? 'dash' : 'dot') : hd;
 }
 /** The two atoms, the bond order, and how it is drawn when not plain. */
 export type TemplateBond = [number, number, number, BondDisplay?];
@@ -172,8 +183,12 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   const atoms: TemplateAtom[] = list.map((i) => {
     const a = doc.atoms.get(i)!;
     const t: TemplateAtom = [r3((a.x - cx) / L), r3((a.y - cy) / L), SYMBOLS[a.z] || 'C'];
-    const more: TemplateAtomMore = { ...(a.isotope ? { iso: a.isotope } : {}), ...(a.radical ? { rad: a.radical } : {}) };
-    const has = more.iso !== undefined || more.rad !== undefined;
+    // (an H-Dot or H-Dash and enhanced stereo too: ring-fusion and &1 / or1 stereo stays with the template)
+    const more: TemplateAtomMore = {
+      ...(a.isotope ? { iso: a.isotope } : {}), ...(a.radical ? { rad: a.radical } : {}),
+      ...(a.hDot ? { hd: a.hDot } : {}), ...(a.enhStereo ? { es: { ...a.enhStereo } } : {}),
+    };
+    const has = Object.keys(more).length > 0;
     if (a.charge || a.label || has) t.push(a.charge);
     if (a.label || has) t.push(a.label ?? '');
     if (has) t.push(more);
@@ -348,11 +363,56 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   // molecule: its wedges are turned over below)
   const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale * (pl.mirror ? -1 : 1)) : undefined);
   for (const [id, d] of opts.atomDepth ?? []) if (doc.atoms.get(id)?.depth === undefined) doc.updateAtom(id, { depth: d });
-  t.atoms.forEach(([, , el, charge, label, more], i) => {
+  // (a saved template's AND and OR groups get numbers of their own, so its &1 doesn't join a drawn &1)
+  const groupFor = enhancedGroupsFor(doc, t.atoms.map((a) => moreOf(a[5]).enhStereo));
+  // which drawn atom each template atom lands on (shared), worked out before any is made
+  const at: (number | undefined)[] = t.atoms.map((_, i) => {
     let id = opts.existing?.get(i);
     if (id === undefined && !opts.noMerge) {
       const hit = atomAt(doc, pts[i], tol, used);
       if (hit) id = hit.id;
+    }
+    if (id !== undefined) used.add(id);
+    return id;
+  });
+  // A template's plain bond end (an axial or equatorial bond of a chair) on a shared atom with no
+  // room for it is left out: fused at a ring N, a chair's bond end there would give a neutral N
+  // four bonds. Each shared atom's own bonds, and the template's ring bonds to it, are counted
+  // first (aromatic.ts takesBonds, as noRoom below).
+  const skip = new Set<number>();
+  const tDegree = t.atoms.map(() => 0);
+  for (const [p, q] of t.bonds) { tDegree[p]++; tDegree[q]++; }
+  // (only a template drawn in perspective, a conformer, has such bond ends: elsewhere a carbon on one
+  // bond is a methyl of the structure)
+  const stubOf = (k: number, from: number) => !!t.z && at[k] === undefined && tDegree[k] === 1 && t.atoms[k][2] === 'C' && !t.atoms[k][3] && !t.atoms[k][4] && !t.atoms[k][5]
+    && t.bonds.some(([p, q, o, d]) => ((p === k && q === from) || (q === k && p === from)) && o === 1 && (!d || d === 'solid'));
+  t.atoms.forEach((_, i) => {
+    const sid = at[i];
+    const a = sid === undefined ? undefined : doc.atoms.get(sid);
+    if (!a) return;
+    const stubs: number[] = [];
+    let count = radicalElectrons(a);
+    for (const bid of doc.adj.get(a.id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) count += bb.order; }
+    for (const [p, q, o, d] of t.bonds) {
+      if (p !== i && q !== i) continue;
+      const k = p === i ? q : p;
+      if (stubOf(k, i)) { stubs.push(k); continue; }
+      const other = at[k];
+      if (other !== undefined && (other === a.id || doc.bondBetween(a.id, other))) continue;
+      if (!outsideValence({ display: d ?? 'solid', order: o })) count += o;
+    }
+    for (const k of stubs) {
+      if (takesBonds(a, Math.ceil(count - 1e-6) + 1)) count++;
+      else skip.add(k);
+    }
+  });
+  t.atoms.forEach(([, , el, charge, label, more], i) => {
+    let id = at[i];
+    // (a bond end left out is the atom it hangs from, in the list of atoms placed)
+    if (skip.has(i)) {
+      const [p, q] = t.bonds.find(([p, q]) => p === i || q === i)!;
+      ids.push(at[p === i ? q : p]!);
+      return;
     }
     if (id !== undefined) {
       shared.add(id);
@@ -360,7 +420,9 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       else if (depth && doc.atoms.get(id)!.depth === undefined) doc.updateAtom(id, { depth: depth[i] });
     } else {
       const z = elementNumber(el) ?? 6;
-      id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...moreOf(more), ...(depth ? { depth: depth[i] } : {}) }).id;
+      const m = moreOf(more), hDot = placedHDot(more, pl.mirror);
+      const es = m.enhStereo && m.enhStereo.type !== 'abs' ? { type: m.enhStereo.type, group: groupFor(m.enhStereo.type, m.enhStereo.group ?? 1) } : m.enhStereo;
+      id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...m, ...(hDot ? { hDot } : {}), ...(es ? { enhStereo: es } : {}), ...(depth ? { depth: depth[i] } : {}) }).id;
     }
     used.add(id);
     ids.push(id);
@@ -375,7 +437,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     if (!a) return false;
     let used = radicalElectrons(a);
     for (const bid of doc.adj.get(ids[i]) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
-    for (const [p, q] of t.bonds) if ((p === i || q === i) && ids[p] !== ids[q] && !doc.bondBetween(ids[p], ids[q])) used++;
+    for (const [p, q] of t.bonds) if ((p === i || q === i) && !skip.has(p) && !skip.has(q) && ids[p] !== ids[q] && !doc.bondBetween(ids[p], ids[q])) used++;
     return !takesBonds(a, Math.ceil(used - 1e-6) + 1);
   };
   // (worked out before the template's bonds are made)
@@ -385,7 +447,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   const added: number[] = [];
   t.bonds.forEach(([i, j, order, display], k) => {
     const a = ids[i], b = ids[j];
-    if (a === b || doc.bondBetween(a, b)) return;
+    if (skip.has(i) || skip.has(j) || a === b || doc.bondBetween(a, b)) return;
     let o = order;
     if (doubles && (o === 1 || o === 2) && !display) o = doubles.has(k) ? 2 : 1;
     else if (o === 2 && (satisfied(i) || satisfied(j))) o = 1;

@@ -576,10 +576,19 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     if (nbr[i].length <= 4) return nbr[i];
     return (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return outsideValence(b) ? undefined : index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined);
   });
+  // (the sides of a double bond, and the rings through it, by its covalent bonds: a hydrogen or
+  // ionic bond drawn across it closes no ring in the molecule, as the molfile has it, so an alkene
+  // with an H-bond from one end's group to the other's is still put right by mirroring)
+  const cov = ids.map((id) => (doc.adj.get(id) ?? []).flatMap((bid) => {
+    const b = doc.bonds.get(bid)!;
+    if (b.display === 'hydrogen' || b.display === 'ionic') return [];
+    const j = index.get(b.a1 === id ? b.a2 : b.a1);
+    return j === undefined ? [] : [j];
+  }));
   const sideOf = (from: number, to: number) => {
     const seen = new Set([from, to]);
     const out = [to];
-    for (let k = 0; k < out.length; k++) for (const w of nbr[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
+    for (let k = 0; k < out.length; k++) for (const w of cov[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
     return out;
   };
   // cis/trans: the lowest-numbered neighbour at each end, on the same side or not (as drawn, or
@@ -609,7 +618,7 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     // atoms it can be trans ((E)-cyclooctene; IUPAC 2013 recommendations, P-9), so a layout that
     // turns it round is not used
     if (inRing) {
-      if (ringSize(nbr, i, j) >= 8) return null;
+      if (ringSize(cov, i, j) >= 8) return null;
       continue;
     }
     const other = sideOf(j, i);

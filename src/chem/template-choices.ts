@@ -11,7 +11,7 @@
 // same ring count as one: an atom's double bonds are counted, not where they go.
 
 import type { Doc } from '../model';
-import { type Template, type Placement, templatePoints, rematch } from './templates';
+import { type Template, type Placement, templatePoints, rematch, placedHDot } from './templates';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { elementNumber } from './elements';
 
@@ -94,7 +94,7 @@ export function drawnSignature(t: Template, pl: Placement): string {
   const pts = templatePoints(t, pl);
   const tol = Math.max(1e-6, pl.scale * 0.05);
   const at = pts.map((p) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)}`);
-  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
+  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''},${placedHDot(t.atoms[i][5], pl.mirror) ?? ''},${t.atoms[i][5]?.es?.type ?? ''}`).sort().join(' ');
   // (the bonds too: the same atoms joined another way, a wedge turned round, or a C=C moved round a
   // cyclohexene or cyclopentadiene, are another drawing)
   const kekule = aromaticBonds(t);
@@ -228,7 +228,7 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string 
 export function distinctChoices<C extends ChoiceLike>(doc: Doc, t: Template, choices: C[], chemistry: boolean): C[] {
   if (choices.length < 2) return choices;
   // wedges and depths: the molecule's graph can't tell the ways apart, so compare drawings only
-  const stereo = !!t.z || t.bonds.some(([, , , d]) => d && d !== 'solid' && d !== 'bold');
+  const stereo = !!t.z || t.bonds.some(([, , , d]) => d && d !== 'solid' && d !== 'bold') || t.atoms.some((a) => a[5]?.hd);
   const sigs = choices.map((c) => {
     const m = chemistry && !stereo ? moleculeSignature(doc, t, c) : null;
     return m === null ? `d:${drawnSignature(t, c.pl)}` : m === '' ? '' : `m:${m}`;
