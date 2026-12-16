@@ -16,6 +16,8 @@ import { parseNoDoctype } from './xml';
 import { NS, kid, kids } from './ooxml';
 import { readChartXml } from './xlsx-chart';
 import type { Chart } from '../sheet/chart';
+import { OWN_MAX_COLS } from '../table';
+import { FORMULA_STYLE } from './docx-base';
 
 /** A print's bits as a short text: how many there are, and an FNV-1a hash of them in hex. */
 export function printOf(bits: string[]): string {
@@ -223,14 +225,15 @@ export function wordTableScan(tbl: Element | null, inserts: boolean, linkOf?: (i
     const row: string[] = [];
     cells.push(row);
     const before = Number(val(kid(kid(tr, 'trPr'), 'gridBefore')));
-    for (let i = 0; i < (Number.isInteger(before) && before > 0 ? Math.min(before, 1000) : 0); i++) row.push('');
+    for (let i = 0; i < (Number.isInteger(before) && before > 0 ? Math.min(before, OWN_MAX_COLS) : 0); i++) row.push('');
     for (const tc of kids(tr).filter((k) => k.localName === 'tc' || k.localName === 'sdt')) {
       const cell = tc.localName === 'sdt' ? kid(tc, 'sdtContent', 'tc') : tc;
       const tcPr = kid(cell, 'tcPr');
       const from = bits.length;
       bits.push(`c${val(kid(tcPr, 'gridSpan')) ?? ''}|${kid(tcPr, 'vMerge') ? val(kid(tcPr, 'vMerge')) ?? 'continue' : ''}|${lines(kid(tcPr, 'tcBorders'))}|${color(attr(kid(tcPr, 'shd'), 'fill'))}`);
       for (const p of kids(cell, 'p')) {
-        bits.push(`p${val(kid(p, 'pPr', 'jc')) ?? ''}`);
+        // (a style is told only when there is one: prints stored before this still match; the cells of a table made here have none)
+        bits.push(`p${val(kid(p, 'pPr', 'jc')) ?? ''}${val(kid(p, 'pPr', 'pStyle')) ? `|ps:${val(kid(p, 'pPr', 'pStyle'))}` : ''}`);
         let look: string | null = null, text = '';
         const flush = () => { if (text) bits.push(`r${look}\u0002${text}`); text = ''; };
         for (const r of Array.from(p.getElementsByTagNameNS(W, 'r'))) {
@@ -250,12 +253,14 @@ export function wordTableScan(tbl: Element | null, inserts: boolean, linkOf?: (i
           for (const k of kids(r)) t += k.localName === 't' ? k.textContent ?? '' : k.localName === 'tab' ? '\t' : k.localName === 'br' ? '\n' : '';
           if (!t) continue;
           const rPr = kid(r, 'rPr');
+          // (the character style this program writes itself, on a formula's runs, is not told: prints stored before styles were told still match)
+          const styleOf = (pr: Element | null) => { const v = val(kid(pr, 'rStyle')); return v && v !== FORMULA_STYLE ? v : ''; };
           const now = [
             on(kid(rPr, 'b')), on(kid(rPr, 'i')), on(kid(rPr, 'strike')), on(kid(rPr, 'dstrike')), on(kid(rPr, 'caps')), on(kid(rPr, 'smallCaps')),
             kid(rPr, 'u') && val(kid(rPr, 'u')) !== 'none' ? val(kid(rPr, 'u')) ?? 'single' : '',
             val(kid(rPr, 'sz')) ?? '', color(val(kid(rPr, 'color'))), attr(kid(rPr, 'rFonts'), 'ascii') ?? '',
             val(kid(rPr, 'vertAlign')) ?? '', val(kid(rPr, 'highlight')) ?? '', color(attr(kid(rPr, 'shd'), 'fill')),
-          ].join(',') + (inserts && added ? ',ins' : '') + (link ? `,>${link}` : '');
+          ].join(',') + (styleOf(rPr) ? `,rs:${styleOf(rPr)}` : '') + (inserts && added ? ',ins' : '') + (link ? `,>${link}` : '');
           if (now !== look) { flush(); look = now; }
           text += t;
         }
@@ -263,8 +268,8 @@ export function wordTableScan(tbl: Element | null, inserts: boolean, linkOf?: (i
       }
       const own = printOf(bits.slice(from));
       const span = Number(val(kid(tcPr, 'gridSpan')));
-      // (a row holds at most 1000 grid columns: a crafted span past that costs no more)
-      for (let i = 0; i < (Number.isInteger(span) && span > 1 ? Math.min(span, 1000) : 1) && row.length < 1000; i++) row.push(own);
+      // (a row holds at most OWN_MAX_COLS grid columns, as a table made here does: a crafted span past that costs no more)
+      for (let i = 0; i < (Number.isInteger(span) && span > 1 ? Math.min(span, OWN_MAX_COLS) : 1) && row.length < OWN_MAX_COLS; i++) row.push(own);
     }
     bits.push('|');
   }
@@ -277,8 +282,10 @@ export function wordChangedCells(stored: string, was: string[][] | undefined, tb
   if (!Array.isArray(was) || !was.every((r) => Array.isArray(r) && r.every((c) => typeof c === 'string'))) return null;
   const links = stored.startsWith('L');
   const now = wordCellPrints(tbl, stored.slice(links ? 1 : 0).startsWith('i'), links ? linkOf ?? (() => undefined) : undefined);
-  if (now.length !== was.length || now.some((r, i) => r.length !== was[i].length)) return null;
-  return now.map((r, i) => r.map((c, j) => c !== was[i][j]));
+  // (a row stored by a build that held at most 1000 columns covers the first 1000 of a longer one: the columns beyond are not told, so they count as changed)
+  const OLD_MAX_COLS = 1000;
+  if (now.length !== was.length || now.some((r, i) => r.length !== was[i].length && !(was[i].length === OLD_MAX_COLS && r.length > OLD_MAX_COLS))) return null;
+  return now.map((r, i) => r.map((c, j) => j >= was[i].length || c !== was[i][j]));
 }
 
 /** Is a print stored with a kept Word table the print of this table as read (in the stored print's own form, as chartPrintMatches)? */
