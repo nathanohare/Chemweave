@@ -105,6 +105,8 @@ export interface ClipboardCells {
   own?: string;
   /** A drawing (from ChemDraw or a drawing here). */
   drawing?: Contents;
+  /** What the paste says about the drawing (a ChemDraw copy's element lists, read as plain labels or atoms). */
+  drawingNote?: string;
   /** Plain text (tab-separated from Excel). */
   text?: string;
   /** Set when this clipboard holds our own cells whenever they were the last thing copied, and holds none: another program has put this there. */
@@ -1847,10 +1849,12 @@ export class SheetMode {
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
       const missed: string[] = [];
+      // (what reading them said, each once: an atom list read as its first element, a 3D structure laid flat)
+      const notes = new Set<string>();
       for (const t of texts) {
         const res = await this.host.toStructure(t.text, style);
         if ('error' in res) missed.push(t.text);
-        else got.push({ r: t.r, contents: res.contents });
+        else { got.push({ r: t.r, contents: res.contents }); for (const n of res.notes) notes.add(n); }
       }
       if (!got.length) { this.host.flash(`None of these could be read as names or SMILES: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`, 9000); return; }
       const col = R.c1 + 1;
@@ -1864,7 +1868,7 @@ export class SheetMode {
         if (head >= 0 && typeof above === 'string' && !sh.cell(head, col)) sh.setInput(head, col, 'Structure');
       }, R);
       if (!wrote) return;
-      this.host.flash(`Drew ${got.length} structure${got.length > 1 ? 's' : ''} in column ${colName(col)}.${missed.length ? ` Not read: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''}`, missed.length ? 9000 : 4000);
+      this.host.flash(`Drew ${got.length} structure${got.length > 1 ? 's' : ''} in column ${colName(col)}.${missed.length ? ` Not read: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''}${notes.size ? ` Note: ${[...notes].join(' ')}` : ''}`, missed.length || notes.size ? 9000 : 4000);
       return;
     }
     const { r, c } = v.sel.active;
@@ -2552,7 +2556,7 @@ export class SheetMode {
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
       if (s.colDefs.has(cc) && rr >= s.colDefs.get(cc)!.firstRow) { this.host.flash('This column calculates a property: paste structures into the column of structures.'); return; }
       if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
-      this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.`);
+      this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.${got.drawingNote ? ` ${got.drawingNote}` : ''}`, got.drawingNote ? 8000 : undefined);
       return;
     }
     if (!block) { this.host.flash(got.picture ? 'Pictures can\'t go in a cell yet: paste structures, or text from Excel.' : 'There is nothing to paste.'); return; }

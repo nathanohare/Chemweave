@@ -818,33 +818,42 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
   }
   if (!toSmiles || !cdxmlMol) return out;
   const ser = new XMLSerializer();
+  let listed = 0;
   for (const f of frags) {
     try {
-      const molblock = cdxmlMol(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${ser.serializeToString(f.el)}</page></CDXML>`);
-      if (!molblock) continue;
-      const smi = await toSmiles(molblock);
+      const got = cdxmlMol(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${ser.serializeToString(f.el)}</page></CDXML>`);
+      if (got.elementLists) listed++;
+      if (!got.molblock) continue;
+      const smi = await toSmiles(got.molblock);
       if (smi) out.set(f.id, smi);
     } catch { /* this structure can't be read: labels and values still are */ }
   }
+  if (listed) src.notes.push(`“${name}”: ${listed === 1 ? 'a structure has an element list' : `${listed} structures have element lists`} (such as [N,O]), which ${listed === 1 ? 'has' : 'have'} no formula, so ${listed === 1 ? 'it was' : 'they were'} not read (labels and values were still read).`);
   return out;
 }
 
-/** CDXML (one fragment) → molfile, with Chemweave's own CDXML reader (set by loadCdxmlReader). */
-let cdxmlMol: ((cdxml: string) => string | null) | null = null;
+/**
+ * CDXML (one fragment) → molfile, with Chemweave's own CDXML reader (set by loadCdxmlReader), and
+ * how many ChemDraw element lists ([N,O]) it has. A structure with one gets no molfile: the reader
+ * keeps a list with no label text as a plain atom (carbon unless it names an element), which would
+ * give a formula the list never said.
+ */
+let cdxmlMol: ((cdxml: string) => { molblock: string | null; elementLists: number }) | null = null;
 export async function loadCdxmlReader(): Promise<void> {
   if (cdxmlMol) return;
   const [{ readCdxml: read }, { toMolfile }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile')]);
   cdxmlMol = (cdxml) => {
-    const { doc } = read(cdxml);
-    if (!doc.atoms.size) return null;
+    const { doc, stats } = read(cdxml);
+    const elementLists = stats.elementLists ?? 0;
+    if (!doc.atoms.size || elementLists) return { molblock: null, elementLists };
     const m = toMolfile(doc, doc.atoms.keys());
-    return m.unknownLabels.length ? null : m.molblock;
+    return { molblock: m.unknownLabels.length ? null : m.molblock, elementLists };
   };
 }
 
-/** CDXML → molfile (null when it holds no structure, or an atom label that isn't an element); after loadCdxmlReader. */
+/** CDXML → molfile (null when it holds no structure, an atom label that isn't an element, or an element list); after loadCdxmlReader. */
 export function cdxmlMolfile(cdxml: string): string | null {
-  try { return cdxmlMol ? cdxmlMol(cdxml) : null; } catch { return null; }
+  try { return cdxmlMol ? cdxmlMol(cdxml).molblock : null; } catch { return null; }
 }
 
 /** Load what the readers need (the EMF and CDXML readers) before reading. */

@@ -518,8 +518,12 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
   }
   if (!(c.structure && c.use_structure)) return false;
   if (pastedMolfileQueries(c.structure).refused) {
-    notes.push(`${c.cid || compoundName(comp) || 'A compound'}: the structure has an atom list (such as [C,N]), which is a query and has no formula, so it was not imported. Draw it on the compound's page.`);
-    return false;
+    // (only the molfile is refused: the drawing's picture, from the PDF or ChemDraw, is still kept as the structure's picture)
+    const pdf = c.picture_pdf ? [c.picture_pdf, c.picture_ext || '.pdf', null, ''] as const : null;
+    const picture = pdf ?? (opts.pictureFor && c.structure_picture ? await opts.pictureFor(c.structure_picture).catch(() => null) : null);
+    if (picture) await setStructureImage(project, comp, picture[0], picture[1], picture[2], picture[3], pdf ? 'user' : 'chemdraw');
+    notes.push(`${c.cid || compoundName(comp) || 'A compound'}: the structure has an atom list (such as [C,N]), which is a query and has no formula, so it was not imported${picture ? ' (its picture was)' : ''}. Draw it on the compound's page.`);
+    return !!picture;
   }
   try {
     await project.setStructure(comp, c.structure);

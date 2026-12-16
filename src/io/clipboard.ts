@@ -50,7 +50,7 @@ import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io'
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
-import { writeMolFile } from './chem-formats';
+import { queryNotes, writeMolFile } from './chem-formats';
 
 /** Our own clipboard format: the drawing as CDXML text. */
 export const OWN_FORMAT = 'Chem Illustrator CDXML';
@@ -365,15 +365,10 @@ export const lastCopyStamp = (): number => copyStamp;
 /** The copy a pasted drawing is, when it is the last drawing copied here read back: its number (see lastCopyStamp), else 0. */
 export const ownCopyStamp = (d: Doc): number => ownRead.get(d) ?? 0;
 
-/**
- * Our own drawing on the clipboard: when it is the copy made here last, that drawing itself (a
- * fresh copy of it, so it can be pasted again), else the drawing read from its CDXML (a copy made
- * in another window or an earlier session).
- */
 /** How many element lists ([C,N]) the ChemDraw copy a drawing was read from had (cdxml.ts ReadStats.elementLists), by the drawing. */
 const elementListsOf = new WeakMap<Doc, number>();
 /** A ChemDraw copy (CDXML) read as a drawing, keeping how many element lists it had: a list with no label text is read as a plain atom, carbon unless it names an element. */
-function cdxmlDrawing(text: string): Doc {
+export function cdxmlDrawing(text: string): Doc {
   const r = readCdxml(text);
   if (r.stats.elementLists) elementListsOf.set(r.doc, r.stats.elementLists);
   return r.doc;
@@ -385,7 +380,17 @@ function cdxmlDrawing(text: string): Doc {
  * the list didn't say.
  */
 export const pastedElementLists = (d: Doc): number => elementListsOf.get(d) ?? 0;
+/** What a paste says about the element lists of the ChemDraw copy `d` was read from, as opening the file says it ('' none). */
+export function pastedElementListNote(d: Doc): string {
+  const told = queryNotes({ queryElementLists: pastedElementLists(d) });
+  return told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+}
 
+/**
+ * Our own drawing on the clipboard: when it is the copy made here last, that drawing itself (a
+ * fresh copy of it, so it can be pasted again), else the drawing read from its CDXML (a copy made
+ * in another window or an earlier session).
+ */
 export function ownDrawing(cdxml: string): Doc {
   if (lastPart && lastCopy !== null && cdxml === lastCopy) {
     const d = new Doc();

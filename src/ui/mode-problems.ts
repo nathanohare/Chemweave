@@ -5,6 +5,7 @@
 
 import { StructureChecks } from '../chem/warnings';
 import type { Doc } from '../model';
+import { shownProblems } from '../live/visible';
 
 /** One of the file's drawings, and where it is ("Slide 3", "Sheet1!B4", "Drawing 2"). */
 export interface PlacedDrawing {
@@ -39,7 +40,8 @@ export function checkDrawings(list: readonly PlacedDrawing[]): FileProblems {
     if (!checks) kept.set(doc, (checks = new StructureChecks(doc)));
     checks.update();
     const rows = new Map<string, PlacedProblem>();
-    for (const w of checks.list()) {
+    // (not what is hidden in the Selection Pane or drawn by a hidden figure: it can't be seen, as on the Canvas)
+    for (const w of shownProblems(doc, checks.list())) {
       const text = w.text.join(' ');
       const row = rows.get(text);
       if (row) row.count++;

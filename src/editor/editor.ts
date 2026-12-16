@@ -1732,7 +1732,8 @@ export class Editor {
             if (sh?.kind === 'table') for (const a of tableContents(doc, sh, (t) => this.r.tableLayout(t))) what.atoms.add(a);
           }
           d.stay = new Set(doc.atoms.keys());
-          const part = extractDrawing(this.doc, what);
+          // (with the text tied to those structures, a label or caption, as Cut takes it)
+          const part = extractDrawing(this.doc, withTiedText(doc, what));
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
         }
@@ -7279,7 +7280,9 @@ export class Editor {
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
     const boxes = units(doc, others, m).map((u) => u.box);
     const t = clearOffset(b, boxes, doc.style.bondLength, page);
-    if (t.x || t.y) this.moveSelection(t.x, t.y);
+    // (what was there before stays: a table or diagram pasted over its original doesn't take the original's structures along)
+    const stay = new Set([...doc.atoms.keys()].filter((id) => !this.sel.atoms.has(id)));
+    if (t.x || t.y) this.moveSelection(t.x, t.y, stay);
   }
 
   /**
