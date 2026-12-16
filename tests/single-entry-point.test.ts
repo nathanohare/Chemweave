@@ -258,7 +258,7 @@ describe('one way in (single entry points)', () => {
 
   it("each rule's files exist and export the functions it names", () => {
     const exports = (path: string, name: string): boolean =>
-      existsSync(join(ROOT, path)) && readFileSync(join(ROOT, path), 'utf8').split('\n').some((l) => new RegExp(`^export (async )?function ${name}[(<]`).test(l));
+      existsSync(join(ROOT, path)) && readFileSync(join(ROOT, path), 'utf8').split('\n').some((l) => ['export function ', 'export async function '].some((p) => l.startsWith(`${p}${name}(`) || l.startsWith(`${p}${name}<`)));
     for (const rule of RULES) {
       expect(rule.owners, rule.use).toContain(rule.home);
       expect(exports(rule.home, rule.use), `${rule.home} exports ${rule.use}`).toBe(true);
