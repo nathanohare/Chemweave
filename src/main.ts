@@ -11913,6 +11913,8 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   const counter = new ChangeCounter(new DiskFolder(w.root, siCall));
   let project: SiProjectT;
   try {
+    // (a project file just unpacked: its own files that name a renamed file by the old name are given the new one, before it is read)
+    if (w.renamed?.length && !opts.recovered && opts.create === undefined) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
     project = opts.create !== undefined ? await SiProject.create(siJournal(counter), opts.create) : await SiProject.open(siJournal(counter));
     project.file = file;
     if (opts.readOnly) project.readOnly = true;
@@ -12462,6 +12464,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   let project: SiProjectT;
   try {
     folder = bytes ? unpackToMemory(bytes, name, where) : new MemoryFolder(where);
+    // (names given another name as it was unpacked just now, not those a recovered copy carries: its files were changed when it was first opened)
+    if (folder.renamed.length) await fixRenamedRefs(folder, folder.renamed, folder.renamedRoot);
     if (recoveredRenamed?.length) {
       const had = new Set(folder.renamed);
       for (const r of recoveredRenamed) if (!had.has(r)) { had.add(r); folder.renamed.push(r); }
@@ -12504,6 +12508,20 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   else if (project.warnings.length) flash(`Opened with ${project.warnings.length} problem${project.warnings.length === 1 ? '' : 's'}: see the project's page.`, 6000);
   else if (bytes && st.ref.kind === 'none' && !canSaveBack()) flash('Opened. This browser can’t write back to the file, so Save (Ctrl+S) downloads the project as a new file. Chrome and Edge save to the file itself.', 9000);
   return project;
+}
+
+/**
+ * Give the new names of files renamed as a project file was unpacked to the project's own files
+ * that name them by the old one (si/renamed-refs.ts). A failure leaves them as they were: the
+ * project's page says which files were renamed.
+ */
+async function fixRenamedRefs(folder: SiFolderT, renamed: readonly string[], root: string | { working: string; root: string }): Promise<void> {
+  try {
+    const { renamedMoves, rewriteRenamedRefs, workingRenamedRoot } = await import('./si/renamed-refs');
+    await rewriteRenamedRefs(folder, renamedMoves(renamed, typeof root === 'string' ? root : workingRenamedRoot(root.working, root.root)));
+  } catch (e) {
+    console.error('The names of renamed files could not be changed in the project', e);
+  }
 }
 
 /** File names for SI projects (loaded with the first web SI project: Save names one before anything is awaited). */
@@ -12822,6 +12840,8 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
     if (!stamp) return null;
     const w = await files.unpack(path);
     try {
+      // (its own copy: the references to renamed files are given the new names, as when it is opened)
+      if (w.renamed?.length) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
       const p = await SiProject.open(new DiskFolder(w.root, siCall), { readOnly: true });
       p.file = path;
       // (a read-only copy: never offered for recovery)
