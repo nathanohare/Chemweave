@@ -424,7 +424,7 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
-import { saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
+import { numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
 import { parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
@@ -8557,7 +8557,8 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   });
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
-  const named = parts.map((p) => genericNamesOf(d, p.atoms).length > 0);
+  // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
+  const named = parts.map((p) => genericNamesOf(d, p.atoms).length > 0 || numberedLeft(d, p.atoms));
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {

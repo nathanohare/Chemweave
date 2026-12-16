@@ -35,6 +35,7 @@ import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/re
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
 import { givenPairs } from '../chem/given-pairs';
+import { expandNumbered, repeatGroups } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { withoutDoctype } from './xml';
 import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
@@ -1938,9 +1939,15 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   const ids = [...doc.atoms.keys()];
   const plainMols: MolNoteSource[] = [];
   if (!ids.length) return molfileToKeep(doc, ids, [], undefined, notes ? plainMols : undefined);
+  // (each numbered repeat group drawn out, as the Analysis panel weighs it: a molfile has no repeat
+  // groups, so CH3-[CH2]4-CH3 is kept as hexane, never the propane its drawn atoms alone are; the
+  // chiral flags from the drawing, which the drawn-out copy has no shapes for)
+  const groups = repeatGroups(doc);
+  const x = groups.length ? expandNumbered(doc, ids, groups) : null;
+  const md = x?.doc ?? doc, mids = x?.ids ?? ids, owners = x ? flagOwners(doc) : undefined;
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
   // ions taken balance what is written, not a count of our own that could differ from it)
-  const plain = molfileToKeep(doc, ids, [], undefined, notes ? plainMols : undefined);
+  const plain = molfileToKeep(md, mids, [], owners, notes ? plainMols : undefined);
   const left = (readMolfile(plain, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
   if (!left) { if (notes) notes.push(...molNoteSentences(plainMols, { v3000: false })); return plain; }
   // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
@@ -1973,7 +1980,7 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   }
   if (ions.length) {
     const ionMols: MolNoteSource[] = [];
-    const out = molfileToKeep(doc, ids, ions, undefined, notes ? ionMols : undefined);
+    const out = molfileToKeep(md, mids, ions, owners, notes ? ionMols : undefined);
     if (notes) notes.push(...molNoteSentences(ionMols, { v3000: false }));
     return out;
   }

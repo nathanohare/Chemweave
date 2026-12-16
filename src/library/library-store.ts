@@ -5,7 +5,7 @@
 // (mergeLibraries), so changes made on another computer meanwhile are kept.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { getText, keepStore, putText, type KeepStore } from '../keep/store';
+import { getChecked, getText, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
 import { isDeviceName } from '../si/ids';
 import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, pruneDeleted, type LibraryData } from './library';
@@ -75,7 +75,12 @@ function attachment(name: string): string {
 /** The library's file and PDFs in the app's own store (keys under "library/"). */
 export function storePlace(store: KeepStore): LibraryPlace {
   return {
-    read: () => getText(store, 'library/library.json'),
+    // (null only when there is no library yet: one that is there but can't be read throws, so a save
+    // never takes it for none and writes this computer's library, empty or partial, over it)
+    read: async () => {
+      const b = await getChecked(store, 'library/library.json');
+      return b ? new TextDecoder().decode(b) : null;
+    },
     write: (text) => putText(store, 'library/library.json', text),
     readFile: async (name) => (isAttachmentName(name) ? store.get(`library/attachments/${name}`) : null),
     // (the desktop app's store reads a file it can't read as missing: whether it is there is asked on its own, so it throws then)

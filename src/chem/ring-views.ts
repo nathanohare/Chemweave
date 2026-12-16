@@ -313,7 +313,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
         out.set(here[1].first, faceOf(1 - k));
       }
       // a wavy bond from the ring atom: either face (the configuration is not given)
-      for (const x of here) { const b = doc.bonds.get(x.bond)!; if (unknownFrom(doc, b, vr.ring[i]) || (b.faceGuessed && b.order !== 1)) out.set(x.first, 0); }
+      for (const x of here) { const b = doc.bonds.get(x.bond)!; if (unknownFrom(doc, b, vr.ring[i]) || b.faceGuessed) out.set(x.first, 0); }
     }
     return out;
   }
@@ -537,7 +537,13 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // (where its face would make cis or trans), or on one the engine reads a configuration
         // for on its own (2-methylcyclohexanone's C2, a chiral ring with one centre), is drawn
         // wavy, as either face: the chair's shape would otherwise give it one
-        else if (want[k] === 0 && ((centres.size > 1 && centres.has(id)) || real.has(id)) && b.order === 1 && b.display === 'solid' && !wedgeFrom(doc, b, x.first) && !nextToDouble(doc, x.first)) bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true });
+        else if (want[k] === 0 && ((centres.size > 1 && centres.has(id)) || real.has(id)) && b.order === 1 && b.display === 'solid' && !wedgeFrom(doc, b, x.first)) {
+          if (!nextToDouble(doc, x.first)) bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true });
+          // a group starting with a double bond (a vinyl, acyl or carboxyl group) can't be wavy (it
+          // would also say its E or Z is not known): its place is noted as no face given instead,
+          // so the chair, and the ring drawn flat again, show no configuration the drawing never gave
+          else (guessed ??= new Set()).add(x.bond);
+        }
         // (a ring S=O with no face given can't be wavy: it is noted, so its place isn't read as one)
         else if (want[k] === 0 && real.has(id) && b.order !== 1 && !outsideValence(b)) (guessed ??= new Set()).add(x.bond);
       });
