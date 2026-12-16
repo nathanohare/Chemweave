@@ -233,6 +233,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     ignoreWarnings: { v: true },
     spokes: { v: true },
     faceGuessed: { v: true, with: { order: 2 } },
+    shapeWavy: { v: true, with: { display: 'wavy' } },
     showStereo: { v: true, with: { order: 2 } },
     stereoLabel: { v: { ...STEREO, text: '(E)' }, with: { order: 2 } },
     highlight: { v: '#ffff00' },

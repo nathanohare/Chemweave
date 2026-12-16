@@ -12,7 +12,7 @@ import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
 import { depthCentres } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
-  IDENT, apply, centroid, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, turnAbout,
+  IDENT, apply, centroid, cisTrans3d, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, turnAbout,
   type DepthCues, type M3, type V3,
 } from '../chem/perspective';
 
@@ -76,20 +76,9 @@ function cisTrans(doc: Doc, set: Set<number>, a1: number, a2: number): string {
   const n1 = other(a1, a2), n2 = other(a2, a1);
   const p = at(a1), q = at(a2), r = n1 !== undefined ? at(n1) : null, t = n2 !== undefined ? at(n2) : null;
   if (!p || !q || !r || !t) return '';
-  const axis: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-  const ll = axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2;
-  if (!ll) return '';
-  // each neighbour's reach square to the bond
-  const off = (v: V3, from: V3): V3 => {
-    const d: V3 = [v[0] - from[0], v[1] - from[1], v[2] - from[2]];
-    const k = (d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]) / ll;
-    return [d[0] - k * axis[0], d[1] - k * axis[1], d[2] - k * axis[2]];
-  };
-  const u = off(r, p), w = off(t, q);
-  const lu = Math.hypot(...u), lw = Math.hypot(...w);
-  if (!lu || !lw) return '';
-  const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (lu * lw);
-  return cos > 0.2 ? 'c' : cos < -0.2 ? 't' : '';
+  // (by the sign alone, so two shapes with their neighbours a little either way round a twisted
+  // bond don't share a key, and one's pose is never used for the other; review of #795)
+  return cisTrans3d(p, q, r, t, 0);
 }
 
 /** Shapes built (or being built), by document and structure: built once, used for every turn after. */

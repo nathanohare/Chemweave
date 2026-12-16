@@ -15,7 +15,8 @@ import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
-import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
+import { flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './ring-views';
+import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength, lonePairBent } from './chemgeom';
 import { SYMBOLS } from './elements';
@@ -89,7 +90,7 @@ export interface CleanUpWay {
  * cage can have a few. `seeds` are other starting places for its atoms (the chemistry engine's
  * own layouts), tried when a ring system needs untangling.
  */
-export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] = []): CleanUpWay[] {
+export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] = [], given?: ReadonlyMap<number, number>): CleanUpWay[] {
   if (f.size < 2) return [];
   const ids = [...f];
   const index = new Map(ids.map((id, i) => [id, i]));
@@ -127,7 +128,7 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   for (const out of cleanUpVariants(atoms, bonds, L, starts)) {
     hold(out);
     const hDots: [number, 'dot' | 'dash'][] = [];
-    const kept = keepStereo(doc, ids, atoms, out, hDots);
+    const kept = keepStereo(doc, ids, atoms, out, hDots, given);
     // a layout that turns a double bond in a large ring (8 atoms or more, as in (E)-cyclooctene)
     // the other way round can't be put right by moving atoms: it is not offered
     if (!kept) { held = true; continue; }
@@ -310,7 +311,7 @@ const CLEAN_UP_TURNS = [
  * best one turned a little either way and flipped. Clean Up uses the first; pressed again on
  * the same structure it steps through the rest; Clean Up Options shows them all.
  */
-export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] = [], shapes = true): CleanUpOption[] {
+export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] = [], shapes = true, given?: ReadonlyMap<number, number>): CleanUpOption[] {
   // Rings drawn as chairs or boats show their configuration by their shape and depth, which a
   // tidy flat layout loses: the structure is cleaned up as the chemistry engine is shown it (flat,
   // with wedges: flatStandIn), and the wedges and flat drawing (no depths) are what Clean Up puts.
@@ -332,9 +333,14 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     for (const [id, n] of stand.bonds) { const b = doc.bonds.get(id); if (b && b.a1 !== n.a1) ends.set(id, [n.a1, n.a2]); }
     const depth = new Map<number, number | undefined>();
     for (const id of f) if (doc.atoms.get(id)!.depth !== undefined) depth.set(id, undefined);
-    return cleanUpOptions(copy, f, seeds, false).map((o) => ({ ...o, ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
+    // (the stand-in has no depths: a double bond whose E or Z the depths give, seen edge-on or
+    // beside the chair or boat, is read here, from the drawing, and kept so; review of #795)
+    const ids = [...f], index = new Map(ids.map((id, i) => [id, i]));
+    const given = new Map(doubleBondReadings(doc, ids, index, neighbourIndexes(doc, ids, index), ids.map((id) => doc.atoms.get(id)!))
+      .filter((r) => r.deep).map((r) => [r.bid, r.was]));
+    return cleanUpOptions(copy, f, seeds, false, given).map((o) => ({ ...o, ...(ends.size ? { ends } : {}), ...(depth.size ? { depth } : {}) }));
   }
-  const ways = cleanUpWays(doc, f, seeds);
+  const ways = cleanUpWays(doc, f, seeds, given);
   if (!ways.length) return [];
   const base = new Map([...f].map((id) => [id, { x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }]));
   const bonds = bondsWithin(doc, f);
@@ -489,6 +495,69 @@ function sameLook(a: { kind: string; p: Vec }[], b: { kind: string; p: Vec }[], 
   return true;
 }
 
+/** Each atom's neighbours, by index in `ids` (every bond, a dative one too: a chelate ring closed by N→M or O→M is a ring). */
+function neighbourIndexes(doc: Doc, ids: number[], index: Map<number, number>): number[][] {
+  return ids.map((id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined));
+}
+
+/**
+ * Whether the neighbours ri (of i) and rj (of j) are on the same side of the bond i–j in the page:
+ * 1 cis, −1 trans, 0 can't tell (either within a twentieth of the bond's length of its line). Worked
+ * out along the bond's direction, not by the squared length, which runs out of range on a very
+ * short or very long bond.
+ */
+function sideSense(i: number, j: number, ri: number, rj: number, pos: Vec[]): number {
+  const axis = sub(pos[j], pos[i]);
+  const l = Math.hypot(axis.x, axis.y);
+  if (!(l > 0) || !Number.isFinite(l)) return 0;
+  const u = { x: axis.x / l, y: axis.y / l };
+  const a = cross(u, sub(pos[ri], pos[i])), c = cross(u, sub(pos[rj], pos[i]));
+  return Math.abs(a) < 0.05 * l || Math.abs(c) < 0.05 * l ? 0 : Math.sign(a) * Math.sign(c);
+}
+
+/**
+ * The double bonds among `ids` that can be cis or trans (one or two other neighbours at each end),
+ * each with which way round it is drawn (`was`: 1 cis, −1 trans, 0 not told, for the
+ * lowest-numbered neighbour at each end), read as the molfile for the chemistry engine reads it
+ * (keepDepthDoubles): from the atoms' depths (x, y and depth) where the picture can't tell (the
+ * bond seen end-on, or a neighbour within IN_LINE_SINE of its line) or the bond is beside a ring
+ * drawn as a chair or boat, whose tilt can show the picture the other way round; otherwise, or where
+ * the depths can't tell, from the picture. `deep`: the depths told it.
+ */
+function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>, nbr: number[][], before: Vec[]): { bid: number; i: number; j: number; ni: number[]; nj: number[]; was: number; deep: boolean }[] {
+  const out: { bid: number; i: number; j: number; ni: number[]; nj: number[]; was: number; deep: boolean }[] = [];
+  const sense3d = (i: number, j: number, ri: number, rj: number): number => {
+    const p = [i, j, ri, rj].map((k) => { const a = doc.atoms.get(ids[k])!; return a.depth === undefined ? null : [before[k].x, before[k].y, a.depth] as V3; });
+    if (p.some((v) => !v) || p.every((v) => Math.abs(v![2] - p[0]![2]) < 1e-6)) return 0;
+    const ct = cisTrans3d(p[0]!, p[1]!, p[2]!, p[3]!);
+    return ct === 'c' ? 1 : ct === 't' ? -1 : 0;
+  };
+  // (a neighbour within IN_LINE_SINE of the bond's line in the page, as keepDepthDoubles has it)
+  const inLine = (i: number, j: number, e: number, x: number): boolean => {
+    const d = sub(before[j], before[i]), r = sub(before[x], before[e]);
+    const l = Math.hypot(d.x, d.y) * Math.hypot(r.x, r.y);
+    return !(l > 0) || Math.abs(cross(d, r)) / l < IN_LINE_SINE;
+  };
+  const L = ids.length ? bondLength(doc, doc.atoms.get(ids[0])) : 0;
+  const puckeredAt = new Map<number, boolean>();
+  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a1 !== id || b.order !== 2 || !index.has(b.a2)) continue;
+    const i = index.get(b.a1)!, j = index.get(b.a2)!;
+    const ni = nbr[i].filter((x) => x !== j), nj = nbr[j].filter((x) => x !== i);
+    if (!ni.length || !nj.length || ni.length > 2 || nj.length > 2) continue;
+    const ri = Math.min(...ni), rj = Math.min(...nj);
+    const pic = sideSense(i, j, ri, rj, before);
+    // (a drawing turned in 3-D so the bond is seen edge-on has its picture in line, but its E or Z
+    // in its depths; beside a chair or boat the depths come first, since the ring's tilt can show
+    // the picture the other way round; review of #795)
+    const unclear = dist(before[i], before[j]) < 0.3 * L || ni.some((x) => inLine(i, j, i, x)) || nj.some((x) => inLine(i, j, j, x));
+    const d3 = unclear || [i, j, ...ni, ...nj].some((k) => puckeredSixRing(doc, ids[k], puckeredAt)) ? sense3d(i, j, ri, rj) : 0;
+    out.push({ bid, i, j, ni, nj, was: d3 || pic, deep: !!d3 });
+  }
+  return out;
+}
+
 /**
  * A new layout must mean the same molecule. Where it doesn't (a double bond's ends now on the
  * other sides, a wedge now pointing into a different gap), put it right: mirror the smaller
@@ -497,10 +566,9 @@ function sameLook(a: { kind: string; p: Vec }[], b: { kind: string; p: Vec }[], 
  * bonds whose wedges turn over, or null when a double bond in a ring of eight or more atoms (which
  * can be cis or trans) would turn the other way round.
  */
-export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
+export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = [], given?: ReadonlyMap<number, number>): [number, BondDisplay][] | null {
   const index = new Map(ids.map((id, i) => [id, i]));
-  // every bond, a dative one too, joins the drawing: a chelate ring closed by N→M or O→M is a ring
-  const nbr = ids.map((id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined));
+  const nbr = neighbourIndexes(doc, ids, index);
   // the neighbours a centre's wedges are read against: all of them, unless a dative, hydrogen or
   // partial bond takes it past the four a stereocentre has (a pentacoordinate silicon with N→Si),
   // when those are left out (a coordinated amine's N→M is one of its four)
@@ -514,26 +582,11 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     for (let k = 0; k < out.length; k++) for (const w of nbr[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
     return out;
   };
-  // cis/trans: the lowest-numbered neighbour at each end, on the same side or not
-  for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
-    const b = doc.bonds.get(bid)!;
-    if (b.a1 !== id || b.order !== 2 || !index.has(b.a2)) continue;
-    const i = index.get(b.a1)!, j = index.get(b.a2)!;
-    const ni = nbr[i].filter((x) => x !== j), nj = nbr[j].filter((x) => x !== i);
-    if (!ni.length || !nj.length || ni.length > 2 || nj.length > 2) continue;
+  // cis/trans: the lowest-numbered neighbour at each end, on the same side or not (as drawn, or
+  // as `given`: read from the drawing a flat stand-in was made from)
+  for (const { bid, i, j, ni, nj, was: drawnWas } of doubleBondReadings(doc, ids, index, nbr, before)) {
     const ri = Math.min(...ni), rj = Math.min(...nj);
-    const sense = (pos: Vec[]) => {
-      // (each neighbour's distance off the bond's line, against a twentieth of the bond's length:
-      // worked out along the bond's direction, not by the squared length, which runs out of range
-      // on a very short or very long bond)
-      const axis = sub(pos[j], pos[i]);
-      const l = Math.hypot(axis.x, axis.y);
-      if (!(l > 0) || !Number.isFinite(l)) return 0;
-      const u = { x: axis.x / l, y: axis.y / l };
-      const a = cross(u, sub(pos[ri], pos[i])), c = cross(u, sub(pos[rj], pos[i]));
-      return Math.abs(a) < 0.05 * l || Math.abs(c) < 0.05 * l ? 0 : Math.sign(a) * Math.sign(c);
-    };
-    const was = sense(before), now = sense(after);
+    const was = given?.has(bid) ? given.get(bid)! : drawnWas, now = sideSense(i, j, ri, rj, after);
     if (!now || was === now) continue;
     const side = sideOf(i, j);
     const inRing = ni.some((x) => side.includes(x));
