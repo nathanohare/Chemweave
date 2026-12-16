@@ -159,6 +159,13 @@ export function lineParts(line: string, icons = true): { level: number; text: st
   return { level: Math.floor(level + 1e-9), text, ...(icon ? { icon } : {}) };
 }
 
+/**
+ * The deepest an outline is nested as a tree (a diagram's text comes in from
+ * files, and the walks over its tree, in the layouts, the parts and the selection, go down one call for
+ * each level; a line indented further than this is an item of the last level, beside the one above).
+ */
+export const MAX_OUTLINE_DEPTH = 32;
+
 /** The items as a tree: each line under the nearest line above it that is less indented. */
 export function parseOutline(text: string, icons = true): DiagramItem[] {
   const roots: DiagramItem[] = [];
@@ -168,6 +175,7 @@ export function parseOutline(text: string, icons = true): DiagramItem[] {
     if (!line.trim()) continue;
     const p = lineParts(line, icons);
     while (stack.length && stack[stack.length - 1].level >= p.level) stack.pop();
+    while (stack.length >= MAX_OUTLINE_DEPTH) stack.pop();
     const item: DiagramItem = { text: p.text, kids: [], n: ++n, depth: stack.length, ...(p.icon ? { icon: p.icon } : {}) };
     if (stack.length) stack[stack.length - 1].item.kids.push(item);
     else roots.push(item);
@@ -1243,8 +1251,13 @@ export function textFromShapes(doc: Doc, frame: Shape): string {
   let text = d.text;
   // each item's depth in the outline, by its number (how parseOutline makes the tree)
   const depths = new Map<number, number>();
-  const walk = (items: DiagramItem[]) => { for (const it of items) { depths.set(it.n, it.depth); walk(it.kids); } };
-  walk(parseOutline(d.text, readsIcons(d.layout)));
+  // (with a list of its own, not by calling itself: an outline can be nested as deep as it has lines, and a file's is not ours to trust)
+  const todo = [...parseOutline(d.text, readsIcons(d.layout))];
+  while (todo.length) {
+    const it = todo.pop()!;
+    depths.set(it.n, it.depth);
+    for (const kid of it.kids) todo.push(kid);
+  }
   for (const id of frame.frame?.shapes ?? []) {
     const s = doc.shapes.get(id);
     const held = s && heldLines(s);
