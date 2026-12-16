@@ -11,7 +11,8 @@ export type V3 = [number, number, number];
 
 /** A molecule as the 3-D builder gives it (Model3d without its conformers). */
 export interface NewmanMol {
-  atoms: { z: number; charge: number }[];
+  /** `mass`: its mass number when it is labeled with an isotope (¹⁵N), kept in a charged group's SMILES. */
+  atoms: { z: number; charge: number; mass?: number }[];
   bonds: { a: number; b: number; order: number; aromatic?: boolean }[];
 }
 
@@ -122,11 +123,12 @@ export function sameAtomOrder(mol: NewmanMol, molblock: string): boolean {
 /**
  * The molecule of a drawn pose, for naming the groups on it: the pose's elements and bonds, with
  * each bond's order and each atom's charge from the molfile it was made from (the pose keeps the
- * molfile's atoms first, in order), so a charged group keeps its + or - in its label.
+ * molfile's atoms first, in order), so a charged group keeps its + or - in its label (and its
+ * isotope, in its SMILES).
  */
-export function poseMol(z: number[], bonds: [number, number][], from: { atoms: { charge?: number }[]; bonds: { a: number; b: number; order: number }[] } | null | undefined): NewmanMol {
+export function poseMol(z: number[], bonds: [number, number][], from: { atoms: { charge?: number; iso?: number }[]; bonds: { a: number; b: number; order: number }[] } | null | undefined): NewmanMol {
   const orderOf = (a: number, b: number) => from?.bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))?.order ?? 1;
-  return { atoms: z.map((n, i) => ({ z: n, charge: from?.atoms[i]?.charge ?? 0 })), bonds: bonds.map(([a, b]) => ({ a, b, order: orderOf(a, b) })) };
+  return { atoms: z.map((n, i) => ({ z: n, charge: from?.atoms[i]?.charge ?? 0, mass: from?.atoms[i]?.iso })), bonds: bonds.map(([a, b]) => ({ a, b, order: orderOf(a, b) })) };
 }
 /**
  * The bond's Newman projection in conformer `xyz` (Å, 3 numbers an atom): seen from `front`'s
@@ -344,7 +346,8 @@ export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb =
   const one = (x: number) => {
     const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb), el = elementSymbol(mol.atoms[x].z);
     if (!/^[A-Z][a-z]?$/.test(el)) return null;
-    return '[' + el + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
+    const m = mol.atoms[x].mass;
+    return '[' + (m !== undefined && Number.isInteger(m) && m > 0 ? String(m) : '') + el + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
   };
   const walk = (x: number, prev: number): string | null => {
     const me = one(x);
