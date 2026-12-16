@@ -9,7 +9,7 @@ import {
   type CalcHistoryItem, type Given,
 } from '../chem/lab-calc';
 import type { LabCalcLook } from '../chem/analysis-prefs';
-import { FloatBox } from './float-box';
+import { FloatBox, windowFoot } from './float-box';
 import { addInfo } from './info-tip';
 import { popupHost } from './popup-host';
 
@@ -286,7 +286,8 @@ export class LabCalculatorPane {
       const y = Math.max(8, rr.bottom + 8);
       this.box.el.style.left = `${Math.round(x)}px`;
       this.box.el.style.top = `${Math.round(y)}px`;
-      this.box.el.style.maxHeight = `${Math.max(160, Math.round(window.innerHeight - y - 10))}px`;
+      // (not over the status bar, as the other floating panes)
+      this.box.el.style.maxHeight = `${Math.max(160, Math.round(windowFoot() - y - 10))}px`;
     }
     if (!wasOpen) this.opts.onOpenChange?.(true);
     this.focusFirst();
@@ -718,7 +719,8 @@ export class LabCalculatorPane {
       if (src !== neat) write(neat, r.neatMl);
       if (src !== soln) write(soln, r.solutionMl);
       const lim = read(limiting);
-      if (lim && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
+      // (equivalents typed are kept as typed, not marked as calculated: clearing the limiting reagent leaves them)
+      if (lim && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
         equivCalculated = true;
       }
@@ -757,7 +759,8 @@ export class LabCalculatorPane {
         equivTyped = false;
         solveAmounts();
       });
-      b.unit?.addEventListener('change', solveAmounts);
+      // (the known amount in another unit is another amount: the equivalents follow it, typed or not)
+      b.unit?.addEventListener('change', () => { if (g === given) equivTyped = false; solveAmounts(); });
     }
     for (const b of [mw, density, molarity, purity]) {
       b.input.addEventListener('input', () => {
@@ -820,6 +823,9 @@ export class LabCalculatorPane {
       if (guidedKnown === 'equiv') return;
       const srcBox = sources.find(([, g]) => g === guidedKnown)![0];
       srcBox.unit!.selectedIndex = Number(gValUnit.value) || 0;
+      // (the known amount in another unit is another amount: typed equivalents follow it, as the
+      // Standard unit box makes them)
+      if (guidedKnown === given) equivTyped = false;
       solveAmounts();
     });
 
