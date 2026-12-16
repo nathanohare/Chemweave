@@ -363,3 +363,99 @@ describe('a plain arrow made a reaction arrow in a CDXML file', () => {
     expect(again.step).toBeTruthy();
   });
 });
+
+// Outside review fixes.
+// Chemistry: formamidine is HC(=NH)NH2, CH4N2 (PubChem, formamidine), so the formamidinate anion
+// HC(NH)2⁻ is CH3N2⁻ and CpFe(η³-HN–CH–NH) is C5H5 + CH3N2 + Fe, C6H8FeN2, one H on each N.
+
+describe('an η³-amidinate saved to a molfile and opened again', () => {
+  it('keeps one hydrogen on each N: CpFe(η³-HN–CH–NH) stays C6H8FeN2', () => {
+    const d = new Doc();
+    d.edit('a', () => {
+      const fe = d.addAtom(0, 0, 26).id;
+      const L = d.style.bondLength;
+      const r = Array.from({ length: 5 }, (_, i) => { const t = (-90 + i * 72) * Math.PI / 180; return d.addAtom(Math.cos(t) * L * 0.85, Math.sin(t) * L * 0.34 + 30).id; });
+      r.forEach((a, i) => d.addBond(a, r[(i + 1) % 5], 1.5, 'solid', { circle: true }));
+      bondHapto(d, fe, r);
+      const c = [d.addAtom(-14, -30, 7).id, d.addAtom(0, -38).id, d.addAtom(14, -30, 7).id];
+      d.addBond(c[0], c[1], 1.5);
+      d.addBond(c[1], c[2], 1.5);
+      bondHapto(d, fe, c);
+    });
+    const text = writeMolFile(d).text;
+    expect(formulaOf(text)).toBe('C6H8FeN2');
+    const e = new Doc();
+    e.edit('Paste', () => { addMolfile(e, text, 0, 0, { fromFile: true }); });
+    expect(formulaOf(toMolfile(e, e.atoms.keys()).molblock)).toBe('C6H8FeN2');
+  });
+});
+
+describe('another atom of an η³ chain edited in a CDXML file', () => {
+  it('saves each O of the chain again with its new hydrogens when the middle carbon is charged', () => {
+    const { d } = ironWithChain([8, 6, 8]);
+    const back = readCdxml(writeCdxml(d)).doc;
+    const c = [...back.atoms.values()].find((a) => a.z === 6 && (back.adj.get(a.id) ?? []).some((bid) => { const b = back.bonds.get(bid)!; return back.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!.z === 8; }))!;
+    back.edit('Charge', () => back.updateAtom(c.id, { charge: 1 }));
+    // (the canvas count: a charged middle leaves each O an OH, as the molfile writer does)
+    expect([...back.atoms.values()].filter((a) => a.z === 8).map((a) => hOf(back, a.id))).toEqual([1, 1]);
+    const os = [...parse(writeCdxml(back)).getElementsByTagName('n')].filter((n) => n.getAttribute('Element') === '8');
+    expect(os.map((n) => n.getAttribute('NumHydrogens'))).toEqual(['1', '1']);
+  });
+});
+
+/** A CDXML page: a benzene ring with a variable attachment (a Cl) over three of its atoms, drawn at the ring's middle, every ring bond with a BondCircularOrdering, and a separate ethane. */
+const variableRingCdxml = () => {
+  const ring = [10, 11, 12, 13, 14, 15].map((id, k) => `<n id="${id}" p="${(100 + 14.4 * Math.cos(k * Math.PI / 3)).toFixed(2)} ${(100 + 14.4 * Math.sin(k * Math.PI / 3)).toFixed(2)}"/>`).join('');
+  const bonds = [0, 1, 2, 3, 4, 5].map((k) => `<b id="${20 + k}" B="${10 + k}" E="${10 + ((k + 1) % 6)}"${k % 2 ? ' Order="2"' : ''} BondCircularOrdering="0 0 0 0"/>`).join('');
+  // (at the middle of the ring, not of its three atoms: its ring is the whole ring, Atom.ringOf)
+  return `<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="1"><page id="1"><fragment id="2">${ring}<n id="40" p="100 100" NodeType="VariableAttachment" Attachments="10 11 12"/><n id="41" p="140 140" Element="17"><t><s>Cl</s></t></n>${bonds}<b id="30" B="40" E="41"/></fragment>`
+    + '<fragment id="50"><n id="51" p="300 100"/><n id="52" p="314.4 100"/><b id="53" B="51" E="52"/></fragment></page></CDXML>';
+};
+
+describe('a variable attachment over part of a ring in a CDXML file', () => {
+  it('leaves the ring\'s bonds as the file has them when something else is edited', () => {
+    const back = readCdxml(variableRingCdxml()).doc;
+    expect([...back.atoms.values()].some((a) => a.ringOf?.length === 6)).toBe(true);
+    const eth = [...back.atoms.values()].find((a) => a.x > 250)!;
+    back.edit('Move', () => back.updateAtom(eth.id, { x: eth.x + 5 }));
+    const out = parse(writeCdxml(back));
+    const ringBonds = [...out.getElementsByTagName('b')].filter((b) => Number(b.getAttribute('id')) >= 20 && Number(b.getAttribute('id')) <= 25);
+    expect(ringBonds.map((b) => b.getAttribute('BondCircularOrdering'))).toEqual(Array(6).fill('0 0 0 0'));
+  });
+});
+
+describe('a multicentre attachment that lists itself in a CDXML file', () => {
+  it('saves after an edit without running out of stack', () => {
+    const ring = [10, 11, 12].map((id, k) => `<n id="${id}" p="${100 + 14.4 * k} 100"/>`).join('');
+    const xml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="1"><page id="1"><fragment id="2">${ring}<n id="40" p="114.4 100" NodeType="MultiAttachment" Attachments="10 11 12 40"/><n id="41" p="114.4 130" Element="26"/><b id="20" B="10" E="11"/><b id="21" B="11" E="12"/><b id="30" B="40" E="41"/></fragment></page></CDXML>`;
+    const back = readCdxml(xml).doc;
+    const fe = [...back.atoms.values()].find((a) => a.z === 26)!;
+    back.edit('Move', () => back.updateAtom(fe.id, { x: fe.x + 5 }));
+    expect(() => writeCdxml(back)).not.toThrow();
+  });
+});
+
+/** Two ethanes and a ChemDraw step from a line graphic arrow (an older ChemDraw's) between them; with `second`, a second step arrow, an arrow element, named by the same step. */
+const graphicStepCdxml = (second: boolean) => {
+  const eth = (f: number, x: number) => `<fragment id="${f}"><n id="${f + 1}" p="${x} 100"/><n id="${f + 2}" p="${x + 14.4} 100"/><b id="${f + 3}" B="${f + 1}" E="${f + 2}"/></fragment>`;
+  return `<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="1"><page id="1">${eth(10, 0)}${eth(20, 100)}${second ? eth(30, 200) : ''}`
+    + '<graphic id="60" GraphicType="Line" ArrowType="FullHead" BoundingBox="80 100 30 100"/>'
+    + (second ? '<arrow id="61" ArrowheadHead="Full" ArrowheadType="Solid" Head3D="180 100 0" Tail3D="130 100 0"/>' : '')
+    + `<scheme id="70"><step id="71" ReactionStepArrows="60${second ? ' 61' : ''}"/></scheme></page></CDXML>`;
+};
+
+describe('a step from an older ChemDraw\'s line arrow in a CDXML file', () => {
+  it('leaves with the arrow put in a chart, and stays for it when the step\'s other arrow is made plain', () => {
+    const back = readCdxml(graphicStepCdxml(false)).doc;
+    const [g] = [...back.arrows.values()];
+    expect(g.step).toBeTruthy();
+    back.edit('Chart', () => back.addShape({ kind: 'rect', x1: 20, y1: 80, x2: 90, y2: 120, energy: {} as never, frame: { atoms: [], captions: [], arrows: [g.id], shapes: [], padX: 4, padY: 4, fit: false } } as never));
+    const out = writeCdxml(back);
+    expect(out).toMatch(/<graphic id="60"/);
+    expect(out).not.toMatch(/<step /);
+    const two = readCdxml(graphicStepCdxml(true)).doc;
+    const a = [...two.arrows.values()].sort((p, q) => p.tail.x - q.tail.x)[1];
+    two.edit('Arrow Type', () => two.updateArrow(a.id, { kind: 'plain' }));
+    expect(stepArrows(writeCdxml(two))).toEqual(['60']);
+  });
+});

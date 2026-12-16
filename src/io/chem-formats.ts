@@ -1798,6 +1798,11 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
       // 3 for a carbon, 2 for an N, 1 for an O)
       if (c.ends.some((k) => chainValence(mol.atoms[k].sym) === undefined || mol.atoms[k].charge)) continue;
       const s0 = stated[0];
+      // (only a carbon or an O, S, Se or Te end is put back plain: drawn plain, the canvas gives it
+      // the hydrogens stated (CH2, O). An N, P, As or Sb end the writer states (the NH of an
+      // η³-amidinate) would open as NH2 drawn plain on a single bond, so it keeps its stated
+      // hydrogen, and opens labelled NH as statedLabel gives it)
+      if (!['C', 'O', 'S', 'Se', 'Te'].includes(mol.atoms[s0].sym)) continue;
       const own = chain.filter((b) => b.a === s0 || b.b === s0);
       if (own.length !== 1 || own[0].order !== 1 || mol.atoms[s0].hCount! + Math.ceil(bondSum(indicesAt([s0]).map((k) => mol.bonds[k]), s0) - 1e-6) !== chainValence(mol.atoms[s0].sym)! - 1) continue;
       if (mol === m) mol = { ...m, atoms: m.atoms.slice(), bonds: m.bonds.slice() };
