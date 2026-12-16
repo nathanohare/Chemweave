@@ -40,7 +40,7 @@ export interface Item {
  * Every structure, caption and picture in the drawing, as scheme items: not one hidden in the
  * Selection Pane or by a hidden figure (live/visible.ts), which isn't drawn, so Clean Up Reaction,
  * Number Compounds and the rest neither move it nor count it. `o.keepHidden`: those too, for a file
- * written or copied (an MRV, KET, CML or CDXML file, the Library), which keeps what is hidden.
+ * written or copied (an MRV, KET, CML or CDXML file, a copy of a selection), which keeps what is hidden.
  */
 export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = {}): Item[] {
   const out: Item[] = [];

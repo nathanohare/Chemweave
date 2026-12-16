@@ -19,6 +19,7 @@ import type { Workbook } from '../sheet/workbook';
 import { colOf, rowOf } from '../sheet/refs';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996 } from '../style';
+import { isHidden } from '../live/visible';
 
 /** Where in a file a structure is. */
 export type Spot =
@@ -94,8 +95,14 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
     if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
-      for (const g of groupedIonFragments(doc, atoms)) for (const x of g) atoms.add(x);
-      ions = groupedIons(doc, atoms);
+      // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
+      // one can see; rule 6 review of the follow-up to PR #1202)
+      const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });
+      for (const g of groupedIonFragments(doc, atoms)) {
+        if (shown && [...g].some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); })) continue;
+        for (const x of g) atoms.add(x);
+      }
+      ions = groupedIons(doc, atoms).filter((c) => !shown || !isHidden(c));
     }
     for (const a of atoms) taken.add(a);
     out.push({ ...p, atoms: [...atoms], ions });

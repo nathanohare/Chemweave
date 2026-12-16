@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { docToScene, writeKetFile, writeMrvFile } from '../src/io/chem-formats';
 import { schemeItems, plainMeasure, reactionSteps } from '../src/chem/reaction';
-import { structuresIn } from '../src/library/structures';
+import { foundIn, structuresIn } from '../src/library/structures';
 
 const PROG = 'ChemDraw.Document.6.0';
 
@@ -38,6 +38,21 @@ describe('files keep a hidden structure', () => {
     const shown = propane(doc, 0, 0, false);
     propane(doc, 200, 0, true);
     expect(structuresIn(doc).map((s) => s.atoms.sort((a, b) => a - b))).toEqual([shown]);
+  });
+
+  it('leaves a hidden counterion grouped with a shown cation out of a Find Structure hit', () => {
+    // (a methylammonium CH₃NH₃⁺ grouped with a bromide Br⁻ hidden in the Selection Pane)
+    const doc = new Doc();
+    let c = 0, n = 0, br = 0;
+    doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0, 6), b = doc.addAtom(14, 0, 7, { charge: 1 }), x = doc.addAtom(60, 0, 35, { charge: -1 });
+      doc.addBond(a.id, b.id);
+      c = a.id; n = b.id; br = x.id;
+      for (const id of [c, n, br]) doc.updateAtom(id, { grp: 1 });
+      doc.updateAtom(br, { ole: { id: 1, prog: PROG, hidden: true } });
+    });
+    const hits = foundIn(doc, { kind: 'drawing' } as Parameters<typeof foundIn>[1]);
+    expect(hits.map((h) => [...h.atoms].sort((p, q) => p - q))).toEqual([[c, n].sort((p, q) => p - q)]);
   });
 
   it('still leaves the hidden structure out of the scheme items canvas commands use', () => {
