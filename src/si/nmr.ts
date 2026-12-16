@@ -16,8 +16,9 @@
 // ---------------------------------------------------------------- solvents
 import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
-import { peakCount, peakMultiplicity } from '../chem/nmr/peak-details';
+import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
+import { frequencyWritten, withoutFrequencies } from '../chem/nmr/frequency';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
@@ -108,8 +109,8 @@ const num = (t: string): number => Number(t.replace('−', '-'));
 
 /** The spectrometer frequency a report gives ("400 MHz"), or null. */
 export function frequency(text: string): number | null {
-  const m = /(\d{2,4}(?:\.\d+)?)\s*MHz/i.exec(text);
-  return m ? Number(m[1]) : null;
+  const f = frequencyWritten(text);
+  return f === null ? null : Number(f);
 }
 
 /** The usual name of the first NMR solvent a report names, or ''. */
@@ -123,7 +124,7 @@ export function dataPart(text: string): string {
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
   const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
-  return unlabelled(data.replace(/(^|[^\d.,])\d{2,4}(?:[.,]\d+)?\s*MHz\b/gi, '$1 '), d >= 0);
+  return unlabelled(withoutFrequencies(data), d >= 0);
 }
 
 /**
@@ -207,14 +208,18 @@ export interface Coupling {
 /** Every coupling constant in a report, in order. */
 export function couplings(text: string): Coupling[] {
   const out: Coupling[] = [];
-  for (const m of text.matchAll(COUPLING)) {
-    const which = (m[1] ?? m[2]).trim();
-    if (which.length > 12 || /[A-Za-z]{4,}/.test(which)) continue;
+  // (read as Check NMR Data reads it: thin and narrow no-break spaces are spaces, and every hyphen and minus a "-")
+  // (the label is given as typed: the plain text has the same length, so its place is the text's)
+  for (const m of plainJSpaces(text).matchAll(COUPLING)) {
+    const plain = m[1] ?? m[2], at = m.index! + m[0].indexOf(plain);
+    const which = text.slice(at, at + plain.length).trim();
+    const read = plain.trim();
+    if (read.length > 12 || /[A-Za-z]{4,}/.test(read)) continue;
     // (a label that closes a bracket it never opened, or holds an integration, runs on past the
     // peak's details: "(d, J 8, 2H), dr = 95")
     // (a nucleus's mass number, "1H-19F", "13C,1H" or "F-1H", is no integration)
     // (a label written J_1H-19F or J_{1H-19F}: its nuclei read without the _ and braces)
-    const bare = which.replace(/^_?\{?|\}$/g, '').replace(/\([^()]*\)/g, '')
+    const bare = read.replace(/^_?\{?|\}$/g, '').replace(/\([^()]*\)/g, '')
       .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
     if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
     for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
