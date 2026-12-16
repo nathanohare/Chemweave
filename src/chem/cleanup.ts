@@ -9,7 +9,7 @@
 // rings such as norbornane) keep their drawn shape, resized.
 
 import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { Doc, isWedge, outsideValence, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, PARTIAL, isWedge, outsideValence, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
 import { hasAttachDiamond } from '../render/atom-marks';
 import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
@@ -501,14 +501,15 @@ function neighbourIndexes(doc: Doc, ids: number[], index: Map<number, number>): 
 }
 
 /**
- * Each atom's neighbours by its covalent bonds only, by index in `ids`: no dative, hydrogen, ionic or
- * partial bond (outsideValence), which the molfile leaves out, so none of them closes a ring across a
- * double bond or counts as one of its groups for E and Z.
+ * Each atom's neighbours by its bonds that hold the molecule together, by index in `ids`: no hydrogen,
+ * ionic or partial bond, so none of them closes a ring across a double bond or counts as one of its
+ * groups for E and Z. A dative bond does: it is a two-electron bond, and one to a metal closes a
+ * chelate ring (acac on copper; IUPAC Red Book 2005, IR-9.2.3).
  */
 function covalentIndexes(doc: Doc, ids: number[], index: Map<number, number>): number[][] {
   return ids.map((id) => (doc.adj.get(id) ?? []).flatMap((bid) => {
     const b = doc.bonds.get(bid)!;
-    if (outsideValence(b)) return [];
+    if (b.display === 'hydrogen' || b.display === 'ionic' || b.order === PARTIAL) return [];
     const j = index.get(b.a1 === id ? b.a2 : b.a1);
     return j === undefined ? [] : [j];
   }));
@@ -531,7 +532,7 @@ function sideSense(i: number, j: number, ri: number, rj: number, pos: Vec[]): nu
 
 /**
  * The double bonds among `ids` that can be cis or trans (one or two other neighbours at each end, in
- * `nbr`: covalentIndexes, so a hydrogen-bonded or dative partner is not one of its groups),
+ * `nbr`: covalentIndexes, so a hydrogen-bonded partner is not one of its groups),
  * each with which way round it is drawn (`was`: 1 cis, −1 trans, 0 not told, for the
  * lowest-numbered neighbour at each end), read as the molfile for the chemistry engine reads it
  * (keepDepthDoubles): from the atoms' depths (x, y and depth) where the picture can't tell (the
@@ -591,10 +592,10 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     if (nbr[i].length <= 4) return nbr[i];
     return (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return outsideValence(b) ? undefined : index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined);
   });
-  // (the sides of a double bond, the rings through it and its groups, by its covalent bonds: a
-  // hydrogen, ionic, dative or partial bond drawn across it closes no ring in the molecule, as the
-  // molfile has it, so an alkene with such a bond from one end's group to the other's is still put
-  // right by mirroring)
+  // (the sides of a double bond, the rings through it and its groups, by the bonds that hold the
+  // molecule together: a hydrogen, ionic or partial bond drawn across it closes no ring, so an alkene
+  // with such a bond from one end's group to the other's is still put right by mirroring; a dative
+  // bond closes one, a chelate ring)
   const cov = covalentIndexes(doc, ids, index);
   const sideOf = (from: number, to: number) => {
     const seen = new Set([from, to]);

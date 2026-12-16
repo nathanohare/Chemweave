@@ -111,8 +111,8 @@ describe('a stereocentre read without a wedge is reported', () => {
 
 describe('Clean Up keeps an alkene E when a hydrogen bond is drawn across it', () => {
   // (E)-4-hydroxybut-2-enal, HOCH2-CH=CH-CHO, drawn E with a bond from one end's group to the
-  // other's: a hydrogen, ionic, dative or partial bond is not a covalent bond (the molfile leaves
-  // all four out), so it closes no ring and the C=C stays E (IUPAC 2013 recommendations,
+  // other's: a hydrogen, ionic or partial bond is not a bond that holds the molecule together, so it
+  // closes no ring and the C=C stays E (a dative bond does close one: ui-lows-822's chelate) (IUPAC 2013 recommendations,
   // P-93.4.2.1.1, E and Z from the groups on each end)
   const L = 14.4;
   function butenal(doc: Doc, link: (o1: number, o6: number, c3: number) => void): number[] {
@@ -145,9 +145,9 @@ describe('Clean Up keeps an alkene E when a hydrogen bond is drawn across it', (
     const doc = new Doc();
     staysE(doc, butenal(doc, (o1, o6) => doc.addBond(o1, o6, 1, 'hydrogen')));
   });
-  it('keeps it E when the bond across is dative or partial', () => {
-    const dative = new Doc();
-    staysE(dative, butenal(dative, (o1, o6) => dative.addBond(o1, o6, 1, 'dative')));
+  it('keeps it E when the bond across is ionic or partial', () => {
+    const ionic = new Doc();
+    staysE(ionic, butenal(ionic, (o1, o6) => ionic.addBond(o1, o6, 1, 'ionic')));
     const partial = new Doc();
     staysE(partial, butenal(partial, (o1, o6) => partial.addBond(o1, o6, PARTIAL)));
   });
