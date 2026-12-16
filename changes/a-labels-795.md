@@ -1,0 +1,2 @@
+Fixed: Canvas: Expand Label keeps the stereochemistry (wedges and hashes for R/S, and E/Z of double bonds) of an abbreviation written inside a longer label, such as a CH2 or O followed by an abbreviation defined with stereo marks in its SMILES.
+Fixed: Canvas: a label written with its joining atom last (H2NCH2CH2, HOCH2, MeOCH2CH2, H3CO) joins a bond at the atom whose character it meets, the same in saved files, Contract Label and Expand Label, and a single line from a metal to it no longer adds a hydrogen the label doesn't show.

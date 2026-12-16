@@ -7,7 +7,7 @@ import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph, type StereoRef } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
@@ -159,12 +159,16 @@ const FILLED = new Set([5, 6, 7, 8, 9, 14, 15, 16, 17, 35, 53]);
 /**
  * SMILES for a label's atoms, from its first atom. A label in more than one piece (a salt written
  * as one label, KOtBu or LiAlH4: the metal cation and the anion) has each piece, joined by dots.
+ * The stereo of a group read from SMILES (a nickname's @, @@, / and \\, MiniAtom.chiral and dbl)
+ * is written again for the order the atoms are written in here. A / or \\ on the bond the label
+ * joins by is written before the first atom, so the SMILES then needs the * written before it
+ * (expandSmiles); else it is taken off.
  */
 export function miniSmiles(g: MiniGraph): string {
   const nbrs = g.atoms.map(() => [] as { to: number; order: number }[]);
   for (const b of g.bonds) { nbrs[b.a].push({ to: b.b, order: b.order }); nbrs[b.b].push({ to: b.a, order: b.order }); }
   const seen = new Array(g.atoms.length).fill(false);
-  const ringAt = new Map<number, string[]>();
+  const ringAt = new Map<number, { text: string; to: number }[]>();
   let ring = 0;
   const bondSym = (o: number, i: number, j: number) => (o === 2 ? '=' : o === 3 ? '#' : o === 1 && g.atoms[i].aromatic && g.atoms[j].aromatic ? '-' : '');
   const atomSym = (i: number) => {
@@ -186,7 +190,30 @@ export function miniSmiles(g: MiniGraph): string {
       ? implicitHydrogens(x.z, nb.reduce((t, n) => t + n.order, 0), x.charge ?? 0) : 0);
     const h = hs ? (hs > 1 ? `H${hs}` : 'H') : '';
     const c = x.charge ? (x.charge > 0 ? '+' : '-') + (Math.abs(x.charge) > 1 ? Math.abs(x.charge) : '') : '';
-    return `[${x.iso || ''}${s}${h}${c}]`;
+    return `[${x.iso || ''}${s}${chiralMark(i, hs)}${h}${c}]`;
+  };
+  // A centre's @ or @@ for the order its neighbours are written in here: the atom before it (or, for
+  // the first atom, the bond the label joins by), its hydrogen, its ring-closure digits, then the atoms
+  // after it (OpenSMILES 3.9), compared with the order the group's own SMILES had; an even
+  // permutation keeps the mark, an odd one turns it. None when the neighbours aren't the same ones.
+  const refOf = (j: number, refs: StereoRef[]): StereoRef => {
+    const sid = g.atoms[j].sid;
+    return sid !== undefined && refs.includes(sid) ? sid : 'ext';
+  };
+  const chiralMark = (i: number, hs: number): string => {
+    const ch = g.atoms[i].chiral;
+    if (!ch || hs > 1) return '';
+    const written: StereoRef[] = [];
+    if (parent[i] >= 0) written.push(refOf(parent[i], ch.ref));
+    if (hs === 1) written.push('H');
+    for (const r of ringAt.get(i) ?? []) written.push(refOf(r.to, ch.ref));
+    for (const { to } of nbrs[i]) if (parent[to] === i) written.push(refOf(to, ch.ref));
+    if (i === roots[0] && parent[i] < 0 && ch.ref.includes('ext') && !written.includes('ext')) written.unshift('ext');
+    if (written.length !== ch.ref.length || new Set(written).size !== written.length || !written.every((r) => ch.ref.includes(r))) return '';
+    let odd = false;
+    const p = written.map((r) => ch.ref.indexOf(r));
+    for (let a = 0; a < p.length; a++) for (let b = a + 1; b < p.length; b++) if (p[a] > p[b]) odd = !odd;
+    return odd ? (ch.at === '@' ? '@@' : '@') : ch.at;
   };
   // ring closures first: bonds back to atoms already reached
   const order: number[] = [];
@@ -207,19 +234,83 @@ export function miniSmiles(g: MiniGraph): string {
     const n = ++ring;
     const d = n > 9 ? `%${n}` : String(n);
     const [first, second] = order.indexOf(b.a) < order.indexOf(b.b) ? [b.a, b.b] : [b.b, b.a];
-    (ringAt.get(first) ?? ringAt.set(first, []).get(first)!).push(bondSym(b.order, b.a, b.b) + d);
-    (ringAt.get(second) ?? ringAt.set(second, []).get(second)!).push(d);
+    (ringAt.get(first) ?? ringAt.set(first, []).get(first)!).push({ text: bondSym(b.order, b.a, b.b) + d, to: second });
+    (ringAt.get(second) ?? ringAt.set(second, []).get(second)!).push({ text: d, to: first });
   }
+  const dir = doubleBondMarks(g, nbrs, parent, roots[0]);
   const write = (i: number): string => {
-    let s = atomSym(i) + (ringAt.get(i) ?? []).join('');
+    let s = atomSym(i) + (ringAt.get(i) ?? []).map((r) => r.text).join('');
     const kids = nbrs[i].filter(({ to }) => parent[to] === i);
     kids.forEach(({ to, order: o }, k) => {
-      const part = bondSym(o, i, to) + write(to);
+      const part = (dir.marks.get(`${i}-${to}`) ?? '') + bondSym(o, i, to) + write(to);
       s += k < kids.length - 1 ? `(${part})` : part;
     });
     return s;
   };
-  return roots.map(write).join('.');
+  return dir.lead + roots.map(write).join('.');
+}
+
+/**
+ * The / and \\ marks that give each double bond of a group read from SMILES its E or Z
+ * (MiniAtom.dbl) when written from the atoms' parents here: `marks` by "parent-child" bond, and
+ * `lead`, a mark on the bond the label joins by, written before the first atom. A double bond whose
+ * marks would clash with another's, or whose neighbours aren't there, is written without.
+ */
+function doubleBondMarks(g: MiniGraph, nbrs: { to: number; order: number }[][], parent: number[], root: number): { marks: Map<string, string>; lead: string } {
+  const marks = new Map<string, string>();
+  let lead = '';
+  // the side (+1 above, −1 below) a marked bond gives neighbour n of atom a ('ext': the joining bond
+  // of the first atom), and the mark that gives it: written from a to n it is the side, from n to a
+  // the other (OpenSMILES 3.9.4)
+  const sideOf = (a: number, n: number | 'ext'): number => {
+    const m = n === 'ext' ? (a === root ? lead : '') : marks.get(`${a}-${n}`) ?? marks.get(`${n}-${a}`) ?? '';
+    if (!m) return 0;
+    const s = m === '/' ? 1 : -1;
+    return n !== 'ext' && parent[n] === a ? s : -s;
+  };
+  const setSide = (a: number, n: number | 'ext', side: number) => {
+    if (n === 'ext') { lead = side > 0 ? '\\' : '/'; return; }
+    const written = parent[n] === a ? side : -side;
+    marks.set(parent[n] === a ? `${a}-${n}` : `${n}-${a}`, written > 0 ? '/' : '\\');
+  };
+  for (let a = 0; a < g.atoms.length; a++) {
+    for (const d of g.atoms[a].dbl ?? []) {
+      const b = nbrs[a].find((x) => x.order === 2 && g.atoms[x.to].sid === d.to)?.to;
+      if (b === undefined) continue;
+      // each end's neighbours that a mark can go on: single bonds written parent to child (not ring
+      // closures), or the first atom's joining bond
+      const ends = (at: number, other: number): (number | 'ext')[] => {
+        const out: (number | 'ext')[] = nbrs[at].filter((x) => x.to !== other && x.order === 1 && !g.atoms[x.to].aromatic && (parent[x.to] === at || parent[at] === x.to)).map((x) => x.to);
+        if (at === root && parent[at] < 0) out.push('ext');
+        return out;
+      };
+      // (the bond the group joins by: its one neighbour from outside the group's SMILES, or for the first atom the bond the label joins by)
+      const find = (at: number, r: StereoRef): number | 'ext' | null => {
+        if (r === 'H') return null;
+        if (r !== 'ext') return nbrs[at].find((x) => g.atoms[x.to].sid === r)?.to ?? null;
+        const out = nbrs[at].filter((x) => !d.near.includes(g.atoms[x.to].sid ?? -1));
+        return out.length === 1 ? out[0].to : !out.length && at === root ? 'ext' : null;
+      };
+      const x = find(a, d.mine), y = find(b, d.theirs);
+      if (x === null || y === null) continue;
+      const ea = ends(a, b), eb = ends(b, a);
+      if (!ea.length || !eb.length) continue;
+      // the side of x: from a mark already on one of a's bonds (a conjugated diene's middle bond), else set
+      // (a neighbour other than x is on x's other side)
+      const sideAt = (at: number, list: (number | 'ext')[], ref: number | 'ext'): number => {
+        for (const n of list) { const s = sideOf(at, n); if (s) return n === ref ? s : -s; }
+        return 0;
+      };
+      let sx = sideAt(a, ea, x);
+      if (!sx) { sx = 1; const n = ea.includes(x) ? x : ea[0]; setSide(a, n, n === x ? sx : -sx); }
+      const want = d.same ? sx : -sx;
+      // (a clash with a mark already there, round a ring or a cross-conjugated system, is left as it is)
+      if (sideAt(b, eb, y)) continue;
+      const n = eb.includes(y) ? y : eb[0];
+      setSide(b, n, n === y ? want : -want);
+    }
+  }
+  return { marks, lead };
 }
 
 /**
@@ -366,7 +457,8 @@ function passNumbers(doc: Doc, from: Atom, to: number): void {
 export function expandSmiles(doc: Doc, labelId: number, smiles: string): string {
   const bonds = doc.adj.get(labelId) ?? [];
   const b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
-  return (b && !outsideValence(b) && !oneBondGives(doc, labelId) ? '*' : '') + smiles;
+  // (a / or \\ before the first atom, on the bond the label joins by, needs that *: else taken off)
+  return b && !outsideValence(b) && !oneBondGives(doc, labelId) ? '*' + smiles : smiles.replace(/^[/\\]/, '');
 }
 
 /**
