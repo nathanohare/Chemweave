@@ -35,7 +35,7 @@ const SOLVENT_NAMES: Record<string, string[]> = {
   'DMSO-d6': ['DMSO-d6', 'DMSO', 'd6-DMSO', '(CD3)2SO', 'CD3SOCD3', '[D6]DMSO', 'dimethyl sulfoxide-d6', 'dimethylsulphoxide-d6'],
   C6D6: ['C6D6', 'benzene-d6', 'd6-benzene', '[D6]benzene'],
   CD3CN: ['CD3CN', 'acetonitrile-d3', 'd3-acetonitrile', 'MeCN-d3', 'd3-MeCN', '[D3]acetonitrile'],
-  CD3OD: ['CD3OD', 'methanol-d4', 'd4-methanol', 'MeOD', 'MeOD-d4', 'd4-MeOH', 'MeOH-d4', 'd4-MeOD', 'CD3OD-d4', '[D4]methanol'],
+  CD3OD: ['CD3OD', 'methanol-d4', 'd4-methanol', 'MeOD', 'MeOD-d4', 'd4-MeOH', 'MeOH-d4', 'd4-MeOD', 'CD3OD-d4', '[D4]methanol', 'methanol-d'],
   D2O: ['D2O', 'deuterium oxide'],
   CD2Cl2: ['CD2Cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylene chloride-d2', 'DCM-d2', 'd2-DCM', '[D2]dichloromethane'],
   'THF-d8': ['THF-d8', 'THF', 'd8-THF', 'tetrahydrofuran-d8', 'C4D8O', '[D8]THF'],
@@ -85,7 +85,19 @@ function keysOf(lists: Record<string, string[]>): Map<string, string> {
 const KEY_OF = keysOf(SOLVENT_NAMES), PLAIN_KEY_OF = keysOf(PLAIN_NAMES);
 /** The NMR solvent a name stands for (CDCl3, DMSO-d6 …: SOLVENT_NAMES's key), or null: chloroform-d,
  *  MeOD, dimethyl sulfoxide-d6, deuterium oxide and C5D5N as much as CDCl3. */
-export const nmrSolventOf = (name: string): string | null => solventKey(name);
+export const nmrSolventOf = (name: string, plain = false): string | null => solventKey(name, plain);
+
+/** A solvent name that leaves the deuteration out or gives it wrong, which is read as the fully
+ *  deuterated solvent all the same (the maintainer's decision, 2026-12): plain "acetone" is read as
+ *  acetone-d6, and "methanol-d" (one D, CH3OD) as methanol-d4 (CD3OD). `note` says so, for the person
+ *  to check; null for any other name. Every other plain name (chloroform, DMSO, benzene) is read as
+ *  its deuterated solvent without a note. */
+export function assumedDeuteration(name: string): { solvent: string; note: string } | null {
+  const s = nonAscii(name) ? '' : squash(name);
+  if (s === 'acetone') return { solvent: 'acetone-d6', note: 'The solvent is given as acetone, with no deuteration: acetone-d₆ was assumed. Check that this is what was meant.' };
+  if (s === 'methanold') return { solvent: 'CD3OD', note: 'The solvent is given as methanol-d (one deuterium, CH₃OD), which is read as methanol-d₄ (CD₃OD). Check whether methanol-d₄ was meant.' };
+  return null;
+}
 /** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
  *  with its plain name). */
 function namesOf(solvent: string, plain = false): string[] {

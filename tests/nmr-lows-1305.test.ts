@@ -210,12 +210,14 @@ describe('Solvent names: deuterated spellings and plain names', () => {
     expect(looksDeuterated('d-chloroform')).toBe(true);
     expect(isNmrSolventName('d-chloroform')).toBe(true);
   });
-  it('does not take methanol-d (CH3OD, one deuterium) for CD3OD', () => {
-    // methanol-d is CH3OD; methanol-d4 is CD3OD (Fulmer et al., Organometallics 2010, 29, 2176)
-    expect(nmrSolventOf('methanol-d')).toBeNull();
+  it('reads methanol-d (CH3OD, one deuterium) as CD3OD, and says so in a note', () => {
+    // The maintainer decided (2026-12) that methanol-d is read as methanol-d4 with a note asking whether
+    // methanol-d4 was meant; before, it was not read as a solvent at all. (methanol-d is CH3OD,
+    // methanol-d4 is CD3OD: Fulmer et al., Organometallics 2010, 29, 2176.)
+    expect(nmrSolventOf('methanol-d')).toBe('CD3OD');
     expect(nmrSolventOf('methanol-d4')).toBe('CD3OD');
-    expect(siNmr.solventOf('1H NMR (400 MHz, methanol-d) δ 2.05 (s, 3H).')).toBe('');
-    expect(siNmr.SOLVENT_NAMES.CD3OD).not.toContain('methanol-d');
+    expect(siNmr.solventOf('1H NMR (400 MHz, methanol-d) δ 2.05 (s, 3H).')).toBe('CD3OD');
+    expect(siNmr.solventAssumption('1H NMR (400 MHz, methanol-d) δ 2.05 (s, 3H).')).toContain('Check whether methanol-d₄ was meant');
   });
 });
 

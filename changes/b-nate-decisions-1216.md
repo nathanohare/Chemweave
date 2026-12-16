@@ -1,0 +1,3 @@
+Changed: Check NMR Data and SI Project: an NMR solvent written without its deuteration (acetone, chloroform, DMSO, benzene) is read as the fully deuterated solvent. Plain acetone gets a note that acetone-d₆ was assumed, and methanol-d (one deuterium) is read as methanol-d₄ with a note asking you to check that was meant.
+Changed: Canvas: the crossed double bond style in the Bond menu is now named Double (Either).
+Changed: Files: a crossed double bond in a ring of up to seven atoms is now saved as an either double bond like any other, instead of being changed to a plain double bond. Plain CML still notes that other programs may show it as a plain double bond.

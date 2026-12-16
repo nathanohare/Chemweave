@@ -658,6 +658,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const solvent = nmr.solventOf(text);
     const nucleus = String(r.nucleus ?? '');
     if (!solvent || (nucleus !== '1H' && nucleus !== '13C')) return;
+    const assumed = nmr.solventAssumption(text);
+    if (assumed) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: ${assumed}`, `solvent:${rid}`, later(text)));
     for (const p of nmr.peaks(text)) {
       if (p.end !== null) continue;
       const mult = nmr.multiplicity(p), singlet = mult === 's' || mult === 'br s';

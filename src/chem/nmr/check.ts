@@ -6,7 +6,7 @@
 import { charBefore, guarded } from '../../regex-behind';
 import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
-import { nmrSolventOf } from './known-peaks';
+import { assumedDeuteration, nmrSolventOf } from './known-peaks';
 import { withoutFrequencies, withoutFrequencyBrackets } from './frequency';
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
@@ -34,6 +34,8 @@ export interface MeasuredList {
   nuc: CheckNucleus;
   sf?: number;
   solvent?: string;
+  /** Said when the header's solvent name left the deuteration out (acetone) or gave one D of methanol's four, so the solvent is an assumption. */
+  solventNote?: string;
   peaks: MeasuredPeak[];
 }
 
@@ -230,7 +232,12 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     if (sol) out.solvent = normalizeSolvent(sol[1]);
     // (else a part of the header naming one as the Knowledge Base and known peaks do: chloroform-d,
     // MeOD, dimethyl sulfoxide-d6, deuterium oxide, C5D5N)
-    else for (const part of `${head[1]},${head[3]}`.split(/[,;]/)) { const k = nmrSolventOf(part.trim()); if (k) { out.solvent = k; break; } }
+    // (a plain name, chloroform or benzene, is the fully deuterated solvent here, where the header
+    // names the solvent; plain acetone and methanol-d say so in a note)
+    else for (const part of `${head[1]},${head[3]}`.split(/[,;]/)) {
+      const k = nmrSolventOf(part.trim(), true);
+      if (k) { out.solvent = k; const a = assumedDeuteration(part.trim()); if (a) out.solventNote = a.note; break; }
+    }
   }
   let body = head ? text.slice(head.index + head[0].length) : text;
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
@@ -445,6 +452,7 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
   const sig = nuc === '1H' ? 'signals' : 'carbons';
   const tot = listTotal !== null ? ` · ${nuc === '1H' ? 'integrals' : 'listed'} ${+listTotal.toFixed(1)}${unit}, structure ${structureTotal}${unit}` : '';
   out.push({ severity: found >= expected - (expected > 6 ? 1 : 0) ? 'ok' : 'warn', text: `${found} of ${expected} predicted ${sig} found${tot}` });
+  if (list.solventNote) out.push({ severity: 'warn', text: list.solventNote });
   for (const e of extras) {
     const p = list.peaks[e.peak];
     const solvent = e.maybe && (e.maybe === 'Water' || e.maybe.startsWith('Residual'));

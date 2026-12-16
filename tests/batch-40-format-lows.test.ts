@@ -44,15 +44,18 @@ const doubleStereo = (mb: string) => mb.split('\n').flatMap((l) => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const ketStereo = (text: string) => (JSON.parse(text).mol0.bonds as any[]).filter((b) => b.type === 2).map((b) => b.stereo);
 
-describe('a crossed double bond in a ring of up to seven atoms is saved plain, not "either"', () => {
-  it('writes cyclopentene, cyclohexene and cycloheptene drawn crossed with no stereo in molfile and KET', () => {
+// Changed by the maintainer's decision (2026-12): a save does not change a crossed double bond to a
+// plain one on its own, so a ring of up to seven atoms is written "either" (3) like any other. (The
+// batch's earlier rule wrote it plain, as cis; reading it still draws it crossed.)
+describe('a crossed double bond in a ring of up to seven atoms is saved as "either", whatever the ring', () => {
+  it('writes cyclopentene, cyclohexene and cycloheptene drawn crossed as either in molfile, KET and ChemDoodle JSON', () => {
     for (const n of [5, 6, 7]) {
       const d = ringWithCrossed(n);
       expect([n, doubleStereo(toMolfile(d, d.atoms.keys()).molblock), doubleStereo(writeMolFile(d).text), ketStereo(writeKetFile(d).text)])
-        .toEqual([n, [0], [0], [undefined]]);
+        .toEqual([n, [3], [3], [3]]);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const cd = (JSON.parse(writeChemDoodleJson(d).text).m[0].b as any[]).filter((b) => b.o === 2).map((b) => b.s);
-      expect([n, doubleStereo(writeSdfFile(d).text), cd]).toEqual([n, [0], [undefined]]);
+      expect([n, doubleStereo(writeSdfFile(d).text), cd]).toEqual([n, [3], ['ambiguous']]);
     }
   });
   it('still writes cyclooctene and an open chain drawn crossed as "either" (3)', () => {
