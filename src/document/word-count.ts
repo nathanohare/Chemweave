@@ -39,7 +39,6 @@ export function countText(text: string): TextCounts {
 
 export const addCounts = (a: TextCounts, b: TextCounts): TextCounts => ({ words: a.words + b.words, chars: a.chars + b.chars, charsWithSpaces: a.charsWithSpaces + b.charsWithSpaces, paras: a.paras + b.paras });
 
-const textOf = (runs: TextRun[], view?: ReviewView) => runs.map((r) => (r.obj !== undefined || (view && goneInView(r, view)) ? '' : r.text)).join('');
 
 /**
  * The text as counted: figures and other objects left out, and each table cell's text (of
@@ -59,6 +58,11 @@ function countedText(runs: TextRun[], objects: DocText['objects'], view: ReviewV
   return out;
 }
 
+/** The document's text as Word Count counts it (tables' text on lines of their own, objects left out): for the status bar's count. */
+export function countedDocText(t: Pick<DocText, 'runs' | 'objects'>, view?: ReviewView): string {
+  return countedText(t.runs, t.objects, view);
+}
+
 /**
  * The counts of a document: its text and the text in its tables, with the text of its text boxes
  * and notes when `extras` is on. `range` counts only the selected text (from the text itself).
@@ -68,13 +72,15 @@ function countedText(runs: TextRun[], objects: DocText['objects'], view: ReviewV
 export function countDocument(t: Pick<DocText, 'runs' | 'objects'>, extras: boolean, range?: [number, number], view?: ReviewView): TextCounts {
   let out: TextCounts;
   if (range) {
-    let text = '', at = 0;
+    // (the selected part of each run; a table in the selection counts with its cells' text, as Word's does)
+    const picked: TextRun[] = [];
+    let at = 0;
     for (const r of t.runs) {
       const a = Math.max(range[0], at), b = Math.min(range[1], at + r.text.length);
-      if (b > a && !(view && goneInView(r, view))) text += r.text.slice(a - at, b - at);
+      if (b > a) picked.push(a === at && b === at + r.text.length ? r : { ...r, text: r.text.slice(a - at, b - at) });
       at += r.text.length;
     }
-    out = countText(text);
+    out = countText(countedText(picked, t.objects, view));
   } else out = countText(countedText(t.runs, t.objects, view));
   if (!extras || range) return out;
   // (those still in the document: one whose place was deleted is gone from it, though kept until saving)
@@ -82,7 +88,7 @@ export function countDocument(t: Pick<DocText, 'runs' | 'objects'>, extras: bool
   for (const id of usedObjects(t)) {
     if (hidden.has(id)) continue;
     const o = t.objects[id];
-    if (o?.kind === 'textbox' || o?.kind === 'note') out = addCounts(out, countText(textOf(o.runs, view)));
+    if (o?.kind === 'textbox' || o?.kind === 'note') out = addCounts(out, countText(countedText(o.runs, t.objects, view)));
   }
   return out;
 }
