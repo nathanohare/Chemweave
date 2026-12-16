@@ -47,12 +47,16 @@ export function rNumberDigits(text: string): number[] {
       // (a word, not atoms: left alone; a group alone before R, AcR1 or PhR1, is R¹: the group has
       // no room for R groups to count)
       if (atoms.some((a) => elementNumber(a) === undefined && !GROUPS.has(a))) continue;
-      // (groups written after the atom, NMeR2, NHMeR2, PPhR3+: each takes one of its places, as an H
-      // does; any other word with a group in it is left alone; outside review of PR #1205)
-      const after = atoms.findIndex((a) => GROUPS.has(a));
-      if (after >= 0 && !(after >= 1 && elementNumber(atoms[0]) !== undefined && atoms[0] !== 'H' && atoms.slice(1).every((a) => a === 'H' || GROUPS.has(a)))) continue;
-      const groupsAfter = after >= 0 ? atoms.filter((a) => GROUPS.has(a)).length : 0;
-      if (after >= 0) atoms.splice(0, atoms.length, atoms[0], ...atoms.slice(1).filter((a) => a === 'H'));
+      // (groups written after the atom, NMeR2, NHMeR2, HNMeR2, CONMeR2, PPhR3+: each takes one of its
+      // places, as an H does; a group anywhere else leaves the word alone; outside review of PR #1205)
+      let groupsAfter = 0;
+      if (atoms.some((a) => GROUPS.has(a))) {
+        let h = atoms.length - 1;
+        while (h >= 0 && (atoms[h] === 'H' || GROUPS.has(atoms[h]))) h--;
+        if (h < 0 || atoms.slice(0, h).some((a) => GROUPS.has(a))) continue;
+        groupsAfter = atoms.slice(h + 1).filter((a) => GROUPS.has(a)).length;
+        atoms.splice(h + 1, atoms.length, ...atoms.slice(h + 1).filter((a) => a === 'H'));
+      }
       // the atom the R groups hang on, and the hydrogens written on it: those after it (CHR2), or
       // before it when nothing else is (HNR2), not every H in the word (NHCHR2 is CH with R2)
       let k = atoms.length - 1;

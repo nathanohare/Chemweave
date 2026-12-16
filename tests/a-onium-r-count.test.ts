@@ -48,6 +48,10 @@ describe('R groups after a named group on an atom, in a label with no bond', () 
     expect(rGroups('SiMeR3')).toBe(1);
     expect(rGroups('SiMe2R3')).toBe(1);
     expect(rGroups('SiMeR2')).toBe(2);
+    // (the H written first, HNMeR2, and an amide's N written without brackets, CONMeR2, as C(O)NMeR2)
+    expect(rGroups('HNMeR2')).toBe(1);
+    expect(rGroups('CONMeR2')).toBe(1);
+    expect(rGroups('HNMeR2+')).toBe(2);
   });
 });
 
