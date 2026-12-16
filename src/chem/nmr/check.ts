@@ -7,6 +7,7 @@ import { charBefore, guarded } from '../../regex-behind';
 import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
+import { findSolvent } from './solvents';
 import { reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets } from './frequency';
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
@@ -216,7 +217,9 @@ function pairedInside(t: string): (at: number) => boolean {
 }
 
 function guessNucleus(t: string): CheckNucleus {
-  const v = [...t.matchAll(/\d+\.\d+/g)].map((m) => Number(m[0]));
+  // (a coupling constant, "J = 47.5 Hz", or a spectrometer frequency, "400.1 MHz", is no shift)
+  const shifts = withoutFrequencies(t).replace(/(?<![A-Za-z])\d?J[^()\n]*?\d\s*[Hh][Zz]/g, ' ').replace(/\d+(?:[.,]\d+)?\s*[Hh][Zz]\b/g, ' ');
+  const v = [...shifts.matchAll(/\d+\.\d+/g)].map((m) => Number(m[0]));
   return v.some((x) => x > 20) ? '13C' : '1H';
 }
 
@@ -237,9 +240,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   const named = reportSolvent(text);
   if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
   else if (head) {
-    // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O")
-    const sol = /(CDCl3|CD2Cl2|DMSO-d6|\(CD3\)2SO|\[D6\]DMSO|\[D6\]acetone|\[D4\]methanol|\[D6\]benzene|\[D3\]acetonitrile|\[D8\]THF|\[D8\]toluene|\[D5\]pyridine|CD3OD|methanol-d4|acetone-d6|\(CD3\)2CO|C6D6|benzene-d6|CD3CN|acetonitrile-d3|D2O|THF-d8|toluene-d8|pyridine-d5)/i.exec(head.before + head.after);
-    if (sol) out.solvent = normalizeSolvent(sol[1]);
+    // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents)
+    const sol = findSolvent(head.before + ' ' + head.after);
+    if (sol) out.solvent = sol.name;
   }
   // (a header after the shifts, "δ 7.26 (s, 1H) (400 MHz, CDCl3)", is taken out of the text; the shifts stay)
   let body = head && !head.late ? text.slice(head.index + head.length) : head ? text.slice(0, head.index) + ' ' + text.slice(head.index + head.length) : text;
@@ -282,20 +285,6 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     }
   }
   return out;
-}
-
-function normalizeSolvent(s: string): string {
-  const k = s.toLowerCase();
-  if (k === '(cd3)2so' || k === '[d6]dmso') return 'DMSO-d6';
-  // (the bracket spellings some journals use: [D6]acetone, [D4]methanol …)
-  const bracket: Record<string, string> = { '[d6]acetone': 'acetone-d6', '[d4]methanol': 'CD3OD', '[d6]benzene': 'C6D6', '[d3]acetonitrile': 'CD3CN', '[d8]thf': 'THF-d8', '[d8]toluene': 'toluene-d8', '[d5]pyridine': 'pyridine-d5' };
-  if (bracket[k]) return bracket[k];
-  if (k === 'methanol-d4') return 'CD3OD';
-  if (k === '(cd3)2co') return 'acetone-d6';
-  if (k === 'benzene-d6') return 'C6D6';
-  if (k === 'acetonitrile-d3') return 'CD3CN';
-  const known = ['CDCl3', 'CD2Cl2', 'DMSO-d6', 'CD3OD', 'acetone-d6', 'C6D6', 'CD3CN', 'D2O', 'THF-d8', 'toluene-d8', 'pyridine-d5'];
-  return known.find((x) => x.toLowerCase() === k) ?? s;
 }
 
 /** Reads "(dd, J = 15.9, 7.1 Hz, 2H)" or "(2C)". */

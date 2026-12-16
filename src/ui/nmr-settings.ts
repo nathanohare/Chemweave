@@ -26,8 +26,8 @@ export const MAX_PPM = 1000;
  *  first number isn't lower than the second; 'far': an end is more than MAX_PPM from 0, Infinity
  *  ("1e400") included), so a range with two problems says both. Empty when it can be kept. */
 export function nmrRangeProblems(lo: string, hi: string): ('number' | 'order' | 'far')[] {
-  // (an empty box is 0 to Number, so it is read as missing first; only NaN is no number)
-  const ends = [lo, hi].map((t) => (t.trim() === '' ? NaN : Number(t)));
+  // (an empty box is 0 to Number, so it is read as missing first, and so is "0x10" (16 to Number: a hexadecimal, octal or binary number is no ppm value); only NaN is no number)
+  const ends = [lo, hi].map((t) => (t.trim() === '' || /^\s*[-+]?0[xXoObB]/.test(t) ? NaN : Number(t)));
   const out: ('number' | 'order' | 'far')[] = [];
   if (ends.some(Number.isNaN)) out.push('number');
   else if (ends[0] >= ends[1]) out.push('order');

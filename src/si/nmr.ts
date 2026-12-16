@@ -20,60 +20,9 @@ import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-deta
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 import { reportFrequency, reportHeader, withoutFrequencies } from '../chem/nmr/frequency';
 import { reportSolvent } from '../chem/nmr/known-peaks';
+import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent } from '../chem/nmr/solvents';
 
-/** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
-export const SOLVENT_NAMES: Record<string, string[]> = {
-  CDCl3: ['cdcl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'cdcl3-d'],
-  'DMSO-d6': ['dmso-d6', 'd6-dmso', '(cd3)2so', 'cd3socd3', 'dimethylsulfoxide-d6', 'dimethylsulphoxide-d6', 'dmso', '[d6]dmso'],
-  CD3OD: ['cd3od', 'methanol-d4', 'd4-methanol', 'meod', 'meod-d4', 'd4-meoh', 'meoh-d4', 'd4-meod', 'cd3od-d4', '[d4]methanol'],
-  'acetone-d6': ['acetone-d6', 'd6-acetone', '(cd3)2co', 'cd3cocd3', '[d6]acetone'],
-  C6D6: ['c6d6', 'benzene-d6', 'd6-benzene', '[d6]benzene'],
-  CD2Cl2: ['cd2cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylenechloride-d2', 'dcm-d2', 'd2-dcm', '[d2]dichloromethane'],
-  CD3CN: ['cd3cn', 'acetonitrile-d3', 'd3-acetonitrile', 'mecn-d3', 'd3-mecn', '[d3]acetonitrile'],
-  D2O: ['d2o', 'deuteriumoxide'],
-  'THF-d8': ['thf-d8', 'd8-thf', 'tetrahydrofuran-d8', 'c4d8o', '[d8]thf'],
-  'toluene-d8': ['toluene-d8', 'd8-toluene', 'c7d8', 'c6d5cd3', '[d8]toluene'],
-  CD3NO2: ['cd3no2', 'nitromethane-d3'],
-  'pyridine-d5': ['pyridine-d5', 'd5-pyridine', 'c5d5n', '[d5]pyridine'],
-};
-/** Every spelling → its solvent's usual name ("meod" → "CD3OD"). */
-const ALIASES = new Map<string, string>(Object.entries(SOLVENT_NAMES).flatMap(([name, list]) => list.map((a) => [a, name] as [string, string])));
-
-/** Subscript digits made plain and any dash made "-". */
-const plainChars = (t: string): string => t.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080)).replace(/[‐‑‒–—−]/g, '-');
-/** How spellings are compared: "CD₃ OD" → "cd3od". */
-export const plainSolvent = (t: string): string => plainChars(t).toLowerCase().replace(/\s+/g, '');
-
-const ALNUM = /[\p{L}\p{N}]/u;
-
-/** The first NMR solvent a text names (the longest spelling where two start at the same place). */
-export function findSolvent(text: string): { name: string; written: string; start: number; end: number } | null {
-  // (one UTF-16 unit for each of the text's, so the places found are the text's places: a character
-  // outside the Basic Multilingual Plane, such as 𝛿 pasted from a PDF, keeps its two)
-  const low = [...plainChars(text)].map((c) => { const l = c.toLowerCase(); return c.length === 1 ? l.slice(0, 1) || c : l.length === c.length ? l : c; }).join('');
-  const chars: string[] = [], where: number[] = [];
-  for (let i = 0; i < low.length; i++) if (!/\s/.test(low[i])) { chars.push(low[i]); where.push(i); }
-  const squeezed = chars.join('');
-  let best: [number, number, string] | null = null;
-  for (const alias of ALIASES.keys()) {
-    let i = squeezed.indexOf(alias);
-    while (i !== -1) {
-      const begin = where[i], end = where[i + alias.length - 1] + 1;
-      const before = begin > 0 ? String.fromCodePoint(low.codePointAt(begin - 2 >= 0 && /[\uDC00-\uDFFF]/.test(low[begin - 1]) ? begin - 2 : begin - 1)!) : '';
-      const after = end < low.length ? String.fromCodePoint(low.codePointAt(end)!) : '';
-      if (!(ALNUM.test(before) || ALNUM.test(after))) {
-        const key: [number, number, string] = [i, -alias.length, alias];
-        if (!best || key[0] < best[0] || (key[0] === best[0] && (key[1] < best[1] || (key[1] === best[1] && key[2] < best[2])))) best = key;
-        break;
-      }
-      i = squeezed.indexOf(alias, i + 1);
-    }
-  }
-  if (!best) return null;
-  const [start, negLen, alias] = best;
-  const begin = where[start], end = where[start - negLen - 1] + 1;
-  return { name: ALIASES.get(alias)!, written: plainChars(text.slice(begin, end)).replace(/\s+/g, ' ').trim(), start: begin, end };
-}
+export { SOLVENT_NAMES, findSolvent, plainSolvent };
 
 /** The usual name of a solvent typed on its own ("cdcl3" → "CDCl3"); the text (trimmed) if it isn't one. */
 export function canonicalSolvent(t: string): string {

@@ -507,6 +507,12 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // (one on another excited state: left out too, and said so)
   const rootLeft = isExcitedEnergy(e) && tAt < 0 && groundLeft < 0 ? parts.map((p) => thermal(p) && isExcitedEnergy(p) && !sameRoot(p, e)).lastIndexOf(true) : -1;
   const out: QmResult = { ...e, unfinished };
+  // (a frequency job with no thermochemistry (a stopped or cut-off log) still tells whether the molecule is a
+  // transition state: its imaginary count is kept when no job's thermal values are used, from the last such job on the energy's state)
+  if (tAt < 0 && e.imaginary === null) {
+    const f = parts.map((p) => p.imaginary !== null && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e)).lastIndexOf(true);
+    if (f >= 0) out.imaginary = parts[f].imaginary;
+  }
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
   if (tAt >= 0 && tAt !== eAt) {
     const t = parts[tAt];
@@ -937,8 +943,8 @@ function orcaLevel(input: string[]): OrcaLevel {
       else if (!solv) solv = model;
       continue;
     }
-    // (the Pople sets 3-21G, 4-31G and 6-21G too: a basis the list didn't know was taken for no basis, and the job before's kept)
-    if (/^(def2|ma-def2|(aug-)?cc-p|3-21|4-31|6-21|6-31|6-311|sto-|pcseg|x2c-|sarc)/.test(l)) { if (!basis) basis = basisName(w); continue; }
+    // (the Pople sets 3-21G, 4-31G and 6-21G too; the Jensen pc-n sets, ANO-RCC, the LANL2 and CEP effective-core-potential sets: a basis the list didn't know was taken for no basis, and the job before's kept)
+    if (/^(def2|ma-def2|(aug-)?cc-p|3-21|4-31|6-21|6-31|6-311|sto-|pcseg|x2c-|sarc|lanl2|(aug-)?pc-\d|ano-|cep-)/.test(l)) { if (!basis) basis = basisName(w); continue; }
     if (!method) method = methodName(w);
   }
   const block = input.join('\n');

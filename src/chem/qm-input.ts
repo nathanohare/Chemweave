@@ -35,6 +35,8 @@ export const QM_METHODS: Record<QmProgram, string[]> = {
 
 /** An ORCA auxiliary basis set (ORCA manual, "Basis Sets", auxiliary basis sets: name/J, /JK, /C). */
 const ORCA_AUX = /^[\w()+*,-]+\/(?:J|JK|C)$/i;
+/** ORCA's semiempirical methods spelled with a slash (ORCA manual, "Semiempirical Methods": ZINDO/1, ZINDO/2, ZINDO/S; INDO/S), which are no Gaussian method/basis. */
+const ORCA_SLASH_METHOD = /^(?:ZINDO\/[12S]|INDO\/S)$/i;
 
 /**
  * The method to write for a program: the one typed, unless it is spelled for the other program
@@ -46,7 +48,7 @@ export function methodFor(program: QmProgram, typed: string): string {
   if (!m) return QM_METHODS[program][0];
   // ORCA's own words with a slash are auxiliary basis sets (def2/J, def2/JK, def2-TZVP/C): only a
   // method/basis word of Gaussian's spelling (B3LYP/6-31G(d)) makes it Gaussian's
-  const gaussianSlash = m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w));
+  const gaussianSlash = m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w) && !ORCA_SLASH_METHOD.test(w));
   if (program === 'orca') return gaussianSlash ? QM_METHODS.orca[0] : m;
   // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods,
   // an auxiliary basis set such as def2/J and the RI keywords RIJCOSX, RIJK and AutoAux) have no
@@ -54,6 +56,21 @@ export function methodFor(program: QmProgram, typed: string): string {
   const orcaWord = /\bD3BJ\b|\bdef2-|-3c\b|\bRIJCOSX\b|\bRIJK\b|\bRIJONX\b|\bAutoAux\b/i.test(m) || m.split(/\s+/).some((w) => ORCA_AUX.test(w));
   const orcaStyle = QM_METHODS.orca.some((x) => x.toLowerCase() === m.toLowerCase()) || (!gaussianSlash && orcaWord);
   return orcaStyle ? QM_METHODS.gaussian[0] : m;
+}
+
+/**
+ * What is wrong with a charge and multiplicity typed for a model's atoms, or null: the electron count
+ * (the atoms' atomic numbers less the charge) must have the parity the multiplicity needs (an even
+ * number of electrons takes an odd multiplicity, an odd number an even one), and the multiplicity
+ * can be at most one more than the electrons (every one unpaired). Gaussian and ORCA stop at the start
+ * on an input that breaks either.
+ */
+export function chargeProblem(m: Model3d, charge: number, multiplicity: number): string | null {
+  const electrons = m.atoms.reduce((s, a) => s + a.z, 0) - charge;
+  if (electrons < 0) return `A charge of ${charge} leaves ${electrons} electrons.`;
+  if (multiplicity - 1 > electrons) return `A multiplicity of ${multiplicity} needs ${multiplicity - 1} unpaired electrons, and there are only ${electrons} electrons.`;
+  if ((multiplicity - 1) % 2 !== electrons % 2) return `Charge ${charge} leaves ${electrons} electrons, which cannot have a multiplicity of ${multiplicity}: use ${electrons % 2 ? 'an even' : 'an odd'} multiplicity.`;
+  return null;
 }
 
 /** The lowest multiplicity (2S+1) for a model's atoms: 1 for an even number of electrons, 2 for an odd one. */

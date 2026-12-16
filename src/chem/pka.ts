@@ -54,12 +54,17 @@ for (const [k, row] of Object.entries(UNSAT_N_ROWS)) {
   const h = HAMMETT.find((x) => x.row === row);
   if (h && h.sm !== null && h.sp !== null) SIGMA[k] = [h.sm, h.sp, h.spMinus ?? h.sp];
 }
+// a quaternary ammonium group, N(CH3)3⁺, Table I no. 300 (σp 0.82; Hansch, Leo and Taft, "A survey of Hammett substituent constants and resonance and field parameters", Chem. Rev. 1991, 91, 165)
+{
+  const h = HAMMETT.find((x) => x.row === 300);
+  if (h && h.sm !== null && h.sp !== null) SIGMA.NMe3 = [h.sm, h.sp, h.spMinus ?? h.sp];
+}
 const UNSAT_N = new Set(['unsatN', ...Object.keys(UNSAT_N_ROWS)]);
 
 /** Taft σ* of a group X as felt through one CH2 (σ*(CH2X) = 0.4·g). */
 const G: Record<string, number> = {
   F: 2.75, Cl: 2.63, Br: 2.5, I: 2.13, OH: 1.39, OR: 1.3, OAr: 1.6, OCOR: 1.7, NH2: 0.62, NHR: 0.62, NR2: 0.62,
-  NH3: 4.0, NHCOR: 1.4, NHSO2R: 1.6, NO2: 4.0, CN: 3.3, CHO: 2.15, COR: 1.65, CO2R: 2.0, CO2H: 2.08, CONR2: 1.68,
+  NH3: 4.0, NMe3: 4.0, NHCOR: 1.4, NHSO2R: 1.6, NO2: 4.0, CN: 3.3, CHO: 2.15, COR: 1.65, CO2R: 2.0, CO2H: 2.08, CONR2: 1.68,
   SO2R: 3.3, SO2NR2: 3.0, SO3H: 3.5, SOR: 2.9, SR: 1.3, SH: 1.3, aryl: 0.6, vinyl: 0.4, alkynyl: 1.74,
   B: 0, Si: -0.3, P: 2.0, aza: 0,
 };
@@ -163,7 +168,8 @@ export function estimatePka(json: string): PkaSite[] {
         return 'OR';
       case 7: {
         if (arom.has(x)) return 'aryl';
-        if (oxo(x).length === 2 || (others.filter((b) => z[b] === 8 && deg(b) === 1).length === 2)) return 'NO2';
+        // (a nitro group: two terminal O, one of them double-bonded or charged; N(OH)OH, with an H on each, is no nitro group)
+        if (oxo(x).length === 2 || (others.filter((b) => z[b] === 8 && deg(b) === 1).length === 2 && others.filter((b) => z[b] === 8 && deg(b) === 1).every((b) => hs[b] === 0))) return 'NO2';
         if (nb[x].some(([b, bo]) => b === from && bo === 3)) return 'CN';
         // an N with a double or triple bond (azide, azo, isocyanate, imine N, nitroso, isocyanide,
         // diazonium) is no amino group: its own Table I constants (UNSAT_N_ROWS), or none
@@ -172,6 +178,8 @@ export function estimatePka(json: string): PkaSite[] {
         if (others.length === 1 && z[others[0]] === 7 && chg[others[0]] > 0 && nb[others[0]].some(([b, bo]) => bo === 3 && z[b] === 7 && deg(b) === 1)) return 'N3';
         if (others.some(isCarbonyl)) return 'NHCOR';
         if (others.some(isSulfonyl)) return 'NHSO2R';
+        // (a quaternary ammonium, with no H and three carbons besides the ring, has its own Table I row; any other charged N keeps the ammonium's old reading, which has no σ)
+        if (chg[x] > 0 && hs[x] === 0 && others.length === 3 && others.every((b) => z[b] === 6)) return 'NMe3';
         if (chg[x] > 0) return 'NH3';
         return hs[x] >= 2 ? 'NH2' : hs[x] === 1 ? 'NHR' : 'NR2';
       }

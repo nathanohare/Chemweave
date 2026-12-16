@@ -5,6 +5,7 @@
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
 import { preambleEnd, reportHeaders } from './frequency';
+import { columnNames, impurityPlainNames } from './solvents';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
 
@@ -30,26 +31,11 @@ const SOLVENT_PEAKS: Record<string, { h: string; c: string | null; water: string
 /** The names a column label or a solvent cell may give each solvent, as people write them (its
  *  deuterated name, its formula, and a plain name that is rarely an impurity's); matched as whole
  *  words, case aside. */
-const SOLVENT_NAMES: Record<string, string[]> = {
-  CDCl3: ['CDCl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'CDCl3-d'],
-  'acetone-d6': ['acetone-d6', 'acetone', 'd6-acetone', '(CD3)2CO', 'CD3COCD3', '[D6]acetone'],
-  'DMSO-d6': ['DMSO-d6', 'DMSO', 'd6-DMSO', '(CD3)2SO', 'CD3SOCD3', '[D6]DMSO', 'dimethyl sulfoxide-d6', 'dimethylsulphoxide-d6'],
-  C6D6: ['C6D6', 'benzene-d6', 'd6-benzene', '[D6]benzene'],
-  CD3CN: ['CD3CN', 'acetonitrile-d3', 'd3-acetonitrile', 'MeCN-d3', 'd3-MeCN', '[D3]acetonitrile'],
-  CD3OD: ['CD3OD', 'methanol-d4', 'd4-methanol', 'MeOD', 'MeOD-d4', 'd4-MeOH', 'MeOH-d4', 'd4-MeOD', 'CD3OD-d4', '[D4]methanol'],
-  D2O: ['D2O', 'deuterium oxide'],
-  CD2Cl2: ['CD2Cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylene chloride-d2', 'DCM-d2', 'd2-DCM', '[D2]dichloromethane'],
-  'THF-d8': ['THF-d8', 'THF', 'd8-THF', 'tetrahydrofuran-d8', 'C4D8O', '[D8]THF'],
-  'toluene-d8': ['toluene-d8', 'toluene', 'd8-toluene', 'C6D5CD3', 'C7D8', '[D8]toluene'],
-  'pyridine-d5': ['pyridine-d5', 'pyridine', 'd5-pyridine', 'C5D5N', '[D5]pyridine'],
-  CD3NO2: ['CD3NO2', 'nitromethane-d3'],
-};
+const SOLVENT_NAMES: Record<string, string[]> = columnNames();
 /** Plain names that are also common impurities (chloroform, benzene, methanol, acetonitrile,
  *  dichloromethane, tetrahydrofuran): a solvent only in a cell of a column headed Solvent, never in a shift
  *  column's label or a column found by its contents, where they name the impurity. */
-const PLAIN_NAMES: Record<string, string[]> = {
-  CDCl3: ['chloroform'], C6D6: ['benzene'], CD3OD: ['methanol'], CD3CN: ['acetonitrile'], CD2Cl2: ['dichloromethane'], 'THF-d8': ['tetrahydrofuran'],
-};
+const PLAIN_NAMES: Record<string, string[]> = impurityPlainNames();
 
 const isWordChar = (ch: string | undefined) => ch !== undefined && ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'));
 const norm = (t: string) => t.normalize('NFKC').replace(/[\u2010-\u2014\u2212]/g, '-').toLowerCase();
