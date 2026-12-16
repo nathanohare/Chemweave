@@ -282,7 +282,7 @@ function colNumber(name: string): number {
  * Excel moves them when it puts in or takes out rows or columns there (coordinators #771). Null
  * when a cell it points at was taken out.
  */
-export function moveFormula(text: string, sheet: string, from: { row: number; col: number }, to: { row: number; col: number }, m: Mover): string | null {
+export function moveFormula(text: string, sheet: string, from: { row: number; col: number }, to: { row: number; col: number }, m: Mover, refErrors = true): string | null {
   if (m === STILL && from.row === to.row && from.col === to.col) return text;
   let lost = false;
   const out = mapRefs(text, (r) => {
@@ -308,7 +308,8 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     const cols = shrunk(a.col, b?.col, (i, end) => colNow(end === 'b' && b ? b : a, i));
     if (rows === null || cols === null) { lost = true; return r; }
     // (a cell taken out is #REF!, as in Excel; so is a block of which none is left)
-    if (rows === GONE || cols === GONE) return { ...r, broken: true };
+    // (not for a property column's formula, which is not kept with a #REF! in it: its column is Excel's values then)
+    if (rows === GONE || cols === GONE) { if (!refErrors) lost = true; return refErrors ? { ...r, broken: true } : r; }
     return { ...r, a: { ...a, row: rows[0], col: cols[0] }, ...(b ? { b: { ...b, row: rows[1], col: cols[1] } } : {}) };
   });
   return lost ? null : out;
@@ -446,7 +447,7 @@ export function restoreSheet(
     // it starts under its header row, wherever that went (rows put in under the header are in the table)
     const head = def.firstRow > 0 ? m.row(def.firstRow - 1) : null;
     const c = m.col(col), first = head !== null ? head + 1 : m.row(def.firstRow);
-    const formula = c === null || first === null ? null : moveFormula(def.formula, s.name, { row: def.firstRow, col }, { row: first, col: c }, m);
+    const formula = c === null || first === null ? null : moveFormula(def.formula, s.name, { row: def.firstRow, col }, { row: first, col: c }, m, false);
     if (c !== null && first !== null && formula !== null) s.setColDef(c, { ...def, firstRow: first, formula });
   }
 
