@@ -3,7 +3,7 @@
 // labels, so its formula and mass can be worked out.
 
 import { Doc } from '../model';
-import { isGenericLabel, tokenize } from './labels';
+import { isGenericLabel, rCountedAfter, tokenize } from './labels';
 import { toMolfile, type MolExport } from './molfile';
 import { hasWildcard } from './formula';
 import type { TextRun } from '../model';
@@ -41,8 +41,7 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
   const out: { name: string; at: number; end: number; n: number }[] = [];
   toks.forEach((t, k) => {
     if ((t.kind !== 'generic' && t.kind !== 'nick') || t.at === undefined || !/^(?:R\d*'*|Ar\d*'*|Het\d*'*|X)$/.test(t.text) || !isGenericLabel(t.text)) return;
-    const prev = toks[k - 1];
-    const counted = /^R\d$/.test(t.text) && !t.rNum && prev?.kind === 'el';
+    const counted = /^R\d$/.test(t.text) && !t.rNum && rCountedAfter((j) => toks[j], k);
     out.push({ name: counted ? t.text.slice(0, -1) : t.text, at: t.at, end: t.at + t.text.length, n: counted ? Number(t.text.slice(-1)) : 1 });
   });
   return out;
