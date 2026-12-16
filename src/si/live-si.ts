@@ -16,7 +16,7 @@ import { parseAdduct } from './chem';
 import { parseNumber, type SiWarning } from './checks';
 import { displayId, normalizeId, type IdReport } from './compound-ids';
 import { ALL_FIELDS, NUCLEI, emptyValue, fieldDef, nucleusLabel, partText, KNOWN_COMPOUND_SENTENCE, type FieldDef, type Part } from './fields';
-import { readMolfile } from '../io/chem-formats';
+import { countQueries, queryNotes, readMolfile } from '../io/chem-formats';
 import { v2000Counts } from '../chem/engine-guard';
 import { elementNumber } from '../chem/elements';
 import { SiProjectError, TYPE_LABELS, localIso, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, pageFlagKeys, removedFieldsOf, flagsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
@@ -430,7 +430,9 @@ export function molfileProblems(text: string): string[] {
   // (V3000's counts are on its COUNTS line, BIOVIA CTfile Formats 2020, the V3000 connection table)
   const v30 = v3000 ? /^M {2}V30 COUNTS +(\d+) +(\d+)/.exec(lines.find((l) => l.startsWith('M  V30 COUNTS')) ?? '') : null;
   if (v3000 ? !v30 : !/V2000/.test(counts) || !/^\s*\d+/.test(counts.slice(0, 3))) return ['Structure: give a V2000 or V3000 molfile with 2D coordinates (line 4 must be its counts line).'];
-  if (!lines.some((l) => l.startsWith('M  END'))) return ['Structure: the molfile has no "M  END" line.'];
+  // (looked for after the three header lines and the counts line: a title may start "M  END" too)
+  const end = lines.findIndex((l, i) => i >= 4 && l.startsWith('M  END'));
+  if (end < 0) return ['Structure: the molfile has no "M  END" line.'];
   // (a V2000 bond count that isn't a whole number, 3x or 2e1, is read differently by each program:
   // said, rather than guessed at)
   // (the atom count first, so the person is pointed at the field that's damaged; review of PR #1085)
@@ -444,8 +446,7 @@ export function molfileProblems(text: string): string[] {
   // (V2000 writes one as an M  ALS line, or in the old atom list block its counts line counts: lll, the
   // third field, BIOVIA CTfile Formats 2020, the V2000 counts line)
   // (only the connection table counts: an SD file's data after M  END may hold any text)
-  const end = lines.findIndex((l) => l.startsWith('M  END'));
-  const table = lines.slice(4, end < 0 ? lines.length : end);
+  const table = lines.slice(4, end);
   const listed2000 = !v3000 && (table.some((l) => l.startsWith('M  ALS')) || Number(counts.slice(6, 9).trim() || 0) > 0);
   // (a V3000 list may be quoted, "[C,N]", as the reader takes it)
   if (listed2000 || (v3000 && table.some((l) => /^M {2}V30 +\d+ +"?(?:NOT +)?\[/.test(l)))) return ['Structure: the molfile has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).'];
@@ -463,6 +464,22 @@ export function molfileProblems(text: string): string[] {
   const odd = [...new Set(atoms.map((x) => x.sym).filter((sym) => !elementNumber(sym) && !GENERIC_ATOM.test(sym)))];
   if (odd.length) return [`Structure: ${listed(odd.map((x) => `"${x}"`))} ${odd.length === 1 ? 'is not an element' : 'are not elements'} or a generic atom (R, X…).`];
   return [];
+}
+
+/**
+ * A molfile pasted as a compound's structure (si-mode.ts Paste Structure), as the reader takes it:
+ * `refused` when it has an atom list ([C,N], NOT [C,N] or an empty one), a query with no formula,
+ * which the reader would narrow to one atom, as molfileProblems refuses one for the Live Link;
+ * `notes` for its other query features the reader narrows (query bonds, query atom properties).
+ */
+export function pastedMolfileQueries(text: string): { refused: string | null; notes: string[] } {
+  let mol: ReturnType<typeof readMolfile> = null;
+  // (with its superatom groups kept: a group hides the atoms under it, an atom list among them)
+  try { mol = readMolfile(text, { keepSup: true }); } catch { mol = null; }
+  if (!mol) return { refused: null, notes: [] };
+  const n = countQueries(mol, {});
+  if (n.queryAtoms || n.queryNotLists || n.queryEmptyLists) return { refused: 'The copied structure has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).', notes: [] };
+  return { refused: null, notes: queryNotes(n).map((t) => `${t[0].toUpperCase()}${t.slice(1)}.`) };
 }
 
 function planStructure(ctx: LiveSiContext, c: SiCompound, value: unknown, replace: boolean): Planned {

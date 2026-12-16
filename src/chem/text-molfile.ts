@@ -20,5 +20,6 @@ export async function molfileOrSmiles(text: string, smilesToMol: (smiles: string
  * anything else (a SMILES string) is trimmed all round.
  */
 export function clipboardChemistryText(text: string): string {
-  return text.includes('M  END') ? text.replace(/\s+$/, '') : text.trim();
+  // (trimEnd, not an end-anchored pattern, which retries from each space of a long run)
+  return text.includes('M  END') ? text.trimEnd() : text.trim();
 }

@@ -415,8 +415,11 @@ export class Sketcher {
     const sym = readSymbol(strokes);
     if (!sym) { this.h.say('That letter wasn’t clear: write C, N, O, S, P, F, Cl, Br, I, H, B, + or − a little larger.'); return; }
     const b = boxOf(strokes.flat()), c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
-    // (Lock Structures: a letter or charge written at a structure's atom doesn't change it)
-    if (this.h.locked?.() && nearestAtom(doc, c, 1.2 * L)) { this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.'); return; }
+    // (Lock Structures: a letter or charge written at a structure's atom doesn't change it; a charge
+    // reaches an atom within 1.2 bonds, a letter only within 0.75, farther off it makes a new atom)
+    // (nor on a locked bond: a letter's middle within a third of a bond of its line, as other ink)
+    const onBond = () => doc.bondsNear(c, 0.3 * L).some((bd) => { const p1 = doc.atoms.get(bd.a1), p2 = doc.atoms.get(bd.a2); return !!p1 && !!p2 && distToSegment(c, p1, p2) <= 0.3 * L; });
+    if (this.h.locked?.() && (nearestAtom(doc, c, (sym === '+' || sym === '-' ? 1.2 : 0.75) * L) || onBond())) { this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.'); return; }
     if (sym === '+' || sym === '-') {
       const a = nearestAtom(doc, c, 1.2 * L);
       if (!a) { this.h.say('Write + or − beside an atom to charge it.'); return; }
@@ -500,7 +503,7 @@ export class Sketcher {
       verts = on ? ringOnAtom(on, unit(sub(k.centre, on)), n, bondLength(doc, on)) : freeRing(k.centre, n, L);
     }
     let first: number | undefined;
-    doc.edit(aromatic ? 'Sketch Benzene' : `Sketch ${n}-ring`, () => { first = placeRing(doc, verts, { aromatic })[0]; });
+    doc.edit(aromatic ? 'Sketch Benzene' : `Sketch ${n}-Ring`, () => { first = placeRing(doc, verts, { aromatic })[0]; });
     if (first !== undefined) this.h.setHot(first);
     this.h.done();
   }
@@ -534,7 +537,12 @@ export class Sketcher {
         if (end && this.h.locked?.() && !made.has(end.id)) { stopped = true; break; }
         if (end) {
           const ex = doc.bondBetween(cur.id, end.id);
-          if (ex) { doc.updateBond(ex.id, { order: Math.min(3, Math.floor(ex.order) + 1), display: 'solid' }); straightenAt(doc, ex.id); }
+          if (ex) {
+            const order = Math.min(3, Math.floor(ex.order) + 1);
+            // (a double bond's dashed, bold or hashed second line goes when it becomes triple)
+            doc.updateBond(ex.id, { order, display: 'solid', ...(ex.line2 && order !== 2 ? { line2: undefined } : {}) });
+            straightenAt(doc, ex.id);
+          }
           else doc.addBond(cur.id, end.id);
           cur = end;
           continue;

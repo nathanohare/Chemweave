@@ -1175,7 +1175,7 @@ export function dibToBmp(dib: Uint8Array): Uint8Array {
   if (compression === 0 || compression === 3 || compression === 6) {
     const row = Math.floor((bits * width + 31) / 32) * 4;
     if (dib.length < pixelsAt + row * height) throw short();
-  } else if (dib.length < pixelsAt) throw short();
+  } else if (dib.length <= pixelsAt) throw short(); // (with no pixel data at all it is no picture: the text pastes instead)
   const out = new Uint8Array(14 + dib.length);
   const o = new DataView(out.buffer);
   out[0] = 0x42; out[1] = 0x4d; // "BM"
