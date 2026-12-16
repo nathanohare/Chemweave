@@ -3304,18 +3304,6 @@ export class Workbook {
     this.settleVolatile(this.graph);
   }
 
-  /** Work out these formulas once more: whether any of them came out differently (its value, chemistry failure or spill). */
-  private reworkChanged(g: Graph, ids: number[]): boolean {
-    let changed = false;
-    for (const i of ids) {
-      const n = g.nodes[i];
-      const before = n.s.values.get(n.key), beforeFailure = n.s.chemistryFailures.get(n.key), spillBefore = spilledValues(n.s, n.key);
-      this.evaluateNode(n);
-      if (!sameShown(before, n.s.values.get(n.key)) || beforeFailure !== n.s.chemistryFailures.get(n.key) || !sameSpill(spillBefore, spilledValues(n.s, n.key))) changed = true;
-    }
-    return changed;
-  }
-
   /**
    * A formula worked out again came out differently: the molecules (DUPLICATE) kept for blocks
    * holding its cell, or the cells it spills into now or did before (`spilledBefore`), may be the
