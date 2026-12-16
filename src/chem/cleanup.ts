@@ -16,6 +16,7 @@ import { bondWidths, labelBold } from '../style';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
+import { cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
 import { bondLength, lonePairBent } from './chemgeom';
 import { SYMBOLS } from './elements';
@@ -514,6 +515,14 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
     for (let k = 0; k < out.length; k++) for (const w of nbr[out[k]]) if (!seen.has(w)) { seen.add(w); out.push(w); }
     return out;
   };
+  // cis/trans read in 3-D (x, y and depth), for atoms drawn in perspective: 1 cis, −1 trans, 0
+  // can't tell (or not all four at a depth, or all at one: a flat picture says it all)
+  const sense3d = (i: number, j: number, ri: number, rj: number): number => {
+    const p = [i, j, ri, rj].map((k) => { const a = doc.atoms.get(ids[k])!; return a.depth === undefined ? null : [before[k].x, before[k].y, a.depth] as V3; });
+    if (p.some((v) => !v) || p.every((v) => Math.abs(v![2] - p[0]![2]) < 1e-6)) return 0;
+    const ct = cisTrans3d(p[0]!, p[1]!, p[2]!, p[3]!);
+    return ct === 'c' ? 1 : ct === 't' ? -1 : 0;
+  };
   // cis/trans: the lowest-numbered neighbour at each end, on the same side or not
   for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
@@ -533,7 +542,9 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
       const a = cross(u, sub(pos[ri], pos[i])), c = cross(u, sub(pos[rj], pos[i]));
       return Math.abs(a) < 0.05 * l || Math.abs(c) < 0.05 * l ? 0 : Math.sign(a) * Math.sign(c);
     };
-    const was = sense(before), now = sense(after);
+    // (a drawing turned in 3-D so the bond is seen edge-on has its picture in line, but its E or
+    // Z in its depths, which the molfile reads too: the new layout shows it; review of #795)
+    const was = sense(before) || sense3d(i, j, ri, rj), now = sense(after);
     if (!now || was === now) continue;
     const side = sideOf(i, j);
     const inRing = ni.some((x) => side.includes(x));

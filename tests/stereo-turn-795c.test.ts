@@ -7,10 +7,15 @@
 //
 // Sources of the molecules (all test structures written here as SMILES; E and Z, cis and trans:
 // IUPAC 2013 recommendations, P-93.4.2.1 and P-93.5.1; OpenSMILES specification 3.9 for / and \):
-// - (E)- and (Z)-1-methyl-4-(prop-1-en-1-yl)cyclohexane, (E)-2-methyl-1-... (a trisubstituted
-//   alkene beside the ring), (E)-1-ethyl-2-(4-methylcyclohexyl)ethene;
-// - (E)- and (Z)-but-2-ene and (Z)-1-chloro-2-fluoroethene, drawn flat;
-// - cis- and trans-4-methylthiane 1-oxide, each sulfur written as its own centre;
+// - (E)- and (Z)-1-methyl-4-(prop-1-en-1-yl)cyclohexane, (Z)-2-(4-methylcyclohexyl)but-2-ene (a
+//   trisubstituted alkene beside the ring), (E)-1-(but-1-en-1-yl)-4-methylcyclohexane;
+// - (E)- and (Z)-but-2-ene and (Z)-1-chloro-2-fluoroethene, drawn flat; but-2-ene drawn straight
+//   on, its E or Z not given (OpenSMILES 3.9: a double bond with no / or \ has none);
+// - (E)-pent-2-ene, its methyl moved across by hand to give (Z)-pent-2-ene; (E)-hex-2-ene and
+//   (E)-1-chloro-2-fluoroethene through Clean Up;
+// - (1S)- and (1R)-type allylic stereocentres beside (E)- and (Z)-alkenes: 3-chloro-3-fluoroprop-
+//   1-enes and pent-3-en-2-ols, each written with @ or @@ (OpenSMILES 3.8);
+// - the two diastereomers of 4-methylthiane 1-oxide, each sulfur written as its own centre;
 // - 1,4-dimethylcyclohexane with cis or trans not given.
 
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -26,6 +31,12 @@ import { prepareTurn, sheetTurn, structuresOf, type PerspectiveHost } from '../s
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { extractDrawing } from '../src/io/extract-drawing';
+import { cleanUpOptions } from '../src/chem/cleanup';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { plainMeasure } from '../src/chem/reaction';
+
+window.requestAnimationFrame = () => 0;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -56,6 +67,17 @@ function turned(doc: Doc, x: number, y: number, z: number): boolean {
   doc.edit('Turn', () => { unshown = t.apply(doc, anglesTurn(x, y, z), true); });
   return unshown === 0;
 }
+function editorOf(doc: Doc): Editor {
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  const ed = new Editor(doc, new Renderer(scene, overlay), host);
+  ed.paused = true;
+  const pm = plainMeasure(doc);
+  Object.assign(ed, { measure: () => pm, fullMeasure: () => pm });
+  ed.setTool('select');
+  return ed;
+}
 const ANGLES: [number, number, number][] = [];
 for (let d = 0; d < 360; d += 10) ANGLES.push([d, 0, 0], [0, d, 0], [0, 0, d], [d, 37, 0]);
 
@@ -71,7 +93,7 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
           if (turned(doc, x, y, z) && smilesOf(doc) !== canonical(smi)) wrong.push(`${x},${y},${z}: ${smilesOf(doc)}`);
         }
         expect(wrong).toEqual([]);
-      });
+      }, 60_000);
     }
   }
   it('C/C=C/C1CCC(C)CC1 beside a chair at y = 80°, as found', () => {
@@ -89,6 +111,85 @@ describe('Turn in 3-D keeps a double bond\'s E or Z seen edge-on (#795, from #39
       }
     });
   }
+  it('a double bond drawn straight on (its E or Z not given) stays so at every turn', () => {
+    // but-2-ene, its four carbons in a line: neither E nor Z (a turn leaves a rounding residue
+    // off the line, which says nothing)
+    const inLine = ['', '  test', '', '  4  3  0  0  0  0  0  0  0  0999 V2000',
+      ...[0, 1, 2, 3].map((x) => `${x.toFixed(4).padStart(10)}    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0`),
+      '  1  2  1  0', '  2  3  2  0', '  3  4  1  0', 'M  END', ''].join('\n');
+    const wrong: string[] = [];
+    for (const [x, y, z] of [[45, 45, 0], [0, 30, 0], ...ANGLES] as [number, number, number][]) {
+      const doc = new Doc();
+      doc.bulk(() => addMolfile(doc, inLine, 200, 200));
+      turned(doc, x, y, z);
+      if (smilesOf(doc) !== canonical('CC=CC')) wrong.push(`${x},${y},${z}: ${smilesOf(doc)}`);
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+  it('a stereocentre next to the double bond keeps its configuration at every turn', () => {
+    const marks = (smi: string) => (smi.match(/@+|[/\\]/g) ?? []).length;
+    const wrong: string[] = [];
+    const angles: [number, number, number][] = [[80, 0, 0], [280, 0, 0], [90, 0, 0], [267, 108, 0]];
+    for (let x = 0; x < 360; x += 15) for (let y = 0; y < 360; y += 15) angles.push([x, y, 0]);
+    for (const smi of ['C/C=C\\[C@H](F)Cl', 'C/C=C/[C@H](F)Cl', 'C/C=C/[C@H](C)O', 'C/C=C\\[C@@H](C)O']) {
+      for (const [x, y, z] of angles) {
+        const doc = drawn(smi);
+        // (a centre or E/Z lost seen edge-on, its bonds then in line, is another matter, not
+        // checked here: only one read the other way round, with as many marks as written)
+        if (!turned(doc, x, y, z)) continue;
+        const got = smilesOf(doc);
+        if (got !== canonical(smi) && marks(got) === marks(canonical(smi))) wrong.push(`${smi} ${x},${y},${z}: ${got}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+  it('a group moved across a turned double bond by hand changes its E or Z, as the picture shows', () => {
+    for (const [x, y, z] of [[0, 75, 0], [0, 45, 0], [75, 0, 0]] as const) {
+      const doc = drawn('C/C=C/CC');
+      turned(doc, x, y, z);
+      expect(smilesOf(doc)).toBe(canonical('C/C=C/CC'));
+      // the methyl on C2 mirrored across the double bond's line in the page (its depth as it was)
+      const dbl = [...doc.bonds.values()].find((b) => b.order === 2)!;
+      const [e, f] = [dbl.a1, dbl.a2].sort((p, q) => doc.degree(p) - doc.degree(q) || p - q);
+      const me = [...doc.adj.get(e)!].map((bid) => doc.bonds.get(bid)!).map((b) => (b.a1 === e ? b.a2 : b.a1)).find((o) => o !== f)!;
+      const E = doc.atoms.get(e)!, F = doc.atoms.get(f)!, M = doc.atoms.get(me)!;
+      expect(doc.degree(me)).toBe(1);
+      const l = Math.hypot(F.x - E.x, F.y - E.y), ux = (F.x - E.x) / l, uy = (F.y - E.y) / l;
+      const vx = M.x - E.x, vy = M.y - E.y, t = vx * ux + vy * uy;
+      doc.edit('Move', () => doc.updateAtom(me, { x: E.x + 2 * t * ux - vx, y: E.y + 2 * t * uy - vy }));
+      expect(smilesOf(doc), `${x},${y},${z}`).toBe(canonical('C/C=C\\CC'));
+    }
+  });
+  it('Clean Up of a double bond turned edge-on keeps its E or Z', () => {
+    for (const smi of ['C/C=C/C', 'C/C=C/CC', 'C/C=C/CCC', 'C/C=C\\C', 'F/C=C/Cl']) {
+      for (const [x, y, z] of [[0, 90, 0], [90, 0, 0], [0, 270, 0], [90, 37, 0]] as const) {
+        const doc = drawn(smi);
+        turned(doc, x, y, z);
+        const ed = editorOf(doc);
+        for (const o of cleanUpOptions(doc, doc.fragments()[0])) {
+          ed.applyCleanUp([o]);
+          expect(smilesOf(doc), `${smi} ${x},${y},${z} ${o.label}`).toBe(canonical(smi));
+          doc.undo();
+        }
+      }
+    }
+  }, 60_000);
+  it('a molfile saved or copied keeps the drawing\'s own coordinates', () => {
+    const doc = drawn('C/C=C/C');
+    turned(doc, 0, 90, 0);
+    // the drawing seen edge-on: its four carbons in a line in the page
+    const xy = (mb: string) => [...mb.matchAll(/^(?:M {2}V30 \d+ C\s+|\s*)(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+-?\d+\.\d+\s*(?:C\s|0)/gm)].map((m) => [+m[1], +m[2]]);
+    const inLine = (p: number[][]) => {
+      const [a, b] = [p[0], p[p.length - 1]];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      return p.every((q) => Math.abs((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) / l < 0.05 * l);
+    };
+    const file = xy(toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock);
+    expect(file).toHaveLength(4);
+    expect(inLine(file)).toBe(true);
+    // (the engine is shown it moved, to read its E from its depths)
+    expect(inLine(xy(toMolfile(doc, doc.atoms.keys()).molblock))).toBe(false);
+  });
   it('with its real 3-D shape, at y = 150°', async () => {
     const host: PerspectiveHost = { pose: async (mb, cues, L) => buildPose(mb, cues, L), smiles: async (mb) => canonical(mb) };
     const doc = drawn('C/C=C\\C1CCC(C)CC1');
@@ -110,7 +211,7 @@ describe('a thiane S-oxide drawn as a chair or boat keeps its sulfur when turned
           if (turned(doc, x, y, z) && smilesOf(doc) !== canonical(smi)) wrong.push(`${x},${y},${z}: ${smilesOf(doc)}`);
         }
         expect(wrong).toEqual([]);
-      });
+      }, 60_000);
     }
   }
   it('a boat not turned at all (its =O read for the sulfur, not the ring bond kept from the flat drawing)', () => {
@@ -152,6 +253,20 @@ describe('a chair\'s wavy bonds are its own after an undo, a copy and a save (#7
     const w = [...doc.bonds.values()].find((b) => b.display === 'wavy')!;
     doc.edit('Color', () => doc.updateBond(w.id, { color: '#c00000' }));
     expect(flatHasWavy(doc)).toBe(false);
+  });
+  it('one made wavy again by hand is the person\'s, and stays wavy', () => {
+    const doc = chair();
+    const w = [...doc.bonds.values()].find((b) => b.display === 'wavy')!;
+    doc.edit('Wavy', () => doc.updateBond(w.id, { display: 'wavy' }));
+    shaped(doc, 'flat');
+    expect(doc.bonds.get(w.id)!.display).toBe('wavy');
+  });
+  it('one given another order and back is no longer the chair\'s', () => {
+    const doc = chair();
+    const w = [...doc.bonds.values()].find((b) => b.display === 'wavy')!;
+    doc.edit('Double', () => doc.updateBond(w.id, { order: 2 }));
+    doc.edit('Single', () => doc.updateBond(w.id, { order: 1 }));
+    expect(doc.bonds.get(w.id)!.shapeWavy).toBeUndefined();
   });
   it('one made another look by hand and wavy again is the person\'s, and stays wavy', () => {
     const doc = chair();

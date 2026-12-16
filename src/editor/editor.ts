@@ -6836,7 +6836,8 @@ export class Editor {
       for (const [id, d] of o.displays) {
         const b = doc.bonds.get(id);
         const e = o.ends?.get(id);
-        if (b && (b.display !== d || (e && e[0] !== b.a1))) looks.push([id, { display: d, ...(e && e[0] !== b.a1 ? { a1: e[0], a2: e[1] } : {}) }]);
+        // (a look left as it is isn't set again, which would take a chair's wavy bond from it)
+        if (b && (b.display !== d || (e && e[0] !== b.a1))) looks.push([id, { ...(b.display !== d ? { display: d } : {}), ...(e && e[0] !== b.a1 ? { a1: e[0], a2: e[1] } : {}) }]);
       }
     }
     if (!moves.length && !looks.length) return false;

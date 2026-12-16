@@ -403,7 +403,6 @@ export interface RingLayout {
   guessed?: Set<number>;
 }
 
-
 const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
 
 /**
