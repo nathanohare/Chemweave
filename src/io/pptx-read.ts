@@ -78,6 +78,7 @@ import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '..
 import { minOf } from './min-max';
 import { depthCentres } from '../chem/ring-views';
 import { possibleStereocentres, stereoAnchor } from '../chem/stereo';
+import { plainMeasure } from '../chem/reaction';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
 const GEO_BY_PRST = new Map(GEOS.filter((g) => g.prst).map((g) => [g.prst!, g.id]));
@@ -1144,7 +1145,8 @@ class Reader {
       if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]);
       // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
       if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds);
-      fillFrameMembers(doc);
+      // (text measured as laid out: a caption is inside a frame only if all its text is)
+      fillFrameMembers(doc, plainMeasure(doc));
     });
     const id = (tags[TAG.layout] as LayoutId | undefined) ?? this.artLayout(layout, this.layoutId(layout, doc));
     if (layout && !this.layoutOf.has(layout.path)) this.layoutOf.set(layout.path, id);
@@ -3850,8 +3852,10 @@ function poseNew(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boole
         if (cap && q) doc.updateCaption(id, { rot: normDegrees((cap.rot ?? 0) + 2 * q) });
       }
     };
-    if (box.flipH) { transform(doc, snapshot(doc, sel, POINTS), mirrorX(c.x), true); upright(); }
-    if (box.flipV) { transform(doc, snapshot(doc, sel, POINTS), mirrorY(c.y), true); upright(); }
+    // (text without a kept frame is mirrored about the middle of its text as laid out, not about its
+    // start point, which would move it by its own width)
+    if (box.flipH) { transform(doc, snapshot(doc, sel, plainMeasure(doc)), mirrorX(c.x), true); upright(); }
+    if (box.flipV) { transform(doc, snapshot(doc, sel, plainMeasure(doc)), mirrorY(c.y), true); upright(); }
     for (const [id, f] of framed) {
       const cap = doc.captions.get(id)!;
       // (the frame where it is now, moved with the text since it was read: by a group flipped inside this one)

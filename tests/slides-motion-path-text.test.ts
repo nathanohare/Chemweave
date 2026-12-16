@@ -6,8 +6,9 @@
 // geometry is checked (no chemistry values).
 import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
-import { AnimationUI } from '../src/ui/animation-ui';
-import { newAnim, type Anim } from '../src/deck/animation';
+import { AnimationUI, markerBox } from '../src/ui/animation-ui';
+import { commentAnchor } from '../src/ui/slide-comments';
+import { newAnim, slideParts, type Anim } from '../src/deck/animation';
 import { plainMeasure } from '../src/chem/reaction';
 
 const noSel = () => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
@@ -36,5 +37,34 @@ describe('motion path markers on a text box', () => {
     expect(moves.length).toBeGreaterThan(0);
     expect(moves[0].x).toBeCloseTo((b.x1 + b.x2) / 2, 3);
     expect(moves[0].y).toBeCloseTo((b.y1 + b.y2) / 2, 3);
+  });
+});
+
+describe('the boxes the markers are drawn from', () => {
+  it('are measured once and kept until the slide changes (the markers are drawn on every repaint)', () => {
+    const doc = new Doc();
+    const c = doc.edit('t', () => doc.addCaption({ x: 100, y: 100, runs: [{ text: 'A long line of text on the slide' }], justify: 'left' }));
+    const part = () => slideParts(doc).find((p) => p.sel.captions.has(c.id))!;
+    const first = markerBox(doc, part());
+    // (the same box, not measured again, for a part found afresh while nothing changed)
+    expect(markerBox(doc, part())).toBe(first);
+    expect(first).toEqual(plainMeasure(doc).captionBox(doc.captions.get(c.id)!));
+    // changed: measured again
+    doc.edit('Move', () => doc.updateCaption(c.id, { x: 150 }));
+    const moved = markerBox(doc, part());
+    expect(moved).not.toBe(first);
+    expect(moved!.x1 - first!.x1).toBeCloseTo(50, 6);
+  });
+});
+
+describe('a new slide comment beside the selection', () => {
+  const sel = (captions: number[]) => ({ atoms: new Set<number>(), captions: new Set(captions), arrows: new Set<number>(), shapes: new Set<number>() });
+  it('goes just right of the selection as drawn, level with its top', () => {
+    expect(commentAnchor(sel([1]), () => ({ x1: 100, y1: 90, x2: 230.5, y2: 110 }))).toEqual({ x: 234.5, y: 90 });
+  });
+  it('goes in the corner with nothing selected, without measuring anything', () => {
+    let asked = false;
+    expect(commentAnchor(sel([]), () => { asked = true; return { x1: 0, y1: 0, x2: 1, y2: 1 }; })).toBeNull();
+    expect(asked).toBe(false);
   });
 });

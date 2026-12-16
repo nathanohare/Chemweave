@@ -50,7 +50,7 @@ import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type
 import { withCompoundParts } from './editor/compound-parts';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
-import { selectionBox, atomsBox, POINTS, type Align, units, moveUnit, joinLoose } from './editor/arrange';
+import { atomsBox, type Align, units, moveUnit, joinLoose } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
@@ -190,7 +190,7 @@ import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
 import { AnimationUI } from './ui/animation-ui';
-import { SlideComments } from './ui/slide-comments';
+import { SlideComments, commentAnchor } from './ui/slide-comments';
 import type { PptxOptions } from './io/pptx-write';
 import { EFFECTS, animName, newAnim, highlightParts } from './deck/animation';
 import { askKeyViews } from './ui/key-views';
@@ -2339,7 +2339,9 @@ async function documentDiagram(contents: Contents | null): Promise<Contents | nu
   const style = docStyle();
   const d = structureDoc(contents ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, style);
   const frame = [...d.shapes.values()].find((s) => s.diagram);
-  const initialStructs = frame ? readDiagramStructures(d, frame.id, POINTS) : undefined;
+  // (structures measured with their labels as laid out, not by their atoms' centres alone)
+  const m = plainMeasure(d);
+  const initialStructs = frame ? readDiagramStructures(d, frame.id, m) : undefined;
   let savedStructs: Record<string, Contents> | undefined;
   const got = await askDiagram(frame?.diagram ?? null, {
     drawing: d,
@@ -2352,10 +2354,10 @@ async function documentDiagram(contents: Contents | null): Promise<Contents | nu
   if (!got) return null;
   d.edit(frame ? 'Change Diagram' : 'Diagram', () => {
     if (frame && savedStructs) {
-      applyDiagramStructures(d, frame.id, savedStructs, POINTS, { diagram: got });
+      applyDiagramStructures(d, frame.id, savedStructs, m, { diagram: got });
     } else {
-      const fid = putDiagram(d, POINTS, got, frame ? { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) } : { x: 0, y: 0 }, frame?.id);
-      if (savedStructs && Object.keys(savedStructs).length > 0) applyDiagramStructures(d, fid, savedStructs, POINTS, { fresh: !frame });
+      const fid = putDiagram(d, m, got, frame ? { x: Math.min(frame.x1, frame.x2), y: Math.min(frame.y1, frame.y2) } : { x: 0, y: 0 }, frame?.id);
+      if (savedStructs && Object.keys(savedStructs).length > 0) applyDiagramStructures(d, fid, savedStructs, m, { fresh: !frame });
     }
   });
   return d.contents();
@@ -6995,11 +6997,8 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
 
 slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
-  anchor: () => {
-    const s = editor.sel;
-    const b = s.atoms.size + s.captions.size + s.arrows.size + s.shapes.size ? selectionBox(doc, s, plainMeasure(doc)) : null;
-    return b ? { x: b.x2 + 4, y: b.y1 } : null;
-  },
+  // (beside the selection as drawn: the editor's box, remembered until the drawing or selection changes)
+  anchor: () => commentAnchor(editor.sel, () => editor.selBox()),
   view: () => renderer.view,
   askName: () => askReviewName(() => storeSettings()),
   flash,

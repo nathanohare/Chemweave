@@ -13,6 +13,7 @@
 
 import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type ParaStyle, type Shape, type TextRun } from '../model';
 import { POINTS, selectionBox, type Measure, type Selection } from '../editor/arrange';
+import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
 import type { Measure as TextMeasure } from '../text/layout';
 import { layoutText } from '../text/layout';
@@ -1488,13 +1489,18 @@ export function readDiagramStructures(doc: Doc, frameId: number, _m: Measure = P
   return out;
 }
 
-/** Build a standalone `Doc` containing `d` and any attached `structures` sized and centered inside their item shapes. */
-export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Contents>, style?: Doc['style']): Doc {
+/**
+ * Build a standalone `Doc` containing `d` and any attached `structures` sized and centered inside their
+ * item shapes. Structures are measured with `m` (by default their labels and text as laid out,
+ * plainMeasure: a structure's box is round its labels, not only its atoms' centres).
+ */
+export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Contents>, style?: Doc['style'], measure?: Measure): Doc {
   const tmp = new Doc();
   if (style) tmp.style = { ...style };
+  const m = measure ?? plainMeasure(tmp);
   tmp.edit('Diagram', () => {
     if (structures === undefined) {
-      putDiagram(tmp, POINTS, d, { x: 0, y: 0 });
+      putDiagram(tmp, m, d, { x: 0, y: 0 });
       return;
     }
     const validLines = new Set(wordShapes(layoutParts(d)).keys());
@@ -1509,19 +1515,19 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
       const placed = placeHeldContents(tmp, contents);
       if (!placed.atoms.size) continue;
       placedByLine.set(line, placed);
-      const b = selectionBox(tmp, justAtoms(placed.atoms), POINTS);
+      const b = selectionBox(tmp, justAtoms(placed.atoms), m);
       if (b) spaces[lineStr] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
     const { figs: _was, ...look } = d;
     const dWithFigs: DiagramData = Object.keys(spaces).length ? { ...look, figs: spaces } : look;
-    const fid = putDiagram(tmp, POINTS, dWithFigs, { x: 0, y: 0 });
+    const fid = putDiagram(tmp, m, dWithFigs, { x: 0, y: 0 });
     const now = tmp.shapes.get(fid)!;
     const slots = itemSlots(now, (id) => tmp.shapes.get(id));
     const anchors: number[] = [];
     let shifted = false;
     for (const [line, placed] of placedByLine) {
       const room = slots.get(line)?.room;
-      const b = room ? selectionBox(tmp, justAtoms(placed.atoms), POINTS) : null;
+      const b = room ? selectionBox(tmp, justAtoms(placed.atoms), m) : null;
       if (!(room && b)) {
         for (const cid of placed.captions) tmp.removeCaption(cid);
         for (const s of [...tmp.shapes.values()]) if (pinnedTo(s, placed.atoms)) tmp.removeShape(s.id);

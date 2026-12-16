@@ -27,6 +27,18 @@ export interface SlideCommentsHooks {
 }
 
 
+/**
+ * Where a new comment goes when something is selected: just right of the selection's box, level with
+ * its top (null with nothing selected that has a box, so the comment goes in the slide's corner).
+ * `box` is the selection's box as drawn (the editor's, with text and labels measured as the
+ * renderer lays them out), asked for only when something is selected.
+ */
+export function commentAnchor(sel: { atoms: Set<number>; captions: Set<number>; arrows: Set<number>; shapes: Set<number> }, box: () => { x1: number; y1: number; x2: number; y2: number } | null): { x: number; y: number } | null {
+  if (!(sel.atoms.size + sel.captions.size + sel.arrows.size + sel.shapes.size)) return null;
+  const b = box();
+  return b ? { x: b.x2 + 4, y: b.y1 } : null;
+}
+
 /** A marker's size on screen, in pixels (with room for its initials and number). */
 const MARKER_W = 40, MARKER_H = 24;
 
