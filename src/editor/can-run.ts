@@ -36,6 +36,10 @@ export interface Picked {
   readonly canvasSlide: boolean;
 }
 
+/** Said by a whole-drawing command that finds every structure held by Lock Structures (not a
+ * can-run reason: Lock Structures never turns a command off, it only leaves structures out). */
+export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to edit them.';
+
 /** The reasons, once each: the commands' own messages use these too. */
 export const WHY = {
   cut: 'Select something to cut.',

@@ -17,6 +17,7 @@ import { FIGURE_MARGIN } from '../document/figures';
 import { defaultMaster, WIDE } from '../deck/deck';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../document/document';
 import * as rt from '../richtext';
+import { zipHas } from '../io/ooxml';
 import { installDom, molToSmiles } from './engine';
 import { picturePng, svgPng } from './png';
 import type { Drawing, Written } from './ops';
@@ -27,6 +28,19 @@ export const OFFICE_FORMATS = ['pptx', 'docx'] as const;
 export type OfficeFormat = (typeof OFFICE_FORMATS)[number];
 
 export const isOffice = (ext: string): ext is OfficeFormat => (OFFICE_FORMATS as readonly string[]).includes(ext);
+
+/**
+ * Office files read here besides the two formats written: macro-enabled files, templates and slide shows, which are
+ * the same packages as .pptx and .docx with another extension (the app opens them the same way: SLIDES_OPEN_ONLY in
+ * src/io/files.ts, DOC_OPEN_ONLY in src/io/doc-sniff.ts, less the old binary .doc).
+ */
+export const OFFICE_READ_ONLY = ['pptm', 'potx', 'potm', 'ppsx', 'ppsm', 'docm', 'dotx', 'dotm'] as const;
+
+/** Which reader a file's extension names, PowerPoint's (pptx) or Word's (docx), or null when neither reads it. */
+export function officeKindOf(ext: string): OfficeFormat | null {
+  if (isOffice(ext)) return ext;
+  return (OFFICE_READ_ONLY as readonly string[]).includes(ext) ? (ext.startsWith('p') ? 'pptx' : 'docx') : null;
+}
 
 /** The Office formats as the list of formats written says them. */
 export const OFFICE_OUT_FORMATS: { format: OfficeFormat; about: string }[] = [
@@ -110,7 +124,9 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
   };
   const ext = /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
   const out: Drawing[] = [];
-  if (ext === 'pptx') {
+  // (read by what the package holds, as the app opens a file, whatever its name says: a PowerPoint package named .docx is read as slides; the extension decides only when the package shows neither)
+  const kind = zipHas(bytes, 'word/document.xml') ? 'docx' : zipHas(bytes, 'ppt/presentation.xml') ? 'pptx' : officeKindOf(ext);
+  if (kind === 'pptx') {
     const { readPptx } = await import('../io/pptx-read');
     const r = readPptx(bytes);
     for (const w of r.warnings) warnings.push(w);

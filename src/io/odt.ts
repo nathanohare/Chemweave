@@ -199,7 +199,7 @@ class OdtReader {
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');
     const stylesDoc = parse('styles.xml');
     for (const d of [stylesDoc, content]) if (d) this.readStyles(d);
-    if (stylesDoc) this.readPage(stylesDoc);
+    if (stylesDoc) this.readPage(stylesDoc, this.startMaster(stylesDoc, content, body));
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
     this.blocks(kids(body), { list: null });
     // (frames anchored to the page after the last paragraph: in a paragraph of their own)
@@ -218,6 +218,35 @@ class OdtReader {
   }
 
   /**
+   * The master page the text starts on (style:master-page, ODF 1.3 Part 3, 16.9: the one its first
+   * paragraph's style names, style:master-page-name, else Standard, else the first); null when the
+   * styles have none.
+   */
+  private startMaster(stylesDoc: Document | null, content: Document, body: Element): Element | null {
+    const masters = stylesDoc ? Array.from(stylesDoc.getElementsByTagNameNS(NS.style, 'master-page')) : [];
+    if (!masters.length) return null;
+    // (paragraph styles and table styles, each by its own name: either can name the master page the text starts on)
+    const styleEls = new Map<string, Element>();
+    for (const d of [stylesDoc, content]) for (const e of Array.from(d?.getElementsByTagNameNS(NS.style, 'style') ?? [])) {
+      const family = attr(e, 'style', 'family');
+      if (family === 'paragraph' || family === 'table') styleEls.set(styleKey(family, attr(e, 'style', 'name') ?? ''), e);
+    }
+    // the first block of the text: a paragraph or a table, in document order; a paragraph inside text:tracked-changes (a deleted one kept there) is not in the text
+    let first: Element | null = null;
+    outer: for (const e of Array.from(body.getElementsByTagName('*'))) {
+      const isTable = e.namespaceURI === NS.table && e.localName === 'table';
+      if (!isTable && !(e.namespaceURI === NS.text && isPara(e))) continue;
+      for (let up: Element | null = e.parentElement; up && up !== body; up = up.parentElement) if (up.namespaceURI === NS.text && up.localName === 'tracked-changes') continue outer;
+      first = e;
+      break;
+    }
+    const family = first?.localName === 'table' ? 'table' : 'paragraph';
+    let named: string | null = null;
+    for (let st = styleEls.get(styleKey(family, attr(first, family === 'table' ? 'table' : 'text', 'style-name') ?? '')), n = 0; st && !named && n < 20; st = styleEls.get(styleKey(family, attr(st, 'style', 'parent-style-name') ?? '')), n++) named = attr(st, 'style', 'master-page-name') || null;
+    return masters.find((m) => attr(m, 'style', 'name') === named) ?? masters.find((m) => attr(m, 'style', 'name') === 'Standard') ?? masters[0];
+  }
+
+  /**
    * The headers and footers of the text's master page (style:master-page, ODF 1.3 Part 3, 16.9: the
    * one its first paragraph's style names, style:master-page-name, else Standard, else the first):
    * style:header and style:footer, style:header-left and style:footer-left (even pages: Different
@@ -230,16 +259,8 @@ class OdtReader {
   private masterHf(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
     const hf = defaultHeaderFooter();
     hf.numbers = 'none';
-    const masters = stylesDoc ? Array.from(stylesDoc.getElementsByTagNameNS(NS.style, 'master-page')) : [];
-    if (!masters.length) return hf;
-    // the master page the text starts on
-    const styleEls = new Map<string, Element>();
-    for (const d of [stylesDoc, content]) for (const e of Array.from(d?.getElementsByTagNameNS(NS.style, 'style') ?? [])) if (attr(e, 'style', 'family') === 'paragraph') styleEls.set(attr(e, 'style', 'name') ?? '', e);
-    let firstPara: Element | null = null;
-    for (const e of body.getElementsByTagNameNS(NS.text, '*')) if (isPara(e)) { firstPara = e; break; }
-    let named: string | null = null;
-    for (let st = styleEls.get(attr(firstPara, 'text', 'style-name') ?? ''), n = 0; st && !named && n < 20; st = styleEls.get(attr(st, 'style', 'parent-style-name') ?? ''), n++) named = attr(st, 'style', 'master-page-name') || null;
-    const master = masters.find((m) => attr(m, 'style', 'name') === named) ?? masters.find((m) => attr(m, 'style', 'name') === 'Standard') ?? masters[0];
+    const master = this.startMaster(stylesDoc, content, body);
+    if (!master) return hf;
     // (one with style:display="false" is none: LibreOffice writes an empty style:header-left so when
     // even pages share the odd pages' header, and style:header-first when the first page shares it)
     const shown = (name: string): Element | null => {
@@ -399,8 +420,11 @@ class OdtReader {
     }
   }
 
-  private readPage(d: Document): void {
-    const pl = d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
+  private readPage(d: Document, master: Element | null): void {
+    // (the page layout the text's master page names, style:page-layout-name, ODF 1.3 Part 3, 16.9; the first layout when none is named or found)
+    const layoutName = attr(master, 'style', 'page-layout-name');
+    const layout = layoutName ? Array.from(d.getElementsByTagNameNS(NS.style, 'page-layout')).find((l) => attr(l, 'style', 'name') === layoutName) : undefined;
+    const pl = (layout ? layout.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0] : undefined) ?? d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
     if (!pl) return;
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
@@ -1245,11 +1269,6 @@ function odText(t: string): string {
  * text:start-value (ODF 1.3 Part 3, 5.3.3 text:list-item). `info` is each paragraph's number as the
  * program counts it.
  */
-/** A paragraph's bookmarks (ParaStyle.marks), where links to them (#name) go: text:bookmark at its start (ODF 1.3 Part 3, 6.2.1). */
-function bookmarksXml(ps: ParaStyle): string {
-  return (ps.marks ?? []).map((m) => `<text:bookmark text:name="${esc(m)}"/>`).join('');
-}
-
 class ListState {
   private open: ('bullet' | 'number')[] = [];
   private nat: (number | undefined)[] = [];
@@ -1291,6 +1310,25 @@ class ListState {
 }
 
 class OdtWriter {
+  /** The bookmark names written so far: a name is in the file once (ODF 1.3 Part 3, 6.2.1: text:name of text:bookmark names it, so two with one name would be one). */
+  private markNames = new Set<string>();
+
+  /**
+   * A paragraph's bookmarks (ParaStyle.marks), where links to them (#name) go: text:bookmark at its start (ODF 1.3 Part 3, 6.2.1);
+   * a name already written, or empty, is left out. A name is the same whatever its case (Word's bookmark names are not case-sensitive,
+   * as the RTF writer's marksWritten has them), so Report and report are one.
+   */
+  private bookmarksXml(ps: ParaStyle): string {
+    let out = '';
+    for (const m of ps.marks ?? []) {
+      const key = m.toLowerCase();
+      if (!m || this.markNames.has(key)) continue;
+      this.markNames.add(key);
+      out += `<text:bookmark text:name="${esc(m)}"/>`;
+    }
+    return out;
+  }
+
   private autoText = new Map<string, string>();
   private autoPara = new Map<string, string>();
   private fonts = new Set<string>();
@@ -1423,7 +1461,8 @@ class OdtWriter {
       }
       // WebP as PNG, which Word and older versions of LibreOffice show (as the Word files do); where it can't be made one, it is saved as it is
       if (ext === 'webp' && this.deps.pictureToPng) {
-        const png = await this.deps.pictureToPng(bytes, 'image/webp').catch(() => null);
+        let png: Uint8Array | null = null;
+        try { png = await this.deps.pictureToPng(bytes, 'image/webp'); } catch { png = null; }
         if (png) { bytes = png; ext = 'png'; }
       }
       return this.image(bytes, ext, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt, r.link);
@@ -1431,7 +1470,9 @@ class OdtWriter {
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
-      const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
+      // (a drawing that can't be drawn is left out with the note below, never an aborted save)
+      let pic: Awaited<ReturnType<NonNullable<OdtDeps['picture']>>> = null;
+      try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame); } catch { pic = null; }
       if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt, r.link);
     }
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });
@@ -1529,11 +1570,13 @@ class OdtWriter {
     return out;
   }
 
-  private async table(tb: TableData, n: number): Promise<string> {
-    return (await this.caption(tb.title, TITLE_STYLE)) + (await this.tableOnly(tb, n)) + (await this.caption(tb.notes, NOTES_STYLE));
+  /** `marks`: the bookmarks of the paragraph the table stands in (a table has no paragraph of its own here: they go at the start of its first cell). */
+  private async table(tb: TableData, n: number, marks: string[] = []): Promise<string> {
+    return (await this.caption(tb.title, TITLE_STYLE)) + (await this.tableOnly(tb, n, marks)) + (await this.caption(tb.notes, NOTES_STYLE));
   }
 
-  private async tableOnly(tb: TableData, n: number): Promise<string> {
+  private async tableOnly(tb: TableData, n: number, marks: string[] = []): Promise<string> {
+    let carry = marks;
     let out = `<table:table table:name="Table${n}">`;
     tb.cols.forEach((w, i) => { out += `<table:table-column table:style-name="Tc${n}_${i}"/>`; this.colWidths.push([`Tc${n}_${i}`, w]); });
     const head = Math.min(tb.head ?? 0, tb.rows.length);
@@ -1547,6 +1590,7 @@ class OdtWriter {
         const paras = splitParagraphs(c.runs);
         const ca = docCellAlign(tb, r, k);
         const cellParas = fitParas(c.paras, paras.length).map((ps) => ({ ...ps, align: ps.align ?? ca }));
+        if (carry.length && cellParas.length) { cellParas[0] = { ...cellParas[0], marks: [...carry, ...(cellParas[0].marks ?? [])] }; carry = []; }
         const inner = await this.paragraphs(paras, cellParas, (ps) => `text:style-name="${this.paraStyle(ps, 'Table_20_Contents')}"`);
         // (a merge reaches no further than the table: ODF 1.3 Part 3, table:number-columns-spanned and table:number-rows-spanned)
         const across = Math.min(Math.floor(c.span ?? 1), tb.cols.length - k), down = Math.min(Math.floor(c.rowSpan ?? 1), tb.rows.length - r);
@@ -1555,7 +1599,9 @@ class OdtWriter {
       out += '</table:table-row>';
       if (r === head - 1) out += '</table:table-header-rows>';
     }
-    return out + '</table:table>';
+    // (a table with no cell to take the bookmarks of its paragraph: they go on an empty paragraph before it)
+    const left = carry.length ? this.bookmarksXml({ marks: carry }) : '';
+    return (left ? `<text:p text:style-name="Standard">${left}</text:p>` : '') + out + '</table:table>';
   }
 
   private colWidths: [string, number][] = [];
@@ -1618,8 +1664,8 @@ class OdtWriter {
     for (let p = 0; p < runsOf.length; p++) {
       const only = runsOf[p].filter((r) => r.text);
       const o = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-      if (o?.kind === 'table') { out += lists.close(); out += await this.table(o.table, 1000 + ++this.hfTables); continue; }
-      out += `${lists.enter(ps[p] ?? {}, p)}<text:p text:style-name="${this.paraStyle(ps[p] ?? {}, 'Standard')}">${await this.runs(runsOf[p])}</text:p>`;
+      if (o?.kind === 'table') { out += lists.close(); out += await this.table(o.table, 1000 + ++this.hfTables, ps[p]?.marks); continue; }
+      out += `${lists.enter(ps[p] ?? {}, p)}<text:p text:style-name="${this.paraStyle(ps[p] ?? {}, 'Standard')}">${this.bookmarksXml(ps[p] ?? {})}${await this.runs(runsOf[p])}</text:p>`;
     }
     out += lists.close();
     return out || '<text:p/>';
@@ -1645,20 +1691,25 @@ class OdtWriter {
       const rs = runsOf[p] ?? [];
       const only = rs.filter((r) => r.text);
       const tb = blockAt(p);
-      if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables); continue; }
+      if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables, paras[p].marks); continue; }
       // (a paragraph with lines after line breaks keeps the space below its last one)
       const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
       out += lists.enter(ps, p);
       // a bibliography on its own: each entry a paragraph of its own, in the paragraph's look
       if (tb?.kind === 'bib') {
         const name = this.paraStyle(ps, 'Standard');
-        for (const e of await this.bibEntries(only[0])) out += `<text:p text:style-name="${name}">${e}</text:p>`;
+        // (the paragraph's bookmarks go at the start of the first entry)
+        const entries = await this.bibEntries(only[0]);
+        let marks = this.bookmarksXml(ps);
+        for (const e of entries) { out += `<text:p text:style-name="${name}">${marks}${e}</text:p>`; marks = ''; }
+        // (a bibliography with no entries: its bookmarks are on an empty paragraph, not recorded and then lost)
+        if (marks) out += `<text:p text:style-name="${name}">${marks}</text:p>`;
         continue;
       }
       const h = /^Heading(\d)$/.exec(ps.style ?? '');
       const parent = h ? `Heading_20_${h[1]}` : ps.style === 'Title' ? 'Title' : ps.style === 'Caption' ? 'Caption' : 'Standard';
       const name = this.paraStyle(ps, parent);
-      const inner = bookmarksXml(ps) + await this.lines(g, runsOf);
+      const inner = this.bookmarksXml(ps) + await this.lines(g, runsOf);
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
@@ -1676,7 +1727,7 @@ class OdtWriter {
   private async paragraphs(paras: TextRun[][], ps: ParaStyle[], tag: (ps: ParaStyle) => string): Promise<string> {
     const lists = new ListState(listInfo(ps));
     let out = '';
-    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${bookmarksXml(ps[g[0]])}${await this.lines(g, paras)}</text:p>`;
+    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${this.bookmarksXml(ps[g[0]])}${await this.lines(g, paras)}</text:p>`;
     return out + lists.close();
   }
 
