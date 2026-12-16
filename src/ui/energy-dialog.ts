@@ -79,18 +79,46 @@ export function looksNumeric(s: string): boolean {
 }
 
 /**
+ * Whether a piece of a pasted line is one energy written with a decimal comma: "1,5", "1.234,5" or
+ * "1 234,5" (thousands before the comma), with the footnote mark or the unit after it that the window
+ * knows ("0,1 Eh") or does not ("0,1 kJ"). One comma only, after any decimal point: "1,234.5" and
+ * "1,234,567" write their commas as thousands marks, and stay for splitPasteLine to read as before.
+ */
+function commaValue(s: string): boolean {
+  const bare = numberText(s)?.text ?? s;
+  // (a unit the window doesn't read, as copied tables write it: "0,1 kJ", "0,1 kJ/mol")
+  const text = /^[+\-−–]?[\d.,\s]*\d(?=\s*[A-Za-zµμ°])/.exec(bare)?.[0] ?? bare;
+  const rest = bare.slice(text.length);
+  if (rest && !/^\s*[A-Za-zµμ°][A-Za-zµμ°/·\s^\-−–⁻¹0-9]*$/.test(rest)) return false;
+  return (text.match(/,/g) ?? []).length === 1 && text.lastIndexOf(',') > text.lastIndexOf('.') && energyNumber(text) !== null;
+}
+
+/**
  * One pasted line as cells: tab-separated cells, else comma-separated when some part is a number
- * ("A1,5" is the name A1 and the energy 5), else the whole line ("-1,5" or "0,1 Eh" is one number with a decimal comma).
+ * ("A1,5" is the name A1 and the energy 5), else the whole line ("-1,5", "1.234,5" or "0,1 Eh" is one
+ * number with a decimal comma). A comma and a space ends a cell ("TS1, 0,1 Eh" is the name TS1 and
+ * the energy 0,1 Eh; "0,1 Eh, 0,2 Eh" is two), and so does the first comma after a name that is not
+ * a number ("TS1,0,1 Eh").
  */
 export function splitPasteLine(ln: string): string[] {
   if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
   const clean = ln.trim();
+  if (!clean.includes(',')) return [clean];
   // (one number with a decimal comma and a unit or footnote mark after it, "0,1 Eh" or "-1,5 kcal/mol*", is one cell too)
   const bare = numberText(clean)?.text;
-  if (clean.includes(',') && !isDecimalCommaNumber(clean) && !(bare && isDecimalCommaNumber(bare))) {
-    const parts = clean.split(',').map((s) => s.trim());
-    if (parts.length >= 2 && parts.some((p) => energyNumber(p) !== null)) return parts;
+  if (isDecimalCommaNumber(clean) || (bare && isDecimalCommaNumber(bare)) || commaValue(clean)) return [clean];
+  const isValue = (p: string) => energyNumber(p) !== null || commaValue(p);
+  // (a comma and a space between cells: the commas inside a cell are decimal commas)
+  if (/,\s/.test(clean)) {
+    const parts = clean.split(/,\s+/).map((s) => s.trim());
+    if (parts.length >= 2 && parts.some(isValue)) return parts;
   }
+  // (a name, then the value: its own commas are decimal commas, "SM,1,0 kcal/mol")
+  const at = clean.indexOf(',');
+  const head = clean.slice(0, at).trim(), rest = clean.slice(at + 1).trim();
+  if (head && !isValue(head) && rest && isValue(rest)) return [head, rest];
+  const parts = clean.split(',').map((s) => s.trim());
+  if (parts.length >= 2 && parts.some((p) => energyNumber(p) !== null)) return parts;
   return [clean];
 }
 

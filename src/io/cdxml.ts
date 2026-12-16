@@ -2498,7 +2498,8 @@ export function orbitalTag(json: string | null | undefined): OrbitalTag | undefi
     const v = JSON.parse(json ?? '') as Partial<OrbitalTag>;
     if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
     const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
-    return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part };
+    const id = typeof v.id === 'number' && Number.isInteger(v.id) && v.id > 0 ? { id: v.id } : {};
+    return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
   } catch { return undefined; }
 }
 /** The tag on a reaction step listing the captions written inside a catalytic cycle (its step names). */

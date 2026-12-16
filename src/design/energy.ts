@@ -558,8 +558,9 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
       const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
       shown.forEach(({ q, k }, i) => {
         const drawn = q.drawn?.atoms.length ? q.drawn : null;
-        // (a species pathways share is the same column, energy and name; review F061)
-        const one = `${k}|${q.g}|${q.label}`;
+        // (a species pathways share is the same column, energy, name and structure; review F061. Two
+        // pathways that drew different structures for one species each get theirs: coordinators #1164, from #1145)
+        const one = speciesKey(k, q);
         if ((!drawn && (!d.structures || !q.geom?.length)) || done.has(one)) return;
         done.add(one);
         const prev = shown[i - 1]?.q.g ?? -Infinity, next = shown[i + 1]?.q.g ?? -Infinity;
@@ -1211,7 +1212,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const drewOnce = new Set<string>();
     const before = old.energy ?? d;
     const drew = before.paths.flatMap((p) => p.points.flatMap((q, k) => {
-      const one = `${k}|${q.g}|${q.label}`;
+      const one = speciesKey(k, q);
       const drawn = !!q.drawn?.atoms.length;
       if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || drewOnce.has(one)) return [];
       drewOnce.add(one);
@@ -1592,6 +1593,11 @@ function cornerOf(atoms: { x: number; y: number }[]): Vec {
   let x = Infinity, y = Infinity;
   for (const a of atoms) { if (a.x < x) x = a.x; if (a.y < y) y = a.y; }
   return { x, y };
+}
+
+/** What makes two pathways' points one species drawn once: the same column, energy and name, and the same structure drawn for it. */
+function speciesKey(k: number, q: EnergyPoint): string {
+  return `${k}|${q.g}|${q.label}|${q.drawn?.atoms.length ? drawnSig(q.drawn.atoms) : ''}`;
 }
 
 /** A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner (so it is found again to be drawn anew). */

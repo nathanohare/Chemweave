@@ -1259,6 +1259,12 @@ export interface OrbitalTag {
   flip?: boolean;
   colours?: [string, string];
   part: number;
+  /**
+   * Which orbital the part belongs to: the same number on every part of one orbital, a different one
+   * on each orbital in the drawing (new in a copy: freshGroups). Not set in a file written before it
+   * was kept, where the parts' order and numbers tell (chem/orbitals.ts orbitalParts).
+   */
+  id?: number;
 }
 
 /** Lines or dots over a fill (Style panel > Pattern). */

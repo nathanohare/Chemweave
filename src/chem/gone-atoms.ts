@@ -53,16 +53,25 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>): void
     const id = Number(key.slice(1));
     if (!doc.atoms.has(id)) gone.add(id);
   }
-  if (!gone.size) return;
+  // bonds taken out between atoms that stay (Delete or the Eraser on a bond alone, or on a bond and
+  // an atom nearby together): the structure may be in two pieces now, as it is when an atom goes
+  const cut: Bond[] = [];
+  for (const [key, e] of before) {
+    if (key[0] !== 'b' || !e || doc.bonds.has(Number(key.slice(1)))) continue;
+    const { a1, a2 } = e as Bond;
+    if (doc.atoms.has(a1) && doc.atoms.has(a2)) cut.push(e as Bond);
+  }
+  if (!gone.size && !cut.length) return;
   // what joined a gone atom to the rest of its structure (taken away with it): its bonds, and a
-  // multicentre point's atoms (η-bonded rings), as fragmentOf follows them
+  // multicentre point's atoms (η-bonded rings), as fragmentOf follows them; and the bonds taken out
+  // between atoms that stay, so a piece beyond one is found as the structure was
   const was = new Map<number, number[]>();
   const link = (a: number, b: number) => { const l = was.get(a); if (l) l.push(b); else was.set(a, [b]); };
   for (const [key, e] of before) {
     if (!e) continue;
     if (key[0] === 'b') {
       const { a1, a2 } = e as Bond;
-      if (gone.has(a1) || gone.has(a2)) { link(a1, a2); link(a2, a1); }
+      if (gone.has(a1) || gone.has(a2) || cut.includes(e as Bond)) { link(a1, a2); link(a2, a1); }
     } else if (key[0] === 'a') {
       const id = Number(key.slice(1)), multi = (e as { multi?: number[] }).multi;
       if (multi) for (const m of multi) if (gone.has(id) || gone.has(m)) { link(id, m); link(m, id); }
@@ -170,7 +179,7 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>): void
     if (s.kind === 'ring' && s.ring && names(s.ring)) { doc.removeShape(s.id); continue; }
     const f = s.frame;
     // (a Smart Scheme's frame: an atom gone anywhere in one of its structures may leave a piece outside it)
-    if (f && (names(f.atoms) || f.captions.some((id) => goneLabels.has(id)) || (s.smart && gone.size))) {
+    if (f && (names(f.atoms) || f.captions.some((id) => goneLabels.has(id)) || (s.smart && (gone.size || cut.length)))) {
       // (a frame that lists atoms of the structure still there keeps them; a hand-drawn frame lets go of a
       // structure when every atom it named is gone)
       const kept = f.atoms.filter((id) => !gone.has(id));
@@ -189,6 +198,21 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>): void
             if (inFrame.has(p)) continue;
             inFrame.add(p);
             if (!has.has(x)) { has.add(x); atoms.push(x); }
+          }
+        }
+        // a bond taken out between two atoms that stay: the piece it cut off stays in the scheme with the
+        // piece in the frame (a chain of cuts, one beyond another, in as many rounds as it takes)
+        // bounded: each round that goes on adds a piece to inFrame, and a drawing has finitely many
+        for (let more = cut.length > 0; more;) {
+          more = false;
+          for (const b of cut) {
+            for (const [u, v] of [[b.a1, b.a2], [b.a2, b.a1]]) {
+              const p = piece(v);
+              if (!inFrame.has(piece(u)) || inFrame.has(p)) continue;
+              inFrame.add(p);
+              more = true;
+              if (!has.has(p.lowest)) { has.add(p.lowest); atoms.push(p.lowest); }
+            }
           }
         }
       }
