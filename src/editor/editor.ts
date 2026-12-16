@@ -53,7 +53,7 @@ import { dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
-import { extractDrawing, insertDrawing } from '../io/clipboard';
+import { copyWasRefused, extractDrawing, insertDrawing } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
@@ -8773,6 +8773,8 @@ export class Editor {
     });
     box.addEventListener('paste', (e) => {
       e.preventDefault();
+      // (after a refused copy of a drawing the text on the clipboard is older than the copy: not pasted)
+      if (copyWasRefused()) { this.onNotice('There is no text to paste: the drawing copied last has none.'); return; }
       const t = (e.clipboardData?.getData('text/plain') ?? '').replace(/\s+/g, ' ').trim();
       if (t) document.execCommand('insertText', false, t);
     });
@@ -9418,6 +9420,7 @@ export class Editor {
       defaultFont: base?.font ?? st.captionFont,
       redraw: () => this.requestOverlay(),
       enterFinishes: () => this.enterFinishesText(c?.ph ? 'other' : 'text'),
+      refused: (message: string) => this.onNotice(message),
       // a text box on a slide or design page shows its own frame and handles
       framed: this.textFirst && !!c,
     };
@@ -9762,6 +9765,7 @@ export class Editor {
       defaultFont: this.doc.style.captionFont,
       redraw: () => this.requestOverlay(),
       enterFinishes: () => this.enterFinishesText('other'),
+      refused: (message: string) => this.onNotice(message),
       hint: 'Enter: new line · Esc: done',
       around: () => shapeBox(doc.shapes.get(id) ?? s),
     };
@@ -9864,6 +9868,7 @@ export class Editor {
       defaultFont: this.doc.style.captionFont,
       redraw: () => this.requestOverlay(),
       enterFinishes: () => this.enterFinishesText('other'),
+      refused: (message: string) => this.onNotice(message),
       hint: typeof part === 'string' ? 'Enter: new paragraph · Esc: done' : 'Tab: next cell · Shift+Tab: back · Enter: new line · Esc: done',
       around: () => { const cur = doc.shapes.get(id); return cur ? this.r.tableBox(cur) : this.r.tableBox(s); },
       typed: (rich: { runs: Caption['runs']; paras?: Caption['paras'] }) => {

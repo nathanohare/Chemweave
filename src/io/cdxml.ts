@@ -53,6 +53,7 @@ import { stereoAnchor, stereoSense } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { minOf, maxOf } from './min-max';
+import { plainMeasure } from '../chem/reaction';
 
 export interface ReadStats {
   atoms: number;
@@ -167,7 +168,7 @@ export class DamagedCdxml extends Error {
 /** The most an object's id in a CDXML file may be: ids are 32-bit whole numbers (CDX gives each object a UINT32), as MAX_OBJECT_ID. */
 const MAX_FILE_ID = MAX_OBJECT_ID;
 /** Whether a file's id is one that can be kept as it is: a whole number from 1 to MAX_FILE_ID. A larger or non-finite one would stall the numbers new objects take (nextId past 2^53 stops counting). */
-const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
+export const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
 
 /**
  * A damaged file's start that can be read: the text up to a whole tag (the first thing that is not
@@ -933,6 +934,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px;
         } else measureTurned = true;
       }
+    } else if ((justify === 'center' || justify === 'right') && bb.length !== 4) {
+      // (centered or right-aligned text with no box saved, as in a hand-made file: p is its middle or
+      // right end, so it is laid out from there by its lines measured below, not from p; outside review)
+      measureTurned = true;
     }
     for (const r of runs) if (r.size === undefined) r.size = st.captionSize;
     // ChemDraw stores where each line starts (as UTF-8 byte offsets). Without a wrap width those
@@ -945,7 +950,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (isSymbolFont(r.font)) { r.text = fromSymbolFont(r.text); delete r.font; if (symbolOnlyByChoice(r.text)) r.symbolFont = true; }
       else if (plainByChoice(r.text)) r.symbolFont = false;
     }
-    // (a turned text near 45°: its width is its longest line's, measured in Arial)
+    // (a turned text near 45°, or one with no box saved: its width is its longest line's, measured in Arial)
     if (measureTurned) {
       const lines = [0];
       for (const r of runs) r.text.split('\n').forEach((part, i) => { if (i) lines.push(0); lines[lines.length - 1] += arialWidth(part, r.size ?? st.captionSize, !!r.bold); });
@@ -1816,6 +1821,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     /** Abbreviations of the person's own that the file's groups of the same name differ from. */
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
+    const lostStereoNicknames = new Set<string>();
     for (const { atom, text, hShown, groupName, innerStereo } of pendingLabels) {
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
@@ -1849,10 +1855,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // (never in place of an abbreviation the person defined: then the file's group stays on its
         // own atoms only, with a note when the two differ)
         if (atom.group) for (const k of addFileNicknames({ [groupName ?? atom.label ?? text]: atom.group }).kept) keptNicknames.add(k);
-        // (a group's stereo marks aren't kept: its label is read as the group without R/S or E/Z)
-        // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment;
-        // its wedges and R/S are lost the same way, as the label is read by its name)
-        if ((atom.group && smilesHasStereo(atom.group)) || (!atom.group && innerStereo)) stereoNicknames.add(groupName ?? atom.label ?? text);
+        // (a group's stereo marks are kept with the label: Expand Label draws them, from the group's
+        // SMILES or the label read with it (coordinators #795); while it stays a label, the molfile
+        // writer, and so saved and exported files other than CDXML (whose group tag keeps the marks)
+        // and the engine's checks, leave them out)
+        // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment
+        // with no group kept: its wedges and R/S are lost, as the label is read by its name)
+        if (atom.group && smilesHasStereo(atom.group)) stereoNicknames.add(groupName ?? atom.label ?? text);
+        else if (!atom.group && innerStereo) lostStereoNicknames.add(groupName ?? atom.label ?? text);
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;
@@ -1877,7 +1887,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (elementLists) (stats.notes ??= []).push(`${elementLists === 1 ? 'An element list' : `${elementLists} element lists`} in this file ${elementLists === 1 ? 'is' : 'are'} kept as ${elementLists === 1 ? 'a plain label' : 'plain labels'} (a drawing has no list of elements for an atom).`);
     if (unlabelledLists) (stats.notes ??= []).push(`${unlabelledLists === 1 ? 'An element list' : `${unlabelledLists} element lists`} in this file ${unlabelledLists === 1 ? 'has no label and is' : 'have no labels and are'} read as ${unlabelledLists === 1 ? 'a plain atom' : 'plain atoms'} (a drawing has no list of elements for an atom).`);
     if (elementLists + unlabelledLists) stats.elementLists = elementLists + unlabelledLists;
-    for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
+    for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`);
+    for (const k of lostStereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
@@ -2010,7 +2021,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const [first, s] of flagOwners(doc)) if (!s.pin) stickFlag(doc, s, doc.fragmentOf(first));
     // lone pairs, radical dots and circled charges go with their atoms
     pinSymbols(doc);
-    fillFrameMembers(doc);
+    // (text measured as laid out: a caption is inside a frame only if all its text is, not just its start)
+    fillFrameMembers(doc, plainMeasure(doc));
     // a frame's drawing whose texts were changed in ChemDraw: its data takes the new texts (G1-13);
     // where they can't be matched to it, both are kept and the frame is marked, with a note
     for (const [id, was] of frameTexts) {
@@ -2020,7 +2032,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     // Newman projections find their bonds and viewing marks again by where they are drawn
     relinkNewman(doc);
-    fillAttachments(doc, undefined, new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), box: h.box }])));
+    // (a caption without a saved box measured as laid out, its whole box nearest its structure: #573)
+    fillAttachments(doc, plainMeasure(doc), new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), box: h.box }])));
     readGroups();
     if ((pg && kids(pg).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STACK_TAG)) || shapeOverStructure()) readStack();
   });
@@ -2498,7 +2511,9 @@ export function orbitalTag(json: string | null | undefined): OrbitalTag | undefi
     const v = JSON.parse(json ?? '') as Partial<OrbitalTag>;
     if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
     const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
-    return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part };
+    // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
+    const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
+    return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
   } catch { return undefined; }
 }
 /** The tag on a reaction step listing the captions written inside a catalytic cycle (its step names). */

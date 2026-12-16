@@ -355,6 +355,16 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
     }));
     if (wedgeNear || (told && /^(?:[RS]a|[PM])$/.test(told))) return 'The group is one end of a stereo axis (atropisomer) shown by wedges, and a label can\'t keep it. Contracting it would lose it: keep the group drawn out.';
   }
+  // a label in the group standing for a group with stereo marks in its SMILES (an abbreviation of
+  // the person's own, or a contracted label's group, with @ or / and \\): graphSmiles writes no
+  // stereo, so the new label would lose its R/S or E/Z (coordinators #795)
+  for (const id of set) {
+    const a = doc.atoms.get(id)!;
+    if (!a.label) continue;
+    const ext = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
+    const lg = atomLabelGraph(a, ext);
+    if (lg?.atoms.some((x) => x.chiral || x.dbl?.length)) return `The label “${a.label}” in the group has stereochemistry (R/S or E/Z) from its abbreviation, which a new label can't keep. Contracting it would lose it: keep the group drawn out.`;
+  }
   // ring-fusion hydrogens shown as a dot or a dash (cis- or trans-decalin): the label would lose them
   for (const id of set) if (doc.atoms.get(id)?.hDot) return 'The group has ring-fusion hydrogens (H-Dot or H-Dash), and a label can\'t keep their stereochemistry. Contracting it would lose them: keep the group drawn out.';
   const checked = new Set<number>();

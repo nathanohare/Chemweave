@@ -22,6 +22,7 @@ import { touchOn } from './touch-ui';
 import { placeTextMenu } from './text-menu';
 import { buildTextBar, type TextBar } from './text-bar';
 import { applyFormat } from '../text/format';
+import { copyWasRefused } from '../io/clipboard';
 
 /** What the editor needs from the drawing it sits on. */
 export interface EditorHost {
@@ -54,6 +55,8 @@ export interface EditorHost {
    * PowerPoint): no dashed box or width handle of the editor's own inside it.
    */
   framed?: boolean;
+  /** Say why Ctrl+V pasted nothing (the last copy was a drawing the browser would not put on the clipboard, so the text there is older). */
+  refused?(message: string): void;
 }
 
 /** A finished caption: the text and where it now starts. */
@@ -733,6 +736,9 @@ export class CaptionEditor {
     e.stopPropagation();
     const plain = this.plainPaste;
     this.plainPaste = false;
+    // (after a drawing copied here that the browser would not put on the clipboard, the text still there is
+    // from before the copy: never pasted, as Paste elsewhere refuses it; coordinators #1164, from #1126)
+    if (copyWasRefused()) { this.h.refused?.('There is no text to paste: the drawing copied last has none.'); return; }
     const data = e.clipboardData;
     if (!data) return;
     const html = plain ? '' : data.getData('text/html');
