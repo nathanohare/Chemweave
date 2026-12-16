@@ -10,6 +10,7 @@ import { compoundLabels } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile } from './molfile';
+import { flagOwners } from './chiral-flag';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -219,11 +220,15 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   const out = new Map<number, string>();
   // (numbered repeat groups drawn out, so CH3–[CH2]4–CH3 is keyed as hexane, never as the propane
   // drawn; one too large to draw out has no key, as its one unit would be another compound)
+  // (with the drawn and/or stereo groups and the Rac or Rel flag, so a racemate's key is not its
+  // enantiomer's: the engine's SMILES of it is a CXSMILES naming its group, &1)
+  // (whose structure each flag is beside, worked out once for them all, not again for each structure)
+  const owners = flagOwners(doc);
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
-    const ex = drawnOutMolfile(doc, f, { genericKeys });
+    const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners });
     if (ex.repeatLeft) continue;
     list.push(f);
     mols.push({ molblock: ex.molblock, map: ex.map });

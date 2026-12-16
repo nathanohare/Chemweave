@@ -68,7 +68,7 @@ import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, 
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
@@ -2513,7 +2513,7 @@ export class SiMode {
     const [r] = (() => { try { return compoundHrms(p, c, facts); } catch { return [null, '']; } })();
     if (r) {
       const mono = monoisotopic(r);
-      hrms = `${adductDisplay(partText((v.hrms as Json | undefined)?.adduct) || '[M+H]+')} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${r.ppm >= 0 ? '+' : '−'}${Math.abs(r.ppm).toFixed(1)} ppm)` : ''}`;
+      hrms = `${adductDisplay(hrmsAdduct((v.hrms as Json | undefined) ?? {}))} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${r.ppm >= 0 ? '+' : '−'}${Math.abs(r.ppm).toFixed(1)} ppm)` : ''}`;
     }
     return {
       tab, compoundId: c.id, project: p.title, section: (() => { try { return p.section(c.sectionId).name; } catch { return ''; } })(),
@@ -4260,7 +4260,7 @@ export class SiMode {
     // M is: only for a structure in pieces (a salt)
     const sel = calc.parentElement?.querySelector<HTMLSelectElement>('.si-species select');
     // (with the adduct: [M−Br]+ makes the automatic M the whole salt as drawn)
-    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '', adduct: value.adduct ?? '' }); } catch { return null; } })();
+    const auto = (() => { try { return hrmsSpecies(facts, { species: value.species ?? '', adduct: value.adduct ?? '', ionization: value.ionization ?? '' }); } catch { return null; } })();
     if (sel) {
       const cell = sel.closest<HTMLElement>('.si-species')!;
       cell.hidden = !auto?.choices;
@@ -4294,7 +4294,7 @@ export class SiMode {
     const [r, problem] = compoundHrms(p, c, facts);
     if (!r) { calc.textContent = problem || ''; calc.classList.toggle('bad', !!problem); return; }
     const mono = monoisotopic(r);
-    const adduct = partText(value.adduct) || '[M+H]+';
+    const adduct = hrmsAdduct(value);
     calc.replaceChildren();
     calc.append('Calcd for ', formulaNode(mono.formula));
     if (sp.manual) {
@@ -5266,7 +5266,7 @@ export class SiMode {
     let peaks: Peak[] | null = null;
     try {
       const sp = hrmsSpecies(this.factsOf(c), value);
-      peaks = sp ? hrmsCalc(sp.info, partText(value.adduct), '', hrmsTolerance(p.settings)).peaks : null;
+      peaks = sp ? hrmsCalc(sp.info, hrmsAdduct(value), '', hrmsTolerance(p.settings)).peaks : null;
     } catch (e) { if (!(e instanceof ChemError)) throw e; }
     if (!peaks?.length) return null;
     const reports = await Promise.all(items.map((i) => this.readReportFile(c, String(i.file))));
@@ -6043,6 +6043,18 @@ export class SiMode {
       wrap.append(cell);
     }
     body.append(wrap);
+    // (an HRMS adduct left empty is read by the ionization, EI as [M]+•: the empty box shows which, as typed now)
+    if (def.key === 'hrms') {
+      const ion = wrap.querySelector<HTMLInputElement>('[data-part="ionization"] input');
+      const adduct = wrap.querySelector<HTMLInputElement>('[data-part="adduct"] input');
+      if (ion && adduct) {
+        // (with raised charges, as the "Printed as" box shows them; a choice picked from the list too)
+        const auto = (): void => { adduct.placeholder = `auto: ${adductDisplay(hrmsAdduct({ ionization: ion.value, adduct: '' }))}`; };
+        auto();
+        ion.addEventListener('input', auto);
+        ion.addEventListener('change', auto);
+      }
+    }
     // a name filled in from PubChem says so, while it is unchanged
     const nv = valuesOf(c)[def.key];
     const from = def.key === 'name' && nv && typeof nv === 'object' && !Array.isArray(nv) ? (nv as Json).from_pubchem : null;

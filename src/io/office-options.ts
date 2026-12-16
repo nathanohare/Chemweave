@@ -111,6 +111,7 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
  */
 export async function drawingSmilesWith(d: Doc, molToSmiles: (molblock: string) => Promise<string | null>): Promise<string | null> {
   if (!d.atoms.size) return null;
-  const { molblock, unknownLabels, repeatLeft } = drawnOutMolfile(d, d.atoms.keys(), { species: allSpecies(d) });
+  // (with its and/or stereo groups and Rac or Rel flag: a racemate's alt text is not one enantiomer's)
+  const { molblock, unknownLabels, repeatLeft } = drawnOutMolfile(d, d.atoms.keys(), { species: allSpecies(d), enhanced: true });
   return unknownLabels.length || repeatLeft ? null : molToSmiles(molblock);
 }

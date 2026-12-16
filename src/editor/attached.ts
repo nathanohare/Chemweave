@@ -12,6 +12,7 @@ import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
 import { defaultDescriptors } from '../chem/analysis-prefs';
+import { flagsByAtom } from '../chem/chiral-flag';
 
 /** The name of the tag that saves a caption's tie in a CDXML file. */
 export const ATTACH_TAG = 'Chem Illustrator attached';
@@ -553,6 +554,23 @@ export function weighInputs(doc: Doc, atoms: Set<number>, m?: Measure, groups: R
   const f = new Set(atoms);
   for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
   return { atoms: f, ions: groupedIons(doc, f, m), groups };
+}
+
+/**
+ * A structure as Structure to Name names it, so one edited while its name is worked out doesn't
+ * get the old name: its atoms and bonds and its stereochemistry with the counterions drawn and
+ * grouped with it (weighInputs), the text of the ion text boxes grouped with it, each atom's and/or
+ * stereo group and the chiral flag of each of its structures (Rac, Rel, Abs), which the name says
+ * too (rac-, rel-). Where it is isn't part of it.
+ */
+export function nameSig(doc: Doc, atoms: Set<number>, m?: Measure): string {
+  const w = weighInputs(doc, atoms, m);
+  const enh = [...w.atoms].sort((a, b) => a - b).flatMap((id) => {
+    const e = doc.atoms.get(id)?.enhStereo;
+    return e ? [`${id}:${e.type}${e.group ?? ''}`] : [];
+  });
+  const flags = [...new Set([...flagsByAtom(doc, w.atoms).values()].map((x) => `${x.frag}:${x.flag}`))].sort();
+  return [drawnGraphSig(doc, w.atoms), stereoSig(doc, w.atoms), ...w.ions.map((c) => `ion:${chemText(c.runs)}`).sort(), `enh:${enh.join(',')}`, `flags:${flags.join(',')}`].join('/');
 }
 
 /** Does a descriptor caption show the structure's name (its own choice, or Settings ▸ Analysis for new ones)? */

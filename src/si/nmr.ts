@@ -18,8 +18,8 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { HEADER, frequencyWritten, withoutFrequencies } from '../chem/nmr/frequency';
-import { headerSolventOf } from '../chem/nmr/known-peaks';
+import { reportFrequency, reportHeader, withoutFrequencies } from '../chem/nmr/frequency';
+import { reportSolvent } from '../chem/nmr/known-peaks';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
@@ -108,9 +108,10 @@ export const integration = (p: Peak): number | null => peakCount(p.details, 'H')
 
 const num = (t: string): number => Number(t.replace('−', '-'));
 
-/** The spectrometer frequency a report gives ("400 MHz"), or null. */
+/** The spectrometer frequency a report gives ("400 MHz"), or null: its header's, else one written before the
+ *  first shift, never a later one ("(cf. lit. 300 MHz, acetone)"). */
 export function frequency(text: string): number | null {
-  const f = frequencyWritten(text);
+  const f = reportFrequency(text);
   return f === null ? null : Number(f);
 }
 
@@ -118,15 +119,25 @@ export function frequency(text: string): number | null {
  *  Check NMR Data reads it, plain names too) first, else the first one named anywhere in the text. */
 export const solventOf = (text: string): string => headerSolvent(text)?.name ?? findSolvent(text)?.name ?? '';
 
-/** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", with the note
- *  for a name that leaves out the deuteration of acetone or gives methanol one D (the maintainer's
- *  decision, 2026-12); null when the header names none. The plain names (chloroform, benzene) read
- *  as their deuterated solvent only here, where the header names the solvent: elsewhere in a report
- *  acetone or benzene is more likely an impurity. */
-export function headerSolvent(text: string): { name: string; note: string | null } | null {
-  const head = HEADER.exec(plainChars(text));
-  const found = head ? headerSolventOf(head[1], head[3]) : null;
-  return found ? { name: found.solvent, note: found.note } : null;
+/** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", read as Check NMR Data
+ *  reads it (`reportSolvent`: only the header before the first shift, or a solvent on its own before it): `name`,
+ *  the deuterated solvent's usual name; `written`, the solvent as the author wrote it; `plain`, whether the
+ *  deuteration was left out or wrong, so `name` is the reading; and the note for a name that leaves out the
+ *  deuteration of acetone or gives methanol one D (the maintainer's decision, 2026-12); null when the header
+ *  names none. The plain names (chloroform, benzene) read as their deuterated solvent only here, where the
+ *  header names the solvent: elsewhere in a report acetone or benzene is more likely an impurity. */
+export function headerSolvent(text: string): { name: string; written: string; plain: boolean; note: string | null } | null {
+  const found = reportSolvent(plainChars(text));
+  return found ? { name: found.solvent, written: found.written, plain: found.plain, note: found.note } : null;
+}
+/** The first part of the report's header that is none of its frequency, shift unit or temperature, as written
+ *  ("CHCl3" in "(61 MHz, CHCl3)"), whether it is a known solvent or not; '' when there is none. For a report
+ *  of a nucleus run in a protiated solvent, whose solvent is not read as a deuterated one. */
+export function headerWritten(text: string): string {
+  const head = reportHeader(plainChars(text));
+  if (!head) return '';
+  const part = `${head.before},${head.after}`.split(/[,;]/).map((x) => x.trim().replace(/^[\s:.=]+|[\s:.=]+$/g, '')).find((x) => x && !/^(?:δ|𝛿|ppm|δ\s*\/?\s*ppm|[-+]?\d+(?:[.,]\d+)?\s*(?:°\s*[CK]|K))$/i.test(x) && !/NMR/i.test(x));
+  return part ?? '';
 }
 /** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
 export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;

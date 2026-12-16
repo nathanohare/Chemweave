@@ -79,13 +79,13 @@ describe('names, alt text and compound keys draw numbered repeat groups out', ()
     const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8').replace(/\r\n/g, '\n');
     const body = (start: string, end: string) => { const i = main.indexOf(start); expect(i).toBeGreaterThan(-1); return main.slice(i, main.indexOf(end, i)); };
     const toName = body('async function structureToName(', 'todo.push(');
-    expect(toName).toMatch(/drawnOutMolfile\(doc, f\)/);
+    expect(toName).toMatch(/drawnOutMolfile\(doc, salt\.atoms, \{ species: placeSpecies\(doc, salt\.ions, m0\), enhanced: true \}\)/);
     expect(toName).toMatch(/ex\.repeatLeft\) \{ unreadable = REPEAT_LEFT_NAME/);
     const assistant = body('const smilesOf = async (atoms: Set<number>)', '};');
-    expect(assistant).toMatch(/drawnOutMolfile\(doc, atoms\)/);
+    expect(assistant).toMatch(/drawnOutMolfile\(doc, atoms, \{ enhanced: true \}\)/);
     expect(assistant).toMatch(/ex\.repeatLeft \? null/);
     const find = body('toSmiles: async (text) => {', 'deps: {');
-    expect(find).toMatch(/drawnOutMolfile\(d, d\.atoms\.keys\(\)\)/);
+    expect(find).toMatch(/drawnOutMolfile\(d, d\.atoms\.keys\(\), \{ enhanced: true \}\)/);
     expect(find).toMatch(/repeatLeft\) return \{ error: REPEAT_LEFT_SMILES \}/);
     expect(main).toMatch(/smiles: async \(mol\) => \(keptNumberedLeft\(mol, siStyleNow\(\)\) \? null : chem\.molToSmiles/);
     expect(body('nameStructure: async (kept) => {', 'engineMolfileOf(kept')).toMatch(/keptNumberedLeft\(kept, siStyleNow\(\)\)\) return \{ ok: false, message: REPEAT_LEFT_NAME \}/);

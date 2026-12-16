@@ -387,7 +387,8 @@ export class Sketcher {
     // a straight stroke is a bond (or a minus, when small), never a letter on an atom
     if (k.kind === 'line' && k.vertices.length <= 2) return false;
     if (startsOnAtom && k.kind === 'line') return false;
-    return !!nearestAtom(this.h.doc, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, 0.45 * L);
+    // (an atom of a locked figure counts too: the letter then reaches letters(), which refuses it, rather than being drawn as a ring or chain)
+    return !!nearestDrawn(this.h.doc, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, 0.45 * L);
   }
 
   /** Read the letters waiting now. */

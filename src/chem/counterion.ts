@@ -27,16 +27,24 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
   const mine = box(id);
   const reach = doc.style.bondLength * 2.5;
   const gap = (p: { x: number; y: number }) => Math.hypot(Math.max(mine.x1 - p.x, 0, p.x - mine.x2), Math.max(mine.y1 - p.y, 0, p.y - mine.y2));
-  // (the charge of a group, atoms and text boxes together: what a partner in it has been given already)
+  // (the charge of a whole group, atoms and text boxes together, the hidden and locked members too: what a partner in it has been given already)
   const groupCharge = (grp: number): number => {
     let q = 0;
-    for (const a of doc.atoms.values()) if (a.grp === grp && !gone(a)) q += ionCharge(a);
-    for (const o of doc.captions.values()) if (o.grp === grp && (o.id === id || !goneText(o))) q += chargeOf(o.id) ?? 0;
+    for (const a of doc.atoms.values()) if (a.grp === grp) q += ionCharge(a);
+    for (const o of doc.captions.values()) if (o.grp === grp) q += chargeOf(o.id) ?? 0;
     return q;
   };
+  // (a group with a hidden or locked member is left alone: grouping again would rewrite that member's group)
+  const groupHeld = (grp: number): boolean => {
+    for (const a of doc.atoms.values()) if (a.grp === grp && gone(a)) return true;
+    for (const o of doc.captions.values()) if (o.grp === grp && o.id !== id && goneText(o)) return true;
+    return false;
+  };
+  if (c.grp !== undefined && groupHeld(c.grp)) return null;
   // (an ion in a salt that is balanced already is not paired again: its group has to still hold a charge of its own sign)
   if (c.grp !== undefined && groupCharge(c.grp) * charge <= 0) return null;
-  const needs = (grp: number | undefined): boolean => grp === undefined || grp === c.grp || groupCharge(grp) * charge < 0;
+  // (a partner in a group of its own: not this ion's own group, which is already one with it, and one still short of a charge of this ion's sign)
+  const needs = (grp: number | undefined): boolean => grp === undefined || (grp !== c.grp && !groupHeld(grp) && groupCharge(grp) * charge < 0);
   let best: { d: number; atoms: number[]; caption?: number } | null = null;
   const seen = new Set<number>();
   for (const a of doc.atomsNear({ x: (mine.x1 + mine.x2) / 2, y: (mine.y1 + mine.y2) / 2 }, reach + Math.hypot(mine.x2 - mine.x1, mine.y2 - mine.y1) / 2)) {
@@ -51,7 +59,8 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
       d = Math.min(d, gap(at));
     }
     if (hidden || q * charge >= 0 || d > reach || (best && d >= best.d)) continue;
-    if (!needs(doc.atoms.get(a.id)?.grp)) continue;
+    // (the group of the whole structure: an atom added after grouping has none of its own, so any member's is read)
+    if (![...f].every((x) => needs(doc.atoms.get(x)?.grp))) continue;
     best = { d, atoms: [...f] };
   }
   for (const o of doc.captions.values()) {

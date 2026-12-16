@@ -73,7 +73,7 @@ import { pageTotals, paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, NOTHING_TO_COPY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -86,7 +86,7 @@ import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
-import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
+import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
@@ -131,7 +131,7 @@ import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { withoutHidden } from './live/visible';
-import { drawnAtomIds, figureHeld } from './editor/frames';
+import { drawnAtomIds } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
@@ -316,7 +316,7 @@ import { canKeepHandles, forgetHandles, handleFor, isHandleEntry, keepHandle } f
 import { groupWarnings } from './ui/warning-groups';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
-import { StructureNamer, confirmedName, nameRuns, type NameTools } from './chem/namer';
+import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
@@ -368,7 +368,7 @@ import { StructurePictures } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
-import { labelTipBonds, starAtoms } from './chem/label-tip';
+import { labelTipBonds, labelTipJoins, starAtoms } from './chem/label-tip';
 import { structurePlace } from './sheet/layout';
 // sheet and document files' readers and writers load the first time one is opened or saved
 import type { SheetFileDeps } from './io/sheet-files';
@@ -1514,7 +1514,7 @@ function textSelected(): boolean {
 
 /** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
-  if (!editor.hasSelection()) { flash(WHY.copy); return Promise.resolve(); }
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
   return copyDrawing(doc, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
@@ -3832,7 +3832,13 @@ function nameOf(smiles: string, molblock: string): Promise<NameState> {
     let state: NameState;
     try {
       const r = await confirmedName(molblock, nameTools);
-      state = r.ok ? { kind: 'found', name: r.name } : { kind: 'none', message: r.message };
+      // (a racemate or a relative configuration, whose SMILES names its and/or group: rac- or rel-
+      // before the name of the enantiomer drawn, the name as it is for one that is its own mirror
+      // image, or no name when the groups can't be said so)
+      const named = r.ok ? await namedWithStereoGroups(r.name, smiles, nameTools) : null;
+      state = !r.ok ? { kind: 'none', message: r.message }
+        : named && 'name' in named ? { kind: 'found', name: named.name }
+        : { kind: 'none', message: named?.problem === 'mixed' ? 'The namer can\'t yet name a structure that has absolute stereocenters beside racemic or relative ones.' : 'The namer can\'t yet name this structure\'s racemic or relative stereocenters.' };
     } catch (e) {
       // the namer couldn't start: let the button try again
       nameStates.delete(smiles);
@@ -3870,14 +3876,26 @@ async function structureToName(): Promise<void> {
   const todo: { frag: Set<number>; smiles: string; molblock: string; sig: string }[] = [];
   let unreadable = '';
   const here = sameDrawing('The name');
-  // a structure as it is named: its atoms and what each is bonded to, and its stereochemistry (not
-  // where it is), so one edited while the name is worked out (an element changed, a methyl moved
-  // along the chain, a wedge flipped, a repeat group's count changed: [CH2]4 made 6) doesn't get the old name
-  const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}/${repeatGroups(doc).filter((g) => g.inner.some((id) => f.has(id))).map((g) => `${g.text}:${g.inner.join(',')}`).sort().join(';')}`;
+  // a structure as it is named (nameSig: its atoms, bonds and stereochemistry with its grouped
+  // counterions, their text, its stereo groups and chiral flag; not where it is), so one edited while
+  // the name is worked out (an element changed, a wedge flipped, a counterion retyped, a Rac flag
+  // made Abs) doesn't get the old name
+  // (and its repeat groups' text, so a count changed, [CH2]4 made 6, doesn't get the old name either)
+  const sigOf = (f: Set<number>) => `${nameSig(doc, f, editor.measure())}/${repeatGroups(doc).filter((g) => g.inner.some((id) => f.has(id))).map((g) => `${g.text}:${g.inner.join(',')}`).sort().join(';')}`;
+  const m0 = editor.measure();
+  // (atoms already named as part of an earlier chosen structure's salt: a cation and its grouped
+  // anion both chosen get one name, under the first)
+  const named = new Set<number>();
   for (const f of frags) {
+    if ([...f].some((id) => named.has(id))) continue;
+    // (named as the Analysis panel weighs it: with the counterions drawn or typed as text and grouped
+    // with it, so a salt isn't named as its cation, and its and/or stereo groups and Rac or Rel flag,
+    // so a racemate isn't named as one enantiomer: nameOf gives it its rac- or rel-)
+    const salt = weighInputs(doc, f, m0);
+    for (const id of salt.atoms) named.add(id);
     const sig = sigOf(f);
     // (numbered repeat groups drawn out: CH3–[CH2]4–CH3 is named hexane, not the propane drawn)
-    const ex = drawnOutMolfile(doc, f);
+    const ex = drawnOutMolfile(doc, salt.atoms, { species: placeSpecies(doc, salt.ions, m0), enhanced: true });
     if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; continue; }
     if (ex.repeatLeft) { unreadable = REPEAT_LEFT_NAME; continue; }
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });
@@ -4152,7 +4170,11 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
   if (cmd === 'close-split') return ws.split ? null : 'No split screen: drag a tab down into the window to show it beside the tab you are working on.';
   const mode = menuMode();
   if (mode === 'sheet') return sheetMode?.cannotRun(cmd, lazy);
-  if (mode === 'drawing' || mode === 'slides' || mode === 'design') return whyDrawingCannotRun(cmd, lazy);
+  if (mode === 'drawing' || mode === 'slides' || mode === 'design') {
+    const why = whyDrawingCannotRun(cmd, lazy);
+    // (the menu's tooltip gives the reason the click does: Lock Structures, not what is missing)
+    return why && editor.structuresLocked && lockedCommand(cmd) ? LOCKED_WHY : why;
+  }
   return undefined;
 }
 
@@ -4243,7 +4265,8 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
   const smilesOf = async (atoms: Set<number>): Promise<string | null> => {
     // (numbered repeat groups drawn out; one too large to draw out is left out, as Copy as SMILES gives none)
-    const ex = drawnOutMolfile(doc, atoms);
+    // (with its and/or stereo groups and Rac or Rel flag: a racemate is sent as one, &1, not as an enantiomer)
+    const ex = drawnOutMolfile(doc, atoms, { enhanced: true });
     return ex.generic.length || ex.repeatLeft ? null : chem.molToSmiles(ex.molblock).catch(() => null);
   };
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
@@ -4413,8 +4436,10 @@ const liveHost: LiveHost = {
     // (what the person hid in the Selection Pane or Layers panel is not sent)
     const cdxml = writeCdxml(withoutHidden(d), { name: t.name, textMeasure: measureText });
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
-    // (numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
-    const mols = d === doc && t === focusTab() && editor.sel.atoms.size ? chosenStructures().map((f) => drawnOutMolfile(doc, f)).filter((ex) => !ex.generic.length && !ex.repeatLeft).map((ex) => ex.molblock) : [];
+    // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either;
+    // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
+    const shown = d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
+    const mols = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size).map((f) => drawnOutMolfile(shown, f, { enhanced: true })).filter((ex) => !ex.generic.length && !ex.repeatLeft).map((ex) => ex.molblock) : [];
     const selected: string[] = [];
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
@@ -4755,6 +4780,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     // dragging it move all of it (review F020)
     selectPastedReaction(made, caps, arrows);
     await keepPasteInside();
+    if (editor.structuresLocked) flash('Reaction pasted as it came: Lock Structures is on, so it was not tidied.', 6000);
   } catch (err) {
     // (a paste that failed half-way is taken back whole: Doc.edit keeps what was done before a throw)
     if (!placed && doc.topStep !== stepBefore) {
@@ -4883,6 +4909,8 @@ async function smartClean(): Promise<void> {
   const s = editor.sel;
   const arrows = [...s.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r);
   if (arrows.length && !s.atoms.size && !s.captions.size && !s.shapes.size && arrows.every((r) => isCurved(r) && !r.step)) { COMMANDS['clean-up-arrow'](); return; }
+  // (a scheme, or a structure with an arrow beside it, is structures: Lock Structures leaves them as they are, and says so)
+  if (editor.structuresLocked && !s.atoms.size) { flash(LOCKED_WHY, 6000); return; }
   if (!editor.schemeInContext()) { await cleanUpStructures(); return; }
   const here = sameDrawing('The clean-up', 'done');
   const seeds = await engineLayouts();
@@ -5157,8 +5185,7 @@ function groupCounterion(id: number, charge: number): void {
   const m = editor.measure();
   const best = counterionPartner(doc, id, charge, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null, () => !editor.structuresLocked);
   if (!best) return;
-  const other = best.caption !== undefined ? doc.captions.get(best.caption)?.grp : doc.atoms.get(best.atoms[0])?.grp;
-  if (other !== undefined && other === c.grp) return;
+  if (c.grp !== undefined && (best.caption !== undefined ? doc.captions.get(best.caption)?.grp === c.grp : best.atoms.some((x) => doc.atoms.get(x)?.grp === c.grp))) return;
   const sel = { atoms: new Set(best.atoms), bonds: new Set<number>(), captions: new Set([id, ...(best.caption !== undefined ? [best.caption] : [])]), arrows: new Set<number>(), shapes: new Set<number>() };
   doc.edit('Group Salt', () => groupSelection(doc, sel));
   editor.changed();
@@ -5723,7 +5750,7 @@ function copyMolfile(): Promise<void> {
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds, as chemistryInSelection)
   const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : drawnAtomIds(doc)))];
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
-  if (!atoms.length) { flash(WHY.copy); return Promise.resolve(); }
+  if (!atoms.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
   const ex = molfileToSave(doc, atoms);
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
@@ -5731,26 +5758,26 @@ function copyMolfile(): Promise<void> {
 
 /** Copy the selection as CDXML text, for pasting into a text editor or script (nothing when nothing is selected). */
 function copyCdxmlText(): Promise<void> | void {
-  if (!editor.hasSelection()) { flash(WHY.copy); return; }
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
   // (with something selected, never null)
   const sel = chemistrySelection(doc, editor.sel, true)!;
   const part = embedDrawingOf(doc, sel);
-  if (isEmpty(part)) { flash(WHY.copy); return; }
+  if (isEmpty(part)) { flash(NOTHING_TO_COPY); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
 
 /** Copy the selection as an SVG picture: structures, shapes, diagrams and pictures alike (nothing when nothing is selected). */
 async function copySvgOfSelection(): Promise<void> {
-  if (!editor.hasSelection()) { flash(WHY.copy); return; }
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   const sel = editor.sel;
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
   const inside = keepDrawingInPictures ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
   const got = await drawingSvgToShare(doc, sel);
-  if (!got) { flash(WHY.copy); return; }
+  if (!got) { flash(NOTHING_TO_COPY); return; }
   if (!got.svg) { flash(SVG_NOT_READ, 8000); return; }
   let svg = got.svg;
   if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
@@ -8975,8 +9002,9 @@ const findHost = {
     // (said above the Find in Files window, never under its backdrop)
     if (r.notes.length) noteOnTop('Note: ' + r.notes.join(' '));
     const d = structureDoc(r.contents, ACS_1996);
-    // (numbered repeat groups drawn out, as every SMILES is made)
-    const ex = drawnOutMolfile(d, d.atoms.keys());
+    // (numbered repeat groups drawn out, as every SMILES is made; as the files' structures are
+    // written (saltMolfile): its and/or stereo groups too, so a typed racemate finds racemates)
+    const ex = drawnOutMolfile(d, d.atoms.keys(), { enhanced: true });
     if (ex.repeatLeft) return { error: REPEAT_LEFT_SMILES };
     const [w] = await weighMolfiles([ex.molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
@@ -11362,7 +11390,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out, and nothing is copied
     // when nothing is shown)
     const shown = withoutHidden(d);
-    if (isEmpty(shown)) { flash(WHY.copy); return; }
+    if (isEmpty(shown)) { flash(NOTHING_TO_COPY); return; }
     return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {
@@ -13273,7 +13301,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out, and nothing is copied
     // when nothing is shown)
     const shown = withoutHidden(d);
-    if (isEmpty(shown)) { flash(WHY.copy); return; }
+    if (isEmpty(shown)) { flash(NOTHING_TO_COPY); return; }
     return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {
@@ -13445,8 +13473,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       else if (sel.captions.size) editor.reveal('caption', [...sel.captions][0]);
       else if (!sel.shapes.size && !sel.arrows.size) {
         // (nothing picked because what is there is held: Lock Structures, a locked or hidden figure, a hidden ChemDraw object)
-        const held = editor.structuresLocked || figureHeld(doc).locked.atoms.size > 0 || drawnAtomIds(doc).length < doc.atoms.size;
-        flash(held ? 'That is in structures that are locked or hidden: unlock or show them to change it.' : 'That is part of a picture, chart or table: change it there.');
+        flash(editor.touchesHeld(where) ? 'That is in structures that are locked or hidden: unlock or show them to change it.' : 'That is part of a picture, chart or table: change it there.');
       }
     },
     fix: (issue, r) => {
@@ -13614,6 +13641,14 @@ async function compareSlides(): Promise<void> {
   flash((n ? `${n} change${n === 1 ? '' : 's'} from ${name} to review.` : `${name} has the same slides as this deck.`) + (readNotes.length ? ` ${name}: ${readNotes.join(' ')}` : ''), readNotes.length ? 8000 : undefined);
 }
 
+/** Does this command, run now, work on structures that Lock Structures holds (with nothing of them selected: none can be)? */
+function lockedCommand(name: string): boolean {
+  if (name === 'clean-up-reaction' || name === 'clean-up-reaction-orient') return true;
+  if (editor.sel.atoms.size) return false;
+  if (name === 'smart-clean') return !editor.hasSelection();
+  return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like' || name === 'next-structure' || name === 'prev-structure';
+}
+
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
 /**
  * Run a command by its id (menus, the ribbon, keys, Search). While Developer ▸ Command Log is open,
@@ -13726,6 +13761,8 @@ function runCommand(name: string): boolean {
   if (name.startsWith('new-slide-layout-') && ws.active.mode === 'slides') { newSlide(name.slice('new-slide-layout-'.length)); return true; }
   const run = COMMANDS[name];
   if (!run) return false;
+  // Lock Structures leaves every structure as it is: a command that would work on them says so, before its own reason
+  if (editor.structuresLocked && lockedCommand(name)) { flash(LOCKED_WHY, 6000); return true; }
   // a command that cannot run now says why (the reason its greyed menu item and button show)
   const why = whyCannotRun(name);
   if (why) { flash(why, 6000); return true; }
@@ -19502,7 +19539,8 @@ function groupTipTarget(e: PointerEvent) {
   // only on the label's letters, so the tooltip goes as soon as the pointer is off them
   const pad = 2 / Math.max(1e-6, renderer.view.scale);
   if (!renderer.atomInfo(d, a).boxes.some((b) => p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad)) return null;
-  return { label: a.label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), x: e.clientX, y: e.clientY };
+  const joins = labelTipJoins(d, a);
+  return { label: a.label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), x: e.clientX, y: e.clientY };
 }
 // the editor reads the pointer first (its listeners were added first), so its hover is up to date
 renderer.overlay.addEventListener('pointermove', (e) => labelTips.over(groupTipTarget(e)));

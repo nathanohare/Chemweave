@@ -6,8 +6,8 @@
 import { charBefore, guarded } from '../../regex-behind';
 import { multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
-import { headerSolventOf } from './known-peaks';
-import { HEADER, withoutFrequencies, withoutFrequencyBrackets } from './frequency';
+import { reportSolvent } from './known-peaks';
+import { reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets } from './frequency';
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
 const LATER_HZ = guarded(/(?:^|,)\s*(\d+(?:[.,]\d+)?)\s*[Hh][Zz]/g, (m, t) => m[0][0] !== ',' || !/\d/.test(charBefore(t, m.index)));
@@ -225,26 +225,27 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // header: (400 MHz, CDCl3)
   // (one level of brackets inside it: (400 MHz, (CD3)2SO))
   // (a frequency with decimals, 125.75 MHz or with a decimal comma 125,75 MHz, is read whole)
-  const head = HEADER.exec(text);
-  if (head) {
-    out.sf = Number(head[2].replace(',', '.'));
-    const sol = /(CDCl3|CD2Cl2|DMSO-d6|\(CD3\)2SO|\[D6\]DMSO|\[D6\]acetone|\[D4\]methanol|\[D6\]benzene|\[D3\]acetonitrile|\[D8\]THF|\[D8\]toluene|\[D5\]pyridine|CD3OD|methanol-d4|acetone-d6|\(CD3\)2CO|C6D6|benzene-d6|CD3CN|acetonitrile-d3|D2O|THF-d8|toluene-d8|pyridine-d5)/i.exec(head[1] + head[3]);
+  const head = reportHeader(text);
+  // (its header's frequency, else one written before the first shift; never a later one, "cf. lit. 300 MHz")
+  const freq = reportFrequency(text);
+  if (freq) out.sf = Number(freq);
+  // (the solvent as the SI Project reads it, reportSolvent: a part of the header naming one as the
+  // Knowledge Base and known peaks do, chloroform-d, MeOD, dimethyl sulfoxide-d6, deuterium oxide, C5D5N;
+  // a plain name, chloroform or benzene, is the fully deuterated solvent here, where the header names
+  // the solvent, and plain acetone and methanol-d say so in a note; with no bracketed header, a solvent
+  // on its own before the first δ)
+  const named = reportSolvent(text);
+  if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
+  else if (head) {
+    // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O")
+    const sol = /(CDCl3|CD2Cl2|DMSO-d6|\(CD3\)2SO|\[D6\]DMSO|\[D6\]acetone|\[D4\]methanol|\[D6\]benzene|\[D3\]acetonitrile|\[D8\]THF|\[D8\]toluene|\[D5\]pyridine|CD3OD|methanol-d4|acetone-d6|\(CD3\)2CO|C6D6|benzene-d6|CD3CN|acetonitrile-d3|D2O|THF-d8|toluene-d8|pyridine-d5)/i.exec(head.before + head.after);
     if (sol) out.solvent = normalizeSolvent(sol[1]);
-    // (else a part of the header naming one as the Knowledge Base and known peaks do: chloroform-d,
-    // MeOD, dimethyl sulfoxide-d6, deuterium oxide, C5D5N)
-    // (a plain name, chloroform or benzene, is the fully deuterated solvent here, where the header
-    // names the solvent; plain acetone and methanol-d say so in a note)
-    else {
-      const k = headerSolventOf(head[1], head[3]);
-      if (k) { out.solvent = k.solvent; if (k.note) out.solventNote = k.note; }
-    }
   }
-  let body = head ? text.slice(head.index + head[0].length) : text;
+  // (a header after the shifts, "δ 7.26 (s, 1H) (400 MHz, CDCl3)", is taken out of the text; the shifts stay)
+  let body = head && !head.late ? text.slice(head.index + head.length) : head ? text.slice(0, head.index) + ' ' + text.slice(head.index + head.length) : text;
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
   // (every one, and only a whole number: "128.45,100 MHz" is a shift and a 100 MHz)
-  if (!head) {
-    body = withoutFrequencies(body, (f) => { out.sf ??= f; });
-  }
+  if (!head || head.late) body = withoutFrequencies(body);
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.
   // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")
