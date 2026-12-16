@@ -1918,8 +1918,13 @@ class Reader {
    * so it is saved back under it (picture-parts.ts picturePart).
    */
   private mediaSrc(target: string, bytes: Uint8Array, mime: string): string {
-    return pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(target.split('.').pop()));
+    // (once for each file: a picture used on many slides or notes pages is one string, not one each)
+    const key = `${mime}|${target}`;
+    let src = this.mediaSrcs.get(key);
+    if (src === undefined) this.mediaSrcs.set(key, (src = pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(target.split('.').pop()))));
+    return src;
   }
+  private mediaSrcs = new Map<string, string>();
 
   /** The picture of a blipFill (a picture's, or a background's). */
   private blipImage(from: string, fill: Element): BlipImage | null {
@@ -2291,7 +2296,8 @@ class Reader {
       place = map;
       // its labels, lines and text grow or shrink with it, as PowerPoint showed the picture, as a
       // ChemDraw object's do (placeChemdraw); a drawing with no bonds keeps its sizes (coordinators #230)
-      const L = k !== 1 && Number.isFinite(k) && k > 0 ? typicalBondLength(src) : null;
+      // (a change of under 0.1 percent, which fitPasted leaves as it is, only moves it: coordinators #230 review)
+      const L = Math.abs(k - 1) >= 1e-3 && Number.isFinite(k) && k > 0 ? typicalBondLength(src) : null;
       if (L) {
         fitPasted(src, src.style, L * k);
         place = (p) => ({ x: nx + p.x - cx * k, y: ny + p.y - cy * k });

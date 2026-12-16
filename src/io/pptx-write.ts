@@ -658,6 +658,12 @@ export function sectionsXml(sections: SectionCount[] | undefined, n: number, mor
 /** A part in ppt/ as seen from another part in ppt/ or a folder in it. */
 const fromPpt = (from: string, path: string) => (from.split('/').length > 2 ? '../' : '') + path.slice(4);
 
+/**
+ * Kept XML with its relationships given again: each `__REL_n__` (pptx-read.ts) is a whole value of an
+ * attribute, inside a tag, so only those are replaced, never the same letters typed in a text box.
+ */
+const fillRels = (xml: string, rid: (n: number) => string) => xml.replace(/<[^<>]*>/g, (tag) => tag.replace(/="__REL_(\d+)__"/g, (_m, n: string) => `="${rid(Number(n))}"`));
+
 /** A turn as PowerPoint's xfrm keeps it (60000ths of a degree, clockwise), or nothing. */
 export const rotAttr = (deg: number | undefined): string => (deg ? ` rot="${Math.round((((deg % 360) + 360) % 360) * 60000)}"` : '');
 /** A design shape's or picture's flips, as a:xfrm's flipH and flipV. */
@@ -784,11 +790,13 @@ class Writer {
     // (placed by the one table, picture-parts.ts: a kind PowerPoint's usual list lacks (#701) keeps its
     // own extension, typed by an override of its own, so it can't retype the file's other parts)
     const place = picturePart(mime, ext, bytes) ?? { ext: 'img', type: 'application/octet-stream', byDefault: false };
-    let path = this.mediaFiles.find(bytes, place.ext);
+    // (the same bytes typed differently are two parts, each with its own type)
+    const key = `${place.ext}|${place.type}`;
+    let path = this.mediaFiles.find(bytes, key);
     if (!path) {
       path = `ppt/media/image${++this.media}.${place.ext}`;
       this.pkg.addPicture(path, bytes, place);
-      this.mediaFiles.note(bytes, place.ext, path);
+      this.mediaFiles.note(bytes, key, path);
     }
     return this.pkg.relate(from, type, fromPpt(from, path));
   }
@@ -1092,7 +1100,7 @@ class Writer {
     const renumber = new Map<string, number>();
     const pieces = layer.xml.map((x) => {
       let first = -1;
-      const out = x.replace(/__REL_(\d+)__/g, (_all, n: string) => rid[Number(n)] ?? '')
+      const out = fillRels(x, (n) => rid[n] ?? '')
         .replace(/(<(?:[\w-]+:)?cNvPr\b[^>]*?\sid=")(\d+)(")/g, (_all, a: string, old: string, b: string) => {
           const id = this.artId++;
           renumber.set(old, id);
@@ -1129,7 +1137,7 @@ class Writer {
     }
     const from = 'ppt/theme/theme1.xml';
     const rid = t.rels.map((r) => this.keptRel(from, r));
-    return HEAD + new XMLSerializer().serializeToString(doc.documentElement).replace(/__REL_(\d+)__/g, (_all, n: string) => rid[Number(n)] ?? '');
+    return HEAD + fillRels(new XMLSerializer().serializeToString(doc.documentElement), (n) => rid[n] ?? '');
   }
 
   /** A kept part's relationship made again from `from`: its picture in ppt/media, or its link. */
@@ -2118,7 +2126,7 @@ class Writer {
   private notesSlide(text: string, path: string, kept?: NotesKept, look?: NotesLook): string {
     // (PowerPoint's own, with its formatting, while neither the text nor its bold, italic and
     // underlined words were changed here: coordinators #231)
-    const body = kept && kept.text === text && kept.xml && (kept.look === undefined || kept.look === notesLookKey(text, look)) ? kept.xml.replace(/__REL_(\d+)__/g, (_m, n: string) => (kept.rels[Number(n)] ? this.keptRel(path, kept.rels[Number(n)]) : '')) : null;
+    const body = kept && kept.text === text && kept.xml && (kept.look === undefined || kept.look === notesLookKey(text, look)) ? fillRels(kept.xml, (n) => (kept.rels[n] ? this.keptRel(path, kept.rels[n]) : '')) : null;
     const paras = notesParagraphs(text, look).map((p) => {
       const pPr = p.bullet ? '<a:pPr marL="171450" indent="-171450"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>' : '';
       const runs = p.runs.map((r) => {
@@ -2132,8 +2140,7 @@ class Writer {
     // and endCxn name them by id; one to anything else, such as a placeholder, comes off)
     let nextId = 4;
     const ids = new Map<string, number>();
-    const renumbered = (kept?.shapes ?? []).map((k) => k.xml
-      .replace(/__REL_(\d+)__/g, (_m, n: string) => (k.rels[Number(n)] ? this.keptRel(path, k.rels[Number(n)]) : ''))
+    const renumbered = (kept?.shapes ?? []).map((k) => fillRels(k.xml, (n) => (k.rels[n] ? this.keptRel(path, k.rels[n]) : ''))
       .replace(/(<(?:[\w.-]+:)?cNvPr\b[^>]*?\sid=")(\d+)"/g, (_m, head: string, was: string) => {
         const now = nextId++;
         if (!ids.has(was)) ids.set(was, now);

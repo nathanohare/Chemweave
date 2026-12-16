@@ -575,3 +575,51 @@ describe('review 2: a sheet picture of a kind no page shows (#701)', () => {
     expect(objectSvg(p)).toContain(`<image href="${p.src}"`);
   });
 });
+
+describe('review 3: outside review', () => {
+  // HD Photo-like bytes of no kind read here (as above)
+  const ODD = new Uint8Array([0x49, 0x49, 0xbc, 0x01, 8, 0, 0, 0]);
+
+  it('keeps the same bytes typed two ways as two parts, each with its own type', async () => {
+    const typed = readPptx(deck({ pic: { ext: 'jxl', mime: 'image/x-foo', bytes: ODD } }));
+    const plain = readPptx(deck({ pic: { ext: 'jxl', mime: null, bytes: ODD } }));
+    const slides = [docOf(typed), docOf(plain)].map((doc) => ({ layout: typed.slides[0].layout, doc, notes: '' }));
+    const files = unzipSync(await writePptx({ size: typed.size, master: typed.master, slides } as DeckData, opts));
+    const media = Object.keys(files).filter((k) => k.startsWith('ppt/media/') && k.endsWith('.jxl')).sort();
+    expect(media.length).toBe(2);
+    const types = strFromU8(files['[Content_Types].xml']);
+    expect(media.map((p) => [...types.matchAll(/<Override PartName="\/([^"]+)" ContentType="([^"]+)"\/>/g)].find((m) => m[1] === p)?.[2]).sort()).toEqual(['application/octet-stream', 'image/x-foo']);
+  });
+
+  it('keeps "__REL_0__" typed in a notes page\'s text box as it is', async () => {
+    const box = '<p:sp><p:nvSpPr><p:cNvPr id="5" name="TextBox 4"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>See __REL_0__ and r:embed="__REL_0__"</a:t></a:r></a:p></p:txBody></p:sp>';
+    const got = readPptx(deck({ notes: 'Mention the yield.', notesShapes: (rid) => picXml(4, rid) + box }));
+    const notes = strFromU8((await resave(got))['ppt/notesSlides/notesSlide1.xml']);
+    expect(notes).toContain('See __REL_0__ and r:embed="__REL_0__"');
+    // (the picture still names its file)
+    expect(/<a:blip r:embed="(rId\d+)"/.exec(notes)?.[1]).toBeTruthy();
+  });
+
+  it('places a structure picture resized by under 0.1 percent on one axis where PowerPoint showed it', async () => {
+    // methanol, C-O (textbook)
+    const d = new Doc();
+    d.edit('make', () => { const c = d.addAtom(100, 100), o = d.addAtom(130, 100, 8); d.addBond(c.id, o.id); });
+    const master = Deck.blank(new Doc()).master;
+    const files = unzipSync(await writePptx({ size: { w: 960, h: 540 }, master, slides: [{ layout: 'blank', doc: d, notes: '' }] } as DeckData, opts));
+    const path = Object.keys(files).find((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))!;
+    const xml = strFromU8(files[path]);
+    const frame = /<p:pic>[\s\S]*?<a:off x="(\d+)" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(xml)!.slice(1).map(Number);
+    // wider by 2 percent, taller by 0.05 percent, about its top left corner: k = 1.0005
+    const [cx, cy] = [Math.round(frame[2] * 1.02), Math.round(frame[3] * 1.0005)];
+    const k = Math.min(cx / frame[2], cy / frame[3]);
+    const big = xml.replace(/(<p:pic>[\s\S]*?<a:ext cx=")(\d+)(" cy=")(\d+)"/, (_m, a: string, _x: string, b: string) => `${a}${cx}${b}${cy}"`);
+    const same = readPptx(zipSync(files)), got = readPptx(zipSync({ ...files, [path]: strToU8(big) }));
+    // every atom as far from the picture's middle as before, times k (EMU to points: 12700)
+    const mid0 = { x: (frame[0] + frame[2] / 2) / E, y: (frame[1] + frame[3] / 2) / E }, mid = { x: (frame[0] + cx / 2) / E, y: (frame[1] + cy / 2) / E };
+    same.slides[0].contents.atoms.forEach((a0, i) => {
+      const a = got.slides[0].contents.atoms[i];
+      expect(a.x - mid.x).toBeCloseTo((a0.x - mid0.x) * k, 3);
+      expect(a.y - mid.y).toBeCloseTo((a0.y - mid0.y) * k, 3);
+    });
+  });
+});
