@@ -69,6 +69,35 @@ describe('a density written in kg/m^3', () => {
   });
 });
 
+describe('a density\'s unit in brackets, then more', () => {
+  // (1 kg/m³ = 0.001 g/mL; 1 g/cm³ = 1 g/mL: BIPM, The International System of Units, 9th ed., 2019, table 8)
+  it('leaves a vapor\'s density tagged after its bracketed unit alone', () => {
+    for (const t of ['105 (kg/m³) (vapor)', '105 (kg/m3) (gas)']) {
+      expect(readDensity([t]), t).toBeNull();
+      expect(densityCell(t)?.value ?? null, t).toBeNull();
+    }
+    // (the liquid's is still read, and another value's tag after a comma is not this one's)
+    expect(readDensity(['1050 (kg/m3) (liquid)'])).toBeCloseTo(1.05, 9);
+  });
+  it('reads a low density written in g/mL as such', () => {
+    expect(readDensity(['0.125 (g/mL)'])).toBeCloseTo(0.125, 9);
+    expect(readDensity(['0.125 g/mL'])).toBeCloseTo(0.125, 9);
+    // (a number with no unit at all still needs to be above 0.3)
+    expect(readDensity(['0.125'])).toBeNull();
+  });
+  it('reads cm^-3 as cm³', () => {
+    for (const t of ['1.2 (mg cm^-3)', '1.2 (mg cm^−3)']) {
+      expect(readDensity([t]), t).toBeNull();
+      expect(densityCell(t)?.value ?? null, t).toBeNull();
+    }
+    expect(readDensity(['1.2 (g cm^-3)'])).toBeCloseTo(1.2, 9);
+    expect(densityCell('1.2 (g cm^-3)')?.value).toBeCloseTo(1.2, 9);
+  });
+  it('sees the unit past a line break later in the text', () => {
+    expect(readDensity(['1.2 (g/L)\nmeasured in water'])).toBeNull();
+  });
+});
+
 describe('a single point paired with another level\'s frequencies', () => {
   const job = (route: string, body: string[], first = false) => [
     ...(first ? [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.'] : []),
@@ -121,6 +150,41 @@ describe('a single point paired with another level\'s frequencies', () => {
     expect(same.free).toBeCloseTo(-76.408, 9);
     expect(same.note).toMatch(/job 1's electronic energy was not found/);
   });
+  it('pairs no frequency job on another charge or spin state with the energy', () => {
+    // (a neutral water's thermal corrections with its radical cation's energy: two species)
+    const cation = job('#p ccsd(t)/cc-pvtz', [' Charge =  1 Multiplicity = 2', ' SCF Done:  E(UHF) =  -75.6500000     A.U. after    9 cycles', ' CCSD(T)= -0.75880000000D+02']);
+    const neutral = freq.replace(' SCF Done', ' Charge =  0 Multiplicity = 1\n SCF Done');
+    const r = readQmOutput([neutral, cation].join('\n'), 'h2o.log')!;
+    expect(r.scf).toBeCloseTo(-75.88, 9);
+    expect(r.free).toBeNull();
+    expect(r.enthalpy).toBeNull();
+    expect(r.note).toMatch(/another charge or spin state/);
+    // (the same state on both: paired as before)
+    const same = readQmOutput([neutral, cation.replace('Charge =  1 Multiplicity = 2', 'Charge =  0 Multiplicity = 1')].join('\n'), 'h2o.log')!;
+    expect(same.free).toBeCloseTo(-75.88 + (-76.408 - -76.4089533), 9);
+    // ORCA: each job's * xyz charge multiplicity line
+    const orca = (first: string, second: string) => [' O   R   C   A', '|  1> ! B3LYP def2-SVP Opt Freq', `|  2> * xyz ${first}`, '|  3> O 0 0 0', '|  4> *', '|  5> $new_job', '|  6> ! DLPNO-CCSD(T) def2-TZVP def2-TZVP/C', `|  7> * xyz ${second}`, '|  8> O 0 0 0', '|  9> *',
+      '                         JOB NUMBER  1', 'FINAL SINGLE POINT ENERGY       -76.400000000', 'Total Enthalpy                    ...    -76.380000 Eh', 'Final Gibbs free energy         ...    -76.402000 Eh',
+      '                         JOB NUMBER  2', 'FINAL SINGLE POINT ENERGY       -75.900000000', '                             ****ORCA TERMINATED NORMALLY****'].join('\n');
+    expect(readQmOutput(orca('0 1', '1 2'), 'h2o.out')!.free).toBeNull();
+    expect(readQmOutput(orca('0 1', '0 1'), 'h2o.out')!.free).toBeCloseTo(-75.9 + (-76.402 - -76.4), 9);
+  });
+  it('adds no thermal corrections to the SCF energy of a job whose correlated energy is missing', () => {
+    const r = readQmOutput([freq, job('#p ccsd(t)/cc-pvtz geom=check guess=read', [' SCF Done:  E(RHF) =  -76.0570000     A.U. after    9 cycles'])].join('\n'), 'h2o.log')!;
+    expect(r.missing).toBe('CCSD(T)');
+    expect(r.scf).toBeCloseTo(-76.057, 9);
+    expect(r.free).toBeNull();
+    expect(r.enthalpy).toBeNull();
+    expect(r.note).toMatch(/CCSD\(T\) energy was not found/);
+  });
+  it('takes an earlier frequency job\'s corrections past a composite job that is not the energy\'s', () => {
+    const g4 = job('#p g4 geom=check guess=read', [' SCF Done:  E(RB3LYP) =  -76.4089533     A.U. after    1 cycles', ' G4(0 K)=              -76.380000 G4 Energy=              -76.377000',
+      ' G4 Enthalpy=           -76.376000 G4 Free Energy=        -76.398000']) + '\n Link1:  Proceeding to internal job step number  2.';
+    const r = readQmOutput([freq, g4, job('#p ccsd(t)/cc-pvtz geom=check guess=read', [' SCF Done:  E(RHF) =  -76.0570000     A.U. after    9 cycles', ' CCSD(T)= -0.76332141577D+02'])].join('\n'), 'h2o.log')!;
+    expect(r.scf).toBeCloseTo(-76.332141577, 9);
+    expect(r.free).toBeCloseTo(-76.332141577 + (-76.408 - -76.4089533), 9);
+    expect(r.theory).toBe('CCSD(T)/cc-pVTZ//B3LYP/6-31G(d)');
+  });
 });
 
 const A = (el: string, h: number): JAtom => ({ el, arom: false, h });
@@ -161,6 +225,20 @@ describe('H–F couplings across a double bond, cis and trans', () => {
     const clf = (ez: 'E' | 'Z'): JGraph => ({ atoms: [A('C', 3), A('C', 1), A('C', 0), A('F', 0), A('Cl', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 2, ez }, { u: 2, v: 3, o: 1 }, { u: 2, v: 4, o: 1 }] });
     expect(hf(clf('Z'), 1).map((c) => c.j)).toEqual([CIS]);
     expect(hf(clf('E'), 1).map((c) => c.j)).toEqual([TRANS]);
+  });
+  it('gives each end of an (E,Z) diene its own coupling in the NMR table', () => {
+    // F–CH=CH–CH2–CH2–CH=CH–F, the first double bond E (its CH cis to the F), the second Z (trans)
+    const atoms = [A('F', 0), A('C', 1), A('C', 1), A('C', 2), A('C', 2), A('C', 1), A('C', 1), A('F', 0)];
+    const g: JGraph = { atoms, bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 2, ez: 'E' }, { u: 2, v: 3, o: 1 }, { u: 3, v: 4, o: 1 }, { u: 4, v: 5, o: 1 }, { u: 5, v: 6, o: 2, ez: 'Z' }, { u: 6, v: 7, o: 1 }] };
+    const codes = ['f', 'a', 'b', 'c', 'c', 'b', 'a', 'f'];
+    const groups = protonGroups(g, [NaN, 6.5, 5.2, 2.2, 2.2, 5.2, 6.5, NaN], codes);
+    const at = (i: number) => groups.find((gr) => gr.atoms.includes(i))!;
+    expect(at(2)).not.toBe(at(5));
+    expect(at(2).j.some((j) => Math.abs(j - CIS) < 0.5)).toBe(true);
+    expect(at(5).j.some((j) => Math.abs(j - TRANS) < 0.5)).toBe(true);
+    // (an (E,E) diene's ends stay one group)
+    const ee: JGraph = { atoms, bonds: g.bonds.map((b) => (b.ez ? { ...b, ez: 'E' as const } : b)) };
+    expect(protonGroups(ee, [NaN, 6.5, 5.2, 2.2, 2.2, 5.2, 6.5, NaN], codes).find((gr) => gr.atoms.includes(2))!.atoms).toEqual([2, 5]);
   });
 });
 

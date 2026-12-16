@@ -901,6 +901,8 @@ export class Workspace {
    */
   dropUntouched(t: Tab, changes: number): boolean {
     if (t === this.active || t === this.pane || !this.tabs.includes(t) || this.held.includes(t) || t.dirty || t.changes !== changes) return false;
+    // (saved since, which sets its file and name but not its change count: kept)
+    if (t.ref.kind !== 'none' || !isNewName(t.name)) return false;
     if (this.tabs.some((x) => x.windowOf === t)) return false;
     if (t.mode === 'sheet' ? t.book?.edits !== 0 : t.mode === 'document' ? t.document?.edits !== 0 : t.mode !== 'drawing' && t.deck?.edits !== 0) return false;
     this.drop(t);

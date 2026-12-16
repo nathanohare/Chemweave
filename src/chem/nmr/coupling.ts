@@ -327,9 +327,13 @@ export function protonGroups(g: JGraph, shifts: number[], codes: string[]): Prot
   const cls = new Map<string, number[]>();
   // (atoms alike but for the isotopes near them are not one group: FCC[18F])
   const keys = groupKeys(g as EnvGraph, codes);
+  // (nor are the ends of an E and a Z double bond, whose cis and trans couplings differ: the
+  // environment codes look at bond orders only)
+  const ez = g.atoms.map(() => '');
+  for (const b of g.bonds) if (b.o === 2 && b.ez) { ez[b.u] += b.ez; ez[b.v] += b.ez; }
   g.atoms.forEach((a, i) => {
     if (!a.h || Number.isNaN(shifts[i])) return;
-    const k = keys[i];
+    const k = ez[i] ? `${keys[i]}|${ez[i]}` : keys[i];
     if (!cls.has(k)) cls.set(k, []);
     cls.get(k)!.push(i);
   });

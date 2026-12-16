@@ -139,4 +139,20 @@ describe('reopening the tabs after an update', () => {
     await w.ws.openBytes(drawing(1), 'one.cdxml', { kind: 'path', path: '/w/one.cdxml' });
     expect(w.ws.active.name).toBe('one.cdxml');
   });
+
+  it('keeps the new tab it started with when it was saved while the tabs reopened', async () => {
+    for (const saved of [false, true]) {
+      const w = workspace();
+      const spare = w.ws.spareShowing()!;
+      expect(spare).toBeTruthy();
+      const changes = spare.changes;
+      disk.set('/w/one.cdxml', { data: drawing(1), modified: 50 });
+      await w.ws.openBytes(drawing(1), 'one.cdxml', { kind: 'path', path: '/w/one.cdxml' }, 'one.cdxml', null, { behind: true });
+      w.ws.activate(w.ws.tabs.find((t) => t.name === 'one.cdxml')!);
+      // (Save, as writeOnce leaves it: a file and its name, the change count as it was)
+      if (saved) { spare.ref = { kind: 'path', path: '/w/kept.cdxml' }; spare.name = 'kept.cdxml'; }
+      expect(w.ws.dropUntouched(spare, changes), `saved: ${saved}`).toBe(!saved);
+      expect(w.ws.tabs.includes(spare)).toBe(saved);
+    }
+  });
 });

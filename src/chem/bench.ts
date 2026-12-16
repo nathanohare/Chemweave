@@ -40,7 +40,7 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
   const m = /^(kilograms?|kg|milligrams?|mg|[µμu]g|grams?|gms?|g|pounds?|lbs?|oz)(?![a-z])(\s*\/\s*|\s*per\s+|\s*[·⋅]\s*|\s+)?(.*)$/i.exec(s);
   if (!m) return /^\/\s*[a-z\d]/i.test(s) ? 'other' : null;
   const [, mass, sep = '', tail] = m;
-  const vol = /^(cu\.?\s*-?\s*(?:cm|dm|m)|cubic\s+(?:centi|deci)?met(?:er|re)s?|[cd]?m\s*(?:3|³|\^\s*3|[-−⁻]\s*3|⁻³)|c\.\s*c\.?|cc|ml|millilit(?:er|re)s?|l|lit(?:er|re)s?)(?![a-z0-9])/i.exec(tail)?.[1];
+  const vol = /^(cu\.?\s*-?\s*(?:cm|dm|m)|cubic\s+(?:centi|deci)?met(?:er|re)s?|[cd]?m\s*(?:3|³|\^\s*3|\^?\s*[-−⁻]\s*3|⁻³)|c\.\s*c\.?|cc|ml|millilit(?:er|re)s?|l|lit(?:er|re)s?)(?![a-z0-9])/i.exec(tail)?.[1];
   // (a mass with no "/" or "per" counts only with a volume after it, "g L−1", "g cm−3")
   if (!/\/|per/i.test(sep) && !vol) return /[·⋅]/.test(sep) ? 'other' : null;
   if (!vol) return 'other';
@@ -58,6 +58,8 @@ const PRESSURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.
 // density)", "(air = 1)", "vs air"), though not another value of its own after it ("1.05 g/mL
 // (vapor density 3.2, air = 1)") or a word that only starts with gas ("(Gas Chromatography grade)")
 const GAS_BEFORE = /vapou?r|gas\s*(?:density|specific gravity|:)|relative gas|\bgaseous\b/i;
+/** A gas's or vapor's tag in brackets: "(gas)", "(VAPOR)", "(cold gas)", "(gaseous, 20 °C)". */
+export const GAS_TAG = /\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]/i;
 const GAS_AFTER = /^[^(]{0,12}\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]|\b(?:gas|vapou?r)\b\s*(?:density|phase)(?!\s*:?\s*[\d.])|air\s*=|vs\.?\s*air|relative to air|^\s*(?:gas(?:eous)?|vapou?r)\b/i;
 
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
@@ -119,12 +121,17 @@ export function readDensity(texts: string[]): number | null {
       if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || isGas(t, 0, bare[0].length)) continue;
       const unit = unitAfterNumber(t.slice(bare[0].length));
       if (unit === 'other') continue;
+      // (with its unit in brackets, a gas's or vapor's tag can come after that: "105 (kg/m³) (vapor)";
+      // up to where another value starts, ", 6.59 lb/gal")
+      if (unit && GAS_TAG.test(t.slice(bare[0].length).split(/[,;]\s*[−-]?\d/)[0])) continue;
       const v = Number(bare[1]);
       if (unit === 'kg/m3') {
         if (v / 1000 >= 0.05 && v / 1000 <= 25) return v / 1000;
         continue;
       }
-      if (v > 0.3 && v < 25) return v;
+      // (a number with no unit is taken only above 0.3, where few things but a density are; one
+      // written in g/mL is a density from 0.05, as with its unit read above)
+      if (unit === 'g/mL' ? v >= 0.05 && v <= 25 : v > 0.3 && v < 25) return v;
     }
   }
   return null;
