@@ -187,8 +187,8 @@ describe('setting a field', () => {
   it('fills a part still at its default without "replace", and changes only the parts given', async () => {
     const o = await open();
     const b = byPrinted(o, '2b');
-    // (a new HRMS field holds ESI and [M+H]+, its defaults: not typed by the chemist)
-    expect(valuesOf(b).hrms).toMatchObject({ ionization: 'ESI', adduct: '[M+H]+', found: '' });
+    // (a new HRMS field holds ESI and an empty adduct (read as [M+H]+ by ESI), its defaults: not typed by the chemist)
+    expect(valuesOf(b).hrms).toMatchObject({ ionization: 'ESI', adduct: '', found: '' });
     const got = await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { adduct: '[M+Na]+', found: '176.0482' } });
     expect(got.done).toBe('Set HRMS of 2b.');
     expect(fileOf(o, b).values).toMatchObject({ hrms: { ionization: 'ESI', adduct: '[M+Na]+', found: '176.0482' } });

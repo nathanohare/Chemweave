@@ -871,6 +871,16 @@ function withLater(kept: StepRoles, live: StepRoles, species: Set<string>): Step
   };
 }
 
+/**
+ * An arrow's two ends as one pointing forward: an arrow drawn backwards (its head at its tail
+ * end) has them swapped, as new arrows are drawn from tail to head. Arrange Scheme and a Smart
+ * Scheme's new arrows both copy the first arrow's look through this.
+ */
+export function forwardHeads(a: Pick<Arrow, 'headStyle' | 'tailStyle'>): Pick<Arrow, 'headStyle' | 'tailStyle'> {
+  const backwards = a.headStyle === 'none' && a.tailStyle !== 'none';
+  return backwards ? { headStyle: a.tailStyle, tailStyle: a.headStyle } : { headStyle: a.headStyle, tailStyle: a.tailStyle };
+}
+
 /** Carry out a layout (one undoable step). New arrows take the look of the scheme's first arrow. */
 export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'Arrange Scheme'): number[] {
   const made: number[] = [];
@@ -889,10 +899,9 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     const first = plan.arrows.size ? doc.arrows.get([...plan.arrows.keys()][0]) : undefined;
     // (an equilibrium's two shafts too, and pointing forward even when the first arrow was drawn
     // backwards, its head at its tail end, as new arrows are drawn from tail to head; #796, from #424)
-    const backwards = first && first.headStyle === 'none' && first.tailStyle !== 'none';
     const look = first
       ? {
-        headStyle: backwards ? first.tailStyle : first.headStyle, tailStyle: backwards ? first.headStyle : first.tailStyle, headType: first.headType, line: first.line, headLength: first.headLength, headWidth: first.headWidth,
+        ...forwardHeads(first), headType: first.headType, line: first.line, headLength: first.headLength, headWidth: first.headWidth,
         ...(first.lineWidth ? { lineWidth: first.lineWidth } : {}), ...(first.color ? { color: first.color } : {}),
         ...(first.equilibrium ? { equilibrium: true } : {}), ...(first.shaftSpacing ? { shaftSpacing: first.shaftSpacing } : {}),
         // (with a kind chosen by hand, as a double shaft set to Reaction, so it stays a reaction step)

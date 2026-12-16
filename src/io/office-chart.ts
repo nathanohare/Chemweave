@@ -188,7 +188,8 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
     const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => kids(l, 'pt')), cut);
-    const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length, n, seriesAcross(el));
+    // (a reference with no cache covers every level its block has, as the Excel reader counts them)
+    const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length || Number.MAX_SAFE_INTEGER, n, seriesAcross(el));
     if (!block) continue;
     lvls.forEach((lvl, li) => {
       if (li >= block.levels || !room(n)) return;

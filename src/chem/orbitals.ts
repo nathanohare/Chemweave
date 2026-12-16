@@ -11,6 +11,7 @@ import { ORBITAL_LOBE } from '../design/geo';
 import { makePin, shapeAxis } from './pins';
 import { MAX_OBJECT_ID } from '../io/xml';
 import { maxOf } from '../io/min-max';
+import { newGroupNumber } from '../group-numbers';
 
 export type OrbitalKind = 's' | 'p' | 'd' | 'dz2' | 'sp' | 'sp2' | 'sp3' | 'lobe';
 export type OrbitalLook = 'shaded' | 'colour' | 'outline';
@@ -244,20 +245,13 @@ function newOrbitalId(doc: Doc): number {
   return orbitalIdSource(used)();
 }
 
-/** A group number no one has yet. */
-function newGroup(doc: Doc): number {
-  let top = 0;
-  for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { grp?: number }>[]) for (const e of m.values()) if (e.grp !== undefined && e.grp > top) top = e.grp;
-  return top + 1;
-}
-
 /**
  * Put an orbital in the drawing (inside an edit), centred on `at`: grouped when it has more than
  * one part, and stuck to `atom` when given. Returns the ids of its parts.
  */
 export function putOrbital(doc: Doc, spec: OrbitalSpec, at: Vec, atom?: number, grp?: number): number[] {
   const shapes = orbitalShapes(spec, at, newOrbitalId(doc));
-  const g = grp ?? (shapes.length > 1 ? newGroup(doc) : undefined);
+  const g = grp ?? (shapes.length > 1 ? newGroupNumber(doc) : undefined);
   return shapes.map((sh) => {
     const pin = atom !== undefined ? makePin(doc, 'atom', [atom], shapeCentre(sh), shapeAxis(sh)) ?? undefined : undefined;
     return doc.addShape({ ...sh, ...(g !== undefined ? { grp: g } : {}), ...(pin ? { pin } : {}) }).id;

@@ -15,7 +15,7 @@ import { TEXT_FUNCTIONS } from './fn-text';
 import { STATS_FUNCTIONS } from './fn-stats';
 import { ANALYSIS_FUNCTIONS } from './fn-analysis';
 import { CHEM_FUNCTIONS } from './fn-chem';
-import { MolProps, PROPERTIES, propertyValue } from './properties';
+import { MolProps, PROPERTIES, molIdentity, propertyValue } from './properties';
 import { hammettValue, hammettWhat, orthoAsPara } from './hammett-fn';
 import type { HammettResult } from '../chem/hammett-match';
 import { ISOTOPE_FUNCTIONS, isotopeValue, noAtoms, readsAsFormula, type IsotopeSource } from './isotopes';
@@ -1037,7 +1037,8 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
 
 /**
  * DUPLICATE(B2, B:B): the first other cell of the block holding the same molecule as B2 (the
- * same InChIKey, so the same compound however it was drawn), or "" when there is none.
+ * same InChIKey, so the same compound however it was drawn; a racemate and its enantiomer are not
+ * the same: molIdentity), or "" when there is none.
  */
 function duplicate(argNodes: Node[], host: EvalHost): Value {
   const usage = 'DUPLICATE needs a structure cell and the cells to look in: DUPLICATE(B2,B:B)';
@@ -1049,7 +1050,7 @@ function duplicate(argNodes: Node[], host: EvalHost): Value {
   if (mol === null) return '';
   if (isError(mol)) return mol;
   if (!host.identities) return '';
-  const me = mol.inchikey || mol.smiles;
+  const me = molIdentity(mol);
   const range = refRange(b.v);
   const ids = host.identities(b.v.sheet, range);
   // the formula's own sheet named or not (DUPLICATE(B2,Sheet1!B:B) on Sheet1) is the same sheet

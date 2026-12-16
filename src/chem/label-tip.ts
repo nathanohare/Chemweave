@@ -60,7 +60,7 @@ export interface LabelTip {
  * SMILES a contracted label keeps: when the label's name stands for another group (Ind over a
  * propyl group), the tip shows the group, not the name's entry.
  */
-export function labelTip(label: string, ext: number[] = [1], group?: string): LabelTip | null {
+export function labelTip(label: string, ext: number[] = [1], group?: string, joins?: number[]): LabelTip | null {
   const text = label.trim();
   if (!text || isGenericLabel(text)) return null;
   // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
@@ -75,12 +75,22 @@ export function labelTip(label: string, ext: number[] = [1], group?: string): La
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
   // hydrogens as the formula; review of PR #1083)
   const shown = givenPairs(g, text, { ext: Math.round(sum), files: true }) ?? g;
-  // the bonds to the structure, as * atoms on the label's first atom
+  // the bonds to the structure, as * atoms on the label's first atom, or on the atom a bond meets
+  // (`joins`, labelTipJoins: the Cl of CH2Cl a metal's line is drawn to)
   const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };
-  for (const o of ext.length ? ext : [1]) {
+  (ext.length ? ext : [1]).forEach((o, i) => {
+    const j = joins?.[i];
+    const on = j !== undefined && j >= 0 && j < shown.atoms.length ? j : 0;
     withStar.atoms.push({ z: 0, charge: 0, aromatic: false, dummy: true });
-    withStar.bonds.push({ a: 0, b: withStar.atoms.length - 1, order: o === 1.5 || o === 0 ? 1 : o });
-  }
+    // (a lone pair given, drawn as a dative bond from the atom that gives it when that is a later atom
+    // or a charged one, the Cl of CH2Cl or the O⁻ of CH3CO2⁻, which an ordinary bond would leave over-full)
+    const dative = o === 0 && (on !== 0 || !!shown.atoms[on].charge);
+    withStar.bonds.push(dative ? { a: on, b: withStar.atoms.length - 1, order: 9 } : { a: on, b: withStar.atoms.length - 1, order: o === 1.5 || o === 0 ? 1 : o });
+  });
+  // (the first atom joined by none of them, the CH2 of CH2Cl given by its Cl, takes the hydrogen its
+  // bond would have been, as the writer gives it: chloromethane, not a CH2 radical)
+  const first = withStar.atoms[0];
+  if (first && !first.dummy && first.hCount !== undefined && !withStar.bonds.some((b) => withStar.atoms[b.b].dummy && b.b >= shown.atoms.length && b.a === 0)) first.hCount = undefined;
   // start the SMILES at a * so the drawing shows where the group joins
   const star = withStar.atoms.length - 1;
   const order = [star, ...withStar.atoms.map((_, i) => i).filter((i) => i !== star)];
@@ -103,6 +113,21 @@ export function starAtoms(smiles: string): number[] {
     i++;
   }
   return out;
+}
+
+/**
+ * Which atom of the label's tooltip graph each of its bonds (as labelTipBonds lists them) meets: the
+ * later atom a metal's line is drawn to when the label is joined there (the Cl of CH2Cl, the N of
+ * CH2NH2), as the writer and the electron count join it (labelJoinAt); otherwise the first atom, 0.
+ */
+export function labelTipJoins(doc: Doc, a: Atom): number[] {
+  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
+  const all = bonds.reduce((t, b) => t + joinValence(b), 0);
+  return bonds.map((b) => {
+    const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return 0;
+    return labelJoinAt(a.label, all, at, joinValence(b), true).k ?? 0;
+  });
 }
 
 /**

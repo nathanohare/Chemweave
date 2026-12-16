@@ -140,7 +140,9 @@ export function mentionPicker(ta: HTMLTextAreaElement, people: readonly string[]
   let items: string[] = [];
   let at = 0;
   let from = -1;
+  let fragment = '';
   const query = (): { from: number; q: string } | null => {
+    if (ta.selectionStart !== ta.selectionEnd) return null;
     const before = ta.value.slice(0, ta.selectionStart);
     const m = /(?:^|[^\w.])@([^@\n]{0,40})$/u.exec(before);
     return m ? { from: before.length - m[1].length - 1, q: m[1] } : null;
@@ -154,6 +156,7 @@ export function mentionPicker(ta: HTMLTextAreaElement, people: readonly string[]
     if (items.length === 1 && items[0].toLowerCase() === q) items = [];
     if (!got || !items.length) { close(); return; }
     from = got.from;
+    fragment = '@' + got.q;
     at = Math.min(at, items.length - 1);
     list.replaceChildren(...items.map((n, i) => {
       const b = el('button', 'cmt-mention-item' + (i === at ? ' on' : ''), n);
@@ -166,17 +169,28 @@ export function mentionPicker(ta: HTMLTextAreaElement, people: readonly string[]
     if (!list.isConnected) ta.after(list);
     list.hidden = false;
   };
+  const current = () => from >= 0 && ta.selectionStart === from + fragment.length
+    && ta.selectionEnd === ta.selectionStart && ta.value.slice(from, ta.selectionStart) === fragment;
   const pick = (name: string): void => {
-    const end = ta.selectionStart;
-    ta.value = ta.value.slice(0, from) + '@' + name + ' ' + ta.value.slice(end);
-    const caret = from + name.length + 2;
-    ta.setSelectionRange(caret, caret);
+    if (!current()) { close(); return; }
+    const start = from, end = start + fragment.length;
+    const text = '@' + name + ' ';
     close();
     ta.focus();
+    ta.setSelectionRange(start, end);
+    // Use the browser's editing command so Undo restores the typed fragment in one step.
+    if (!ta.ownerDocument.execCommand?.('insertText', false, text)) {
+      ta.setRangeText(text, start, end, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    close();
   };
   ta.addEventListener('input', () => { at = 0; show(); });
+  ta.addEventListener('click', close);
+  ta.addEventListener('select', () => { if (!current()) close(); });
   ta.addEventListener('keydown', (e) => {
     if (list.hidden || !items.length) return;
+    if (!current() || ['Home', 'End', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.key)) { close(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); at = (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; show(); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); pick(items[at]); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); }

@@ -169,6 +169,61 @@ describe('Expand Generic Structure: review cases', () => {
     expect(genericSites(sub('[Pd]'), sub('[Pd]').atoms.keys())).toEqual([]);
   });
 
+  it('keeps an explicit hydrogen on a metal when expanding R = H', () => {
+    // IUPAC Periodic Table: palladium is element 46, hydrogen is element 1.
+    // IUPAC Red Book, IR-9.2.2: hydrido is a ligand of a coordination entity.
+    const doc = new Doc();
+    const [pd, r] = doc.edit('Draw', () => {
+      const metal = doc.addAtom(0, 0, 46);
+      const group = doc.addAtom(L, 0, 0, { label: 'R1' });
+      doc.addBond(metal.id, group.id);
+      return [metal.id, group.id];
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    const variant = buildVariant(doc, doc.atoms.keys(), sites, ['H']);
+    expect(variant.atoms.get(r)).toMatchObject({ z: 1, label: null });
+    expect(variant.bondBetween(pd, r)).toBeDefined();
+    expect(doc.atoms.get(r)?.label).toBe('R1');
+  });
+
+  it('keeps R = H on a donor atom bonded to a metal, so the ligand keeps its hydrogen', () => {
+    // dimethylphosphane, (CH3)2PH, C2H7P (PubChem CID 69607) and dimethylamine, (CH3)2NH, C2H7N
+    // (PubChem CID 674), each bound to palladium (element 46) as a neutral L donor: Pd + ligand,
+    // not the phosphido or amido Pd–PMe2 or Pd–NMe2 that has lost the H
+    for (const [z, formula] of [[15, 'C2H7PPd'], [7, 'C2H7NPd']] as const) {
+      const doc = new Doc();
+      const [donor, r] = doc.edit('Draw', () => {
+        const metal = doc.addAtom(-L, 0, 46);
+        const d = doc.addAtom(0, 0, z);
+        const g = doc.addAtom(L, 0, 0, { label: 'R1' });
+        for (const [x, y] of [[0, L], [0, -L]]) doc.addBond(d.id, doc.addAtom(x, y).id);
+        doc.addBond(metal.id, d.id);
+        doc.addBond(d.id, g.id);
+        return [d.id, g.id];
+      });
+      const variant = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['H']);
+      expect(variant.atoms.get(r)).toMatchObject({ z: 1, label: null });
+      expect(variant.bondBetween(donor, r)).toBeDefined();
+      expect(mol(variant).formula).toBe(formula);
+    }
+  });
+
+  it('keeps R = H on tin, whose hydrogens are written rather than worked out', () => {
+    // trimethylstannane, (CH3)3SnH, C3H10Sn (PubChem CID 12623)
+    const doc = new Doc();
+    const [sn, r] = doc.edit('Draw', () => {
+      const tin = doc.addAtom(0, 0, 50);
+      const g = doc.addAtom(L, 0, 0, { label: 'R1' });
+      for (const [x, y] of [[-L, 0], [0, L], [0, -L]]) doc.addBond(tin.id, doc.addAtom(x, y).id);
+      doc.addBond(tin.id, g.id);
+      return [tin.id, g.id];
+    });
+    const variant = buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), ['H']);
+    expect(variant.atoms.get(r)).toMatchObject({ z: 1, label: null });
+    expect(variant.bondBetween(sn, r)).toBeDefined();
+    expect(mol(variant).formula).toBe('C3H10Sn');
+  });
+
   it('keeps a drawn H where R = H sits on a wedge, so the stereocentre stays', () => {
     const doc = new Doc();
     doc.edit('d', () => {
