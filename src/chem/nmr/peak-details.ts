@@ -33,7 +33,17 @@ function spelled(s: string): RegExpExecArray | null {
 
 /** A multiplicity at the start of a peak's details: [0] the whole, [1] br/app, [2] the multiplicity
  *  (a spelled-out one, "septet" or "doublet of doublets", as its letters: sept, dd). */
-export const MULT_WORD = { exec: (s: string): RegExpExecArray | null => spelled(s) ?? MULT_ANY.exec(s) ?? MULT_LOWER.exec(s) };
+export const MULT_WORD = { exec: (s: string): RegExpExecArray | null => spelled(s) ?? abbreviated(s) ?? MULT_ANY.exec(s) ?? MULT_LOWER.exec(s) };
+
+/** "bs", the common abbreviation of "br s" (a broad singlet), as the same match MULT_WORD gives for "br s". */
+function abbreviated(s: string): RegExpExecArray | null {
+  const m = /^bs(?![A-Za-z])/i.exec(s);
+  if (!m) return null;
+  const out = [m[0], 'br', 's'] as unknown as RegExpExecArray;
+  out.index = 0;
+  out.input = s;
+  return out;
+}
 
 /** The parts of a multiplicity, each in the predicted table's spelling: "dquint" is d then p, "sex" is sext. */
 export function multParts(w: string): string[] {
@@ -54,6 +64,33 @@ export function isMultiplicityPart(x: string): boolean {
   return !/^[-–—‐‑]/.test(after) && !(/^\d+[-–—‐‑A-IK-Za-z]/.test(after) && !/^\d+(?:\.\d+)?\s*[HC]\b/.test(after));
 }
 
+/**
+ * The multiplicity of a peak as Check NMR Data and the SI Project checks both read it, from what is in
+ * the peak's brackets: the first comma part that is one, wherever it comes ("(d, J = 8.0 Hz, 2H)",
+ * "(2H, d, J = 8.0 Hz)", "(9H, singlet)", "(1H, broad s)", "(2H, bs)"), in the predicted table's
+ * spelling with "br " or "app " before a broad or apparent one ("br s", "app t", "dp"; "br" alone for
+ * a broad peak with none). With no part a multiplicity, '' ("(t-Bu, 9H)" has none).
+ */
+export function peakMultiplicity(details: string): string {
+  const first = details.split(/[,;]/).map((x) => x.trim()).find(isMultiplicityPart) ?? '';
+  const mm = MULT_WORD.exec(first);
+  if (mm) {
+    const br = mm[1] && /^br|broad/i.test(mm[1]) ? 'br ' : mm[1] ? 'app ' : '';
+    // (each part in the predicted table's spelling: quint is p, hept is sept, dquint is dp)
+    return br + multParts(mm[2]).join('');
+  }
+  return /^br\b/i.test(first) ? 'br' : '';
+}
+
+/**
+ * A peak's brackets with the spaces and hyphens of a J label as plain ones, so the label is read the
+ * same wherever it comes from: a no-break, thin or narrow no-break space is a space, and a hyphen,
+ * non-breaking hyphen, minus sign (U+2212), full-width or small hyphen-minus is "-".
+ */
+export function plainJSpaces(text: string): string {
+  return text.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-');
+}
+
 /** A leading multiplicity glued to an atom count, as in "s3H" or "S3H". */
 export function compactMultiplicity(details: string): string {
   const token = MULT_WORD.exec(details)?.[0] ?? '';
@@ -62,7 +99,7 @@ export function compactMultiplicity(details: string): string {
 
 /** Read a count on its own, after a compact multiplicity, or after x in "2x1H". */
 export function peakCount(details: string, unit: 'H' | 'C'): number | null {
-  const text = details.trimStart();
+  const text = plainJSpaces(details).trimStart();
   // (the nuclei a coupling is between, J(13C,19F) or J(1H,1H), name no count of atoms)
   // (nor do mass numbers in a J's label, J1H-1H, J13C–19F or JF-1H)
   const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J')
