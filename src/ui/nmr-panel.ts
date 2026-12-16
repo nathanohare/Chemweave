@@ -10,7 +10,7 @@ import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
 import { netInBackground } from '../chem/nmr/net-client';
 import { GEM_SP3, MIN_GAP, ch2Gap, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
-import { exchangeKind, exchangeRange, type ExchangeRange } from '../chem/nmr/exchange';
+import { exchangeRange, type ExchangeRange } from '../chem/nmr/exchange';
 import { spectrumInBackground } from '../chem/nmr/spectrum-client';
 import { graphCouplings3d, type ProtonJ } from '../chem/nmr/karplus';
 import { ch2Splits, type Ch2SplitTrees } from '../chem/nmr/proton3d';
@@ -167,10 +167,27 @@ export function groupRows(spec: PredictedSpectrum, rows: NmrRow[], rowOf: number
   });
 }
 
-/** Whether the hydrogens on an atom exchange with the solvent and are often not seen: an O, N or S
- *  hydrogen. A hydrogen on Si, P or B (Si-H, P-H, B-H) does not, and Check Data judges it as a C-H. */
+/** Whether the hydrogens on an atom exchange with the solvent and are often not seen: an H on O, N,
+ *  S, Se or Te (alcohols, amines, thiols, selenols, tellurols). A hydrogen on Si, P or B (Si-H,
+ *  P-H, B-H) does not, and Check Data judges it as a C-H. */
 export function isExchangeableH(graph: JGraph, atom: number): boolean {
-  return exchangeKind(graph, atom) !== null;
+  const a = graph.atoms[atom];
+  return a.h > 0 && ['O', 'N', 'S', 'Se', 'Te'].includes(a.el);
+}
+
+/**
+ * The rows Check Data compares a pasted peak list with: the predicted shifts of the structure's
+ * hydrogens (1H) or carbons (13C), one per row of its list, and the index of the list row each came from.
+ */
+export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleus): { rowIdx: number[]; rows: PredictedRow[] } {
+  const rowIdx: number[] = [], rows: PredictedRow[] = [];
+  s.rows.forEach((r, k) => {
+    const a = s.graph.atoms[r.atoms[0]];
+    const name = a.el === 'C' ? r.numbers.map((x) => `C${x}`).join(', ') : r.label;
+    if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, mult: r.mult, j: r.j, exchangeable: isExchangeableH(s.graph, r.atoms[0]), range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
+    if (nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
+  });
+  return { rowIdx, rows };
 }
 
 /** "dd, J = 15.5, 6.8 Hz" as an SI writes it (empty without a multiplicity). */
@@ -831,13 +848,7 @@ export class NmrPanel {
     const made = new Map<CheckNucleus, CheckEntry>();
     for (const list of lists) {
       if (made.has(list.nuc)) continue;
-      const rowIdx: number[] = [], rows: PredictedRow[] = [];
-      s.rows.forEach((r, k) => {
-        const a = s.graph.atoms[r.atoms[0]];
-        const name = a.el === 'C' ? r.numbers.map((x) => `C${x}`).join(', ') : r.label;
-        if (list.nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, mult: r.mult, j: r.j, exchangeable: isExchangeableH(s.graph, r.atoms[0]), range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
-        if (list.nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
-      });
+      const { rowIdx, rows } = checkRows(s, list.nuc);
       const solvent = list.solvent ?? this.solvent;
       const known = await knownPeaks(solvent, list.nuc, await this.host.importedTables?.().catch(() => null) ?? null);
       const res = checkData(list, rows, known);

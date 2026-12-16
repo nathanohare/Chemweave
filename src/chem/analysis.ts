@@ -91,7 +91,7 @@ function adductChange(adduct: Adduct): Map<string, number> | null {
   return net;
 }
 
-/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is.
+/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is, or every atom.
  *  What the adduct takes away, over all its parts ([M-H2O+H]+ loses one H), comes from the element's
  *  unlabeled atoms first, then its labeled ones (D, then [3H], for H): C[18OH] losing water loses
  *  its 18O. (Which atoms really leave is not known: this is a rule of thumb, right when the element
@@ -104,9 +104,11 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
   if (!change) return null;
   const net = new Map<string, number>();
   for (const [k, n] of change) { const el = hydrogenLabelKey(k); net.set(el, (net.get(el) ?? 0) + n); }
-  // (an atom the adduct names with its label, D or [13C], is taken before the plain element's loss
-  // can take it: [M-H-D]2- and [M-D-H]2- are the same ion)
-  const order = [...net].sort(([x], [y]) => (labelElement(x) ? 0 : 1) - (labelElement(y) ? 0 : 1));
+  // (losses before gains, so a loss never takes an atom the adduct itself brings: [M-H+D]- of CT4
+  // is CT3D; and among the losses, the atoms it names with their label, D or [13C], before the
+  // plain element's, which would take them: [M-H-D]2- and [M-D-H]2- are the same ion)
+  const rank = ([x, n]: [string, number]): number => (n < 0 ? (labelElement(x) ? 0 : 1) : 2);
+  const order = [...net].sort((x, y) => rank(x) - rank(y));
   for (const [el, n] of order) {
     let d = n;
     if (d < 0) {
@@ -125,7 +127,8 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
     if (n < 0) return null;
     if (n === 0) out.delete(el);
   }
-  return out;
+  // (no atoms left is no ion: it has no m/z, only an electron's mass, and no pattern)
+  return out.size ? out : null;
 }
 
 /** How much heavier (u) the atoms an ion loses are than if they were all unlabeled: those it takes
@@ -182,6 +185,8 @@ export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: st
 /**
  * Isotopes of every element that has a representative isotopic composition (all but those with
  * no stable isotope, such as Tc, Pm and Po), with D as its own element: [mass (u), abundance (%)].
+ * Masses: AME2020 (M. Wang et al., Chinese Physics C 2021, 45, 030003), as NIST's "Atomic Weights
+ * and Isotopic Compositions" lists them.
  */
 export const ISOTOPES: Record<string, [number, number][]> = {
   H: [[1.00782503223, 99.9885], [2.01410177812, 0.0115]],

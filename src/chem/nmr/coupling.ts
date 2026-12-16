@@ -156,10 +156,8 @@ export function predictCouplings(g: JGraph): Coupling[] {
   });
 
   // H-F: 19F only (100% of natural F, spin 1/2); an F drawn as another isotope (18F) is left out
-  // (an F counted with the others on its carbon only when it couples: 19F, not an 18F)
-  const isF19 = (y: number) => at[y].el === 'F' && (!at[y].iso || at[y].iso === 19);
-  at.forEach((_f, fi) => {
-    if (!isF19(fi)) return;
+  at.forEach((f, fi) => {
+    if (f.el !== 'F' || (f.iso && f.iso !== 19)) return;
     for (const p of nbs[fi]) {
       // Geminal H–F: 46.4 Hz in CH3F (Pretsch, Bühlmann, Badertscher, Structure Determination of
       // Organic Compounds, 4th ed., Springer 2009, p. 196, 1H NMR of fluoro compounds). The 80 Hz (sp2 CH) and 47.5 Hz (sp3 CH2F/CHF) values predate this note and have no
@@ -181,7 +179,7 @@ export function predictCouplings(g: JGraph): Coupling[] {
         // (an H on a C=C across from one F; not on a CF2= carbon, whose cis and trans couplings are
         // not vinyl fluoride's and have no checked source here, nor on an imine's N–H: those keep
         // the 20 Hz below, as before)
-        else if (q.o === 2 && !at[q.n].arom && isC(q.n) && isC(p.n) && nbs[p.n].filter((x) => isF19(x.n)).length === 1) vinylHF(fi, p.n, q);
+        else if (q.o === 2 && !at[q.n].arom && isC(q.n) && isC(p.n) && nbs[p.n].filter((x) => at[x.n].el === 'F').length === 1) vinylHF(fi, p.n, q);
         else if (p.o === 2 || q.o === 2) add(q.n, fi, 20, 'HF-vic-sp2');
         else {
           // H-C-C-F through a carbon with no H: CF3 12.8 Hz to a CH3 (CH3CF3) and 8.4-10.8 to a CH2
@@ -192,7 +190,7 @@ export function predictCouplings(g: JGraph): Coupling[] {
           // These are for H-C-C-F only, from an sp3 CF2/CF3; through Si, P, S, B, to an exchanging
           // N-H/O-H, or to an aldehyde H (CF3-CHO, none of the cited compounds), unchanged. A vinyl
           // H next to CF3 (CF3CH=CH2) keeps the CH2/CH value, as before this note.
-          const nF = nbs[p.n].filter((x) => isF19(x.n)).length;
+          const nF = nbs[p.n].filter((x) => at[x.n].el === 'F').length;
           const me = at[q.n].h === 3;
           const cho = nbs[q.n].some((x) => x.o === 2 && at[x.n].el === 'O');
           const cc = isC(p.n) && isC(q.n) && hyb(p.n) === 3 && !cho;
