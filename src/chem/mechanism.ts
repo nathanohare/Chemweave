@@ -731,9 +731,9 @@ export function pathClash(doc: Doc, m: Measure, pts: Vec[], tail: Vec, head: Vec
  * that pair is looked for before a gap between two atoms, which that wide a tail can land near the middle of, unless
  * that gap is between two other atoms and clearly nearer. For a head a gap comes first: a head at the middle of two
  * atoms points at the bond forming there, even when a pair of one of them is in reach. Only electrons, never a circled
- * plus, so a head near one is not taken for its atom. (true is a tail's.)
+ * plus, so a head near one is not taken for its atom.
  */
-export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn: boolean | 'tail' | 'head' = false): PushEnd {
+export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn: 'tail' | 'head' | false = false): PushEnd {
   const L = doc.style.bondLength;
   let best: PushEnd = { kind: 'point', p }, bestD = Infinity;
   for (const s of doc.shapes.values()) {
@@ -742,7 +742,9 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn: boolean | 'tail' 
     const d = dist(shapeCentre(s), p);
     if (d < 0.3 * L && d < bestD && symbolShown(doc, s)) { bestD = d; best = { kind: 'pair', id: s.id }; }
   }
-  if (best.kind === 'pair') return best;
+  // (a head at the middle of two atoms points at the bond forming between them, even on a pair of one of them in reach:
+  // the same as a head a little farther off, where only a wide search would reach the pair)
+  if (best.kind === 'pair') return drawn === 'head' ? gapAt(doc, p) ?? best : best;
   for (const a of doc.atoms.values()) {
     // (an atom of a hidden figure or a hidden ChemDraw object is not drawn, so nothing sits on it)
     if (!atomDrawn(doc, a.id)) continue;
@@ -769,7 +771,6 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn: boolean | 'tail' 
   if (best.kind !== 'point') return best;
   // (a tail drawn with a wide gap sits that far beyond its pair's dots, on nothing else, and may be near the middle of two atoms)
   const gap = gapAt(doc, p);
-  // (a head at the middle of two atoms points at the bond forming between them, whatever pair is in reach)
   if (drawn === 'head' && gap) return gap;
   const far = drawn ? widePair(doc, p) : null;
   if (far) {

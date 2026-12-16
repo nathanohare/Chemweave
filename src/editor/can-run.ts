@@ -40,6 +40,9 @@ export interface Picked {
  * can-run reason: Lock Structures never turns a command off, it only leaves structures out). */
 export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to edit them.';
 
+/** Said when Clean Up Reaction left steps as they are because a structure, arrow or text of theirs is in a locked figure. */
+export const LOCKED_FIG_WHY = 'The steps with a structure, arrow or text in a locked figure were left as they are: unlock the figure to tidy them.';
+
 /**
  * What a pasted reaction says once it is on the page, in one message so neither part replaces the other: what was left
  * out or narrowed (`told`), and, under Lock Structures, that Clean Up Reaction was not applied. Null: nothing to say.

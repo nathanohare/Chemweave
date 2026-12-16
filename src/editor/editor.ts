@@ -55,7 +55,7 @@ import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '..
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { copyWasRefused, extractDrawing, insertDrawing } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
-import { applySchemePlan, planCleanUp } from '../chem/scheme-layout';
+import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
@@ -4937,9 +4937,10 @@ export class Editor {
   smartStepReagentArrows(id: number, stepIdx: number, on: boolean): boolean { return this.smartEdit(id, 'Reagent Arrows', (m) => setStepReagentArrows(this.doc, m, id, stepIdx, on)); }
   smartResize(id: number, wPt: number, hPt: number): boolean { return this.smartEdit(id, 'Resize Smart Scheme', (m) => resizeSmart(this.doc, m, id, wPt, hPt)); }
   /** Clean Up Cycle: the selected (or given) Smart Scheme's cycle onto one ellipse that fits it, its arrows along the ellipse. */
-  smartCleanUpCycle(id = this.selectedSmart()): boolean { return id !== null && this.smartEdit(id, 'Clean Up Cycle', (m) => cleanUpCycle(this.doc, m, id)); }
-  smartFormat(id: number, fmt: SmartFormat | undefined): boolean { return this.smartEdit(id, 'Format Smart Scheme', (m) => formatSmart(this.doc, m, id, fmt)); }
-  smartArrange(id: number, patch?: Partial<SmartData>): boolean { return this.smartEdit(id, 'Arrange Smart Scheme', (m) => arrangeSmart(this.doc, m, id, patch)); }
+  smartCleanUpCycle(id = this.selectedSmart()): boolean { return id !== null && !this.structuresLocked && this.smartEdit(id, 'Clean Up Cycle', (m) => cleanUpCycle(this.doc, m, id)); }
+  smartFormat(id: number, fmt: SmartFormat | undefined): boolean { return !this.structuresLocked && this.smartEdit(id, 'Format Smart Scheme', (m) => formatSmart(this.doc, m, id, fmt)); }
+  // (these three lay the scheme out again, so its structures move: none moves through Lock Structures)
+  smartArrange(id: number, patch?: Partial<SmartData>): boolean { return !this.structuresLocked && this.smartEdit(id, 'Arrange Smart Scheme', (m) => arrangeSmart(this.doc, m, id, patch)); }
 
   /** Chemistry ▸ Scheme ▸ Convert to Smart Scheme: the selected scheme becomes one object. */
   convertToSmart(): boolean {
@@ -6993,21 +6994,23 @@ export class Editor {
    * Reaction), or, with no scheme, rows, a column or a grid they clearly sit in, evened out.
    */
   private tidyLayout(): boolean {
-    // (no other structure moves through Lock Structures: a structure Alt+clicked under it is cleaned up on its own)
-    if (this.structuresLocked) return false;
+    // (no structure moves through Lock Structures: a structure Alt+clicked under it is cleaned up on its own, and the
+    // arrows and text of its steps are fitted between the structures where they are)
+    const locked = this.structuresLocked;
     const picked = this.hasSelection();
-    if (!this.doc.arrows.size) return this.autoArrange();
+    if (locked && !picked) return false;
+    if (!this.doc.arrows.size) return locked ? false : this.autoArrange();
     const steps = picked ? this.selectedSteps() : undefined;
     const anySteps = [...this.doc.arrows.values()].some((r) => { const q = !r.sweep && (this.reactionRoles(r.id) ?? this.sequenceRoles(r.id)); return !!q && (q.reactants.length > 0 || q.products.length > 0); });
     if (picked ? steps?.length : anySteps) {
       const m = this.fullMeasure();
-      const plan = planCleanUp(this.doc, m, steps);
+      const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: true } : undefined);
       if (!plan) return false;
       applySchemePlan(this.doc, m, plan, 'Clean Up Structure');
       this.changed();
       return true;
     }
-    return this.autoArrange();
+    return locked ? false : this.autoArrange();
   }
 
   /** The ways Clean Up can lay out the target structures, with one row per choice in the window. */
@@ -7285,6 +7288,7 @@ export class Editor {
    */
   cleanUpReaction(): false | 'matched' | 'fitted' {
     // (the scheme's layout moves structures: none moves through Lock Structures)
+    this.reactionHeld = false;
     if (this.structuresLocked) return false;
     const m = this.fullMeasure();
     const steps = this.selectedSteps();
@@ -7295,7 +7299,9 @@ export class Editor {
     const again = !!c && c.version === this.doc.version && c.key === key;
     const fitted = again ? !c!.fitted : false;
     const same = prefsOf(this.doc).sameLength;
-    const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined);
+    const left: PlanExtra = { held: false };
+    const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined, left);
+    this.reactionHeld = !!left.held;
     if (plan) {
       applySchemePlan(this.doc, m, plan);
       this.changed();
@@ -7304,6 +7310,9 @@ export class Editor {
     if (!plan) return false;
     return fitted === same ? 'fitted' : 'matched';
   }
+
+  /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
+  reactionHeld = false;
 
   /** The last Clean Up Reaction: which steps, and whether it fitted each arrow to its own text. */
   private reactionCycle: { version: number; key: string; fitted: boolean } | null = null;

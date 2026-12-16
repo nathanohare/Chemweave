@@ -453,15 +453,21 @@ describe('Clean Up Arrow ▸ the wide search is for tails, for electrons, on the
     const r = { tail: { x: 86, y: 100 }, head: { x: 108, y: 84 }, sweep: 1 };
     expect(cleanUpArrow(doc, m, r)?.end).toMatchObject({ kind: 'point' });
     // (and as a tail it is not electrons to start from)
-    expect(pushEndAt(doc, m, { x: 108, y: 84 }, true).kind).toBe('point');
+    expect(pushEndAt(doc, m, { x: 108, y: 84 }, 'tail').kind).toBe('point');
   });
   it('does not take a point on the far side of the atom from its lone pair for a tail from it', () => {
     const { doc, m, L } = pairScene();
-    expect(pushEndAt(doc, m, { x: 100 - 0.3 * L - 12, y: 100 }, true)).toMatchObject({ kind: 'point' });
+    expect(pushEndAt(doc, m, { x: 100 - 0.3 * L - 12, y: 100 }, 'tail')).toMatchObject({ kind: 'point' });
   });
-  it('still reads a head drawn 8 points beyond a lone pair bar as pointing at its atom', () => {
+  it('reads a head drawn 8 points beyond a lone pair bar, at the middle of its atom and another, as pointing at the bond forming there', () => {
     const { doc, m, L, o, c } = pairScene();
-    // (the other carbon moved off: a head near the middle of oxygen and it points at the bond forming there, outside3-1253)
+    const r = { tail: { x: 100 - 3 * L, y: 100 - 2 * L }, head: { x: 100 + 0.3 * L + 8, y: 100 }, sweep: 1 };
+    // (the scene as it was; what changed is the outcome: a head at the middle of two unbonded atoms points at the bond
+    // forming between them, not at the atom whose pair is in reach, outside3-1253)
+    expect(cleanUpArrow(doc, m, r)?.end).toMatchObject({ kind: 'gap', a1: o, a2: c });
+  });
+  it('still reads a head drawn 8 points beyond a lone pair bar as pointing at its atom when no atom is near for a bond to form', () => {
+    const { doc, m, L, o, c } = pairScene();
     doc.edit('Move', () => doc.moveAtoms([...doc.fragmentOf(c)], 0, 5 * L));
     const r = { tail: { x: 100 - 3 * L, y: 100 - 2 * L }, head: { x: 100 + 0.3 * L + 8, y: 100 }, sweep: 1 };
     expect(cleanUpArrow(doc, m, r)?.end).toMatchObject({ kind: 'atom', id: o });
@@ -469,18 +475,18 @@ describe('Clean Up Arrow ▸ the wide search is for tails, for electrons, on the
   it('does not take a tail 5 points from an atom for a lone pair 19 points away on the other side of it', () => {
     const { doc, m, L, c } = pairScene();
     const at = { x: doc.atoms.get(c)!.x - 5, y: 100 };
-    expect(pushEndAt(doc, m, at, true).kind).not.toBe('pair');
+    expect(pushEndAt(doc, m, at, 'tail').kind).not.toBe('pair');
     expect(L).toBeGreaterThan(0);
   });
   it('keeps a gap between two other atoms that is clearly nearer the tail than the pair is', () => {
     const { doc, m, L } = pairScene();
     let a1 = 0, a2 = 0;
     doc.edit('Draw', () => { a1 = doc.addAtom(122, 100 - L, 6).id; a2 = doc.addAtom(122, 100 + L, 6).id; });
-    expect(pushEndAt(doc, m, { x: 122, y: 100 }, true)).toEqual({ kind: 'gap', a1, a2 });
+    expect(pushEndAt(doc, m, { x: 122, y: 100 }, 'tail')).toEqual({ kind: 'gap', a1, a2 });
   });
   it('still takes a tail beyond the pair, on its outer side', () => {
     const { doc, m, L, bar } = pairScene();
-    expect(pushEndAt(doc, m, { x: 100 + 0.3 * L + 12, y: 100 }, true)).toEqual({ kind: 'pair', id: bar });
+    expect(pushEndAt(doc, m, { x: 100 + 0.3 * L + 12, y: 100 }, 'tail')).toEqual({ kind: 'pair', id: bar });
   });
 });
 
@@ -495,7 +501,7 @@ describe('Clean Up Arrow ▸ a wide-gap tail near the middle of two atoms still 
       bar = doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: 100 + 4.32 - 1.12, y1: 97, x2: 100 + 4.32 + 1.12, y2: 103 }).id;
     });
     // (a tail drawn with a 10-point gap: 1 point from the middle of the two atoms, 11 from the bar)
-    expect(pushEndAt(doc, plainMeasure(doc), { x: 100 + L + 1.04, y: 100 }, true)).toEqual({ kind: 'pair', id: bar });
+    expect(pushEndAt(doc, plainMeasure(doc), { x: 100 + L + 1.04, y: 100 }, 'tail')).toEqual({ kind: 'pair', id: bar });
   });
 });
 
@@ -504,8 +510,8 @@ describe('Clean Up Arrow ▸ a lone pair or dot of a hidden or locked figure is 
     const { doc, m, L } = pairScene((d) => { d.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 100 - 1.12, y1: 100 - 0.3 * 14.4 - 1, x2: 100 + 1.12, y2: 100 - 0.3 * 14.4 + 1, hidden: true }); });
     const [first] = [...doc.shapes.values()];
     doc.edit('hide the bar', () => doc.updateShape(first.id, { hidden: true }));
-    expect(pushEndAt(doc, m, { x: 100 + 0.3 * L, y: 100 }, true).kind).not.toBe('pair');
-    expect(pushEndAt(doc, m, { x: 100 + 0.3 * L + 12, y: 100 }, true).kind).not.toBe('pair');
+    expect(pushEndAt(doc, m, { x: 100 + 0.3 * L, y: 100 }, 'tail').kind).not.toBe('pair');
+    expect(pushEndAt(doc, m, { x: 100 + 0.3 * L + 12, y: 100 }, 'tail').kind).not.toBe('pair');
   });
   it('passes over a lone pair on an atom of a locked figure', () => {
     const doc = new Doc();
@@ -519,7 +525,7 @@ describe('Clean Up Arrow ▸ a lone pair or dot of a hidden or locked figure is 
     });
     const bar = [...doc.shapes.values()].find((s) => s.symbol === 'LonePairBar')!;
     expect(symbolShown(doc, bar)).toBe(false);
-    expect(pushEndAt(doc, plainMeasure(doc), { x: 100 + 0.3 * L + 12, y: 100 }, true).kind).toBe('point');
+    expect(pushEndAt(doc, plainMeasure(doc), { x: 100 + 0.3 * L + 12, y: 100 }, 'tail').kind).toBe('point');
   });
   it('passes over a lone pair on an atom of a hidden figure', () => {
     const { doc } = heldRing('hidden');
@@ -527,7 +533,7 @@ describe('Clean Up Arrow ▸ a lone pair or dot of a hidden or locked figure is 
     doc.edit('Draw', () => { doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: 200 + 1.3 * L - 1.12, y1: 197, x2: 200 + 1.3 * L + 1.12, y2: 203 }); });
     const bar = [...doc.shapes.values()].find((s) => s.symbol === 'LonePairBar')!;
     expect(symbolShown(doc, bar)).toBe(false);
-    expect(pushEndAt(doc, plainMeasure(doc), { x: 200 + 1.3 * L, y: 200 }, true).kind).not.toBe('pair');
+    expect(pushEndAt(doc, plainMeasure(doc), { x: 200 + 1.3 * L, y: 200 }, 'tail').kind).not.toBe('pair');
   });
   it('reading an arrow end stays within a few passes over the atoms with sixty lone pairs and two hundred atoms', () => {
     const doc = new Doc();
@@ -540,8 +546,8 @@ describe('Clean Up Arrow ▸ a lone pair or dot of a hidden or locked figure is 
     let n = 0;
     const real = doc.atoms.values.bind(doc.atoms);
     (doc.atoms as unknown as { values: () => Iterable<unknown> }).values = function* () { for (const a of real()) { if (++n > 3 * 200) throw new Error('too many atoms visited'); yield a; } };
-    expect(() => pushEndAt(doc, m, { x: 7 * L, y: 5 * L + 1 }, true)).not.toThrow();
-    expect(() => pushEndAt(doc, m, { x: 0.3 * L + 6, y: 0.5 }, true)).not.toThrow();
+    expect(() => pushEndAt(doc, m, { x: 7 * L, y: 5 * L + 1 }, 'tail')).not.toThrow();
+    expect(() => pushEndAt(doc, m, { x: 0.3 * L + 6, y: 0.5 }, 'tail')).not.toThrow();
   });
 });
 

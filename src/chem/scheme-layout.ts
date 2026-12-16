@@ -339,13 +339,19 @@ function straighten(f: Frame): Frame {
  * Clean Up Reaction: a plan for tidying the steps of these arrows (all reaction arrows when none
  * are given). Returns null when there is no reaction step to tidy.
  */
-export function planCleanUp(doc: Doc, m: Measure, arrowIds?: Iterable<number>, override?: Partial<SchemePrefs>): SchemePlan | null {
+export function planCleanUp(doc: Doc, m: Measure, arrowIds?: Iterable<number>, override?: Partial<SchemePrefs>, extra?: PlanExtra): SchemePlan | null {
   // (in the drawing style's own scheme settings, where it has them)
-  if (override) return withSchemePrefs({ ...prefsOf(doc), ...override }, () => planIn(doc, m, arrowIds));
-  return doc.style.scheme ? withSchemePrefs(prefsOf(doc), () => planIn(doc, m, arrowIds)) : planIn(doc, m, arrowIds);
+  if (override) return withSchemePrefs({ ...prefsOf(doc), ...override }, () => planIn(doc, m, arrowIds, extra));
+  return doc.style.scheme ? withSchemePrefs(prefsOf(doc), () => planIn(doc, m, arrowIds, extra)) : planIn(doc, m, arrowIds, extra);
 }
 
-function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan | null {
+/**
+ * `held` is set when a step was left as it is because of a locked figure (so "already tidy" would be wrong). `fixStructures`:
+ * no structure moves (Lock Structures), so only the arrows, text and + signs between them are laid out again.
+ */
+export interface PlanExtra { held?: boolean; fixStructures?: boolean }
+
+function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanExtra): SchemePlan | null {
   const bond = doc.style.bondLength;
   const items = schemeItems(doc, m);
   const find = itemFinder(items);
@@ -355,7 +361,8 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
     // (curved arrows, arcs or Bézier curves, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
     // (nor is an arrow of a chart drawn in a frame: an energy diagram's, an MO diagram's axis)
     // (nor one hidden in the Selection Pane, which isn't drawn)
-    if ((ids && !ids.has(r.id)) || r.sweep || r.bez?.length || chartArrow(doc, r.id) || isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
+    // (every step is read, the chosen ones or not: what a step that is left as it is shares with a chosen one is known below)
+    if (r.sweep || r.bez?.length || chartArrow(doc, r.id) || isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
     if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesFor(r, items, bond, doc) });
     // a resonance or retrosynthetic arrow: lined up with the structures it joins, but not a step
     else if (isSequenceArrow(r)) all.push({ arrow: r, roles: interpretArrow(r, items, bond), plain: true });
@@ -370,18 +377,25 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
     return !!it && (it.atoms.some((id) => held.atoms.has(id)) || (it.caption !== undefined && held.captions.has(it.caption)) || (it.shape !== undefined && !!doc.shapes.get(it.shape)?.locked));
   };
   const PARTS = ['reactants', 'products', 'above', 'below', 'plusses'] as const;
-  const partsOf = (roles: StepRoles): Item[] => PARTS.flatMap((k) => (roles[k] ?? []).map((r) => find(r)).filter((it): it is Item => !!it));
+  const partsOf = (roles: StepRoles, ks: readonly (typeof PARTS)[number][] = PARTS): Item[] => ks.flatMap((k) => (roles[k] ?? []).map((r) => find(r)).filter((it): it is Item => !!it));
   const laid = all.filter(({ roles }) => isStep(roles) || roles.above.length || roles.below.length);
   const skipped = new Set(laid.filter(({ arrow, roles }) => held.arrows.has(arrow.id) || PARTS.some((k) => (roles[k] ?? []).some(touchesLocked))));
-  // (a structure or text a skipped step shares with another stays put too: moving it for the other step would leave the
-  // skipped step's arrow behind, so that step is left as it is as well, and so on along the scheme)
+  // (what a step that is left as it is has, structures and text, stays where it is: the other steps are laid out round it.
+  // A step that starts from one of them keeps it as its starting material, so its arrow goes on from there; a step that
+  // ends at one, or has one as its conditions, could only be laid out by moving it, so it is left as it is too, and what it
+  // has stays: the steps before a locked structure, and no others)
   const fixed = new Set<Item>();
+  if (extra?.fixStructures) for (const it of items) if (it.atoms.length) fixed.add(it);
+  // (a step that ends at what stays is still laid out when everything it starts from stays too: its arrow is fitted between them)
+  const between = (s: Step) => partsOf(s.roles, ['reactants']).length > 0 && partsOf(s.roles, ['reactants']).every((it) => fixed.has(it)) && partsOf(s.roles, ['products']).length > 0 && partsOf(s.roles, ['products']).every((it) => fixed.has(it)) && !partsOf(s.roles, ['above', 'below', 'plusses']).some((it) => fixed.has(it));
   for (let grew = true, k = 0; grew && k <= laid.length; k++) {
     grew = false;
     for (const s of skipped) for (const it of partsOf(s.roles)) fixed.add(it);
-    for (const s of laid) if (!skipped.has(s) && partsOf(s.roles).some((it) => fixed.has(it))) { skipped.add(s); grew = true; }
+    for (const s of laid) if (!skipped.has(s) && partsOf(s.roles, ['products', 'above', 'below', 'plusses']).some((it) => fixed.has(it)) && !between(s)) { skipped.add(s); grew = true; }
   }
-  const steps = laid.filter((s) => !skipped.has(s));
+  const mine = laid.filter(({ arrow }) => !ids || ids.has(arrow.id));
+  if (extra && mine.some((s) => skipped.has(s))) extra.held = true;
+  const steps = mine.filter((s) => !skipped.has(s));
   if (!steps.length) return null;
 
   const used = new Set<Item>();
@@ -406,7 +420,10 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
   /** Where each item's box is once moved. */
   const placed = new Map<Item, Rect>();
   const boxOf = (it: Item) => placed.get(it) ?? it.box;
+  // (what a skipped step has is placed where it is already, so a step from it goes on from there, and it never moves)
+  for (const it of fixed) placed.set(it, it.box);
   const move = (it: Item, d: Vec) => {
+    if (fixed.has(it)) return;
     const old = plan.shifts.get(it.ref) ?? { x: 0, y: 0 };
     plan.shifts.set(it.ref, add(old, d));
     const b = boxOf(it);
@@ -482,11 +499,17 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
       if (!wrapped) f = { ...f, tail: at(f, q.t2 + ahead + g, focalS(anchor, f) ?? (q.s1 + q.s2) / 2) };
       else if (rowStart !== null && f.u.x === 1 && f.u.y === 0) f = { ...f, tail: { x: rowStart, y: f.tail.y } };
     }
+    // (between structures that stay: the arrow runs from the first to the last of them, as far as its text allows, else it stays as drawn)
+    let pinnedL: number | null = null;
+    if (P.length && P.every((it) => fixed.has(it)) && anchor && R.every((it) => fixed.has(it))) {
+      pinnedL = span(P).t1 - g;
+      if (pinnedL < own.get(st)!) continue;
+    }
     // the arrow fits its conditions, and matches the scheme's other arrows
     let widest = 0;
     for (const it of [...A, ...below]) { const q = span([it]); widest = Math.max(widest, q.t2 - q.t1); }
     const headLen = arrow.headStyle !== 'none' || arrow.tailStyle !== 'none' ? arrow.headLength : 0;
-    const L = schemePrefs.sameLength ? longest.get(way(f, st))! : own.get(st)!;
+    const L = pinnedL ?? (schemePrefs.sameLength ? longest.get(way(f, st))! : own.get(st)!);
     // conditions stay centred on a lengthened arrow
     const slack = schemePrefs.fit ? (L - own.get(st)!) / 2 : 0;
 

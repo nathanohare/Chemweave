@@ -15,6 +15,8 @@ import { LOCKED_WHY } from '../src/editor/can-run';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { sproutDir } from '../src/chem/chemgeom';
 import { planCleanUp } from '../src/chem/scheme-layout';
+import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
+import { makeSmart } from '../src/chem/smart-scheme';
 import { plainMeasure } from '../src/chem/reaction';
 import { counterionPartner } from '../src/chem/counterion';
 import { cleanUpArrow, gapAt, pairsOn, pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
@@ -121,6 +123,22 @@ describe('Clean Up Arrow ▸ a head at the middle of two atoms points at the bon
     doc.edit('arrow', () => { id = doc.addArrow({ ...ARROW, tail: { x: 100 + 0.3 * L + 3, y: 100 - 2 }, head: { x: 100 + L, y: 100 + 1 }, sweep: 1 }).id; });
     expect(arrowEnd(doc, m, doc.arrows.get(id)!, 'head')).toEqual({ kind: 'gap', a1: o, a2: c });
   });
+  it('reads a head that is on the bar and at the middle of its atom and another as the gap too', () => {
+    // (the atom and another 1.2 bond lengths off: the middle of the two is 0.15 bond lengths from a head on the bar's side)
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let o = 0, c = 0;
+    doc.edit('Draw', () => {
+      o = doc.addAtom(100, 100, 6).id;
+      c = doc.addAtom(100 + 1.2 * L, 100, 6).id;
+      doc.addShape({ kind: 'symbol', symbol: 'LonePairBar', x1: 100 + 0.3 * L - 1.12, y1: 97, x2: 100 + 0.3 * L + 1.12, y2: 103 });
+    });
+    const m = plainMeasure(doc);
+    expect(pushEndAt(doc, m, { x: 100 + 0.45 * L, y: 100 }, 'head')).toEqual({ kind: 'gap', a1: o, a2: c });
+    // (a head on the bar with no atom to bond to still points at the pair)
+    doc.edit('Move', () => doc.moveAtoms([c], 0, 5 * L));
+    expect(pushEndAt(doc, m, { x: 100 + 0.3 * L, y: 100 }, 'head').kind).toBe('pair');
+  });
   it('still reads a tail there as starting at the bar', () => {
     const { doc, m, L, bar } = pairScene();
     expect(pushEndAt(doc, m, { x: 100 + L, y: 100 }, 'tail')).toEqual({ kind: 'pair', id: bar });
@@ -183,6 +201,14 @@ describe('Chiral flags ▸ a loose flag is saved in CDXML with the structure the
     const g = [...x.getElementsByTagName('graphic')].find((e) => e.getAttribute('id') === String(loose) || e.getAttribute('SymbolType') === 'Racemic');
     expect(g?.parentElement?.tagName).toBe('fragment');
     expect([...g!.parentElement!.children].filter((n) => n.tagName === 'n').length).toBe(3);
+  });
+  it('gives a hidden flag that is stuck to an atom to no structure either', () => {
+    const { doc } = twoStructures();
+    const stuck = [...doc.shapes.values()].find((x) => x.symbol === 'Absolute')!;
+    expect(stuck.pin?.on).toBe('atom');
+    expect([...flagOwners(doc).values()].map((x) => x.symbol)).toContain('Absolute');
+    doc.edit('Hide', () => doc.updateShape(stuck.id, { hidden: true }));
+    expect([...flagOwners(doc).values()].map((x) => x.symbol)).not.toContain('Absolute');
   });
   it('gives a hidden loose flag to no structure', () => {
     const { doc, loose } = twoStructures(true);
@@ -266,7 +292,7 @@ describe('Salt grouping ▸ typing an ion beside a large grouped structure looks
 
 // ---------------------------------------------------------------- 6. scheme layout
 
-describe('Clean Up Reaction ▸ a structure shared with a step that has a locked structure stays where it is', () => {
+describe('Clean Up Reaction ▸ a structure shared with a step that has a locked structure stays where it is, the steps after it are still laid out, and a step left as it is is said so', () => {
   it('leaves the middle structure of A → B → C put when C is in a locked figure', () => {
     const doc = new Doc();
     const L = doc.style.bondLength;
@@ -287,11 +313,86 @@ describe('Clean Up Reaction ▸ a structure shared with a step that has a locked
     arial(() => ed.cleanUpReaction());
     expect(where()).toBe(before);
   });
+  /** A → B → C, the one at `held` ('A' or 'C') in a locked figure, B drawn off the line of the arrows, each a hexagon. */
+  function chain(held: 'A' | 'C') {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let a: number[] = [], b: number[] = [], c: number[] = [], arrow1 = 0;
+    doc.edit('Draw', () => {
+      a = hexagon(doc, 20, 100, L);
+      arrow1 = reactionArrow(doc, 45, 80, 100);
+      b = hexagon(doc, 120, 125, L);
+      reactionArrow(doc, 155, 205, 100);
+      c = hexagon(doc, 240, 100, L);
+      heldFrame(doc, held === 'A' ? a : c);
+    });
+    const where = (ids: number[]) => JSON.stringify(ids.map((id) => { const p = doc.atoms.get(id)!; return [p.x, p.y]; }));
+    const midY = (ids: number[]) => ids.reduce((t, id) => t + doc.atoms.get(id)!.y, 0) / ids.length;
+    return { doc, a, b, c, arrow1, where, midY };
+  }
+  it('leaves the middle structure put when only the first arrow of A → B → C is selected and C is locked', () => {
+    const { doc, b, arrow1, where } = chain('C');
+    const before = where(b);
+    const ed = editor(doc);
+    ed.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set([arrow1]), shapes: new Set() };
+    arial(() => ed.cleanUpReaction());
+    expect(where(b)).toBe(before);
+  });
+  it('lays out the step after a locked first structure round the structure they share', () => {
+    const { doc, a, b, c, where, midY } = chain('A');
+    const keptA = where(a), keptB = where(b);
+    const ed = editor(doc);
+    expect(arial(() => ed.cleanUpReaction())).not.toBe(false);
+    expect(where(a)).toBe(keptA);
+    expect(where(b)).toBe(keptB);
+    // (B, drawn 25 points below the arrow's line, stays and the second arrow goes on from it; C, drawn on the old line, is brought onto the arrow's)
+    const arrow2 = [...doc.arrows.values()][1];
+    expect(Math.abs(arrow2.head.y - arrow2.tail.y)).toBeLessThan(1e-6);
+    expect(Math.abs(midY(c) - arrow2.head.y)).toBeLessThan(1);
+  });
+  it('says a step was left as it is for a locked figure when nothing else changed', () => {
+    const { doc } = chain('C');
+    const ed = editor(doc);
+    expect(arial(() => ed.cleanUpReaction())).toBe(false);
+    expect(ed.reactionHeld).toBe(true);
+    const at = mainText.indexOf("'clean-up-reaction': () =>");
+    expect(mainText.slice(at, at + 400)).toContain('LOCKED_FIG_WHY');
+  });
 });
 
 // ---------------------------------------------------------------- 7. Smart Clean on a cycle
 
-describe('Smart Clean ▸ a catalytic cycle is not cleaned up under Lock Structures', () => {
+describe('Smart Clean ▸ a catalytic cycle, and the Smart pane\'s Arrange, Format and Clean Up Cycle, do not move a Smart Scheme under Lock Structures', () => {
+  /** A Suzuki-style cycle as a Smart Scheme, its text boxes' places. */
+  function cycle() {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    let id = 0;
+    doc.edit('cycle', () => {
+      const made = buildCycle(doc, m, CYCLE_PRESETS.find((p) => p.id === 'suzuki')!.spec, { names: 'short', reagentArrows: false }, { x: 300, y: 300 });
+      const s = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set(made.captions), arrows: new Set(made.arrows), shapes: new Set<number>() };
+      id = makeSmart(doc, m, s, { layout: 'cycle' })!;
+    });
+    const where = () => JSON.stringify([...doc.captions.values()].map((c) => [c.x, c.y]));
+    return { doc, id, where };
+  }
+  it('leaves the scheme as it is for Arrange, Format and Clean Up Cycle', () => {
+    const { doc, id, where } = cycle();
+    const ed = editor(doc);
+    const before = where();
+    ed.structuresLocked = true;
+    expect(ed.smartArrange(id, { layout: 'line' })).toBe(false);
+    expect(ed.smartFormat(id, { speciesSize: 20 })).toBe(false);
+    expect(ed.smartCleanUpCycle(id)).toBe(false);
+    expect(where()).toBe(before);
+    // (and the Smart pane says why, as Clean Up Cycle's command does)
+    const at = mainText.indexOf('cleanUpCycle: (id) =>');
+    expect(mainText.slice(at, at + 200)).toContain('LOCKED_WHY');
+    ed.structuresLocked = false;
+    expect(ed.smartArrange(id, { layout: 'line' })).toBe(true);
+    expect(where()).not.toBe(before);
+  });
+
   const run = (locked: boolean) => {
     const said: string[] = [], calls: string[] = [];
     const smartClean = runnable<() => Promise<void>>(mainBody('async function smartClean('), 'smartClean', {
@@ -317,7 +418,28 @@ describe('Smart Clean ▸ a catalytic cycle is not cleaned up under Lock Structu
 
 // ---------------------------------------------------------------- 8. Clean Up Structure under Lock Structures
 
-describe('Clean Up Structure ▸ a structure Alt+clicked under Lock Structures is cleaned up without moving the others', () => {
+describe('Clean Up Structure ▸ a structure Alt+clicked under Lock Structures is cleaned up without moving the others, and the arrow and text of its step are fitted between them', () => {
+  it('draws the arrow from the structure to the product it points at, which stay where they are', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let a: number[] = [], b: number[] = [], arrow = 0;
+    doc.edit('Draw', () => {
+      a = hexagon(doc, 0, 100, L);
+      arrow = reactionArrow(doc, 25, 60, 100);
+      b = hexagon(doc, 112, 115, L);
+    });
+    const where = (ids: number[]) => JSON.stringify(ids.map((id) => { const p = doc.atoms.get(id)!; return [p.x, p.y]; }));
+    const kept = where(b);
+    const ed = editor(doc);
+    ed.structuresLocked = true;
+    ed.sel = { atoms: new Set(a), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    arial(() => ed.cleanUp());
+    expect(where(b)).toBe(kept);
+    // (the head was 37 points short of the product's near edge; it now ends just before it)
+    const head = doc.arrows.get(arrow)!.head;
+    expect(head.x).toBeGreaterThan(60 + 20);
+    expect(head.x).toBeLessThan(112 - L);
+  });
   it('leaves the product of its step where it is', () => {
     const doc = new Doc();
     const L = doc.style.bondLength;
