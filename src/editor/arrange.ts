@@ -26,6 +26,31 @@ export interface Measure {
   captionBox(c: Caption): Rect;
 }
 
+/**
+ * `m`, remembering each atom's label boxes and each caption's box (by the atom or caption as it is
+ * now), for one pass over a drawing that measures the same things many times (reading a file: every
+ * frame and every tied caption looks at every structure). Only while atoms, bonds and captions are
+ * not changed: a changed atom or caption is a new object and is measured again, but an atom's label
+ * also depends on its bonds.
+ */
+export function rememberingMeasure(m: Measure): Measure {
+  const atoms = new WeakMap<Atom, Rect[]>();
+  const caps = new WeakMap<Caption, Rect>();
+  return {
+    atomBoxes(a) {
+      let got = atoms.get(a);
+      if (!got) atoms.set(a, (got = m.atomBoxes(a)));
+      return got;
+    },
+    ...(m.bondSide ? { bondSide: (b: Bond) => m.bondSide!(b) } : {}),
+    captionBox(c) {
+      let got = caps.get(c);
+      if (!got) caps.set(c, (got = m.captionBox(c)));
+      return got;
+    },
+  };
+}
+
 /** Positions only (labels and text ignored); good enough for tests and very large selections. */
 export const POINTS: Measure = {
   atomBoxes: () => [],

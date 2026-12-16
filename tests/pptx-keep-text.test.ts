@@ -11,6 +11,7 @@ import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { unzipSync, strFromU8 } from 'fflate';
+import { plainMeasure } from '../src/chem/reaction';
 
 const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } };
 const X = `xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"`;
@@ -363,6 +364,49 @@ describe('a text box in a group whose child coordinates differ from its place', 
     const sp = [...(await save(deck(flipped))).matchAll(/<p:sp>[\s\S]*?<\/p:sp>/g)].map((m) => m[0]).find((x) => x.includes('Tilted'))!;
     expect(sp).toContain('rot="21000000"');
     expect(sp).toContain('vert="vert"');
+  });
+
+  it('turned, in a flipped group, is mirrored about the middle of its text, not about where it starts', async () => {
+    // (a turned text box keeps no frame of its own here: it is mirrored with the group, its text's
+    // middle going to the mirror image of where it was, as PowerPoint mirrors the shape's box)
+    const at = (flip: string) => {
+      const box = textBox(`<a:p>${run('A turned line of text')}</a:p>`, '<a:bodyPr wrap="none" rtlCol="0"/>', [3048000, 2921000, 2000000, 500000]).replace('<a:xfrm>', '<a:xfrm rot="1800000">');
+      const g = group(box, [3000000, 2000000], [3000000, 2000000]).replace('<a:xfrm><a:off x="1000000" y="1000000"/>', `<a:xfrm${flip}><a:off x="1000000" y="1000000"/>`);
+      const d = new Doc();
+      d.restoreContents(readPptx(deck(g)).slides[0].contents);
+      const c = [...d.captions.values()].find((x) => x.runs.some((r) => r.text.includes('turned')))!;
+      const b = plainMeasure(d).captionBox(c);
+      return { mid: { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, w: b.x2 - b.x1, rot: c.rot ?? 0 };
+    };
+    const plain = at(''), across = at(' flipH="1"'), down = at(' flipV="1"');
+    // the group's middle: 1000000 + 3000000 / 2 across and 1000000 + 2000000 / 2 down (EMU; 12700 to the point)
+    const gx = 2500000 / 12700, gy = 2000000 / 12700;
+    expect(plain.w).toBeGreaterThan(60);
+    expect(across.rot).toBeCloseTo(-plain.rot, 6);
+    expect(across.mid.x).toBeCloseTo(2 * gx - plain.mid.x, 3);
+    expect(across.mid.y).toBeCloseTo(plain.mid.y, 3);
+    expect(down.mid.x).toBeCloseTo(plain.mid.x, 3);
+    expect(down.mid.y).toBeCloseTo(2 * gy - plain.mid.y, 3);
+  });
+
+  it('running down with a turn of its own, in a flipped group, is mirrored about the middle of its text (outside review)', async () => {
+    // (its turn put back the other way about its middle, not its start, which swung the text away)
+    const at = (flip: string) => {
+      const box = textBox(`<a:p>${run('A tilted line running down')}</a:p>`, '<a:bodyPr vert="vert" wrap="none" rtlCol="0"/>', [3048000, 2921000, 2000000, 500000]).replace('<a:xfrm>', '<a:xfrm rot="1800000">');
+      const g = group(box, [3000000, 2000000], [3000000, 2000000]).replace('<a:xfrm><a:off x="1000000" y="1000000"/>', `<a:xfrm${flip}><a:off x="1000000" y="1000000"/>`);
+      const d = new Doc();
+      d.restoreContents(readPptx(deck(g)).slides[0].contents);
+      const c = [...d.captions.values()].find((x) => x.runs.some((r) => r.text.includes('tilted')))!;
+      const b = plainMeasure(d).captionBox(c);
+      return { mid: { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }, h: b.y2 - b.y1 };
+    };
+    const plain = at(''), across = at(' flipH="1"'), down = at(' flipV="1"');
+    const gx = 2500000 / 12700, gy = 2000000 / 12700;
+    expect(plain.h).toBeGreaterThan(60);
+    expect(across.mid.x).toBeCloseTo(2 * gx - plain.mid.x, 3);
+    expect(across.mid.y).toBeCloseTo(plain.mid.y, 3);
+    expect(down.mid.x).toBeCloseTo(plain.mid.x, 3);
+    expect(down.mid.y).toBeCloseTo(2 * gy - plain.mid.y, 3);
   });
 
   it('in a flipped group in another flipped the same way is back where it started', async () => {

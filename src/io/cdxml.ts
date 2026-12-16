@@ -53,6 +53,7 @@ import { stereoAnchor, stereoSense } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { minOf, maxOf } from './min-max';
+import { plainMeasure } from '../chem/reaction';
 
 export interface ReadStats {
   atoms: number;
@@ -933,6 +934,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px;
         } else measureTurned = true;
       }
+    } else if ((justify === 'center' || justify === 'right') && bb.length !== 4) {
+      // (centered or right-aligned text with no box saved, as in a hand-made file: p is its middle or
+      // right end, so it is laid out from there by its lines measured below, not from p; outside review)
+      measureTurned = true;
     }
     for (const r of runs) if (r.size === undefined) r.size = st.captionSize;
     // ChemDraw stores where each line starts (as UTF-8 byte offsets). Without a wrap width those
@@ -945,7 +950,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (isSymbolFont(r.font)) { r.text = fromSymbolFont(r.text); delete r.font; if (symbolOnlyByChoice(r.text)) r.symbolFont = true; }
       else if (plainByChoice(r.text)) r.symbolFont = false;
     }
-    // (a turned text near 45°: its width is its longest line's, measured in Arial)
+    // (a turned text near 45°, or one with no box saved: its width is its longest line's, measured in Arial)
     if (measureTurned) {
       const lines = [0];
       for (const r of runs) r.text.split('\n').forEach((part, i) => { if (i) lines.push(0); lines[lines.length - 1] += arialWidth(part, r.size ?? st.captionSize, !!r.bold); });
@@ -2016,7 +2021,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const [first, s] of flagOwners(doc)) if (!s.pin) stickFlag(doc, s, doc.fragmentOf(first));
     // lone pairs, radical dots and circled charges go with their atoms
     pinSymbols(doc);
-    fillFrameMembers(doc);
+    // (text measured as laid out: a caption is inside a frame only if all its text is, not just its start)
+    fillFrameMembers(doc, plainMeasure(doc));
     // a frame's drawing whose texts were changed in ChemDraw: its data takes the new texts (G1-13);
     // where they can't be matched to it, both are kept and the frame is marked, with a note
     for (const [id, was] of frameTexts) {
@@ -2026,7 +2032,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     // Newman projections find their bonds and viewing marks again by where they are drawn
     relinkNewman(doc);
-    fillAttachments(doc, undefined, new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), box: h.box }])));
+    // (a caption without a saved box measured as laid out, its whole box nearest its structure: #573)
+    fillAttachments(doc, plainMeasure(doc), new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), box: h.box }])));
     readGroups();
     if ((pg && kids(pg).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STACK_TAG)) || shapeOverStructure()) readStack();
   });
