@@ -90,8 +90,9 @@ const signed = (text: string): string => {
  * values as text. Other text (a name, a CAS RN) is left as it is.
  */
 export function minusSigns(text: string): string {
-  // (after a word or two first, "ca. -40" or "approx. -1.7", too)
-  return /^(?:[A-Za-z]{1,8}\.?\s+){0,2}[~<>≈≤≥(]?\s*-?\.?\d/.test(text.trim()) ? signed(text) : text;
+  // (after a word or two first, "ca. -40" or "approx. -1.7", too; runs of spaces are read as one,
+  // so a cell padded with thousands of them doesn't make the test try every split of the run)
+  return /^(?:[A-Za-z]{1,8}\.? ){0,2}[~<>≈≤≥(]? ?-?\.?\d/.test(text.trim().replace(/\s+/g, ' ')) ? signed(text) : text;
 }
 
 /**

@@ -2119,7 +2119,9 @@ export class Editor {
     // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
     if (!h && !this.structuresLocked) {
       const ring = ringAround(this.doc, p);
-      if (ring) {
+      // (nor a ring of a hidden or locked figure, whose atoms can't be picked)
+      const held = figureHeld(this.doc);
+      if (ring && !ring.some((id) => held.hidden.atoms.has(id) || held.locked.atoms.has(id))) {
         this.contextRing = ring;
         const atoms = new Set(ring), bonds = new Set<number>();
         for (const b of this.doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
@@ -3167,8 +3169,10 @@ export class Editor {
     // one; nor is an atom of a hidden ChemDraw object, not shown)
     const self = doc.atoms.get(id);
     if (!self || self.multi || self.attach) return null;
+    // (nor an atom of a hidden or locked figure: not shown, or not to be changed)
+    const held = figureHeld(doc);
     for (const a of doc.atoms.values()) {
-      if (a.id === id || a.multi || a.attach || oleHidden(a) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
+      if (a.id === id || a.multi || a.attach || oleHidden(a) || held.hidden.atoms.has(a.id) || held.locked.atoms.has(a.id) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
       const k = dist(a, at);
       if (k < bestD) { best = a; bestD = k; }
     }
@@ -6544,7 +6548,10 @@ export class Editor {
   private gridUnits(): ReturnType<typeof units> {
     const doc = this.doc, m = this.measure();
     const none = !this.hasSelection();
-    // (nothing picked: everything that can be picked, so hidden and locked things stay where they are)
+    // (nothing picked: everything that can be picked, as Select All picks it, so hidden and locked
+    // things stay where they are: a hidden ChemDraw object's structure, or a hidden or locked figure's)
+    // (all structures are taken at first, so a number under a held one folds into it and stays with it below)
+    const held = none ? figureHeld(doc).locked.atoms : new Set<number>();
     const sel = none
       ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
       : this.sel;
@@ -6553,9 +6560,11 @@ export class Editor {
     const others = none ? [] : units(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(visibleCaptions(doc).filter((id) => !sel.captions.has(id))), arrows: new Set(), shapes: new Set() }, m);
     const folded = withLabels(doc, [...chosen, ...others], doc.style.bondLength);
     const loose = new Set(others.flatMap((u) => u.captions));
-    // (nothing picked: a structure hidden in the Selection Pane stays where it is, with its number, which folded into it above)
+    // (nothing picked: a structure hidden in the Selection Pane, a hidden ChemDraw object's or a hidden or locked
+    // figure's stays where it is, with its number, which folded into it above)
     const shown = none ? new Set(this.shownAtoms()) : null;
-    return folded.filter((u) => (!shown || u.atoms.every((id) => shown.has(id))) && (u.atoms.length || !u.captions.every((id) => loose.has(id)) || u.arrows.length || u.shapes.length));
+    const pickable = (id: number) => !!shown?.has(id) && !held.has(id) && !isHidden(doc.atoms.get(id)!);
+    return folded.filter((u) => (!shown || u.atoms.every(pickable)) && (u.atoms.length || !u.captions.every((id) => loose.has(id)) || u.arrows.length || u.shapes.length));
   }
 
   /** How many things Arrange in a Grid would set out. */
@@ -6722,8 +6731,10 @@ export class Editor {
   /** The structures Clean Up works on: the selected ones, or all of them when no atom is selected. */
   cleanUpTargets(): Set<number>[] {
     const doc = this.doc;
-    // (nothing selected: the structures that are shown, never one hidden in the Selection Pane)
-    const frags = this.sel.atoms.size ? doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : shownFragments(doc);
+    // (nothing picked: every structure that can be picked, as Select All has it, so a hidden or
+    // locked figure's structure, one hidden in the Selection Pane and a hidden ChemDraw object's stay as they are)
+    const held = this.sel.atoms.size ? null : figureHeld(doc).locked.atoms;
+    const frags = held ? doc.fragments().filter((f) => ![...f].some((id) => held.has(id) || isHidden(doc.atoms.get(id)!))) : doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id)));
     return frags.filter((f) => f.size > 1);
   }
 
@@ -8033,9 +8044,9 @@ export class Editor {
     if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
     // (Esc in a ribbon group dropped down from its button puts the group away, not the selection)
     if (e.key === 'Escape' && target?.closest?.('.rb-popped, .rb-folded')) return;
-    // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down or the
-    // Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
-    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar')) return;
+    // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down, a ribbon
+    // fly-out menu (Align), a ribbon group dropped down from its button or the Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
+    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar, .rb-fly-menu, .rb-popped')) return;
     const chord = chordOf(e);
     if (!chord) return;
     if (this.focalPicking && chord === 'Escape') { e.preventDefault(); this.stopFocalPick(); return; }
