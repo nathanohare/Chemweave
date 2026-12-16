@@ -20,6 +20,7 @@ import type { Workbook } from '../sheet/workbook';
 import { colOf, rowOf } from '../sheet/refs';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996 } from '../style';
+import { isHidden } from '../live/visible';
 
 /** Where in a file a structure is. */
 export type Spot =
@@ -62,7 +63,11 @@ const labelText = (doc: Doc, caption: number | undefined): string | undefined =>
   return t || undefined;
 };
 
-/** Each structure in a drawing (its atoms, and the compound number under it), largest first. */
+/**
+ * Each shown structure in a drawing (its atoms, and the compound number under it), largest first.
+ * A hidden one is left out: Find Structure in Files would go to atoms no one can see (and Delete
+ * would then remove them), and Add Numbered would add a structure the Library can't show.
+ */
 export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
   if (!doc.atoms.size) return [];
   const items = schemeItems(doc, plainMeasure(doc));
@@ -91,8 +96,14 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
     if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
-      for (const g of groupedIonFragments(doc, atoms)) for (const x of g) atoms.add(x);
-      ions = groupedIons(doc, atoms);
+      // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
+      // one can see; rule 6 review of the follow-up to PR #1202)
+      const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });
+      for (const g of groupedIonFragments(doc, atoms)) {
+        if (shown && [...g].some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); })) continue;
+        for (const x of g) atoms.add(x);
+      }
+      ions = groupedIons(doc, atoms).filter((c) => !shown || !isHidden(c));
     }
     // (a structure taken into this salt gives it its label when this one has none, compound 2: the
     // anion's number is not lost because the cation is listed first. Only the label: the first

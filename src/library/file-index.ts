@@ -31,10 +31,10 @@ export interface IndexedFile {
 /**
  * The index's version: 2 since a charged structure's grouped counterions are one structure with it,
  * 3 since each file keeps the atom lists, query atoms and query bonds narrowed in it, 4 since a
- * ChemDraw file keeps its element lists too (an index of an earlier version is read again, so its
- * files say so too).
+ * ChemDraw file keeps its element lists too, 5 since a hidden structure is no hit (an index of an
+ * earlier version is read again, so its files say so too).
  */
-export const INDEX_VERSION = 4;
+export const INDEX_VERSION = 5;
 
 export interface FileIndex {
   version: typeof INDEX_VERSION;
