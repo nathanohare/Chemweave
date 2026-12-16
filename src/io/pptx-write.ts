@@ -429,6 +429,7 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
+import { PICTURE_LOST_NOTE } from './picture-note';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
 
 // ---------------------------------------------------------------- text
@@ -801,6 +802,22 @@ class Writer {
     return this.pkg.relate(from, type, fromPpt(from, path));
   }
 
+  /** Said once (in `notes`) when a picture can't be made for the file and is left out; the rest of the deck is saved. */
+  private pictureLost(): void {
+    const note = PICTURE_LOST_NOTE;
+    if (this.opts.notes && !this.opts.notes.includes(note)) this.opts.notes.push(note);
+  }
+
+  /** A structure's picture from the writer's own `picture` option; null when there is nothing to show (as the option says) and, said so, when it throws (never an aborted save). */
+  private async drawn(...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>>> {
+    try {
+      return await this.opts.picture(...args);
+    } catch {
+      this.pictureLost();
+      return null;
+    }
+  }
+
   /** A background as PowerPoint's own (p:bg), its picture (if any) in the package. */
   private async background(from: string, bg: Background): Promise<string> {
     let blip: BlipIds | null = null;
@@ -819,7 +836,7 @@ class Writer {
           blip = { id: this.addMedia(from, bytes, ext, mime), svg: null };
           this.bgPictures.set(blip.id, bytes);
         }
-      } catch { /* a picture that can't be read: a white background */ }
+      } catch { this.pictureLost(); /* a picture that can't be read or drawn: a white background, said so */ }
     }
     return bgXml(bg, this.deck.size.w, this.deck.size.h, blip);
   }
@@ -1170,7 +1187,8 @@ class Writer {
         const px = sh.picFill!.px ?? { w: Math.abs(sh.x2 - sh.x1), h: Math.abs(sh.y2 - sh.y1) };
         this.svgFills.set(src, await this.opts.svgToPng(new TextDecoder().decode(fromDataUrl(src).bytes), Math.max(1, Math.round(px.w)), Math.max(1, Math.round(px.h))));
       } catch {
-        // (left with its look's own fill)
+        // (left with its look's own fill, said so: the picture is not in the file)
+        this.pictureLost();
       }
     }
     const out: string[] = [];
@@ -1391,7 +1409,7 @@ class Writer {
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
     const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
-    const pic = kept ?? await this.opts.picture(bare, prog ? { emf: true } : undefined);
+    const pic = kept ?? await this.drawn(bare, prog ? { emf: true } : undefined);
     if (!pic) return;
     const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
@@ -1400,7 +1418,7 @@ class Writer {
       only.onlyHighlights = true;
       for (const a of only.atoms.values()) if (!h.sel.atoms.has(a.id)) { delete a.highlight; delete a.hl; }
       for (const b of only.bonds.values()) if (!h.sel.bonds.has(b.id)) { delete b.highlight; delete b.hl; }
-      const hp = await this.opts.picture(only);
+      const hp = await this.drawn(only);
       if (!hp) continue;
       const at = highlightSpot(d, h.sel);
       if (!at) continue;
@@ -1424,7 +1442,9 @@ class Writer {
     const svg = this.addMedia(path, svgBytes, 'svg');
     const id = next();
     mark(sel, id);
-    const smiles = await this.opts.smiles?.(part).catch(() => null) ?? null;
+    // (the alternative text's SMILES: none when the converter fails, thrown at once or rejected)
+    let smiles: string | null = null;
+    try { smiles = await this.opts.smiles?.(part) ?? null; } catch { smiles = null; }
     const alt = contentsAlt(part.contents()) ?? structureAltText(smiles);
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
@@ -1605,7 +1625,9 @@ class Writer {
       const k = 300 / 72;
       const png = await this.opts.svgToPng(svg, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
       fallback = picXml(id, name, this.addMedia(path, png, 'png'), null, box, null, null, undefined, mathText(m.tex), undefined, { rot: s.rot, hidden: s.hidden });
-    } catch { /* PowerPoint shows the equation itself */ }
+    } catch {
+      // (the picture is only for programs that can't show the equation; PowerPoint shows the equation itself, so nothing is lost for it and nothing is said)
+    }
     return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:a14="${NS_A14}" Requires="a14">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
   }
 
@@ -1884,7 +1906,7 @@ class Writer {
     // the settings (a picture beside it that nothing on the slide shows is dropped when PowerPoint
     // saves the file): PowerPoint shows the worked-in picture and this program gets the original back
     let baked: Uint8Array | null = null;
-    if (pic && bakedPart(fx) && this.opts.bakePicture) baked = await this.opts.bakePicture(pic).catch(() => null);
+    if (pic && bakedPart(fx) && this.opts.bakePicture) { try { baked = await this.opts.bakePicture(pic); } catch { baked = null; } }
     const tagFor = (orig?: { bytes: Uint8Array; mime: string }, shown?: Uint8Array) => {
       const t: Record<string, unknown> = {};
       if (fx?.bg?.tol !== undefined) t.tol = fx.bg.tol;
@@ -1911,8 +1933,7 @@ class Writer {
         png = await this.opts.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round((box.x2 - box.x1) * k)), Math.max(1, Math.round((box.y2 - box.y1) * k)));
       } catch {
         // (a picture that can't be drawn is left out, said so once, and the rest of the deck is saved)
-        const note = 'A picture that could not be drawn was left out.';
-        if (this.opts.notes && !this.opts.notes.includes(note)) this.opts.notes.push(note);
+        this.pictureLost();
         return '';
       }
       if (baked) {

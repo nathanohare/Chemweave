@@ -398,7 +398,7 @@ describe('review of #844', () => {
     const { doc, warnings } = readOdt(odtFile(body, { 'Pictures/big.png': BIG }));
     expect(tableIn(doc)!.table.rows).toHaveLength(10);
     expect(warnings.join(' ')).not.toMatch(/too much text/);
-  });
+  }, 30_000); // (about 3 s here; a slow CI runner went past the 5 s default; only the time limit changed, not what it checks)
 
   it('counts a repeated large picture once for each copy, cutting the copies past the limit', () => {
     const body = `<table:table table:name="T1"><table:table-column table:number-columns-repeated="12"/><table:table-row><table:table-cell table:number-columns-repeated="12"><text:p>${bigPic}</text:p></table:table-cell></table:table-row></table:table>`;

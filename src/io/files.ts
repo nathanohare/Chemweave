@@ -6,6 +6,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { FileStamp } from '../keep/recovery';
 import { wellFormed } from './xml';
 import { baseName } from './path-name';
+import { DOC_OPEN_ONLY } from './doc-sniff';
 
 /** Where a drawing lives, so Save can write back to it. */
 export type FileRef =
@@ -34,6 +35,8 @@ export const CDS: FileType = { description: 'ChemDraw style sheet', extension: '
 export const PPTX: FileType = { description: 'PowerPoint presentation', extension: 'pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
 /** PowerPoint files that open as decks but save as .pptx: macro-enabled presentations, templates and slide shows. */
 export const SLIDES_OPEN_ONLY = ['pptm', 'potx', 'potm', 'ppsx', 'ppsm'];
+/** What a picker for another PowerPoint file (Review ▸ Compare) offers: .pptx, and the files that open as decks. */
+export const SLIDES_PICK = { label: 'PowerPoint presentations', types: [PPTX], extra: SLIDES_OPEN_ONLY };
 export const XLSX: FileType = { description: 'Excel workbook', extension: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 export const XLSM: FileType = { description: 'Excel macro-enabled workbook', extension: 'xlsm', mime: 'application/vnd.ms-excel.sheet.macroEnabled.12' };
 /** Spreadsheets that open as sheets but save as .xlsx: old Excel workbooks, OpenDocument spreadsheets and Excel templates. */
@@ -42,6 +45,8 @@ export const CSV: FileType = { description: 'CSV (comma-separated values)', exte
 export const DOCX: FileType = { description: 'Word document', extension: 'docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 export const RTF: FileType = { description: 'Rich Text Format', extension: 'rtf', mime: 'application/rtf' };
 export const ODT: FileType = { description: 'OpenDocument text', extension: 'odt', mime: 'application/vnd.oasis.opendocument.text' };
+/** What a picker for another Word document (Review ▸ Compare) offers: the files Document mode opens (read by `readDocumentFile`, which tells them apart), the macro-enabled files, templates and old .doc ones open only. */
+export const WORD_PICK = { label: 'Word documents', types: [DOCX, RTF, ODT], extra: DOC_OPEN_ONLY };
 export const SDF: FileType = { description: 'SD file (structures with data)', extension: 'sdf', mime: 'chemical/x-mdl-sdfile' };
 /** Text tables that open as sheets (tab-separated as well as CSV). */
 export const TABLE_TEXT_EXTENSIONS = ['csv', 'tsv', 'txt'];
