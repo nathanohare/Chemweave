@@ -52,7 +52,7 @@ import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io'
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
-import { writeMolFile } from './chem-formats';
+import { queryNotes, writeMolFile } from './chem-formats';
 
 /** Our own clipboard format: the drawing as CDXML text. */
 export const OWN_FORMAT = 'Chem Illustrator CDXML';
@@ -372,6 +372,27 @@ export const lastCopyStamp = (): number => copyStamp;
 /** The copy a pasted drawing is, when it is the last drawing copied here read back: its number (see lastCopyStamp), else 0. */
 export const ownCopyStamp = (d: Doc): number => ownRead.get(d) ?? 0;
 
+/** How many element lists ([C,N]) the ChemDraw copy a drawing was read from had (cdxml.ts ReadStats.elementLists), by the drawing. */
+const elementListsOf = new WeakMap<Doc, number>();
+/** A ChemDraw copy (CDXML) read as a drawing, keeping how many element lists it had: a list with no label text is read as a plain atom, carbon unless it names an element. */
+export function cdxmlDrawing(text: string): Doc {
+  const r = readCdxml(text);
+  if (r.stats.elementLists) elementListsOf.set(r.doc, r.stats.elementLists);
+  return r.doc;
+}
+/**
+ * How many element lists ([C,N]) the ChemDraw copy this pasted drawing was read from had (0 for one
+ * that had none, or wasn't read from a ChemDraw copy). A drawing can't hold one: a paste that needs
+ * a formula, such as the SI Project's Paste Structure, refuses the drawing rather than take an atom
+ * the list didn't say.
+ */
+export const pastedElementLists = (d: Doc): number => elementListsOf.get(d) ?? 0;
+/** What a paste says about the element lists of the ChemDraw copy `d` was read from, as opening the file says it ('' none). */
+export function pastedElementListNote(d: Doc): string {
+  const told = queryNotes({ queryElementLists: pastedElementLists(d) });
+  return told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+}
+
 /**
  * Our own drawing on the clipboard: when it is the copy made here last, that drawing itself (a
  * fresh copy of it, so it can be pasted again), else the drawing read from its CDXML (a copy made
@@ -387,7 +408,7 @@ export function ownDrawing(cdxml: string): Doc {
     ownRead.set(d, copyStamp);
     return d;
   }
-  return readCdxml(cdxml).doc;
+  return cdxmlDrawing(cdxml);
 }
 /**
  * Drawing contents with each chart's kept workbook (ChartBox.book) left off: what goes on the
@@ -493,7 +514,7 @@ export function clipboardDrawing(name: string, data: Uint8Array): Doc | null {
   const text = name === CDX_FORMAT ? '' : new TextDecoder().decode(data).replace(/\0+$/, '');
   if (name === NATIVE_FORMAT) return nativeDrawing(text);
   try {
-    return name === CDX_FORMAT ? readCdxml(cdxToCdxml(data)).doc : ownDrawing(text);
+    return name === CDX_FORMAT ? cdxmlDrawing(cdxToCdxml(data)) : ownDrawing(text);
   } catch {
     return null;
   }
@@ -1083,7 +1104,7 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
   try {
     const text = isCdx(data) ? cdxToCdxml(data) : new TextDecoder().decode(data);
     if (!looksLikeCdxml(text)) return null;
-    const doc = readCdxml(text).doc;
+    const doc = cdxmlDrawing(text);
     return isEmpty(doc) ? null : doc;
   } catch {
     return null;
@@ -1406,7 +1427,7 @@ async function webDrawing(items?: ClipboardItems, damaged?: { text: string }): P
   const own = items.find((it) => it.types.includes(WEB_FORMAT));
   const ownText = own ? await own.getType(WEB_FORMAT).then((b) => b.text()).catch(() => '') : '';
   if (fromWhole) {
-    if (looksLikeCdxml(ownText)) setPasteFallback(fromWhole, async () => readCdxml(ownText).doc);
+    if (looksLikeCdxml(ownText)) setPasteFallback(fromWhole, async () => cdxmlDrawing(ownText));
     return { kind: 'drawing', doc: fromWhole };
   }
   if (looksLikeCdxml(ownText)) {

@@ -70,6 +70,7 @@ import { SheetPage } from './sheet-page-ui';
 import { TILE_NAMES } from '../sheet/dashboard';
 import type { TableDef } from '../sheet/table-styles';
 import type { Contents, TextRun } from '../model';
+import { addQueryCounts, queryNoteText, type QueryCounts } from '../io/chem-formats';
 import type { DocStyle } from '../style';
 import type { Tab } from '../workspace';
 import { paintCells, type RunLook } from '../format-painter';
@@ -106,6 +107,8 @@ export interface ClipboardCells {
   own?: string;
   /** A drawing (from ChemDraw or a drawing here). */
   drawing?: Contents;
+  /** What the paste says about the drawing (a ChemDraw copy's element lists, read as plain labels or atoms). */
+  drawingNote?: string;
   /** Plain text (tab-separated from Excel). */
   text?: string;
   /** Set when this clipboard holds our own cells whenever they were the last thing copied, and holds none: another program has put this there. */
@@ -128,7 +131,8 @@ export interface SheetModeHost {
   /** Whether the workbook is still open in a tab (for work that finishes after an await). */
   isOpen(book: Workbook): boolean;
   /** A name or SMILES as a drawing in this style (`smilesOnly`: SMILES or a molfile, never read as a name). */
-  toStructure(text: string, style: DocStyle, smilesOnly?: boolean): Promise<{ contents: Contents; notes: string[] } | { error: string }>;
+  /** `query`: the atom lists and query bonds the reading found, with their note (one of `notes`), for a column to add up. */
+  toStructure(text: string, style: DocStyle, smilesOnly?: boolean): Promise<{ contents: Contents; notes: string[]; query?: { counts: QueryCounts; note: string } } | { error: string }>;
   /** Put cells on the clipboard: our own copy, tab-separated text and an HTML table. */
   writeCells(own: string, text: string, html: string): Promise<void>;
   /** Put one structure on the clipboard as a drawing (for ChemDraw, Word and PowerPoint). */
@@ -1848,11 +1852,15 @@ export class SheetMode {
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
       const missed: string[] = [];
+      // (what reading them said, each once: a 3D structure laid flat; and the atom lists read as their
+      // first element, added up over the cells)
+      const said = new Set<string>(), query: QueryCounts = {};
       for (const t of texts) {
         const res = await this.host.toStructure(t.text, style);
         if ('error' in res) missed.push(t.text);
-        else got.push({ r: t.r, contents: res.contents });
+        else { got.push({ r: t.r, contents: res.contents }); noteInto(said, query, res); }
       }
+      const notes = notesOf(said, query);
       if (!got.length) { this.host.flash(`None of these could be read as names or SMILES: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`, 9000); return; }
       const col = R.c1 + 1;
       // into the sheet the names were read from, even when another tab or sheet shows by now
@@ -1865,7 +1873,7 @@ export class SheetMode {
         if (head >= 0 && typeof above === 'string' && !sh.cell(head, col)) sh.setInput(head, col, 'Structure');
       }, R);
       if (!wrote) return;
-      this.host.flash(`Drew ${got.length} structure${got.length > 1 ? 's' : ''} in column ${colName(col)}.${missed.length ? ` Not read: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''}`, missed.length ? 9000 : 4000);
+      this.host.flash(`Drew ${got.length} structure${got.length > 1 ? 's' : ''} in column ${colName(col)}.${missed.length ? ` Not read: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : '.'}` : ''}${notes.length ? ` Note: ${notes.join(' ')}` : ''}`, missed.length || notes.length ? 9000 : 4000);
       return;
     }
     const { r, c } = v.sel.active;
@@ -1920,17 +1928,18 @@ export class SheetMode {
     if (!texts.length) return;
     if (more) this.host.flash(`${PASTED_SMILES_MAX} SMILES strings are being drawn; the rest stay as text. Paste them again, in parts, to draw them.`, 8000);
     const got: { r: number; c: number; text: string; contents: Contents }[] = [];
-    const notes = new Set<string>();
+    const said = new Set<string>(), query: QueryCounts = {};
     for (const t of texts) {
       const res = await this.host.toStructure(t.text, wb.drawingStyle, true);
-      if (!('error' in res)) { got.push({ ...t, contents: res.contents }); for (const n of res.notes) notes.add(n); }
+      if (!('error' in res)) { got.push({ ...t, contents: res.contents }); noteInto(said, query, res); }
     }
+    const notes = notesOf(said, query);
     // only cells that still hold the text pasted (and only if the sheet is still there)
     const still = got.filter((g) => this.book === wb && s.cell(g.r, g.c)?.input === g.text && !s.cell(g.r, g.c)?.structure);
     if (!still.length) return;
     if (!this.editSheet(s, still.length > 1 ? 'Structures from SMILES' : 'Structure from SMILES', () => { for (const g of still) s.setStructure(g.r, g.c, g.contents); }, undefined, true)) return;
-    // (each note once, however many cells it came from)
-    if (notes.size) this.host.flash('Note: ' + [...notes].join(' '), 9000);
+    // (each note once, however many cells it came from; the atom lists added up)
+    if (notes.length) this.host.flash('Note: ' + notes.join(' '), 9000);
   }
 
   /** Edit > Paste Special > Paste SMILES: a SMILES string, molfile or name drawn as a structure in the active cell. */
@@ -2574,7 +2583,7 @@ export class SheetMode {
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
       if (s.colDefs.has(cc) && rr >= s.colDefs.get(cc)!.firstRow) { this.host.flash('This column calculates a property: paste structures into the column of structures.'); return; }
       if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
-      this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.`);
+      this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.${got.drawingNote ? ` ${got.drawingNote}` : ''}`, got.drawingNote ? 8000 : undefined);
       return;
     }
     if (!block) { this.host.flash(got.picture ? 'Pictures can\'t go in a cell yet: paste structures, or text from Excel.' : 'There is nothing to paste.'); return; }
@@ -3297,4 +3306,16 @@ function fromTuples(items: ([string, () => void, boolean?] | null)[]): MenuItem[
     const sub = it[0].endsWith(' ▸');
     return { label: sub ? it[0].slice(0, -2) : it[0], run: () => it[1](), disabled: it[2] === false, ...(sub ? { opens: true } : {}) };
   });
+}
+
+/** A cell's reading's notes kept once each in `said`, and its atom lists and query bonds added to `query` (said once, added up, by notesOf). */
+function noteInto(said: Set<string>, query: QueryCounts, res: { notes: string[]; query?: { counts: QueryCounts; note: string } }): void {
+  for (const n of res.notes) if (n !== res.query?.note) said.add(n);
+  if (res.query) addQueryCounts(query, res.query.counts);
+}
+
+/** What a column's readings said: each note once, then the atom lists and query bonds of all the cells. */
+function notesOf(said: Set<string>, query: QueryCounts): string[] {
+  const q = queryNoteText(query);
+  return q ? [...said, q] : [...said];
 }

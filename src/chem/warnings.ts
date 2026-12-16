@@ -513,10 +513,15 @@ export class StructureChecks {
 
   /** How many warnings the person has chosen to ignore. */
   ignoredCount(): number {
-    let n = 0;
-    for (const id of this.atoms.keys()) if (this.doc.atoms.get(id)?.ignoreWarnings) n++;
-    for (const id of this.bonds.keys()) if (this.doc.bonds.get(id)?.ignoreWarnings) n++;
-    return n;
+    return this.ignored().length;
+  }
+
+  /** The atoms and bonds with warnings the person has chosen to ignore. */
+  ignored(): { kind: 'atom' | 'bond'; id: number }[] {
+    const out: { kind: 'atom' | 'bond'; id: number }[] = [];
+    for (const id of this.atoms.keys()) if (this.doc.atoms.get(id)?.ignoreWarnings) out.push({ kind: 'atom', id });
+    for (const id of this.bonds.keys()) if (this.doc.bonds.get(id)?.ignoreWarnings) out.push({ kind: 'bond', id });
+    return out;
   }
 }
 

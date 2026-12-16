@@ -17,8 +17,11 @@ import type { DocObject } from './si-import-read';
 
 type Box = [number, number, number, number];   // left, top, right, bottom (pt, y down)
 
-/** A structure of a drawing: its molfile, where it is, its label ("" none), its charge. */
-interface Structure { molblock: string; frags: Element[]; box: Box; label: string; charge: number; atoms: number }
+/**
+ * A structure of a drawing: its molfile, where it is, its label ("" none), its charge. `listed`: it
+ * has a ChemDraw element list ([N,O]), a query with no formula, so it has no molfile ("").
+ */
+interface Structure { molblock: string; frags: Element[]; box: Box; label: string; charge: number; atoms: number; listed?: boolean }
 
 /** A structure found in one of the SI's drawings. */
 interface Drawn {
@@ -29,6 +32,7 @@ interface Drawn {
   picture: Uint8Array | null;      // the drawing's picture (EMF), for `alone` ones
   facts: MolFacts | null;
   key: string;                     // what tells two structures apart (its pieces' SMILES)
+  listed?: boolean;                // drawn with an element list: no molfile, not taken (said instead)
 }
 
 export interface StructureTools {
@@ -93,6 +97,14 @@ function nodeCharge(n: Element, depth = 0): number {
   return sum;
 }
 
+/**
+ * Whether a fragment has a ChemDraw element list ([N,O], or a named one such as "Hal"), as the CDXML
+ * reader counts them (src/io/cdxml.ts, ReadStats.elementLists).
+ */
+function hasElementList(frag: Element): boolean {
+  return Array.from(frag.getElementsByTagName('n')).some((n) => ['ElementList', 'ElementListNickname'].includes(n.getAttribute('NodeType') ?? '') || n.hasAttribute('ElementList'));
+}
+
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */
 export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>): Structure[] {
   const root = parseCdxml(cdxml);
@@ -104,9 +116,11 @@ export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'mo
       const box = boxOf(el);
       const nodes = kids(el).filter((c) => c.tagName === 'n');
       if (!box || !nodes.length) continue;
+      const charge = nodes.reduce((n, a) => n + nodeCharge(a), 0);
+      // (one with an element list has no formula: kept, so its label isn't given to another structure, but with no molfile)
+      if (hasElementList(el)) { structures.push({ molblock: '', frags: [el], box, label: '', charge, atoms: nodes.length, listed: true }); continue; }
       const molblock = molOf([el], tools);
       if (!molblock) continue;
-      const charge = nodes.reduce((n, a) => n + nodeCharge(a), 0);
       structures.push({ molblock, frags: [el], box, label: '', charge, atoms: nodes.length });
     } else if (el.tagName === 't') {
       const text = textOf(el), box = boxOf(el);
@@ -173,13 +187,14 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools): Pro
     // the compound), when the drawing has a labeled or neutral structure; in a drawing of only unlabeled
     // ions it is a counter-ion when a larger ion of the opposite charge takes it: that one is the compound)
     const others = structures.some((s) => !!s.label || (!s.charge && s.atoms > 1));
+    // (an ion with an element list is a counter-ion too: the salt it joins is then a query, not taken)
     const ions = structures.filter((s) => s.charge && !s.label && (others || structures.some((o) => o !== s && o.charge * s.charge < 0 && o.atoms > s.atoms)));
     const used = new Set<Structure>();
-    const mains: [string, string][] = [];
+    const mains: [string, string, boolean][] = [];
     for (const s of structures) {
       if (ions.includes(s) || (s.atoms <= 1 && !s.charge)) continue;   // (a counter-ion, or a lone atom: a label read as carbon)
-      let molblock = s.molblock;
-      if (s.charge) {   // join the nearest unlabeled ions of the opposite charge
+      let molblock = s.molblock, listed = !!s.listed;
+      if (s.charge && !s.listed) {   // join the nearest unlabeled ions of the opposite charge
         let need = s.charge;
         const frags = [...s.frags];
         for (const ion of [...ions].sort((a, b) => boxGap(a.box, s.box) - boxGap(b.box, s.box))) {
@@ -187,18 +202,25 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools): Pro
           frags.push(...ion.frags);
           used.add(ion);
           need += ion.charge;
+          if (ion.listed) listed = true;   // (its counter-ion is a query: the salt is not taken, rather than its cation alone)
         }
-        if (frags.length > 1) molblock = molOf(frags, tools) ?? molblock;
+        if (frags.length > 1 && !listed) molblock = molOf(frags, tools) ?? molblock;
       }
-      mains.push([molblock, s.label]);
+      mains.push([listed ? '' : molblock, s.label, listed]);
     }
     // its picture only for a drawing of just this one structure, with no text or arrows
     const plain = mains.length === 1 && isPlain(cdxml);
-    for (const [molblock, label] of mains) out.push({ molblock, label, drawing: index, alone: mains.length === 1, picture: plain ? obj.picture : null });
+    for (const [molblock, label, listed] of mains) out.push({ molblock, label, drawing: index, alone: mains.length === 1, picture: plain ? obj.picture : null, ...(listed ? { listed } : {}) });
   });
   if (!out.length) return [];
-  const facts = await tools.facts(out.map((d) => d.molblock));
-  return out.map((d, i) => ({ ...d, facts: facts[i] ?? null, key: (facts[i]?.pieces ?? []).map((p) => p.smiles).sort().join('.') || d.molblock }));
+  // (a structure with an element list has no molfile, so no facts)
+  const read = out.filter((d) => !d.listed);
+  const got = read.length ? await tools.facts(read.map((d) => d.molblock)) : [];
+  const facts = new Map(read.map((d, i) => [d, got[i] ?? null]));
+  return out.map((d, i) => {
+    const f = facts.get(d) ?? null;
+    return { ...d, facts: f, key: d.listed ? `listed ${d.drawing} ${i}` : (f?.pieces ?? []).map((p) => p.smiles).sort().join('.') || d.molblock };
+  });
 }
 
 function hrmsCounts(c: ImportedCompound): Counts | null {
@@ -223,17 +245,24 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
     const cands = byLabel.get(c.cid) ?? [];
     let chosen: Drawn | null = null, note = '';
     if (cands.length) {
-      const rank = (d: Drawn): [number, number, number] => [fits(d, want) ? 0 : 1, own.has(d.drawing) ? 0 : 1, d.drawing];
-      chosen = [...cands].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
+      // (a drawing with an element list comes last: a drawn structure with the label is taken before it)
+      const rank = (d: Drawn): [number, number, number, number] => [d.listed ? 1 : 0, fits(d, want) ? 0 : 1, own.has(d.drawing) ? 0 : 1, d.drawing];
+      chosen = [...cands].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3]; })[0];
       note = `from the ChemDraw drawing labeled “${c.cid}”`;
       const others = new Set(cands.map((d) => d.key));
       others.delete(chosen.key);
-      if (others.size) c.warnings.push(`“${c.cid}” labels ${others.size + 1} different structures in the SI's drawings; the one that fits its HRMS formula (or is next to its text) was taken. Check it.`);
+      // (none was taken when the one chosen has an element list: the warning below says so)
+      if (others.size && !chosen.listed) c.warnings.push(`“${c.cid}” labels ${others.size + 1} different structures in the SI's drawings; the one that fits its HRMS formula (or is next to its text) was taken. Check it.`);
     } else {
       const mine = drawn.filter((d) => own.has(d.drawing) && (!d.label || d.label === c.cid));
       if (mine.length === 1 && mine[0].alone) { chosen = mine[0]; note = 'from the ChemDraw drawing next to its text'; }
     }
     if (!chosen) return;
+    if (chosen.listed) {
+      // (the import's warnings say so; the structure is drawn by hand on the compound's page)
+      c.warnings.push(`The ChemDraw drawing ${chosen.label ? `labeled “${chosen.label}”` : 'next to its text'} has an element list (such as [N,O]), which is a query with no formula, so its structure was not taken. Draw it on the compound's page.`);
+      return;
+    }
     let got = countsOf(chosen.facts);
     if (want && got && !sameFormula(got, want)) {
       // the labeled structure doesn't fit the HRMS: if just one structure in the whole SI does (by its formula), it is that one, labeled otherwise
