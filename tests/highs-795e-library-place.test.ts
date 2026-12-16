@@ -24,7 +24,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { emptyLibrary, libraryText, parseLibrary, type LibReference } from '../src/library/library';
 import { Library, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from '../src/library/library-store';
-import { memoryStore, type KeepStore } from '../src/keep/store';
+import { memoryStore, putText, type KeepStore } from '../src/keep/store';
 import { blankRef } from '../src/document/references';
 
 const ref = (id: string, title: string): LibReference => ({ ...blankRef('article', id), title, doi: `10.1/${id}`, added: 1, modified: 1 });
@@ -86,5 +86,14 @@ describe('a choice of place that can\'t be read is not taken for the app\'s own 
     await lib.saveNow();
     expect(parseLibrary(disk.get(FILE)!).references.map((r) => r.id).sort()).toEqual(['r-1', 'r-2']);
     expect(mem.files.has('library/library.json')).toBe(false);
+  });
+
+  it('a choice cut short (not JSON) is taken as one that can\'t be read, not as the app\'s own folder', async () => {
+    const mem = memoryStore();
+    await putText(mem, 'library/place.json', '{"folder":"S:/La');
+    await expect(readPlaceChoice(mem)).rejects.toThrow(/damaged/);
+    // (an empty file is no choice, as none kept)
+    await putText(mem, 'library/place.json', '');
+    expect(await readPlaceChoice(mem)).toEqual({ folder: null });
   });
 });

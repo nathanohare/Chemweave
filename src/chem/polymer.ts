@@ -208,6 +208,8 @@ export interface RepeatExpansion {
 
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its SMILES. */
 export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group too large to draw out, so it has no one SMILES (one unit\'s would be another compound).';
+/** Said when a structure with a numbered repeat group too large to draw out is asked for its name. */
+export const REPEAT_LEFT_NAME = 'The structure has a numbered repeat group too large to draw out, so it has no one name (one unit\'s would be another compound).';
 
 /**
  * Whether a structure has a numbered repeat group that can't be drawn out (a count too big, or a

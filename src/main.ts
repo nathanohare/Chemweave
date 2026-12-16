@@ -88,7 +88,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, lipDirection, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, lipDirection, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -3875,8 +3875,10 @@ async function structureToName(): Promise<void> {
   const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}`;
   for (const f of frags) {
     const sig = sigOf(f);
-    const ex = toMolfile(doc, f, '');
+    // (numbered repeat groups drawn out: CH3–[CH2]4–CH3 is named hexane, not the propane drawn)
+    const ex = drawnOutMolfile(doc, f);
     if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; continue; }
+    if (ex.repeatLeft) { unreadable = REPEAT_LEFT_NAME; continue; }
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
     if (!smiles) { unreadable ||= 'That structure can\'t be read (check valences).'; continue; }
@@ -4234,8 +4236,9 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const tab = focusTab(), key = doc.contentsKey;
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
   const smilesOf = async (atoms: Set<number>): Promise<string | null> => {
-    const ex = toMolfile(doc, atoms, '');
-    return ex.generic.length ? null : chem.molToSmiles(ex.molblock).catch(() => null);
+    // (numbered repeat groups drawn out; one too large to draw out is left out, as Copy as SMILES gives none)
+    const ex = drawnOutMolfile(doc, atoms);
+    return ex.generic.length || ex.repeatLeft ? null : chem.molToSmiles(ex.molblock).catch(() => null);
   };
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
@@ -8953,7 +8956,10 @@ const findHost = {
     // (said above the Find in Files window, never under its backdrop)
     if (r.notes.length) noteOnTop('Note: ' + r.notes.join(' '));
     const d = structureDoc(r.contents, ACS_1996);
-    const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys()).molblock]);
+    // (numbered repeat groups drawn out, as every SMILES is made)
+    const ex = drawnOutMolfile(d, d.atoms.keys());
+    if (ex.repeatLeft) return { error: REPEAT_LEFT_SMILES };
+    const [w] = await weighMolfiles([ex.molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
   },
   deps: {
@@ -11539,7 +11545,8 @@ function loadSiMode(): Promise<SiMode> {
         // (a wildcard atom, *, stands for any atom: no one formula or mass)
         return hasWildcard(f) ? { formula: '', mw: 0, exact: 0, labeled: false, wildcard: true } : { formula: f.formula, mw: f.mw, exact: f.exact, labeled: !!f.labeled };
       },
-      smiles: (mol) => chem.molToSmiles(engineMolfileOf(mol, siStyleNow())),
+      // (none for a numbered repeat group too large to draw out: its engine molfile is one unit of it)
+      smiles: async (mol) => (keptNumberedLeft(mol, siStyleNow()) ? null : chem.molToSmiles(engineMolfileOf(mol, siStyleNow()))),
       editStructure: (contents, title, done, style) => editCellStructure(contents, title, done, style ?? siStyleNow()),
       chooseDrawingStyle: async (current, note) => {
         const got = await editDrawingStyle({
@@ -11569,6 +11576,7 @@ function loadSiMode(): Promise<SiMode> {
       copyRich: (text, html) => crystalOptions().copy(text, html),
       toStructure: (text, style) => textToStructure(text, style),
       nameStructure: async (kept) => {
+        if (keptNumberedLeft(kept, siStyleNow())) return { ok: false, message: REPEAT_LEFT_NAME };
         const mol = engineMolfileOf(kept, siStyleNow());
         if (!chem.ready) return { ok: false, message: engineDownText() };
         const smiles = await chem.molToSmiles(mol);

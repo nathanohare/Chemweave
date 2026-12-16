@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
-import { toMolfile } from '../src/chem/molfile';
+import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
+import { REPEAT_LEFT_NAME } from '../src/chem/polymer';
 import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached';
 import { captionReading } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
@@ -71,7 +72,7 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     const flashes: string[] = [];
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
-      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, sameDrawing: () => ({ left: () => false }),
+      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, drawnOutMolfile, REPEAT_LEFT_NAME, sameDrawing: () => ({ left: () => false }),
       namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
       nameOf: async () => {

@@ -153,17 +153,20 @@ const PLACE_KEY = 'library/place.json';
 
 /**
  * Where this computer keeps its library. No choice kept (or one that isn't a choice) is the app's
- * own folder; a choice that is there but can't be read (locked, a disk error) throws, so the
- * library is never taken to be kept in the app's own folder when it is in a folder chosen.
+ * own folder; a choice that is there but can't be read (locked, a disk error) or read as JSON (cut
+ * short) throws, so the library is never taken to be kept in the app's own folder when it is in a
+ * folder chosen.
  */
 export async function readPlaceChoice(store: KeepStore): Promise<PlaceChoice> {
   const b = await getChecked(store, PLACE_KEY);
-  try {
-    const raw = JSON.parse(b ? new TextDecoder().decode(b) : '{}') as { folder?: unknown };
-    return { folder: typeof raw.folder === 'string' && raw.folder.trim() ? raw.folder : null };
-  } catch {
-    return { folder: null };
-  }
+  const text = b ? new TextDecoder().decode(b) : '';
+  if (!text.trim()) return { folder: null };
+  // (a choice cut short, as by a power cut while it was written, is not read: it may have named a
+  // folder, so it is taken as one that can't be read, never as the app's own folder)
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { throw new Error('the file that says where it is kept is damaged'); }
+  const folder = raw && typeof raw === 'object' ? (raw as { folder?: unknown }).folder : undefined;
+  return { folder: typeof folder === 'string' && folder.trim() ? folder : null };
 }
 
 /**
