@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+// Hidden structures (a ChemDraw object hidden in the Selection Pane) stay in written files and the
+// Library: only whole-drawing canvas commands leave them out (follow-up to coordinators #1237).
+import { describe, expect, it } from 'vitest';
+import { Doc } from '../src/model';
+import { docToScene, writeKetFile, writeMrvFile } from '../src/io/chem-formats';
+import { schemeItems, plainMeasure, reactionSteps } from '../src/chem/reaction';
+import { structuresIn } from '../src/library/structures';
+
+const PROG = 'ChemDraw.Document.6.0';
+
+/** A zigzag propane at (x, y); `hidden`: part of a ChemDraw object hidden in the Selection Pane. */
+function propane(doc: Doc, x: number, y: number, hidden: boolean): number[] {
+  const L = doc.style.bondLength;
+  const ids: number[] = [];
+  doc.edit('Draw', () => {
+    const a = doc.addAtom(x, y), b = doc.addAtom(x + L * 0.87, y - L / 2), c = doc.addAtom(x + L * 1.74, y);
+    doc.addBond(a.id, b.id); doc.addBond(b.id, c.id);
+    ids.push(a.id, b.id, c.id);
+    if (hidden) for (const id of ids) doc.updateAtom(id, { ole: { id: 1, prog: PROG, hidden: true } });
+  });
+  return ids;
+}
+
+describe('files and the Library keep a hidden structure', () => {
+  it('writes a hidden structure into MRV and KET files beside a shown one', () => {
+    const doc = new Doc();
+    propane(doc, 0, 0, false);
+    propane(doc, 200, 0, true);
+    expect(docToScene(doc).scene.mols).toHaveLength(2);
+    expect((writeKetFile(doc).text.match(/"type":\s*"molecule"/g) ?? []).length).toBe(2);
+    expect((writeMrvFile(doc).text.match(/<molecule\b/g) ?? []).length).toBe(2);
+  });
+
+  it('lists a hidden structure among a drawing\'s structures for the Library', () => {
+    const doc = new Doc();
+    propane(doc, 0, 0, false);
+    propane(doc, 200, 0, true);
+    expect(structuresIn(doc)).toHaveLength(2);
+  });
+
+  it('still leaves the hidden structure out of the scheme items canvas commands use', () => {
+    const doc = new Doc();
+    propane(doc, 0, 0, false);
+    propane(doc, 200, 0, true);
+    const m = plainMeasure(doc);
+    expect(schemeItems(doc, m)).toHaveLength(1);
+    expect(schemeItems(doc, m, { keepHidden: true })).toHaveLength(2);
+  });
+
+  it('reads a hidden reaction arrow as a step for a file', () => {
+    const doc = new Doc();
+    propane(doc, 0, 0, false);
+    propane(doc, 200, 0, false);
+    doc.edit('Arrow', () => doc.addArrow({ tail: { x: 60, y: -5 }, head: { x: 180, y: -5 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5, hidden: true }));
+    const m = plainMeasure(doc);
+    const items = schemeItems(doc, m, { keepHidden: true });
+    expect(reactionSteps(doc, items)).toHaveLength(0);
+    expect(reactionSteps(doc, items, { keepHidden: true })).toHaveLength(1);
+  });
+});

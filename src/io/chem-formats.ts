@@ -2194,8 +2194,9 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
   const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1 };
   const unknown = new Set<string>();
   const m = plainMeasure(doc);
-  const items = schemeItems(doc, m);
-  const steps = reactionSteps(doc, items);
+  // (hidden structures and arrows too: a file keeps what is hidden)
+  const items = schemeItems(doc, m, { keepHidden: true });
+  const steps = reactionSteps(doc, items, { keepHidden: true });
   const find = itemFinder(items);
   // a structure's role in the first step it is in
   const roleOf = new Map<string, FRole>();

@@ -64,7 +64,7 @@ const labelText = (doc: Doc, caption: number | undefined): string | undefined =>
 /** Each structure in a drawing (its atoms, and the compound number under it), largest first. */
 export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
   if (!doc.atoms.size) return [];
-  const items = schemeItems(doc, plainMeasure(doc));
+  const items = schemeItems(doc, plainMeasure(doc), { keepHidden: true });
   const labels = labelsOf(items, new Set(), doc, doc.style.bondLength || 14.4);
   const out: { atoms: number[]; label?: string }[] = [];
   for (const it of items) {

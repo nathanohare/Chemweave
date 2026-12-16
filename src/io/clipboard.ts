@@ -502,8 +502,8 @@ let lastText: string | null = null;
 export async function reactionSmilesOf(part: Doc): Promise<string | null> {
   if (!smilesMaker) return null;
   const m = plainMeasure(part);
-  const items = schemeItems(part, m);
-  const steps = reactionSteps(part, items);
+  const items = schemeItems(part, m, { keepHidden: true });
+  const steps = reactionSteps(part, items, { keepHidden: true });
   if (!steps.length) return null;
   const lines: string[] = [];
   for (const step of steps) {

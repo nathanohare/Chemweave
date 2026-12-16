@@ -1,0 +1,1 @@
+Changed: Hidden ChemDraw objects stay in saved MRV, KET, CML, SDF, RXN, ChemDoodle and ChemDraw files, in copies of a selection and in the Library; only whole-drawing Canvas commands, which act on what is shown, leave them out.
