@@ -73,7 +73,7 @@ import { pageTotals, paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
-import { whyNot, WHY, LOCKED_WHY, NEEDS, type Picked } from './editor/can-run';
+import { whyNot, WHY, LOCKED_WHY, NOTHING_TO_COPY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
@@ -1514,7 +1514,7 @@ function textSelected(): boolean {
 
 /** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
-  if (!editor.hasSelection()) { flash(WHY.copy); return Promise.resolve(); }
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
   return copyDrawing(doc, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
 }
 
@@ -5710,7 +5710,7 @@ function copyMolfile(): Promise<void> {
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds, as chemistryInSelection)
   const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : drawnAtomIds(doc)))];
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
-  if (!atoms.length) { flash(WHY.copy); return Promise.resolve(); }
+  if (!atoms.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
   const ex = molfileToSave(doc, atoms);
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
@@ -5718,26 +5718,26 @@ function copyMolfile(): Promise<void> {
 
 /** Copy the selection as CDXML text, for pasting into a text editor or script (nothing when nothing is selected). */
 function copyCdxmlText(): Promise<void> | void {
-  if (!editor.hasSelection()) { flash(WHY.copy); return; }
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   // (only what is shown, picked or not: not a hidden figure or other hidden thing, nor a kept ChemDraw object
   // that names one, as Copy As Molfile; a selection as a picture's drawing holds it, embedDrawingOf)
   // (with something selected, never null)
   const sel = chemistrySelection(doc, editor.sel, true)!;
   const part = embedDrawingOf(doc, sel);
-  if (isEmpty(part)) { flash(WHY.copy); return; }
+  if (isEmpty(part)) { flash(NOTHING_TO_COPY); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
 
 /** Copy the selection as an SVG picture: structures, shapes, diagrams and pictures alike (nothing when nothing is selected). */
 async function copySvgOfSelection(): Promise<void> {
-  if (!editor.hasSelection()) { flash(WHY.copy); return; }
+  if (!editor.hasSelection()) { flash(WHY.copySelect); return; }
   const sel = editor.sel;
   // (with the drawing inside, so the SVG pastes back here as the drawing, written before the picture is waited for:
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
   const inside = keepDrawingInPictures ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
   const got = await drawingSvgToShare(doc, sel);
-  if (!got) { flash(WHY.copy); return; }
+  if (!got) { flash(NOTHING_TO_COPY); return; }
   if (!got.svg) { flash(SVG_NOT_READ, 8000); return; }
   let svg = got.svg;
   if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
@@ -11338,7 +11338,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out, and nothing is copied
     // when nothing is shown)
     const shown = withoutHidden(d);
-    if (isEmpty(shown)) { flash(WHY.copy); return; }
+    if (isEmpty(shown)) { flash(NOTHING_TO_COPY); return; }
     return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {
@@ -13232,7 +13232,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     // (only what is shown, as the drawing's own Copy As CDXML: a hidden thing pasted in stays out, and nothing is copied
     // when nothing is shown)
     const shown = withoutHidden(d);
-    if (isEmpty(shown)) { flash(WHY.copy); return; }
+    if (isEmpty(shown)) { flash(NOTHING_TO_COPY); return; }
     return copyText(writeCdxml(shown, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
   },
   'copy-svg': async () => {

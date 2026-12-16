@@ -31,3 +31,19 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
 
 /** A report's header, "(400 MHz, CDCl3)" or "(CDCl3, 400MHz)", with one level of brackets inside it ("(400 MHz, (CD3)2SO)"): [1] the text before the frequency, [2] the frequency as written, [3] the text after it. One reader for Check NMR Data and the SI Project checks. */
 export const HEADER = /\(((?:[^()]|\([^()]*\))*?)(\d{2,4}(?:[.,]\d+)?)\s*(?!mHz)[Mm][Hh][Zz]((?:[^()]|\([^()]*\))*)\)/;
+
+/** The header of a report, "(400 MHz, CDCl3)": the first bracket that holds a frequency before the
+ *  first shift (before the first δ, or right after it, as in "δH (400 MHz, CDCl3) 7.26"), so a
+ *  frequency in brackets later in the text ("(cf. lit. 300 MHz, acetone)") is never taken for it.
+ *  [index, length] of the match in the text, `before` and `after` the frequency inside it, and the
+ *  frequency as written. One reader for Check NMR Data and the SI Project checks. */
+export function reportHeader(text: string): { index: number; length: number; before: string; freq: string; after: string } | null {
+  const d = text.indexOf('δ');
+  const found = (m: RegExpExecArray, shift: number) => ({ index: m.index + shift, length: m[0].length, before: m[1], freq: m[2], after: m[3] });
+  if (d < 0) { const m = HEADER.exec(text); return m ? found(m, 0) : null; }
+  const early = HEADER.exec(text.slice(0, d));
+  if (early) return found(early, 0);
+  // (a header right after the δ and its H or C: "δH (400 MHz, CDCl3) 7.26 (s, 1H)")
+  const rest = text.slice(d + 1), late = HEADER.exec(rest);
+  return late && /^\s*[HC]?\s*$/.test(rest.slice(0, late.index)) ? found(late, d + 1) : null;
+}

@@ -4,6 +4,7 @@
 
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
+import { reportHeader } from './frequency';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
 
@@ -95,26 +96,47 @@ export const METHANOL_D_NOTE = 'The solvent is given as methanol-d (one deuteriu
 /** A solvent name that leaves the deuteration out or gives it wrong, which is read as the fully
  *  deuterated solvent all the same (the maintainer's decision, 2026-12): plain "acetone" is read as
  *  acetone-d6, and "methanol-d" (one D, CH3OD) as methanol-d4 (CD3OD). `note` says so, for the person
- *  to check; null for any other name (the word itself only: "acet-one" is no acetone). Every other
- *  plain name (chloroform, DMSO, benzene) is read as its deuterated solvent without a note. Only the
- *  header readers use this: a table or column never reads methanol-d. */
+ *  to check; null for any other name (the word itself only, case and outer spaces aside: "acet-one" and
+ *  "acetone." are no acetone, and `headerSolventOf` reads neither as a solvent). Every other plain name
+ *  (chloroform, DMSO, benzene) is read as its deuterated solvent without a note. Only the header
+ *  readers use this: a table or column never reads methanol-d. */
 export function assumedDeuteration(name: string): { solvent: string; note: string } | null {
   const s = norm(name).trim();
   if (s === 'acetone') return { solvent: 'acetone-d6', note: ACETONE_NOTE };
   if (s === 'methanol-d') return { solvent: 'CD3OD', note: METHANOL_D_NOTE };
   return null;
 }
+/** What a report's header names as its solvent. `solvent`: SOLVENT_NAMES's key (the deuterated solvent);
+ *  `written`: the part of the header as the author wrote it; `plain`: it leaves the deuteration out (or
+ *  gives it wrong), so `solvent` is the reading and not what was written; `note`: what to check. */
+export interface HeaderSolvent { solvent: string; written: string; plain: boolean; note: string | null }
 /** The solvent a report header names, from the text before and after its frequency, "(acetone, 400 MHz)"
  *  or "(400 MHz, acetone)": the first part (split at commas and semicolons) that is a solvent, plain
  *  names too, with the note of `assumedDeuteration` where it applies; null when it names none. */
-export function headerSolventOf(before: string, after: string): { solvent: string; note: string | null } | null {
+export function headerSolventOf(before: string, after: string): HeaderSolvent | null {
   for (const part of `${before},${after}`.split(/[,;]/)) {
+    const written = part.trim().replace(/\s+/g, ' ');
     const a = assumedDeuteration(part);
-    if (a) return a;
+    if (a) return { solvent: a.solvent, written, plain: true, note: a.note };
     const k = solventKey(part.trim(), true);
-    if (k) return { solvent: k, note: null };
+    // (acetone spelled any other way, "acet-one", is no solvent here: its deuteration is only assumed for the word itself)
+    if (k === 'acetone-d6' && squash(part) === 'acetone') continue;
+    if (k) return { solvent: k, written, plain: !looksDeuterated(written), note: null };
   }
   return null;
+}
+/** The solvent a whole report names, as the header readers of Check NMR Data and the SI Project both
+ *  read it: the bracketed header's ("(400 MHz, CDCl3)", `reportHeader`), else, with no such header, a
+ *  part of the text before the first δ that is a solvent's name on its own ("1H NMR, 400 MHz, acetone, δ …",
+ *  "1H NMR (methanol-d), 400 MHz δ …"). null when it names none. */
+export function reportSolvent(text: string): HeaderSolvent | null {
+  const head = reportHeader(text);
+  if (head) return headerSolventOf(head.before, head.after);
+  const d = text.indexOf('δ');
+  if (d < 0) return null;
+  // (the brackets' contents as parts of their own, a frequency in a part of its own is no solvent)
+  const parts = text.slice(0, d).replace(/[()]/g, ',');
+  return headerSolventOf(parts, '');
 }
 /** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
  *  with its plain name). */

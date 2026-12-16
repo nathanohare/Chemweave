@@ -22,7 +22,7 @@ import { isFloat } from './pyjson';
 import { type IdReport } from './compound-ids';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
 import { differsMessage, r6, type Match } from './ms-reports';
-import { reportItems } from './spectra';
+import { reportItems, PROTIATED_NUCLEI } from './spectra';
 import type { SiLabels } from './labels';
 
 type Json = Record<string, unknown>;
@@ -658,8 +658,11 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const solvent = nmr.solventOf(text);
     const nucleus = String(r.nucleus ?? '');
     // (the note about an assumed solvent, for a report of any nucleus; kept under the impurity check, which turns off with the solvent peaks)
-    const assumed = nmr.solventAssumption(text);
-    if (assumed) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: ${assumed}`, `solvent:${rid}`, later(text)));
+    // (not for a nucleus run in a protiated solvent, 2H, where no deuteration is assumed; and with no nucleus, or one that is
+    // none ("2D NMR"), the note stands without a label)
+    const assumed = PROTIATED_NUCLEI.has(nucleus) ? null : nmr.solventAssumption(text);
+    const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?$/.test(nucleus);
+    if (assumed) out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
     if (!solvent || (nucleus !== '1H' && nucleus !== '13C')) return;
     for (const p of nmr.peaks(text)) {
       if (p.end !== null) continue;

@@ -323,6 +323,9 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   return nucleiInFileName(file, { lenient: true }).find((n) => !own.has(n)) ?? null;
 }
 
+/** Nuclei whose spectra are normally run in a protiated solvent: the header's solvent is not read as deuterated. */
+export const PROTIATED_NUCLEI: ReadonlySet<string> = new Set(['2H']);
+
 /** [frequency "400 MHz", solvent as the report writes it] from the compound's NMR report for this nucleus. */
 export function nmrConditions(c: SiCompound, nucleus: string): [string, string] {
   // (not from reports of an NMR field taken off the page: they aren't printed)
@@ -330,8 +333,12 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
     if (!r || typeof r !== 'object' || (r as Json).nucleus !== nucleus) continue;
     const text = parseMarkup(String((r as Json).text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
     const freq = frequencyWritten(text);
-    // (the header's solvent first, plain names too: "(400 MHz, acetone)" is acetone-d6)
-    const head = headerSolvent(text), solvent = head ? { written: head.name } : findSolvent(text);
+    // (the header's solvent first, plain names too: "(400 MHz, acetone)" is acetone-d6. As the author wrote it
+    // when written deuterated, "(CD3)2SO" and methanol-d4 as they are; the deuterated solvent only for a plain
+    // name, whose deuteration the maintainer decided to assume. A nucleus that is normally run in a protiated
+    // solvent, 2H, never has one assumed: it keeps the name as written, "chloroform")
+    const head = headerSolvent(text);
+    const solvent = head ? { written: head.plain && !PROTIATED_NUCLEI.has(nucleus) ? head.name : head.written } : findSolvent(text);
     // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
     if (!freq && !solvent) continue;
     return [freq ? `${freq} MHz` : '', solvent ? solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)) : ''];
