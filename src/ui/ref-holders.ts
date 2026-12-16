@@ -38,7 +38,7 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     warning: () => citationWarning(file.t),
     manager: {
       get: () => file.t.citeManager,
-      set: (app) => { file.ed.update({ ...file.t, citeManager: app } as DocText, 'Save Citations for'); changed(); },
+      set: (app) => { file.ed.update({ ...file.t, citeManager: app } as DocText, 'Citation Manager'); changed(); },
     },
   };
 }

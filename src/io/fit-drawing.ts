@@ -4,6 +4,7 @@
 import type { Bond, Doc, ParaStyle, Pin, TableData, TextRun } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
+import { NOTE_SCALE } from '../table';
 
 /** The usual bond length in a drawing (the median), or null when it has no bonds of any length. */
 export function typicalBondLength(doc: Doc): number | null {
@@ -77,21 +78,23 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
   // as with run(), a size that comes out the one it would take anyway is left to that
   const scaleTable = (t: TableData): TableData => {
     const size = (t.size ?? from.captionSize) * k, own = Math.abs(size - to.captionSize) < 0.01 ? undefined : size;
-    const cellRun = (r: TextRun): TextRun => {
+    // (a note's text takes the table's size made smaller, NOTE_SCALE: a note's own size equal to
+    // the table's is not that one, so it is kept)
+    const cellRun = (r: TextRun, base = size): TextRun => {
       if (r.size === undefined) return r;
       const out: TextRun = { ...r, size: r.size * k };
-      if (Math.abs(r.size * k - size) < 0.01) delete out.size;
+      if (Math.abs(r.size * k - base) < 0.01) delete out.size;
       return out;
     };
     const out: TableData = {
       ...t, cols: t.cols.map((w) => w * k),
       rows: t.rows.map((row) => row.map((c) => ({
-        ...c, runs: c.runs.map(cellRun), ...(c.paras ? { paras: c.paras.map(para) } : {}),
+        ...c, runs: c.runs.map((r) => cellRun(r)), ...(c.paras ? { paras: c.paras.map(para) } : {}),
         ...(c.fig ? { fig: { w: c.fig.w * k, h: c.fig.h * k } } : {}),
         ...(c.pad ? { pad: Object.fromEntries(Object.entries(c.pad).map(([side, v]) => [side, v * k])) } : {}),
       }))),
-      ...(t.title ? { title: t.title.map(cellRun) } : {}),
-      ...(t.notes ? { notes: t.notes.map(cellRun) } : {}),
+      ...(t.title ? { title: t.title.map((r) => cellRun(r)) } : {}),
+      ...(t.notes ? { notes: t.notes.map((r) => cellRun(r, size * NOTE_SCALE)) } : {}),
       ...(t.pad ? { pad: { top: t.pad.top * k, bottom: t.pad.bottom * k, left: t.pad.left * k, right: t.pad.right * k } } : {}),
       ...(t.rowH ? { rowH: t.rowH.map((h) => (h ? { ...h, h: h.h * k } : h)) } : {}),
       ...(t.indent !== undefined ? { indent: t.indent * k } : {}),
