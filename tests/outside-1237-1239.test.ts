@@ -185,8 +185,8 @@ describe('Clean Up Reaction and Smart Clean ▸ a locked figure\'s structure and
     doc.edit('Draw', () => {
       const a = doc.addAtom(0, 100).id, b = doc.addAtom(14, 100).id;
       doc.addBond(a, b, 1);
-      doc.addArrow({ tail: { x: 90, y: 100 }, head: { x: 130, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
       ring = hexagon(doc, 400, 100, doc.style.bondLength);
+      doc.addArrow({ step: { reactants: ['a' + a], products: ['a' + ring[0]], above: [], below: [] }, tail: { x: 90, y: 100 }, head: { x: 130, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
       doc.addShape({ kind: 'rect', x1: 350, y1: 50, x2: 450, y2: 150, energy: {} as never, locked: true, frame: frameOf(ring) } as never);
     });
     const where = () => ring.map((id) => { const a = doc.atoms.get(id)!; return [a.x, a.y]; });
@@ -422,6 +422,8 @@ describe('Make S-Shaped Arrow and Attach to Structure ▸ an arrow tail drawn wi
     const { ed } = editor(w.doc);
     ed.selectOnly({ kind: 'arrow', id: w.arrow.id });
     expect(ed.attachArrows()).toBe(1);
+    // (read as no pair, the tail near the middle of two atoms was taken for a gap between them)
+    expect(w.doc.arrows.get(w.arrow.id)!.pin?.tail).toMatchObject({ on: 'atom' });
     expect(w.doc.arrows.get(w.arrow.id)!.pin?.tail?.ref[0]).toBe(w.o);
   });
   it('the editor asks for a drawn tail in both commands, not in the live drag snap', () => {
