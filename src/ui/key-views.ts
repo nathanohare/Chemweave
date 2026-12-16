@@ -104,8 +104,8 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       $<HTMLButtonElement>('[data-act=update]').disabled = picked === null;
     };
     /** Turn smoothly from a to b in the preview. */
-    const glide = (a: View3, b: View3, secs = Math.min(0.8, 0.2 + viewAngle(a, b) / 360)) => new Promise<void>((done) => {
-      const run = ++playing;
+    // (`run`: Play's own run, which its glides go on with; anything else starts one of its own, stopping Play)
+    const glide = (a: View3, b: View3, secs = Math.min(0.8, 0.2 + viewAngle(a, b) / 360), run = ++playing) => new Promise<void>((done) => {
       const t0 = performance.now();
       const step = (now: number) => {
         if (run !== playing) { done(); return; }
@@ -151,8 +151,13 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       drawStrip();
     });
     form.querySelector('[data-act=home]')!.addEventListener('click', () => { picked = null; void glide(view, SAME_VIEW); drawStrip(); });
+    // the time typed: 0 is the shortest, 0.2 s; one left empty or not a number keeps the last
+    const typedDur = (): number => {
+      const typed = $<HTMLInputElement>('input[name=dur]').value.trim(), n = Number(typed);
+      return Math.max(0.2, Math.min(20, typed !== '' && Number.isFinite(n) ? n : o.dur));
+    };
     form.querySelector('[data-act=play]')!.addEventListener('click', async () => {
-      const secs = Math.max(0.2, Number($<HTMLInputElement>('input[name=dur]').value) || o.dur);
+      const secs = typedDur();
       view = SAME_VIEW;
       show();
       const run = ++playing;
@@ -160,7 +165,7 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       for (const v of views) {
         await new Promise((r) => setTimeout(r, 350));
         if (run !== playing) return;
-        await glide(from, v, secs);
+        await glide(from, v, secs, run);
         from = v;
       }
     });
@@ -197,7 +202,7 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       d.close();
-      finish({ views, dur: Math.max(0.2, Math.min(20, Number($<HTMLInputElement>('input[name=dur]').value) || o.dur)), real });
+      finish({ views, dur: typedDur(), real });
     });
     d.showModal();
     requestAnimationFrame(() => { show(); drawStrip(); canvas.focus(); });

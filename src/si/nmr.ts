@@ -214,7 +214,8 @@ export function couplings(text: string): Coupling[] {
     // (a label that closes a bracket it never opened, or holds an integration, runs on past the
     // peak's details: "(d, J 8, 2H), dr = 95")
     // (a nucleus's mass number, "1H-19F", "13C,1H" or "F-1H", is no integration)
-    const bare = which.replace(/\([^()]*\)/g, '')
+    // (a label written J_1H-19F or J_{1H-19F}: its nuclei read without the _ and braces)
+    const bare = which.replace(/^_?\{?|\}$/g, '').replace(/\([^()]*\)/g, '')
       .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
     if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
     for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });

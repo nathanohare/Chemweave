@@ -713,7 +713,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const expected = hFreqs.map((h) => h * NMR_RATIOS[n]);
       if (expected.every((e) => Math.abs(f - e) / e > 0.03)) {
         const hs = [...new Set(hFreqs)].sort((a, b) => a - b), es = [...new Set(expected)].sort((a, b) => a - b);
-        out.push(w('frequency', 'nmr', `${nucleusLabel(n)} NMR at ${pyG(f)} MHz doesn't match ¹H at ${hs.map(pyG).join(', ')} MHz (expected ≈ ${es.map((e) => e.toFixed(0)).join(', ')} MHz).`, `frequency:${r.id ?? i}`, later(text, hFreqs.map(pyF))));
+        out.push(w('frequency', 'nmr', `${nucleusLabel(n)} NMR at ${pyG(f)} MHz doesn't match ¹H at ${hs.map(pyG).join(', ')} MHz (expected ≈ ${es.map((e) => e.toFixed(0)).join(', ')} MHz).`, `frequency:${idOf(r, i)}`, later(text, hFreqs.map(pyF))));
       }
     });
   }

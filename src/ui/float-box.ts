@@ -4,6 +4,16 @@
 import { dragPress } from './drag-press';
 import { windowOpened } from './window-open';
 
+/**
+ * Where the room for a floating pane ends at the foot of the window: the top of the status bar
+ * (the window's foot when it isn't shown), so a pane never covers it.
+ */
+export function windowFoot(): number {
+  const bar = document.getElementById('status');
+  const top = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : window.innerHeight;
+  return Math.min(window.innerHeight, top > 0 ? top : window.innerHeight);
+}
+
 export class FloatBox {
   readonly el: HTMLDivElement;
   readonly body: HTMLDivElement;
@@ -103,12 +113,13 @@ export class FloatBox {
   private place(x: number, y: number, w = this.el.offsetWidth, h = this.el.offsetHeight): void {
     if (this.docked) return;
     x = Math.max(4, Math.min(x, window.innerWidth - w - 4));
-    y = Math.max(4, Math.min(y, window.innerHeight - Math.min(h, 120)));
+    const foot = windowFoot();
+    y = Math.max(4, Math.min(y, foot - Math.min(h, 120)));
     this.at = { x, y };
     this.el.style.left = `${x}px`;
     this.el.style.top = `${y}px`;
-    // never past the bottom of the window: what doesn't fit scrolls
-    this.el.style.maxHeight = `${Math.max(120, window.innerHeight - y - 8)}px`;
+    // never past the bottom of the window, nor over the status bar: what doesn't fit scrolls
+    this.el.style.maxHeight = `${Math.max(120, foot - y - 8)}px`;
   }
 
   private wireDrag(head: HTMLElement): void {
