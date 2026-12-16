@@ -214,11 +214,19 @@ export class FindInFilesWindow {
       // too, "Compound 5 (crude): …", up to the last ": " when what follows it is a structure;
       // else a short one typed)
       const typed = this.query.value.trim();
-      const named = this.label ? `${this.label}:` : '';
+      // (with the space setQuery writes: a SMILES typed over it that starts like the name, c1:ccccc1, keeps its start)
+      const named = this.label ? `${this.label}: ` : '';
       const cut = named && !typed.startsWith(named) ? typed.lastIndexOf(': ') : -1;
       const tail = cut > 0 ? await this.host.toSmiles(typed.slice(cut + 2).trim()) : null;
-      const got = typeof tail === 'string' ? tail
-        : await this.host.toSmiles(named && typed.startsWith(named) ? typed.slice(named.length).trim() : typed.replace(/^[^:\s]{1,12}:\s+/, ''));
+      // (the name with only the space after it taken out: "Compound 5:CCO" loses the name, as a name
+      // with a space can't start a SMILES; "c1:ccccc1" is read whole, as it can; nothing after the name
+      // is nothing typed)
+      const bare = this.label ? `${this.label}:` : '';
+      const rest = bare && typed.startsWith(bare) && !typed.startsWith(named) ? typed.slice(bare.length).trim() : null;
+      const text = named && typed.startsWith(named) ? typed.slice(named.length).trim()
+        : rest !== null ? (!rest ? '' : /\s/.test(this.label!) ? rest : typed)
+        : typed.replace(/^[^:\s]{1,12}:\s+/, '');
+      const got = typeof tail === 'string' ? tail : await this.host.toSmiles(text);
       if (typeof got !== 'string') { this.host.flash(got.error, 8000); this.status.textContent = was; return; }
       if (this.stop) { this.status.textContent = 'Stopped.'; return; }
       smiles = got;

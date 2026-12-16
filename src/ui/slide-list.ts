@@ -707,8 +707,9 @@ export class SlideList {
     // in the grid, up and down go a row at a time
     const perRow = this.grid ? Math.max(1, Math.floor(this.list.clientWidth / (this.thumbW + 40))) : 1;
     const ctrl = e.ctrlKey || e.metaKey;
-    if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === 'ArrowDown' && perRow === 1)) step(1);
-    else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || (e.key === 'ArrowUp' && perRow === 1)) step(-1);
+    // (in the grid by its rows, even when the estimate gives one a row: the rows laid out are measured)
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === 'ArrowDown' && !this.grid)) step(1);
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || (e.key === 'ArrowUp' && !this.grid)) step(-1);
     else if (e.key === 'ArrowDown') { const to = this.rowStep(perRow, 1); if (to !== null) go(to); }
     else if (e.key === 'ArrowUp') { const to = this.rowStep(perRow, -1); if (to !== null) go(to); }
     else if (e.key === 'Home') go(0);
