@@ -3304,18 +3304,31 @@ export class Workbook {
     this.settleVolatile(this.graph);
   }
 
+  /** Work out these formulas once more: whether any of them came out differently (its value, chemistry failure or spill). */
+  private reworkChanged(g: Graph, ids: number[]): boolean {
+    let changed = false;
+    for (const i of ids) {
+      const n = g.nodes[i];
+      const before = n.s.values.get(n.key), beforeFailure = n.s.chemistryFailures.get(n.key), spillBefore = spilledValues(n.s, n.key);
+      this.evaluateNode(n);
+      if (!sameShown(before, n.s.values.get(n.key)) || beforeFailure !== n.s.chemistryFailures.get(n.key) || !sameSpill(spillBefore, spilledValues(n.s, n.key))) changed = true;
+    }
+    return changed;
+  }
+
   /**
    * INDIRECT and OFFSET read cells their formula's text doesn't name, so they may have been
    * worked out before those cells were. Work them out again, with the formulas that read them, in
    * the same order, until nothing changes.
    */
-  private settleVolatile(g: Graph, roots = g.volatile): void {
+  private settleVolatile(g: Graph, roots = g.volatile, held?: Set<string>): void {
     if (!roots.length) return;
     const todo = new Set<number>();
     const stack = [...roots];
     while (stack.length) {
       const i = stack.pop()!;
-      if (todo.has(i) || g.loop[i]) continue;
+      // (`held`: cells a trial puts values in, which keep them even when they hold formulas)
+      if (todo.has(i) || g.loop[i] || held?.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`)) continue;
       todo.add(i);
       for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
     }
@@ -3487,9 +3500,20 @@ export class Workbook {
       // An array that spills into more or fewer cells in the trial changes cells the plan, made from
       // where arrays spilled before, doesn't know about: the formulas that read those cells (worked
       // out before the array, or not in the plan) are worked out again, with those that read them.
+      // INDIRECT and OFFSET in the trial read cells their text doesn't name, which may have been
+      // worked out after them: they are worked out again until nothing changes, as in a recalc
+      // (the plan holds them and every formula that reads them, so nothing outside it changes),
+      // before the spills are looked at, since one can grow when they are
+      const held = new Set(inputs.map((i) => `${i.s.uid}|${i.key}`));
       for (let pass = 0; pass < TRIAL_SPILL_PASSES; pass++) {
         this.spillMoves = [];
         for (const i of plan) this.evaluateNode(g.nodes[i]);
+        if (g.dynamic.length) {
+          const inPlan = new Set(plan);
+          const dynamic = g.dynamic.filter((i) => inPlan.has(i));
+          // (only when one of them comes out differently worked out again: a trial runs many times)
+          if (dynamic.length && this.reworkChanged(g, dynamic)) this.settleVolatile(g, dynamic, held);
+        }
         const moves = this.spillMoves;
         if (!moves.length || pass === TRIAL_SPILL_PASSES - 1) break;
         plan = this.widenTrialPlan(g, plan, moves, inputs);
