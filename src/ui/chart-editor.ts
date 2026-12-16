@@ -374,6 +374,8 @@ class ChartPane {
     if (this.wb) this.wb.onChange = () => {};
     this.bind = null;
     this.wb = null; this.sheet = null; this.charts = null; this.chart = null;
+    // (and the kept workbook, up to 32 MB as text: the pane stays open for the next chart)
+    this.book = undefined;
     this.rough = false;
     this.settings.replaceChildren();
     b?.closed?.(byUser);

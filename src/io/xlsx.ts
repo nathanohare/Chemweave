@@ -382,7 +382,7 @@ function ownNumber(rec: Record<string, number> | undefined, name: string): numbe
 
 /**
  * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
- * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), and each series' error bars
+ * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' error bars
  * (our copy can say more, so it is kept where Excel's says the same).
  */
 function withExcelEdits(mine: Chart, excel: Chart): Chart {
@@ -422,9 +422,15 @@ function withExcelEdits(mine: Chart, excel: Chart): Chart {
   // back (coordinators #775)
   const given = asExcelReads(mine);
   if (given) {
+    // (stacked and 100% stacked: as Excel's file has them, where Excel changed what it was given)
+    if (!!given.stacked !== !!excel.stacked || !!given.percent !== !!excel.percent) {
+      if (excel.stacked) out.stacked = true; else delete out.stacked;
+      if (excel.percent) out.percent = true; else delete out.percent;
+    }
+    // (the second value axis wherever Excel was given one, xlsx-chart.ts: for a series on it, our copy with no settings of its own too)
     for (const k of ['x', 'y', 'y2'] as const) {
       const theirs = excel[k], was = given[k];
-      if (k === 'y2' && (!theirs || !mine.y2)) continue;
+      if (k === 'y2' && (!theirs || !was)) continue;
       let axis: ChartAxis | undefined;
       for (const f of AXIS_SETTINGS) {
         if (JSON.stringify(was?.[f] ?? null) === JSON.stringify(theirs?.[f] ?? null)) continue;

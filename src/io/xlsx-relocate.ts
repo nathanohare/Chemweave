@@ -24,8 +24,12 @@ import type { ModelSheet, Wrote } from './xlsx';
 /** The hidden name, one for each sheet (scoped to it), listing the columns and rows its part points at. */
 export const GRID_NAME = '_ChemIllustrator_Grid';
 
-/** The columns and rows a sheet's part points at, in the order the hidden name lists them (columns first). */
-export interface Grid { cols: number[]; rows: number[] }
+/**
+ * The columns and rows a sheet's part points at, in the order the hidden name lists them (columns
+ * first). `cross`: those of the rows that only other sheets' formulas point at (not the part's own),
+ * which are never used to guess where rows before them went.
+ */
+export interface Grid { cols: number[]; rows: number[]; cross?: number[] }
 
 /** A name's formula Excel takes at most this long (Excel's specifications and limits). */
 const MAX_NAME_FORMULA = 8000;
@@ -126,24 +130,30 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     if (grid.rows.length) len -= areaLength(q, false, grid.rows.pop()!);
     else len -= areaLength(q, true, grid.cols.pop()!);
   }
-  // then the other sheets' in the room left: columns, then rows from the top (those left out are
-  // placed by the nearest one listed above them, as the reader does)
+  // then the other sheets' in the room left: columns, then rows, the last one first and then from the
+  // top. Those left out are then each between two listed (or before the first), and a formula pointing
+  // at one is only moved when the listed ones on each side of it moved alike (crossMap), as nothing
+  // else says where it went
+  const cross: number[] = [];
   if (elsewhere) {
     const more = (have: number[], from: Set<number>, col: boolean) => {
       const had = new Set(have);
-      for (const i of [...from].sort((a, b) => a - b)) {
-        if (had.has(i)) continue;
+      const all = [...from].filter((i) => !had.has(i)).sort((a, b) => a - b);
+      if (all.length > 1) all.unshift(all.pop()!);
+      for (const i of all) {
         const n = areaLength(q, col, i);
         if (len + n > MAX_NAME_FORMULA) break;
         len += n;
         have.push(i);
+        if (!col) cross.push(i);
       }
       have.sort((a, b) => a - b);
     };
     more(grid.cols, elsewhere.cols, true);
     more(grid.rows, elsewhere.rows, false);
   }
-  return grid.cols.length || grid.rows.length ? grid : null;
+  if (!grid.cols.length && !grid.rows.length) return null;
+  return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
 
 /** The formulas a sheet's part holds (its property columns' and its chemistry formulas), which may point at other sheets. */
@@ -164,20 +174,48 @@ export interface Mover {
   col(c: number): number | null;
   /** Where other sheets' columns and rows are now, by sheet name (for formulas that point at them); undefined or STILL where they stayed. */
   sheets?: (name: string) => Mover | undefined;
+  /**
+   * For another sheet's formulas pointing here: where a row (column) is now, without guessing one
+   * the grid does not list from a single neighbour (crossMap); null when that is not known.
+   */
+  crossRow?(r: number): number | null;
+  crossCol?(c: number): number | null;
 }
 
 export const STILL: Mover = { row: (r) => r, col: (c) => c };
 
-/** A map from where some rows (or columns) were to where they are now, guessing the rest from the nearest one before them. */
-function axisMap(pairs: Map<number, number | null>, max: number): (i: number) => number | null {
+/**
+ * A map from where some rows (or columns) were to where they are now, guessing the rest from the
+ * nearest one before them. `cross`: listed rows only other sheets point at, which a row before every
+ * other listed one is not guessed from (they can be far below the sheet's own cells).
+ */
+function axisMap(pairs: Map<number, number | null>, max: number, cross?: Set<number>): (i: number) => number | null {
   const known = [...pairs].filter((p): p is [number, number] => p[1] !== null).sort((a, b) => a[0] - b[0]);
   return (i) => {
     if (pairs.has(i)) return pairs.get(i)!;
     let near: [number, number] | undefined;
     for (const p of known) { if (p[0] <= i) near = p; else break; }
-    // before the first one, the way it moved (most often rows put in above a table)
-    near ??= known[0];
+    // before the first one, the way the first of the sheet's own moved (most often rows put in above a table)
+    near ??= known.find((p) => !cross?.has(p[0]));
     const to = near ? i + near[1] - near[0] : i;
+    return to < 0 || to >= max ? null : to;
+  };
+}
+
+/**
+ * Where a row (or column) another sheet's formula points at is now: the listed ones as the name
+ * says; one not listed (the name had no room for it, gridOf) only when the listed ones on each side
+ * of it moved by the same amount, else null (not known: the formula is not moved but left as Excel's
+ * value, as for a cell taken out).
+ */
+function crossMap(pairs: Map<number, number | null>, max: number): (i: number) => number | null {
+  const listed = [...pairs].sort((a, b) => a[0] - b[0]);
+  return (i) => {
+    if (pairs.has(i)) return pairs.get(i)!;
+    let lo: [number, number | null] | undefined, hi: [number, number | null] | undefined;
+    for (const p of listed) { if (p[0] < i) lo = p; else { hi = p; break; } }
+    if (!lo || !hi || lo[1] === null || hi[1] === null || lo[1] - lo[0] !== hi[1] - hi[0]) return null;
+    const to = i + lo[1] - lo[0];
     return to < 0 || to >= max ? null : to;
   };
 }
@@ -202,7 +240,8 @@ export function readGridName(text: string | null | undefined, grid: Grid | undef
     if (now !== was) moved = true;
   });
   if (!moved) return STILL;
-  return { row: axisMap(rows, MAX_ROWS), col: axisMap(cols, MAX_COLS) };
+  const cross = Array.isArray(grid.cross) ? new Set(grid.cross) : undefined;
+  return { row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS) };
 }
 
 function colNumber(name: string): number {
@@ -229,8 +268,8 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
   };
   // (a cell of another sheet: where that sheet's grid says it is now, fixed or not, as the formula's own cell moving doesn't move it)
   const moveOn = (o: Mover, c: CellRef, wholeCol: boolean): CellRef => {
-    const row = wholeCol ? c.row : o.row(c.row);
-    const col = o.col(c.col);
+    const row = wholeCol ? c.row : (o.crossRow ?? o.row)(c.row);
+    const col = (o.crossCol ?? o.col)(c.col);
     if (row === null || col === null || row < 0 || row >= MAX_ROWS) { lost = true; return c; }
     return { ...c, row, col };
   };

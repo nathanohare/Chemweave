@@ -217,6 +217,31 @@ describe('a chart\'s kept workbook goes only into Word and PowerPoint files (rev
     expect([...doc.shapes.values()].find((x) => x.chart)?.chart?.book?.xlsx).toBeTruthy();
   });
 
+  // (review, round 3: a chart cut and pasted back in the same document lost its workbook, as the
+  // window's own copy was read back from the clipboard's text, which leaves it off)
+  it('stays with a chart cut and pasted back in the same document, and is not on the clipboard', async () => {
+    const box = await keptBox();
+    const { docMode, press } = await import('./doc-mode-harness');
+    const { f, ta } = await docMode({ runs: [{ text: 'Before ' } as TextRun, { text: '￼', obj: 1 } as TextRun, { text: ' after' } as TextRun], paras: [{}], objects: { 1: { kind: 'picture', src: 'data:image/png;base64,AA==', w: 100, h: 60, chart: box } } } as Partial<DocText>);
+    press(ta, 'a', { ctrlKey: true });
+    const data = new Map<string, string>();
+    const event = (type: string) => {
+      const e = new Event(type, { cancelable: true, bubbles: true });
+      Object.defineProperty(e, 'clipboardData', { value: { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? '' } });
+      return e;
+    };
+    ta.dispatchEvent(event('cut'));
+    expect(f.t.runs.some((r) => r.obj !== undefined)).toBe(false);
+    // (an .xlsx is a zip: its base64 starts UEsDB)
+    expect([...data.values()].join('')).not.toContain('UEsDB');
+    ta.dispatchEvent(event('paste'));
+    await new Promise((r) => setTimeout(r, 0));
+    const id = f.t.runs.find((r) => r.obj !== undefined)?.obj;
+    const o = id === undefined ? undefined : f.t.objects[id];
+    expect(o?.kind).toBe('picture');
+    expect(o?.kind === 'picture' && o.chart?.book?.xlsx).toBe(box.book!.xlsx);
+  }, 60000);
+
   it('is not taken from a document copy pasted from the clipboard', async () => {
     const box = await keptBox();
     const run: TextRun = { text: '\uFFFC', obj: 1 } as TextRun;

@@ -4,4 +4,4 @@ Fixed: Spreadsheet: a picture placed in a cell in Excel stays in its cell when t
 Fixed: Spreadsheet: a PivotTable whose source range was made shorter in Excel keeps Excel's shorter range instead of going back to the old one.
 Fixed: Spreadsheet: 100% stacked column, bar and area charts from Excel are shown and saved as 100% stacked, with a percent value axis, not as plain stacked.
 Added: Spreadsheet: charts have a 100% Stacked choice for columns, bars and areas, in a chart's Change Chart Type ▸ menu and in the chart pane.
-Fixed: Spreadsheet: axis changes made in Excel to a chart saved here (minimum, maximum, major unit, log scale, order, gridlines, number format) are kept when the file is opened again.
+Fixed: Spreadsheet: axis changes made in Excel to a chart saved here (minimum, maximum, major unit, log scale, order, gridlines, number format), the second value axis's too, and a change to stacked or 100% stacked are kept when the file is opened again.

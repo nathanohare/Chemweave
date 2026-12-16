@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
-import { moveFormula, STILL, type Mover } from '../src/io/xlsx-relocate';
+import { moveFormula, readGridName, STILL, type Mover } from '../src/io/xlsx-relocate';
 import { Workbook } from '../src/sheet/workbook';
 import { Package, REL } from '../src/io/ooxml';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
@@ -30,6 +30,18 @@ describe('chemistry formulas pointing at another sheet follow rows put in there 
     expect(moveFormula('=MW(Samples!A2)+MW(A2)', 'Calc', { row: 0, col: 0 }, { row: 0, col: 0 }, m)).toBe('=MW(Samples!A3)+MW(A2)');
     // (fixed or not: Excel moves a reference to the sheet it changed either way)
     expect(moveFormula('=MW(Samples!$A$2)', 'Calc', { row: 4, col: 0 }, { row: 5, col: 0 }, m)).toBe('=MW(Samples!$A$3)');
+  });
+
+  // (review, round 3: a row only another sheet points at, far below, was used to guess where the
+  // sheet's own cells above it went, so a row put in between moved them all)
+  it('does not place the sheet\'s own cells by a row only another sheet points at', () => {
+    // column A, and row 501, which only Calc's formulas point at; Excel put a row in above row 501
+    const m = readGridName('Samples!$A:$A,Samples!$502:$502', { cols: [0], rows: [500], cross: [500] });
+    expect(m.row(3)).toBe(3);
+    expect(m.row(500)).toBe(501);
+    // (a row the sheet's own part lists still says how the rows before it moved)
+    const own = readGridName('Samples!$A:$A,Samples!$502:$502', { cols: [0], rows: [500] });
+    expect(own.row(3)).toBe(4);
   });
 
   it('reads =MW(Samples!A2) back as =MW(Samples!A3) after a row is put in at the top of Samples', async () => {
@@ -73,7 +85,52 @@ describe('the hidden grid name with many cells of other sheets pointed at (revie
     // the other sheet's rows from the top, as many as fit in a name (8,000 characters)
     expect(grid).toContain('Samples!$2:$2');
     expect(grid.length).toBeLessThanOrEqual(8000);
-    expect(grid).not.toContain('Samples!$701:$701');
+    // (and the last of them, so every one left out is between two listed)
+    expect(grid).toContain('Samples!$701:$701');
+    expect(grid).not.toContain('Samples!$700:$700');
+  });
+
+  // (review, round 3: the rows left out of the name were placed by the nearest listed row above
+  // them, so a formula pointing at one read the wrong sample after Excel put a row in below that row)
+  it('moves a formula pointing at a row left out of the name only when the rows on each side of it moved alike', async () => {
+    const wb = new Workbook(['Samples', 'Calc']);
+    wb.build(() => {
+      const samples = wb.sheets[0];
+      samples.setInput(0, 0, 'SMILES');
+      for (let r = 1; r <= 700; r++) samples.setInput(r, 0, 'CCO');
+      samples.restoreFilter({ range: { r1: 0, c1: 0, r2: 19999, c2: 0 }, conditions: {} });
+      for (let r = 1; r <= 700; r++) wb.sheets[1].setInput(r, 0, `=MW(Samples!A${r + 1})`);
+    });
+    const f = unzipSync(await writeXlsx(wb, plain));
+    const book = text(f, 'xl/workbook.xml');
+    const listed = new Set([...book.matchAll(/Samples!\$(\d+):\$\1/g)].map((m) => Number(m[1])));
+    // the last row from the top the name had room for, and a row left out below it (rows counted from 1)
+    let last = 2;
+    while (listed.has(last + 1)) last++;
+    expect(last).toBeLessThan(690);
+    const out = 695;
+    expect(listed.has(out)).toBe(false);
+    /** The file as Excel leaves it after putting a row in above row `at` of Samples (counted from 1). */
+    const inserted = (at: number): Uint8Array => {
+      const g = { ...f };
+      const down = (r: number) => (r >= at ? r + 1 : r);
+      g['xl/worksheets/sheet1.xml'] = strToU8(text(f, 'xl/worksheets/sheet1.xml')
+        .replace(/<row r="(\d+)"/g, (_, r: string) => `<row r="${down(Number(r))}"`)
+        .replace(/ r="([A-Z]+)(\d+)"/g, (_, c: string, r: string) => ` r="${c}${down(Number(r))}"`));
+      g['xl/workbook.xml'] = strToU8(book.replace(/(<definedName name="_ChemIllustrator_Grid" localSheetId="0"[^>]*>)([^<]*)/, (_, open: string, gr: string) => open + gr.replace(/\$(\d+):\$(\d+)/g, (_m, a: string, b: string) => `$${down(Number(a))}:$${down(Number(b))}`)));
+      return rezip(g);
+    };
+    // a row put in at the top: every row of Samples went down one, so the one left out did too
+    const top = (await readXlsx(inserted(1))).book;
+    expect(top.sheets[1].cell(out - 1, 0)?.input).toBe(`=MW(Samples!A${out + 1})`);
+    // a row put in between the last row listed from the top and the row left out: not known where
+    // it went, so the formula is not pointed at another sample (Excel's value is kept)
+    const below = (await readXlsx(inserted(690))).book;
+    const got = below.sheets[1].cell(out - 1, 0)?.input;
+    expect(got).not.toBe(`=MW(Samples!A${out})`);
+    expect(got?.startsWith('=')).toBe(false);
+    // (a listed row is moved exactly as the name says)
+    expect(below.sheets[1].cell(1, 0)?.input).toBe('=MW(Samples!A2)');
   });
 });
 
@@ -377,6 +434,36 @@ describe('axis changes made in Excel to a chart saved here (coordinators #775)',
     expect(c.y).toMatchObject({ max: 100, step: 25, numFmt: '0.0' });
     // (ours: the palette Excel's file has no place for)
     expect(c.palette).toBe('safe');
+  });
+
+  // (review, round 3: a change to stacked or 100% stacked in Excel was dropped, our copy's grouping won)
+  it('takes 100% stacked set in Excel', async () => {
+    const f = await saved();
+    const p = chartPart(f);
+    // Excel: Change Chart Type > 100% Stacked Column (its grouping, and columns overlapped in full)
+    f[p] = strToU8(text(f, p).replace('<c:grouping val="clustered"/>', '<c:grouping val="percentStacked"/>'));
+    const c = (await readXlsx(rezip(f))).book.sheet.charts[0];
+    expect([c.stacked, c.percent]).toEqual([true, true]);
+  });
+
+  // (review, round 3: the second value axis of a combo chart whose own settings were never set was skipped)
+  it('takes the second value axis\'s maximum set in Excel on a combo chart', async () => {
+    const wb = new Workbook(['Sheet1']);
+    // made-up yields and times of three runs
+    const cells = [['Run', 'Yield', 'Time'], ['A', '30', '2'], ['B', '45', '4'], ['C', '60', '6']];
+    wb.build(() => cells.forEach((row, r) => row.forEach((t, c) => wb.sheet.setInput(r, c, t))));
+    const chart = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 3, c2: 2 }, 'combo');
+    expect(chart.y2).toBeUndefined();
+    wb.edit('chart', () => wb.sheet.setCharts([chart]));
+    const f = unzipSync(await writeXlsx(wb, plain));
+    const p = chartPart(f);
+    const xml = text(f, p);
+    // the second value axis (id 104), as Excel's Format Axis > Maximum 10 leaves it
+    const at = xml.indexOf('<c:axId val="104"/>', xml.indexOf('<c:valAx>', xml.lastIndexOf('<c:catAx>')));
+    expect(at).toBeGreaterThan(0);
+    f[p] = strToU8(xml.slice(0, at) + xml.slice(at).replace('<c:orientation val="minMax"/>', '<c:orientation val="minMax"/><c:max val="10"/>'));
+    const c = (await readXlsx(rezip(f))).book.sheet.charts[0];
+    expect(c.y2?.max).toBe(10);
   });
 
   it('keeps our axes when Excel changed nothing', async () => {

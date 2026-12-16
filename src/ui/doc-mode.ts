@@ -2361,10 +2361,11 @@ export class DocumentMode {
     // (comments stay with the words they are on: a copy doesn't bring them)
     const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
     const from = this.docKey(f);
-    // (a chart's kept workbook is left off the copy, withoutBook: a pasted chart is the same however
-    // it is pasted, from the clipboard's text, this window's copy or its picture)
+    // (a chart's kept workbook is left off what goes on the clipboard, withoutBook, but kept in this
+    // window's copy: a chart cut and pasted back here is moved, and keeps the workbook its file came with,
+    // as a drawing's chart does, ownDrawing)
     const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
-    this.clip = { text: plain, runs, paras: sel.paras, objects: posted, references, from };
+    this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
     this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from });
     try { e.clipboardData.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
@@ -2432,7 +2433,8 @@ export class DocumentMode {
     if (!refused) try {
       const j = e?.clipboardData?.getData('application/x-' + OWN_KIND);
       // (written by another window, another program or a page: its text checked first)
-      if (j) own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));
+      // (this window's own copy: as it was made, with any chart's kept workbook, which its text leaves off)
+      if (j) own = j === this.clipJson ? this.clip ?? JSON.parse(j) : checkedOwn(JSON.parse(j));
     } catch { own = null; }
     const html = e?.clipboardData?.getData('text/html') ?? '';
     const text0 = e?.clipboardData?.getData('text/plain') ?? '';

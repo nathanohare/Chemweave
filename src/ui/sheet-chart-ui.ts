@@ -16,7 +16,7 @@ import {
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
-import { chartCanvas, chartItems, chartFits, markupRuns } from '../render/chart-draw';
+import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked } from '../render/chart-draw';
 import { itemsToSvg } from '../render/svg';
 import { copyPictureItems, copySvg } from '../io/clipboard';
 import { saveFileDialog, writeFile, PICTURE, SVG } from '../io/files';
@@ -537,7 +537,8 @@ export class SheetCharts {
     }
 
     const data = this.dataOf(c);
-    const fits = chartFits(c, data);
+    // (fitted to what the chart draws: on a 100% stacked chart, the shares, drawChart)
+    const fits = chartFits(c, percentStacked(c) ? percentData(data) : data);
     c.series.forEach((s, i) => {
       out.push(head(`${levels ? 'Level' : 'Series'} ${i + 1}: ${data[i]?.name ?? ''}`));
       const nameRow = row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v), 'Series Name'), `Series ${i + 1}`));
