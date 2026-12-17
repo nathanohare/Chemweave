@@ -4222,7 +4222,7 @@ function separateOrbitals(doc: Doc, shapes: Shape[]): void {
     const id = sh.orb?.id;
     if (id === undefined || groupsOf.get(id)!.size < 2) continue;
     // (the first group keeps the number)
-    if (where(sh) === [...groupsOf.get(id)!][0]) continue;
+    if (where(sh) === groupsOf.get(id)!.values().next().value) continue;
     const key = `${where(sh)}|${id}`;
     let n = renumbered.get(key);
     if (n === undefined) renumbered.set(key, (n = next()));

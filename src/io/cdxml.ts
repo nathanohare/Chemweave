@@ -2477,6 +2477,8 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
     }
     // (a list's items are what its key says: an MO diagram's titles are texts, its levels hold them)
     if (Array.isArray(v)) return v.map((x) => swap(x, key));
+    // (an MO level whose text was erased draws nothing in the file: its name is not one of the texts)
+    if (v && typeof v === 'object' && (v as { noText?: unknown }).noText === true) return v;
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x, k)]));
     return v;
   };

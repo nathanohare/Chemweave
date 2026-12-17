@@ -1193,12 +1193,21 @@ export function energyPreviewTransform(d: EnergyData, canvasW: number, canvasH: 
  */
 export const energyDrawn = (sh: Shape): boolean => sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo));
 
+/** A shape's look, leaving out where it is, what it is stuck to and its numbers (a copy's are its own). */
+const lookOf = (sh: Shape): string => {
+  const o = structuredClone(sh) as unknown as Record<string, unknown>;
+  for (const k of ['id', 'x1', 'y1', 'x2', 'y2', 'poly', 'pin', 'grp', 'bracketPair', 'hidden', 'locked']) delete o[k];
+  if (o.orb && typeof o.orb === 'object') delete (o.orb as Record<string, unknown>).id;
+  const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([a, b]) => [a, sorted(b)])) : v);
+  return JSON.stringify(sorted(o));
+};
+
 /**
  * Draw a diagram in a frame of its own, with the plot's top left at `at`, or draw the diagram
  * in frame `id` again with new numbers (what it drew before goes; structures and pictures put
  * on it stay). Returns the frame's id. Call inside an edit.
  */
-export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: number): number {
+export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: number, drawnFrom?: Vec): number {
   const old = id !== undefined ? doc.shapes.get(id) : undefined;
   // (a frame changed in another program is redrawn too, in this edit's undo step; review F1d-R01)
   frameRedrawn(doc, old);
@@ -1238,7 +1247,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // (where drawEnergy puts a structure: its box centered on its column, over or under its level, moved
     // on up to 10 bond lengths to be clear of the text; a copy put anywhere else is by hand, and stays)
     const L = doc.style.bondLength, mg = before.margins;
-    const geo = mg ? energyPlotGeometry(before, { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
+    // (`drawnFrom`: where the plot's top left was when its structures were drawn, for a frame resized
+    // since: its box now is not where they sit)
+    const geo = mg ? energyPlotGeometry(before, drawnFrom ?? { x: old.x1 + mg.l, y: old.y1 + mg.t }, L) : null;
     const nearSpot = (q: EnergyPoint, k: number, boxX1: number, boxTop: number): boolean => {
       if (!geo) return true;
       const bb = contentsBox(q.drawn!, L), bw = bb.x2 - bb.x1, bh = bb.y2 - bb.y1, yy = geo.yOf(q.g!), gap = 0.25 * L;
@@ -1363,9 +1374,12 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           ...(rest.poly ? { poly: rest.poly.map(mv) } : {}), pin: { ...pin, ref: refs as number[], ...(pin.was ? { was: mv(pin.was) } : {}) } };
         const moved = !mine || !near(mine.x1, now.x1) || !near(mine.y1, now.y1) || !near(mine.x2, now.x2) || !near(mine.y2, now.y2)
           || JSON.stringify(mine.pin!.at) !== JSON.stringify(now.pin!.at) || mine.pin!.ref.join() !== now.pin!.ref.join();
+        // (a look changed by hand, such as a color, counts as a change too, so the redraw keeps it)
+        const restyled = !!mine && lookOf(mine) !== lookOf(now);
+        if (restyled) changed = true;
         if (!mine) absorbed.push(sh.id);
         if (moved) changed = true;
-        signs.push(mine && !moved ? mine : now);
+        signs.push(mine && !moved && !restyled ? mine : now);
       }
       // (a stored sign kept only when its atoms weren't found on the diagram; one deleted there goes)
       const gone = left.filter((sh) => sh.pin!.ref.slice(0, sh.pin!.on === 'atom' ? 1 : 2).every((x) => placedAt.has(x)));
@@ -1465,7 +1479,8 @@ export function refitEnergy(doc: Doc, before: ReadonlyMap<string, Entity | null>
     const touched = f.captions.some((id) => before.has('c' + id)) || f.arrows.some((id) => before.has('r' + id)) || f.shapes.some((id) => before.has('s' + id));
     if (touched) continue;
     const p = plotFromBox(b, s.energy, doc.style.bondLength);
-    putEnergy(doc, m, { ...s.energy, w: p.w, h: p.h }, p.at, s.id);
+    const mg = s.energy.margins;
+    putEnergy(doc, m, { ...s.energy, w: p.w, h: p.h }, p.at, s.id, mg ? { x: a.x1 + mg.l, y: a.y1 + mg.t } : undefined);
   }
 }
 

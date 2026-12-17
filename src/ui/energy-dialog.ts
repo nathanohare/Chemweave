@@ -97,13 +97,57 @@ function commaValue(s: string): boolean {
   if (!unit) {
     // (after a space, or one of the units tables write against the number: "0,1kJ"; a letter right after
     // the digits is no unit, as in "1,2a", a compound's number)
-    const m = /^([+\-−–]?[\d.,\s]*\d)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.|kT|cm-1|cm⁻¹)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·.\s^\-−–⁻¹0-9]*$/.exec(text);
+    const m = /^([+\-−–]?[\d.,\s]*\d(?:[eE][+\-−–]?\d+)?)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.|kT|cm-1|cm⁻¹)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·.\s^\-−–⁻¹0-9]*$/.exec(text);
     if (m) { text = m[1]; unit = true; }
   }
   // (an exponent is written only by a number: "1,5e-3" is one energy)
   if (!unit && /^[+\-−–]?\d+,\d+e[+\-−–]?\d+$/i.test(text)) return true;
   if ((text.match(/,/g) ?? []).length !== 1 || !/\d,\d/.test(text) || text.lastIndexOf(',') < text.lastIndexOf('.') || energyNumber(text) === null) return false;
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
+}
+
+/**
+ * A line read as a table of comma-separated values writes a cell with a comma in it between double quotes
+ * ("\"1,2-diol\",0.0"); a doubled quote inside stands for one. Null when the line has no quote.
+ */
+function quotedCells(line: string): string[] | null {
+  if (!line.includes('"')) return null;
+  const cells: string[] = [];
+  let cur = '', open = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (open) {
+      if (ch !== '"') cur += ch;
+      else if (line[i + 1] === '"') { cur += '"'; i++; } else open = false;
+    } else if (ch === '"' && !cur.trim()) { open = true; cur = ''; } else if (ch === ',') { cells.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+/**
+ * Pieces of a line split on its commas, with a name's own commas put back: locants before a name
+ * ("1,2-diol": the number pieces then "2-diol"), a repeated atom or locant ("N,N-DMF": "N" then "N-DMF"),
+ * and a number then a piece that starts with a hyphen and a letter ("2,-methyl"). `merged` says whether
+ * any was put back.
+ */
+function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
+  const cells: string[] = [];
+  let merged = false;
+  for (let i = 0; i < pieces.length; i++) {
+    let end = i;
+    if (/^\d+$/.test(pieces[i])) {
+      // (locants: numbers, then a piece that starts with a number and a hyphen and a letter)
+      let j = i;
+      while (j < pieces.length && /^\d+$/.test(pieces[j])) j++;
+      if (j < pieces.length && /^\d+-[A-Za-z]/.test(pieces[j])) end = j;
+      else if (j < pieces.length && j > i && /^-[A-Za-z]/.test(pieces[j])) end = j;
+    } else if (pieces[i] && i + 1 < pieces.length && pieces[i + 1].startsWith(pieces[i] + '-') && /^[A-Za-z]{1,2}'?$/.test(pieces[i])) end = i + 1;
+    if (end > i) merged = true;
+    cells.push(pieces.slice(i, end + 1).join(','));
+    i = end;
+  }
+  return { cells, merged };
 }
 
 /**
@@ -117,6 +161,8 @@ export function splitPasteLine(ln: string): string[] {
   if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
   const clean = ln.trim();
   if (!clean.includes(',')) return [clean];
+  const quoted = quotedCells(clean);
+  if (quoted) return quoted;
   // (one number with a decimal comma and a unit or footnote mark after it, "0,1 Eh" or "-1,5 kcal/mol*", is one cell too)
   const whole = (p: string): boolean => {
     const bare = numberText(p)?.text;
@@ -132,8 +178,15 @@ export function splitPasteLine(ln: string): string[] {
       return parts.flatMap((p) => {
         // (a part that is a number as it stands, "1,234.5" with thousands marks, stays whole)
         if (!p.includes(',') || whole(p) || energyNumber(p) !== null) return [p];
+        // (a name with a comma in it, "1,2-diol" or "N,N-DMF", stays whole: a part is split on its commas only
+        // when it ends in a number, as "TS,12" does)
+        const joined = joinNames(p.split(',').map((c) => c.trim()));
+        if (joined.merged && joined.cells.length === 1) return [p];
+        const pieces = joined.cells;
+        const last = pieces[pieces.length - 1];
+        if (last && energyNumber(last) === null && !commaValue(last)) return [p];
         const cells = splitPasteLine(p);
-        return cells.length > 1 ? cells : p.split(',').map((c) => c.trim());
+        return cells.length > 1 ? cells : pieces;
       });
     }
   }
@@ -142,8 +195,10 @@ export function splitPasteLine(ln: string): string[] {
   const at = clean.indexOf(',');
   const head = clean.slice(0, at).trim(), rest = clean.slice(at + 1).trim();
   if (head && !isValue(head) && rest && commaValue(rest)) return [head, rest];
-  const parts = clean.split(',').map((s) => s.trim());
-  if (parts.length >= 2 && parts.some((p) => energyNumber(p) !== null)) return parts;
+  const joined = joinNames(clean.split(',').map((s) => s.trim()));
+  const parts = joined.cells;
+  // (a name with its commas put back makes a cell of its own, whatever else is in the line)
+  if (parts.length >= 2 && (joined.merged || parts.some((p) => energyNumber(p) !== null))) return parts;
   return [clean];
 }
 

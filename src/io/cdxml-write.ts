@@ -3724,6 +3724,14 @@ class CdxmlWriter {
         if (kept.length !== list.length) this.set(st, at.name, kept.join(' '));
       }
     }
+    // (a cycle's step names are kept in a tag of the step's own: trimmed the same way, and the tag goes with the last)
+    for (const st of named('step')) {
+      const tag = kids(st).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === INSIDE_TAG);
+      if (!tag) continue;
+      const list = (tag.getAttribute('Value') ?? '').trim().split(/\s+/).filter(Boolean), kept = list.filter((x) => ids.has(x));
+      if (kept.length === list.length) continue;
+      if (kept.length) tag.setAttribute('Value', kept.join(' ')); else st.removeChild(tag);
+    }
     // a step whose arrow is gone, and a scheme with no steps left
     for (const st of named('step')) if (hadArrows.has(st) && !(st.getAttribute('ReactionStepArrows') ?? '').trim()) st.parentNode?.removeChild(st);
     for (const sc of named('scheme')) if (!sc.firstElementChild) sc.parentNode?.removeChild(sc);
