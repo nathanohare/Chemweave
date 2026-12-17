@@ -113,6 +113,8 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     if (m.formula) refsOf(m.formula);
   }
   for (const c of ms.chemCols) cols.add(c);
+  for (const c of ms.chemOffCols ?? []) cols.add(c);
+  for (const r of ms.chemOffRows ?? []) rows.add(r);
   // (rules left out of Excel's copy for their chemistry: their ends, so they move with their cells;
   // whole columns and whole rows stay whole)
   const ends = (r: { r1: number; c1: number; r2: number; c2: number }) => {
@@ -205,6 +207,12 @@ export interface Mover {
   /** Whether Excel took this row (column) out, as the grid's name says (not just: not known). */
   rowGone?(r: number): boolean;
   colGone?(c: number): boolean;
+  /**
+   * Where a row (column) is now, only if the grid's name lists it: a number, null for one taken out,
+   * undefined for one it doesn't list (nothing is guessed for it, as row and col do).
+   */
+  rowListed?(r: number): number | null | undefined;
+  colListed?(c: number): number | null | undefined;
 }
 
 export const STILL: Mover = { row: (r) => r, col: (c) => c };
@@ -266,7 +274,7 @@ export function readGridName(text: string | null | undefined, grid: Grid | undef
   });
   if (!moved) return STILL;
   const cross = Array.isArray(grid.cross) ? new Set(grid.cross) : undefined;
-  return { row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS), rowGone: (i) => rows.get(i) === null, colGone: (i) => cols.get(i) === null };
+  return { row: axisMap(rows, MAX_ROWS, cross), col: axisMap(cols, MAX_COLS), crossRow: crossMap(rows, MAX_ROWS), crossCol: crossMap(cols, MAX_COLS), rowGone: (i) => rows.get(i) === null, colGone: (i) => cols.get(i) === null, rowListed: (i) => rows.get(i), colListed: (i) => cols.get(i) };
 }
 
 function colNumber(name: string): number {
@@ -293,19 +301,26 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     if (!o || (!here && o === STILL)) return r;
     const whole = r.kind === 'cols';
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
-    const rowNow = (c: CellRef, i: number): number | null => {
+    // (`listed`: only as the grid's name lists it, nothing guessed, for the places looked through to find what is left of a block)
+    const rowNow = (c: CellRef, i: number, listed = false): number | null => {
       if (whole) return i;
       if (here && !c.absRow) { const v = i + to.row - from.row; return v >= 0 && v < MAX_ROWS ? v : null; }
-      const v = (here ? o.row : o.crossRow ?? o.row)(i);
+      let v: number | null | undefined;
+      if (listed) v = o.rowListed ? o.rowListed(i) : o.rowGone?.(i) ? null : undefined;
+      else v = (here ? o.row : o.crossRow ?? o.row)(i);
+      if (v === undefined) return null;
       return v !== null ? (v >= 0 && v < MAX_ROWS ? v : null) : o.rowGone?.(i) ? GONE : null;
     };
-    const colNow = (_c: CellRef, i: number): number | null => {
-      const v = (here ? o.col : o.crossCol ?? o.col)(i);
+    const colNow = (_c: CellRef, i: number, listed = false): number | null => {
+      let v: number | null | undefined;
+      if (listed) v = o.colListed ? o.colListed(i) : o.colGone?.(i) ? null : undefined;
+      else v = (here ? o.col : o.crossCol ?? o.col)(i);
+      if (v === undefined) return null;
       return v !== null ? (v >= 0 && v < MAX_COLS ? v : null) : o.colGone?.(i) ? GONE : null;
     };
     const a = r.a, b = r.b;
-    const rows = shrunk(a.row, b?.row, (i, end) => rowNow(end === 'b' && b ? b : a, i));
-    const cols = shrunk(a.col, b?.col, (i, end) => colNow(end === 'b' && b ? b : a, i));
+    const rows = shrunk(a.row, b?.row, (i, end, listed) => rowNow(end === 'b' && b ? b : a, i, listed));
+    const cols = shrunk(a.col, b?.col, (i, end, listed) => colNow(end === 'b' && b ? b : a, i, listed));
     if (rows === null || cols === null) { lost = true; return r; }
     // (a cell taken out is #REF!, as in Excel; so is a block of which none is left)
     // (not for a property column's formula, which is not kept with a #REF! in it: its column is Excel's values then)
@@ -323,7 +338,7 @@ const GONE = -1;
  * taken out at its ends come in to the nearest place left, as Excel shrinks a block (and as adjustRef
  * does); GONE when none of it is left, null when a place is not known (or the block is typed backwards).
  */
-function shrunk(a: number, b: number | undefined, at: (i: number, end: 'a' | 'b') => number | null): [number, number] | typeof GONE | null {
+function shrunk(a: number, b: number | undefined, at: (i: number, end: 'a' | 'b', listed?: boolean) => number | null): [number, number] | typeof GONE | null {
   const va = at(a, 'a');
   if (b === undefined) return va === null ? null : va === GONE ? GONE : [va, va];
   let vb = at(b, 'b');
@@ -331,20 +346,24 @@ function shrunk(a: number, b: number | undefined, at: (i: number, end: 'a' | 'b'
   let lo = va;
   if (va === GONE || vb === GONE) {
     if (a > b) return null;
+    // The ends left are found through the places the grid's name lists only: a place it doesn't list
+    // might be taken out or still there, and is not guessed (null: the formula keeps Excel's value).
+    // The walk stops at the first place not taken out, so it is as long as the run of listed ones.
     if (va === GONE) {
       let i = a + 1;
-      // (a run of places taken out that is longer than a few is not followed: the places it holds are not all known)
-      while (i <= b && at(i, 'a') === GONE && i - a < 64) i++;
+      // bounded: each step passes a place the grid lists as taken out, and ends at the other end of the block
+      while (i <= b && at(i, 'a', true) === GONE) i++;
       if (i > b) return GONE;
-      const v = at(i, 'a');
+      const v = at(i, 'a', true);
       if (v === null || v === GONE) return null;
       lo = v;
     }
     if (vb === GONE) {
       let i = b - 1;
-      while (i >= a && at(i, 'b') === GONE && b - i < 64) i--;
+      // bounded: each step passes a place the grid lists as taken out, and ends at the other end of the block
+      while (i >= a && at(i, 'b', true) === GONE) i--;
       if (i < a) return GONE;
-      const v = at(i, 'b');
+      const v = at(i, 'b', true);
       if (v === null || v === GONE) return null;
       vb = v;
     }
@@ -439,6 +458,15 @@ export function restoreSheet(
     const c = m.col(col);
     if (c !== null) s.patchColumn(c, { chem: true });
   }
+  // (Formula Style set off on a column or row on purpose)
+  for (const col of ms.chemOffCols ?? []) {
+    const c = m.col(col);
+    if (c !== null) s.patchColumn(c, { chem: false });
+  }
+  for (const row of ms.chemOffRows ?? []) {
+    const r = m.row(row);
+    if (r !== null) s.patchStyle({ r1: r, c1: 0, r2: r, c2: MAX_COLS - 1 }, { chem: false });
+  }
   // cells with formatting of their own in a chemistry column are chemistry too
   const chemCols = new Set(ms.chemCols.map((col) => m.col(col)).filter((c): c is number => c !== null));
   if (chemCols.size) for (const [k, c] of [...s.cells]) if (c.style && c.style.chem === undefined && chemCols.has(colOf(k))) s.setCell(rowOf(k), colOf(k), { ...c, style: { ...c.style, chem: true } });
@@ -510,7 +538,10 @@ export function restoreSheet(
         return;
       }
       let best: number | null = null, bestD = Infinity;
-      for (const k of byValue.get(valueKey(x.wrote)) ?? []) {
+      // (cells a formula or a value found by its column took are off this list too: the list is cut to the ones still free)
+      const free = (byValue.get(valueKey(x.wrote)) ?? []).filter((k) => !claimed.has(k));
+      if (free.length) byValue.set(valueKey(x.wrote), free);
+      for (const k of free) {
         const r = rowOf(k), c = colOf(k);
         if (!holds(i, r, c)) continue;
         // in its own column; a structure's SMILES (hidden by its format, or saved shown where no picture could be made) anywhere
@@ -524,6 +555,13 @@ export function restoreSheet(
         // (and off the list, so it is not looked at again for each structure after it)
         const list = byValue.get(valueKey(x.wrote))!;
         list.splice(list.indexOf(best), 1);
+        // and off the by-column list, so a later cell with the same value does not look at it
+        const rows = byCol.get(`${valueKey(x.wrote)}|${colOf(best)}`);
+        if (rows) {
+          let lo = 0, hi = rows.length;
+          while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < rowOf(best)) lo = mid + 1; else hi = mid; }
+          if (rows[lo] === rowOf(best)) rows.splice(lo, 1);
+        }
       }
     });
   }
@@ -540,7 +578,8 @@ export function restoreSheet(
     if (!p) { if (x.structure || x.computed || x.formula) out.changed++; return; }
     const cur = s.cell(p.r, p.c);
     // Excel's formatting, with what it couldn't hold put back
-    const style = x.fix ? tidy({ ...cur?.style, ...x.fix } as Record<string, unknown>) : cur?.style;
+    // (chem: false in an entry from an older build meant unset, not off: only chemOff, which this program writes for it, is off)
+    const style = x.fix ? tidy({ ...cur?.style, ...x.fix, ...(x.fix.chemOff || 'chem' in x.fix ? { chem: x.fix.chemOff ? false : x.fix.chem ? true : undefined } : {}), chemOff: undefined } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
       // (with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
       // read: an SD file saves it back as read, so no line may end its record ($$$$…), and its first

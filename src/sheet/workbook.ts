@@ -351,7 +351,7 @@ export function makeStructure(contents: Contents, source?: Structure['source']):
 }
 
 /** A cell with nothing in it and no formatting. */
-const isBlankCell = (c: Cell | undefined): boolean => !c || (!c.input && !c.structure && !c.link && !c.compound && !hasStyle(c.style));
+const isBlankCell = (c: Cell | undefined): boolean => !c || (!c.input && !c.structure && !c.link && !c.compound && !c.rich && !hasStyle(c.style));
 const hasStyle = (s: CellStyle | undefined): boolean => !!s && Object.values(s).some((v) => v !== undefined);
 
 const sameStyle = (a: CellStyle | undefined, b: CellStyle | undefined): boolean =>

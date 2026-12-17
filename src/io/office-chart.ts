@@ -44,12 +44,12 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
   // sheets: coordinators #736; else made afresh from the chart's data: undated, so the same chart
   // saves the same bytes)
   // (charts that came with one workbook part share it: one copy of it is written, not one each)
-  const shared = box.book?.xlsx && box.book.key === boxBookKey(box) ? sharedBooks(pkg).get(box.book.xlsx) : undefined;
+  const shared = box.book?.xlsx && box.book.part && box.book.key === boxBookKey(box) ? sharedBooks(pkg).get(box.book.part) : undefined;
   const original = shared ? null : keptBookBytes(box);
   if (shared) book = shared;
   else {
     pkg.add(book, original ?? await writeXlsx(boxBook(box).wb, NO_PICTURES, { undated: true }));
-    if (original && box.book?.xlsx) sharedBooks(pkg).set(box.book.xlsx, book);
+    if (original && box.book?.part) sharedBooks(pkg).set(box.book.part, book);
   }
   pkg.defaultType('xlsx', CT_XLSX);
   const rid = pkg.relate(path, REL_PACKAGE, relative(path, book));
@@ -62,7 +62,10 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
   return { rid: pkg.relate(from, ex ? REL_CHARTEX : REL_CHART, relative(from, path)), print: chartPrintXml(body, sized.w, sized.h), keptBook: !!original || !!shared };
 }
 
-/** The workbook parts written to a package from charts' kept workbooks, by the workbook's text (base64). */
+/**
+ * The workbook parts written to a package from charts' kept workbooks, by the part each came from (ChartBox.book.part:
+ * the file read and the part's path, never the workbook's content, so two separate parts that hold the same bytes stay two).
+ */
 const sharedParts = new WeakMap<Package, Map<string, string>>();
 const sharedBooks = (pkg: Package): Map<string, string> => {
   let m = sharedParts.get(pkg);
@@ -106,15 +109,24 @@ export function keptCopy(box: ChartBox, kept: boolean): ChartBox {
  * since (Edit Data: a formula, another sheet), kept while the data stays as it is now. Never a
  * workbook from the copy itself (it holds none: keptCopy).
  */
-export function withFileBook(chosen: ChartBox, kept: ChartBox, got: { box: ChartBox; xlsx?: string; moved?: boolean }): ChartBox {
+export function withFileBook(chosen: ChartBox, kept: ChartBox, got: { box: ChartBox; xlsx?: string; xlsxPart?: string; moved?: boolean }): ChartBox {
   const { book: _own, ...rest } = chosen;
   // (not when the references were moved to fit the cached values on one sheet: they no longer name the workbook's cells)
   if (!got.xlsx || got.moved || JSON.stringify(chartRefs(got.box.chart)) !== JSON.stringify(chartRefs(kept.chart))) return rest;
-  return { ...rest, book: { xlsx: got.xlsx, key: kept.book?.key || boxBookKey(rest) } };
+  return { ...rest, book: { xlsx: got.xlsx, key: kept.book?.key || boxBookKey(rest), ...(got.xlsxPart ? { part: got.xlsxPart } : {}) } };
 }
 
 /** The most bytes of a chart's embedded workbook kept to save back as it was. */
 const MAX_BOOK_BYTES = 32 * 1024 * 1024;
+
+/** A number for each file read, so a part's name says which file it is in. */
+const readerIds = new WeakMap<PackageReader, number>();
+let readersSeen = 0;
+const readerId = (pkg: PackageReader): number => {
+  let id = readerIds.get(pkg);
+  if (id === undefined) readerIds.set(pkg, (id = ++readersSeen));
+  return id;
+};
 
 /** What was made of each embedded workbook part of a file read, by its path (charts sharing a part share one string). */
 const bookParts = new WeakMap<PackageReader, Map<string, string | 'big' | null>>();
@@ -124,7 +136,7 @@ const bookParts = new WeakMap<PackageReader, Map<string, string | 'big' | null>>
  * `xlsx` is undefined when it has none, and `tooBig` says one was left out for its size (over the most kept).
  * Made once for each part: charts sharing a workbook share its text, so a big one is held in memory once.
  */
-function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?: string; tooBig?: boolean } {
+function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?: string; part?: string; tooBig?: boolean } {
   const ext = Array.from(doc.getElementsByTagNameNS(C_NS, 'externalData')).concat(Array.from(doc.getElementsByTagNameNS(CX_NS, 'externalData')))[0];
   const id = ext ? rAttr(ext, 'id') : null;
   const rel = id ? pkg.rels(path).get(id) : undefined;
@@ -143,7 +155,7 @@ function embeddedBook(pkg: PackageReader, path: string, doc: Document): { xlsx?:
     }
     parts.set(rel.target, got);
   }
-  return got === 'big' ? { tooBig: true } : got ? { xlsx: got } : {};
+  return got === 'big' ? { tooBig: true } : got ? { xlsx: got, part: `${readerId(pkg)}|${rel.target}` } : {};
 }
 
 /** A cache's point count: a whole number from 0 to 100000 (the points past that left out, and counted in `cut`). */
@@ -242,7 +254,7 @@ const CACHE_TOTAL = 1_000_000;
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; bookTooBig?: boolean; moved?: boolean } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -264,10 +276,10 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   // (its data workbook as embedded, with its formulas and other sheets, kept to save back while the
   // chart's data is unchanged; not when its references had to be moved to fit the cached values
   // on one sheet, as they no longer name the workbook's cells: coordinators #736)
-  const { xlsx, tooBig } = embeddedBook(pkg, path, doc);
+  const { xlsx, part, tooBig } = embeddedBook(pkg, path, doc);
   const moved = JSON.stringify(chartRefs(box.chart)) !== JSON.stringify(chartRefs(got.chart));
-  if (xlsx && !cut.values && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box) } };
-  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}) };
+  if (xlsx && !cut.values && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
+  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}) };
 }
 
 /** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */

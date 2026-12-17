@@ -24,7 +24,8 @@ export interface ChartBox {
    * the chart cached. Changing the data or what the chart charts makes a new one from the cells.
    * (In a file's own kept copy of the chart, `xlsx` is empty: the file has the workbook embedded.)
    */
-  book?: { xlsx: string; key: string };
+  /** `part`: which part of which file it was read from, so charts sharing one part share one copy when saved (never told by content). */
+  book?: { xlsx: string; key: string; part?: string };
 }
 
 /**

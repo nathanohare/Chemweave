@@ -108,15 +108,17 @@ export function sniffPicture(b: Uint8Array): string | null {
 }
 
 /**
- * A picture's type when read from a part named `name`: by its extension, else as the package's
- * [Content_Types].xml gives it when that is a picture type (`declared`: how PowerPoint's reader
- * types a part), else by its first bytes, else by its extension among the other kinds Office files
+ * A picture's type when read from a part named `name`: as the package's [Content_Types].xml gives it
+ * when that is a picture type this table knows (`declared`: how PowerPoint's reader types a part),
+ * else by its extension, else by its first bytes, else by its extension among the other kinds Office files
  * hold (ICO, HD Photo).
  */
 export function pictureTypeOf(name: string, bytes: Uint8Array, declared?: string | null): string | null {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  const type = declared?.toLowerCase().trim();
-  return EXT_PICTURE[ext] ?? (type && /^image\/[a-z0-9.+-]+$/.test(type) ? canonicalPicture(type) : null) ?? sniffPicture(bytes) ?? EXT_OTHER[ext] ?? null;
+  // (the package's own content type for the part wins over its name, and only a kind this table knows counts: any image/* is not a picture)
+  const type = declared ? canonicalPicture(declared) : '';
+  const known = type && (PICTURE_EXT[type] || OTHER_EXT[type]) ? type : null;
+  return known ?? EXT_PICTURE[ext] ?? sniffPicture(bytes) ?? EXT_OTHER[ext] ?? null;
 }
 
 /**

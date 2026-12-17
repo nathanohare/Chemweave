@@ -5,12 +5,12 @@
 // open with their values only. Files are only read: saving writes .xlsx.
 
 import { cfbStreams } from './cfb';
-import { Workbook, CellStyle } from '../sheet/workbook';
-import { colName, quoteSheets, Range } from '../sheet/refs';
+import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
+import { colName, quoteSheets, keyOf, Range } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
-import { FUNCTION_NAMES } from '../sheet/evaluate';
 import type { DefinedName } from '../sheet/names';
-import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
+import { BUILTIN_FORMATS, pxFromWidth, textInput, usesUnknownFunction } from './xlsx';
+import { keepFileValues, type FileValue } from './xlsx-cached';
 import { safeSheetName } from './sheet-files';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
 
@@ -203,8 +203,6 @@ const ERRORS: Record<number, string> = { 0x00: '#NULL!', 0x07: '#DIV/0!', 0x0f: 
 // Excel's built-in functions by number ([MS-XLS] 2.5.198.17), with how many arguments the ones
 // that always take the same number have (a fixed-argument call doesn't say).
 const FTAB_TEXT = '0:COUNT 1:IF 2:ISNA/1 3:ISERROR/1 4:SUM 5:AVERAGE 6:MIN 7:MAX 8:ROW 9:COLUMN 10:NA/0 11:NPV 12:STDEV 13:DOLLAR 14:FIXED 15:SIN/1 16:COS/1 17:TAN/1 18:ATAN/1 19:PI/0 20:SQRT/1 21:EXP/1 22:LN/1 23:LOG10/1 24:ABS/1 25:INT/1 26:SIGN/1 27:ROUND/2 28:LOOKUP 29:INDEX 30:REPT/2 31:MID/3 32:LEN/1 33:VALUE/1 34:TRUE/0 35:FALSE/0 36:AND 37:OR 38:NOT/1 39:MOD/2 40:DCOUNT/3 41:DSUM/3 42:DAVERAGE/3 43:DMIN/3 44:DMAX/3 45:DSTDEV/3 46:VAR 47:DVAR/3 48:TEXT/2 49:LINEST 50:TREND 51:LOGEST 52:GROWTH 56:PV 57:FV 58:NPER 59:PMT 60:RATE 61:MIRR/3 62:IRR 63:RAND/0 64:MATCH 65:DATE/3 66:TIME/3 67:DAY/1 68:MONTH/1 69:YEAR/1 70:WEEKDAY 71:HOUR/1 72:MINUTE/1 73:SECOND/1 74:NOW/0 75:AREAS/1 76:ROWS/1 77:COLUMNS/1 78:OFFSET 82:SEARCH 83:TRANSPOSE/1 86:TYPE/1 97:ATAN2/2 98:ASIN/1 99:ACOS/1 100:CHOOSE 101:HLOOKUP 102:VLOOKUP 105:ISREF/1 109:LOG 111:CHAR/1 112:LOWER/1 113:UPPER/1 114:PROPER/1 115:LEFT 116:RIGHT 117:EXACT/2 118:TRIM/1 119:REPLACE/4 120:SUBSTITUTE 121:CODE/1 124:FIND 125:CELL 126:ISERR/1 127:ISTEXT/1 128:ISNUMBER/1 129:ISBLANK/1 130:T/1 131:N/1 140:DATEVALUE/1 141:TIMEVALUE/1 142:SLN/3 143:SYD/4 144:DDB 148:INDIRECT 162:CLEAN/1 163:MDETERM/1 164:MINVERSE/1 165:MMULT/2 167:IPMT 168:PPMT 169:COUNTA 183:PRODUCT 184:FACT/1 189:DPRODUCT/3 190:ISNONTEXT/1 193:STDEVP 194:VARP 195:DSTDEVP/3 196:DVARP/3 197:TRUNC 198:ISLOGICAL/1 199:DCOUNTA/3 204:USDOLLAR 205:FINDB 206:SEARCHB 207:REPLACEB/4 208:LEFTB 209:RIGHTB 210:MIDB/3 211:LENB/1 212:ROUNDUP/2 213:ROUNDDOWN/2 214:ASC/1 215:DBCS/1 216:RANK 219:ADDRESS 220:DAYS360 221:TODAY/0 222:VDB 227:MEDIAN 228:SUMPRODUCT 229:SINH/1 230:COSH/1 231:TANH/1 232:ASINH/1 233:ACOSH/1 234:ATANH/1 235:DGET/3 244:INFO/1 247:DB 252:FREQUENCY/2 261:ERROR.TYPE/1 269:AVEDEV 270:BETADIST 271:GAMMALN/1 272:BETAINV 273:BINOMDIST/4 274:CHIDIST/2 275:CHIINV/2 276:COMBIN/2 277:CONFIDENCE/3 278:CRITBINOM/3 279:EVEN/1 280:EXPONDIST/3 281:FDIST/3 282:FINV/3 283:FISHER/1 284:FISHERINV/1 285:FLOOR/2 286:GAMMADIST/4 287:GAMMAINV/3 288:CEILING/2 289:HYPGEOMDIST/4 290:LOGNORMDIST/3 291:LOGINV/3 292:NEGBINOMDIST/3 293:NORMDIST/4 294:NORMSDIST/1 295:NORMINV/3 296:NORMSINV/1 297:STANDARDIZE/3 298:ODD/1 299:PERMUT/2 300:POISSON/3 301:TDIST/3 302:WEIBULL/4 303:SUMXMY2/2 304:SUMX2MY2/2 305:SUMX2PY2/2 306:CHITEST/2 307:CORREL/2 308:COVAR/2 309:FORECAST/3 310:FTEST/2 311:INTERCEPT/2 312:PEARSON/2 313:RSQ/2 314:STEYX/2 315:SLOPE/2 316:TTEST/4 317:PROB 318:DEVSQ 319:GEOMEAN 320:HARMEAN 321:SUMSQ 322:KURT 323:SKEW 324:ZTEST 325:LARGE/2 326:SMALL/2 327:QUARTILE/2 328:PERCENTILE/2 329:PERCENTRANK 330:MODE 331:TRIMMEAN/2 332:TINV/2 336:CONCATENATE 337:POWER/2 342:RADIANS/1 343:DEGREES/1 344:SUBTOTAL 345:SUMIF 346:COUNTIF/2 347:COUNTBLANK/1 350:ISPMT/4 351:DATEDIF/3 352:DATESTRING/1 353:NUMBERSTRING/2 354:ROMAN 358:GETPIVOTDATA 359:HYPERLINK 360:PHONETIC/1 361:AVERAGEA 362:MAXA 363:MINA 364:STDEVPA 365:VARPA 366:STDEVA 367:VARA';
-/** The functions the evaluator works out. */
-const KNOWN_FUNCTIONS = new Set(FUNCTION_NAMES);
 const FTAB = new Map<number, { name: string; args: number }>(FTAB_TEXT.split(' ').map((e) => {
   const [n, rest] = e.split(':');
   const [name, args] = rest.split('/');
@@ -247,8 +245,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
   };
   const BIN: Record<number, string> = { 0x03: '+', 0x04: '-', 0x05: '*', 0x06: '/', 0x07: '^', 0x08: '&', 0x09: '<', 0x0a: '<=', 0x0b: '=', 0x0c: '>=', 0x0d: '>', 0x0e: '<>', 0x0f: ' ', 0x10: ',', 0x11: ':' };
   const call = (name: string, n: number) => {
-    // (a function this program can't work out would give #NAME?: the cell keeps the value Excel last calculated)
-    if (!KNOWN_FUNCTIONS.has(name)) throw new Unreadable('function');
+    // (TRUE() and FALSE(), functions 34 and 35, are the plain values here)
+    if (n === 0 && (name === 'TRUE' || name === 'FALSE')) { st.push(name); return; }
     const args: string[] = [];
     for (let i = 0; i < n; i++) args.unshift(pop());
     st.push(`${name}(${args.join(',')})`);
@@ -444,6 +442,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.autoChem = false;
   book.date1904 = date1904;
   let unreadFormulas = 0;
+  const fileVals = new Map<Sheet, Map<number, FileValue>>();
+  const definedNames = new Set(nameRecs.map((n) => n.name.toUpperCase()));
   const defined: DefinedName[] = [];
   book.build(() => {
     sheets.forEach((sh, si) => {
@@ -452,9 +452,17 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const merges: Range[] = [];
       const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[] }[] = [];
       // formulas made from a shared or array formula are read once the sheet's records are all in
-      const pending: { r: number; c: number; xf: number; anchor: [number, number]; cached: string | undefined }[] = [];
+      const pending: { r: number; c: number; xf: number; anchor: [number, number]; cached: string | undefined; fv: FileValue | undefined }[] = [];
       // the same, by cell, for the STRING record that follows a formula
       const pendingAt = new Map<string, (typeof pending)[number]>();
+      // a formula using a function this program lacks keeps its text, and the value Excel last
+      // calculated is shown by it (as for an .xlsx file)
+      const keepValue = (r: number, c: number, input: string, fv: FileValue | undefined) => {
+        if (!fv || !usesUnknownFunction(input.slice(1), definedNames)) return;
+        let list = fileVals.get(s);
+        if (!list) fileVals.set(s, (list = new Map()));
+        list.set(keyOf(r, c), fv);
+      };
       const put = (r: number, c: number, xf: number, input: string | undefined) => {
         const style = xfs[xf];
         if (input === undefined && !style) return;
@@ -487,17 +495,25 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             else if (d[6] === 3) cached = '';
             const cce = u16(d, biff8 ? 20 : 20);
             const at = 22;
+            // the same value as the file has it, for a formula this program can't work out (kept, with the formula)
+            let fv: FileValue | undefined;
+            if (isNum) { const n = Number(cached); if (Number.isFinite(n)) fv = { v: n }; }
+            else if (d[6] === 1) fv = { v: d[8] !== 0 };
+            else if (d[6] === 2) fv = { v: ERRORS[d[8]] ?? '#N/A', error: true };
+            else fv = { v: '' }; // (text: filled in by the STRING record that follows; an empty string for 3)
             if (!isNum && d[6] === 0) stringFor = { r, c, xf };
             if (!biff8) { put(r, c, xf, cached); unreadFormulas++; break; }
             if (d[at] === 0x01 && cce === 5) {
-              const p = { r, c, xf, anchor: [u16(d, at + 1), u16(d, at + 3)] as [number, number], cached };
+              const p = { r, c, xf, anchor: [u16(d, at + 1), u16(d, at + 3)] as [number, number], cached, fv };
               pending.push(p);
               pendingAt.set(`${r},${c}`, p);
               put(r, c, xf, cached);
               break;
             }
             try {
-              put(r, c, xf, normalizeFormula('=' + formulaText(d, at, at + cce, r, c, world, rec.breaks)));
+              const input = normalizeFormula('=' + formulaText(d, at, at + cce, r, c, world, rec.breaks));
+              put(r, c, xf, input);
+              keepValue(r, c, input, fv);
             } catch {
               unreadFormulas++;
               put(r, c, xf, cached);
@@ -508,7 +524,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             if (stringFor) {
               const text = xlString(d, 0, biff8, ansi, rec.breaks);
               const p = pendingAt.get(`${stringFor.r},${stringFor.c}`);
-              if (p) p.cached = textInput(text);
+              if (p) { p.cached = textInput(text); p.fv = { v: text }; }
+              if (!p && fileVals.get(s)?.has(keyOf(stringFor.r, stringFor.c))) fileVals.get(s)?.set(keyOf(stringFor.r, stringFor.c), { v: text });
               const cur = s.cell(stringFor.r, stringFor.c);
               // a formula keeps its formula; one kept as its value takes the text
               if (!cur?.input?.startsWith('=')) put(stringFor.r, stringFor.c, stringFor.xf, textInput(text));
@@ -555,6 +572,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (def) {
           try { input = normalizeFormula('=' + formulaText(def.d, def.at, def.end, p.r, p.c, world, def.breaks)); } catch { input = undefined; }
         }
+        if (input !== undefined) keepValue(p.r, p.c, input, p.fv);
         if (input === undefined) unreadFormulas++;
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
@@ -574,6 +592,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     }
     if (defined.length) book.setNames(defined);
   });
+  keepFileValues(book, fileVals);
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unreadFormulas) warnings.push(`${unreadFormulas} formula${unreadFormulas > 1 ? 's' : ''} could not be read and ${unreadFormulas > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
   if (otherSheets) warnings.push(`${otherSheets} chart or macro sheet${otherSheets > 1 ? 's were' : ' was'} left out.`);

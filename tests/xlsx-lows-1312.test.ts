@@ -8,9 +8,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { readOds, excelFromOpenFormula } from '../src/io/ods';
-import { formulaText } from '../src/io/xls';
+import { formulaText, readXls } from '../src/io/xls';
+import { writeCfb } from '../src/io/cfb';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
-import { writeXlsx, readXlsx, type XlsxPictures, type ModelSheet } from '../src/io/xlsx';
+import { writeXlsx, readXlsx, movedCondFormat, movedValidation, type XlsxPictures, type ModelSheet } from '../src/io/xlsx';
 import { moveFormula, readGridName, restoreSheet, STILL, type Mover } from '../src/io/xlsx-relocate';
 import { newCondFormat } from '../src/sheet/conditional';
 import { newValidation } from '../src/sheet/validation';
@@ -23,7 +24,8 @@ import { drawChart } from '../src/render/chart-draw';
 import { SheetObject, newObjectId } from '../src/sheet/sheet-objects';
 import { newDashboard } from '../src/sheet/dashboard';
 import { pointerOf } from '../src/io/xlsx-rich';
-import { keyOf } from '../src/sheet/refs';
+import { pictureTypeOf } from '../src/io/picture-parts';
+import { keyOf, MAX_COLS } from '../src/sheet/refs';
 import type { Chart, SeriesData } from '../src/sheet/chart';
 
 // The keyOf calls made while one sheet's part is put back (counted: the real one still runs).
@@ -74,14 +76,50 @@ describe('Excel lows ▸ ODS sheet names that look like TRUE()', () => {
 // ---------------------------------------------------------------- XLS
 
 describe('Excel lows ▸ XLS formulas with functions this program lacks', () => {
-  // BIFF8 Rgce: ptgInt (0x1e) 5, then ptgFunc (0x21) with the function's number ([MS-XLS] 2.5.198.17):
-  // 32 is LEN (worked out here), 211 is LENB (not).
+  // BIFF8 records built here ([MS-XLS] 2.4.127 Formula, 2.4.150 Lbl, 2.5.198.17 Ftab: ptgInt 0x1e, ptgFunc 0x21;
+  // function 15 is SIN, 34 TRUE, 35 FALSE, 211 LENB).
+  const rec = (id: number, data: number[]): number[] => [id & 0xff, id >> 8, data.length & 0xff, data.length >> 8, ...data];
+  const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
+  const u32 = (v: number) => [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff];
+  const f64 = (v: number) => [...new Uint8Array(new Float64Array([v]).buffer)];
+  const latin = (t: string) => [...t].map((c) => c.charCodeAt(0));
+  const BOF = (type: number) => rec(0x0809, [...u16(0x0600), ...u16(type), ...u16(0), ...u16(0), ...u32(0), ...u32(0)]);
+  const EOF = rec(0x000a, []);
+  const formula = (r: number, cached: number, tokens: number[]) => rec(0x0006, [...u16(r), ...u16(0), ...u16(0), ...f64(cached), ...u16(0), ...u32(0), ...u16(tokens.length), ...tokens]);
+  const fn = (n: number) => [0x21, n & 0xff, n >> 8];
+  const int = (v: number) => [0x1e, ...u16(v)];
   const world = { sheetNames: [], xti: [], names: [] };
-  const call = (n: number) => { const d = new Uint8Array([0x1e, 5, 0, 0x21, n & 0xff, n >> 8]); return () => formulaText(d, 0, d.length, 0, 0, world); };
+  const call = (n: number) => { const d = new Uint8Array([...int(5), ...fn(n)]); return formulaText(d, 0, d.length, 0, 0, world); };
 
-  it('reads a function it works out, and refuses one it does not (the cell keeps Excel\'s value)', () => {
-    expect(call(32)()).toBe('LEN(5)');
-    expect(call(211)).toThrow();
+  function open(rows: number[], name?: number[]) {
+    const g = (at: number) => [...BOF(0x0005), ...rec(0x0085, [...u32(at), 0, 0, 5, 0, ...latin('Sheet')]), ...(name ?? []), ...EOF];
+    return readXls(writeCfb([['Workbook', new Uint8Array([...g(g(0).length), ...BOF(0x0010), ...rows, ...EOF])]])).book;
+  }
+
+  it('reads a function it works out, and one it does not, as formula text (never throws)', () => {
+    expect(call(32)).toBe('LEN(5)');
+    expect(call(211)).toBe('LENB(5)');
+    expect(call(15)).toBe('SIN(5)');
+  });
+
+  it('writes functions 34 and 35 as TRUE and FALSE', () => {
+    const one = (n: number) => { const d = new Uint8Array(fn(n)); return formulaText(d, 0, d.length, 0, 0, world); };
+    expect(one(34)).toBe('TRUE');
+    expect(one(35)).toBe('FALSE');
+  });
+
+  it('a whole file: the cell keeps its formula and the value Excel calculated, and a defined name with the function stays', async () => {
+    // (Excel 5 and later would have worked out LENB(5) as 1, and SIN(5) as -0.9589: numbers typed here as the file's own)
+    const name = rec(0x0018, [...u16(0), 0, 5, ...u16(6), ...u16(0), ...u16(0), 0, 0, 0, 0, 0, ...latin('Myfun'), ...int(5), ...fn(211)]);
+    const book = open([...formula(0, 1, [...int(5), ...fn(211)]), ...formula(1, -0.9589, [...int(5), ...fn(15)])], name);
+    const sh = book.sheets[0];
+    expect([sh.cell(0, 0)?.input, sh.cell(1, 0)?.input]).toEqual(['=LENB(5)', '=SIN(5)']);
+    expect(book.names.map((n) => [n.name, n.formula])).toEqual([['Myfun', '=LENB(5)']]);
+    // saved as .xlsx: the formula with the file's value beside it, not #NAME?
+    const f = unzipSync(await writeXlsx(book, plain));
+    const xml = strFromU8(f['xl/worksheets/sheet1.xml']);
+    expect(xml).toContain('<f>LENB(5)</f><v>1</v>');
+    expect(xml).toContain('<f>SIN(5)</f><v>-0.9589</v>');
   });
 });
 
@@ -96,6 +134,37 @@ describe('Excel lows ▸ Formula Style turned off', () => {
     });
     const back = (await readXlsx(await writeXlsx(wb, plain))).book.sheets[0];
     expect(back.cell(0, 0)?.style?.chem).toBe(false);
+  });
+
+  it('stays off on a number, an empty cell, a column and a row, not only on text', async () => {
+    const wb = new Workbook(['Data']);
+    wb.build(() => {
+      const s = wb.sheet;
+      s.setCell(0, 0, { input: '42', style: { chem: false } });
+      s.setCell(1, 0, { style: { chem: false, bold: true } });
+      s.patchColumn(3, { chem: false });
+      s.patchStyle({ r1: 6, c1: 0, r2: 6, c2: MAX_COLS - 1 }, { chem: false });
+    });
+    const back = (await readXlsx(await writeXlsx(wb, plain))).book.sheets[0];
+    expect(back.cell(0, 0)?.style?.chem).toBe(false);
+    expect(back.cell(1, 0)?.style?.chem).toBe(false);
+    expect(back.colStyles.get(3)?.chem).toBe(false);
+    expect(back.rowStyles.get(6)?.chem).toBe(false);
+  });
+
+  it('reads chem: false in an older file\'s entry as unset, and the mark this program writes as off', () => {
+    const sheet = (fix: NonNullable<ModelSheet['cells'][number]['fix']>) => {
+      const wb = new Workbook(['S']);
+      const s = wb.sheets[0];
+      const raw = new Map<number, string>([[keyOf(0, 0), 'abc']]);
+      wb.build(() => s.setInput(0, 0, 'abc'));
+      const ms = { name: 'S', id: 1, cells: [{ r: 0, c: 0, wrote: 'abc', fix }], defs: [], chemCols: [] } as unknown as ModelSheet;
+      restoreSheet(s, ms, raw, STILL, new Map(), (a, b) => a === b, '');
+      return s.cell(0, 0)?.style?.chem;
+    };
+    expect(sheet({ chem: false, numFmt: null })).toBeUndefined();
+    expect(sheet({ chem: null, chemOff: true })).toBe(false);
+    expect(sheet({ chem: true })).toBe(true);
   });
 });
 
@@ -173,7 +242,8 @@ describe('Excel lows ▸ a row taken out at the end of a range', () => {
 
   it('shrinks a range on the formula\'s own sheet by what the grid says (unit)', () => {
     // rows 3 and 10 (0-based 2 and 9) fixed in the formula; Excel took row 10 out
-    const own: Mover = { row: (r) => (r === 9 ? null : r), col: (c) => c, rowGone: (r) => r === 9, colGone: () => false };
+    // (the grid lists row 8 too, as a range's inner end: its place is known)
+    const own: Mover = { row: (r) => (r === 9 ? null : r), col: (c) => c, rowGone: (r) => r === 9, colGone: () => false, rowListed: (r) => (r === 9 ? null : r) };
     expect(moveFormula('=SUM($A$3:$A$10)', 'Calc', { row: 0, col: 0 }, { row: 0, col: 0 }, own)).toBe('=SUM($A$3:$A$9)');
     // all of it taken out: #REF!
     const all: Mover = { row: () => null, col: (c) => c, rowGone: () => true, colGone: () => false };
@@ -187,6 +257,48 @@ describe('Excel lows ▸ a row taken out at the end of a range', () => {
     const m = readGridName('Samples!$2:$2,Samples!#REF!', { cols: [], rows: [1, 9] });
     expect(m.rowGone?.(9)).toBe(true);
     expect(m.rowGone?.(1)).toBe(false);
+  });
+});
+
+describe('Excel lows ▸ ends of a range left after rows are taken out (review fixes)', () => {
+  const name = (rows: string[]) => rows.map((r) => (r === '#REF!' ? 'Calc!#REF!' : `Calc!$${r}:$${r}`)).join(',');
+
+  it('follows a long run of rows taken out, with no cap on how many', () => {
+    // $A$3:$A$100 on Calc; Excel took out rows 3 to 72 (70 rows, 0-based 2 to 71). The grid lists rows 3 to 81 and 100:
+    // 73 to 81 are now 3 to 11, and 100 is now 30
+    const was = [...Array(79).keys()].map((i) => i + 2).concat([99]);
+    const now = [...Array(70).fill('#REF!'), ...[3, 4, 5, 6, 7, 8, 9, 10, 11].map(String), '30'];
+    const m = readGridName(name(now), { cols: [], rows: was });
+    expect(moveFormula('=SUM($A$3:$A$100)', 'Calc', { row: 0, col: 0 }, { row: 0, col: 0 }, m)).toBe('=SUM($A$3:$A$30)');
+  });
+
+  it('does not guess a row the grid does not list: the formula keeps Excel\'s value instead of a wrong range', () => {
+    // $A$3:$A$10, Excel took out rows 3 and 4. Only rows 3, 4, 9 and 10 are listed; row 5, the first one left, is not,
+    // so the new first row is not known (it is 3, but nothing in the name says so)
+    const m = readGridName(name(['#REF!', '#REF!', '7', '8']), { cols: [], rows: [2, 3, 8, 9] });
+    expect(moveFormula('=SUM($A$3:$A$10)', 'Calc', { row: 0, col: 0 }, { row: 0, col: 0 }, m)).toBeNull();
+  });
+
+  it('shrinks from the first listed row left, when the rows between are all listed', () => {
+    // rows 3 and 4 taken out of $A$3:$A$6: 5 and 6 (listed) are now 3 and 4
+    const m = readGridName(name(['#REF!', '#REF!', '3', '4']), { cols: [], rows: [2, 3, 4, 5] });
+    expect(moveFormula('=SUM($A$3:$A$6)', 'Calc', { row: 0, col: 0 }, { row: 0, col: 0 }, m)).toBe('=SUM($A$3:$A$4)');
+  });
+});
+
+describe('Excel lows ▸ rules reading a row of another sheet that is not known', () => {
+  const other: Mover = { row: (r) => r, col: (c) => c, crossRow: () => null, crossCol: (c) => c };
+  const here: Mover = { row: (r) => r, col: (c) => c, sheets: () => other };
+
+  it('keeps a conditional format rule unmoved rather than dropping it', () => {
+    const cf = newCondFormat([{ r1: 0, c1: 1, r2: 4, c2: 1 }], { kind: 'formula', formula: '=MW(Samples!A2)>100', look: { fill: '#ffff00' } });
+    const back = movedCondFormat(cf, 'Calc', here);
+    expect(back?.rule.kind === 'formula' && back.rule.formula).toBe('=MW(Samples!A2)>100');
+  });
+
+  it('keeps a validation rule unmoved rather than dropping it', () => {
+    const v = newValidation([{ r1: 0, c1: 2, r2: 4, c2: 2 }], { kind: 'custom', value1: '=MW(Samples!A2)>100' });
+    expect(movedValidation(v, 'Calc', here)?.value1).toBe('=MW(Samples!A2)>100');
   });
 });
 
@@ -212,7 +324,7 @@ describe('Excel lows ▸ rules reading another sheet', () => {
 
 describe('Excel lows ▸ charts sharing one workbook part', () => {
   async function bookB64(): Promise<string> { return b64(await writeXlsx(new Workbook(['Data']), plain)); }
-  const withBook = (xlsx: string): ChartBox => { const box = newChartBox('column'); return { ...box, book: { xlsx, key: boxBookKey(box) } }; };
+  const withBook = (xlsx: string, part = 'file1|ppt/embeddings/a.xlsx'): ChartBox => { const box = newChartBox('column'); return { ...box, book: { xlsx, key: boxBookKey(box), part } }; };
 
   it('writes one workbook part for charts that came with it, each chart pointing at it', async () => {
     const xlsx = await bookB64();
@@ -244,6 +356,52 @@ describe('Excel lows ▸ charts sharing one workbook part', () => {
     expect(a?.xlsx).toBeTruthy();
     expect(b?.xlsx).toBe(a?.xlsx);
     expect(workbookReads).toBe(1);
+  });
+});
+
+describe('Excel lows ▸ charts with two separate identical workbook parts', () => {
+  it('writes each part\'s workbook once, so two parts of the same bytes stay two', async () => {
+    const xlsx = b64(await writeXlsx(new Workbook(['Data']), plain));
+    const withPart = (part: string): ChartBox => { const box = newChartBox('column'); return { ...box, book: { xlsx, key: boxBookKey(box), part } }; };
+    const pkg = new Package();
+    await addChart(pkg, 'ppt/slides/slide1.xml', 'ppt', 1, withPart('1|ppt/embeddings/a.xlsx'), 360, 216);
+    await addChart(pkg, 'ppt/slides/slide2.xml', 'ppt', 2, withPart('1|ppt/embeddings/b.xlsx'), 360, 216);
+    // (and a third chart that came from the first part shares the first's copy)
+    await addChart(pkg, 'ppt/slides/slide3.xml', 'ppt', 3, withPart('1|ppt/embeddings/a.xlsx'), 360, 216);
+    const files = unzipSync(pkg.build());
+    expect(Object.keys(files).filter((k) => /embeddings\/.*\.xlsx$/.test(k))).toHaveLength(2);
+  });
+
+  it('tells a chart which part its workbook came from when read, apart from another file\'s part of the same name', async () => {
+    const xlsx = b64(await writeXlsx(new Workbook(['Data']), plain));
+    const withPart = (part: string): ChartBox => { const box = newChartBox('column'); return { ...box, book: { xlsx, key: boxBookKey(box), part } }; };
+    const pkg = new Package();
+    await addChart(pkg, 'ppt/slides/slide1.xml', 'ppt', 1, withPart('x|a'), 360, 216);
+    await addChart(pkg, 'ppt/slides/slide2.xml', 'ppt', 2, withPart('x|b'), 360, 216);
+    const bytes = pkg.build();
+    const one = new PackageReader(bytes), two = new PackageReader(bytes);
+    const a = readChart(one, 'ppt/charts/chart1.xml', 360, 216), b = readChart(one, 'ppt/charts/chart2.xml', 360, 216), c = readChart(two, 'ppt/charts/chart1.xml', 360, 216);
+    expect(a?.xlsx).toBe(b?.xlsx);
+    expect(a?.xlsxPart).toBeTruthy();
+    expect(a?.xlsxPart).not.toBe(b?.xlsxPart);
+    expect(a?.xlsxPart).not.toBe(c?.xlsxPart);
+  });
+});
+
+describe('Excel lows ▸ picture types and blank cells (review fixes)', () => {
+  const png = unb64(PNG.split(',')[1]);
+
+  it('takes only a picture type this program knows from the content types, and lets it outrank the extension', () => {
+    // an image/* type nothing here knows is not taken for the part's type
+    expect(pictureTypeOf('a.dat', png, 'image/x-unheard-of')).toBe('image/png');
+    // the package's own content type outranks the part's name
+    expect(pictureTypeOf('a.png', png, 'image/jpeg')).toBe('image/jpeg');
+  });
+
+  it('keeps a cell holding only a picture placed in it, which has no text', () => {
+    const wb = new Workbook(['S']);
+    wb.build(() => wb.sheets[0].setCell(0, 0, { rich: { vm: 1 } }));
+    expect(wb.sheets[0].cell(0, 0)?.rich).toEqual({ vm: 1 });
   });
 });
 
