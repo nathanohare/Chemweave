@@ -4,8 +4,6 @@ Fixed: Copy and paste: a pasted HTML numbered list that follows a list ending in
 Fixed: Copy and paste: text nested very deeply in pasted HTML no longer pastes style or script text.
 Fixed: Copy and paste: text nested very deeply in pasted HTML keeps its line breaks and leaves out Word's list markers.
 Fixed: Document: Delete in the Bookmark dialog now removes a bookmark inside a text box or note.
-Fixed: Document: Cross-reference and Field find bookmarks in text boxes, notes and tables, and a cross-reference to one shows the words of the marked paragraph.
-Fixed: Document: links to bookmarks in text boxes, notes and tables are found faster.
 Fixed: Document: a Word file whose settings part is damaged says its editing restriction was lost when it had one.
 Fixed: Document: a Word file with a damaged custom properties part opens instead of failing.
 Fixed: Document: a link edited in Word in the notes of a drawn table is kept when the notes begin with a blank line or hold a text box.
