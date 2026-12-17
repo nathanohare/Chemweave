@@ -94,6 +94,43 @@ describe('Document ▸ a link edited in Word in the notes of a drawn table is ke
     // (the notes are in the table: the body has the table's paragraph and no more lines of them)
     expect(back.runs.map((r) => r.text).join('').split('First line').length).toBe(1);
   });
+  it('keeps the text box in the document, after the table', async () => {
+    const files = unzipSync(await writeDocx(tableDoc({ notes: [{ text: 'First line' }] }), deps));
+    const doc = strFromU8(files['word/document.xml']);
+    files['word/document.xml'] = strToU8(doc.replace('First line</w:t></w:r>', `First line</w:t></w:r>${box}`));
+    const back = (await readDocx(zipSync(files))).doc;
+    const boxes = back.runs.filter((r) => r.obj !== undefined && back.objects[r.obj]?.kind === 'textbox');
+    expect(boxes.length).toBe(1);
+    const o = back.objects[boxes[0].obj!] as Extract<typeof back.objects[number], { kind: 'textbox' }>;
+    expect(o.runs.map((r) => r.text).join('')).toBe('Box');
+    expect(back.runs.map((r) => r.text).join('').split('First line').length).toBe(1);
+  });
+  it('keeps a text box in a line of the title too', async () => {
+    const files = unzipSync(await writeDocx(tableDoc({ title: [{ text: 'Table 1. Results' }] }), deps));
+    const doc = strFromU8(files['word/document.xml']);
+    expect(doc).toContain('Table 1. Results</w:t></w:r>');
+    files['word/document.xml'] = strToU8(doc.replace('Table 1. Results</w:t></w:r>', `Table 1. Results</w:t></w:r>${box}`));
+    const back = (await readDocx(zipSync(files))).doc;
+    expect(tableOf(back)?.title?.map((r) => r.text).join('')).toBe('Table 1. Results');
+    expect(back.runs.some((r) => r.obj !== undefined && back.objects[r.obj]?.kind === 'textbox')).toBe(true);
+    expect(back.runs.map((r) => r.text).join('').split('Table 1. Results').length).toBe(1);
+  });
+});
+
+describe('Document ▸ a drawn table saved with damaged title or notes runs opens', () => {
+  it('leaves out a run that has no text and a note whose text is not text', async () => {
+    const files = unzipSync(await writeDocx(tableDoc({ title: [{ text: 'Title' }], notes: [{ text: 'Note' }] }), deps));
+    const name = Object.keys(files).find((n) => /^customXml\/item\d+\.xml$/.test(n))!;
+    const xml = strFromU8(files[name]);
+    const t = '&quot;title&quot;:[{&quot;text&quot;:&quot;Title&quot;}]';
+    const n = '&quot;notes&quot;:[{&quot;text&quot;:&quot;Note&quot;}]';
+    expect(xml).toContain(t);
+    expect(xml).toContain(n);
+    files[name] = strToU8(xml.replace(t, '&quot;title&quot;:[null,{&quot;text&quot;:&quot;Title&quot;}]').replace(n, '&quot;notes&quot;:[{&quot;text&quot;:7},{&quot;text&quot;:&quot;Note&quot;}]'));
+    const back = await readDocx(zipSync(files));
+    expect(tableOf(back.doc)?.title?.map((r) => r.text).join('')).toBe('Title');
+    expect(tableOf(back.doc)?.notes?.map((r) => r.text).join('')).toBe('Note');
+  });
 });
 
 describe('RTF reader ▸ a section or page break in the first cell of cells written before their row stays in the cell', () => {
@@ -115,6 +152,24 @@ describe('RTF reader ▸ a section or page break in the first cell of cells writ
     const d = read('{\\rtf1\\pard\\intbl One\\sect\\pard Two\\par}');
     expect(d.paras.some((p) => !!p.section)).toBe(true);
   });
+  it('a first cell of any length, with no limit on how far its cell end is', () => {
+    const d = read(`{\\rtf1\\pard\\intbl A\\sect ${'x'.repeat(2100)}\\cell C\\cell\\trowd\\cellx2000\\cellx4000\\row}`);
+    expect(cells(d)).toEqual([[`A|${'x'.repeat(2100)}`, 'C']]);
+    expect(d.paras.some((p) => !!p.section)).toBe(false);
+  });
+  it('a first cell of two paragraphs', () => {
+    const d = read('{\\rtf1\\pard\\intbl A\\sect B\\par\\pard\\intbl B2\\cell C\\cell\\trowd\\cellx2000\\cellx4000\\row}');
+    expect(cells(d)).toEqual([['A|B|B2', 'C']]);
+    expect(d.paras.some((p) => !!p.section)).toBe(false);
+  });
+  it('a break in a paragraph that is not a cell is kept when a real table comes after it', () => {
+    const sect = read('{\\rtf1\\pard\\intbl One\\sect Two\\par\\trowd\\cellx2000\\cellx4000\\intbl A\\cell B\\cell\\row}');
+    expect(sect.paras.some((p) => !!p.section)).toBe(true);
+    const page = read('{\\rtf1\\pard\\intbl One\\page Two\\par\\trowd\\cellx2000\\cellx4000\\intbl A\\cell B\\cell\\row}');
+    expect(page.paras.some((p) => !!p.pageBreak)).toBe(true);
+    const plain = read('{\\rtf1\\pard\\intbl One\\sect Two\\par\\pard Three\\par\\trowd\\cellx2000\\cellx4000\\intbl A\\cell B\\cell\\row}');
+    expect(plain.paras.some((p) => !!p.section)).toBe(true);
+  });
 });
 
 describe('Paste ▸ text nested past the depth limit keeps its words together and its real breaks', () => {
@@ -125,6 +180,15 @@ describe('Paste ▸ text nested past the depth limit keeps its words together an
   });
   it('a <br> at the start of a deep span still breaks the line', () => {
     expect(paras('<div>One' + '<span>'.repeat(260) + '<br>Two' + '</span>'.repeat(260) + '</div>')).toEqual(['One', 'Two']);
+  });
+  it('a <br> at the end of a deep node still breaks before the text after it', () => {
+    expect(paras(`<div>One${'<div>'.repeat(260)}Two<br>${'</div>'.repeat(260)}Three</div>`)).toEqual(['One', 'Two', 'Three']);
+  });
+  it('a <pre> inside the deep nesting keeps its new lines', () => {
+    expect(paras(`<div>${'<span>'.repeat(260)}<pre>Line one\nLine two</pre>${'</span>'.repeat(260)}</div>`)).toEqual(['Line one', 'Line two']);
+  });
+  it('text styled white-space:pre inside the deep nesting keeps its new lines', () => {
+    expect(paras(`<div>${'<span>'.repeat(260)}<span style="white-space:pre">Line one\nLine two</span>${'</span>'.repeat(260)}</div>`)).toEqual(['Line one', 'Line two']);
   });
   it('a <br> between two deep spans breaks the line', () => {
     expect(paras(`<div>${'<span>'.repeat(260)}One<br>Two${'</span>'.repeat(260)}</div>`)).toEqual(['One', 'Two']);
@@ -182,6 +246,9 @@ describe('SI Project ▸ Save Word Snapshot with nothing changed does not report
     expect(await keeper.saveNow(b)).toBe('theirs');
     expect(flashes.join(' ')).toContain('another project file');
     expect(flashes.join(' ')).not.toContain('another program');
+    // (the way out is to rename one of the project files, not to move the snapshot)
+    expect(flashes.join(' ')).toContain('Rename one of the two project files');
+    expect(flashes.join(' ')).not.toContain('or move');
   }, 60_000);
 });
 

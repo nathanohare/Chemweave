@@ -354,7 +354,7 @@ class RtfReader {
    * as cells until it is clear what they are. A \\trowd before the cells are over makes them a row's; a \\cell and then
    * a \\row, with a row set out earlier in the file, makes them a row too; anything else makes them ordinary paragraphs.
    */
-  private maybe: { raw: { runs: TextRun[]; paras: ParaStyle[]; tail?: ParaStyle }[]; cells: number } | null = null;
+  private maybe: { raw: { runs: TextRun[]; paras: ParaStyle[]; tail?: ParaStyle }[]; cells: number; /** A \\sect or \\page read in these cells, and where (the cell, and the paragraphs of it ended before): put in the body only if the cells are not a row's. */ breaks?: { kind: 'sect' | 'page'; cell: number; paras: number }[] } | null = null;
   /** Empty paragraphs that stand between a row's cells, put after the table when it ends. */
   private held: ParaStyle[] = [];
   private tableCols: number[] = [];
@@ -861,15 +861,29 @@ class RtfReader {
     this.ps.intbl = undefined;
     // (a group's end puts back the \intbl it saved: these paragraphs are not in a cell, nor are the ones after)
     this.clearSavedIntbl();
-    for (const c of raw) {
+    const breaks = m.breaks ?? [];
+    // (a section or page break read in the cells, made where it was: after the paragraph it ended)
+    const breakAt = (cell: number, paras: number) => {
+      for (const b of breaks) {
+        if (b.cell !== cell || b.paras !== paras) continue;
+        if (b.kind === 'page') { this.b.pendingBreak = true; continue; }
+        this.laterSect = true;
+        const was = this.sec.page;
+        this.sec = newSect(this.b.paraCount);
+        this.sec.page = { ...was };
+        this.later.push(this.sec);
+      }
+    };
+    raw.forEach((c, ci) => {
       let k = 0;
+      breakAt(ci, 0);
       for (const run of c.runs) {
         const { text, obj, ...look } = run;
         if (obj !== undefined) {
           const o = this.b.objects[obj];
           delete this.b.objects[obj];
           if (o) this.b.object(o, look);
-        } else if (text === '\n') this.b.endPara(c.paras[k++] ?? {}, look.rev);
+        } else if (text === '\n') { this.b.endPara(c.paras[k++] ?? {}, look.rev); breakAt(ci, k); }
         else if (text) this.b.text(text, look);
       }
       // (a cell that ended with no paragraph mark: a paragraph of its own, with its bookmarks)
@@ -878,29 +892,26 @@ class RtfReader {
         const open = c.runs.length > 0 && c.runs[c.runs.length - 1].text !== '\n';
         if (open || c.tail.marks?.length || c.tail.xe?.length || c.tail.ta?.length) this.b.endPara(c.tail);
       }
-    }
+    });
     return true;
   }
 
   /** A stray \\intbl with no cell ended yet is settled; cells already ended may still be a row's, so they are left (its \\trowd can follow). */
   private settleStray(): void {
-    if (this.maybe && !this.maybe.cells && !this.cellAhead()) this.settleMaybe();
+    if (this.maybe && !this.maybe.cells) this.settleMaybe();
   }
 
   /**
-   * Whether the paragraph being read is the first cell of a row (a \\cell or \\trowd comes before a \\pard clears its \\intbl),
-   * so a break inside it is inside the cell. Looks a short way on only.
+   * A \\sect or \\page in a paragraph that may be a row's cell: its paragraph ends and the break is noted, not made yet. If the
+   * cells turn out to be a row's (a \\trowd, or an earlier row, makes them one) the break was inside the cell; else settleMaybe
+   * makes it where it was read. False when there are no such cells.
    */
-  private cellAhead(): boolean {
-    const s = this.src;
-    const end = Math.min(s.length, this.i + 2000);
-    for (let j = this.i; j < end; j++) {
-      if (s[j] !== '\\') continue;
-      for (const w of ['cell', 'trowd']) if (s.startsWith(w, j + 1) && !/[a-zA-Z]/.test(s[j + 1 + w.length] ?? '')) return true;
-      if (s.startsWith('pard', j + 1) && !/[a-zA-Z]/.test(s[j + 5] ?? '')) return false;
-      j++;
-    }
-    return false;
+  private deferBreak(kind: 'sect' | 'page'): boolean {
+    const m = this.maybe;
+    if (!m || this.note || !this.ps.intbl) return false;
+    if (this.paraHasText()) this.par();
+    (m.breaks ??= []).push({ kind, cell: m.raw.length, paras: this.cell.paras.length });
+    return true;
   }
 
   /** The cell being read has something in it: an object, or text that is not only spaces and breaks. */
@@ -1111,7 +1122,7 @@ class RtfReader {
       case 'tab': this.chars('\t'); return;
       // a page break after a table goes before the next paragraph, so the table is closed first
       // (in a note, a text box or a table cell it ends the paragraph but starts no page of the body: like \sect)
-      case 'page': if (st.dest === 'text') { this.settleStray(); if (this.paraHasText()) this.par(); if (!this.ps.intbl) { if (!this.note) this.flushTable(); else this.flushHfTable(); } if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
+      case 'page': if (st.dest === 'text') { if (this.deferBreak('page')) return; this.settleStray(); if (this.paraHasText()) this.par(); if (!this.ps.intbl) { if (!this.note) this.flushTable(); else this.flushHfTable(); } if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
       // a column break ends its paragraph (no column break is kept: the text after it is a paragraph of its own, not joined to the text before)
       // (not settled: the row it may be in can still follow, as the cells before a \\trowd do)
       case 'column': if (st.dest === 'text' && this.paraHasText()) this.par(); return;
@@ -1119,7 +1130,7 @@ class RtfReader {
       case 'sect':
         // (in a note or a table cell it ends the paragraph and starts no section, as \page starts no page there)
         // (a stray \\intbl with no cell is settled first: it is not a row's cell, so the break goes through; cells that ended may be a row's, whose \\trowd can follow)
-        if (st.dest === 'text') this.settleStray();
+        if (st.dest === 'text') { if (this.deferBreak('sect')) return; this.settleStray(); }
         if (st.dest === 'text' && (this.note || this.ps.intbl)) { if (this.paraHasText()) this.par(); return; }
         if (st.dest === 'text' && !this.note && !this.ps.intbl) {
           // (a file saved here ends an empty paragraph before a section break with \\sect alone, as it ends the others: that paragraph is kept; another program's \\sect after text only ends its paragraph)

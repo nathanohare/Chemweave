@@ -431,7 +431,7 @@ export class SnapshotKeeper {
       } else if (got === 'theirs') {
         out = 'theirs';
         if (!s.said || s.runningWhy === 'manual') this.host.flash(other.project
-          ? `“${snapshotNameOf(p)}” ${placeOf(p)} is the snapshot of another project file, so it was not replaced. Rename or move that file to keep both snapshots; the Word snapshot is then saved again.`
+          ? `“${snapshotNameOf(p)}” ${placeOf(p)} is the snapshot of another project file, so it was not replaced. Rename one of the two project files so each has its own snapshot; the Word snapshot is then saved again.`
           : `“${snapshotNameOf(p)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
         s.said = true;
       } else {

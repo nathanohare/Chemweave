@@ -264,10 +264,12 @@ function plainTextOf(root: Node, pre = false): string {
   let out = '';
   let skipping = false;
   // (what is still to be walked: a node, or the text its closing puts out)
-  const todo: (Node | string)[] = [root];
+  const todo: (Node | string | { pre: boolean })[] = [root];
   while (todo.length) {
     const n = todo.pop()!;
     if (typeof n === 'string') { out += n; continue; }
+    // (the end of a preformatted element: the text after it is as it was before)
+    if ('pre' in n) { pre = n.pre; continue; }
     if (n.nodeType === 8) {
       const d = (n as Comment).data;
       if (/\[if !supportLists\]/i.test(d)) skipping = true;
@@ -284,6 +286,10 @@ function plainTextOf(root: Node, pre = false): string {
       if (/mso-list\s*:\s*ignore/i.test(el.getAttribute('style') ?? '')) continue;
       if (tag === 'BR') { out += '\n'; continue; }
       if (BLOCKS.has(tag)) { out += '\n'; todo.push('\n'); }
+      // (<pre> and text styled white-space:pre keep their new lines, as the walk of the tags keeps them)
+      const ws = /white-space\s*:\s*([a-z-]+)/i.exec(el.getAttribute('style') ?? '')?.[1];
+      const now = ws ? /^pre(-wrap)?$/i.test(ws) : tag === 'PRE' || pre;
+      if (now !== pre) { todo.push({ pre }); pre = now; }
     }
     for (let c = n.lastChild; c; c = c.previousSibling) todo.push(c);
   }
@@ -471,16 +477,19 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       // (a page nested thousands deep: its text is read without its tags, not by a recursion that would run out of stack)
       // (each line, from a break or a block's start or end, as a line of its own)
       if (skipping) return;
-      let first = true, pending = false;
+      let first = true, pending = false, emitted = false;
       for (const line of plainTextOf(node, c.pre).split('\n')) {
         const t = line.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
         if (!first) pending = true;
         first = false;
         if (!t.trim()) continue;
         // (a break at the start, or between empty lines, still breaks the line: "One<span><br>Two</span>" is two lines)
-        if (pending) { if (started) lineBreak(); addText(t.trim(), c); } else addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+        if (pending) { if (started && !breakWanted) lineBreak(); addText(t.trim(), c); } else addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
         pending = false;
+        emitted = true;
       }
+      // (a break or the end of a block after the last line: the next text starts a line of its own)
+      if (pending && emitted) breakWanted = true;
       return;
     }
     depth++;
