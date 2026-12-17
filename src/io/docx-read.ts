@@ -216,15 +216,37 @@ function linkChars(runs: TextRun[]): (string | undefined)[] {
   return out;
 }
 
+/** True when two runs lists have no link that differs, or are not of one length of text (nothing to relink); compared run against run, not character by character. */
+function sameLinks(a: TextRun[], b: TextRun[]): boolean {
+  let i = 0, j = 0, ao = 0, bo = 0, differ = false;
+  // bounded: each pass takes at least one character off one of the lists, or returns
+  for (;;) {
+    while (i < a.length && ao >= a[i].text.length) { i++; ao = 0; }
+    while (j < b.length && bo >= b[j].text.length) { j++; bo = 0; }
+    if (i >= a.length || j >= b.length) return !(i >= a.length && j >= b.length && differ);
+    if (a[i].link !== b[j].link) differ = true;
+    const n = Math.min(a[i].text.length - ao, b[j].text.length - bo);
+    ao += n; bo += n;
+  }
+}
+
 /**
  * `model`'s runs with the links `theirs` has (the same text, read from Word, where a link address may have been changed);
  * null when the links are the same.
  */
 function relinked(model: TextRun[], theirs: TextRun[]): TextRun[] | null {
   // (the saved links as the file gives them back: a character a relationship target can't hold is not an edit)
-  const back = (l: string | undefined) => (l === undefined || l.startsWith('#') ? l : linkFromTarget(officeTarget(l)));
-  const want = linkChars(theirs), have = linkChars(model).map(back);
-  if (want.length !== have.length || want.every((l, i) => l === have[i])) return null;
+  // (each run's link once, not once per character; a link that is not text, from a damaged model, is no link)
+  const done = new Map<string, string>();
+  const back = (l: unknown): string | undefined => {
+    if (typeof l !== 'string') return undefined;
+    if (l.startsWith('#')) return l;
+    let t = done.get(l);
+    if (t === undefined) done.set(l, t = linkFromTarget(officeTarget(l)));
+    return t;
+  };
+  const want = linkChars(theirs);
+  if (sameLinks(model.map((r) => ({ ...r, link: back(r.link) })), theirs)) return null;
   const out: TextRun[] = [];
   let at = 0;
   for (const r of model) {
@@ -1980,19 +2002,21 @@ class DocxReader {
     if (inToc && ctx.pieces.every((pc) => !pc.runs.length)) { sectionBreak(); return; }
     const bib = bibBefore ?? this.bibMet ?? undefined;
     const text = ctx.pieces.map((pc) => rt.plainText(pc.runs)).join('\n');
+    // (a text box or other object in a line of a table's notes isn't one of the notes' words)
+    const noteText = ctx.pieces.map((pc) => rt.plainText(pc.runs.filter((q) => q.obj === undefined))).join('\n');
     // the empty paragraph Word needs after a table to hold a section break: the break is kept, the paragraph isn't
     if (sect && !text && this.out[this.out.length - 1]?.table && ctx.pieces.length === 1) { this.breakNext = null; sectionBreak(); return; }
     // a table's notes written after it (by this program): the table has them already
     if (this.pendingNotes !== null) {
       const notes = this.pendingNotes;
       this.pendingNotes = null;
-      if (text === notes[0]) {
+      if (text === notes[0] || noteText === notes[0]) {
         // (each line of its notes is a paragraph: the rest are still to come)
         if (notes.length > 1) this.pendingNotes = notes.slice(1);
         const nl = this.notesLinks;
         if (nl) {
           if (nl.lines++) nl.got.push({ text: '\n' });
-          nl.got.push(...ctx.pieces.flatMap((pc) => pc.runs));
+          nl.got.push(...ctx.pieces.flatMap((pc) => pc.runs.filter((q) => q.obj === undefined)));
           if (notes.length === 1) {
             this.notesLinks = null;
             const relink = nl.table.notes ? relinked(nl.table.notes, nl.got) : null;
@@ -2002,8 +2026,10 @@ class DocxReader {
             }
           }
         }
-        sectionBreak();
-        return;
+        // (a text box or other object in the line is not the notes' words, and not lost: it is a paragraph of its own after the table)
+        if (text === notes[0]) { sectionBreak(); return; }
+        ctx.pieces = ctx.pieces.map((pc) => ({ ...pc, runs: pc.runs.filter((q) => q.obj !== undefined) })).filter((pc) => pc.runs.length);
+        if (!ctx.pieces.length) { sectionBreak(); return; }
       }
     }
     this.used.add(style);
@@ -4039,6 +4065,12 @@ class DocxReader {
     let carry: Pick<ParaStyle, 'section' | 'pageBreak' | 'colBreak' | 'marks'> = {};
     if (mine?.table && mine.text === tableText(table)) {
       final = structuredClone(mine.table);
+      // (a title or notes of a damaged model: a run that is not text with text is left out, and a link that is not text is none)
+      const sound = (rs: unknown): TextRun[] | undefined => (Array.isArray(rs)
+        ? rs.filter((r): r is TextRun => !!r && typeof r === 'object' && typeof (r as TextRun).text === 'string').map((r) => { if (r.link !== undefined && typeof r.link !== 'string') { const { link: _l, ...rest } = r; return rest; } return r; })
+        : undefined);
+      if (final.title !== undefined) final.title = sound(final.title);
+      if (final.notes !== undefined) final.notes = sound(final.notes);
       // its text bolded, coloured, resized or shaded in Word (its words the same; files with a
       // print only): Word's text and lines in our table
       // (and content controls put round its text in Word, which the table as made here hasn't, #758)
@@ -4080,12 +4112,18 @@ class DocxReader {
       // its title was written just before it as a paragraph for each of its lines, and its notes just after
       const lines = final.title?.length ? rt.plainText(final.title).split('\n') : null;
       const above = lines ? this.out.slice(Math.max(0, this.out.length - lines.length)) : [];
-      if (lines && above.length === lines.length && above.every((q, i) => !q.table && rt.plainText(q.runs) === lines[i])) {
+      const words = (q: { runs: TextRun[] }) => rt.plainText(q.runs.filter((r) => r.obj === undefined));
+      if (lines && above.length === lines.length && above.every((q, i) => !q.table && words(q) === lines[i])) {
         this.out.length -= lines.length;
         carry = { section: above.find((q) => q.ps.section)?.ps.section, pageBreak: above[0].ps.pageBreak, colBreak: above[0].ps.colBreak, marks: foldedMarks(above) };
         // (a link address changed in Word in a title line is Word's)
-        const relink = relinked(final.title!, above.flatMap((q, i) => (i ? [{ text: '\n' }, ...q.runs] : q.runs)));
+        const relink = relinked(final.title!, above.flatMap((q, i) => { const rs = q.runs.filter((r) => r.obj === undefined); return i ? [{ text: '\n' }, ...rs] : rs; }));
         if (relink) final.title = relink;
+        // (a text box or other object in a title line is not the title's words, and is kept: a paragraph of its own before the table)
+        for (const q of above) {
+          const objs = q.runs.filter((r) => r.obj !== undefined);
+          if (objs.length) this.out.push({ ...q, runs: objs, ps: { ...q.ps, section: undefined, pageBreak: undefined, colBreak: undefined } });
+        }
       }
       this.pendingNotes = final.notes?.length ? rt.plainText(final.notes).split('\n') : null;
     }

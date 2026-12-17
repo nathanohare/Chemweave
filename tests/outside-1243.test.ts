@@ -28,7 +28,7 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlMolfile, loadCdxmlReader, readCdxml } from '../src/si/ms-read';
 import { drawingStructures } from '../src/si/si-import-structures';
 import { foundIn } from '../src/library/structures';
-import { INDEX_VERSION } from '../src/library/file-index';
+import { INDEX_VERSION, parseIndex } from '../src/library/file-index';
 import { REPEAT_ATOM_CAP } from '../src/chem/polymer';
 import { speciesMolfiles } from '../src/chem/molfile';
 import { stoichRows } from '../src/chem/stoich-rows';
@@ -179,7 +179,10 @@ describe('Find in Files: a numbered group too large to draw out is no hit', () =
     // n-octane: PubChem CID 356
     expect(smilesOfMol(f.molblock)).toBe('CCCCCCCC');
     // (files indexed before are read again)
-    expect(INDEX_VERSION).toBe(6);
+    expect(INDEX_VERSION).toBe(7);
+    // (an index of version 6 is dropped, so each file in it is read again)
+    expect(Object.keys(parseIndex(JSON.stringify({ version: 6, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } })).files)).toEqual([]);
+    expect(Object.keys(parseIndex(JSON.stringify({ version: 7, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } })).files)).toEqual(['/Example Lab/a.cdxml']);
   });
 });
 

@@ -42,6 +42,7 @@ import { wellFormed } from '../links';
 import { compileSi, type CompileHost, type PagePicture } from './compile-doc';
 import { journalOf } from './journal';
 import { safeFilename } from './ids';
+import { baseName } from '../io/path-name';
 import { saveQuestionOpen } from '../io/save-question';
 import type { SiFolder } from './folder';
 import type { SiProject } from './project';
@@ -96,7 +97,7 @@ export function snapshotFolder(p: SiProject): SiFolder {
 export function snapshotNameOf(p: SiProject): string {
   const file = besideFile.has(p) ? p.file : null;
   if (file) {
-    const base = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+    const base = baseName(file);
     // (only a name ending in exactly ".chemsi" is left unmarked: Run.chemsi and Run.CHEMSI can sit in one folder)
     const exact = base.endsWith('.chemsi');
     const stem = base.toLowerCase().endsWith('.chemsi') ? base.slice(0, -'.chemsi'.length) : base;
@@ -140,7 +141,7 @@ export function savedHere(bytes: Uint8Array): boolean {
 
 /** What a snapshot's Manager property says before the name of the project file it was made from. */
 const SOURCE_LEAD = 'Snapshot of ';
-const projectFileName = (file: string): string => file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+const projectFileName = (file: string): string => baseName(file);
 
 /**
  * A project file's name as a snapshot's Manager property holds it once written and read back: the characters XML cannot
@@ -211,7 +212,7 @@ export type SnapshotWhy = 'timer' | 'manual' | 'close';
 export type SnapshotOutcome = 'written' | 'up-to-date' | 'skipped' | 'read-only' | 'theirs' | 'failed';
 
 /** Is the snapshot there now, and is it the one written here? */
-async function lookAt(folder: SiFolder, name: string, known: Known | null, source: string | null = null): Promise<'absent' | 'ours' | 'theirs'> {
+async function lookAt(folder: SiFolder, name: string, known: Known | null, source: string | null = null): Promise<'absent' | 'ours' | 'theirs' | 'project'> {
   const e = (await folder.entries('')).find((x) => x.name === name);
   if (!e && !(await folder.exists(name))) return 'absent';
   if (e?.folder) return 'theirs';
@@ -222,19 +223,24 @@ async function lookAt(folder: SiFolder, name: string, known: Known | null, sourc
   // (one that says it was made from another project file, of a name that came out the same, is that project's: one written before this was said is taken as ours)
   const from = snapshotSource(bytes);
   // (the names compared as stored, and without regard to case: a file renamed from Run.chemsi to run.chemsi on a system that ignores case is the same file)
-  return source !== null && from !== null && from.toLowerCase() !== source.toLowerCase() ? 'theirs' : 'ours';
+  return source !== null && from !== null && from.toLowerCase() !== source.toLowerCase() ? 'project' : 'ours';
 }
 
 /**
  * Compile the whole project and write its snapshot; the file's name, or 'theirs' when the file
  * there was saved in another program (it is left as it is). Throws when it can't be written.
  */
-export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, 'compileHost' | 'docx'>, known: Known | null = null, stop?: () => boolean, notes?: string[]): Promise<Known | 'theirs' | 'stopped'> {
+export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, 'compileHost' | 'docx'>, known: Known | null = null, stop?: () => boolean, notes?: string[], info?: { project?: boolean }): Promise<Known | 'theirs' | 'stopped'> {
   const folder = snapshotFolder(p);
   const name = snapshotNameOf(p);
   const source = besideFile.has(p) && p.file ? sourceAsStored(projectFileName(p.file)) : null;
   if (stop?.()) return 'stopped';
-  if ((await lookAt(folder, name, known, source)) === 'theirs') return 'theirs';
+  const found = await lookAt(folder, name, known, source);
+  if (found === 'theirs' || found === 'project') {
+    // (saved by Chemweave from another project file: that project's snapshot, said so)
+    if (found === 'project' && info) info.project = true;
+    return 'theirs';
+  }
   if (stop?.()) return 'stopped';
   // (the flags on the SI page as comments on their text: the snapshot is to go on working from)
   const got = await compileSi(p, host.compileHost(p), undefined, { flagComments: true });
@@ -243,7 +249,11 @@ export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, '
   const bytes = await host.docx(source !== null ? { ...got.doc, props: { ...got.doc.props, manager: SOURCE_LEAD + source } } : got.doc, p, notes);
   if (stop?.()) return 'stopped';
   // (looked at again: Word may have saved the file while the project was compiled)
-  if ((await lookAt(folder, name, known, source)) === 'theirs') return 'theirs';
+  const again = await lookAt(folder, name, known, source);
+  if (again === 'theirs' || again === 'project') {
+    if (again === 'project' && info) info.project = true;
+    return 'theirs';
+  }
   if (stop?.()) return 'stopped';
   // (the project may have become read-only meanwhile; the folder asks it again as it writes)
   if (p.readOnly) throw new Error('the project is open read-only');
@@ -396,7 +406,7 @@ export class SnapshotKeeper {
       if (why !== 'manual') return 'up-to-date';
       // (asked again with nothing changed: the snapshot written last, still there as it was written, is the answer)
       const name = snapshotNameOf(p);
-      if (s.known?.name === name && (await lookAt(snapshotFolder(p), name, s.known).catch(() => 'absent')) === 'ours') return 'up-to-date';
+      if (s.known?.name === name && (await lookAt(snapshotFolder(p), name, s.known, besideFile.has(p) && p.file ? sourceAsStored(projectFileName(p.file)) : null).catch(() => 'absent')) === 'ours') return 'up-to-date';
     }
     if (s.timer) { clearTimeout(s.timer); s.timer = null; }
     let done!: (o: SnapshotOutcome) => void;
@@ -414,12 +424,15 @@ export class SnapshotKeeper {
       const gen = s.gen;
       s.runningGen = gen;
       const notes: string[] = [];
-      const got = await writeSnapshotDocx(p, { compileHost: (q) => this.keeping(this.host.compileHost(q)), docx: (d, q, n) => this.host.docx(d, q, n) }, s.known, stop, notes);
+      const other: { project?: boolean } = {};
+      const got = await writeSnapshotDocx(p, { compileHost: (q) => this.keeping(this.host.compileHost(q)), docx: (d, q, n) => this.host.docx(d, q, n) }, s.known, stop, notes, other);
       if (got === 'stopped') {
         out = 'skipped';
       } else if (got === 'theirs') {
         out = 'theirs';
-        if (!s.said || s.runningWhy === 'manual') this.host.flash(`“${snapshotNameOf(p)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
+        if (!s.said || s.runningWhy === 'manual') this.host.flash(other.project
+          ? `“${snapshotNameOf(p)}” ${placeOf(p)} is the snapshot of another project file, so it was not replaced. Rename one of the two project files so each has its own snapshot; the Word snapshot is then saved again.`
+          : `“${snapshotNameOf(p)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
         s.said = true;
       } else {
         out = 'written';
