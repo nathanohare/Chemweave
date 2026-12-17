@@ -27,19 +27,33 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
   const mine = box(id);
   const reach = doc.style.bondLength * 2.5;
   const gap = (p: { x: number; y: number }) => Math.hypot(Math.max(mine.x1 - p.x, 0, p.x - mine.x2), Math.max(mine.y1 - p.y, 0, p.y - mine.y2));
-  // (the charge of a whole group, atoms and text boxes together, the hidden and locked members too: what a partner in it has been given already)
+  // Each group's members, from one pass over the drawing: its atoms, text boxes, and whether any member (an arrow or a
+  // shape too) is hidden or locked. Each group is then tested once, however many atoms of it a structure has.
+  const members = new Map<number, { atoms: number[]; captions: number[]; held: boolean }>();
+  const of = (grp: number) => { let g = members.get(grp); if (!g) members.set(grp, g = { atoms: [], captions: [], held: false }); return g; };
+  for (const a of doc.atoms.values()) if (a.grp !== undefined) { const g = of(a.grp); g.atoms.push(a.id); if (gone(a)) g.held = true; }
+  for (const o of doc.captions.values()) if (o.grp !== undefined) { const g = of(o.grp); g.captions.push(o.id); if (o.id !== id && goneText(o)) g.held = true; }
+  for (const r of doc.arrows.values()) if (r.grp !== undefined && (isHidden(r) || held.arrows.has(r.id))) of(r.grp).held = true;
+  for (const sh of doc.shapes.values()) if (sh.grp !== undefined && (isHidden(sh) || sh.locked)) of(sh.grp).held = true;
+  // (the charge of a whole group, atoms and text boxes together, the hidden and locked members too: what a partner in it
+  // has been given already; a grouped atom counts its whole structure, as an atom added to it after grouping has no group)
+  const charges = new Map<number, number>();
   const groupCharge = (grp: number): number => {
-    let q = 0;
-    for (const a of doc.atoms.values()) if (a.grp === grp) q += ionCharge(a);
-    for (const o of doc.captions.values()) if (o.grp === grp) q += chargeOf(o.id) ?? 0;
+    let q = charges.get(grp);
+    if (q !== undefined) return q;
+    q = 0;
+    const g = members.get(grp);
+    const counted = new Set<number>();
+    for (const at of g?.atoms ?? []) {
+      if (counted.has(at)) continue;
+      for (const x of doc.fragmentOf(at)) { counted.add(x); q += ionCharge(doc.atoms.get(x)!); }
+    }
+    for (const n of g?.captions ?? []) q += chargeOf(n) ?? 0;
+    charges.set(grp, q);
     return q;
   };
-  // (a group with a hidden or locked member is left alone: grouping again would rewrite that member's group)
-  const groupHeld = (grp: number): boolean => {
-    for (const a of doc.atoms.values()) if (a.grp === grp && gone(a)) return true;
-    for (const o of doc.captions.values()) if (o.grp === grp && o.id !== id && goneText(o)) return true;
-    return false;
-  };
+  // (a group with a hidden or locked member, an arrow or shape included, is left alone: grouping again would rewrite that member's group)
+  const groupHeld = (grp: number): boolean => !!members.get(grp)?.held;
   if (c.grp !== undefined && groupHeld(c.grp)) return null;
   // (an ion in a salt that is balanced already is not paired again: its group has to still hold a charge of its own sign)
   if (c.grp !== undefined && groupCharge(c.grp) * charge <= 0) return null;
@@ -59,8 +73,11 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
       d = Math.min(d, gap(at));
     }
     if (hidden || q * charge >= 0 || d > reach || (best && d >= best.d)) continue;
-    // (the group of the whole structure: an atom added after grouping has none of its own, so any member's is read)
-    if (![...f].every((x) => needs(doc.atoms.get(x)?.grp))) continue;
+    // (the group of the whole structure: an atom added after grouping has none of its own, so any member's is read; each
+    // group once)
+    const grps = new Set<number | undefined>();
+    for (const x of f) grps.add(doc.atoms.get(x)?.grp);
+    if (![...grps].every(needs)) continue;
     best = { d, atoms: [...f] };
   }
   for (const o of doc.captions.values()) {

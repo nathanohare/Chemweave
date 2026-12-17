@@ -748,6 +748,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
       placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
     });
     expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);
     expect(said).toEqual([]);
