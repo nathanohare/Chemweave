@@ -43,12 +43,6 @@ function runnable<T>(src: string, name: string, deps: Record<string, unknown>): 
   return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
 }
 
-const refuse = vi.hoisted(() => ({ rename: false }));
-vi.mock('node:fs/promises', async (orig) => {
-  const real = await orig<typeof import('node:fs/promises')>();
-  return { ...real, rename: async (...a: Parameters<typeof real.rename>) => { if (refuse.rename) throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); return real.rename(...a); } };
-});
-
 const lazy = <T>(at: string): Promise<T> => import(/* @vite-ignore */ at) as Promise<T>;
 
 describe('Newman Projection: two recalculations overlap and a group is added meanwhile', () => {
@@ -231,10 +225,9 @@ describe('Command line: overwriting a file in a folder where only its owner may 
     await writeFile(path, 'previous output');
     await chmod(path, 0o640);
     // (a sticky folder such as /tmp refuses to replace a file someone else owns, whoever may write it)
-    refuse.rename = true;
-    try {
-      await replaceFile(path, 'new output');
-    } finally { refuse.rename = false; }
+    let tried = 0;
+    await replaceFile(path, 'new output', async () => { tried++; throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); });
+    expect(tried).toBeGreaterThan(0);
     expect(await readFile(path, 'utf8')).toBe('new output');
     expect(await readdir(dir)).toEqual(['out.txt']);
   }, 30_000);

@@ -59,7 +59,7 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * A file with other names (a hard link), or one whose folder can't be written, is written in place:
  * a new file would leave the other names on the old one, or fail where the old way worked.
  */
-export async function replaceFile(path: string, data: Uint8Array | string): Promise<void> {
+export async function replaceFile(path: string, data: Uint8Array | string, move: typeof rename = rename): Promise<void> {
   const target = await realpath(path).catch(() => path);
   const old = await stat(target).catch(() => null);
   if (!old || !old.isFile() || old.nlink > 1) { await writeFile(target, data, { flag: 'w' }); return; }
@@ -87,7 +87,7 @@ export async function replaceFile(path: string, data: Uint8Array | string): Prom
     // bounded: five tries at most, then the error is thrown
     for (let tries = 0; ; tries++) {
       try {
-        await rename(temp, target);
+        await move(temp, target);
         break;
       } catch (e) {
         // (Windows: the file is held for a moment by a virus scanner or an indexer)
