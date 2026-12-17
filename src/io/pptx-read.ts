@@ -1950,7 +1950,8 @@ class Reader {
     // #1148; a flip on the object's own frame is not applied to its drawing, so it says nothing)
     this.noteMirror(doc, from, UNFLIPPED);
     const preview = this.olePreview(s.path, el);
-    if (preview && bin) {
+    // (the gray stand-in a save wrote where a picture could not be made is never kept as the object's preview: the next save draws it again)
+    if (preview && bin && !sameBytes(preview.picture, placeholderPng())) {
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
@@ -4227,7 +4228,7 @@ function separateOrbitals(doc: Doc, shapes: Shape[]): void {
     const id = sh.orb?.id;
     if (id === undefined || groupsOf.get(id)!.size < 2) continue;
     // (the first group keeps the number)
-    if (where(sh) === [...groupsOf.get(id)!][0]) continue;
+    if (where(sh) === groupsOf.get(id)!.values().next().value) continue;
     const key = `${where(sh)}|${id}`;
     let n = renumbered.get(key);
     if (n === undefined) renumbered.set(key, (n = next()));

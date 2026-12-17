@@ -228,6 +228,16 @@ const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mr
 /** What each kind of tab saves as (the first is the default). */
 const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXCHANGE], slides: [PPTX], design: [PPTX], sheet: [XLSX, XLSM, CSV, SDF], document: [DOCX, RTF, ODT], si: [] };
 
+/**
+ * The extension a copy of a tab is written with: its own when the file type can be saved, else the mode's
+ * first type; a workbook with macros (a macro-enabled template, .xltm) falls to .xlsm, which keeps them.
+ */
+export function copyExtension(mode: Mode, name: string, macros: boolean): string {
+  const own = extensionOf(name);
+  if (SAVE_TYPES[mode].some((x) => x.extension === own)) return own;
+  return mode === 'sheet' && macros ? XLSM.extension : SAVE_TYPES[mode][0].extension;
+}
+
 /** What each chemistry format is called in messages. */
 const FORMAT_NAMES: Record<ChemFormat, string> = { mol: 'molfile', sdf: 'SD file', rxn: 'RXN file', mrv: 'Marvin document', ket: 'Ketcher file', cml: 'CML file', cdjson: 'ChemDoodle JSON file' };
 
@@ -255,8 +265,7 @@ function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { 
     : type === MRV ? writeMrvFile(doc) : type === KET ? writeKetFile(doc) : type === CML ? writeCmlFile(doc) : writeChemDoodleJson(doc);
   const kept = type === MOL || type === SDF ? 'structures only' : type === RXN ? 'the first reaction step only' : type === CDJSON ? 'structures and arrows only' : 'structures, straight arrows and text only';
   const unknown = got.unknown.length ? `; labels kept as text, not read as chemistry: ${got.unknown.join(', ')}` : '';
-  const notes = (got.notes ?? []).map((n) => `; ${n}`).join('');
-  return { data: got.text, type, note: ` (${kept}: save as .cdxml to keep everything${unknown}${notes})` };
+  return { data: got.text, type, note: saveNoteWith(` (${kept}: save as .cdxml to keep everything${unknown})`, got.notes ?? []) };
 }
 
 /** Tabs already told, this session, how their structures look in Office (said once, not on every save). */
@@ -266,7 +275,7 @@ const officeNoted = new WeakSet<Tab>();
 function officeNote(tab: Tab, program: 'Word' | 'PowerPoint'): string {
   if (officeNoted.has(tab)) return '';
   officeNoted.add(tab);
-  return `. In ${program} the structures are pictures (their SMILES are in the alt text); open the file here to edit them, or copy them from here into ChemDraw`;
+  return `In ${program} the structures are pictures (their SMILES are in the alt text); open the file here to edit them, or copy them from here into ChemDraw.`;
 }
 
 /** Whether a document's text (or its headers and footers) holds a structure: a drawing with atoms (not only shapes, a diagram or a table). */
@@ -293,9 +302,19 @@ export const drawingCounts = (s: { atoms: number; bonds: number; captions: numbe
 /** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeOnce). */
 class LentNow extends Error {}
 
-/** The first picture note among a save's notes, as a field of the save's result. */
-function pictureNoteOf(notes: string[]): { pictureNote?: string } {
-  const n = notes.find(isPictureNote);
+/**
+ * A save's own note (empty, or in brackets after the file name) with what the writers said after it, as sentences
+ * with one period each and a space between: "Saved Paper.docx. A picture…", "Saved Paper.rtf (as RTF: …). A picture…".
+ */
+export function saveNoteWith(base: string, notes: string[]): string {
+  const said = notes.map((n) => n.trim()).filter(Boolean).map((n) => (/[.!?]$/.test(n) ? n : `${n}.`));
+  if (!said.length) return base;
+  return `${/[.!?]$/.test(base) ? base : `${base}.`} ${said.join(' ')}`;
+}
+
+/** The picture notes among a save's notes (each once, the left-out one beside a gray-box one), as a field of the save's result. */
+export function pictureNoteOf(notes: string[]): { pictureNote?: string } {
+  const n = [...new Set(notes.filter(isPictureNote))].join(' ');
   return n ? { pictureNote: n } : {};
 }
 
@@ -1448,7 +1467,7 @@ export class Workspace {
         size: deck.size, master: deck.master, design: tab.mode === 'design', sections: deck.sectionCounts(), settings: deck.settings, kept: deck.kept, oleKept: deck.oleKept, picKept: deck.picKept,
         slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: frozenCopy(deck.docOf(i)), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
       })), { ...this.hooks.pptx, title: name.replace(/\.[^.]+$/, ''), notes: told });
-      return { data: bytes, type: PPTX, note: told.length ? ` (${told.join('; ')})` : '', ...pictureNoteOf(told) };
+      return { data: bytes, type: PPTX, note: saveNoteWith('', told), ...pictureNoteOf(told) };
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
@@ -1457,7 +1476,7 @@ export class Workspace {
       // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
       const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
-      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? `. ${told.join(' ')}` : ''), ...pictureNoteOf(told) };
+      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: saveNoteWith(note, told), ...pictureNoteOf(told) };
     }
     if (tab.mode === 'document') {
       // the contents' page numbers come from the printed pages, whatever view shows
@@ -1466,7 +1485,7 @@ export class Workspace {
       // (the note is of the text written: the person may edit it while it is being written)
       const text = tab.document!.t;
       const data = await this.hooks.documents.write(text, name, notes);
-      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name, hasChangesAnywhere(text)) + notes.map((n) => ` ${n}`).join(''), ...pictureNoteOf(notes) };
+      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: saveNoteWith(documentSaveNote(name, hasChangesAnywhere(text)), notes), ...pictureNoteOf(notes) };
     }
     const exchange = ext === 'json' && tab.ketJson && name === tab.name ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
@@ -1504,8 +1523,8 @@ export class Workspace {
     return this.writeTo(tab, target.ref, target.name);
   }
 
-  /** The tabs whose AutoSave has said a picture could not be made (said once for each). */
-  private autoTold = new WeakSet<Tab>();
+  /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
+  private autoTold = new WeakMap<Tab, string>();
 
   /** Each tab's save in progress (the last one started), which the next save of it waits for. */
   private writing = new Map<Tab, Promise<unknown>>();
@@ -1587,10 +1606,10 @@ export class Workspace {
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       await writeFile(ref, name, enc.data, enc.type);
-      if (!auto) { enc.note += this.officeNoteFor(tab, name); this.autoTold.delete(tab); }
+      if (!auto) { enc.note = saveNoteWith(enc.note, [this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
       // (AutoSave shows no save note: a picture it could not make is still said, once until a save has none to say, as Save says it)
       else if (!enc.pictureNote) this.autoTold.delete(tab);
-      else if (!this.autoTold.has(tab)) { this.autoTold.add(tab); this.hooks.flash(`${name} was saved. ${enc.pictureNote}`, 8000); }
+      else if (this.autoTold.get(tab) !== enc.pictureNote) { this.autoTold.set(tab, enc.pictureNote); this.hooks.flash(`${name} was saved. ${enc.pictureNote}`, 8000); }
       // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
       if (enc.type === CDXML && this.countChanges(tab) === changes) adoptSaved(this.docOf(tab), enc.data as string);
     } catch (e) {
@@ -1662,7 +1681,7 @@ export class Workspace {
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
-        const ext = SAVE_TYPES[t.mode].some((x) => x.extension === extensionOf(t.name)) ? extensionOf(t.name) : SAVE_TYPES[t.mode][0].extension;
+        const ext = copyExtension(t.mode, t.name, !!t.book?.macros);
         let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
         while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
         taken.add(name);

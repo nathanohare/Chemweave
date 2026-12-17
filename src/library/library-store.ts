@@ -248,7 +248,10 @@ export class Library {
    * Keep it somewhere else from now on: what is there is merged with what is here, and the PDFs
    * attached here are copied there. The PDFs here are never deleted. A PDF already there is kept
    * when it is the same file, or a whole PDF of its own (another computer's copy for the same
-   * reference); an empty one, or the start of this one (a copy cut short), is written over. If a PDF
+   * reference, or one replaced there): it is never written over. An empty one, or the start of this
+   * one (a copy cut short), is written over. When the reference here is newer than the one kept there
+   * and its PDF differs, this one is written beside it under a new name (r-1-2.pdf) and the moved
+   * reference shows that; the one there stays for whoever refers to it. If a PDF
    * here can't be read, one there can't be read, or one can't be written, the library stays where
    * it was and this rejects, saying which.
    */
@@ -277,15 +280,41 @@ export class Library {
     const find = (p: LibraryPlace, name: string) => (p.findFile ? p.findFile(name) : p.readFile(name));
     const failed: string[] = [];
     const names = new Set(this.data.references.map((r) => r.pdf).filter(isAttachmentName));
+    // (what the new place's own library says of each reference: a reference changed here since is newer than the one kept there)
+    const newerHere = new Set<string>();
+    try {
+      const theirs = new Map(parseLibrary(await place.read()).references.map((r) => [r.id, r.modified] as const));
+      for (const r of this.data.references) {
+        const t = theirs.get(r.id);
+        if (isAttachmentName(r.pdf) && t !== undefined && r.modified > t) newerHere.add(r.pdf);
+      }
+    } catch { /* a new place, or one that can't be read (read again below) */ }
+    // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
+    const renamed = new Map<string, string>();
     for (const name of names) {
       try {
         const bytes = await find(from, name);
         // (one not here already is not lost by the move)
         if (!bytes) continue;
         const there = await find(place, name);
-        if (there && there.length && !isStartOf(there, bytes)) continue;
-        if (there && there.length === bytes.length) continue;
-        await place.writeFile(name, bytes);
+        if (!there || !there.length || isStartOf(there, bytes)) {
+          // (nothing there, an empty file or a copy cut short: the same file again is not written)
+          if (!there || there.length !== bytes.length) await place.writeFile(name, bytes);
+          continue;
+        }
+        // a different PDF is there: never written over (another computer's copy for the same reference, or one replaced there)
+        if (!newerHere.has(name)) continue;
+        // (the reference here is the newer one, so the moved reference shows this PDF, kept beside the one there under a name of its own)
+        let next = '', held: Uint8Array | null = null;
+        for (let n = 2; !next; n++) {
+          const tryName = name.replace(/(\.[^.]*)?$/, (ext) => `-${n}${ext ?? ''}`);
+          if (!isAttachmentName(tryName)) throw new Error('no name for the copy');
+          held = await find(place, tryName);
+          // (a copy kept under it by an earlier move is the same file, or the start of it: used again)
+          if (!held || isStartOf(held, bytes)) next = tryName;
+        }
+        if (!held || held.length !== bytes.length) await place.writeFile(next, bytes);
+        renamed.set(name, next);
       } catch {
         failed.push(name);
       }
@@ -298,7 +327,8 @@ export class Library {
     let there = emptyLibrary();
     try { there = parseLibrary(await place.read()); } catch { /* a new place */ }
     this.place = place;
-    this.data = mergeLibraries(there, this.data);
+    const mine = renamed.size ? { ...this.data, references: this.data.references.map((r) => (r.pdf !== undefined && renamed.has(r.pdf) && newerHere.has(r.pdf) ? { ...r, pdf: renamed.get(r.pdf)! } : r)) } : this.data;
+    this.data = mergeLibraries(there, mine);
     this.tell();
     await this.saveNow();
     // the library couldn't be written there (a folder that can't be written, a full drive): it stays where it was

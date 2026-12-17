@@ -9,6 +9,9 @@ import type { Contents, Caption, Atom, Bond, Shape, Arrow } from '../model';
 import type { Anim, AnimTarget, Transition } from './animation';
 import type { Background } from './background';
 import type { SlideHF } from './deck';
+import type { CanvasData } from './canvas';
+import { notesCharLooks, type NotesLook } from './notes-look';
+import type { PinnedComment } from '../document/comments';
 
 /**
  * Metals whose four-coordinate complexes are square planar, as d8 ions: Ni(II), Pd(II), Pt(II),
@@ -22,6 +25,11 @@ export interface SlideView {
   layout: string; contents: Contents; notes: string;
   /** Its transition, animations, whether it is hidden in the slide show, its own background and whether it hides the background graphics (not given: not compared). */
   show?: { transition?: Transition; anims?: Anim[]; hidden?: boolean; background?: Background; hideGraphics?: boolean; hf?: SlideHF };
+  /**
+   * What else Accept brings over with the slide (not given: not compared): its comments, the
+   * references it cites and how they look, its canvas keyframes and its speaker notes' formatting.
+   */
+  extra?: { comments?: PinnedComment[]; /** Each reference the slide shows, as it is (not its id in its deck). */ refs?: unknown[]; refLook?: unknown; refList?: unknown; canvas?: CanvasData; notesLook?: NotesLook; ownItems?: boolean };
 }
 
 export type SlideChange =
@@ -86,6 +94,9 @@ const DIRECTED = new Set(['wedge', 'hashWedge', 'hollowWedge', 'wavyWedge', 'dat
 
 /** How far a wedge (+1) or hash (-1) bond takes its far atom toward the viewer, seen from its narrow end; 0 for any other bond. */
 const UP: Record<string, number> = { wedge: 1, hollowWedge: 1, hashWedge: -1 };
+
+/** Where a ring-fusion hydrogen drawn as a mark on its atom points: a dot toward the viewer (+1), a dash away (-1). */
+const H_UP: Record<string, number> = { dot: 1, dash: -1 };
 
 /**
  * A structure's make-up, to tell structures apart: each atom's element or label, charge, isotope and
@@ -165,18 +176,25 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       // way). Each hand is folded into its atom and the atoms told apart again, so the centres' hands relative to each other count (a
       // diastereomer), and a centre whose neighbours were alike until then (round a ring) can get its own.
       // a wedged centre's neighbours, each as a direction (a wedge's far end out of the page, a hash's into it)
+      // (only on an atom with three bonds, as the rest of the program reads it: a mark left on an atom that has since had a
+      // fourth bond is no hydrogen, and would make a fifth neighbour)
+      const hOf = (x: Atom): number => ((around.get(x.id) ?? []).length === 3 ? H_UP[x.hDot ?? ''] ?? 0 : 0);
       const vectors = (x: Atom) => {
         const ring = around.get(x.id) ?? [];
         const up = (b: Bond) => (b.a1 === x.id ? UP[b.display] ?? 0 : 0);
+        // (a ring-fusion hydrogen drawn as a dot (toward the viewer) or a dash (away) is a neighbour straight out of or into the page)
+        const h = hOf(x);
         // the bonds drawn in the plane lean a hair away from the wedges (as they do in three dimensions), so a centre drawn with two of
         // them in a straight line (a T) still has a hand, the one it has drawn a hair short of straight (as the chemistry engine reads it)
-        const lean = -1e-6 * Math.sign(ring.reduce((t, b) => t + up(b), 0));
+        const lean = -1e-6 * Math.sign(ring.reduce((t, b) => t + up(b), h));
         const near = ring.map((b) => {
           const n = byId.get(b.a1 === x.id ? b.a2 : b.a1)!;
           // (each neighbour one step away: how long a bond is drawn says nothing about the hand)
           const d = Math.hypot(n.x - x.x, n.y - x.y) || 1;
           return { id: n.id, s: sig.get(n.id)!, v: [(n.x - x.x) / d, (n.y - x.y) / d, up(b) || lean], z: up(b) };
         });
+        // ('H' is no make-up an atom gets: those are hashes, in lower case and digits)
+        if (h) near.push({ id: -1, s: 'H', v: [0, 0, h], z: h });
         // (two bonds in the plane within a few degrees of a straight line are drawn straight: a T, whichever way it is a hair off)
         for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
           const p = near[i], q = near[j];
@@ -195,7 +213,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       /** A centre with a wedge or hash of its own, three or four bonds, and no hand yet. */
       const open = (x: Atom) => {
         const ring = around.get(x.id) ?? [];
-        return !signs.has(x.id) && !flat.has(x.id) && !poly.has(x.id) && ring.length >= 3 && ring.some((b) => b.a1 === x.id && stereo(b));
+        return !signs.has(x.id) && !flat.has(x.id) && !poly.has(x.id) && ring.length >= 3 && (ring.some((b) => b.a1 === x.id && stereo(b)) || !!hOf(x));
       };
       const hands = () => {
         for (let pass = 0; pass < frag.length; pass++) {
@@ -256,7 +274,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       let left: number[] | null = null;
       for (const x of frag) {
         const ring = around.get(x.id) ?? [];
-        if (signs.has(x.id) || flat.has(x.id) || poly.has(x.id) || ring.length < 3 || !ring.some((b) => b.a1 === x.id && stereo(b))) continue;
+        if (signs.has(x.id) || flat.has(x.id) || poly.has(x.id) || ring.length < 3 || !(ring.some((b) => b.a1 === x.id && stereo(b)) || hOf(x))) continue;
         const kinds = ring.map((b) => sig.get(b.a1 === x.id ? b.a2 : b.a1)!).sort();
         const alike = kinds.find((k, i) => i > 0 && k === kinds[i - 1]);
         if (alike !== undefined && (left === null || alike < sig.get(left[0])!)) left = frag.filter((y) => sig.get(y.id) === alike).map((y) => y.id);
@@ -491,8 +509,42 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     // (the slide's own header and footer: its number, footer and date shown or not, its footer text and date)
     if (stable(a.show.hf ?? null) !== stable(b.show.hf ?? null)) out.push('Header & Footer changed');
   }
+  if (a.extra && b.extra) {
+    const x = a.extra, y = b.extra;
+    // (each comment by what it says and who said it, and where it is pinned: not by the number each deck gives it,
+    // nor by the order the two decks keep them in)
+    const notes = (l?: PinnedComment[]) => stable((l ?? []).map(({ id: _id, ...c }) => stable(c)).sort());
+    if (notes(x.comments) !== notes(y.comments)) out.push('Comments changed');
+    // (each reference by its details, not its link to the item in Zotero's or another manager's library, and a References
+    // slide by what it lists, not the bibliography Zotero last wrote for it: those follow what is compared, see below)
+    const refs = (l?: unknown[]) => stable((l ?? []).map((r) => (r && typeof r === 'object' ? (({ live: _live, ...rest }: Record<string, unknown>) => rest)(r as Record<string, unknown>) : r)));
+    const list = (l: unknown) => stable(l && typeof l === 'object' ? (({ zotero: _z, ...rest }: Record<string, unknown>) => rest)(l as Record<string, unknown>) : null);
+    if (refs(x.refs) !== refs(y.refs) || list(x.refList) !== list(y.refList)) out.push('References changed');
+    // (a look with nothing in it is none, as a copy of the slide has it)
+    else if (stable(ownLook(x.refLook)) !== stable(ownLook(y.refLook))) out.push('Reference formatting changed');
+    // (a canvas with no keyframes left is none, as a copy of the slide has it)
+    const canvas = (c?: CanvasData) => (c?.keys.length ? c : null);
+    // (its keyframes, or else its background and how it is shown)
+    const cx = canvas(x.canvas), cy = canvas(y.canvas);
+    if (stable(cx?.keys ?? null) !== stable(cy?.keys ?? null)) out.push('Canvas keyframes changed');
+    else if (stable(cx) !== stable(cy)) out.push('Canvas changed');
+    // (the notes' bold, italic and underlined words, each character's look, when their words are the same: the same
+    // look split into other runs, or plain runs and none, is no change; a look kept for other words is none)
+    const look = (v: SlideView) => {
+      const t = v.notes.trim(), from = v.notes.length - v.notes.trimStart().length;
+      return stable(notesCharLooks(v.notes, v.extra?.notesLook).slice(from, from + t.length));
+    };
+    if (a.notes.trim() === b.notes.trim() && look(a) !== look(b)) out.push('Speaker notes formatting changed');
+    if (!!x.ownItems !== !!y.ownItems) out.push(y.ownItems ? 'Layout items unlocked' : 'Layout items locked');
+    // (not compared, as they follow what is: `zotero`, what Zotero last wrote for the references compared above (and so
+    // the list's `zotero` and each reference's `live` link above), and `notesKept`, PowerPoint's own copy of the notes
+    // compared above, saved back while they are unchanged)
+  }
   return out;
 }
+
+/** A slide's own look for its reference lines, or null for none (an empty one is none). */
+const ownLook = (l: unknown): unknown => (l && typeof l === 'object' && Object.keys(l).length ? l : null);
 
 /** The changes from this deck (`mine`) to another version (`theirs`), in this deck's order. */
 export function compareDecks(mine: SlideView[], theirs: SlideView[]): SlideChange[] {

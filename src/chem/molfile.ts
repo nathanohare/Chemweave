@@ -1130,7 +1130,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (the bonds the label makes to the rest, dative ones left out)
     let own = 0;
     if (a.label) {
-      own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => kekule.get(b.id) ?? b.order));
+      // (nor an ate complex's bond to a later atom of this label, the O of CH2O on AlCl3: that atom's
+      // lone pair given, read as for a dative bond, its + charge put on that atom below)
+      own = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id) && ateLater.get(b.id) !== id).map((b) => kekule.get(b.id) ?? b.order));
       // (a CO on a metal: carbon monoxide to the engine, and in a file M–C≡O as drawn, not a formyl group)
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
       // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's;
@@ -1244,7 +1246,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // that atom, not the first: F–CH2SiH2–Cl keeps both of the SiH2's hydrogens)
       for (const bid of doc.adj.get(id) ?? []) {
         const xb = doc.bonds.get(bid)!;
-        if (outsideValence(xb) || dative.has(xb.id)) continue;
+        if (outsideValence(xb) || dative.has(xb.id) || ateLater.get(xb.id) === id) continue;
         const k = endOf(id, xb) - base;
         if (k > 0 && k < g.atoms.length) { const v = valenceOfBonds([kekule.get(xb.id) ?? xb.order]); used[0] -= v; used[k] += v; }
       }

@@ -22,6 +22,13 @@ export function otherVersionOfDeck(d: Deck): Deck {
   const theirs = new Deck(new Doc());
   // (only the references: its custom shows name its slides by their ids, which load would read as places)
   const settings: DeckSettings = d.settings.refs ? { refs: structuredClone(d.settings.refs) } : {};
-  theirs.load(src.slides.map((s) => theirs.makeSlide(s.layout, s.contents, s.notes, s.motion, src.master)), src.size, src.master, d.sectionCounts(), settings);
+  // (each slide keeps its number: links to slides (#slide=id) in them name the slides by it, and Accept All sets
+  // numbers aside here by it; numbered from 1 again, a link would name another slide)
+  const slides = src.slides.map((s) => {
+    const made = theirs.makeSlide(s.layout, s.contents, s.notes, s.motion, src.master);
+    if (s.id !== undefined) made.id = s.id;
+    return made;
+  });
+  theirs.load(slides, src.size, src.master, d.sectionCounts(), settings);
   return theirs;
 }

@@ -258,8 +258,8 @@ describe('Check NMR Data and SI Project: MeOH and DCM in a spectrometer header',
       expect(headerSolvent(text)).toBeNull();
     }
   });
-  it('does not read CHCl3 (the protiated formula) as CDCl3', () => {
-    expect(parsePeakLists('1H NMR (400 MHz, CHCl3) δ 7.26 (s, 1H), 2.10 (s, 3H)')[0].solvent).toBeUndefined();
+  it('reads CHCl3 (the protiated formula) in a header as CDCl3, with a note (the maintainer\'s decision, 2026-12-16)', () => {
+    expect(parsePeakLists('1H NMR (400 MHz, CHCl3) δ 7.26 (s, 1H), 2.10 (s, 3H)')[0]).toMatchObject({ solvent: 'CDCl3', solventNote: expect.stringMatching(/CDCl₃ was assumed/) });
   });
 });
 

@@ -81,7 +81,8 @@ describe('NMR solvent names without a deuteration are read as the fully deuterat
     const c = p.compounds[0];
     c.data.fields = [{ key: 'nmr' }];
     c.data.values = { nmr: [{ id: 'r1', nucleus: '1H', text: '1H NMR (400 MHz, acetone) δ 2.05 (s, 3H)' }] };
-    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'acetone-d6']);
+    // (with real subscripts: the maintainer's decision, 2026-12-16)
+    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'acetone-d₆']);
   });
   it('says the same in the SI Project check: solvent read, and a note for plain acetone and methanol-d', async () => {
     expect(siNmr.solventOf('1H NMR (400 MHz, acetone) δ 2.05 (s, 3H).')).toBe('acetone-d6');

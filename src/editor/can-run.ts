@@ -40,16 +40,31 @@ export interface Picked {
  * can-run reason: Lock Structures never turns a command off, it only leaves structures out). */
 export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to edit them.';
 
-/** Said when a copy finds nothing to take although something was asked for (an empty drawing for Copy As
- * Molfile Text, a selection of only pictures that can't be copied). Not a can-run reason: Copy, Copy As CDXML
- * Text and Copy As SVG say `WHY.copySelect` with nothing selected. */
+/** Said when Clean Up Reaction left steps as they are because a structure, arrow or text of theirs is in a locked figure. */
+export const LOCKED_FIG_WHY = 'The steps with a structure, arrow or text in a locked figure were left as they are: unlock the figure to tidy them.';
+
+/**
+ * What a pasted reaction says once it is on the page, in one message so neither part replaces the other: what was left
+ * out or narrowed (`told`), and, under Lock Structures, that Clean Up Reaction was not applied. Null: nothing to say.
+ */
+export function pastedReactionNote(told: readonly string[], locked: boolean): string | null {
+  const lock = 'Lock Structures is on, so Clean Up Reaction was not applied.';
+  if (told.length) return `Pasted the reaction; ${told.join('; ')}.${locked ? ' ' + lock : ''}`;
+  return locked ? `Pasted the reaction as it came: ${lock}` : null;
+}
+
+/** Said when a copy finds nothing to take although something was asked for (a selection of only pictures that
+ * can't be copied). Not a can-run reason: Copy and every Copy As command say `WHY.copySelect` with nothing selected. */
 export const NOTHING_TO_COPY = 'There is nothing to copy.';
+/** Said by Copy As SMILES when the selection holds no structure (not a can-run reason: the menu asks only for a selection). */
+export const NO_STRUCTURE_TO_COPY = 'There is no structure to copy.';
+/** Said by Copy As SMILES and Copy As Molfile Text when something is selected but no structure (an arrow, a text box, a shape). */
+export const SELECT_STRUCTURE_TO_COPY = 'Select a structure to copy.';
 
 /** The reasons, once each: the commands' own messages use these too. */
 export const WHY = {
   cut: 'Select something to cut.',
   copySelect: 'Select something to copy.',
-  copySmiles: 'There is no structure to copy.',
   noStep: 'No reaction step found: draw the starting materials, an arrow and the products.',
   goTo: 'Select something first, then Go to Selection brings it into view.',
   cropOne: 'Select one picture to crop.',
@@ -134,14 +149,16 @@ const setOut: Need = (p) => (p.any ? p.count >= 2 : !p.empty);
 /** Each command's need and its reason. */
 export const NEEDS: Record<string, [Need, Why]> = {
   cut: [any, 'cut'],
-  // (Copy and its Copy As CDXML and SVG copy only what is selected: with nothing selected they copy
-  // nothing and leave the clipboard as it was, as the maintainer decided)
+  // (Copy and every Copy As command copy only what is selected: with nothing selected they copy nothing and
+  // leave the clipboard as it was, as the maintainer decided; Copy As SMILES, Molfile Text and the two Copy
+  // Reaction commands too, the maintainer's decision of 2026-12-16)
   copy: [any, 'copySelect'],
   'copy-cdxml': [any, 'copySelect'],
   'copy-svg': [any, 'copySelect'],
-  'copy-smiles': [(p) => p.drawnAtoms > 0, 'copySmiles'],
-  'copy-reaction-smiles': [(p) => p.drawnArrows > 0, 'noStep'],
-  'copy-rxn': [(p) => p.drawnArrows > 0, 'noStep'],
+  'copy-smiles': [any, 'copySelect'],
+  'copy-mol': [any, 'copySelect'],
+  'copy-reaction-smiles': [any, 'copySelect'],
+  'copy-rxn': [any, 'copySelect'],
   'zoom-selection': [any, 'goTo'],
   crop: [(p) => p.pictures === 1, 'cropOne'],
   'picture-format': [(p) => p.plainPictures > 0, 'picture'],

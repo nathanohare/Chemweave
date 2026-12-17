@@ -295,19 +295,30 @@ export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []
  * (the Word snapshot: packed.ts packSkips). Refused only above what the desktop app opens (a file
  * it can open is never refused here); `reopenWarning` says when this web version could not open it.
  */
-export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number } = {}): Uint8Array {
+export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number; planChars?: number } = {}): Uint8Array {
   if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_PACK_BYTES;
   // (no prototype; a file named __proto__ is refused when a project file is opened)
   const z: Zippable = Object.create(null) as Zippable;
-  let count = 0, total = 0;
+  let count = 0, total = 0, keyChars = 0;
+  const planDirs = new Set<string>();
   for (const [path, bytes] of packable(folder, skip)) {
     // (the limits the desktop app opens with: a file saved over them could not be opened again there, and would have replaced one that could)
     count += 1;
     total += bytes.length;
     if (count > maxEntries) throw new SiUnpackError(`${folder.where} holds too many files (more than ${maxEntries}) to be saved as a project file.`);
     if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again.`);
+    // (and the depth and folder paths the reader above refuses: a file saved over them could not be opened again)
+    const parts = path.split('/');
+    if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${folder.where} has a file nested ${MAX_NAME_PARTS} or more folders deep, too deep to be saved as a project file that can be opened again.`);
+    let key = '';
+    for (let d = 0; d < parts.length; d++) {
+      key = d ? `${key}/${parts[d].toLowerCase()}` : parts[d].toLowerCase();
+      if (d + 1 === parts.length) keyChars += key.length;
+      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += key.length; }
+    }
+    if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${folder.where} holds too many deeply nested folders to be saved as a project file that can be opened again.`);
     const ext = (/\.([^./]+)$/.exec(path)?.[1] ?? '').toLowerCase();
     z[path] = [bytes, { level: STORED.has(ext) ? 0 : 6 }];
   }

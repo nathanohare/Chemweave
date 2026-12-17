@@ -7,7 +7,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
-import { bookmarksOf } from './bookmarks';
+import { innerMarks } from './inner-objects';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -132,33 +132,23 @@ export function defaultPicture(code: FieldCode): string {
 export interface FieldDoc {
   runs: TextRun[];
   paras: ParaStyle[];
-  /** The text's objects: a table's cells are searched for bookmarks (a REF or PAGEREF to one finds it at its table). */
+  /** The text's objects: table cells, text boxes and notes are searched for bookmarks (a REF or PAGEREF to one finds it at its object). */
   objects?: Record<number, DocObject>;
   props?: DocProps;
 }
 
-/** The paragraph each bookmark is on (lower-case names); one on a paragraph in a table's cell (even in a table in a cell) is at the table's paragraph. */
-function marksOf(t: FieldDoc): Map<string, number> {
+/** The paragraph each bookmark is on (lower-case names); one on a paragraph in a table's cell, a text box or a note (even in a table in one) is at the paragraph of the outermost one. */
+function marksOf(t: FieldDoc, cells?: Map<string, string>): Map<string, number> {
   const out = new Map<string, number>();
-  const add = (m: string, i: number) => { const k = m.toLowerCase(); if (!out.has(k)) out.set(k, i); };
-  t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, i); });
-  // (the same places the bookmark list shows: table cells, text boxes and notes)
-  for (const b of bookmarksOf(t)) add(b.name, b.para);
-  return out;
-}
-
-/** The words of each bookmarked paragraph inside a text box, a note or a table's cell (lower-case names; the first of a name). */
-function innerMarkedText(t: FieldDoc): Map<string, string> {
-  const out = new Map<string, string>();
-  const take = (runs: TextRun[], paras: ParaStyle[] | undefined) => {
-    if (!paras?.some((p) => p?.marks?.length)) return;
-    const lines = paraTexts(runs);
-    paras.forEach((p, i) => { for (const m of p?.marks ?? []) { const k = m.toLowerCase(); if (!out.has(k)) out.set(k, (lines[i] ?? '').trim()); } });
+  const add = (m: string, i: number, text?: string) => {
+    const k = m.toLowerCase();
+    if (out.has(k)) return;
+    out.set(k, i);
+    if (text !== undefined) cells?.set(k, text);
   };
-  for (const o of Object.values(t.objects ?? {})) {
-    if (o?.kind === 'textbox' || o?.kind === 'note') take(o.runs ?? [], o.paras);
-    else if (o?.kind === 'table') for (const row of o.table.rows) for (const cell of row) take(cell.runs, cell.paras);
-  }
+  t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, i); });
+  // (one in a table's cell, a text box or a note: the same walk, in the same order, as a link's)
+  if (t.objects) for (const m of innerMarks({ runs: t.runs, objects: t.objects })) add(m.name, m.para, m.text);
   return out;
 }
 
@@ -173,7 +163,7 @@ function paraTexts(runs: TextRun[]): string[] {
  * What a field shows. `para` is the paragraph it is in; `pages` (when laid out) each paragraph's
  * page number, and `pageCount` how many pages there are.
  */
-export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: number) => string, pageCount?: number, cache?: { marks?: Map<string, number>; texts?: string[]; inner?: Map<string, string> }): string {
+export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: number) => string, pageCount?: number, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }): string {
   const props = t.props ?? {};
   const date = (iso: string | undefined) => {
     const d = iso ? new Date(iso) : fieldEnv.now();
@@ -194,18 +184,15 @@ export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: nu
     case 'word': return o.text ?? '';
     case 'hidden': return '';
   }
-  const marks = cache ? (cache.marks ??= marksOf(t)) : marksOf(t);
+  const cells = cache ? (cache.cells ??= new Map<string, string>()) : new Map<string, string>();
+  const marks = cache ? (cache.marks ??= marksOf(t, cells)) : marksOf(t, cells);
   const at = o.target ? marks.get(o.target.toLowerCase()) : undefined;
   if (at === undefined) return 'Error! Bookmark not defined.';
   if (o.code === 'pageref') return pages?.(at) || '1';
   if (o.code === 'abovebelow') return at < para || (at === para) ? 'above' : 'below';
-  // (a bookmark on a paragraph inside a text box, a note or a table's cell: that paragraph's words, not those of the paragraph the object is in)
-  const key = o.target!.toLowerCase();
-  if (!t.paras[at]?.marks?.some((m) => m.toLowerCase() === key)) {
-    const inner = cache ? (cache.inner ??= innerMarkedText(t)) : innerMarkedText(t);
-    const got = inner.get(key);
-    if (got !== undefined) return got;
-  }
+  // (a bookmark in a table's cell: that cell paragraph's words, not the table's paragraph's)
+  const inCell = cells.get(o.target!.toLowerCase());
+  if (inCell !== undefined) return inCell.trim();
   const texts = cache ? (cache.texts ??= paraTexts(t.runs)) : paraTexts(t.runs);
   return (texts[at] ?? '').trim();
 }

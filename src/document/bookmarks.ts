@@ -7,7 +7,8 @@ import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import type { LinkPlace } from '../links';
-import { innerObjects, objectParas, type DocText } from './document';
+import type { DocText } from './document';
+import { innerMarks } from './inner-objects';
 import { tocEntries, tocMarkPara } from './toc';
 
 /** Word's built-in bookmark for the start of the document. */
@@ -21,32 +22,30 @@ export interface Bookmark { name: string; para: number }
 type Marked = Pick<DocText, 'paras'> & Partial<Pick<DocText, 'runs' | 'objects'>>;
 
 /** The bookmarks on paragraphs inside table cells, text boxes and notes, as last found for these runs and objects (a link is looked up often: see bookmarkPara). */
-const cellMarked = new WeakMap<object, { runs: unknown; found: Bookmark[]; first: Map<string, number> }>();
+const cellMarked = new WeakMap<object, { runs: unknown; found: Bookmark[] }>();
 
 /** The bookmarks on paragraphs inside table cells, text boxes and notes (a table's own, as .doc and OpenDocument files keep them, also in a table inside a cell), each at the paragraph the table is in. */
 function cellBookmarks(t: Marked): Bookmark[] {
   if (!t.runs || !t.objects) return [];
   const kept = cellMarked.get(t.objects);
   if (kept && kept.runs === t.runs) return kept.found;
-  const at = objectParas({ runs: t.runs, objects: t.objects });
-  // (a table inside a cell is at the same paragraph as the table round it)
-  const todo = [...at.keys()];
-  for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
-    for (const inner of innerObjects(t.objects[id])) if (!at.has(inner)) { at.set(inner, at.get(id)!); todo.push(inner); }
-  }
-  const out: Bookmark[] = [];
-  for (const [id, o] of Object.entries(t.objects)) {
-    if (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note') continue;
-    const para = at.get(Number(id));
-    if (para === undefined) continue;
-    // (a text box's or a note's paragraphs too: a link to one goes to the paragraph the box or the note's mark is in)
-    if (o.kind !== 'table') { for (const p of o.paras ?? []) for (const name of p?.marks ?? []) out.push({ name, para }); continue; }
-    for (const row of o.table.rows) for (const cell of row) for (const p of cell.paras ?? []) for (const name of p?.marks ?? []) out.push({ name, para });
-  }
-  const first = new Map<string, number>();
-  for (const b of out) { const k = b.name.toLowerCase(); if (!first.has(k)) first.set(k, b.para); }
-  cellMarked.set(t.objects, { runs: t.runs, found: out, first });
+  // (a text box's or a note's paragraphs too: a link to one goes to the paragraph the box or the note's mark is in)
+  const out: Bookmark[] = innerMarks({ runs: t.runs, objects: t.objects }).map((m) => ({ name: m.name, para: m.para }));
+  cellMarked.set(t.objects, { runs: t.runs, found: out });
   return out;
+}
+
+/** The first paragraph of each lower-case name among the cell bookmarks found (kept for that list: a link is looked up by name, not by a walk of every bookmark). */
+const cellNames = new WeakMap<Bookmark[], Map<string, number>>();
+
+function cellFirst(found: Bookmark[]): Map<string, number> {
+  let m = cellNames.get(found);
+  if (!m) {
+    m = new Map();
+    for (const b of found) { const k = b.name.toLowerCase(); if (!m.has(k)) m.set(k, b.para); }
+    cellNames.set(found, m);
+  }
+  return m;
 }
 
 /** Every bookmark, in the order of the text (one on a paragraph in a table's cell is at the table's paragraph). */
@@ -79,11 +78,7 @@ export function bookmarkPara(t: Marked, name: string): number {
   // a contents line's link to its heading (made from the heading's paragraph, see tocMark); looked for before the cells, which cost a walk of the text
   const head = tocMarkPara(name);
   if (head >= 0 && head < t.paras.length) return head;
-  // (by the index made with the list, not a search of it)
-  cellBookmarks(t);
-  // (an index made for other runs, or with no runs given, is not this text's)
-  const kept = t.objects ? cellMarked.get(t.objects) : undefined;
-  return (t.runs && kept && kept.runs === t.runs ? kept.first.get(low) : undefined) ?? -1;
+  return cellFirst(cellBookmarks(t)).get(low) ?? -1;
 }
 
 /** The paragraphs with one bookmark more or fewer. */
