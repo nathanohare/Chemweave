@@ -747,7 +747,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       enhancedGroupsFor: model.enhancedGroupsFor, enhancedGroupsFrom: model.enhancedGroupsFrom, usedStereoGroups: model.usedStereoGroups, rxnWrittenHere: reaction.rxnWrittenHere, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
-      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
       pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
     });
     expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);

@@ -244,7 +244,7 @@ describe('Clean Up Reaction and Smart Clean ▸ a locked figure\'s structure and
 
 describe('Lock messages ▸ commands that work on structures say that they are locked', () => {
   const lockedCommand = (locked: boolean, selected: number, anything = false) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
-    editor: { structuresLocked: locked, sel: { atoms: { size: selected } }, hasSelection: () => anything || selected > 0 },
+    editor: { structuresLocked: locked, sel: { atoms: { size: selected } }, hasSelection: () => anything || selected > 0, reactionHoldsStructures: () => true },
     doc: { atoms: { size: 6 } },
   });
   it('knows the commands that need atoms selected and would have said something else first', () => {

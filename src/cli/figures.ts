@@ -31,7 +31,7 @@ import { fitProfile, extrema } from '../chem/torsion-profile';
 import { readCif } from '../chem/cif';
 import { CrystalError } from '../chem/crystal';
 import { crystalFromBlock } from '../ui/crystal-dialog';
-import { addChiralFlag, structureFlag, type ChiralFlag } from '../chem/chiral-flag';
+import { addChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { toMolfile } from '../chem/molfile';
 import { addMolfile, readMolfile } from '../io/chem-formats';
 import { shapeMathSize, shapeMathPicture } from '../deck/equation';
@@ -815,8 +815,7 @@ export async function setStereo(doc: Doc, o: { structure?: unknown; flag?: unkno
   doc.edit(flagName !== undefined && !groups.length ? 'Chiral Flag' : 'Stereo Group', () => {
     for (const c of changes) doc.updateAtom(c.id, { enhStereo: c.e });
     if (flagName !== undefined) {
-      const near = structureFlag(doc, ids);
-      if (near) doc.removeShape(near.id);
+      removeStructureFlags(doc, ids);
       if (flagNow) flagId = addChiralFlag(doc, ids, flagNow as ChiralFlag, width);
     }
   });
