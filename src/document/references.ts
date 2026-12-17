@@ -606,6 +606,32 @@ export function citationTexts(t: Citing): Map<number, string> {
   return out;
 }
 
+/** A reference's details as a manager's kept text shows them, and the library item it is linked to. */
+const shownKey = (r: Reference): string => JSON.stringify([...TEXT_FIELDS.map((k) => (r[k] ?? '').trim()), r.authors.map((a) => a.trim()), r.typed ?? null, r.live ? [r.live.app, r.live.id] : null]);
+
+/**
+ * The text with what a reference manager last showed (a citation's text, a bibliography's
+ * entries) forgotten wherever it names a reference that `after` changes (another DOI, title,
+ * authors or year, or its library link dropped): that text is of the old paper, so the document
+ * (and the Word file saved from it) shows the reference as it is now. The fields' codes are kept.
+ */
+export function forgetShownText<T extends Citing>(t: T, after: Reference[]): T {
+  const before = new Map((t.references ?? []).map((r) => [r.id, shownKey(r)]));
+  const gone = new Set(after.filter((r) => before.has(r.id) && before.get(r.id) !== shownKey(r)).map((r) => r.id));
+  if (!gone.size) return t;
+  const names = (f: string | undefined) => !!f && f.split(' ').some((id) => gone.has(id));
+  let objects: Citing['objects'] | undefined;
+  for (const [k, o] of Object.entries(t.objects)) {
+    const l = o.live;
+    if (!l || !names(l.for) || (o.kind === 'cite' ? l.text === undefined : o.kind !== 'bib' || !l.entries)) continue;
+    const { text: _t, entries: _e, ...rest } = l;
+    void _t; void _e;
+    objects ??= { ...t.objects };
+    objects[Number(k)] = { ...o, live: rest };
+  }
+  return objects ? { ...t, objects } : t;
+}
+
 /** Citations (by field id) that cite a reference no longer in the list. */
 export function brokenCitations(t: Citing): number[] {
   const known = new Set((t.references ?? []).map((r) => r.id));

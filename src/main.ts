@@ -11535,7 +11535,7 @@ function loadDocMode(): Promise<DocumentMode> {
       lastCopyStamp: () => lastCopyStamp(),
       copyPicture: (src, crop, turn, shown, sized) => copyImage(src, crop, turn, shown, sized),
       pastedThumb: (bytes, mime) => pastedPictureThumb(bytes, mime),
-      readPaste: (e) => readDocPaste(e),
+      readPaste: (e, html) => readDocPaste(e, html),
       copyRefused: copyWasRefused,
       toStructure: (text, style) => textToStructure(text, style),
       pickPicture: () => pickPicture(),
@@ -13294,7 +13294,7 @@ function docKey(e: KeyboardEvent): boolean {
 }
 
 /** What's on the clipboard for a paste into a document: a drawing (from here or ChemDraw), text, or a picture. */
-async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
+async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise<DocPaste> {
   const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
   // (the last drawing copied here, read back: which copy it is, so a figure cut here comes back whole)
   const drawingOf = (d: Doc): Contents => { fitPasted(d, docStyle()); return d.contents(); };
@@ -13321,7 +13321,9 @@ async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
   const p = e ? await readPasteEvent(e, true) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
   if (p?.kind === 'drawing') return drawn(p.doc);
-  if (text) return { text };
+  // (with its HTML when that is asked for, where the browser gives it: a box's copy is known by the mark in it, DocMode.isClip)
+  const withHtml = !e && text && wantHtml ? p ?? await readWebClipboard(true) : null;
+  if (text) return { text, ...(withHtml?.kind === 'text' && withHtml.html ? { html: withHtml.html } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
   return {};
 }

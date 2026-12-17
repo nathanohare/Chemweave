@@ -261,16 +261,19 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
 
     // a place here
     const place = document.createElement('div');
+    // a place the list doesn't show (a hidden bookmark Word made, _Ref or _Toc): kept, at the top,
+    // so the link still goes there when only its text is changed
+    const shownPlaces = startKind === 'place' && start.length > 1 && !places.some((p) => p.link === start) ? [{ link: start, label: `${start.slice(1)} (where it links now)` }, ...places] : places;
     const list = document.createElement('select');
-    list.size = Math.min(10, Math.max(4, places.length));
+    list.size = Math.min(10, Math.max(4, shownPlaces.length));
     list.className = 'link-places';
-    for (const p of places) {
+    for (const p of shownPlaces) {
       const o = new Option(`${'\u2003'.repeat(p.depth ?? 0)}${p.label}`, p.link, false, !!p.link && p.link === start);
       // a heading of the list (Headings, Bookmarks) can't be picked
       if (!p.link) { o.disabled = true; o.className = 'link-group'; }
       list.add(o);
     }
-    if (list.selectedIndex < 0) list.selectedIndex = places.findIndex((p) => p.link);
+    if (list.selectedIndex < 0) list.selectedIndex = shownPlaces.findIndex((p) => p.link);
     const typed = document.createElement('input');
     if (q.placeTyped) {
       typed.value = q.placeTyped.value;

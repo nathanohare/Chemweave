@@ -9,6 +9,7 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { maxOf } from '../io/min-max';
 import { fieldText, type FieldObj } from './fields';
+import { parseRev } from './revisions';
 import { styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from './document';
 
 export const HF_KEYS: HfKey[] = ['header', 'footer', 'firstHeader', 'firstFooter', 'evenHeader', 'evenFooter'];
@@ -233,6 +234,99 @@ export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>
   const bodies = { ...hf.bodies };
   delete bodies[key];
   if (Object.keys(bodies).length) out.bodies = bodies; else delete out.bodies;
+  return out;
+}
+
+/**
+ * Fields whose text stays as it is while the document is worked on (its properties, the day it
+ * was made), so plain text may show it. Every other one changes (with the day, the save, the
+ * pages, the place on the page, the bookmarked text, the file's name; a Word field kept as Word's,
+ * such as a running title's STYLEREF or SECTIONPAGES): as plain text it would stop changing.
+ */
+const STAYS = new Set(['createdate', 'author', 'title', 'subject', 'keywords', 'company', 'hidden']);
+
+/**
+ * Header & Footer ▸ Plain Text: every header and footer of `hf` as plain left, centre and right
+ * text, its pictures, tables and formatting taken out but its text kept (also text typed into a
+ * header that holds a picture, which is kept only in its body), a field such as the title or
+ * author as the text it shows, and its page number where it was. Text a tracked change deleted is
+ * left out. Null when plain text can't keep what one of them shows: a field whose text changes
+ * (a date, the number of pages, "above" or "below", a bookmark's text, the file's name), text
+ * after the page number in its part, two page numbers, a second line (or text after a third tab:
+ * plain text has one line of three parts), or a first or even page's number in another place than
+ * the plain settings put it.
+ */
+export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' | 'runs' | 'paras' | 'props'>, textW: number): HeaderFooter | null {
+  let out: HeaderFooter = { ...hf };
+  for (const key of HF_KEYS) {
+    const body = out.bodies?.[key];
+    if (!body) continue;
+    // as it is, when it is plain already (the page number may have moved)
+    const exact = bodyAsZones(body, t, out, key, textW);
+    if (exact) { out = exact; continue; }
+    const parts = ['', '', ''];
+    // (one paragraph centered or right-aligned with no tabs: its text is the center or right part)
+    const align = body.paras?.[0]?.align;
+    // (a tab deleted with Track Changes on is not one of its tabs)
+    const tabbed = body.runs.some((r) => r.obj === undefined && r.text.includes('\t') && !(r.rev && parseRev(r.rev)?.kind === 'del'));
+    let zone = tabbed ? 0 : align === 'center' ? 1 : align === 'right' ? 2 : 0, field = -1;
+    // (past the one line of three parts: a new paragraph, or a tab after the right part)
+    let past = false;
+    const prefix = out.prefix ?? '';
+    for (const r of body.runs) {
+      // (text deleted with Track Changes on isn't the header's text)
+      if (r.rev && parseRev(r.rev)?.kind === 'del') continue;
+      if (r.obj !== undefined) {
+        const o = t.objects[r.obj];
+        // (pictures, structures and the like are what is taken out)
+        if (o?.kind !== 'field') continue;
+        if (past) return null;
+        if (o.code === 'page') {
+          if (field >= 0) return null;
+          field = zone;
+          // (the text put before a page number goes with it: the prefix at the start or after a space,
+          // not the end of a word, "JACS" before a page number with the prefix S)
+          const p = parts[zone];
+          const cut = prefix && p.endsWith(prefix) && (p.length === prefix.length || /\s$/.test(p.slice(0, p.length - prefix.length)));
+          parts[zone] = (cut ? p.slice(0, p.length - prefix.length) : p).replace(/ $/, '');
+          continue;
+        }
+        if (!STAYS.has(o.code)) return null;
+        if (field === zone) return null;
+        parts[zone] += hfFieldText(o, t, '1', 1);
+        continue;
+      }
+      for (const ch of r.text) {
+        if (ch === '\t' && zone < 2) { zone++; continue; }
+        if (ch === '\n' || ch === '\t') { past = true; continue; }
+        if (past && ch.trim()) return null;
+        // (text after the page number in its part: the plain header puts the number last)
+        if (field === zone && ch.trim()) return null;
+        parts[zone] += ch;
+      }
+    }
+    const zones = parts.map((x) => x.replace(/\s+/g, ' ').trim()) as [string, string, string];
+    const kind = kindOf(key);
+    if (key === kind) {
+      out = { ...out, [kind]: zones };
+      // the page number where it was (as bodyAsZones moves it): only where the other part doesn't show it
+      if (field !== numberZone(out, key)) {
+        if (field >= 0) {
+          if (out.numbers !== 'none' && !out.numbers.startsWith(kind)) return null;
+          out.numbers = `${kind}-${['left', 'center', 'right'][field]}` as NumberPlace;
+        } else out.numbers = 'none';
+      }
+    } else {
+      if (field !== numberZone(out, key)) return null;
+      const set = key.startsWith('first') ? 'first' : 'even';
+      const z: HfZones = out[set] ?? { header: ['', '', ''], footer: ['', '', ''] };
+      out = { ...out, [set]: { ...z, [kind]: zones } };
+    }
+    const bodies = { ...out.bodies };
+    delete bodies[key];
+    if (Object.keys(bodies).length) out.bodies = bodies; else delete out.bodies;
+  }
+  delete out.bodies;
   return out;
 }
 

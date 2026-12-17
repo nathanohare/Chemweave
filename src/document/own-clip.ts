@@ -16,7 +16,14 @@ import { soundChart, soundContents } from '../io/clip-check';
 import { withoutBook, type ChartBox } from '../sheet/chart-box';
 
 /** Our own copy of document text: its runs, paragraphs, figures and fields, and the references its citations cite. */
-export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string }
+export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string;
+  /** Copied in a header or footer, a note or a text box (not the document's text or a table cell): pasted into a box of the same kind, its figures and fields come back with it. */
+  box?: OwnBox;
+  /** The text each field showed where it was copied (this window's copy only): a field the box it is pasted into can't hold goes in as that text. */
+  shown?: Record<number, string> }
+
+/** The kinds of box typed into apart from the document's text: a header or footer, a note, a text box. */
+export type OwnBox = 'hf' | 'note' | 'textbox';
 
 /** The most figures and fields, and references, a copy may bring. */
 const MAX_OBJECTS = 10_000, MAX_REFS = 10_000;
@@ -229,5 +236,5 @@ export function checkedOwn(v: unknown): OwnCopy | null {
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
-  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}) };
+  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }

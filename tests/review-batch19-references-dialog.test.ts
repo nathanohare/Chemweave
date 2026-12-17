@@ -18,6 +18,7 @@ import { ReferencesDialog, chooseReferences, editReference, type RefHolder } fro
 import { blankRef, type Reference } from '../src/document/references';
 import { newDocument } from '../src/document/document';
 import { citeFormat } from '../src/document/cite-styles';
+import { writeCite } from '../src/document/live-cites';
 
 (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal = function (this: HTMLDialogElement) { this.open = true; };
 (HTMLDialogElement.prototype as unknown as { close: () => void }).close = function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); };
@@ -266,5 +267,81 @@ describe('#521/#955: Fill in from Crossref does not mix two articles', () => {
     const own = ref('a', 'Same article', { doi: '10.1000/same', pages: '7–9' });
     const r = await fillIn(own, ref('x', 'Same article', { doi: '10.1000/SAME', pages: '' }));
     expect(r.pages).toBe('7–9');
+  });
+});
+
+describe('Edit Reference on a reference from a reference manager', () => {
+  const edit = async (start: Reference, doiTo: string) => {
+    document.body.replaceChildren();
+    const out = editReference(start, 'Edit Reference', citeFormat('acs'), async () => start);
+    const d = document.querySelector<HTMLDialogElement>('dialog.ref-edit')!;
+    const doi = [...d.querySelectorAll<HTMLInputElement>('input')].find((i) => i.value === start.doi)!;
+    doi.value = doiTo;
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    return (await out)!;
+  };
+  const managed = () => ref('a', 'Old article', { doi: '10.1000/old1', live: { app: 'zotero', id: '1234', uris: ['http://zotero.org/users/1/items/ABCD1234'] } });
+  it('is no longer linked to the manager\'s item when its DOI is changed to another paper\'s', async () => {
+    expect((await edit(managed(), '10.1000/new2')).live).toBeUndefined();
+  });
+  it('stays linked when the DOI is the same', async () => {
+    expect((await edit(managed(), '10.1000/OLD1')).live?.id).toBe('1234');
+  });
+  it('is saved for Zotero as the new paper, not with the citation\'s kept code for the old item (numbered style: its text is still "1")', async () => {
+    const was = managed();
+    const code = `ITEM CSL_CITATION ${JSON.stringify({ citationID: 'c1', properties: { formattedCitation: '1', plainCitation: '1', noteIndex: 0 }, citationItems: [{ id: 1234, uris: was.live!.uris, itemData: { id: 1234, title: 'Old article' } }], schema: 'x' })}`;
+    const live = { app: 'zotero' as const, code, text: '1', for: 'a' };
+    // unchanged, the citation keeps Zotero's own code
+    expect(writeCite('zotero', [was], live, '1').instr).toBe(` ADDIN ZOTERO_${code} `);
+    const now = await edit(managed(), '10.1000/new2');
+    const out = writeCite('zotero', [now], live, '1').instr;
+    expect(out).not.toContain('ABCD1234');
+    const json = JSON.parse(out.replace(/^ ADDIN ZOTERO_ITEM CSL_CITATION /, ''));
+    expect(json.citationItems[0]).toMatchObject({ id: 'a', itemData: { DOI: '10.1000/new2' } });
+  });
+  it('keeps Zotero\'s own code, untouched, for items it names another way: a group library\'s id with the same address, the id only in itemData, an empty entry (Claude review of the outside-review repair)', () => {
+    const was = managed();
+    const codeOf = (items: unknown[]) => `ITEM CSL_CITATION ${JSON.stringify({ citationID: 'c1', properties: { formattedCitation: '1', plainCitation: '1', noteIndex: 0 }, citationItems: items, schema: 'x' })}`;
+    const kept = (items: unknown[], ref: Reference) => {
+      const code = codeOf(items);
+      return writeCite('zotero', [ref], { app: 'zotero', code, text: '1', for: 'a' }, '1').instr === ` ADDIN ZOTERO_${code} `;
+    };
+    // (the code's id is the group library's 57, the reference's link its own 1234: the same item by its address)
+    expect(kept([{ id: 57, uris: was.live!.uris, itemData: { id: 57 } }], was)).toBe(true);
+    // (no id on the item, only in its itemData)
+    expect(kept([{ itemData: { id: 1234 } }], was)).toBe(true);
+    // (a null entry is ignored)
+    expect(kept([null, { id: 1234, uris: was.live!.uris }], was)).toBe(true);
+    // and given another paper's DOI, the reference is not that item any more
+    expect(kept([{ id: 57, uris: was.live!.uris, itemData: { id: 57 } }], { ...was, doi: '10.1000/new2', live: undefined })).toBe(false);
+  });
+});
+
+describe('Edit Reference on a managed reference whose DOI is cleared or added, or whose title is made another', () => {
+  const edit = async (start: Reference, change: (d: HTMLDialogElement) => void) => {
+    document.body.replaceChildren();
+    const out = editReference(start, 'Edit Reference', citeFormat('acs'), async () => start);
+    const d = document.querySelector<HTMLDialogElement>('dialog.ref-edit')!;
+    change(d);
+    d.querySelector('form')!.dispatchEvent(new Event('input', { bubbles: true }));
+    const note = [...d.querySelectorAll<HTMLElement>('p.ref-status')].map((p) => (p.hidden ? '' : p.textContent ?? '')).join('');
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    return { r: (await out)!, note };
+  };
+  const live = { app: 'zotero' as const, id: '1234', uris: ['http://zotero.org/users/1/items/ABCD1234'] };
+  const box = (d: HTMLDialogElement, value: string) => [...d.querySelectorAll<HTMLInputElement>('input')].find((i) => i.value === value)!;
+  it('keeps the link when the DOI is cleared, and says what that means', async () => {
+    const { r, note } = await edit(ref('a', 'Old article', { doi: '10.1000/old1', live }), (d) => { box(d, '10.1000/old1').value = ''; });
+    expect(r.live?.id).toBe('1234');
+    expect(note).toContain('stays linked to its Zotero item');
+  });
+  it('keeps the link when a DOI is added, and says so', async () => {
+    const { r, note } = await edit(ref('a', 'Old article', { live }), (d) => { [...d.querySelectorAll<HTMLInputElement>('input')].find((i) => i.placeholder === '10.1021/…')!.value = '10.1000/new2'; });
+    expect(r.live?.id).toBe('1234');
+    expect(note).toContain('stays linked');
+  });
+  it('says so when the title of a reference with no DOI is made another paper\'s, not for a typo fixed', async () => {
+    expect((await edit(ref('a', 'Synthesis of aspirin', { live }), (d) => { box(d, 'Synthesis of aspirin').value = 'Crystal structure of caffeine'; })).note).toContain('stays linked');
+    expect((await edit(ref('a', 'Synthesis of aspirin', { live }), (d) => { box(d, 'Synthesis of aspirin').value = 'Synthesis of asprin'; })).note).toBe('');
   });
 });
