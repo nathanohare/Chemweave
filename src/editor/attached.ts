@@ -7,7 +7,7 @@ import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../mode
 import type { Rect, Vec } from '../geom';
 import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
-import { chemText, groupedIonFragments, groupedIons } from '../chem/species';
+import { chemText, groupedIonFragments, groupedIons, saltFragment } from '../chem/species';
 import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
@@ -31,7 +31,9 @@ export function defaultGap(doc: Doc): number {
 /** The structure a caption is tied to, as it is now (empty when it is gone). */
 export function attachedAtoms(doc: Doc, a: Attachment): Set<number> {
   const id = a.atoms.find((x) => doc.atoms.has(x));
-  return id === undefined ? new Set() : doc.fragmentOf(id);
+  if (id === undefined) return new Set();
+  // (descriptors are worked out for the whole salt, its ions grouped together: the text sits by all of it and is not tied to one ion, which may be the counterion)
+  return a.role === 'descriptors' ? saltFragment(doc, id) : doc.fragmentOf(id);
 }
 
 /** A structure's box, with its atom labels. */
@@ -658,6 +660,16 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
       }
     }
   }
+  // (descriptors saved before a salt's were worked out for the whole salt carry the signature of the one ion they were tied to; taken as current
+  // when that ion is as it was, and set in place, as the others are, so the file is not marked changed: the maintainer)
+  if (a.role === 'descriptors' && a.sig !== undefined) {
+    const id = a.atoms.find((x) => doc.atoms.has(x));
+    const one = id === undefined ? null : doc.fragmentOf(id);
+    if (one && one.size !== atoms.size && descriptorSigNow(doc, { ...a }, one, m, groups).current) {
+      a.sig = sig;
+      return { sig, current: true };
+    }
+  }
   return { sig, current: false };
 }
 
@@ -907,6 +919,8 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
     // (a caption moved far from the structure the file names, with no other one near it, stays tied to the one named: a
     // tied caption can be moved anywhere here and still follows its structure)
     f ??= named;
+    // (descriptors are tied to the whole salt, as attachedAtoms has them)
+    if (f && c.attach.role === 'descriptors') f = saltFragment(doc, [...f][0]);
     // descriptors saved with a signature keep it, so they are redone if the structure no longer
     // matches it (changed in ChemDraw); older files had none, so theirs are taken to match
     if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m, undefined, showsName(c.attach)) } : {}) } });

@@ -848,7 +848,7 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
     let mut plan_chars: usize = 0;
     let mut plan_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (rel, _) in &files {
-        let parts: Vec<&str> = rel.split('/').collect();
+        let parts: Vec<&str> = rel.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect();
         if parts.len() > MAX_NAME_PARTS {
             return Err(format!("{} has a file nested {MAX_NAME_PARTS} or more folders deep, too deep to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), file.display()));
         }
