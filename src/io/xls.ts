@@ -9,7 +9,7 @@ import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
 import { colName, quoteSheets, keyOf, Range } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
-import { BUILTIN_FORMATS, pxFromWidth, textInput, usesUnknownFunction } from './xlsx';
+import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
 import { keepFileValues, type FileValue } from './xlsx-cached';
 import { safeSheetName } from './sheet-files';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
@@ -443,7 +443,6 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.date1904 = date1904;
   let unreadFormulas = 0;
   const fileVals = new Map<Sheet, Map<number, FileValue>>();
-  const definedNames = new Set(nameRecs.map((n) => n.name.toUpperCase()));
   const defined: DefinedName[] = [];
   book.build(() => {
     sheets.forEach((sh, si) => {
@@ -455,10 +454,11 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const pending: { r: number; c: number; xf: number; anchor: [number, number]; cached: string | undefined; fv: FileValue | undefined }[] = [];
       // the same, by cell, for the STRING record that follows a formula
       const pendingAt = new Map<string, (typeof pending)[number]>();
-      // a formula using a function this program lacks keeps its text, and the value Excel last
-      // calculated is shown by it (as for an .xlsx file)
-      const keepValue = (r: number, c: number, input: string, fv: FileValue | undefined) => {
-        if (!fv || !usesUnknownFunction(input.slice(1), definedNames)) return;
+      // a formula this program gives an error for (a function it lacks, or a cell or name that reads one) keeps its
+      // text, and the value Excel last calculated is shown by it, as for an .xlsx file (keepFileValues keeps it only
+      // where the formula is an error here)
+      const keepValue = (r: number, c: number, _input: string, fv: FileValue | undefined) => {
+        if (!fv) return;
         let list = fileVals.get(s);
         if (!list) fileVals.set(s, (list = new Map()));
         list.set(keyOf(r, c), fv);

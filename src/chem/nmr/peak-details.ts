@@ -153,18 +153,50 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   // (nor do mass numbers in a J's label, J1H-1H, J13C–19F or JF-1H)
   // (a label in square brackets, J[13C,19F], as in round ones; outside review of PR #1244)
   const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J').replace(/J\s*\[[^[\]]*\]/g, 'J')
-    .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/,][ \t\u00a0]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J')
-    // (and a label written after a space, "J 1H–19F = 47.4 Hz" or "J 1H–F 7.5 Hz", when the first nucleus has its mass
-    // number and a dash or slash is between them: "J 7Hz, 2H" and "J 2H" keep their counts)
-    .replace(/J[ \t\u00a0]{1,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?(?![a-z])/g, 'J')
+    .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/,;][ \t\u00a0]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J')
+    // (and a label written after a space, "J 1H–19F = 47.4 Hz", "J 1H–F 7.5 Hz", "J F/1H 7.5 Hz", "J {1H-19F} = 47.4 Hz", when a
+    // dash or slash is between the nuclei and one of them has its mass number: "J 7Hz, 2H" and "J 2H" keep their counts;
+    // outside review of PR #1269)
+    .replace(/J[ \t\u00a0]{0,3}_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?|[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?)(?![a-z])\}?/g, 'J')
     // (and one with a comma or semicolon between two nuclei, with a mass number on either or both, "J 1H,19F = 47.4 Hz",
     // "J 1H,F = 47.4 Hz, 2H", "J 13C,F = 245 Hz, 1C", "J {1H;19F} = 47 Hz" (also written with superscripts, read as plain
     // digits above), when a sign or a number follows it: "J 7.5, 2H", "J 7Hz, 2H" and "J 2H, 3H" keep their counts;
     // outside review of PR #1244)
-    .replace(/J[ \t\u00a0]{0,3}\{?(?:\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}(?:\d{1,3})?|[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}\d{1,3})[A-Z][a-z]?(?![a-z])\}?(?=[ \t\u00a0]{0,3}(?:[=:≈~]|\d))/g, 'J');
+    .replace(/J[ \t\u00a0]{0,3}_?\{?(?:\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}(?:\d{1,3})?|[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}\d{1,3})[A-Z][a-z]?(?![a-z])\}?(?=[ \t\u00a0]{0,3}(?:[=:≈~]|\d))/g, 'J');
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
   // (a count written as a product, "128.5 (2 × C)")
   const times = unit === 'H' ? /(?:^|[^\w.])(\d+)\s*[×x]\s*H\b/.exec(count) : /(?:^|[^\w.])(\d+)\s*[×x]\s*C\b/.exec(count);
   return times ? Number(times[1]) : null;
+}
+
+/** Where the next peak starts inside or after a bracket never closed (sticky, at the separator): after a comma or semicolon, a full
+ *  stop and a space, or a space alone, "…, 1.2 (s, 3H)", "2H. 1.2 (s, 3H)", "2H 1.2 (s, 3H)": a number or range with brackets. */
+export const NEXT_PEAK = /(?:[,;]\s{0,3}|\.\s{1,3}|\s{1,3})-?\d+(?:\.\d+)?(?:\s{0,3}[-‒–—−]\s{0,3}-?\d+(?:\.\d+)?)?\s{0,3}\(/y;
+
+/** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon), once its Hz has been read:
+ *  not a J value of its own ("J = 245.0, 21.0 Hz") nor a count ("0.5 H"). */
+export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!\s{0,3}(?:[Hh][Zz]|[HC]\b))/y;
+
+/**
+ * Where a peak's bracket, from `from` to `to` in `text`, stops short of what follows it (-1 for none): at the
+ * next peak, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)", at any depth of brackets inside it, or, with `unclosed`, at a bare
+ * decimal after its Hz, "162.3 (d, J(C,P) = 245.0 Hz, 128.5, 77.2". One reader for Check NMR Data and the SI Project checks.
+ */
+export function bracketStop(text: string, from: number, to: number, unclosed: boolean): number {
+  let bare = -1;
+  const hz = text.slice(from, to).search(/[Hh][Zz]/);
+  const afterHz = hz < 0 ? to : from + hz;
+  for (let i = from; i < to; i++) {
+    const ch = text[i];
+    if (ch === ',' || ch === ';' || ch === '.' || /\s/.test(ch)) {
+      NEXT_PEAK.lastIndex = i;
+      if (NEXT_PEAK.test(text)) return unclosed && bare >= 0 ? bare : i;
+    }
+    if (unclosed && bare < 0 && (ch === ',' || ch === ';') && i > afterHz) {
+      NEXT_BARE_SHIFT.lastIndex = i;
+      if (NEXT_BARE_SHIFT.test(text)) bare = i;
+    }
+  }
+  return unclosed ? bare : -1;
 }

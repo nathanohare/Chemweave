@@ -302,12 +302,21 @@ export const drawingCounts = (s: { atoms: number; bonds: number; captions: numbe
 /** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeOnce). */
 class LentNow extends Error {}
 
+/** Whether a note's first word is written with its first letter in lower case on purpose, as a name is: "pH", "mRNA", "n-butyl", "cis-2-butene" (a word like "atom-atom" is not). */
+function startsOnPurpose(note: string): boolean {
+  const word = note.split(/\s/)[0];
+  // (a capital or digit after the first letter, or a hyphen after a one-character or stereo prefix)
+  if (/^[a-z][A-Za-z]*[A-Z0-9]/.test(word)) return true;
+  return /^(?:[a-z]|cis|trans|sec|tert|iso|neo|syn|anti|endo|exo)-/.test(word);
+}
+
 /**
  * A save's own note (empty, or in brackets after the file name) with what the writers said after it, as sentences
  * with one period each and a space between: "Saved Paper.docx. A picture…", "Saved Paper.rtf (as RTF: …). A picture…".
  */
 export function saveNoteWith(base: string, notes: string[]): string {
-  const said = notes.map((n) => n.trim()).filter(Boolean).map((n) => (/[.!?]$/.test(n) ? n : `${n}.`));
+  // (each starts a sentence, so a writer's note that starts in lower case, "written as V3000…", is capitalized)
+  const said = notes.map((n) => n.trim()).filter(Boolean).map((n) => (/[.!?]$/.test(n) ? n : `${n}.`)).map((n) => (startsOnPurpose(n) ? n : n[0].toUpperCase() + n.slice(1)));
   if (!said.length) return base;
   return `${/[.!?]$/.test(base) ? base : `${base}.`} ${said.join(' ')}`;
 }

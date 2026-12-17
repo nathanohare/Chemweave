@@ -1081,12 +1081,24 @@ export class Sheet {
     const used = small ? r : this.clip(r);
     if (!used) return;
     const whole = wholeCols || wholeRows;
+    const apply = (row: number, col: number) => {
+      const c = this.cell(row, col);
+      if (!c && !small && !(whole && ('fill' in patch || 'borders' in patch)) && !this.defAt(row, col)) return;
+      this.setCell(row, col, { ...c, style: this.ownStyle(row, col, patchStyleWith(this.baseStyle(row, col), patch)) });
+    };
+    const area = (used.r2 - used.r1 + 1) * (used.c2 - used.c1 + 1);
+    if (!small && !(whole && ('fill' in patch || 'borders' in patch)) && area > 4 * (this.cells.size + this.colDefs.size) + 1000) {
+      // a wide block of a sparse sheet: only the places that hold a cell or a property column are visited, not every one
+      const cols = new Set<number>();
+      for (const c of this.colDefs.keys()) if (c >= used.c1 && c <= used.c2) cols.add(c);
+      const at: number[] = [];
+      for (const k of this.cells.keys()) { const r = rowOf(k), c = colOf(k); if (r >= used.r1 && r <= used.r2 && c >= used.c1 && c <= used.c2) at.push(k); }
+      for (let row = used.r1; row <= used.r2; row++) for (const c of cols) at.push(keyOf(row, c));
+      for (const k of [...new Set(at)].sort((a, b) => a - b)) apply(rowOf(k), colOf(k));
+      return;
+    }
     for (let row = used.r1; row <= used.r2; row++) {
-      for (let col = used.c1; col <= used.c2; col++) {
-        const c = this.cell(row, col);
-        if (!c && !small && !(whole && ('fill' in patch || 'borders' in patch)) && !this.defAt(row, col)) continue;
-        this.setCell(row, col, { ...c, style: this.ownStyle(row, col, patchStyleWith(this.baseStyle(row, col), patch)) });
-      }
+      for (let col = used.c1; col <= used.c2; col++) apply(row, col);
     }
   }
 
@@ -1939,7 +1951,7 @@ export class Sheet {
       // (the empty cells of a whole row copied: its own formatting goes with the row, not with each cell)
       const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
       const runs = runsOf(c);
-      const cell = input || c?.structure || style || c?.link ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
+      const cell = input || c?.structure || style || c?.link || c?.rich ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
       // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
       // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
       if (input?.startsWith('=')) { formulas = true; return { cell, seen: valueInput(this.value(row, col)) }; }
@@ -2107,7 +2119,7 @@ export class Sheet {
         const runs = same ? runsOf(s.cell) : undefined;
         const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : {};
         // (a picture placed in the cell goes with it, as in Excel)
-        const rich = same && s.cell?.rich ? { rich: { ...s.cell.rich } } : {};
+        const rich = (same || !s.cell?.input) && s.cell?.rich && input === s.cell.input ? { rich: { ...s.cell.rich } } : {};
         this.setCell(r, c, { input: keepsDef ? undefined : input, structure: s.cell?.structure, style: s.cell?.style, link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
       }
     }
@@ -2125,7 +2137,7 @@ export class Sheet {
     const first = Math.max(at, (axis === 'row' ? MAX_ROWS : MAX_COLS) - count);
     const pos = (k: number) => (axis === 'row' ? rowOf(k) : colOf(k));
     for (const k of this.notes.keys()) if (pos(k) >= first) return true;
-    for (const [k, c] of this.cells) if (pos(k) >= first && (c.input || c.structure || c.link || c.compound)) return true;
+    for (const [k, c] of this.cells) if (pos(k) >= first && (c.input || c.structure || c.link || c.compound || c.rich)) return true;
     return false;
   }
 

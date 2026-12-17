@@ -45,10 +45,8 @@ export function placeholderSize(contents: Contents, frame?: { w: number; h: numb
   return b ? { w: b.x2 - b.x1, h: b.y2 - b.y1 } : { w: LEAST, h: LEAST };
 }
 
-/** A drawing's scale for a writer to multiply its size by: its own when it is a number above zero, else 1 (a damaged file's). */
-export function pictureScale(scale: number | undefined): number {
-  return typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1;
-}
+/** A drawing's scale for a writer to multiply its size by: its own within a range a page holds, else 1 (a damaged file's). */
+export { pictureScale } from '../document/picture-scale';
 
 /** A light gray SVG of the box, the stand-in where PowerPoint shows an SVG with a PNG beside it. */
 export function placeholderSvg(w: number, h: number): string {

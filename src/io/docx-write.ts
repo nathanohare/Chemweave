@@ -13,6 +13,7 @@
 // is Word's TOC field for a caption label (\c "Figure").
 
 import { chartPictureNow } from '../render/chart-box-paint';
+import { bookmarksOf, captionRefName } from '../document/bookmarks';
 import { allHf, hfFieldText, numbersFor, pageTotalOf, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
@@ -520,15 +521,12 @@ class DocxWriter {
     };
     walk(objectsInText(t.runs));
     // (a name a paragraph keeps as its own bookmark, one a link goes to, is not given to a caption's as well: a count before the number then, as rtf.ts has it)
+    // (those on paragraphs in table cells and text boxes too: they are written as bookmarks as well)
     const kept = new Set<string>();
-    for (const ps of t.paras ?? []) for (const m of ps.marks ?? []) kept.add(m.toLowerCase());
-    const refName = (id: number): string => {
-      let name = `_Ref${100000000 + id}`;
-      for (let k = 1; kept.has(name.toLowerCase()); k++) name = `_Ref${k}${100000000 + id}`;
-      return name;
-    };
+    for (const b of bookmarksOf(t)) kept.add(b.name.toLowerCase());
     for (const o of Object.values(t.objects)) {
-      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, refName(o.target));
+      // (a target already named is not searched for again: a file with many references to one caption costs one search)
+      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, captionRefName(o.target, kept));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
     // (kept even when empty while citations are in the text, so they open again as citations)
@@ -542,7 +540,7 @@ class DocxWriter {
     for (const id of compoundSeqs(t)) {
       const o = t.objects[id];
       if (o?.kind !== 'seq' || !o.si || !Object.keys(o.si).length) continue;
-      const name = this.bookmarks.get(id) ?? refName(id);
+      const name = this.bookmarks.get(id) ?? captionRefName(id, kept);
       this.bookmarks.set(id, name);
       (this.model.siLinks ??= {})[name] = o.si;
     }
@@ -1760,7 +1758,7 @@ class DocxWriter {
   /** A chart: Word's own chart (with its data as a workbook inside, for Edit Data), kept here too in our part. */
   private chartNo = 0;
   private async chart(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, box: ChartBox, rPr: string): Promise<string> {
-    const size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
+    const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
     const { rid, print, keptBook } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
     // (under its number in the file, not the id it has while open: the reader gives it a new one, and the
     // same file saved again writes the same; without its workbook's bytes, which are embedded beside it)
@@ -1806,7 +1804,7 @@ class DocxWriter {
       this.deps.warn?.(PICTURE_LOST_NOTE);
       return '';
     }
-    const size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
+    const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
     let ext = MIME_EXT[mime];
     if (!ext || ext === 'svg') {
       if (mime !== 'image/svg+xml' || !this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
@@ -1923,7 +1921,7 @@ class DocxWriter {
     const smiles = await this.smilesOf(o.contents, t.drawingStyle);
     const alt = o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) || '';
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
-    const size = shownSize({ w: pic.w, h: pic.h }, o.scale ?? 1, this.textW);
+    const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
     const img = this.media(main, pic.png, 'png');
     return this.objectXml(main, { bytes: chemdrawObject(cdx, prog, pic.emf ? { emf: pic.emf, w: pic.w, h: pic.h } : null), type: OLE_TYPE, rel: OLE_REL, path: 'oleObject{n}.bin' }, prog, img, { w: pic.w, h: pic.h }, size, rPr, false, alt);
   }
@@ -1984,7 +1982,7 @@ class DocxWriter {
       this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png, ...(ahash ? { ahash } : {}), ...(svg ? { svg: bytesHash(svg) } : {}), ...(o.frame ? { frame: o.frame } : {}), ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
       blip = this.media(main, pic.png, 'png');
       if (svg) svgId = this.media(main, svg, 'svg');
-      size = shownSize({ w: pic.w, h: pic.h }, o.scale ?? 1, this.textW);
+      size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
       // cropping and color changes Word made, while the structure (and so its picture) is as it was
       const wl = o.wordLook;
       if (wl && Math.abs(wl.w - pic.w) < 0.01 && Math.abs(wl.h - pic.h) < 0.01 && wl.print === contentsPrint(o.contents)) {
@@ -2004,7 +2002,7 @@ class DocxWriter {
       }
       const ext = MIME_EXT[mime];
       if (!ext) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
-      size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
+      size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
       // what Word can't show live goes in worked in, with the original as the picture's layer
       let baked: Uint8Array | null = null;
       // (a picture that can't be worked in is saved as it is: a converter that throws at once, not only one that rejects, is no aborted save)
@@ -2452,7 +2450,7 @@ class DocxWriter {
           if (walked.has(id)) continue;
           walked.add(id);
           const o = t.objects[id];
-          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, undefined, this.fieldCache));
+          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? (p) => this.pages![p] ?? '' : undefined, this.fieldCache, 0, this.shown));
           else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };
