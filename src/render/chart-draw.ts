@@ -385,6 +385,27 @@ export function stackLines(data: SeriesData[]): SeriesData[] {
 }
 
 /**
+ * What each series of a stacked line chart sits on, category by category: the values of the series before it
+ * (what its own values are added to when it is drawn).
+ */
+function stackBases(data: SeriesData[]): number[][] {
+  const run: number[] = [];
+  return data.map((d) => {
+    const base = d.ys.map((_, j) => run[j] ?? 0);
+    d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] = (run[j] ?? 0) + v; });
+    return base;
+  });
+}
+
+/** What a line's fitted curve sits on at the category x (1 is the first), between the categories as the lines are drawn between them. */
+function baseAt(base: number[] | undefined, x: number): number {
+  if (!base?.length) return 0;
+  const p = Math.min(Math.max(x - 1, 0), base.length - 1), j = Math.floor(p), t = p - j;
+  const a = base[j], b = base[Math.min(j + 1, base.length - 1)];
+  return a + (b - a) * t;
+}
+
+/**
  * Each value as its share of its category's whole, the sum of the category's values without their
  * signs (as Excel draws a 100% stacked chart); error amounts scaled with it.
  */
@@ -420,11 +441,15 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const pct = percentStacked(chart);
   const shares = pct ? percentData(raw) : raw;
   const data = stackedLines(chart) ? stackLines(shares) : shares;
+  // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
+  // pane does; they are drawn on top of what the series before it add up to)
+  const bases = stackedLines(chart) ? stackBases(shares) : null;
+  const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, ...more });
   const kind = chart.kind;
-  const fits = chartFits(chart, data);
+  const fits = chartFits(chart, shares);
 
   // background and border
   ctx.setLineDash([]);
@@ -587,7 +612,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    growY(fitAt(f, a)); growY(fitAt(f, b));
+    growY(lift(i, a, fitAt(f, a))); growY(lift(i, b, fitAt(f, b)));
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -921,7 +946,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     const a = least(xs), b = most(xs);
     for (let k = 0; k <= 40; k++) {
-      const x = a + ((b - a) * k) / 40, y = fitAt(f, x);
+      const x = a + ((b - a) * k) / 40, y = lift(i, x, fitAt(f, x));
       const [px, py] = at(xAxis ? X(xAxis.frac(x)) : catAt(x - 1), y);
       if (Number.isFinite(px) && Number.isFinite(py)) taken.push([px, py]);
     }
@@ -939,7 +964,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
     const along = !!xAxis?.log && a > 0 && b > 0;
     for (let k = 0; k <= n; k++) {
-      const x = along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n, y = fitAt(f, x);
+      const x = along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n, y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
     const color = s.fit.color ?? d.color;
@@ -986,7 +1011,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
       const fmt = chart.series[i].labelFmt;
-      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct || stackedLines(chart) ? formatValue(raw[i].ys[j], fmt).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
+      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : stackedLines(chart) ? formatValue(raw[i].ys[j], fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
       const e = endOf(i, j, v);
       if (horizontal) {
         text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));

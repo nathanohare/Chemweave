@@ -1,0 +1,7 @@
+Fixed: Spreadsheet: after Excel deletes the first row of a range such as $A$2:A5, a compound formula over it no longer keeps a range one row too long; it keeps Excel's value when the new end can't be told.
+Fixed: Spreadsheet: many rows with Formula Style off no longer crowd out the rows that compound formulas read, and a column set to Formula Style off keeps it on cells that have their own formatting after Excel saves and reopens the file.
+Fixed: Spreadsheet: Stacked and 100% Stacked can be turned on for a line chart (Change Chart Type menu and chart pane), and fitted lines, equations and data labels on stacked lines now use each series' own values and the axis number format on the canvas and in the pane.
+Fixed: Spreadsheet: Copy across hidden or filtered rows, and refreshing a query table with your own columns, keep pictures placed in cells; Copy, Cut and Fill also carry a cell that holds only a picture.
+Fixed: Spreadsheet: an old .xls file's formulas that read a cell Excel could calculate but this program can't now keep Excel's saved value, and those values are dropped when a defined name is changed.
+Fixed: Spreadsheet: when only notes, pictures or shapes were added in Excel to a dashboard, the sheet beside it now holds the dashboard's cells and any picture placed in a cell.
+Changed: Spreadsheet: opening Excel files with many rows set to Formula Style off, many equal structures or many running ranges is faster.

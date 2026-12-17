@@ -39,9 +39,16 @@ function hash(text: string, h = 0x811c9dc5): number {
 const valueText = (v: Value): string =>
   v === null ? '' : isError(v) ? `e${v.code}` : typeof v === 'string' ? `s${v}` : typeof v === 'boolean' ? `b${v}` : `n${v}`;
 
-/** Every cell's input in the workbook, as one number. */
-function inputsSig(book: Workbook): number {
+/** What the workbook's defined names stand for, as one number: a name given another meaning (a constant too) changes it. */
+function namesSig(book: Workbook): number {
   let h = 0;
+  for (const n of book.names) h = (h + hash(`${n.name.toLowerCase()}|${n.sheet ? n.sheet.uid : ''}|${n.formula}`)) >>> 0;
+  return h;
+}
+
+/** Every cell's input in the workbook, and its names' meanings, as one number. */
+function inputsSig(book: Workbook): number {
+  let h = namesSig(book);
   book.sheets.forEach((s, i) => {
     for (const [k, c] of s.cells) h = (h + hash(`${i}|${k}|${c.input ?? ''}|${c.structure?.id ?? ''}`)) >>> 0;
   });
@@ -166,7 +173,49 @@ function refsOf(book: Workbook, text: string, depth = 0): RefToken[] | null {
 /** What the cells a formula reads hold now, as one number; and the formula cells with kept values among them. */
 class Reader {
   private ranges = new Map<string, number>();
+  /** Each sheet's values by column: the rows holding one and the running sums of their numbers (so a range's is two lookups a column, however many ranges are read). */
+  private index = new Map<Sheet, Map<number, { rows: number[]; pre: number[] }>>();
   constructor(private book: Workbook) {}
+
+  private columns(sheet: Sheet): Map<number, { rows: number[]; pre: number[] }> {
+    let cols = this.index.get(sheet);
+    if (cols) return cols;
+    const by = new Map<number, [number, number][]>();
+    for (const [k, v] of sheet.values) {
+      if (v === null) continue;
+      const c = colOf(k);
+      const list = by.get(c);
+      const item: [number, number] = [rowOf(k), hash(`${k}|${valueText(v)}`)];
+      if (list) list.push(item); else by.set(c, [item]);
+    }
+    cols = new Map();
+    for (const [c, list] of by) {
+      list.sort((a, b) => a[0] - b[0]);
+      let run = 0;
+      cols.set(c, { rows: list.map((x) => x[0]), pre: list.map((x) => (run = (run + x[1]) >>> 0)) });
+    }
+    this.index.set(sheet, cols);
+    return cols;
+  }
+
+  /** What the values in a block add up to (each cell's number from its place and value, a gap holding none). */
+  private sum(sheet: Sheet, r1: number, c1: number, r2: number, c2: number): number {
+    const cols = this.columns(sheet);
+    const bound = (rows: number[], x: number) => {
+      let lo = 0, hi = rows.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < x) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    let t = 0;
+    const one = (e: { rows: number[]; pre: number[] } | undefined) => {
+      if (!e) return;
+      const a = bound(e.rows, r1), b = bound(e.rows, r2 + 1);
+      if (b > a) t = (t + e.pre[b - 1] - (a > 0 ? e.pre[a - 1] : 0)) >>> 0;
+    };
+    if (c2 - c1 + 1 <= cols.size) for (let c = c1; c <= c2; c++) one(cols.get(c));
+    else for (const [c, e] of cols) if (c >= c1 && c <= c2) one(e);
+    return t;
+  }
 
   sig(s: Sheet, refs: RefToken[], keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {
     let h = 0;
@@ -179,13 +228,7 @@ class Reader {
       const id = `${sheet.uid}|${r1}|${c1}|${r2}|${c2}`;
       let got = this.ranges.get(id);
       if (got === undefined) {
-        got = 0;
-        const add = (k: number, v: Value) => { if (v !== null) got = (got! + hash(`${k}|${valueText(v)}`)) >>> 0; };
-        if ((r2 - r1 + 1) * (c2 - c1 + 1) <= sheet.values.size) {
-          for (let row = r1; row <= r2; row++) for (let col = c1; col <= c2; col++) { const k = keyOf(row, col); add(k, sheet.values.get(k) ?? null); }
-        } else {
-          for (const [k, v] of sheet.values) { const row = rowOf(k), col = colOf(k); if (row >= r1 && row <= r2 && col >= c1 && col <= c2) add(k, v); }
-        }
+        got = this.sum(sheet, r1, c1, r2, c2);
         this.ranges.set(id, got);
       }
       h = (h + hash(`${id}|${got}`)) >>> 0;
@@ -202,6 +245,7 @@ class Reader {
  */
 export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
   const reader = new Reader(book);
+  const names = namesSig(book);
   let unreadable = false;
   for (const [s, list] of values) {
     for (const [k, fv] of list) {
@@ -213,7 +257,7 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       if (!differs(value, now) && !block) continue;
       const refs = refsOf(book, cell.input);
       if (!refs) unreadable = true;
-      kept.set(cell, { value, sig: refs ? reader.sig(s, refs) : null, ...(block ? { block } : {}) });
+      kept.set(cell, { value, sig: refs ? (reader.sig(s, refs) + names) >>> 0 : null, ...(block ? { block } : {}) });
     }
   }
   if (unreadable) bookSigs.set(book, inputsSig(book));
@@ -227,6 +271,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
   const reader = new Reader(book);
   const done = new Map<Cell, boolean>();
   let bookSig: number | undefined;
+  const names = namesSig(book);
   // the cells with kept values, by sheet (a kept value read by another stays only while that one does)
   // (as a list and a set, so a range is looked through cell by cell when it is the smaller)
   let keptKeys: Map<Sheet, { list: number[]; set: Set<number> }> | null = null;
@@ -255,7 +300,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
     } else {
       const refs = refsOf(book, cell.input ?? '') ?? [];
       const inside: [Sheet, number][] = [];
-      ok = reader.sig(s, refs, (sheet, r1, c1, r2, c2) => {
+      ok = (reader.sig(s, refs, (sheet, r1, c1, r2, c2) => {
         const on = keptCells().get(sheet);
         if (!on) return;
         if ((r2 - r1 + 1) * (c2 - c1 + 1) <= on.list.length) {
@@ -266,7 +311,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
           const row = rowOf(x), col = colOf(x);
           if (row >= r1 && row <= r2 && col >= c1 && col <= c2) inside.push([sheet, x]);
         }
-      }) === entry.sig;
+      }) + names >>> 0) === entry.sig;
       ok &&= inside.every(([sheet, x]) => valid(sheet, x));
     }
     done.set(cell, ok);
