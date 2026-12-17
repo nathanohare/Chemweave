@@ -4,11 +4,18 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { NEXT_PEAK, multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
+import { bracketStop, multParts, plainDigits, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { SHIFT_DECIMAL, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote } from './frequency';
+import { PEAK_DETAILS_START, SHIFT_DECIMAL, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote } from './frequency';
+
+/** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
+ *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
+function wholeNumberPeak(t: string): boolean {
+  for (const m of t.matchAll(/(?:^|[^A-Za-z\d.])\d+\s*\(/g)) if (PEAK_DETAILS_START.test(t.slice(m.index! + m[0].length))) return true;
+  return false;
+}
 
 /** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
 const LATER_HZ = guarded(/(?:^|,)\s*(\d+(?:[.,]\d+)?)\s*[Hh][Zz]/g, (m, t) => m[0][0] !== ',' || !/\d/.test(charBefore(t, m.index)));
@@ -100,10 +107,6 @@ const num = (s: string): number => Number(s.replace('−', '-'));
 const DASH = String.raw`\s*[-‒–—−]\s*`;
 // A shift starts outside a label or other number.
 const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
-// A peak's brackets, with one level of brackets inside them (a coupling written J(C,F) = 245 Hz or
-// ¹J(C,P)), so the coupling's value isn't read as a shift of its own. When the brackets inside don't
-// pair up, as in "(d, J(H,H = 8.5 Hz, 2H)", the peak's brackets end at the first close, as before.
-const PAREN = String.raw`\(((?:[^()]|\([^()]*\))*|[^)]*)\)`;
 
 /** Whether the number at `at` belongs to a label or another number (C1, H₁₂), so is not a shift. A δ
  *  (or δH, δC) right before it starts a shift, as in "δ7.30 (d, 2H), δ6.85 (d, 2H)". */
@@ -184,10 +187,11 @@ export function parsePeakLists(text: string): MeasuredList[] {
       // (the heading's own numbers are none: a frequency, a temperature, "of 3 (major isomer)")
       const t = withoutHeadingNote(withoutFrequencies(withoutFrequencyBrackets(x)));
       const d = t.search(/δ/), colon = t.indexOf(':');
-      // (with neither a δ nor a colon the list starts where a number has brackets, "7 (s, 1H)", also when it is a whole one;
-      // a name's digit, "CDCl3 (0.03% TMS)", is none; outside review of PR #1269)
-      const from = d >= 0 ? d : colon >= 0 ? colon + 1 : 0;
-      return SHIFT_DECIMAL.test(t) || /(?:^|[^A-Za-z\d.])\d+\s*\(/.test(t.slice(from));
+      // (after a δ or a colon the list has started: a number with any bracket is a peak, "170 (C=O)"; with neither, a heading may still be
+      // all there is, so only a bracket that looks like a peak's details counts: "7 (s, 1H)", not "of 3 (R = 4-MeOC6H4)",
+      // "3 (major isomer, 60%)" or "5 (crude)"; outside review of PR #1269)
+      const from = d >= 0 ? d : colon >= 0 ? colon + 1 : -1;
+      return SHIFT_DECIMAL.test(t) || (from >= 0 ? /(?:^|[^A-Za-z\d.])\d+\s*\(/.test(t.slice(from)) : wholeNumberPeak(t));
     };
     if (last) last.dec ??= dec(last.text);
     if (last && last.nuc === m.nuc && (more || !last.dec)) { last.text += part; last.dec = last.dec || dec(part); }
@@ -272,63 +276,52 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   body = body.replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   if (nuc === '1H') {
-    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*${PAREN}`, 'g');
+    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*(\\()`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a > 20 || b > 20) continue;
-      const whole = wholeParen(body, m);
-      const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...readParen(whole.details, nuc) };
-      re.lastIndex = Math.max(re.lastIndex, whole.end);
+      const whole = peakBracket(body, m.index + m[0].length);
+      const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: body.slice(m.index, whole.end), ...readParen(whole.details, nuc) };
+      re.lastIndex = whole.end;
       out.peaks.push(p);
     }
   } else {
-    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*${PAREN})?`, 'g');
+    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*(\\())?`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       if (!m[1].includes('.') && !m[3]) continue; // bare integers are not shifts (years, counts)
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
-      const whole = m[3] ? wholeParen(body, m) : null;
-      const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
-      if (whole) re.lastIndex = Math.max(re.lastIndex, whole.end);
+      const whole = m[3] ? peakBracket(body, m.index + m[0].length) : null;
+      const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
+      if (whole) re.lastIndex = whole.end;
       out.peaks.push(p);
     }
   }
   return out;
 }
 
-/** What follows a ")" that closes a J label inside a peak's brackets: its value, "J(H,P) = 12 Hz" or "J(H,P) 12 Hz". */
-const AFTER_LABEL = /^\s{0,3}(?:[=:≈~]|\d+(?:[.,]\d+)?\s{0,3}[Hh][Zz])/;
-
 /**
- * The details of a peak's brackets, m[3] of a match, and where they end: when they stop at a ")" inside a closed J label
- * ("(2H, J(H,P) = 12.0 Hz, s (broad" with its value after it) or no ")" comes after them, the bracket was never closed and
- * its details are everything after its "(" up to the next peak ("…, 1.2 (s, 3H)") or the end of the text, counting the
- * brackets inside, so the multiplicity after the label is read, the label's P is not, and the reader goes on after the
- * details, not inside them (outside review of PRs #1244 and #1269). Otherwise m[3] as matched, ending where the match does.
+ * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label
+ * "J(C,P)", are counted. A bracket never closed, "(2H, J(H,P) = 12.0 Hz, s (broad" or "(d, J = 8 Hz, 2H, 1.25 (s, 3H)", has all
+ * the text after its "(" as its details, up to the next peak ("…, 1.2 (s, 3H)", "…. 1.2 (s, 3H)", "… 1.2 (s, 3H)": the reader goes
+ * on there) or a bare decimal after its Hz ("J(C,P) = 245.0 Hz, 128.5, 77.2") or the end of the text, so the multiplicity after
+ * a label is read, the label's P is not, and the peaks after it are not lost (outside review of PRs #1244 and #1269).
  */
-function wholeParen(body: string, m: RegExpExecArray): { details: string; end: number } {
-  const inner = m[3];
-  const end = m.index + m[0].length;
-  let depth = 0;
-  for (let i = 0; i < inner.length; i++) { if (inner[i] === '(') depth++; else if (inner[i] === ')') depth--; }
-  const rest = body.slice(end);
-  if (depth <= 0 || (body.indexOf(')', end) >= 0 && !AFTER_LABEL.test(rest))) return { details: inner, end };
-  // (the brackets still open after the label's close: the peak's own, and any inside the label's)
-  let open = depth, stop = rest.length;
-  for (let i = 0; i < rest.length; i++) {
-    const ch = rest[i];
-    if (ch === '(') open++;
-    else if (ch === ')') { if (--open === 0) { stop = i; break; } }
-    else if ((ch === ',' || ch === ';') && open === depth) {
-      NEXT_PEAK.lastIndex = i;
-      if (NEXT_PEAK.test(rest)) { stop = i; break; }
-    }
+function peakBracket(body: string, from: number): { details: string; end: number } {
+  let depth = 1, close = -1;
+  for (let i = from; i < body.length; i++) {
+    if (body[i] === '(') depth++;
+    else if (body[i] === ')' && --depth === 0) { close = i; break; }
   }
-  return { details: inner + ')' + rest.slice(0, stop), end: end + stop + (rest[stop] === ')' ? 1 : 0) };
+  const limit = close >= 0 ? close : body.length;
+  const stop = bracketStop(body, from, limit, close < 0);
+  // (a ")" just before the stop is the peak's own, whose label was left open: "(d, J(H,H = 8.5 Hz, 2H), 6.85 (…" keeps its 2H)
+  if (stop >= 0) return { details: close < 0 ? body.slice(from, stop).replace(/\)\s*$/, '') : body.slice(from, stop), end: stop };
+  return { details: body.slice(from, limit), end: close >= 0 ? close + 1 : body.length };
 }
 
 /** Reads "(dd, J = 15.9, 7.1 Hz, 2H)" or "(2C)". */

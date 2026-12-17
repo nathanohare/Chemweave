@@ -423,15 +423,25 @@ function carbonX(label: string): boolean {
  * bromide drawn before its metal complex is not the one counted; outside review of PR #1250).
  */
 export function countSaltElectrons(doc: Doc, atoms: Iterable<number>): MetalCount[] {
+  const list = [...atoms];
+  // (the structures among the atoms, each once: a bare metal ion has counterions when there is more than one)
+  const seen = new Set<number>();
+  let structures = 0;
+  for (const id of list) {
+    if (seen.has(id)) continue;
+    structures++;
+    for (const x of doc.fragmentOf(id)) seen.add(x);
+  }
   const done = new Set<number>();
   const out: MetalCount[] = [];
-  for (const id of atoms) {
+  for (const id of list) {
     if (done.has(id)) continue;
     const frag = doc.fragmentOf(id);
     for (const x of frag) done.add(x);
-    // (only a d-block metal with ligands, as the selected-complex count reads: no d0 line for the Na+ of a sodium salt, nor 18
-    // electrons for the aluminum of [AlCl4]-; outside review of PR #1269)
-    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && c.ligands.length > 0));
+    // (only a d-block metal: no d0 line for the Na+ of a sodium salt, nor 18 electrons for the aluminum of [AlCl4]-, and one with
+    // ligands, as the selected-complex count reads, or a bare ion that has counterions, Fe2+ with two Cl-, which is the complex-like
+    // part of its salt; outside review of PR #1269)
+    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1)));
   }
   return out;
 }

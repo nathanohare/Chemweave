@@ -170,5 +170,33 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   return times ? Number(times[1]) : null;
 }
 
-/** Where the next peak starts after a comma or semicolon, "…, 1.2 (s, 3H)" (sticky): a number or range with brackets. */
-export const NEXT_PEAK = /[,;]\s{0,3}-?\d+(?:\.\d+)?(?:\s{0,3}[-‒–—−]\s{0,3}-?\d+(?:\.\d+)?)?\s{0,3}\(/y;
+/** Where the next peak starts inside or after a bracket never closed (sticky, at the separator): after a comma or semicolon, a full
+ *  stop and a space, or a space alone, "…, 1.2 (s, 3H)", "2H. 1.2 (s, 3H)", "2H 1.2 (s, 3H)": a number or range with brackets. */
+export const NEXT_PEAK = /(?:[,;]\s{0,3}|\.\s{1,3}|\s{1,3})-?\d+(?:\.\d+)?(?:\s{0,3}[-‒–—−]\s{0,3}-?\d+(?:\.\d+)?)?\s{0,3}\(/y;
+
+/** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon), once its Hz has been read:
+ *  not a J value of its own ("J = 245.0, 21.0 Hz") nor a count ("0.5 H"). */
+export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!\s{0,3}(?:[Hh][Zz]|[HC]\b))/y;
+
+/**
+ * Where a peak's bracket, from `from` to `to` in `text`, stops short of what follows it (-1 for none): at the
+ * next peak, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)", at any depth of brackets inside it, or, with `unclosed`, at a bare
+ * decimal after its Hz, "162.3 (d, J(C,P) = 245.0 Hz, 128.5, 77.2". One reader for Check NMR Data and the SI Project checks.
+ */
+export function bracketStop(text: string, from: number, to: number, unclosed: boolean): number {
+  let bare = -1;
+  const hz = text.slice(from, to).search(/[Hh][Zz]/);
+  const afterHz = hz < 0 ? to : from + hz;
+  for (let i = from; i < to; i++) {
+    const ch = text[i];
+    if (ch === ',' || ch === ';' || ch === '.' || /\s/.test(ch)) {
+      NEXT_PEAK.lastIndex = i;
+      if (NEXT_PEAK.test(text)) return unclosed && bare >= 0 ? bare : i;
+    }
+    if (unclosed && bare < 0 && (ch === ',' || ch === ';') && i > afterHz) {
+      NEXT_BARE_SHIFT.lastIndex = i;
+      if (NEXT_BARE_SHIFT.test(text)) bare = i;
+    }
+  }
+  return unclosed ? bare : -1;
+}

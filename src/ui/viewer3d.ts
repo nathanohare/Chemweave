@@ -20,7 +20,7 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
-import { chargeAndMultiplicity, chargeProblem, qmInput, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
@@ -862,14 +862,17 @@ export class Viewer3d {
     if (got.method.trim() && method !== got.method.trim()) this.flash(`“${got.method.trim()}” is not spelled for ${prog === 'gaussian' ? 'Gaussian' : 'ORCA'}: wrote ${method} instead. Type another method in Method to change it.`);
     const o: QmOptions = {
       program: prog, method, job: (['opt freq', 'opt', 'sp', 'freq'] as const).find((j) => j === got.job) ?? 'opt freq',
-      solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: Math.round(parseFloat(got.charge) || 0), multiplicity: 1,
+      solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: 0, multiplicity: 1,
       cores: Math.max(1, Math.round(parseFloat(got.cores) || 1)), memory: Math.max(1, Math.round(parseFloat(got.memory) || 4)), title: '',
     };
     Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
     t.prefs.save();
     // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start;
     // the other settings are kept first, as the xTB dialog keeps its own)
-    // (the multiplicity as typed: 0 or 1.4 is not rounded to a singlet)
+    // (the charge and multiplicity as typed: 1.4 or "abc" is not rounded to a number, nor 0 to a singlet)
+    const ion = qmCharge(m, got.charge);
+    if ('error' in ion) { this.flash(`${ion.error} No file was written. Change Charge and save again; the other settings were kept.`); return; }
+    o.charge = ion.charge;
     const spin = qmMultiplicity(m, got.mult);
     if ('error' in spin) { this.flash(`${spin.error} No file was written. Change Multiplicity and save again; the other settings were kept.`); return; }
     o.multiplicity = spin.multiplicity;

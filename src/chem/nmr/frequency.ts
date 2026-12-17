@@ -78,6 +78,8 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
 
 /** A decimal that is a shift, not a temperature, concentration, amount, time or frequency ("7.26", not "25.0 °C" or "0.1 M"). */
 export const SHIFT_DECIMAL = /\d+\.\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
+/** The start of a peak's details in brackets (after its "("): a count with its letter, a multiplicity or a J, "1H", "s, 3H", "br d", "J = 8". */
+export const PEAK_DETAILS_START = /^\s{0,3}(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))/;
 /** Where a heading ends: a δ, or a decimal that is no frequency, temperature, concentration, amount or time. */
 const HEADING_END = /δ|\d[.,]\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
 
@@ -91,7 +93,10 @@ export function withoutHeadingNote(text: string): string {
   // (a decimal that is no shift, a temperature, concentration, amount or time, "25.0 °C", "0.1 M", is no end of it either)
   const end = text.search(HEADING_END);
   const head = end < 0 ? text : text.slice(0, end);
-  return head.replace(/\b(?:of|for)\s{1,3}(?:(?:compound|product|spectrum|sample|isomer|mixture)\s{1,3}){0,2}[A-Za-z]{0,2}\d{1,3}[a-z]?\s{0,3}\([A-Za-z][A-Za-z ,;+/=-]{0,60}\)/gi, ' ') + (end < 0 ? '' : text.slice(end));
+  // (its note is letters, "(major isomer)", or anything that is no peak's details: "(R = 4-MeOC6H4)", "(CDCl3)", "(2 rotamers)", "(major
+  // isomer, 60%)"; not "7 (s, 1H)", a peak of a list with no δ)
+  return head.replace(/\b(?:of|for)\s{1,3}(?:(?:compound|product|spectrum|sample|isomer|mixture)\s{1,3}){0,2}[A-Za-z]{0,2}\d{1,3}[a-z]?\s{0,3}\(([^()]{1,60})\)/gi,
+    (g: string, note: string) => (/^[A-Za-z][A-Za-z ,;+/=-]*$/.test(note) || !PEAK_DETAILS_START.test(note) ? ' ' : g)) + (end < 0 ? '' : text.slice(end));
 }
 
 /** A report's header, "(400 MHz, CDCl3)" or "(CDCl3, 400MHz)", with one level of brackets inside it ("(400 MHz, (CD3)2SO)"): [1] the text before the frequency, [2] the frequency as written, [3] the text after it. One reader for Check NMR Data and the SI Project checks.

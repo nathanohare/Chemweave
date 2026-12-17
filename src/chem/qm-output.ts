@@ -825,10 +825,16 @@ function gaussianGeometry(text: string): QmAtom[] {
 
 // ---------------------------------------------------------------- ORCA
 
-const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|zora|dkh|dkh2|[\w-]+\/c)$/i;
+const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|zora|iora|x2c|dkh|dkh1|dkh2|[\w-]+\/c)$/i;
 
-/** An auxiliary basis set (def2/J, def2/JK, jun-cc-pVTZ/C, SARC/J): never the orbital basis. */
-const ORCA_AUX_WORD = /\/(?:j|jk|c|cabs)$/i;
+/** An auxiliary basis set (def2/J, def2/JK, cc-pVTZ/JK, jun-cc-pVTZ/C, SARC/J, cc-pVDZ-F12-CABS, cc-pVTZ-F12-MP2Fit, cc-pVDZ-F12-OptRI): never the
+ *  orbital basis (ORCA 6.1 manual, "Basis Sets", https://www.faccts.de/docs/orca/6.1/manual/contents/essentialelements/basisset.html;
+ *  the relativistic keywords ZORA, IORA, X2C, DKH1 and DKH2 are in https://www.faccts.de/docs/orca/6.1/manual/contents/essentialelements/relativistic.html). */
+const ORCA_AUX_WORD = /(?:\/(?:j|jk|c|cabs)|-(?:cabs|optri|mp2fit))$/i;
+
+/** A "#" comment of an ORCA input line: from a "#" to the next "#" or the end of the line ("TolE=1e-5; #Energy conv.# TolMaxP=1e-6";
+ *  ORCA 6.1 manual, "Input Description", https://www.faccts.de/docs/orca/6.1/manual/contents/essentialelements/input.html). */
+const orcaComments = (line: string): string => line.replace(/#[^#]*(?:#|$)/g, ' ');
 
 /**
  * An ORCA output: each $new_job job read on its own (ORCA prints a "JOB NUMBER n" banner before
@@ -882,7 +888,7 @@ function readOrca(text: string, name: string): QmResult {
  *  States, MECPs, Conical Intersections", https://www.faccts.de/docs/orca/6.1/manual/), or a Scan in a %geom block. */
 function orcaMoves(input: string[]): boolean {
   // (the keyword line without its "!" and any "#" comment, split at spaces and commas: "!Opt", "! SP # on the opt geometry")
-  return input.some((l) => (/^\s*!/.test(l) && l.replace(/^\s*!/, '').replace(/#.*$/, '').split(/[\s,]+/).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
+  return input.some((l) => (/^\s*!/.test(l) && orcaComments(l.replace(/^\s*!/, '')).split(/[\s,]+/).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
 }
 
 /** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1), if it has one. */
@@ -947,7 +953,7 @@ const SOLVATION_MODELS: Record<string, string> = { pcm: 'CPCM', cpcm: 'CPCM', cp
 const ORCA_BASIS = /^(?:(?:ma-)?(?:zora-|dkh-)?(?:ma-)?def2|(?:[a-z]+-){0,2}cc-p|3-21|4-31|6-21|6-31|6-311|sto-|(?:aug-)?pcseg|x2c-|sarc|lanl(?:2|08)|(?:aug-)?pc[js]?-\d|(?:s?aug-)?ano-|cep-|epr-|iglo-|sdd$|crenb[ls]$|d95|(?:def-)?(?:sv|svp|sv\(p\)|tzv|tzvp|tzvpp|tzv\(p\)|qzvp|qzvpp|dzp)$)/;
 
 function orcaLevel(input: string[]): OrcaLevel {
-  const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => l.replace(/^\s*!/, '').replace(/#.*$/, '').trim().split(/\s+/)).filter(Boolean);
+  const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => orcaComments(l.replace(/^\s*!/, '')).trim().split(/[\s,]+/)).filter(Boolean);
   let method = '', basis = '', disp = '', solv = '';
   for (const w of words) {
     const l = w.toLowerCase();

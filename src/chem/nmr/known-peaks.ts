@@ -55,8 +55,8 @@ const squash = (t: string) => t.normalize('NFKC').toLowerCase().replace(/[^a-z0-
 /** Letters or digits outside ASCII left after NFKC ("CDCl3/水"). */
 const nonAscii = (t: string) => /[^\x00-\x7f]/.test(norm(t).replace(/[^\p{L}\p{N}]/gu, ''));
 /** The canonical key in SOLVENT_NAMES for a solvent name (subscripts, case and aliases aside), or
- *  null; `plain`: a plain name (PLAIN_NAMES) counts too. */
-function solventKey(solvent: string, plain = false, header = false): string | null {
+ *  null; `plain`: a plain name (PLAIN_NAMES) counts too; `dCell`: a header's MeOH and DCM count after a "d-" too, as in a table's cell "d-MeOH". */
+function solventKey(solvent: string, plain = false, header = false, dCell = false): string | null {
   // (a name with letters outside A-Z left after NFKC, "CDCl3/水", is compared only as text, so a
   // mixture never squashes into its first solvent)
   if (nonAscii(solvent)) return null;
@@ -68,7 +68,7 @@ function solventKey(solvent: string, plain = false, header = false): string | nu
   // looksDeuterated reads it, plain names too, and in a header MeOH and DCM: "(400 MHz, d-MeOH)"; outside review of PRs #1244 and #1269)
   // (with a count, "d6-acetone", only the solvent's own: "d1-methanol" is no CD3OD)
   const d = /^d(\d*)-\s{0,3}([a-z][a-z0-9]*)$/.exec(norm(solvent).trim());
-  const k = d ? KEY_OF.get(d[2]) ?? PLAIN_KEY_OF.get(d[2]) ?? (header ? HEADER_KEY_OF.get(d[2]) ?? null : null) : null;
+  const k = d ? KEY_OF.get(d[2]) ?? PLAIN_KEY_OF.get(d[2]) ?? (header || dCell ? HEADER_KEY_OF.get(d[2]) ?? null : null) : null;
   return k && d && (!d[1] || Number(d[1]) === deuteriumCount(k)) ? k : null;
 }
 /** How many deuterium atoms a solvent's key (SOLVENT_NAMES's) names: "DMSO-d6" 6, "CD3OD" 4, "CDCl3" 1, "D2O" 2. */
@@ -362,7 +362,7 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
   // (a cell with letters outside A-Z, "CDCl3/水", is compared only as text, as in solventKey)
   // (and a "d-" name, "d-DMSO", "d-acetone", that solventKey reads as this solvent: isNmrSolventName calls it one, so its rows count)
   const wanted = solventKey(solvent, true);
-  const same = (list: string[], plain: boolean) => (v: Cell | undefined) => typeof v === 'string' && (list.some((n) => asText(n) === asText(v) || (!!squash(n) && !nonAscii(v) && squash(n) === squash(v))) || (wanted !== null && solventKey(v, plain) === wanted));
+  const same = (list: string[], plain: boolean) => (v: Cell | undefined) => typeof v === 'string' && (list.some((n) => asText(n) === asText(v) || (!!squash(n) && !nonAscii(v) && squash(n) === squash(v))) || (wanted !== null && solventKey(v, plain, false, true) === wanted));
   // (in a column headed Solvent a plain name, Chloroform, is the solvent; in a column found by its
   // contents only a deuterated name or formula is, so a column of impurities is never taken for one)
   const sameSolvent = same(names, false), sameHeaded = same(namesOf(solvent, true), true);
