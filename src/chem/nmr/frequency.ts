@@ -52,7 +52,7 @@ export function frequencyWritten(text: string): string | null {
 }
 
 /** The text with a bracket that holds a frequency, "(400 MHz, CDCl3)", taken out (one level of brackets inside it, as the header is read). */
-export const withoutFrequencyBrackets = (text: string): string => text.replace(/\((?:[^()]|\([^()]*\))*\)/g, (g) => (/(?!mHz)[Mm][Hh][Zz]/.test(g) ? '' : g));
+export const withoutFrequencyBrackets = (text: string): string => text.replace(/\((?:[^()]|\([^()]*\))*\)/g, (g) => (/(?!mHz)[Mm][Hh][Zz](?![a-z])/.test(g) ? '' : g));
 
 /** Every frequency outside brackets ("13C NMR, 100.6 MHz, 170.5"), each handed to `found` as a number, and its place left as a space. */
 export function withoutFrequencies(text: string, found?: (mhz: number) => void): string {
@@ -76,6 +76,11 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
   return out + text.slice(from);
 }
 
+/** A decimal that is a shift, not a temperature, concentration, amount, time or frequency ("7.26", not "25.0 °C" or "0.1 M"). */
+export const SHIFT_DECIMAL = /\d+\.\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
+/** Where a heading ends: a δ, or a decimal that is no frequency, temperature, concentration, amount or time. */
+const HEADING_END = /δ|\d[.,]\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
+
 /**
  * The text with a note on which compound a report is of, "of 3 (major isomer)", "for compound 3 (major)", taken out,
  * where it stands before the first δ or decimal shift (a note of letters in its brackets only, so a peak's details
@@ -83,16 +88,17 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
  * read in one pass. One reader for Check NMR Data and the SI Project checks. Outside review of PR #1244.
  */
 export function withoutHeadingNote(text: string): string {
-  const end = text.search(/δ|\d[.,]\d+(?!\d)(?!\s*[Mm][Hh][Zz])/);
+  // (a decimal that is no shift, a temperature, concentration, amount or time, "25.0 °C", "0.1 M", is no end of it either)
+  const end = text.search(HEADING_END);
   const head = end < 0 ? text : text.slice(0, end);
   return head.replace(/\b(?:of|for)\s{1,3}(?:(?:compound|product|spectrum|sample|isomer|mixture)\s{1,3}){0,2}[A-Za-z]{0,2}\d{1,3}[a-z]?\s{0,3}\([A-Za-z][A-Za-z ,;+/=-]{0,60}\)/gi, ' ') + (end < 0 ? '' : text.slice(end));
 }
 
 /** A report's header, "(400 MHz, CDCl3)" or "(CDCl3, 400MHz)", with one level of brackets inside it ("(400 MHz, (CD3)2SO)"): [1] the text before the frequency, [2] the frequency as written, [3] the text after it. One reader for Check NMR Data and the SI Project checks.
  *  (the text before the frequency ends in no digit or point, so "(12345 MHz)" is no 2345 MHz header) */
-export const HEADER = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{0,300}\)))??)(\d{2,4}(?:[.,]\d{1,6})?)\s{0,3}(?!mHz)[Mm][Hh][Zz]((?:[^()]|\([^()]{0,300}\)){0,300})\)/;
+export const HEADER = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{0,300}\)))??)(\d{2,4}(?:[.,]\d{1,6})?)\s{0,3}(?!mHz)[Mm][Hh][Zz](?![a-z])((?:[^()]|\([^()]{0,300}\)){0,300})\)/;
 // (the same, to find every header in one pass: written out as a literal, never built from text)
-const HEADER_ALL = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{0,300}\)))??)(\d{2,4}(?:[.,]\d{1,6})?)\s{0,3}(?!mHz)[Mm][Hh][Zz]((?:[^()]|\([^()]{0,300}\)){0,300})\)/g;
+const HEADER_ALL = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{0,300}\)))??)(\d{2,4}(?:[.,]\d{1,6})?)\s{0,3}(?!mHz)[Mm][Hh][Zz](?![a-z])((?:[^()]|\([^()]{0,300}\)){0,300})\)/g;
 
 /** A shift-like token, which ends the preamble of a report where no δ or colon does, read where it starts (sticky):
  *  a decimal number that is no frequency, coupling, temperature, concentration, amount or time ("7.26", "170,5", not

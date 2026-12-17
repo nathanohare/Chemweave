@@ -429,7 +429,9 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>): MetalCoun
     if (done.has(id)) continue;
     const frag = doc.fragmentOf(id);
     for (const x of frag) done.add(x);
-    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id));
+    // (only a d-block metal with ligands, as the selected-complex count reads: no d0 line for the Na+ of a sodium salt, nor 18
+    // electrons for the aluminum of [AlCl4]-; outside review of PR #1269)
+    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && c.ligands.length > 0));
   }
   return out;
 }

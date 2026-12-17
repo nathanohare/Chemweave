@@ -10,7 +10,7 @@ import { NUCLEI, SPECTRUM_TYPES, partText } from './fields';
 import { SYMBOLS } from '../chem/elements';
 import { fieldKeys, valuesOf, type Json, type SiCompound, type SiSection } from './project';
 import { parseMarkup } from './markup';
-import { findSolvent, headerSolvent, headerWritten } from './nmr';
+import { findSolvent, headerSolvent, headerWritten, namedSolvent } from './nmr';
 import { reportFrequency } from '../chem/nmr/frequency';
 import { plainDigits } from '../chem/nmr/peak-details';
 import { fieldDef } from './fields';
@@ -370,7 +370,7 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
       const protiated = isProtiatedReport(nucleus, text);
       const head = headerSolvent(text);
       const solvent = protiated && headerWritten(text) ? { written: headerWritten(text) }
-        : head ? { written: head.plain && !protiated ? head.name : head.written } : findSolvent(text);
+        : head ? { written: head.plain && !protiated ? head.name : head.written } : namedSolvent(text);
       // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
       if (!freq && !solvent) continue;
       return [freq ? `${freq} MHz` : '', solvent ? subscripted(solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))) : ''];

@@ -153,18 +153,22 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   // (nor do mass numbers in a J's label, J1H-1H, J13C–19F or JF-1H)
   // (a label in square brackets, J[13C,19F], as in round ones; outside review of PR #1244)
   const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J').replace(/J\s*\[[^[\]]*\]/g, 'J')
-    .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/,][ \t\u00a0]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J')
-    // (and a label written after a space, "J 1H–19F = 47.4 Hz" or "J 1H–F 7.5 Hz", when the first nucleus has its mass
-    // number and a dash or slash is between them: "J 7Hz, 2H" and "J 2H" keep their counts)
-    .replace(/J[ \t\u00a0]{1,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?(?![a-z])/g, 'J')
+    .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/,;][ \t\u00a0]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J')
+    // (and a label written after a space, "J 1H–19F = 47.4 Hz", "J 1H–F 7.5 Hz", "J F/1H 7.5 Hz", "J {1H-19F} = 47.4 Hz", when a
+    // dash or slash is between the nuclei and one of them has its mass number: "J 7Hz, 2H" and "J 2H" keep their counts;
+    // outside review of PR #1269)
+    .replace(/J[ \t\u00a0]{0,3}_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?|[A-Z][a-z]?[ \t\u00a0]{0,3}[-–—−‐‑‒\/][ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})(?!Hz)[A-Z][a-z]?)(?![a-z])\}?/g, 'J')
     // (and one with a comma or semicolon between two nuclei, with a mass number on either or both, "J 1H,19F = 47.4 Hz",
     // "J 1H,F = 47.4 Hz, 2H", "J 13C,F = 245 Hz, 1C", "J {1H;19F} = 47 Hz" (also written with superscripts, read as plain
     // digits above), when a sign or a number follows it: "J 7.5, 2H", "J 7Hz, 2H" and "J 2H, 3H" keep their counts;
     // outside review of PR #1244)
-    .replace(/J[ \t\u00a0]{0,3}\{?(?:\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}(?:\d{1,3})?|[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}\d{1,3})[A-Z][a-z]?(?![a-z])\}?(?=[ \t\u00a0]{0,3}(?:[=:≈~]|\d))/g, 'J');
+    .replace(/J[ \t\u00a0]{0,3}_?\{?(?:\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}(?:\d{1,3})?|[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}\d{1,3})[A-Z][a-z]?(?![a-z])\}?(?=[ \t\u00a0]{0,3}(?:[=:≈~]|\d))/g, 'J');
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
   // (a count written as a product, "128.5 (2 × C)")
   const times = unit === 'H' ? /(?:^|[^\w.])(\d+)\s*[×x]\s*H\b/.exec(count) : /(?:^|[^\w.])(\d+)\s*[×x]\s*C\b/.exec(count);
   return times ? Number(times[1]) : null;
 }
+
+/** Where the next peak starts after a comma or semicolon, "…, 1.2 (s, 3H)" (sticky): a number or range with brackets. */
+export const NEXT_PEAK = /[,;]\s{0,3}-?\d+(?:\.\d+)?(?:\s{0,3}[-‒–—−]\s{0,3}-?\d+(?:\.\d+)?)?\s{0,3}\(/y;

@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------- solvents
 import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
-import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
+import { NEXT_PEAK, peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 import { preambleEnd, reportFrequency, reportHeader, withoutFrequencies, withoutHeadingNote } from '../chem/nmr/frequency';
 import { reportSolvent } from '../chem/nmr/known-peaks';
@@ -65,8 +65,19 @@ export function frequency(text: string): number | null {
 }
 
 /** The usual name of the solvent a report names, or '': the header's ("(400 MHz, acetone)", read as
- *  Check NMR Data reads it, plain names too) first, else the first one named anywhere in the text. */
-export const solventOf = (text: string): string => headerSolvent(text)?.name ?? preferredSolvent(text)?.name ?? '';
+ *  Check NMR Data reads it, plain names too) first, else the one `namedSolvent` finds. */
+export const solventOf = (text: string): string => headerSolvent(text)?.name ?? namedSolvent(text)?.name ?? '';
+
+/** The solvent a report names when its header names none: one named inside the header or, with no header, the preamble before
+ *  the first shift, "10% [D4]-methanol in CDCl3" (the one after "in"); else the first named anywhere in the text. The "in" rule
+ *  is for that place only, so "… (lit. in DMSO-d6)" or "exchanges in D2O" after the shifts never overrides a solvent named
+ *  earlier (outside review of PR #1262). One reader for the SI Project checks and the spectrum pages. */
+export function namedSolvent(text: string): { name: string; written: string } | null {
+  const t = plainChars(text);
+  const head = reportHeader(t);
+  const where = head ? `${head.before} ${head.after}` : t.slice(0, preambleEnd(t));
+  return preferredSolvent(where) ?? preferredSolvent(t, false);
+}
 
 /** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", read as Check NMR Data
  *  reads it (`reportSolvent`: only the header before the first shift, or a solvent on its own before it): `name`,
@@ -157,7 +168,7 @@ export function peaks(text: string): Peak[] {
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
   const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
-  let pos = 0;
+  let pos = 0, base = 0;
   for (;;) {
     pattern.lastIndex = pos;
     const m = pattern.exec(data);
@@ -165,7 +176,8 @@ export function peaks(text: string): Peak[] {
     const mEnd = m.index + m[0].length;
     pos = mEnd;
     // numbers inside brackets (J values, "2C") are part of the details
-    const before = data.slice(0, m.index);
+    // (counted from the end of a bracket never closed, whose "(" would otherwise hide every later peak)
+    const before = data.slice(base, m.index);
     if (before.split('(').length - 1 > before.split(')').length - 1) continue;
     let details = '';
     if (data.startsWith('(', mEnd)) {
@@ -176,6 +188,17 @@ export function peaks(text: string): Peak[] {
           depth--;
           if (depth === 0) { details = data.slice(mEnd + 1, i).trim(); pos = i + 1; break; }
         }
+      }
+      // (a bracket never closed, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)": its details are what follows its "(" up to the next peak
+      // or the end, as Check NMR Data reads it, so its multiplicity and count are kept; outside review of PR #1269)
+      if (depth > 0) {
+        let stop = data.length;
+        for (let i = mEnd + 1, d = 1; i < data.length; i++) {
+          if (data[i] === '(') d++;
+          else if (data[i] === ')') d--;
+          else if ((data[i] === ',' || data[i] === ';') && d === 1) { NEXT_PEAK.lastIndex = i; if (NEXT_PEAK.test(data)) { stop = i; break; } }
+        }
+        details = data.slice(mEnd + 1, stop).trim(); pos = stop; base = stop;
       }
     }
     out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
