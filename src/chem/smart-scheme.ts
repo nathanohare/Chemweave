@@ -1243,12 +1243,15 @@ export function stepText(doc: Doc, l: SmartLink, part: StepPart): string {
  * new one is written when there is none, and an emptied one goes. The scheme is laid out again
  * when one is added or taken away. Call inside an edit.
  */
-export function setStepText(doc: Doc, m: Measure, frameId: number, k: number, part: StepPart, text: string): boolean {
-  return setStepRuns(doc, m, frameId, k, part, chemRuns(text.trim()), false);
+export function setStepText(doc: Doc, m: Measure, frameId: number, k: number, part: StepPart, text: string, keepPlaces = false): boolean {
+  return setStepRuns(doc, m, frameId, k, part, chemRuns(text.trim()), false, keepPlaces);
 }
 
-/** Retype a step's conditions with formatted text, as the species list's rows give it. Call inside an edit. */
-export function setStepRuns(doc: Doc, m: Measure, frameId: number, k: number, part: StepPart, parts: TextPart[], ownLooks = true): boolean {
+/**
+ * Retype a step's conditions with formatted text, as the species list's rows give it. Call inside an edit.
+ * `keepPlaces`: a conditions caption added or taken away does not lay the scheme out again (Lock Structures: its structures stay).
+ */
+export function setStepRuns(doc: Doc, m: Measure, frameId: number, k: number, part: StepPart, parts: TextPart[], ownLooks = true, keepPlaces = false): boolean {
   const read = readSmart(doc, m, frameId);
   const l = read?.links[k];
   if (!read || !l) return false;
@@ -1274,7 +1277,7 @@ export function setStepRuns(doc: Doc, m: Measure, frameId: number, k: number, pa
     doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
     doc.updateShape(frameId, { frame: { ...f, captions: [...f.captions, n.id] } });
   }
-  arrangeSmart(doc, m, frameId);
+  if (!keepPlaces) arrangeSmart(doc, m, frameId);
   return true;
 }
 
@@ -1383,8 +1386,8 @@ const loopCentre = (read: SmartRead, slots: number[]): Vec => {
   return { x: ps.reduce((a, p) => a + p.x, 0) / ps.length, y: ps.reduce((a, p) => a + p.y, 0) / ps.length };
 };
 
-/** Write `parts` in the middle of loop `loop` (the catalyst's name); nothing typed takes it away. Call inside an edit. */
-export function setLoopMiddle(doc: Doc, m: Measure, frameId: number, loop: number, parts: TextPart[]): boolean {
+/** Write `parts` in the middle of loop `loop` (the catalyst's name); nothing typed takes it away. Call inside an edit. `keepPlaces`: the scheme is not laid out again (Lock Structures). */
+export function setLoopMiddle(doc: Doc, m: Measure, frameId: number, loop: number, parts: TextPart[], keepPlaces = false): boolean {
   const read = readSmart(doc, m, frameId);
   if (!read) return false;
   const now = loopMiddles(doc, m, frameId, read);
@@ -1401,7 +1404,7 @@ export function setLoopMiddle(doc: Doc, m: Measure, frameId: number, loop: numbe
     const cap = doc.addCaption({ x: at.x, y: at.y, runs: partsRuns(parts), justify: 'center' });
     intoFrame(doc, frameId, [], [], [cap.id]);
   }
-  arrangeSmart(doc, m, frameId, undefined, meshPairs(read));
+  if (!keepPlaces) arrangeSmart(doc, m, frameId, undefined, meshPairs(read));
   return true;
 }
 
@@ -1709,9 +1712,9 @@ const mid = (r: Rect): Vec => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 });
 /**
  * At the end of a change: in a Smart Scheme where a species was moved by hand (and its arrows
  * weren't), the arrows to and from it run between the species' new places, and the conditions
- * go with them.
+ * go with them. `keepStructures`: Lock Structures is on, so a scheme with a structure is not laid out again for retyping.
  */
-export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure): void {
+export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>, m: Measure, keepStructures = false): void {
   for (const s of [...doc.shapes.values()]) {
     if (!s.smart || !s.frame) continue;
     const f = s.frame;
@@ -1724,7 +1727,8 @@ export function refitSmart(doc: Doc, before: ReadonlyMap<string, Entity | null>,
     if (!moved) continue;
     // only retyped (a species or a step's conditions, in the list or on the page), in a scheme
     // laid out tidily until then: laid out again, so its spacing stays even
-    if (retypedTidy(doc, m, s.id, mem, before)) { arrangeSmart(doc, m, s.id); continue; }
+    // (not laid out again under Lock Structures when it has a structure: laying out would move it)
+    if (retypedTidy(doc, m, s.id, mem, before)) { if (!(keepStructures && mem.atoms.size)) arrangeSmart(doc, m, s.id); continue; }
     const read = readSmart(doc, m, s.id);
     if (!read) continue;
     const gap = s.smart.fmt?.structGap ?? spacing(doc.style.bondLength, prefsOf(doc)).gap;

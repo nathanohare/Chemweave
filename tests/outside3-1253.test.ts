@@ -373,6 +373,8 @@ describe('Smart Clean ▸ a catalytic cycle, and the Smart pane\'s Arrange, Form
       const s = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set(made.captions), arrows: new Set(made.arrows), shapes: new Set<number>() };
       id = makeSmart(doc, m, s, { layout: 'cycle' })!;
     });
+    // (a structure in the scheme: one of text alone has none for Lock Structures to hold)
+    doc.edit('structure', () => { const k = doc.addAtom(300, 300, 6).id; doc.updateShape(id, { frame: { ...doc.shapes.get(id)!.frame!, atoms: [k] } }); });
     const where = () => JSON.stringify([...doc.captions.values()].map((c) => [c.x, c.y]));
     return { doc, id, where };
   }
@@ -387,7 +389,8 @@ describe('Smart Clean ▸ a catalytic cycle, and the Smart pane\'s Arrange, Form
     expect(where()).toBe(before);
     // (and the Smart pane says why, as Clean Up Cycle's command does)
     const at = mainText.indexOf('cleanUpCycle: (id) =>');
-    expect(mainText.slice(at, at + 200)).toContain('LOCKED_WHY');
+    expect(mainText.slice(at, at + 200)).toContain('smartLocked(id)');
+    expect(mainBody('function smartLocked(')).toContain('LOCKED_WHY');
     ed.structuresLocked = false;
     expect(ed.smartArrange(id, { layout: 'line' })).toBe(true);
     expect(where()).not.toBe(before);
@@ -396,7 +399,7 @@ describe('Smart Clean ▸ a catalytic cycle, and the Smart pane\'s Arrange, Form
   const run = (locked: boolean) => {
     const said: string[] = [], calls: string[] = [];
     const smartClean = runnable<() => Promise<void>>(mainBody('async function smartClean('), 'smartClean', {
-      finishTyping: () => undefined, smartIsCycle: () => true, editor: { structuresLocked: locked }, doc: {}, isCurved: () => false,
+      finishTyping: () => undefined, smartIsCycle: () => true, editor: { structuresLocked: locked, selectedSmart: () => 1 }, smartLocked: () => { if (locked) said.push(LOCKED_WHY); return locked; }, doc: {}, isCurved: () => false,
       COMMANDS: { 'clean-up-cycle': () => { calls.push('cycle'); } }, flash: (m: string) => said.push(m), LOCKED_WHY,
       cleanUpStructures: async () => undefined, sameDrawing: () => ({ left: () => false }), engineLayouts: async () => [],
     });
@@ -410,7 +413,7 @@ describe('Smart Clean ▸ a catalytic cycle, and the Smart pane\'s Arrange, Form
   });
   it('Clean Up Cycle itself is a command that Lock Structures holds', () => {
     const lockedCommand = runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
-      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => true }, doc: { atoms: { size: 6 } },
+      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => true, selectedSmart: () => 1, smartHoldsStructures: () => true }, doc: { atoms: { size: 6 } },
     });
     expect(lockedCommand('clean-up-cycle')).toBe(true);
   });

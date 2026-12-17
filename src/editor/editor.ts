@@ -839,7 +839,7 @@ export class Editor {
       // then the structures its items hold: space kept for each (growing the diagram if needed), each centered in it
       if (diagrams) refitDiagramStructures(this.doc, before, this.measure());
       // a Smart Scheme's species moved by hand: its arrows and their conditions follow
-      if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure()); }
+      if (smart) { fillHoldersDrawn(this.doc, before, this.measure()); refitSmart(this.doc, before, this.measure(), this.structuresLocked); }
       if (frames) refitFrames(this.doc, before, this.measure());
       // mechanism arrows the change left running into something find their own way round again
       if (this.options.rerouteArrows) this.rerouteArrows(before);
@@ -3479,7 +3479,8 @@ export class Editor {
     if (here.kind === 'point') return null;
     here = which === 'head' ? headEnd(doc, here, p) : tailEnd(doc, here, p);
     if (here.kind === 'point') return null;
-    const other = pushEndAt(doc, m, which === 'tail' ? r.head : r.tail);
+    // (the end that stays is already drawn: read as a drawn head or tail is, a gap first for a head, so it is not moved to a pair near it)
+    const other = pushEndAt(doc, m, which === 'tail' ? r.head : r.tail, which === 'tail' ? 'head' : 'tail');
     const from = which === 'tail' ? here : tailEnd(doc, other, r.tail);
     const to = which === 'head' ? here : headEnd(doc, other, r.head);
     if (sameEnd(from, to)) return null;
@@ -4745,9 +4746,24 @@ export class Editor {
     return hit ? { frame: id, after: hit.after, ...(hit.link !== undefined ? { link: hit.link } : {}), ...(hit.lead ? { lead: true } : {}) } : null;
   }
 
+  /** A Smart Scheme change was held back by Lock Structures (the app says why). */
+  onSmartLocked: () => void = () => {};
+
+  /** Does Smart Scheme `id` have a structure in it (what Lock Structures holds)? */
+  smartHoldsStructures(id: number | null): boolean {
+    const f = id === null ? undefined : this.doc.shapes.get(id)?.frame;
+    return !!f && frameMembers(this.doc, f).atoms.size > 0;
+  }
+
+  /** Lock Structures is on and Smart Scheme `id` has a structure: typing in it does not lay it out again. */
+  private keepsStructures(id: number): boolean { return this.structuresLocked && this.smartHoldsStructures(id); }
+
   /** Run a change to a Smart Scheme as one undoable step, keeping the scheme selected. */
-  private smartEdit(id: number, label: string, f: (m: Measure) => unknown): boolean {
+  private smartEdit(id: number, label: string, f: (m: Measure) => unknown, typing = false): boolean {
     if (!this.doc.shapes.get(id)?.smart) return false;
+    // (Lock Structures leaves every structure as it is: a change that lays out, scales or moves the scheme's own structures waits;
+    // typing in a species or its conditions is taken without laying the scheme out again, and a scheme of text alone has no structure to hold)
+    if (this.structuresLocked && !typing && this.smartHoldsStructures(id)) { this.onSmartLocked(); return false; }
     let ok = false;
     this.doc.edit(label, () => { ok = !!f(this.fullMeasure()); });
     if (this.doc.shapes.has(id)) this.selectOnly({ kind: 'shape', id });
@@ -4768,8 +4784,8 @@ export class Editor {
 
   smartRemove(id: number, k: number): boolean { return this.smartEdit(id, 'Remove Species', (m) => removeSlot(this.doc, m, id, k)); }
   smartMove(id: number, from: number, to: number): boolean { return this.smartEdit(id, 'Move Species', (m) => moveSlot(this.doc, m, id, from, to)); }
-  smartSlotText(id: number, k: number, text: string): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotText(this.doc, m, id, k, text)); }
-  smartStepText(id: number, k: number, part: StepPart, text: string): boolean { return this.smartEdit(id, 'Type Conditions', (m) => setStepText(this.doc, m, id, k, part, text)); }
+  smartSlotText(id: number, k: number, text: string): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotText(this.doc, m, id, k, text), true); }
+  smartStepText(id: number, k: number, part: StepPart, text: string): boolean { return this.smartEdit(id, 'Type Conditions', (m) => setStepText(this.doc, m, id, k, part, text, this.keepsStructures(id)), true); }
   /** Make species k of Smart Scheme `id` a dashed box to draw or paste its structure in (selected, ready for Ctrl+V). */
   smartToHolder(id: number, k: number): boolean {
     let box: number | null = null;
@@ -4866,8 +4882,8 @@ export class Editor {
       return setStepStructure(this.doc, m, id, k, part, [...sel.atoms], [...sel.captions]);
     });
   }
-  smartSlotRuns(id: number, k: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotRuns(this.doc, m, id, k, parts)); }
-  smartStepRuns(id: number, k: number, part: StepPart, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Conditions', (m) => setStepRuns(this.doc, m, id, k, part, parts)); }
+  smartSlotRuns(id: number, k: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotRuns(this.doc, m, id, k, parts), true); }
+  smartStepRuns(id: number, k: number, part: StepPart, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Conditions', (m) => setStepRuns(this.doc, m, id, k, part, parts, true, this.keepsStructures(id)), true); }
   /** Lay a Smart Scheme out again, with a new layout or other settings. */
   /** Add a loop of `count` new species to Smart Scheme `id`'s cycle, joined as `join` says. */
   smartAddLoop(id: number, join: LoopJoin, count: number): boolean { return this.smartEdit(id, 'Add Loop', (m) => addLoop(this.doc, m, id, join, count) !== null); }
@@ -4887,7 +4903,7 @@ export class Editor {
   smartRemoveBranch(id: number, run: number): boolean { return this.smartEdit(id, 'Remove Branch', (m) => removeBranch(this.doc, m, id, run)); }
   /** Turn step `k` of Smart Scheme `id` round (a branch that led away leads in, and back). */
   smartReverseStep(id: number, k: number): boolean { return this.smartEdit(id, 'Reverse Step', (m) => reverseStep(this.doc, m, id, k)); }
-  smartLoopMiddle(id: number, loop: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Loop Middle', (m) => setLoopMiddle(this.doc, m, id, loop, parts)); }
+  smartLoopMiddle(id: number, loop: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Loop Middle', (m) => setLoopMiddle(this.doc, m, id, loop, parts, this.keepsStructures(id)), true); }
   /** The species whose row the caret is in, in the species list: marked on the page. */
   private smartHot: { frame: number; slot: number } | null = null;
   smartHotRow(id: number, slot: number | null): void {
@@ -4937,10 +4953,10 @@ export class Editor {
   smartStepReagentArrows(id: number, stepIdx: number, on: boolean): boolean { return this.smartEdit(id, 'Reagent Arrows', (m) => setStepReagentArrows(this.doc, m, id, stepIdx, on)); }
   smartResize(id: number, wPt: number, hPt: number): boolean { return this.smartEdit(id, 'Resize Smart Scheme', (m) => resizeSmart(this.doc, m, id, wPt, hPt)); }
   /** Clean Up Cycle: the selected (or given) Smart Scheme's cycle onto one ellipse that fits it, its arrows along the ellipse. */
-  smartCleanUpCycle(id = this.selectedSmart()): boolean { return id !== null && !this.structuresLocked && this.smartEdit(id, 'Clean Up Cycle', (m) => cleanUpCycle(this.doc, m, id)); }
-  smartFormat(id: number, fmt: SmartFormat | undefined): boolean { return !this.structuresLocked && this.smartEdit(id, 'Format Smart Scheme', (m) => formatSmart(this.doc, m, id, fmt)); }
+  smartCleanUpCycle(id = this.selectedSmart()): boolean { return id !== null && this.smartEdit(id, 'Clean Up Cycle', (m) => cleanUpCycle(this.doc, m, id)); }
+  smartFormat(id: number, fmt: SmartFormat | undefined): boolean { return this.smartEdit(id, 'Format Smart Scheme', (m) => formatSmart(this.doc, m, id, fmt)); }
   // (these three lay the scheme out again, so its structures move: none moves through Lock Structures)
-  smartArrange(id: number, patch?: Partial<SmartData>): boolean { return !this.structuresLocked && this.smartEdit(id, 'Arrange Smart Scheme', (m) => arrangeSmart(this.doc, m, id, patch)); }
+  smartArrange(id: number, patch?: Partial<SmartData>): boolean { return this.smartEdit(id, 'Arrange Smart Scheme', (m) => arrangeSmart(this.doc, m, id, patch)); }
 
   /** Chemistry ▸ Scheme ▸ Convert to Smart Scheme: the selected scheme becomes one object. */
   convertToSmart(): boolean {
@@ -7287,9 +7303,9 @@ export class Editor {
    * centre the conditions and fit the arrows to them. False when there is no step to tidy.
    */
   cleanUpReaction(): false | 'matched' | 'fitted' {
-    // (the scheme's layout moves structures: none moves through Lock Structures)
+    // (the scheme's layout moves structures: none moves through Lock Structures; a reaction of text alone has none to move)
     this.reactionHeld = false;
-    if (this.structuresLocked) return false;
+    if (this.structuresLocked && this.reactionHoldsStructures()) return false;
     const m = this.fullMeasure();
     const steps = this.selectedSteps();
     const key = this.stepsKey(steps);
@@ -7309,6 +7325,15 @@ export class Editor {
     this.reactionCycle = { version: this.doc.version, key, fitted };
     if (!plan) return false;
     return fitted === same ? 'fitted' : 'matched';
+  }
+
+  /** Does a step Clean Up Reaction would lay out (the selected ones, else all) have a structure in it (what Lock Structures holds)? */
+  reactionHoldsStructures(): boolean {
+    const find = this.schemeFinder();
+    return (this.selectedSteps() ?? [...this.doc.arrows.keys()]).some((id) => {
+      const roles = this.reactionRoles(id) ?? this.sequenceRoles(id);
+      return !!roles && ROLES.some((k) => roles[k].some((ref) => (find(ref)?.atoms.length ?? 0) > 0));
+    });
   }
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */

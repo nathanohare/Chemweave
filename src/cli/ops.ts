@@ -5,7 +5,7 @@
 
 import { sdTitle } from '../io/sd-text';
 import { Doc, type Atom, type Contents } from '../model';
-import { addChiralFlag, flagOwners, isChiralFlag, type ChiralFlag } from '../chem/chiral-flag';
+import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
@@ -567,7 +567,7 @@ function carried(drawn: Doc, n: NonNullable<Drawing['numbered']>): Doc | null {
       const want = drawnOwners.get(minOf(frag))?.symbol as ChiralFlag | undefined;
       const first = to.get(id)!, mine = out.fragmentOf(first), key = minOf(mine), old = outOwners.get(key);
       if (old?.symbol === want) continue;
-      if (old) { out.removeShape(old.id); outOwners.delete(key); }
+      if (removeStructureFlags(out, mine) > 0) outOwners.delete(key);
       const added = want ? addChiralFlag(out, mine, want) : null;
       if (added !== null) { const flag = out.shapes.get(added)!; outOwners.set(key, flag); if (!pinned(flag)) loose = true; }
       if (loose) outOwners = flagOwners(out);
