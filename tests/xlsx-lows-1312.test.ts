@@ -125,10 +125,10 @@ describe('Excel lows ▸ putting chemistry back among many equal cells', () => {
 /** What Excel does to Samples' sheet and hidden grid name when it takes row `n` (1-based) out of it. */
 function excelDeletesRow(f: Files, sheetFile: string, localSheetId: number, n: number): void {
   edit(f, sheetFile, (t) => t
-    .replace(new RegExp(`<row r="${n}"[^>]*>.*?</row>`), '')
+    .replace(/<row r="(\d+)"[^>]*>.*?<\/row>/g, (m, r: string) => (Number(r) === n ? '' : m))
     .replace(/<row r="(\d+)"/g, (m, r: string) => (Number(r) > n ? `<row r="${Number(r) - 1}"` : m))
     .replace(/ r="([A-Z]+)(\d+)"/g, (m, c: string, r: string) => (Number(r) > n ? ` r="${c}${Number(r) - 1}"` : m)));
-  edit(f, 'xl/workbook.xml', (t) => t.replace(new RegExp(`(<definedName name="_ChemIllustrator_Grid" localSheetId="${localSheetId}"[^>]*>)([^<]*)`), (_m, open: string, g: string) => open + g.replace(/\$(\d+):\$(\d+)/g, (_x, a: string) => (Number(a) === n ? '#REF!' : Number(a) > n ? `$${Number(a) - 1}:$${Number(a) - 1}` : `$${a}:$${a}`)).replace(/Samples!#REF!/g, 'Samples!#REF!')));
+  edit(f, 'xl/workbook.xml', (t) => t.replace(/(<definedName name="_ChemIllustrator_Grid" localSheetId="(\d+)"[^>]*>)([^<]*)/g, (whole, open: string, id: string, g: string) => Number(id) !== localSheetId ? whole : open + g.replace(/\$(\d+):\$(\d+)/g, (_x, a: string) => (Number(a) === n ? '#REF!' : Number(a) > n ? `$${Number(a) - 1}:$${Number(a) - 1}` : `$${a}:$${a}`)).replace(/Samples!#REF!/g, 'Samples!#REF!')));
 }
 
 /** Samples with a SMILES column (rows 1 to 10: a header and nine compounds), and Calc with one chemistry formula. */
@@ -395,7 +395,7 @@ describe('Excel lows ▸ ICO and HD Photo pictures read back', () => {
   it('reads the pictures this program writes in those kinds, with their own types', async () => {
     for (const [mime, bytes, ext] of [['image/vnd.microsoft.icon', ICO, 'ico'], ['image/vnd.ms-photo', WDP, 'wdp']] as const) {
       const { files, media } = await withMedia(`data:${mime};base64,${b64(bytes)}`);
-      expect(media).toMatch(new RegExp(`\\.${ext}$`));
+      expect(media?.endsWith(`.${ext}`)).toBe(true);
       const back = (await reopen(files)).book.sheet.objects;
       expect(back, mime).toHaveLength(1);
       expect(dataOf(back[0]).startsWith(`data:${mime};base64,`)).toBe(true);
