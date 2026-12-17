@@ -20,7 +20,7 @@ import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm
 import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
-import { minOf } from '../io/min-max';
+import { maxOf, minOf } from '../io/min-max';
 import { freshGroups } from '../editor/groups';
 
 /** A species at one column: its name and energy (null: this pathway has nothing in that column). */
@@ -1361,6 +1361,18 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const signs: Shape[] = [];
       let nextShape = Math.max(0, ...c.shapes.map((sh) => sh.id)) + 1;
       const mv = (p: Vec): Vec => ({ x: p.x - off.x, y: p.y - off.y });
+      // (the numbers of orbitals, groups and bracket pairs in the stored structure are its own: a shape the canvas
+      // renumbered takes the number of the stored one it replaces, or a new one beside them, so recoloring or moving
+      // one lobe neither merges two orbitals nor splits one)
+      let nextGrp = 1 + maxOf([0, ...c.shapes.map((sh) => sh.grp ?? 0)]), nextOrb = 1 + maxOf([0, ...c.shapes.map((sh) => sh.orb?.id ?? 0)]), nextPair = 1 + maxOf([0, ...c.shapes.map((sh) => sh.bracketPair ?? 0)]);
+      const grpMap = new Map<number, number>(), orbMap = new Map<number, number>(), pairMap = new Map<number, number>();
+      const local = (map: Map<number, number>, canvas: number | undefined, kept: number | undefined, fresh: () => number): number | undefined => {
+        if (canvas === undefined) return undefined;
+        if (kept !== undefined) { if (!map.has(canvas)) map.set(canvas, kept); return kept; }
+        let n = map.get(canvas);
+        if (n === undefined) map.set(canvas, (n = fresh()));
+        return n;
+      };
       for (const sh of pinned) {
         const pin = sh.pin!;
         const ref = pin.ref.slice(0, pin.on === 'atom' ? 1 : 2);
@@ -1372,6 +1384,11 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         const { id: _id, ...rest } = structuredClone(sh);
         const now: Shape = { ...rest, id: mine?.id ?? nextShape++, x1: sh.x1 - off.x, y1: sh.y1 - off.y, x2: sh.x2 - off.x, y2: sh.y2 - off.y,
           ...(rest.poly ? { poly: rest.poly.map(mv) } : {}), pin: { ...pin, ref: refs as number[], ...(pin.was ? { was: mv(pin.was) } : {}) } };
+        const g = local(grpMap, sh.grp, mine?.grp, () => nextGrp++);
+        if (g !== undefined) now.grp = g; else delete now.grp;
+        if (now.orb) now.orb = { ...now.orb, id: local(orbMap, sh.orb?.id, mine?.orb?.id, () => nextOrb++) };
+        const pr = local(pairMap, sh.bracketPair, mine?.bracketPair, () => nextPair++);
+        if (pr !== undefined) now.bracketPair = pr; else delete now.bracketPair;
         const moved = !mine || !near(mine.x1, now.x1) || !near(mine.y1, now.y1) || !near(mine.x2, now.x2) || !near(mine.y2, now.y2)
           || JSON.stringify(mine.pin!.at) !== JSON.stringify(now.pin!.at) || mine.pin!.ref.join() !== now.pin!.ref.join();
         // (a look changed by hand, such as a color, counts as a change too, so the redraw keeps it)

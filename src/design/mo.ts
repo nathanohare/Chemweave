@@ -163,6 +163,15 @@ export function toRich(spec: MoSpec): MoSpec {
   };
 }
 
+/**
+ * The name or title to start from when it is typed over in place: a level whose text was erased starts
+ * empty, so typing its old name again draws it (the rename only applies what differs from this).
+ */
+export function moNameToEdit(rich: MoSpec, role: { level: number } | { title: number }): string | undefined {
+  if ('level' in role) { const l = rich.levels[role.level]; return l && (l.noText ? '' : l.label); }
+  return rich.titles[role.title];
+}
+
 /** A level's place up the diagram, 0 (bottom) to 1 (top): where drawMo draws it. */
 const place = (e: number): number => Math.max(0, Math.min(1, e));
 

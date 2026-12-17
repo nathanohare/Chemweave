@@ -44,6 +44,7 @@ import { cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
 import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
+import { withLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
@@ -2487,9 +2488,11 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
   // an MO diagram's molecular orbitals name the atomic orbitals they come from (`from`): renamed with them
   const mo = patch.plate?.mo;
   if (mo && s.plate?.mo) {
-    const renamed = new Map<string, string>();
-    s.plate.mo.levels.forEach((l, i) => { const now = mo.levels[i]?.label; if (now !== undefined && now !== l.label) renamed.set(shown(l.label), shown(now)); });
-    if (renamed.size) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map((l) => (l.from ? { ...l, from: l.from.split(/,\s*/).map((x) => renamed.get(shown(x)) ?? x).join(', ') } : l)) } };
+    // (each renamed level goes through withLevel, which keeps a hidden level of the old name, and what the
+    // molecular orbitals made from it name, as they were)
+    let via = s.plate.mo;
+    mo.levels.forEach((l, i) => { if (via.levels[i] && l.label !== via.levels[i].label) via = withLevel(via, i, { label: l.label }); });
+    if (via !== s.plate.mo) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map((l, i) => (l.from !== undefined && via.levels[i]?.from !== undefined ? { ...l, from: via.levels[i].from!, ...(via.levels[i].fromSide ? { fromSide: via.levels[i].fromSide } : {}) } : l)) } };
   }
   // every changed text must be one the data holds, or none is taken
   if (hits.size !== pairs.length) return false;

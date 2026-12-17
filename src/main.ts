@@ -217,7 +217,7 @@ import { fillTemplate, templateSize } from './design/templates';
 import { applyDiagramStructures, putDiagram, readDiagramStructures, renderDiagramDoc, type DiagramData } from './design/diagrams';
 import type { EnergyData } from './design/energy';
 import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './design/plates';
-import { fitWidth, fromMolecule, toRich, withLevel } from './design/mo';
+import { fitWidth, fromMolecule, moNameToEdit, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
 import { askDSplit, askMo } from './ui/mo-dialog';
 import { dSplitChemWarning } from './design/dsplit';
@@ -2131,7 +2131,7 @@ function renameMo(frame: number, role: { level: number } | { title: number }): v
   const mo = doc.shapes.get(frame)?.plate?.mo, at = editor.moTextRect(frame, role);
   if (!mo || !at) return;
   const rich = toRich(mo);
-  const was = 'level' in role ? rich.levels[role.level]?.label : rich.titles[role.title];
+  const was = moNameToEdit(rich, role);
   if (was === undefined) return;
   editMoName(at, was, 'level' in role ? 'Level name' : 'Title', (text) => {
     const now = doc.shapes.get(frame)?.plate?.mo;

@@ -43,6 +43,19 @@ export function frameAround(doc: Doc, sel: Selection, m: Measure, pad = defaultP
   return { kind: 'rect', ...b, frame: f, color: '#000000' };
 }
 
+/**
+ * A frame shape moved to the box it now fits. A plate drawn in it (an MO diagram, a TLC plate) keeps its own
+ * place: its margins, which say where it sits in the box, are worked out again, so the next redraw puts it
+ * where it is and the diagram does not shift when the frame shrinks (an erased text or arrow) or grows.
+ */
+function refitTo(doc: Doc, s: Shape, b: Rect): void {
+  const p = s.plate, g = p?.margins;
+  if (!p || !g || !s.frame) { doc.updateShape(s.id, b); return; }
+  const o = shapeBox(s), ox = o.x1 + g.l, oy = o.y1 + g.t;
+  const r = (v: number) => Math.round(v * 100) / 100;
+  doc.updateShape(s.id, { ...b, plate: { ...p, margins: { l: r(ox - b.x1), t: r(oy - b.y1), r: r(b.x2 - ox - p.w), b: r(b.y2 - oy - p.h) } } });
+}
+
 const same = (a: Rect, b: Rect) => Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1) + Math.abs(a.x2 - b.x2) + Math.abs(a.y2 - b.y2) < 1e-6;
 
 /**
@@ -66,7 +79,7 @@ export function refitFrames(doc: Doc, before: ReadonlyMap<string, Entity | null>
       continue;
     }
     const b = frameBox(doc, f, m);
-    if (b && !same(b, shapeBox(s))) doc.updateShape(s.id, b);
+    if (b && !same(b, shapeBox(s))) refitTo(doc, s, b);
   }
 }
 
@@ -80,7 +93,7 @@ export function refitChangedFrames(doc: Doc, changed: ReadonlySet<number>, m: Me
     const s = doc.shapes.get(id), f = s?.frame;
     if (!s || !f?.fit) continue;
     const b = frameBox(doc, f, m);
-    if (b && !same(b, shapeBox(s))) doc.updateShape(s.id, b);
+    if (b && !same(b, shapeBox(s))) refitTo(doc, s, b);
   }
 }
 

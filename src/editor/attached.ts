@@ -30,8 +30,17 @@ export function defaultGap(doc: Doc): number {
 
 /** The structure a caption is tied to, as it is now (empty when it is gone). */
 export function attachedAtoms(doc: Doc, a: Attachment): Set<number> {
-  const id = a.atoms.find((x) => doc.atoms.has(x));
-  return id === undefined ? new Set() : doc.fragmentOf(id);
+  // (the largest piece the listed atoms are in now, as the Eraser and Delete choose it: a structure cut in two, or
+  // with an atom erased from its middle, keeps its label on the larger piece; the first listed one on a tie)
+  let best: Set<number> | undefined;
+  const seen = new Set<number>();
+  for (const x of a.atoms) {
+    if (!doc.atoms.has(x) || seen.has(x)) continue;
+    const f = doc.fragmentOf(x);
+    for (const y of f) seen.add(y);
+    if (!best || f.size > best.size) best = f;
+  }
+  return best ?? new Set();
 }
 
 /** A structure's box, with its atom labels. */
