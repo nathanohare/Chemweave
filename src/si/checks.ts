@@ -22,7 +22,7 @@ import { isFloat } from './pyjson';
 import { type IdReport } from './compound-ids';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
 import { differsMessage, r6, type Match } from './ms-reports';
-import { reportItems, isProtiatedReport } from './spectra';
+import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
 import type { SiLabels } from './labels';
 
 type Json = Record<string, unknown>;
@@ -629,7 +629,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const rid = idOf(r, i), text = textOf(r, i);
       if (!text.trim()) return;
       const label = r.label ? ` (${r.label})` : '';
-      if (r.nucleus === '13C') {
+      // (the leading isotope of the nucleus field, so 13C{1H} is 13C)
+      if (leadingIsotope(String(r.nucleus ?? '')) === '13C') {
         const n = nmr.carbonSignalCount(text);
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
@@ -639,7 +640,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
       }
-      if (r.nucleus === '1H') {
+      if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
         const total = nmr.protonCount(text);
         if (total && Math.abs(total - facts.hTotal) > 0.05) {
           let note = '';
@@ -665,19 +666,20 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const assumed = isProtiatedReport(nucleus, text) ? null : nmr.solventAssumption(text);
     const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(nucleus);
     if (assumed) out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
-    if (!solvent || (nucleus !== '1H' && nucleus !== '13C')) return;
+    const iso = leadingIsotope(nucleus);
+    if (!solvent || (iso !== '1H' && iso !== '13C')) return;
     for (const p of nmr.peaks(text)) {
       if (p.end !== null) continue;
       const mult = nmr.multiplicity(p), singlet = mult === 's' || mult === 'br s';
-      const what = nmr.impurityMatch(solvent, nucleus, p.shift, singlet, table, tolH, tolC);
-      if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${nucleus === '1H' ? ' (s)' : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
+      const what = nmr.impurityMatch(solvent, iso, p.shift, singlet, table, tolH, tolC);
+      if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${iso === '1H' ? ' (s)' : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
     }
   });
 
   // 4b. large ¹H coupling constants (H–F and H–P can be that large)
   const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
-    if (r.nucleus !== '1H') return;
+    if (leadingIsotope(String(r.nucleus ?? '')) !== '1H') return;
     const large = nmr.couplings(textOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
@@ -712,13 +714,15 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // 7. NMR frequencies (¹³C ≈ ¹H × 0.2515: 400 → 101 MHz)
-  const hFreqs = reports.flatMap((r, i) => (r.nucleus === '1H' ? [nmr.frequency(textOf(r, i))] : [])).filter((x): x is number => !!x);
+  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [nmr.frequency(textOf(r, i))] : [])).filter((x): x is number => !!x);
   if (hFreqs.length) {
     reports.forEach((r, i) => {
       const n = String(r.nucleus ?? ''), text = textOf(r, i);
       const f = nmr.frequency(text);
-      if (!(n in NMR_RATIOS) || !f) return;
-      const expected = hFreqs.map((h) => h * NMR_RATIOS[n]);
+      // (the leading isotope: 13C{1H} is 13C)
+      const iso = leadingIsotope(n) in NMR_RATIOS ? leadingIsotope(n) : n;
+      if (!(iso in NMR_RATIOS) || !f) return;
+      const expected = hFreqs.map((h) => h * NMR_RATIOS[iso]);
       if (expected.every((e) => Math.abs(f - e) / e > 0.03)) {
         const hs = [...new Set(hFreqs)].sort((a, b) => a - b), es = [...new Set(expected)].sort((a, b) => a - b);
         out.push(w('frequency', 'nmr', `${nucleusLabel(n)} NMR at ${pyG(f)} MHz doesn't match ¹H at ${hs.map(pyG).join(', ')} MHz (expected ≈ ${es.map((e) => e.toFixed(0)).join(', ')} MHz).`, `frequency:${idOf(r, i)}`, later(text, hFreqs.map(pyF))));

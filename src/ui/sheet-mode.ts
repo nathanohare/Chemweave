@@ -90,6 +90,7 @@ import { SheetCanRun, SHEET_REASONS, structureColumns, CAN_RUN_CHECKS } from '..
 import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
+import { COPY_MARK } from '../io/table-clip';
 
 
 /** The most SMILES strings drawn from one paste. */
@@ -149,8 +150,6 @@ export interface SheetModeHost {
 
 const OWN_KIND = 'chem-illustrator-cells';
 
-/** The attribute of the HTML table a copy puts on the clipboard that names the copy (a browser keeps no format of our own to say it). */
-export const COPY_MARK = 'data-cw-copy';
 let copyCount = 0;
 
 const n2 = (x: number): number => Math.round(x * 100) / 100;
@@ -264,6 +263,7 @@ export class SheetMode {
       dropDown: (r, c, at) => this.validation.dropDown(r, c, at),
       invalid: (rule, text) => this.validation.alert(rule, text),
       typed: (r, c, text) => void this.typedStructure(r, c, text),
+      cancelCopy: (cutOnly) => { if (!cutOnly || this.clip?.cut) this.clip = null; },
     });
     chem.onAnswers = () => {
       const wb = this.book;
@@ -881,8 +881,10 @@ export class SheetMode {
       case 'cut': if (this.charts.chart || v.selectedObject) this.host.flash('Cut works on cells. Use Copy for a picture of this, or Delete to remove it.'); else void this.copy(true); break;
       case 'paste': void this.paste(null); break;
       case 'clear-contents': v.clearSelection(); break;
-      case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); break;
-      case 'clear-formats': this.edit('Clear Formats', (s) => s.clear(v.sel.range, 'formats')); break;
+      // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
+      // (as in Excel, an edit ends a pending Cut)
+      case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); this.endCut(); break;
+      case 'clear-formats': this.edit('Clear Formats', (s) => s.clear(v.sel.range, 'formats')); this.endCut(); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
       case 'edit-note': this.notes.edit(); break;
@@ -1400,6 +1402,15 @@ export class SheetMode {
     ]);
   }
 
+  /** Ends a pending Cut (its marching ants go). */
+  private endCut(): void {
+    if (!this.clip?.cut) return;
+    this.clip = null; this.view.copied = null; this.view.render();
+  }
+
+  /** A column delete waits for substructure matches: a second one meanwhile is not made. */
+  private deleteWaiting = false;
+
   private wholeRows(R: Range): boolean { return R.c1 === 0 && R.c2 >= MAX_COLS - 1; }
   private wholeCols(R: Range): boolean { return R.r1 === 0 && R.r2 >= MAX_ROWS - 1; }
 
@@ -1424,7 +1435,33 @@ export class SheetMode {
     if (!kind) { const b = this.ribbon.querySelector('[data-sh=delete]')!.getBoundingClientRect(); this.deleteMenu(b.left, b.bottom + 2); return; }
     const s = v.sheet!;
     const n = deleteCount(R, kind, kind === 'row' ? s.lastRow : s.lastCol);
-    this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
+    const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
+    // a filtered column going shows the rows the other conditions let through: when a condition's
+    // column is among those deleted, the matches of the substructure conditions left are found
+    // first, so a row that fails one is not shown as unknown
+    const inR = (c: number) => c >= R.c1 && c < R.c1 + n;
+    const conds = kind === 'col' && s.filter ? Object.entries(s.filter.conditions) : [];
+    const subs = conds.some(([c]) => inR(Number(c))) ? conds.filter(([c, cond]) => cond.kind === 'substructure' && !inR(Number(c))) : [];
+    if (!subs.length) { run(); return; }
+    if (this.deleteWaiting) return;
+    const rows = s.filterRows();
+    this.book?.recalc();
+    if (rows) for (const [c, cond] of subs) for (let r = rows.r1; r <= rows.r2; r++) s.passes(r, Number(c), cond);
+    if (!this.chem.busy) { run(); return; }
+    const wb = this.book!;
+    const mark = wb.historyMark;
+    this.deleteWaiting = true;
+    this.host.flash('Finding which rows match…', 60000);
+    void (async () => {
+      try { await this.chem.settled(); } finally { this.deleteWaiting = false; }
+      this.host.flash('', 0);
+      // anything changed meanwhile (an edit, Undo, another sheet or selection): the delete is not made
+      const now = wb.historyMark, sel = this.view.sel.range;
+      if (this.book !== wb || this.view.sheet !== s || now[0] !== mark[0] || now[1] !== mark[1]
+        || sel.r1 !== R.r1 || sel.c1 !== R.c1 || sel.r2 !== R.r2 || sel.c2 !== R.c2) return;
+      wb.recalc();
+      run();
+    })();
   }
 
   private hide(kind: 'row' | 'col', hide: boolean): void {
@@ -1539,10 +1576,22 @@ export class SheetMode {
       const rows = s.filterRows()!;
       return { data: { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 }, header: s.filter.range.r1 };
     }
+    const own = s.tableAt(r, c);
+    if (own && R.r1 === R.r2 && R.c1 === R.c2) {
+      const r1 = own.header ? own.range.r1 + 1 : own.range.r1;
+      // (only as far as its last record with something in it: a table formatted far past its records,
+      // even to the foot of the sheet, has only blank rows below them, which stay where they are)
+      const used = s.clipToValues({ r1, c1: own.range.c1, r2: own.totals ? own.range.r2 - 1 : own.range.r2, c2: own.range.c2 });
+      if (!used) return null;
+      return { data: { r1, c1: own.range.c1, r2: used.r2, c2: own.range.c2 }, header: own.header ? own.range.r1 : null };
+    }
     // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
-    const region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
+    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
     if (!region || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
-    const head = this.hasHeader(s, region);
+    if (own && own.totals && region.r2 === own.range.r2 && region.r1 < own.range.r2 && region.c1 >= own.range.c1 && region.c2 <= own.range.c2) {
+      region = { ...region, r2: region.r2 - 1 };
+    }
+    const head = own && region.r1 === own.range.r1 && region.c1 >= own.range.c1 && region.c2 <= own.range.c2 ? !!own.header : this.hasHeader(s, region);
     return { data: { ...region, r1: head ? region.r1 + 1 : region.r1 }, header: head ? region.r1 : null };
   }
 
@@ -2292,7 +2341,14 @@ export class SheetMode {
     const side = areas.every((a) => a.r1 === areas[0].r1 && a.r2 === areas[0].r2);
     const stack = areas.every((a) => a.c1 === areas[0].c1 && a.c2 === areas[0].c2);
     if (areas.length > 1 && (!side && !stack || cut)) { this.host.flash(cut && (side || stack) ? 'Cut cannot be used on multiple selected ranges at once.' : 'This command cannot be used on multiple ranges that do not align.'); return; }
-    const sel = { r1: Math.min(...areas.map((a) => a.r1)), c1: Math.min(...areas.map((a) => a.c1)), r2: Math.max(...areas.map((a) => a.r2)), c2: Math.max(...areas.map((a) => a.c2)) };
+    const sel = { r1: areas[0].r1, c1: areas[0].c1, r2: areas[0].r2, c2: areas[0].c2 };
+    for (let i = 1; i < areas.length; i++) {
+      const a = areas[i];
+      if (a.r1 < sel.r1) sel.r1 = a.r1;
+      if (a.c1 < sel.c1) sel.c1 = a.c1;
+      if (a.r2 > sel.r2) sel.r2 = a.r2;
+      if (a.c2 > sel.c2) sel.c2 = a.c2;
+    }
     // (one block is copied as selected, blank cells included, as Excel copies it, with whole columns,
     // rows and huge selections only as far as the cells in use; of several, only a whole column or
     // row stops there, so an empty area is still an area)
@@ -2315,9 +2371,22 @@ export class SheetMode {
     if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > MAX_PASTE_CELLS) { this.host.flash('That is too many cells to copy at once.'); return; }
     // the rows and columns copied: those in a block selected and shown (hidden rows and columns, such as the rows a filter hides,
     // are left out of the text and the HTML table, and of the cells pasted back here)
-    const rowList: number[] = [], colList: number[] = [];
-    for (let r = R.r1; r <= R.r2; r++) if (!s.hiddenRows.has(r) && areas.some((a) => r >= a.r1 && r <= a.r2)) rowList.push(r);
-    for (let c = R.c1; c <= R.c2; c++) if (!s.hiddenCols.has(c) && areas.some((a) => c >= a.c1 && c <= a.c2)) colList.push(c);
+    const picked = (intervals: [number, number][], lo: number, hi: number, hidden: { has(k: number): boolean }): number[] => {
+      intervals.sort((a, b) => a[0] - b[0]);
+      const out: number[] = [];
+      let cur = lo;
+      for (const [a, b] of intervals) {
+        if (b < cur) continue;
+        const start = Math.max(cur, a);
+        const end = Math.min(hi, b);
+        for (let i = start; i <= end; i++) if (!hidden.has(i)) out.push(i);
+        cur = end + 1;
+        if (cur > hi) break;
+      }
+      return out;
+    };
+    const rowList = picked(areas.map((a) => [a.r1, a.r2]), R.r1, R.r2, s.hiddenRows);
+    const colList = picked(areas.map((a) => [a.c1, a.c2]), R.c1, R.c2, s.hiddenCols);
     if (!rowList.length || !colList.length) { this.host.flash('Every row or column selected is hidden, so there is nothing to copy.'); return; }
     for (const r of rowList) for (const c of colList) {
       const failure = s.chemistryFailureAt(keyOf(r, c));
@@ -2515,7 +2584,9 @@ export class SheetMode {
     let fromClip = false;
     // the copy made here: the clipboard's own cells are the very ones put there (when it has them), or, where it can't hold them,
     // its text is the same; text another program put there is never taken for a cut or copy made here
-    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id : got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip.text));
+    // (the mark of a copy made here can survive in a table changed in another program and copied back: its text must be the same too)
+    const sameText = got.text !== undefined && normalizeEol(got.text) === normalizeEol(this.clip?.text ?? '');
+    const ours = this.clip && !got.foreign && (got.own !== undefined ? got.own === this.clip.own : got.copyId !== undefined ? got.copyId === this.clip.id && sameText : sameText);
     if (this.clip && ours) {
       block = this.clip.block;
       fromClip = true;

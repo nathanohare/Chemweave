@@ -31,7 +31,15 @@ export function cfbClass(b: Uint8Array): string | null {
   return read(b, 'class') as string | null;
 }
 
-function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uint8Array> | string | null {
+/**
+ * The top folder's stream names, each with its first bytes (as many as `heads` says for its name) when named in `heads` (the
+ * others empty): a look at a file's markers that copies none of its pictures or text. Throws when the file can't be read.
+ */
+export function cfbPeek(b: Uint8Array, heads: Readonly<Record<string, number>>): Map<string, Uint8Array> {
+  return read(b, 'streams', heads) as Map<string, Uint8Array>;
+}
+
+function read(b: Uint8Array, want: 'streams' | 'all' | 'class', peek?: Readonly<Record<string, number>>): Map<string, Uint8Array> | string | null {
   if (!isCfb(b)) throw new Error('Not a compound file');
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const u32 = (at: number) => (at + 4 <= b.length ? dv.getUint32(at, true) : END);
@@ -71,12 +79,15 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uin
   }
 
   /** A chain of sectors joined up (stopping at a loop or the file's end). */
-  const chain = (start: number, table: number[], read: (n: number) => Uint8Array): Uint8Array => {
+  const chain = (start: number, table: number[], read: (n: number) => Uint8Array, most = Infinity): Uint8Array => {
     const parts: Uint8Array[] = [];
     const seen = new Set<number>();
-    for (let s = start; s !== END && s !== FREE && s < table.length && !seen.has(s); s = table[s]) {
+    let have = 0;
+    for (let s = start; s !== END && s !== FREE && s < table.length && !seen.has(s) && have < most; s = table[s]) {
       seen.add(s);
-      parts.push(read(s));
+      const part = read(s);
+      have += part.length;
+      parts.push(part);
     }
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
@@ -105,12 +116,19 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uin
   const miniFat: number[] = [];
   const mf = chain(u32(0x3c), fat, sector);
   for (let i = 0; i + 4 <= mf.length; i += 4) miniFat.push(new DataView(mf.buffer, mf.byteOffset + i, 4).getUint32(0, true));
-  const mini = root ? chain(root.start, fat, sector) : new Uint8Array(0);
+  // (joined up when a stream in it is wanted: a look at a file's markers in its big streams has no use for it)
+  let miniStream: Uint8Array | null = null;
+  const mini = () => (miniStream ??= root ? chain(root.start, fat, sector) : new Uint8Array(0));
 
   const out = new Map<string, Uint8Array>();
-  const stream = (e: Entry) => (e.size < cutoff
-    ? chain(e.start, miniFat, (n) => mini.subarray(n * miniSize, (n + 1) * miniSize))
-    : chain(e.start, fat, sector)).subarray(0, e.size);
+  const stream = (e: Entry) => {
+    // (a look at the start of a stream: only the sectors that hold it are joined up, and the others' streams are left empty)
+    const most = peek ? (Object.hasOwn(peek, e.name) ? peek[e.name] : 0) : Infinity;
+    if (most === 0) return new Uint8Array(0);
+    return (e.size < cutoff
+      ? chain(e.start, miniFat, (n) => mini().subarray(n * miniSize, (n + 1) * miniSize), most)
+      : chain(e.start, fat, sector, most)).subarray(0, Math.min(e.size, most));
+  };
   // the folder tree: each storage's entries hang off its child as a tree of siblings (left and
   // right); a damaged file can point back at an entry already seen, which is read only once
   const seen = new Set<number>(root ? [entries.indexOf(root)] : []);

@@ -91,11 +91,11 @@ export function pageTotalOf(pages: string[] | undefined, pageCount: number | und
   return Math.max(1, pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0);
 }
 
-export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'>, num: string, pages: number, pageOf?: (para: number) => string, cache?: { marks?: Map<string, number>; texts?: string[] }, para = 0): string {
+export function hfFieldText(o: FieldObj, t: Pick<DocText, 'runs' | 'paras' | 'props'> & Partial<Pick<DocText, 'objects'>>, num: string, pages: number, pageOf?: (para: number) => string, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }, para = 0): string {
   if (o.code === 'page') return num;
   if (o.code === 'numpages') return String(Number.isFinite(pages) ? Math.max(1, pages) : 1);
   // (`para`: the first paragraph on the page, which the header stands above, for "above" or "below")
-  return fieldText(o, { runs: t.runs, paras: t.paras, props: t.props }, para, pageOf ?? (() => num), pages, cache);
+  return fieldText(o, { runs: t.runs, paras: t.paras, objects: t.objects, props: t.props }, para, pageOf ?? (() => num), pages, cache);
 }
 
 /**

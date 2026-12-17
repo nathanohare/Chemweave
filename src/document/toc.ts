@@ -9,7 +9,7 @@ import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
 import { fitParas, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
 import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
-import { SEQ_HIDDEN_TEXT } from './fields';
+import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { parseRev } from './revisions';
 
 export interface TocEntry {
@@ -25,6 +25,9 @@ export interface TocEntry {
 /** What the contents show when there are no headings yet (on screen and in the PDF only). */
 export const EMPTY_TOC = 'Table of contents: no headings yet. Give paragraphs the Heading 1, 2 or 3 style and they appear here.';
 
+/** Is there anything to see in this text? Not when it is only spaces and format characters (zero width spaces and joiners, a word joiner, a soft hyphen, direction marks). */
+const anythingShown = (s: string): boolean => s.replace(/[\p{Cf}\s]/gu, '') !== '';
+
 /** The headings down to `levels` (1 to 3) deep, in order, as plain text. */
 export function tocEntries(t: DocText, levels = 3): TocEntry[] {
   const runs = splitParagraphs(t.runs);
@@ -37,7 +40,7 @@ export function tocEntries(t: DocText, levels = 3): TocEntry[] {
     // figures and fields in a heading are left out, and so is text marked deleted (the heading as
     // it will read, as Word's update has it); a line break is a space
     const text = (runs[p] ?? []).filter((r) => r.obj === undefined && parseRev(r.rev)?.kind !== 'del').map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
-    if (!text) return;
+    if (!anythingShown(text)) return;
     // a numbered heading's number comes too
     const num = ps.list === 'number' ? (lists ??= listInfo(paras))[p]?.marker : null;
     out.push({ level, text, para: p, ...(num ? { num } : {}) });
@@ -167,9 +170,10 @@ export function tofEntries(t: DocText, name: string, shown: Map<number, string> 
     });
     if (!seq) return;
     // fields show what they show in the text; figures in the paragraph are left out
-    const text = pr.map((r) => (r.obj === undefined ? r.text : (shown.get(r.obj!) ?? '').repeat(r.text.length))).join('').split(SEQ_HIDDEN_TEXT).join('').replace(/\s+/g, ' ').trim();
-    // (a paragraph of nothing but zero width characters, as a hidden caption number leaves, is empty)
-    if (text && text.replace(/[\u200b-\u200d\ufeff]/g, '')) out.push({ level: 1, text, para: p });
+    const raw = pr.map((r) => (r.obj === undefined ? r.text : (shown.get(r.obj!) ?? '').repeat(r.text.length))).join('').split(SEQ_HIDDEN_TEXT).join('');
+    const text = raw.replace(/\s+/g, ' ').trim();
+    // (a paragraph of nothing but zero width characters, as a hidden caption number leaves, is empty, spaces between them too)
+    if (anythingShown(raw)) out.push({ level: 1, text, para: p });
   });
   return out;
 }

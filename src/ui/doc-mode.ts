@@ -48,7 +48,7 @@ import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
-import { compareMessage, documentStem } from '../document/compare-names';
+import { compareMessage, compareTitle } from '../document/compare-names';
 import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
@@ -206,7 +206,8 @@ export interface DocModeHost {
   /** The name put on tracked changes was changed (save settings). */
   reviewNameChanged?(): void;
   /** The documents open in tabs, by name (Review > Compare offers them). */
-  openDocuments?(): { name: string; t: DocText }[];
+  /** The documents open in tabs: `name` as the tab shows it (with its window's number), `file` the file's own name. */
+  openDocuments?(): { name: string; file?: string; t: DocText }[];
   /** Choose a document file (Word, RTF, OpenDocument or old Word) and read it (not opened in a tab); what the reader had to say about it comes with it. */
   pickDocument?(): Promise<{ name: string; t: DocText; warnings?: string[] } | null>;
   /** Show a document made here (Compare's result) in a new tab, unsaved. */
@@ -6319,8 +6320,7 @@ export class DocumentMode {
     if (a.t === b.t) { this.host.flash('Choose two different documents to compare.'); return; }
     const opts = { author: got.who.trim() || 'Revised', level: got.level === 'char' ? 'char' as const : 'word' as const };
     const { doc, changes } = combine ? combineDocuments(a.t, b.t, opts) : compareDocuments(a.t, b.t, opts);
-    const stem = documentStem;
-    this.host.showDocument?.(doc, combine ? `Combined ${stem(a.name)}` : `Compared ${stem(b.name)}`);
+    this.host.showDocument?.(doc, compareTitle(combine, a, b));
     this.host.flash(compareMessage(changes, readNotes), readNotes.some((d) => d.warnings?.length) ? 12000 : 7000);
   }
 

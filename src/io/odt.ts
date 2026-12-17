@@ -6,7 +6,7 @@
 // styles.xml, with the master page's headers and footers. The page number and page count stay live fields; what ODT can't hold of ours (other fields, citations) is saved as the text it shows.
 
 import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
-import { placeholderPicture } from './picture-placeholder';
+import { pictureScale, placeholderPicture } from './picture-placeholder';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { xmlPart } from './xml';
 import * as rt from '../richtext';
@@ -24,7 +24,7 @@ import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, style
 import { docCellAlign } from '../document/doc-layout';
 import { bodyEmpty, bodyFromZones, pageTotalOf, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
+import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf } from './min-max';
@@ -206,6 +206,8 @@ class OdtReader {
     // (styles.xml is optional too: a damaged one, an unclosed comment or an entity, costs the styles, page and headers, not the text)
     let stylesDoc: Document | null = null;
     try { stylesDoc = parse('styles.xml'); } catch { this.warnings.add(DAMAGED_STYLES); }
+    // (one that fails to parse is no document: the same said)
+    if (!stylesDoc && this.part('styles.xml')) this.warnings.add(DAMAGED_STYLES);
     for (const d of [stylesDoc, content]) if (d) this.readStyles(d);
     if (stylesDoc) this.readPage(stylesDoc, this.startMaster(stylesDoc, content, body));
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
@@ -500,7 +502,7 @@ class OdtReader {
     if (room) { this.flatLevel++; this.depth = MAX_DEPTH / 2; }
     try {
       // (found by walking down with a list of what is left, not by calling itself: preorder, so in the order of the text)
-      const todo: Element[] = [...els].reverse();
+      const todo: Element[] = els.filter((e) => e.namespaceURI !== NS.draw || e.localName === 'frame').reverse();
       for (let el = todo.pop(); el; el = todo.pop()) {
         const name = el.localName;
         if (name === 'p' || name === 'h') { this.paragraph(el, ctx, into); continue; }
@@ -800,10 +802,11 @@ class OdtReader {
       // (spans in spans past the limit: all their text at the look of the last level, found without going down level by level)
       this.warnings.add(NESTED_LIST);
       // (its tabs and line breaks are runs of their own, as inlineIn makes them)
-      let text = '';
-      const flush = () => { if (text) out.push({ ...look, ...(link ? { link } : {}), text }); text = ''; };
-      for (const part of bodyText(el)) {
-        if (part === '\t') { flush(); out.push({ ...look, ...(link ? { link } : {}), text: '\t' }); } else if (part === '\n') { flush(); out.push({ ...look, text: '\n' }); } else text += part;
+      let text = '', textLink: string | undefined;
+      const flush = () => { if (text) out.push({ ...look, ...(textLink ? { link: textLink } : {}), text }); text = ''; };
+      // (a link in them goes on the words inside it, as at shallower levels)
+      for (const [part, at] of bodyText(el, link)) {
+        if (part === '\t') { flush(); out.push({ ...look, ...(at ? { link: at } : {}), text: '\t' }); } else if (part === '\n') { flush(); out.push({ ...look, text: '\n' }); } else { if (text && at !== textLink) flush(); textLink = at; text += part; }
       }
       flush();
       return;
@@ -1168,22 +1171,24 @@ const LONG_OBJECT_TABLE_NOTE = 'Tables repeating too many pictures or other obje
 const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
 
 /** An element's own text, found without going down level by level, leaving out what a note, annotation, frame or tracked deletion in it holds. */
-function bodyText(el: Element): string[] {
-  const out: string[] = [];
-  const todo: Node[] = [el];
-  for (let n = todo.pop(); n; n = todo.pop()) {
-    if (n.nodeType === 3) { out.push((n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ')); continue; }
+function bodyText(el: Element, inherited?: string): [string, string | undefined][] {
+  const out: [string, string | undefined][] = [];
+  const todo: [Node, string | undefined][] = [[el, inherited]];
+  for (let it = todo.pop(); it; it = todo.pop()) {
+    const [n, link] = it;
+    if (n.nodeType === 3) { out.push([(n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' '), link]); continue; }
     if (n.nodeType !== 1) continue;
     const e = n as Element;
     const name = e.localName;
     if (n !== el && (name === 'note' || name === 'annotation' || name === 'frame' || name === 'deletion')) continue;
     // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)
     if (e.namespaceURI === NS.text) {
-      if (name === 'tab') { out.push('\t'); continue; }
-      if (name === 's') { out.push(' '.repeat(Math.min(1000, Math.max(1, Number(attr(e, 'text', 'c') ?? '1'))))); continue; }
-      if (name === 'line-break') { out.push('\n'); continue; }
+      if (name === 'tab') { out.push(['\t', link]); continue; }
+      if (name === 's') { out.push([' '.repeat(Math.min(1000, Math.max(1, Number(attr(e, 'text', 'c') ?? '1')))), link]); continue; }
+      if (name === 'line-break') { out.push(['\n', link]); continue; }
     }
-    for (let c = n.lastChild; c; c = c.previousSibling) todo.push(c);
+    const here = name === 'a' && e.namespaceURI === NS.text ? attr(e, 'xlink', 'href') ?? undefined : link;
+    for (let c = n.lastChild; c; c = c.previousSibling) todo.push([c, here]);
   }
   return out;
 }
@@ -1263,7 +1268,7 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
   try {
     files = unzipPackage(bytes);
   } catch (e) {
-    throw e instanceof ZipTooBigError ? e : new Error('This is not an OpenDocument text (or it is damaged).');
+    throw e instanceof PackageError ? e : new Error('This is not an OpenDocument text (or it is damaged).');
   }
   if (files['META-INF/manifest.xml'] && /encryption-data/.test(strFromU8(files['META-INF/manifest.xml']))) {
     throw new Error('This document is protected with a password. Open it in LibreOffice, take the password off, and save it again.');
@@ -1375,6 +1380,8 @@ class ListState {
 }
 
 class OdtWriter {
+  /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
+  private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   /** The bookmark names written so far: a name is in the file once (ODF 1.3 Part 3, 6.2.1: text:name of text:bookmark names it, so two with one name would be one). */
   private markNames = new Set<string>();
 
@@ -1539,15 +1546,17 @@ class OdtWriter {
       return this.image(bytes, ext, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt, r.link);
     }
     // (a turned or flipped drawing goes upright: said so)
-    if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
+    if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
       // (a drawing that can't be drawn is a gray box with the note below, never an aborted save)
       let pic: Awaited<ReturnType<NonNullable<OdtDeps['picture']>>> = null;
       try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame); } catch { pic = null; }
       // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
       if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
-      if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt, r.link);
+      if (pic) return this.image(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale), o.alt, r.link);
     }
+    // (a figure with nothing in it yet: nothing to show and nothing left out, so no note)
+    if (o.kind === 'drawing' && emptyContents(o.contents)) return '';
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });
     // a bibliography in a line with other text, a table cell or a note: its entries on lines of their own (a paragraph of its own is written by body(), an entry to a paragraph)
     if (o.kind === 'bib') return (await this.bibEntries(r)).join('<text:line-break/>');
@@ -1635,7 +1644,7 @@ class OdtWriter {
     for (const r of runs) {
       if (r.obj === undefined) { text.push(r); continue; }
       const o = this.t.objects[r.obj];
-      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: fieldText(o, this.t, 0) });
+      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: fieldText(o, this.t, 0, undefined, this.pageTotal, this.fieldCache) });
       else this.deps.warn?.(ODT_CAPTION_NOTE);
     }
     let out = '';

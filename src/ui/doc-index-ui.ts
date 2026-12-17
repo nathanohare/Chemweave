@@ -115,7 +115,11 @@ export class DocIndexUI {
     if (o.type === 'drop') {
       // (a blank line is a blank entry, as Word's list can have one; the blank lines at the end are only a typed Enter)
       const lines = got.items.split('\n').map((x) => x.trim());
+      // (the blank entries the field already had at its end stay, and the one it had selected; a typed Enter adds no more)
+      let had = 0;
+      for (let i = (o.items ?? []).length - 1; i >= 0 && !(o.items ?? [])[i]; i--) had++;
       while (lines.length && !lines[lines.length - 1]) lines.pop();
+      for (let i = 0; i < had; i++) lines.push('');
       out.items = lines.slice(0, 25);
       if (o.value !== undefined && out.items.includes(o.value)) out.value = o.value;
     }

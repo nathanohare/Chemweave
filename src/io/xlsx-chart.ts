@@ -275,7 +275,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
     }
     case 'line': case 'area':
       plot = `<c:${c.kind}Chart>${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${c.kind === 'line' ? v('marker', true) : ''}${ax}</c:${c.kind}Chart>` +
-        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.kind === 'area' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
+        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.kind === 'area' || c.kind === 'line' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
       break;
     case 'radar':
       plot = `<c:radarChart>${v('radarStyle', c.filled ? 'filled' : 'marker')}${v('varyColors', false)}${all('radar')}${ax}</c:radarChart>` +

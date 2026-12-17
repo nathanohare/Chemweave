@@ -261,7 +261,7 @@ const shapeDrawing = (wsp: string) => `<w:p><w:r><w:drawing><wp:anchor distT="0"
   + `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">${wsp}</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>`;
 const textboxes = (d: DocText) => Object.values(d.objects).filter((o): o is Extract<DocObject, { kind: 'textbox' }> => o.kind === 'textbox');
 const SHAPES_NOTE = 'SmartArt and drawn shapes were left out.';
-const FILLS_NOTE = 'Some Word shapes had a fill that could not be read, so they came in unfilled or white.';
+const FILLS_NOTE = 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled or white.';
 const PATHS_NOTE = 'Some Word shapes have more detail than can be kept here, so part of their outline was left out.';
 
 describe('DOCX reader ▸ a closed Word freeform past the point limit is cut but stays closed and filled', () => {
@@ -424,7 +424,7 @@ describe('PowerPoint reader ▸ a shape or picture with a coordinate that is not
     const data: DeckData = { size: deck.size, master: deck.master, slides: deck.slides.map((s, i) => ({ id: i + 1, layout: s.layout, doc: deck.docOf(i), notes: s.notes })) };
     return unzipSync(await writePptx(data, opts));
   }
-  const BOX_NOTE = 'Some shapes and pictures had a position or size that could not be read, and were put in a default place and size.';
+  const BOX_NOTE = 'Some slide items had a position or size that could not be read, so a default was used.';
   const kinds = (files: Record<string, Uint8Array>) => readPptx(zipSync(files)).slides[1].contents.shapes.map((s) => s.kind).sort();
   const patched = (files: Record<string, Uint8Array>, from: string, to: string) => {
     const xml = partOf(files, 'ppt/slides/slide2.xml');
@@ -691,10 +691,10 @@ describe('Word table prints ▸ cell prints that are not rows of strings, or a c
     expect(wordChangedCells(stored, good, tbl)).toEqual([[false]]);
     for (const bad of [[null], [{ length: 1 }], [[1]], 'text', [['x'], null]]) expect(wordChangedCells(stored, bad as never, tbl)).toBeNull();
   });
-  it('a row holds at most 1000 grid columns however many a crafted span claims', async () => {
+  it('a row holds at most 1024 grid columns (what a table made here holds) however many a crafted span claims', async () => {
     const { wordCellPrints } = await import('../src/io/native-print');
     const rows = wordCellPrints(table(cell(1000000) + cell(1000000) + cell(1000000)));
-    expect(rows[0].length).toBeLessThanOrEqual(1000);
+    expect(rows[0].length).toBeLessThanOrEqual(1024);
   });
 });
 
@@ -719,7 +719,7 @@ describe('DOCX reader ▸ a table with content controls keeps its look in the ce
 });
 
 describe('PowerPoint reader ▸ a group whose place or size is missing or no length still flips and turns about its children, and says so', () => {
-  const BOX_NOTE = 'Some shapes and pictures had a position or size that could not be read, and were put in a default place and size.';
+  const BOX_NOTE = 'Some slide items had a position or size that could not be read, so a default was used.';
   const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
   const group = '<a:xfrm><a:off x="1270000" y="1270000"/><a:ext cx="3810000" cy="1270000"/><a:chOff x="1270000" y="1270000"/><a:chExt cx="3810000" cy="1270000"/></a:xfrm>';
   async function made(): Promise<{ files: Record<string, Uint8Array>; xml: string }> {
@@ -766,7 +766,7 @@ describe('PowerPoint reader ▸ a group whose place or size is missing or no len
 });
 
 describe('PowerPoint reader ▸ a shape with an a:xfrm lacking its place or its size, and a layout placeholder with a bad box, are kept and said', () => {
-  const BOX_NOTE = 'Some shapes and pictures had a position or size that could not be read, and were put in a default place and size.';
+  const BOX_NOTE = 'Some slide items had a position or size that could not be read, so a default was used.';
   const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
   const build = async (add: (d: Doc) => void) => {
     const host = new Doc();

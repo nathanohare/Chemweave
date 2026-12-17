@@ -6,7 +6,7 @@ import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { fromDataUrl, showableSrc } from '../render/images';
-import { picturePart, pictureTypeOf } from '../io/picture-parts';
+import { picturePart, pictureTypeOf, dibAsBmp } from '../io/picture-parts';
 import { shapeDef } from '../render/picture-fx';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
@@ -292,12 +292,14 @@ export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mim
 
 /**
  * A picture file's bytes as a data: URL, its type by its name's extension (as the writer names
- * them: picture-parts.ts), else by its first bytes; null for what is no picture.
+ * them: picture-parts.ts), else as the file's content types give it (`declared`), else by its first
+ * bytes; null for what is no picture. A packed DIB (no file header) gets one, as a page shows no other.
  */
-export function bytesDataUrl(bytes: Uint8Array, name: string): string | null {
-  const mime = pictureTypeOf(name, bytes);
+export function bytesDataUrl(bytes: Uint8Array, name: string, declared?: string | null): string | null {
+  const mime = pictureTypeOf(name, bytes, declared);
   if (!mime) return null;
+  const file = mime === 'image/bmp' && !(bytes[0] === 0x42 && bytes[1] === 0x4d) ? dibAsBmp(bytes) ?? bytes : bytes;
   let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < file.length; i += 0x8000) bin += String.fromCharCode(...file.subarray(i, i + 0x8000));
   return `data:${mime};base64,${btoa(bin)}`;
 }

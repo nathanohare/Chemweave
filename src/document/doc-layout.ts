@@ -303,7 +303,9 @@ export function pageNumber(hf: HeaderFooter, index: number): string {
 
 /** The size a figure or picture is shown at: its own size (times its scale), made smaller to fit the width between the margins. */
 export function shownSize(own: { w: number; h: number }, scale: number, textW: number): { w: number; h: number } {
-  let w = own.w * scale, h = own.h * scale;
+  // (a scale that is no number above zero, as a damaged file may give, is none)
+  const k = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  let w = own.w * k, h = own.h * k;
   if (w > textW && w > 0) { h *= textW / w; w = textW; }
   return { w, h };
 }
@@ -1175,7 +1177,7 @@ export class DocLayouter {
     const out: PlacedHf[] = [];
     if (!pages.some((p) => p.hf.bodies)) return out;
     // (the bookmarks and paragraph texts fields look up, found once for all the pages)
-    const fieldCache: { marks?: Map<string, number>; texts?: string[] } = {};
+    const fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
     // a bookmark's page as the text's own fields have it (settled by layout's passes)
     const pageOfPara = (p: number) => this.tocPages[p] ?? '';
     for (const pg of pages) {

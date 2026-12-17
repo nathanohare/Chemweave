@@ -10,7 +10,7 @@ import { Workbook, CellStyle } from '../sheet/workbook';
 import { quoteSheets, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import { dateSerial } from '../sheet/dates';
-import { kids, kid, unzipPackage, ZipTooBigError } from './ooxml';
+import { kids, kid, unzipPackage, PackageError } from './ooxml';
 import { textInput } from './xlsx';
 import { readTyped } from '../sheet/values';
 import { DEFAULT_COL_W } from '../sheet/layout';
@@ -72,9 +72,9 @@ function bracketEnd(text: string, at: number): number {
   return -1;
 }
 
-/** A formula with `fn` applied to the parts outside text in quotes. */
+/** A formula with `fn` applied to the parts outside text in quotes and sheet names in single quotes ('TRUE()'!A1). */
 function outsideQuotes(f: string, fn: (t: string) => string): string {
-  return f.split(/("(?:[^"]|"")*")/).map((part, i) => (i % 2 ? part : fn(part))).join('');
+  return f.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((part, i) => (i % 2 ? part : fn(part))).join('');
 }
 
 /** One bracketed reference ("$Sheet2.$A$1:.B3", ".A1", "'My data'.C4") as Excel's ("Sheet2!$A$1:B3"). */
@@ -160,7 +160,7 @@ let spacesCut = 0;
 function paraText(el: Element, left: { n: number }): string {
   let s = '';
   for (let n = el.firstChild; n; n = n.nextSibling) {
-    if (n.nodeType === 3) { const t = n.nodeValue ?? ''; s += t; left.n = Math.max(0, left.n - t.length); }
+    if (n.nodeType === 3 || n.nodeType === 4) { const t = n.nodeValue ?? ''; s += t; left.n = Math.max(0, left.n - t.length); }
     else if (n.nodeType === 1) {
       const e = n as Element;
       // (text:c, the number of spaces: at least 1, and never past the 32,767 characters a cell
@@ -285,7 +285,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   try {
     files = unzipPackage(bytes);
   } catch (e) {
-    throw e instanceof ZipTooBigError ? e : new Error('This is not an OpenDocument spreadsheet (or it is damaged).');
+    throw e instanceof PackageError ? e : new Error('This is not an OpenDocument spreadsheet (or it is damaged).');
   }
   if (files['META-INF/manifest.xml'] && /encryption-data/.test(strFromU8(files['META-INF/manifest.xml']))) {
     throw new Error('This spreadsheet is protected with a password. Open it in LibreOffice, take the password off, and save it again.');
@@ -299,6 +299,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // (styles.xml is optional: a damaged one, an unclosed comment or an entity, costs the cells' looks, not the values)
   let stylesDoc: Document | null = null, stylesLost = false;
   try { stylesDoc = parse('styles.xml'); } catch { stylesLost = true; }
+  // (one that fails to parse is no document: the same said)
+  if (!stylesDoc && files['styles.xml']) stylesLost = true;
   const styles = readStyles([stylesDoc, content]);
   const tables = kids(sheet, 'table');
   if (!tables.length) throw new Error('This spreadsheet has no sheets.');

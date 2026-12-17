@@ -354,6 +354,8 @@ class DocxWriter {
   private wordUsed = new Set<string>();
   /** The number shown here on the list item being written (a body paragraph's; unset elsewhere). */
   private shownN: number | undefined;
+  /** What the fields' look-ups work out from the whole text, once for every field of a header or footer. */
+  private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   private get keptNumCount(): number { return this.t.kept?.numbering?.nums.length ?? 0; }
   private get keptAbsCount(): number { return this.t.kept?.numbering?.abs.length ?? 0; }
   /** The one list each kind of bulleted list (and each numbered list in table cells) shares. */
@@ -517,8 +519,16 @@ class DocxWriter {
       }
     };
     walk(objectsInText(t.runs));
+    // (a name a paragraph keeps as its own bookmark, one a link goes to, is not given to a caption's as well: a count before the number then, as rtf.ts has it)
+    const kept = new Set<string>();
+    for (const ps of t.paras ?? []) for (const m of ps.marks ?? []) kept.add(m.toLowerCase());
+    const refName = (id: number): string => {
+      let name = `_Ref${100000000 + id}`;
+      for (let k = 1; kept.has(name.toLowerCase()); k++) name = `_Ref${k}${100000000 + id}`;
+      return name;
+    };
     for (const o of Object.values(t.objects)) {
-      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, `_Ref${100000000 + o.target}`);
+      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, refName(o.target));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
     // (kept even when empty while citations are in the text, so they open again as citations)
@@ -532,7 +542,7 @@ class DocxWriter {
     for (const id of compoundSeqs(t)) {
       const o = t.objects[id];
       if (o?.kind !== 'seq' || !o.si || !Object.keys(o.si).length) continue;
-      const name = this.bookmarks.get(id) ?? `_Ref${100000000 + id}`;
+      const name = this.bookmarks.get(id) ?? refName(id);
       this.bookmarks.set(id, name);
       (this.model.siLinks ??= {})[name] = o.si;
     }
@@ -635,7 +645,7 @@ class DocxWriter {
     const pr = this.t.props ?? {};
     const kept = this.t.kept?.docProps;
     pkg.add('docProps/core.xml', corePropsXml(kept, { set: { title: pr.title || title || null, subject: pr.subject ?? null, creator: pr.author ?? null, keywords: pr.keywords ?? null, created: pr.created } }), DOCX_CT.core);
-    pkg.add('docProps/app.xml', appPropsXml(kept, '', { Company: pr.company ?? null }), DOCX_CT.app);
+    pkg.add('docProps/app.xml', appPropsXml(kept, '', { Company: pr.company ?? null, Manager: pr.manager }), DOCX_CT.app);
     // Zotero's document preferences (its style and settings) as custom document properties, with
     // other programs' data kept from the file read: custom XML (Chem4Word's structures written
     // afresh where they were changed here), custom properties and add-ins' settings
@@ -2143,9 +2153,15 @@ class DocxWriter {
     // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own; and each name once)
     const forms = new Set<string>();
     if (table && ps?.marks?.length) {
-      for (const row of table.rows) for (const cell of row) for (const r of cell.runs) {
-        const o = r.obj !== undefined ? this.t.objects[r.obj] : undefined;
+      // (those in a table inside a cell too)
+      const todo = table.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs)));
+      const walked = new Set<number>();
+      for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+        if (walked.has(id)) continue;
+        walked.add(id);
+        const o = this.t.objects[id];
         if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n)) forms.add(n); }
+        else for (const inner of innerObjects(o)) todo.push(inner);
       }
     }
     const seen = new Set<string>();
@@ -2429,9 +2445,15 @@ class DocxWriter {
       blockTo(ps[p]?.cc, runs.map((r) => r.obj));
       // what its fields show when saved (Word works them out again on each page)
       const showFields = (rs: TextRun[]) => {
-        for (const r of rs) {
-          const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
-          if (o?.kind === 'field' && !this.shown.has(r.obj!)) this.shown.set(r.obj!, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal));
+        // (those in a text box, and in a table inside a cell, too)
+        const todo = objectsInText(rs);
+        const walked = new Set<number>();
+        for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+          if (walked.has(id)) continue;
+          walked.add(id);
+          const o = t.objects[id];
+          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, undefined, this.fieldCache));
+          else for (const inner of innerObjects(o)) todo.push(inner);
         }
       };
       showFields(runs);

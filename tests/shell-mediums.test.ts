@@ -477,7 +477,7 @@ describe('Attach Descriptors keeps the signature of the structure it weighed', (
     const before = descriptorSig(doc, frag, plainMeasure(doc), [], false);
     const sigs: string[] = [];
     const attachDescriptors = runnable<(frags: Set<number>[]) => Promise<void>>(body('async function attachDescriptors('), 'attachDescriptors', {
-      chosenStructures: () => [frag], WHY: {}, flash: () => {}, chem: { ready: true }, sameDrawing: () => ({ left: () => false }),
+      chosenStructures: () => [frag], oneBySalt: (f: Set<number>[]) => f, saltFragment: () => frag, WHY: {}, flash: () => {}, chem: { ready: true }, sameDrawing: () => ({ left: () => false }),
       repeatGroups: () => [], newDescriptors: () => ['formula'], descriptorSig, descriptorName: async () => null, doc,
       // ethanol, C2H6O, weighed; the oxygen made a nitrogen before the answer comes back
       weighed: async () => { doc.edit('N', () => doc.updateAtom(o, { z: 7 })); return { r: { formula: 'C2H6O' } }; },
@@ -626,7 +626,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     { role: 'Product', name: 'B', atoms: [2], molblock: METHANE, formula: 'CH4', smiles: 'C' },
   ];
   const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
-    chem: { ready: true }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
+    chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
     reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
   });
   it('copies it as an RXN file', async () => {
@@ -645,7 +645,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     const copied: string[] = [], flashes: string[] = [];
     const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
     await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
-      chem: { ready: true }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
+      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
       reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
     })('smiles');
     expect(copied).toHaveLength(0);
