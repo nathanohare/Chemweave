@@ -595,7 +595,7 @@ describe('Check Figure for Journal ▸ "select the issue" says when structures a
     const body = src.slice(at, at + 1500);
     // (whether the issue touches something held: Lock Structures included, asked of the editor)
     expect(body).toContain('editor.touchesHeld(where)');
-    expect(body).toContain('That is in structures that are locked or hidden');
+    expect(body).toContain('That is locked or hidden');
     expect(body).toContain('That is part of a picture, chart or table');
   });
 });

@@ -26,6 +26,7 @@ import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { flagOwners } from '../chem/chiral-flag';
 import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
@@ -201,6 +202,8 @@ class CdxmlWriter {
   private placerMade: StereoPlacer | null = null;
   /** Fragment element each atom ends up in. */
   private fragOfAtom = new Map<number, Element>();
+  /** The fragment each chiral flag goes in, by the flag's id (flagFragment). */
+  private flagFrags: Map<number, Element> | null = null;
   /** Each table as written this time (its table, or the group holding its parts). */
   private tableEls = new Map<number, Element>();
   /** The ids a table's cell pages gave their structures before it was written again. */
@@ -2316,9 +2319,12 @@ class CdxmlWriter {
       // a radical's dot names its radical atom, as ChemDraw's does
       const radical = !owner && s.kind === 'symbol' && s.symbol === 'Electron' ? this.radicalOwner(s) : null;
       if (radical) g.appendChild(this.el('represent', { attribute: 'Radical', object: this.nodeId(radical.id) }));
-      // (a chiral flag stuck to its structure goes in that structure's fragment, as ChemDraw keeps it)
-      const flagHome = s.kind === 'symbol' && CHIRAL_FLAGS[s.symbol ?? ''] && s.pin?.on === 'atom' ? this.fragOfAtom.get(s.pin.ref[0]) ?? null : null;
-      const host = owner || radical ? this.fragOfAtom.get((owner ?? radical)!.id) ?? null : flagHome ?? (s.kind === 'symbol' ? this.nearestFragment(s) : null);
+      // (a chiral flag goes in the fragment of the structure it is the flag of, as ChemDraw keeps it: stuck to its
+      // structure, else the one the molfile gives it (flagOwners), never merely the nearest; one that is no structure's
+      // stays on the page)
+      const flag = s.kind === 'symbol' && !!CHIRAL_FLAGS[s.symbol ?? ''];
+      const flagHome = flag ? (s.pin?.on === 'atom' ? this.fragOfAtom.get(s.pin.ref[0]) : undefined) ?? this.flagFragment(s) : null;
+      const host = owner || radical ? this.fragOfAtom.get((owner ?? radical)!.id) ?? null : flag ? flagHome : s.kind === 'symbol' ? this.nearestFragment(s) : null;
       (host ?? this.page).appendChild(g);
     }
     this.changed = true;
@@ -2756,6 +2762,15 @@ class CdxmlWriter {
       if (d < bestD) { best = a; bestD = d; }
     }
     return best;
+  }
+
+  /** The fragment of the structure a chiral flag is the flag of (flagOwners, worked out once), else null. */
+  private flagFragment(s: Shape): Element | null {
+    if (!this.flagFrags) {
+      this.flagFrags = new Map();
+      for (const [k, f] of flagOwners(this.doc)) { const e = this.fragOfAtom.get(k); if (e) this.flagFrags.set(f.id, e); }
+    }
+    return this.flagFrags.get(s.id) ?? null;
   }
 
   private nearestFragment(s: Shape): Element | null {

@@ -40,6 +40,19 @@ export interface Picked {
  * can-run reason: Lock Structures never turns a command off, it only leaves structures out). */
 export const LOCKED_WHY = 'Structures are locked: click Lock Structures again to edit them.';
 
+/** Said when Clean Up Reaction left steps as they are because a structure, arrow or text of theirs is in a locked figure. */
+export const LOCKED_FIG_WHY = 'The steps with a structure, arrow or text in a locked figure were left as they are: unlock the figure to tidy them.';
+
+/**
+ * What a pasted reaction says once it is on the page, in one message so neither part replaces the other: what was left
+ * out or narrowed (`told`), and, under Lock Structures, that Clean Up Reaction was not applied. Null: nothing to say.
+ */
+export function pastedReactionNote(told: readonly string[], locked: boolean): string | null {
+  const lock = 'Lock Structures is on, so Clean Up Reaction was not applied.';
+  if (told.length) return `Pasted the reaction; ${told.join('; ')}.${locked ? ' ' + lock : ''}`;
+  return locked ? `Pasted the reaction as it came: ${lock}` : null;
+}
+
 /** Said when a copy finds nothing to take although something was asked for (a selection of only pictures that
  * can't be copied). Not a can-run reason: Copy and every Copy As command say `WHY.copySelect` with nothing selected. */
 export const NOTHING_TO_COPY = 'There is nothing to copy.';
