@@ -118,6 +118,25 @@ export function structureFlag(doc: Doc, atomIds: Iterable<number>): Shape | unde
   return flagOwners(doc).get(minOf(doc.fragmentOf(first)));
 }
 
+/**
+ * Remove every chiral flag of the structure made of these atoms, hidden ones too: the one it owns
+ * (flagOwners) and every flag stuck to one of its atoms. A hidden flag left behind would come back
+ * as the structure's flag when shown again (the maintainer's call: setting a flag replaces them all).
+ */
+export function removeStructureFlags(doc: Doc, atomIds: Iterable<number>): number {
+  const frag = new Set<number>();
+  for (const id of atomIds) if (doc.atoms.has(id)) for (const k of doc.fragmentOf(id)) frag.add(k);
+  if (!frag.size) return 0;
+  const gone = new Set<number>();
+  const own = structureFlag(doc, frag);
+  if (own) gone.add(own.id);
+  for (const s of doc.shapes.values()) {
+    if (isChiralFlag(s) && s.pin?.on === 'atom' && frag.has(s.pin.ref[0])) gone.add(s.id);
+  }
+  for (const id of gone) doc.removeShape(id);
+  return gone.size;
+}
+
 /** Each atom's structure's chiral flag (atoms of a structure without one are left out), with the structure's lowest atom id; `known`: flagOwners already worked out. */
 export function flagsByAtom(doc: Doc, atomIds: Iterable<number>, known?: Map<number, Shape>): Map<number, { flag: ChiralFlag; frag: number }> {
   const out = new Map<number, { flag: ChiralFlag; frag: number }>();

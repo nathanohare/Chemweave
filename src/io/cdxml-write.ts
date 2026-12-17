@@ -2323,7 +2323,8 @@ class CdxmlWriter {
       // structure, else the one the molfile gives it (flagOwners), never merely the nearest; one that is no structure's
       // stays on the page)
       const flag = s.kind === 'symbol' && !!CHIRAL_FLAGS[s.symbol ?? ''];
-      const flagHome = flag ? (s.pin?.on === 'atom' ? this.fragOfAtom.get(s.pin.ref[0]) : undefined) ?? this.flagFragment(s) : null;
+      // (a hidden flag is no structure's, as flagOwners has it, so it stays on the page: ChemDraw would show it)
+      const flagHome = flag ? s.hidden || s.ole?.hidden ? null : (s.pin?.on === 'atom' ? this.fragOfAtom.get(s.pin.ref[0]) : undefined) ?? this.flagFragment(s) : null;
       const host = owner || radical ? this.fragOfAtom.get((owner ?? radical)!.id) ?? null : flag ? flagHome : s.kind === 'symbol' ? this.nearestFragment(s) : null;
       (host ?? this.page).appendChild(g);
     }

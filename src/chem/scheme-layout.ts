@@ -11,7 +11,7 @@ import { isHidden } from '../live/visible';
 import { figureHeld } from '../editor/frames';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
-import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
+import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
 import { plainText } from '../richtext';
 import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../style';
 import type { ArrowTextSide, Caption } from '../model';
@@ -422,6 +422,15 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   const boxOf = (it: Item) => placed.get(it) ?? it.box;
   // (what a skipped step has is placed where it is already, so a step from it goes on from there, and it never moves)
   for (const it of fixed) placed.set(it, it.box);
+  // (a step that is not chosen stays as it is: the starting material of a chosen step that it ends at is already in its place,
+  // so a row that goes on from it is still known to start a new row, not pulled up beside it)
+  for (const s of laid) {
+    if (skipped.has(s) || mine.includes(s)) continue;
+    for (const ref of s.roles.products) {
+      const it = find(ref);
+      if (it && !placed.has(it) && steps.some((o) => o.roles.reactants.some((r) => find(r) === it))) placed.set(it, it.box);
+    }
+  }
   const move = (it: Item, d: Vec) => {
     if (fixed.has(it)) return;
     const old = plan.shifts.get(it.ref) ?? { x: 0, y: 0 };
@@ -504,6 +513,9 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     if (P.length && P.every((it) => fixed.has(it)) && anchor && R.every((it) => fixed.has(it))) {
       pinnedL = span(P).t1 - g;
       if (pinnedL < own.get(st)!) continue;
+      // (a product that lies off the arrow's line, further than a product may, is not this arrow's to reach: it stays as drawn)
+      const lane = ROLE_LIMITS.lane * bond;
+      if (P.some((it) => { const q = span([it]); return q.s1 > lane || q.s2 < -lane; })) continue;
     }
     // the arrow fits its conditions, and matches the scheme's other arrows
     let widest = 0;
@@ -516,23 +528,26 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     const lineUp = (groups: Item[][], start: number, dir: 1 | -1, role: 'reactants' | 'products') => {
       let cursor = start;
       groups.forEach((gr, i) => {
+        const q = span(gr);
+        // (a group that cannot move is where it is: its + sign goes midway between it and the one before, and the line goes on from its real edge)
+        const stays = gr.every((it) => fixed.has(it));
         if (i > 0) {
           const plus = plusPools[role].shift();
+          const mid = stays ? (cursor + (dir > 0 ? q.t1 : q.t2)) / 2 : null;
           if (plus) {
-            const q = span([plus]);
-            const want = dir > 0 ? cursor + pg - q.t1 : cursor - pg - q.t2;
-            moveIn(plus, want, -(q.s1 + q.s2) / 2);
-            cursor = dir > 0 ? cursor + pg + (q.t2 - q.t1) + pg : cursor - pg - (q.t2 - q.t1) - pg;
+            const pq = span([plus]);
+            const want = mid !== null ? mid - (pq.t1 + pq.t2) / 2 : dir > 0 ? cursor + pg - pq.t1 : cursor - pg - pq.t2;
+            moveIn(plus, want, -(pq.s1 + pq.s2) / 2);
+            cursor = dir > 0 ? cursor + pg + (pq.t2 - pq.t1) + pg : cursor - pg - (pq.t2 - pq.t1) - pg;
           } else {
             const w = plusSize.w;
-            const c = dir > 0 ? cursor + pg + w / 2 : cursor - pg - w / 2;
+            const c = mid ?? (dir > 0 ? cursor + pg + w / 2 : cursor - pg - w / 2);
             plan.plusses.push({ arrow: arrow.id, at: at(f, c, 0), role });
             cursor = dir > 0 ? cursor + 2 * pg + w : cursor - 2 * pg - w;
           }
         }
-        const q = span(gr);
         if (gr === anchor) { cursor = q.t1; return; }
-        if (gr.some((it) => placed.has(it)) && role === 'products') { cursor = q.t2; return; }
+        if (stays || (gr.some((it) => placed.has(it)) && role === 'products')) { cursor = dir > 0 ? q.t2 : q.t1; return; }
         const dt = dir > 0 ? cursor - q.t1 : cursor - q.t2;
         const ds = -(focalS(gr, f) ?? (q.s1 + q.s2) / 2);
         for (const it of gr) moveIn(it, dt, ds);

@@ -3479,7 +3479,8 @@ export class Editor {
     if (here.kind === 'point') return null;
     here = which === 'head' ? headEnd(doc, here, p) : tailEnd(doc, here, p);
     if (here.kind === 'point') return null;
-    const other = pushEndAt(doc, m, which === 'tail' ? r.head : r.tail);
+    // (the end that stays is already drawn: read as a drawn head or tail is, a gap first for a head, so it is not moved to a pair near it)
+    const other = pushEndAt(doc, m, which === 'tail' ? r.head : r.tail, which === 'tail' ? 'head' : 'tail');
     const from = which === 'tail' ? here : tailEnd(doc, other, r.tail);
     const to = which === 'head' ? here : headEnd(doc, other, r.head);
     if (sameEnd(from, to)) return null;
@@ -4745,9 +4746,21 @@ export class Editor {
     return hit ? { frame: id, after: hit.after, ...(hit.link !== undefined ? { link: hit.link } : {}), ...(hit.lead ? { lead: true } : {}) } : null;
   }
 
+  /** A Smart Scheme change was held back by Lock Structures (the app says why). */
+  onSmartLocked: () => void = () => {};
+
+  /** Does Smart Scheme `id` have a structure in it (what Lock Structures holds)? */
+  smartHoldsStructures(id: number | null): boolean {
+    const f = id === null ? undefined : this.doc.shapes.get(id)?.frame;
+    return !!f && frameMembers(this.doc, f).atoms.size > 0;
+  }
+
   /** Run a change to a Smart Scheme as one undoable step, keeping the scheme selected. */
   private smartEdit(id: number, label: string, f: (m: Measure) => unknown): boolean {
     if (!this.doc.shapes.get(id)?.smart) return false;
+    // (Lock Structures leaves every structure as it is: a change that lays out, scales or moves the scheme's own structures waits;
+    // typing in a species or its conditions is left alone, and a scheme of text alone has no structure to hold)
+    if (this.structuresLocked && !label.startsWith('Type ') && this.smartHoldsStructures(id)) { this.onSmartLocked(); return false; }
     let ok = false;
     this.doc.edit(label, () => { ok = !!f(this.fullMeasure()); });
     if (this.doc.shapes.has(id)) this.selectOnly({ kind: 'shape', id });
@@ -4937,10 +4950,10 @@ export class Editor {
   smartStepReagentArrows(id: number, stepIdx: number, on: boolean): boolean { return this.smartEdit(id, 'Reagent Arrows', (m) => setStepReagentArrows(this.doc, m, id, stepIdx, on)); }
   smartResize(id: number, wPt: number, hPt: number): boolean { return this.smartEdit(id, 'Resize Smart Scheme', (m) => resizeSmart(this.doc, m, id, wPt, hPt)); }
   /** Clean Up Cycle: the selected (or given) Smart Scheme's cycle onto one ellipse that fits it, its arrows along the ellipse. */
-  smartCleanUpCycle(id = this.selectedSmart()): boolean { return id !== null && !this.structuresLocked && this.smartEdit(id, 'Clean Up Cycle', (m) => cleanUpCycle(this.doc, m, id)); }
-  smartFormat(id: number, fmt: SmartFormat | undefined): boolean { return !this.structuresLocked && this.smartEdit(id, 'Format Smart Scheme', (m) => formatSmart(this.doc, m, id, fmt)); }
+  smartCleanUpCycle(id = this.selectedSmart()): boolean { return id !== null && this.smartEdit(id, 'Clean Up Cycle', (m) => cleanUpCycle(this.doc, m, id)); }
+  smartFormat(id: number, fmt: SmartFormat | undefined): boolean { return this.smartEdit(id, 'Format Smart Scheme', (m) => formatSmart(this.doc, m, id, fmt)); }
   // (these three lay the scheme out again, so its structures move: none moves through Lock Structures)
-  smartArrange(id: number, patch?: Partial<SmartData>): boolean { return !this.structuresLocked && this.smartEdit(id, 'Arrange Smart Scheme', (m) => arrangeSmart(this.doc, m, id, patch)); }
+  smartArrange(id: number, patch?: Partial<SmartData>): boolean { return this.smartEdit(id, 'Arrange Smart Scheme', (m) => arrangeSmart(this.doc, m, id, patch)); }
 
   /** Chemistry ▸ Scheme ▸ Convert to Smart Scheme: the selected scheme becomes one object. */
   convertToSmart(): boolean {

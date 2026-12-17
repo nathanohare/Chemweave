@@ -52,6 +52,20 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
     charges.set(grp, q);
     return q;
   };
+  /** The charge of several groups taken together: each fragment and each text box once. */
+  const mergedCharge = (grps: number[]): number => {
+    let q = 0;
+    const counted = new Set<number>(), caps = new Set<number>();
+    for (const grp of grps) {
+      const g = members.get(grp);
+      for (const at of g?.atoms ?? []) {
+        if (counted.has(at)) continue;
+        for (const x of doc.fragmentOf(at)) { counted.add(x); q += ionCharge(doc.atoms.get(x)!); }
+      }
+      for (const n of g?.captions ?? []) if (!caps.has(n)) { caps.add(n); q += chargeOf(n) ?? 0; }
+    }
+    return q;
+  };
   // (a group with a hidden or locked member, an arrow or shape included, is left alone: grouping again would rewrite that member's group)
   const groupHeld = (grp: number): boolean => !!members.get(grp)?.held;
   if (c.grp !== undefined && groupHeld(c.grp)) return null;
@@ -77,7 +91,10 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
     // group once)
     const grps = new Set<number | undefined>();
     for (const x of f) grps.add(doc.atoms.get(x)?.grp);
-    if (![...grps].every(needs)) continue;
+    if (![...grps].every((g) => g === undefined || needs(g))) continue;
+    // (a structure that spans several groups, two salts joined by a bond, is one charge: counted once, not once for each group)
+    const named = [...grps].filter((g): g is number => g !== undefined);
+    if (named.length > 1 && !(mergedCharge(named) * charge < 0)) continue;
     best = { d, atoms: [...f] };
   }
   for (const o of doc.captions.values()) {

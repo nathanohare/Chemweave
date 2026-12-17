@@ -112,7 +112,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
-import { addChiralFlag, chiralPrefs, flagOwners, structureFlag, type ChiralFlag } from './chem/chiral-flag';
+import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
@@ -4809,13 +4809,14 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       editor.placeClear(placingPage());
     });
     placed = true;
+    // (what was left out or narrowed and the Lock Structures notice in one message, so neither replaces the other; said before
+    // the wait, so it is about this drawing and never covers the notice that another drawing is showing)
+    const note = pastedReactionNote(told, editor.structuresLocked);
+    if (note) flash(note, told.length ? 8000 : 6000);
     // the whole reaction stays selected, its arrow and + signs too, so keeping it on the page and
     // dragging it move all of it (review F020)
     selectPastedReaction(made, caps, arrows);
     await keepPasteInside();
-    // (what was left out or narrowed and the Lock Structures notice in one message, so neither replaces the other)
-    const note = pastedReactionNote(told, editor.structuresLocked);
-    if (note) flash(note, told.length ? 8000 : 6000);
   } catch (err) {
     // (a paste that failed half-way is taken back whole: Doc.edit keeps what was done before a throw)
     if (!placed && doc.topStep !== stepBefore) {
@@ -4941,7 +4942,7 @@ async function cleanUpStructures(): Promise<void> {
 async function smartClean(): Promise<void> {
   finishTyping();
   // (a cycle's clean-up moves its structures: Lock Structures leaves them as they are, and says so)
-  if (smartIsCycle()) { if (editor.structuresLocked) flash(LOCKED_WHY, 6000); else COMMANDS['clean-up-cycle'](); return; }
+  if (smartIsCycle()) { if (!smartLocked(editor.selectedSmart())) COMMANDS['clean-up-cycle'](); return; }
   const s = editor.sel;
   const arrows = [...s.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r);
   if (arrows.length && !s.atoms.size && !s.captions.size && !s.shapes.size && arrows.every((r) => isCurved(r) && !r.step)) { COMMANDS['clean-up-arrow'](); return; }
@@ -13734,11 +13735,20 @@ async function compareSlides(): Promise<void> {
   flash(slideCompareMessage(n, name, readNotes), readNotes.length ? 8000 : undefined);
 }
 
+/** Lock Structures holds a Smart Scheme that has a structure in it (one of text alone has none to move): says so, true when it does. */
+function smartLocked(id: number | null): boolean {
+  if (id === null || !editor.structuresLocked || !editor.smartHoldsStructures(id)) return false;
+  flash(LOCKED_WHY, 6000);
+  return true;
+}
+
 /** Does this command, run now, work on structures that Lock Structures holds (with nothing of them selected: none can be)? */
 function lockedCommand(name: string): boolean {
   // (with no structure on the page, none is locked: the command says what it needs instead)
   if (!doc.atoms.size) return false;
-  if (name === 'clean-up-reaction' || name === 'clean-up-reaction-orient' || name === 'clean-up-cycle') return true;
+  // (a cycle drawn as text alone has no structure to hold)
+  if (name === 'clean-up-cycle') { const id = editor.selectedSmart(); return id === null || editor.smartHoldsStructures(id); }
+  if (name === 'clean-up-reaction' || name === 'clean-up-reaction-orient') return true;
   if (editor.sel.atoms.size) return false;
   if (name === 'smart-clean') return !editor.hasSelection();
   return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like' || name === 'next-structure' || name === 'prev-structure';
@@ -14658,7 +14668,7 @@ const COMMANDS: Record<string, () => unknown> = {
     if (id === null || step === undefined || !smartTakesBranch()) { flash('Select a step arrow of a Smart Scheme first.'); return; }
     if (!editor.smartReverseStep(id, step)) flash('That step cannot be reversed: it would lead back around to itself.', 4000);
   },
-  'clean-up-cycle': () => editor.smartCleanUpCycle() || flash('Select a catalytic cycle drawn as a Smart Scheme, with three or more species in one loop.', 5000),
+  'clean-up-cycle': () => smartLocked(editor.selectedSmart()) || editor.smartCleanUpCycle() || flash('Select a catalytic cycle drawn as a Smart Scheme, with three or more species in one loop.', 5000),
   'bring-front': () => restack('front'),
   'send-back': () => restack('back'),
   'save-template': () => void saveTemplate(),
@@ -18736,7 +18746,8 @@ async function setChiralFlag(): Promise<void> {
   ] }], { ok: 'Set' });
   if (!got || here.left()) return;
   doc.edit('Chiral Flag', () => {
-    if (near) doc.removeShape(near.id);
+    // (every flag of this structure goes, a hidden one too, or showing it again would bring the old flag back)
+    removeStructureFlags(doc, atoms.map((a) => a.id));
     if (got.flag === 'none') return;
     addChiralFlag(doc, atoms.map((a) => a.id), got.flag as ChiralFlag, (t, size) => measureText(t, size));
   });
@@ -19727,7 +19738,7 @@ stylePanel.torsion = { edit: (id) => void editTorsion(id) };
 stylePanel.frames = { add: () => void command('add-frame'), fit: (id) => editor.fitFrame(id) };
 stylePanel.smart = {
   layouts: (id) => editor.smartLayouts(id),
-  arrange: (id, layout) => { if (layout && editor.structuresLocked) flash(LOCKED_WHY, 6000); else if (layout) editor.smartArrange(id, { layout: layout as NonNullable<Parameters<typeof editor.smartArrange>[1]>['layout'] }); },
+  arrange: (id, layout) => { if (layout && smartLocked(id)) return; if (layout) editor.smartArrange(id, { layout: layout as NonNullable<Parameters<typeof editor.smartArrange>[1]>['layout'] }); },
   ungroup: (id) => editor.ungroupSmart(id),
 };
 stylePanel.diagram = {
@@ -21979,21 +21990,21 @@ const smartPane = new SmartPane({
   add: (id, after, link) => editor.smartInsert(id, after, link),
   remove: (id, k) => editor.smartRemove(id, k),
   move: (id, from, to) => editor.smartMove(id, from, to),
-  arrange: (id, patch) => { if (editor.structuresLocked) flash(LOCKED_WHY, 6000); else editor.smartArrange(id, patch); },
+  arrange: (id, patch) => { if (!smartLocked(id)) editor.smartArrange(id, patch); },
   stepReagentArrows: (id, stepIdx, on) => editor.smartStepReagentArrows(id, stepIdx, on),
   resize: (id, wPt, hPt) => editor.smartResize(id, wPt, hPt),
-  format: (id, fmt) => { if (editor.structuresLocked) flash(LOCKED_WHY, 6000); else editor.smartFormat(id, fmt); },
-  addLoop: (id, join, count) => { if (!editor.smartAddLoop(id, join, count)) flash('The loop could not be joined there.', 4000); },
+  format: (id, fmt) => { if (!smartLocked(id)) editor.smartFormat(id, fmt); },
+  addLoop: (id, join, count) => { if (smartLocked(id)) return; if (!editor.smartAddLoop(id, join, count)) flash('The loop could not be joined there.', 4000); },
   removeLoop: (id, loop) => editor.smartRemoveLoop(id, loop),
   addBranch: (id, k, dir) => editor.smartAddBranch(id, k, dir),
   removeBranch: (id, run) => editor.smartRemoveBranch(id, run),
   picked: () => editor.smartPicked(),
   tucked: () => editor.smartSubSelected(),
   hot: (id, slot) => editor.smartHotRow(id, slot),
-  reverseStep: (id, k) => { if (!editor.smartReverseStep(id, k)) flash('That step cannot be reversed: it would lead back around to itself.', 4000); },
+  reverseStep: (id, k) => { if (smartLocked(id)) return; if (!editor.smartReverseStep(id, k)) flash('That step cannot be reversed: it would lead back around to itself.', 4000); },
   loopMiddle: (id, loop, parts) => editor.smartLoopMiddle(id, loop, parts),
   stepNames: (id, how) => editor.smartStepNames(id, how),
-  cleanUpCycle: (id) => { if (editor.structuresLocked) flash(LOCKED_WHY, 6000); else if (!editor.smartCleanUpCycle(id)) flash('Clean Up Cycle needs a loop of three or more species.', 4000); },
+  cleanUpCycle: (id) => { if (smartLocked(id)) return; if (!editor.smartCleanUpCycle(id)) flash('Clean Up Cycle needs a loop of three or more species.', 4000); },
   ungroup: (id) => editor.ungroupSmart(id),
   openStudio: () => void smartGallery(),
   dock: (where) => {
@@ -22078,6 +22089,8 @@ const buildHint = new BuildHint({
 });
 editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.place(); };
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
+// (a Smart Scheme change that Lock Structures holds back says why)
+editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
 editor.onChange = () => { welcomeWatch?.(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
