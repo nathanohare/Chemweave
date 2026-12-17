@@ -5809,11 +5809,12 @@ function copyMolfile(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
   // (only an arrow, a text box or a shape selected: no structure, so nothing, not every structure of the drawing)
   if (!selectionHoldsStructure()) { flash(SELECT_STRUCTURE_TO_COPY); return Promise.resolve(); }
-  const atoms = [...(loneAtomStructure() ?? editor.sel.atoms)];
+  // (the atoms and the selected text boxes read as chemistry, as Copy as SMILES and Export Molfile write them)
+  const { atoms, species } = chemistryInSelection();
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
-  if (!atoms.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
+  if (!atoms.length && !species.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(doc, atoms);
+  const ex = molfileToSave(doc, atoms, '', { species });
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 

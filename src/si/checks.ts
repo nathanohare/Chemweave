@@ -13,7 +13,7 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
-import { defaultAdduct, fieldDef, hrmsAdduct, nucleusLabel, partText, NUCLEI, SPECTRUM_TYPES } from './fields';
+import { defaultAdduct, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
 import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
@@ -23,6 +23,7 @@ import { type IdReport } from './compound-ids';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
 import { differsMessage, r6, type Match } from './ms-reports';
 import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
+import { plainDigits } from '../chem/nmr/peak-details';
 import type { SiLabels } from './labels';
 
 type Json = Record<string, unknown>;
@@ -664,7 +665,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     // (not for a nucleus run in a protiated solvent, 2H, where no deuteration is assumed; and with no nucleus, or one that is
     // none ("2D NMR"), the note stands without a label)
     const assumed = isProtiatedReport(nucleus, text) ? null : nmr.solventAssumption(text);
-    const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(nucleus);
+    const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(plainDigits(nucleus));
     if (assumed) out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
     const iso = leadingIsotope(nucleus);
     if (!solvent || (iso !== '1H' && iso !== '13C')) return;
@@ -695,15 +696,18 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     }
   }
 
+  // (a report's 1D nucleus, "13C{1H}" and "¹³C" as 13C, but not "1H-13C HSQC" or "13C DEPT-135" (reportNucleus), for checks 6 and 8)
+  const nucleusOf = (r: { nucleus?: unknown }): string | undefined => (typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus as undefined);
+
   // 6. spectra present
   if (keys.has('nmr') && keys.has('spectra')) {
-    const reported = new Set(reports.flatMap((r, i) => (textOf(r, i).trim() ? [r.nucleus as string | undefined] : [])));
+    const reported = new Set(reports.flatMap((r, i) => (textOf(r, i).trim() ? [nucleusOf(r)] : [])));
     const items = (Array.isArray(values.spectra) ? (values.spectra as unknown[]) : []).filter(isObj).map((x) => cleanReport(x));
     const attached = new Set(items.map((x) => x.type as string | undefined));
     const old = sortedLater(new Set([...reported].map((x) => x ?? null)), new Set([...attached].map((x) => x ?? null)));
     for (const n of [...reported].filter((x): x is string => typeof x === 'string' && (SPECTRUM_TYPES as readonly string[]).includes(x)).sort()) {
       if (attached.has(n)) continue;
-      const idsN = reports.flatMap((r, i) => (r.nucleus === n && textOf(r, i).trim() ? [idOf(r, i)] : [])).sort();
+      const idsN = reports.flatMap((r, i) => (nucleusOf(r) === n && textOf(r, i).trim() ? [idOf(r, i)] : [])).sort();
       out.push(w('spectra', 'spectra', `There is a ${nucleusLabel(n)} NMR report but no ${nucleusLabel(n)} spectrum attached.`, `spectra:missing:${n}`, later('missing', n, idsN), old));
     }
     for (const n of [...attached].filter((x): x is string => typeof x === 'string' && (NUCLEI as readonly string[]).includes(x)).sort()) {
@@ -732,7 +736,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
 
   // 8. heteroatom NMR
   if (info && keys.has('nmr')) {
-    const have = new Set(reports.flatMap((r, i) => (textOf(r, i).trim() ? [r.nucleus as string | undefined] : [])));
+    const have = new Set(reports.flatMap((r, i) => (textOf(r, i).trim() ? [nucleusOf(r)] : [])));
     for (const n of heteroatomNuclei(project.settings, info)) {
       if (have.has(n)) continue;
       const element = n.replace(/^\d+/, '');
