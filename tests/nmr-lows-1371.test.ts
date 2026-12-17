@@ -11,7 +11,7 @@
 //   gives 4.20 − 0.82 = 3.38.
 // - ORCA's semiempirical keywords are in the ORCA 6.1 manual ("Semiempirical Methods",
 //   https://www.faccts.de/docs/orca/6.1/manual/): AM1, PM3, MNDO, ZINDO/1, ZINDO/2, ZINDO/S, ZNDDO/1 and
-//   ZNDDO/2 (INDO/S is not one). Gaussian's keyword is ZINDO (https://gaussian.com/semiempirical/).
+//   ZNDDO/2 (INDO/S is not one). Gaussian's keyword is ZIndo (https://gaussian.com/zindo/).
 // - Water has 8 + 1 + 1 = 10 electrons (atomic numbers, IUPAC periodic table).
 // - Gaussian 16's "Frequencies --" lines and --Link1-- jobs are as in the Gaussian 16 user's reference.
 
@@ -119,7 +119,7 @@ describe('Export for QM: a charge and multiplicity no molecule can have', () => 
     expect(chargeProblem(water, 0, 13)).not.toBeNull();
     // (a charge that leaves 0 or fewer electrons)
     expect(chargeProblem(water, 10, 1)).toMatch(/0 electrons/);
-    expect(chargeProblem(water, 12, 1)).toMatch(/-2 electrons/);
+    expect(chargeProblem(water, 12, 1)).toMatch(/\u22122 electrons/);
   });
 
   describe('in the Gaussian/ORCA Input window', () => {

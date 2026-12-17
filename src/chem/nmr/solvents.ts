@@ -93,9 +93,10 @@ const PLAIN_SPELLINGS = new Set(SOLVENTS.flatMap((r) => r.plain.filter((p) => IN
 /**
  * The NMR solvent a header names when it names several ("10% [D4]-methanol in CDCl3", "5% DMSO in D2O",
  * "DMSO/CDCl3"): the one after "in", else the first with a deuterated spelling, else the first named.
- * Both readers use it, so they agree.
+ * Both readers use it, so they agree. `afterIn` false: no "in" rule, for text that is no header ("… exchanges in
+ * D2O" is no solvent of the spectrum).
  */
-export function preferredSolvent(text: string): { name: string; written: string; start: number; end: number } | null {
+export function preferredSolvent(text: string, afterIn = true): { name: string; written: string; start: number; end: number } | null {
   const all: { name: string; written: string; start: number; end: number }[] = [];
   for (let from = 0; all.length < 12 && from < text.length;) {
     const f = findSolvent(text.slice(from));
@@ -103,6 +104,6 @@ export function preferredSolvent(text: string): { name: string; written: string;
     all.push({ ...f, start: f.start + from, end: f.end + from });
     from += Math.max(f.end, 1);
   }
-  const after = all.find((f) => /(?:^|[^A-Za-z])in\s*$/i.test(text.slice(Math.max(0, f.start - 8), f.start)));
+  const after = !afterIn ? undefined : all.find((f) => /(?:^|[^A-Za-z])in\s*$/i.test(text.slice(Math.max(0, f.start - 8), f.start)));
   return after ?? all.find((f) => !PLAIN_SPELLINGS.has(plainSolvent(f.written))) ?? all[0] ?? null;
 }
