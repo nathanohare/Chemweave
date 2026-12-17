@@ -23,7 +23,7 @@ import { layoutTable, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
-import { POINTS, rotation, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
+import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
 import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
@@ -188,12 +188,14 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 /** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
-const BOX_WARNING = 'Some shapes and pictures had a position or size that could not be read, and were put in a default place and size.';
+const BOX_WARNING = 'Some slide items had a position or size that could not be read, so a default was used.';
+const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
 function boxOf(xfrmEl: Element | null, t: Xf, onBad?: () => void): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
-  if (!xfrmEl) return null;
+  // (no a:xfrm at all is a missing place and size: kept in a default one, with a note, where `onBad` is given)
+  if (!xfrmEl && !onBad) return null;
   const off = kid(xfrmEl, 'off'), ext = kid(xfrmEl, 'ext');
   // (a place or size that is missing, is no length, text or past ST_Coordinate's range: with `onBad` (a shape or picture, which is kept) that value is
   // the corner of the slide, or an inch, and `onBad` says so; without, no box: the shape is read as one with no a:xfrm)
@@ -207,9 +209,9 @@ function boxOf(xfrmEl: Element | null, t: Xf, onBad?: () => void): (Rect & { rot
   const w = at[2] * t.sx, h = at[3] * t.sy;
   return {
     x1: a.x, y1: a.y, x2: a.x + w, y2: a.y + h,
-    rot: Number(xfrmEl!.getAttribute('rot') ?? 0) / 60000,
+    rot: Number(xfrmEl?.getAttribute('rot') ?? 0) / 60000,
     // (xsd:boolean: "1" or "true")
-    flipH: isOn(xfrmEl!.getAttribute('flipH')), flipV: isOn(xfrmEl!.getAttribute('flipV')),
+    flipH: isOn(xfrmEl?.getAttribute('flipH') ?? null), flipV: isOn(xfrmEl?.getAttribute('flipV') ?? null),
   };
 }
 
@@ -1375,7 +1377,9 @@ class Reader {
       const ph = phOf(sp);
       // picture placeholders (Picture with Caption's picture), in order (see picSlot)
       if (ph?.type === 'pic') {
-        const b = boxOf(kid(sp, 'spPr', 'xfrm'), IDENTITY, () => this.warnings.add(BOX_WARNING));
+        // (no a:xfrm of its own: the master's place for it, as a text placeholder takes)
+        const xf = kid(sp, 'spPr', 'xfrm') ?? this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
+        const b = boxOf(xf, IDENTITY, () => this.warnings.add(BOX_WARNING));
         const lst = lstXml(sp);
         if (b) pics.push({ x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h), ...(lst ? { lst } : {}) });
         continue;
@@ -1553,23 +1557,36 @@ class Reader {
         const x = kid(el, 'grpSpPr', 'xfrm');
         const off = kid(x, 'off'), ext = kid(x, 'ext'), chOff = kid(x, 'chOff'), chExt = kid(x, 'chExt');
         let inner = t;
-        if (off && ext && chOff && chExt) {
+        if (x) {
           // (a group with no size on a side, or none that is a length, where it has its children's: they keep their own size on that side, as
-          // docx-read's groupSpace has it, rather than all collapsing to nothing)
-          const k = (a: Element, b: Element, attr: string) => { const ea = emuOf(a.getAttribute(attr)), eb = emuOf(b.getAttribute(attr)); return ea && eb && Number.isFinite(ea) && Number.isFinite(eb) ? ea / eb : 1; };
+          // docx-read's groupSpace has it, rather than all collapsing to nothing; one with no place, or no children's place, puts them where
+          // they are, and one with no children's size, or none of its own, keeps them their size: what is missing is taken from the other)
+          const k = (a: Element | null, b: Element | null, attr: string) => { const ea = a ? emuOf(a.getAttribute(attr)) : 0, eb = b ? emuOf(b.getAttribute(attr)) : 0; return ea && eb && Number.isFinite(ea) && Number.isFinite(eb) ? ea / eb : 1; };
           const sx = t.sx * k(ext, chExt, 'cx'), sy = t.sy * k(ext, chExt, 'cy');
-          const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
-          inner = { sx, sy, tx: o.x - sx * fromEmuOr(chOff.getAttribute('x')), ty: o.y - sy * fromEmuOr(chOff.getAttribute('y')) };
+          // (a value that is not there, or no length, is none: it does not stop the other one being used)
+          const pt = (e: Element | null, a: string) => { const n = e?.getAttribute(a) == null ? NaN : fromEmu(e.getAttribute(a)); return Number.isFinite(n) ? n : null; };
+          const cx0 = pt(chOff, 'x') ?? pt(off, 'x') ?? 0, cy0 = pt(chOff, 'y') ?? pt(off, 'y') ?? 0;
+          const o = apply(t, pt(off, 'x') ?? cx0, pt(off, 'y') ?? cy0);
+          inner = { sx, sy, tx: o.x - sx * cx0, ty: o.y - sy * cy0 };
         }
         let gb = boxOf(x, t);
         const before = doc.idMark;
+        // (a side of the group's box with no place or no size to be had, from it or from its children's: it is their extent there, once they are placed)
+        let fromKids = { x: false, y: false };
         // (a group whose place or size is missing or no length: its place is the corner (the slide's, or its parent's) and its size its children's, so a turn
         // or flip is still about their middle, and said so)
         if (!gb && x) {
           const len = (e: Element | null, a: string) => (e ? fromEmu(e.getAttribute(a)) : NaN);
           const ox = len(off, 'x'), oy = len(off, 'y'), ew = len(ext, 'cx'), eh = len(ext, 'cy');
-          const p = apply(t, Number.isFinite(ox) ? ox : 0, Number.isFinite(oy) ? oy : 0);
+          // (no place of its own: where its children's place puts it, which is where they are)
+          const dx = off || !chOff ? 0 : fromEmuOr(chOff.getAttribute('x')), dy = off || !chOff ? 0 : fromEmuOr(chOff.getAttribute('y'));
+          const p = apply(t, Number.isFinite(ox) ? ox : dx, Number.isFinite(oy) ? oy : dy);
           const cw = chExt ? fromEmuOr(chExt.getAttribute('cx')) * inner.sx : 0, chh = chExt ? fromEmuOr(chExt.getAttribute('cy')) * inner.sy : 0;
+          const known = (e: Element | null, a: string) => e?.getAttribute(a) != null && Number.isFinite(fromEmu(e.getAttribute(a)));
+          fromKids = {
+            x: !((Number.isFinite(ox) || known(chOff, 'x')) && (Number.isFinite(ew) || cw > 0)),
+            y: !((Number.isFinite(oy) || known(chOff, 'y')) && (Number.isFinite(eh) || chh > 0)),
+          };
           gb = { x1: p.x, y1: p.y, x2: p.x + (Number.isFinite(ew) ? ew * t.sx : cw), y2: p.y + (Number.isFinite(eh) ? eh * t.sy : chh), rot: Number(x.getAttribute('rot') ?? 0) / 60000, flipH: isOn(x.getAttribute('flipH')), flipV: isOn(x.getAttribute('flipV')) };
           this.warnings.add(BOX_WARNING);
         }
@@ -1610,6 +1627,12 @@ class Reader {
           }
         }
         // a flipped or turned group: everything in it flipped, then turned, together about the group's middle
+        if (gb && (fromKids.x || fromKids.y)) {
+          const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((e) => e.id >= before).map((e) => e.id));
+          const kb = selectionBox(doc, { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, this.slideMeasure(doc));
+          if (kb && fromKids.x) { gb.x1 = kb.x1; gb.x2 = kb.x2; }
+          if (kb && fromKids.y) { gb.y1 = kb.y1; gb.y2 = kb.y2; }
+        }
         if (gb) poseNew(doc, before, gb, this.slideMeasure(doc));
         break;
       }
@@ -1685,10 +1708,13 @@ class Reader {
     const own = kid(sp, 'spPr', 'xfrm');
     const ph = phOf(sp);
     const xfrm = own ?? (ph ? this.inherited(layout, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null : null);
-    const frame = boxOf(xfrm, own ? t : IDENTITY);
+    // (a place or size that cannot be read is a default one, with a note, as for a shape: said once the equation is known to be one)
+    let badBox = false;
+    const frame = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => { badBox = true; });
     if (!frame) return false;
     const eqs = all.map((m) => ({ m, tex: Array.from(m.getElementsByTagNameNS(NS_M, 'oMath')).map((x) => ommlToTex(x)).join(' \\quad ') })).filter((e) => e.tex.trim());
     if (!eqs.length) return false;
+    if (badBox) this.warnings.add(BOX_WARNING);
 
     let ours: ShapeMath | null = null;
     try {
@@ -1873,11 +1899,14 @@ class Reader {
    * no drawing to read (the object's picture then comes in instead).
    */
   private chemdrawObject(s: Part, el: Element, ole: Element, t: Xf, doc: Doc): boolean {
-    const box = boxOf(kid(el, 'xfrm'), t);
+    // (a place or size that cannot be read is a default one, with a note, as for a picture: said once the object is known to be ChemDraw's)
+    let badBox = false;
+    const box = boxOf(kid(el, 'xfrm'), t, () => { badBox = true; });
     const target = this.r.rels(s.path).get(rAttr(ole, 'id') ?? '')?.target;
     const bin = target ? this.r.bytes(target) : null;
     const cdx = bin ? chemdrawInObject(bin, ole.getAttribute('progId') ?? '') : null;
     if (!box || !cdx) return false;
+    if (badBox) this.warnings.add(BOX_WARNING);
     // (an object whose program name isn't ChemDraw's goes back under ChemDraw's, so it opens in ChemDraw)
     const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;
     const from = doc.idMark;
@@ -1921,7 +1950,8 @@ class Reader {
     // #1148; a flip on the object's own frame is not applied to its drawing, so it says nothing)
     this.noteMirror(doc, from, UNFLIPPED);
     const preview = this.olePreview(s.path, el);
-    if (preview && bin) {
+    // (the gray stand-in a save wrote where a picture could not be made is never kept as the object's preview: the next save draws it again)
+    if (preview && bin && !sameBytes(preview.picture, placeholderPng())) {
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
@@ -2102,7 +2132,8 @@ class Reader {
     const xfrm = own ?? (ph ? this.inherited(layout, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null : null);
     // a picture in a picture placeholder: which of its layout's it is in
     const phPic = this.picSlot(layout, phOf(el));
-    const box = boxOf(xfrm, own ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
+    // (a layout's place is on the slide; none at all is a default place in the group it is in, if it is in one)
+    const box = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const tags = this.tagsOf(s.path, kid(el, 'nvPicPr', 'nvPr'));
     if (tags[TAG.highlight]) {
@@ -2521,7 +2552,7 @@ class Reader {
     const from = ph ? this.inherited(layout, ph) : [];
     const spPr = kid(sp, 'spPr');
     const xfrm = kid(spPr, 'xfrm') ?? from.map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
-    const box = boxOf(xfrm, xfrm && kid(spPr, 'xfrm') ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
+    const box = boxOf(xfrm, !xfrm || kid(spPr, 'xfrm') ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? 'cust' : 'rect');
     if (!ph && LINE_PRST.test(prst)) { this.line(sp, spPr, t, doc); return; }
@@ -2550,10 +2581,12 @@ class Reader {
     if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst) && !PLAIN_PRST.has(prst)) this.warnings.add(FLIP_WARNING);
     const hasText = !!this.plain(sp).trim();
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
+    // (a placeholder keeps no picture fill: said, as for a shape)
+    if (ph && kid(spPr, 'blipFill') && !kid(spPr, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
     if (!ph) {
       const look = this.look(sp, spPr);
       // (a picture fill that is not kept above: the shape comes in without it, as a pattern comes in as a color, and that is said)
-      if (kid(spPr, 'blipFill') && !kid(spPr, 'noFill')) this.warnings.add('Picture fills in shapes were left out.');
+      if (kid(spPr, 'blipFill') && !kid(spPr, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
       if (look.fill || look.line) {
         if (!['rect', 'roundRect', 'ellipse', 'snip1Rect', 'flowChartProcess', 'flowChartAlternateProcess'].includes(prst)) this.warnings.add('Some PowerPoint shapes came in as boxes.');
         const sh: Omit<Shape, 'id'> = {
@@ -2748,6 +2781,8 @@ class Reader {
     // a picture fill's picture is in the file, not the tag
     const blip = kid(spPr, 'blipFill');
     const pic = blip ? this.blipImage(from, blip) : null;
+    // (a picture fill whose picture cannot be read: the shape comes in without it, and that is said)
+    if (blip && !pic && !kid(spPr, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
     const picFill = (was?: Shape['picFill']): Shape['picFill'] | undefined => {
       if (!pic) return undefined;
       const amt = kid(blip, 'blip', 'alphaModFix')?.getAttribute('amt');

@@ -340,7 +340,7 @@ describe('Word shapes read in a group: the shape style\'s fill and line', () => 
     + `${words ? `<wps:txbx><w:txbxContent><w:p><w:r><w:t>${words}</w:t></w:r></w:p></w:txbxContent></wps:txbx>` : ''}<wps:bodyPr/></wps:wsp>`;
   const said = (w: string[]) => w.some((x) => x.includes('drawn shapes were left out'));
   // (a freeform kept without the fill it asks for says so another way: it was not left out)
-  const saidUnfilled = (w: string[]) => w.some((x) => x.includes('had a fill that could not be read'));
+  const saidUnfilled = (w: string[]) => w.some((x) => x.includes('fills on Word text boxes and shapes are not supported'));
 
   // the closed freeform
   it('reads no fill from a style reference with no index, and a line it has none of its own from none either', async () => {

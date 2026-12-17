@@ -971,7 +971,15 @@ const copyMotion = (m: Motion): Motion => ({
 export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number }
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
-export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean }
+export interface SlideSource {
+  size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean;
+  /**
+   * Numbers set aside here (Deck.reserveSlideIds) for slides of the deck they come from that go in
+   * along with them, one paste at a time (Compare's Accept All): a slide among them takes its number,
+   * and a link to one of them points at it, whichever goes in first.
+   */
+  ids?: Map<number, number>;
+}
 
 /** Give a slide's drawing a master's drawing style and text styles (a title slide's in its own colours), and its background's colour. */
 function styleWith(d: Doc, m: Master, layout: LayoutId, own?: Background): void {
@@ -2485,6 +2493,11 @@ export class Deck {
     return Math.max(0, this.shownAfter(-1));
   }
 
+  /** `n` slide numbers no slide has had or will be given otherwise (see SlideSource.ids). */
+  reserveSlideIds(n: number): number[] {
+    return Array.from({ length: Math.max(0, n) }, () => this.nextSlideId++);
+  }
+
   /** Copies of some slides (the current one by default), with this deck's size and master, for pasting into a deck. */
   copySlides(indices: number[] = [this.index]): SlideSource {
     const sorted = [...new Set(indices)].filter((i) => i >= 0 && i < this.slides.length).sort((a, b) => a - b);
@@ -2632,6 +2645,8 @@ export class Deck {
       });
       const lay = here(c.layout);
       const made = this.makeSlide(lay, d.contents(), c.notes, motion, target);
+      const kept = c.id !== undefined ? from.ids?.get(c.id) : undefined;
+      if (kept !== undefined && !this.slides.some((x) => x.id === kept)) made.id = kept;
       // (kept formatting: the placeholders stay where they were among the source's own shapes, a
       // white title on its band, say, rather than moving to this size's places off the band)
       if (resized && !keep) made.doc.bulk(() => this.fitPlaceholders(made.doc, lay, target));
@@ -2647,7 +2662,7 @@ export class Deck {
         if (n === null) return link;
         const here = this.slides.some((x) => x.id === n);
         if (sameDeck && here) return link;
-        const copy = copyOf.get(n);
+        const copy = copyOf.get(n) ?? from.ids?.get(n);
         if (copy !== undefined) return `#slide=${copy}`;
         // (another version of this presentation numbers its slides as this one does: links to slides here stay)
         return sameDeck || (from.version && here) ? link : null;
@@ -3298,12 +3313,14 @@ export class Deck {
   /**
    * The references pasted slides bring (from another deck): those this deck has (the same DOI, or
    * title and year) are used, the rest are added; the slides' lines point at this deck's
-   * references. Returns the deck's references to use, or undefined when nothing changes.
+   * references (from another version of this file, those it changed take its details). Returns the
+   * deck's references to use, or undefined when nothing changes.
    */
   private adoptRefs(from: SlideSource, slides: Slide[]): DeckRefs | undefined {
     if (!from.refs?.length) return undefined;
     const mine = this.settings.refs?.list ?? [];
-    const { list, added, ids } = mergeReferences(mine, from.refs);
+    // (another version of this file: a reference it has corrected comes in corrected, as Compare lists it)
+    const { list, added, ids, updated } = mergeReferences(mine, from.refs, !!from.version);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
     // and the citations in their text name the same references (a renamed or matched id)
     const moved = (id: string) => ids.get(id) ?? id;
@@ -3312,6 +3329,6 @@ export class Deck {
       const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
       if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
     }
-    return added.length ? { ...(this.settings.refs ?? {}), list } : undefined;
+    return added.length || updated.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }
 }

@@ -1442,7 +1442,8 @@ class Writer {
     const was = parts.chemdraw.get(sel);
     const obj = was && !was.plain ? was : undefined;
     const keptOle = obj && this.deck.oleKept?.get(obj.id);
-    if (obj && keptOle && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
+    // (a preview that is the gray box of an earlier save is never kept: the object is drawn again)
+    if (obj && keptOle && !sameBytes(keptOle.picture, placeholderPng()) && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
       const now = olePrint(d, sel);
       if (now.print === keptOle.print) {
         const id = next();

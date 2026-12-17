@@ -342,10 +342,10 @@ describe('Canvas ▸ orbitals pinned to structures held in an Energy Diagram are
     expect(after.filter((o) => o.color === '#ff0000').length).toBe(made.length);
     expect(after.filter((o) => o.color === '#00aa00').length).toBe(mine.length);
     for (const o of after) expect(o.pin!.ref.every((x) => doc.atoms.has(x))).toBe(true);
-    // (still on the atom of the new copy the diagram drew it for, and in its frame as before)
+    // (the recolored ones are still the diagram's, in its frame, each on an atom of the new copy)
     const frame = doc.shapes.get(id)!.frame!;
-    for (const x of made) expect(frame.shapes.includes(x)).toBe(true);
-    for (const x of mine) expect(doc.atoms.has(doc.shapes.get(x)!.pin!.ref[0])).toBe(true);
+    for (const o of after.filter((o) => o.color === '#ff0000')) expect(frame.shapes.includes(o.id)).toBe(true);
+    for (const o of after.filter((o) => o.color === '#00aa00')) expect(doc.atoms.has(o.pin!.ref[0])).toBe(true);
   });
 });
 

@@ -354,6 +354,8 @@ class DocxWriter {
   private wordUsed = new Set<string>();
   /** The number shown here on the list item being written (a body paragraph's; unset elsewhere). */
   private shownN: number | undefined;
+  /** What the fields' look-ups work out from the whole text, once for every field of a header or footer. */
+  private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   private get keptNumCount(): number { return this.t.kept?.numbering?.nums.length ?? 0; }
   private get keptAbsCount(): number { return this.t.kept?.numbering?.abs.length ?? 0; }
   /** The one list each kind of bulleted list (and each numbered list in table cells) shares. */
@@ -517,8 +519,16 @@ class DocxWriter {
       }
     };
     walk(objectsInText(t.runs));
+    // (a name a paragraph keeps as its own bookmark, one a link goes to, is not given to a caption's as well: a count before the number then, as rtf.ts has it)
+    const kept = new Set<string>();
+    for (const ps of t.paras ?? []) for (const m of ps.marks ?? []) kept.add(m.toLowerCase());
+    const refName = (id: number): string => {
+      let name = `_Ref${100000000 + id}`;
+      for (let k = 1; kept.has(name.toLowerCase()); k++) name = `_Ref${k}${100000000 + id}`;
+      return name;
+    };
     for (const o of Object.values(t.objects)) {
-      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, `_Ref${100000000 + o.target}`);
+      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, refName(o.target));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
     // (kept even when empty while citations are in the text, so they open again as citations)
@@ -532,7 +542,7 @@ class DocxWriter {
     for (const id of compoundSeqs(t)) {
       const o = t.objects[id];
       if (o?.kind !== 'seq' || !o.si || !Object.keys(o.si).length) continue;
-      const name = this.bookmarks.get(id) ?? `_Ref${100000000 + id}`;
+      const name = this.bookmarks.get(id) ?? refName(id);
       this.bookmarks.set(id, name);
       (this.model.siLinks ??= {})[name] = o.si;
     }
@@ -2431,7 +2441,7 @@ class DocxWriter {
       const showFields = (rs: TextRun[]) => {
         for (const r of rs) {
           const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
-          if (o?.kind === 'field' && !this.shown.has(r.obj!)) this.shown.set(r.obj!, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal));
+          if (o?.kind === 'field' && !this.shown.has(r.obj!)) this.shown.set(r.obj!, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, undefined, this.fieldCache));
         }
       };
       showFields(runs);
