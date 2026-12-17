@@ -27,6 +27,7 @@ import type { ContentControl, KeptParts } from '../io/kept-parts';
 import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
+import { innerObjects, objectsInText } from './inner-objects';
 import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldObj } from './fields';
 
 /** The character that stands for a figure, table or field in the text (Unicode's object replacement character). */
@@ -1096,12 +1097,7 @@ export function clearFormatting(t: DocText, start: number, end: number, first: n
 
 // ---------------------------------------------------------------- objects and fields
 
-/** Ids of the objects in the text, in order. */
-export function objectsInText(runs: TextRun[]): number[] {
-  const out: number[] = [];
-  for (const r of runs) if (r.obj !== undefined) for (let i = 0; i < r.text.length; i++) out.push(r.obj);
-  return out;
-}
+export { innerObjects, objectsInText };
 
 export function nextObjectId(t: Pick<DocText, 'objects'>): number {
   let max = 0;
@@ -1119,12 +1115,6 @@ export function equationRun(id: number, style: rt.RunStyle): TextRun {
   return objectRun(id, rt.cleanStyle({ ...style, sub: undefined, sup: undefined }));
 }
 
-/** The objects inside an object (structures in a table's cells, citations in a footnote, equations and fields in a text box), in order. */
-export function innerObjects(o: DocObject | undefined): number[] {
-  if (o?.kind === 'table') return o.table.rows.flatMap((row) => row.flatMap((c) => objectsInText(c.runs)));
-  if (o?.kind === 'note' || o?.kind === 'textbox') return objectsInText(o.runs);
-  return [];
-}
 
 /**
  * The text with each table's cells' text after its character, cell by cell: the order the
@@ -1446,7 +1436,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts(t)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    const doc = { runs: top, paras: t.paras ?? [], props: t.props };
+    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props };
     const cache = {};
     for (const id of order) {
       const o = t.objects[id];
