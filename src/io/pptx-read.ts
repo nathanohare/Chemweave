@@ -23,13 +23,13 @@ import { layoutTable, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
-import { POINTS, rotation, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
+import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
 import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
-import { readCdxml, soundOrbitalTag } from './cdxml';
+import { addCount, readCdxml, skippedText, soundOrbitalTag } from './cdxml';
 import { orbitalIdSource } from '../chem/orbitals';
 import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
@@ -61,7 +61,7 @@ import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
 import { placeholderPng } from './picture-placeholder';
-import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline } from './pptx-keep';
+import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { readMasterHF } from '../deck/notes-pages';
 import { readShowPr, readCustShows } from '../deck/show-setup';
@@ -188,12 +188,14 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 /** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
-const BOX_WARNING = 'Some shapes and pictures had a position or size that could not be read, and were put in a default place and size.';
+const BOX_WARNING = 'Some slide items had a position or size that could not be read, so a default was used.';
+const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
 function boxOf(xfrmEl: Element | null, t: Xf, onBad?: () => void): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
-  if (!xfrmEl) return null;
+  // (no a:xfrm at all is a missing place and size: kept in a default one, with a note, where `onBad` is given)
+  if (!xfrmEl && !onBad) return null;
   const off = kid(xfrmEl, 'off'), ext = kid(xfrmEl, 'ext');
   // (a place or size that is missing, is no length, text or past ST_Coordinate's range: with `onBad` (a shape or picture, which is kept) that value is
   // the corner of the slide, or an inch, and `onBad` says so; without, no box: the shape is read as one with no a:xfrm)
@@ -207,9 +209,9 @@ function boxOf(xfrmEl: Element | null, t: Xf, onBad?: () => void): (Rect & { rot
   const w = at[2] * t.sx, h = at[3] * t.sy;
   return {
     x1: a.x, y1: a.y, x2: a.x + w, y2: a.y + h,
-    rot: Number(xfrmEl!.getAttribute('rot') ?? 0) / 60000,
+    rot: Number(xfrmEl?.getAttribute('rot') ?? 0) / 60000,
     // (xsd:boolean: "1" or "true")
-    flipH: isOn(xfrmEl!.getAttribute('flipH')), flipV: isOn(xfrmEl!.getAttribute('flipV')),
+    flipH: isOn(xfrmEl?.getAttribute('flipH') ?? null), flipV: isOn(xfrmEl?.getAttribute('flipV') ?? null),
   };
 }
 
@@ -411,6 +413,14 @@ interface Part { path: string; doc: Document; tree: Element | null }
 class Reader {
   private r: PackageReader;
   warnings = new Set<string>();
+  /**
+   * What the deck's ChemDraw objects have that isn't shown yet (ReadStats.skipped), by the slide
+   * read (its place in the file; -1 off the slides), added up once the slides are known: a canvas's
+   * keyframe slides each have its objects, and are one slide here.
+   */
+  private oleSkipped = new Map<number, Record<string, number>>();
+  /** The place in the file of the slide being read (-1: none). */
+  private slideAt = -1;
   private theme: Theme = { colors: {}, major: 'Arial', minor: 'Arial' };
   /** The theme's fill styles (backgrounds can use them) and where the theme is (for its pictures). */
   private themeFills: Element | null = null;
@@ -564,7 +574,8 @@ class Reader {
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
     }
     this.slidePaths = slidePaths;
-    let slides = slidePaths.map((p) => this.withSlidesTheme(p, () => this.slide(p)));
+    let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slide(p)); });
+    this.slideAt = -1;
     this.unusedLayouts();
     this.finishArt();
     // canvas slides saved as a slide for each keyframe, together again
@@ -612,6 +623,15 @@ class Reader {
         ? 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures were read from their pictures, and some text and shapes may look a little different.'
         : 'This file was saved by a program that leaves out Chemweave\'s own data (LibreOffice, for one): its structures came in as pictures, and some text and shapes may look a little different.');
     }
+    // (a canvas's keyframe slides, joined into one, counted once: the first of them with an entry)
+    const counted: Record<string, number> = {};
+    const placesCounted = new Set<number>();
+    for (const [at, sk] of [...this.oleSkipped].sort((a, b) => a[0] - b[0])) {
+      if (at >= 0) { if (placesCounted.has(place(at))) continue; placesCounted.add(place(at)); }
+      for (const [k, n] of Object.entries(sk)) addCount(counted, k, n);
+    }
+    const sk = skippedText(counted);
+    if (sk) this.warnings.add(`Not shown yet from the ChemDraw objects: ${sk}.`);
     const settings: DeckSettings = { ...(show ? { show } : {}), ...(customShows.length ? { customShows } : {}), ...(view ? { view } : {}), ...(this.refs?.list.length ? { refs: this.refs } : {}) };
     return {
       size: this.size, master: this.masterOut, slides, warnings: [...this.warnings], design: this.design, ...(sections ? { sections } : {}), ...(Object.keys(settings).length ? { settings } : {}),
@@ -1357,7 +1377,9 @@ class Reader {
       const ph = phOf(sp);
       // picture placeholders (Picture with Caption's picture), in order (see picSlot)
       if (ph?.type === 'pic') {
-        const b = boxOf(kid(sp, 'spPr', 'xfrm'), IDENTITY, () => this.warnings.add(BOX_WARNING));
+        // (no a:xfrm of its own: the master's place for it, as a text placeholder takes)
+        const xf = kid(sp, 'spPr', 'xfrm') ?? this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
+        const b = boxOf(xf, IDENTITY, () => this.warnings.add(BOX_WARNING));
         const lst = lstXml(sp);
         if (b) pics.push({ x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h), ...(lst ? { lst } : {}) });
         continue;
@@ -1535,23 +1557,36 @@ class Reader {
         const x = kid(el, 'grpSpPr', 'xfrm');
         const off = kid(x, 'off'), ext = kid(x, 'ext'), chOff = kid(x, 'chOff'), chExt = kid(x, 'chExt');
         let inner = t;
-        if (off && ext && chOff && chExt) {
+        if (x) {
           // (a group with no size on a side, or none that is a length, where it has its children's: they keep their own size on that side, as
-          // docx-read's groupSpace has it, rather than all collapsing to nothing)
-          const k = (a: Element, b: Element, attr: string) => { const ea = emuOf(a.getAttribute(attr)), eb = emuOf(b.getAttribute(attr)); return ea && eb && Number.isFinite(ea) && Number.isFinite(eb) ? ea / eb : 1; };
+          // docx-read's groupSpace has it, rather than all collapsing to nothing; one with no place, or no children's place, puts them where
+          // they are, and one with no children's size, or none of its own, keeps them their size: what is missing is taken from the other)
+          const k = (a: Element | null, b: Element | null, attr: string) => { const ea = a ? emuOf(a.getAttribute(attr)) : 0, eb = b ? emuOf(b.getAttribute(attr)) : 0; return ea && eb && Number.isFinite(ea) && Number.isFinite(eb) ? ea / eb : 1; };
           const sx = t.sx * k(ext, chExt, 'cx'), sy = t.sy * k(ext, chExt, 'cy');
-          const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
-          inner = { sx, sy, tx: o.x - sx * fromEmuOr(chOff.getAttribute('x')), ty: o.y - sy * fromEmuOr(chOff.getAttribute('y')) };
+          // (a value that is not there, or no length, is none: it does not stop the other one being used)
+          const pt = (e: Element | null, a: string) => { const n = e?.getAttribute(a) == null ? NaN : fromEmu(e.getAttribute(a)); return Number.isFinite(n) ? n : null; };
+          const cx0 = pt(chOff, 'x') ?? pt(off, 'x') ?? 0, cy0 = pt(chOff, 'y') ?? pt(off, 'y') ?? 0;
+          const o = apply(t, pt(off, 'x') ?? cx0, pt(off, 'y') ?? cy0);
+          inner = { sx, sy, tx: o.x - sx * cx0, ty: o.y - sy * cy0 };
         }
         let gb = boxOf(x, t);
         const before = doc.idMark;
+        // (a side of the group's box with no place or no size to be had, from it or from its children's: it is their extent there, once they are placed)
+        let fromKids = { x: false, y: false };
         // (a group whose place or size is missing or no length: its place is the corner (the slide's, or its parent's) and its size its children's, so a turn
         // or flip is still about their middle, and said so)
         if (!gb && x) {
           const len = (e: Element | null, a: string) => (e ? fromEmu(e.getAttribute(a)) : NaN);
           const ox = len(off, 'x'), oy = len(off, 'y'), ew = len(ext, 'cx'), eh = len(ext, 'cy');
-          const p = apply(t, Number.isFinite(ox) ? ox : 0, Number.isFinite(oy) ? oy : 0);
+          // (no place of its own: where its children's place puts it, which is where they are)
+          const dx = off || !chOff ? 0 : fromEmuOr(chOff.getAttribute('x')), dy = off || !chOff ? 0 : fromEmuOr(chOff.getAttribute('y'));
+          const p = apply(t, Number.isFinite(ox) ? ox : dx, Number.isFinite(oy) ? oy : dy);
           const cw = chExt ? fromEmuOr(chExt.getAttribute('cx')) * inner.sx : 0, chh = chExt ? fromEmuOr(chExt.getAttribute('cy')) * inner.sy : 0;
+          const known = (e: Element | null, a: string) => e?.getAttribute(a) != null && Number.isFinite(fromEmu(e.getAttribute(a)));
+          fromKids = {
+            x: !((Number.isFinite(ox) || known(chOff, 'x')) && (Number.isFinite(ew) || cw > 0)),
+            y: !((Number.isFinite(oy) || known(chOff, 'y')) && (Number.isFinite(eh) || chh > 0)),
+          };
           gb = { x1: p.x, y1: p.y, x2: p.x + (Number.isFinite(ew) ? ew * t.sx : cw), y2: p.y + (Number.isFinite(eh) ? eh * t.sy : chh), rot: Number(x.getAttribute('rot') ?? 0) / 60000, flipH: isOn(x.getAttribute('flipH')), flipV: isOn(x.getAttribute('flipV')) };
           this.warnings.add(BOX_WARNING);
         }
@@ -1592,6 +1627,12 @@ class Reader {
           }
         }
         // a flipped or turned group: everything in it flipped, then turned, together about the group's middle
+        if (gb && (fromKids.x || fromKids.y)) {
+          const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((e) => e.id >= before).map((e) => e.id));
+          const kb = selectionBox(doc, { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, this.slideMeasure(doc));
+          if (kb && fromKids.x) { gb.x1 = kb.x1; gb.x2 = kb.x2; }
+          if (kb && fromKids.y) { gb.y1 = kb.y1; gb.y2 = kb.y2; }
+        }
         if (gb) poseNew(doc, before, gb, this.slideMeasure(doc));
         break;
       }
@@ -1667,10 +1708,13 @@ class Reader {
     const own = kid(sp, 'spPr', 'xfrm');
     const ph = phOf(sp);
     const xfrm = own ?? (ph ? this.inherited(layout, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null : null);
-    const frame = boxOf(xfrm, own ? t : IDENTITY);
+    // (a place or size that cannot be read is a default one, with a note, as for a shape: said once the equation is known to be one)
+    let badBox = false;
+    const frame = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => { badBox = true; });
     if (!frame) return false;
     const eqs = all.map((m) => ({ m, tex: Array.from(m.getElementsByTagNameNS(NS_M, 'oMath')).map((x) => ommlToTex(x)).join(' \\quad ') })).filter((e) => e.tex.trim());
     if (!eqs.length) return false;
+    if (badBox) this.warnings.add(BOX_WARNING);
 
     let ours: ShapeMath | null = null;
     try {
@@ -1835,7 +1879,14 @@ class Reader {
     if (!path || !drawing || !tree) return false;
     // its shapes are placed from the frame's corner
     const o = apply(t, fromEmuOr(off.getAttribute('x')), fromEmuOr(off.getAttribute('y')));
-    this.tree({ path, doc: drawing, tree }, null, tree, { sx: t.sx, sy: t.sy, tx: o.x, ty: o.y }, doc);
+    // (its shapes' and text's links are the drawing part's relationships, not the slide's)
+    const was = this.curPath;
+    this.curPath = path;
+    try {
+      this.tree({ path, doc: drawing, tree }, null, tree, { sx: t.sx, sy: t.sy, tx: o.x, ty: o.y }, doc);
+    } finally {
+      this.curPath = was;
+    }
     this.warnings.add('SmartArt came in as shapes and text.');
     return true;
   }
@@ -1848,11 +1899,14 @@ class Reader {
    * no drawing to read (the object's picture then comes in instead).
    */
   private chemdrawObject(s: Part, el: Element, ole: Element, t: Xf, doc: Doc): boolean {
-    const box = boxOf(kid(el, 'xfrm'), t);
+    // (a place or size that cannot be read is a default one, with a note, as for a picture: said once the object is known to be ChemDraw's)
+    let badBox = false;
+    const box = boxOf(kid(el, 'xfrm'), t, () => { badBox = true; });
     const target = this.r.rels(s.path).get(rAttr(ole, 'id') ?? '')?.target;
     const bin = target ? this.r.bytes(target) : null;
     const cdx = bin ? chemdrawInObject(bin, ole.getAttribute('progId') ?? '') : null;
     if (!box || !cdx) return false;
+    if (badBox) this.warnings.add(BOX_WARNING);
     // (an object whose program name isn't ChemDraw's goes back under ChemDraw's, so it opens in ChemDraw)
     const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;
     const from = doc.idMark;
@@ -1869,16 +1923,23 @@ class Reader {
         return true;
       }
     } else {
-      let text: string, src: Doc;
+      let text: string, src: Doc, notes: string[] | undefined, skipped: Record<string, number>;
       try {
         text = isCdx(cdx) ? cdxToCdxml(cdx) : new TextDecoder().decode(cdx);
-        src = readCdxml(text).doc;
+        ({ doc: src, stats: { notes, skipped } } = readCdxml(text));
       } catch {
         return false;
       }
       const placed = placeChemdraw(src, text, box, { w: fromEmu(ole.getAttribute('imgW')), h: fromEmu(ole.getAttribute('imgH')) }, doc.style);
       if (!placed) return false;
       const made = this.mergeIndependentDrawing(doc, src, placed);
+      // what reading the object's drawing has to say (an abbreviation whose stereochemistry isn't
+      // kept, an element list kept as a label...), said on opening as for a ChemDraw file (coordinators #1332)
+      for (const n of notes ?? []) this.warnings.add(n);
+      // (and what it has that isn't shown yet, added up over the deck's objects and said once on opening)
+      const mine = this.oleSkipped.get(this.slideAt) ?? {};
+      for (const [k, n] of Object.entries(skipped)) addCount(mine, k, n);
+      this.oleSkipped.set(this.slideAt, mine);
       // (kept as the file had it when saved here: its things get the ids they had)
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
@@ -1889,7 +1950,8 @@ class Reader {
     // #1148; a flip on the object's own frame is not applied to its drawing, so it says nothing)
     this.noteMirror(doc, from, UNFLIPPED);
     const preview = this.olePreview(s.path, el);
-    if (preview && bin) {
+    // (the gray stand-in a save wrote where a picture could not be made is never kept as the object's preview: the next save draws it again)
+    if (preview && bin && !sameBytes(preview.picture, placeholderPng())) {
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
@@ -2070,7 +2132,8 @@ class Reader {
     const xfrm = own ?? (ph ? this.inherited(layout, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null : null);
     // a picture in a picture placeholder: which of its layout's it is in
     const phPic = this.picSlot(layout, phOf(el));
-    const box = boxOf(xfrm, own ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
+    // (a layout's place is on the slide; none at all is a default place in the group it is in, if it is in one)
+    const box = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const tags = this.tagsOf(s.path, kid(el, 'nvPicPr', 'nvPr'));
     if (tags[TAG.highlight]) {
@@ -2489,7 +2552,7 @@ class Reader {
     const from = ph ? this.inherited(layout, ph) : [];
     const spPr = kid(sp, 'spPr');
     const xfrm = kid(spPr, 'xfrm') ?? from.map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
-    const box = boxOf(xfrm, xfrm && kid(spPr, 'xfrm') ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
+    const box = boxOf(xfrm, !xfrm || kid(spPr, 'xfrm') ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? 'cust' : 'rect');
     if (!ph && LINE_PRST.test(prst)) { this.line(sp, spPr, t, doc); return; }
@@ -2503,7 +2566,13 @@ class Reader {
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
       // are read as what they are below: #702)
             const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
-      if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || this.textInShape(sp, spPr)))) {
+      // (a box or oval made in PowerPoint with an action on a click, used as a button: a design
+      // shape, which keeps its action and has Action Settings here; a plain box has no action. Not
+      // a text box, nor a text box, table title or footnotes saved here: they stay what they are,
+      // as for designGeo above)
+      const clicked = !ownTags[TAG.shape] && !ownTags[TAG.text] && !ownTags[TAG.tablePart] &&
+        !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && !!this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
+      if (geoTag || (GEO_BY_PRST.has(prst) && (designGeo || !PLAIN_PRST.has(prst) || fancy || clicked || this.textInShape(sp, spPr)))) {
         if (this.geoShape(sp, spPr, prst, box, geoTag, doc, s.path)) { if (this.inlineMath) this.inlineMath.across = true; return; }
       }
     }
@@ -2512,10 +2581,12 @@ class Reader {
     if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst) && !PLAIN_PRST.has(prst)) this.warnings.add(FLIP_WARNING);
     const hasText = !!this.plain(sp).trim();
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
+    // (a placeholder keeps no picture fill: said, as for a shape)
+    if (ph && kid(spPr, 'blipFill') && !kid(spPr, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
     if (!ph) {
       const look = this.look(sp, spPr);
       // (a picture fill that is not kept above: the shape comes in without it, as a pattern comes in as a color, and that is said)
-      if (kid(spPr, 'blipFill') && !kid(spPr, 'noFill')) this.warnings.add('Picture fills in shapes were left out.');
+      if (kid(spPr, 'blipFill') && !kid(spPr, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
       if (look.fill || look.line) {
         if (!['rect', 'roundRect', 'ellipse', 'snip1Rect', 'flowChartProcess', 'flowChartAlternateProcess'].includes(prst)) this.warnings.add('Some PowerPoint shapes came in as boxes.');
         const sh: Omit<Shape, 'id'> = {
@@ -2710,6 +2781,8 @@ class Reader {
     // a picture fill's picture is in the file, not the tag
     const blip = kid(spPr, 'blipFill');
     const pic = blip ? this.blipImage(from, blip) : null;
+    // (a picture fill whose picture cannot be read: the shape comes in without it, and that is said)
+    if (blip && !pic && !kid(spPr, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
     const picFill = (was?: Shape['picFill']): Shape['picFill'] | undefined => {
       if (!pic) return undefined;
       const amt = kid(blip, 'blip', 'alphaModFix')?.getAttribute('amt');
@@ -2786,6 +2859,10 @@ class Reader {
           delete sh.textAlign;
           delete sh.textValign;
           if (t) Object.assign(sh, theirAlign());
+        } else if (sh.text && Array.isArray(sh.text.runs)) {
+          // (its words and their look unchanged: links added, changed or taken away in PowerPoint
+          // still come from PowerPoint, as a caption's do; a link alone isn't in the text's print)
+          sh.text = { ...sh.text, runs: this.relink(sh.text.runs, sp, now) };
         }
         // its link taken away or changed in PowerPoint (or to a slide deleted there), unless PowerPoint has no place for it
         const was = this.asSaved(sh.link);
@@ -3044,12 +3121,22 @@ class Reader {
       return;
     }
     if (saved?.table && saved.table.rows.length === rows.length && saved.table.cols.length === m) {
-      // (text bolded, coloured or resized in PowerPoint, its words the same, is PowerPoint's)
+      // (text bolded, coloured or resized in PowerPoint, its words the same, is PowerPoint's; the
+      // print leaves links out, put on the cells below, unless it was saved with them, 'L', by
+      // builds that read a table whose link was changed as PowerPoint's)
       const same = JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === JSON.stringify(saved.plain) &&
         (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? slideTablePrint(tbl, (rid) => this.r.rels(s.path).get(rid)?.target).text : printNow.text));
       // columns PowerPoint has resized keep their new widths
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
-      const own = same ? saved.table.rows : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));
+      // (cells whose words and look are unchanged still take links added, changed or taken away in
+      // PowerPoint: a link alone isn't in the text's print)
+      const tcs = kids(tbl, 'tr').map((tr) => kids(tr, 'tc'));
+      const own = same ? saved.table.rows.map((row, r) => row.map((c, k) => {
+        const tc = tcs[r]?.[k];
+        if (!tc || !Array.isArray(c?.runs)) return c;
+        const runs = this.relink(c.runs, tc, this.plain(tc));
+        return runs === c.runs ? c : { ...c, runs };
+      })) : rows.map((row) => row.map((c) => ({ ...c, runs: c.runs.map((r) => { if (r.size !== (saved!.table.size ?? undefined)) return r; const { size: _, ...rest } = r; return rest; }) })));
       const { title: _t, notes: _n, ...rest } = saved.table;
       const table = { ...rest, cols: widths, rows: own };
       // text changed in PowerPoint carries the style's colours written out on it
@@ -3200,7 +3287,8 @@ class Reader {
     if (!el) return null;
     const action = el.getAttribute('action') ?? '';
     const jump = /^ppaction:\/\/hlinkshowjump\?jump=(\w+)/.exec(action)?.[1];
-    if (jump) return ({ firstslide: '#first', lastslide: '#last', nextslide: '#next', previousslide: '#prev', lastslideviewed: '#return', endshow: '#end' } as Record<string, string>)[jump] ?? null;
+    // (looked up as the table's own keys: a jump named like an object's own key, constructor, is none)
+    if (jump) return Object.hasOwn(SHOW_JUMP_OF, jump) ? SHOW_JUMP_OF[jump] : null;
     const rel = this.r.rels(this.curPath).get(rAttr(el, 'id') ?? '');
     if (!rel) return null;
     if (action.startsWith('ppaction://hlinksldjump')) {
@@ -3229,9 +3317,10 @@ class Reader {
   private linksIn(sp: Element): { from: number; to: number; link: string; click: Element }[] {
     const out: { from: number; to: number; link: string; click: Element }[] = [];
     let at = 0;
-    kids(kid(sp, 'txBody'), 'p').forEach((p, pi) => {
+    // (paragraphs and runs as plain() counts them, those inside mc:AlternateContent too)
+    paragraphsOf(kid(sp, 'txBody')).forEach((p, pi) => {
       if (pi > 0) at++;
-      for (const k of kids(p)) {
+      for (const k of unwrapAlt(kids(p))) {
         if (k.localName === 'br') { at++; continue; }
         if (k.localName !== 'r' && k.localName !== 'fld') continue;
         const n = (kid(k, 't')?.textContent ?? '').length;
@@ -3284,6 +3373,8 @@ class Reader {
    * put on our copy of the text. Text whose words don't line up with PowerPoint's is left as saved.
    */
   private relink(runs: TextRun[], sp: Element, plain: string): TextRun[] {
+    // (saved runs whose text or link isn't text, in a tag edited by hand, are left as saved: never a failed open)
+    if (!runs.every((r) => !!r && typeof r === 'object' && typeof r.text === 'string' && (r.link === undefined || typeof r.link === 'string'))) return runs;
     if (runs.map((r) => r.text).join('') !== plain) return runs;
     const theirs = this.linksIn(sp);
     const at = (i: number) => theirs.find((l) => l.from <= i && i < l.to);
@@ -3310,10 +3401,16 @@ class Reader {
       for (let i = 1; i <= r.text.length; i++) {
         if (i < r.text.length && !cuts.has(pos + i)) continue;
         const piece: TextRun = { ...r, text: r.text.slice(start, i) };
-        if (!kept(piece, pos + start, pos + i)) {
+        // (line breaks alone have no link in PowerPoint: a saved one, maybe the old address, isn't kept on them)
+        if (/^\n+$/.test(piece.text)) delete piece.link;
+        else if (!kept(piece, pos + start, pos + i)) {
           const l = at(pos + start);
-          if (!l) delete piece.link;
-          else {
+          if (!l) {
+            // (a link that had the theme's look, none of its own written, taken away in PowerPoint:
+            // the look goes with it, as PowerPoint shows the text)
+            if (piece.link && keptNow(piece, runKept(piece)).plainLink) { delete piece.color; delete piece.underline; }
+            delete piece.link;
+          } else {
             piece.link = l.link;
             if (!r.link) Object.assign(piece, this.linkLook(l.click, r.color));
           }
@@ -3748,6 +3845,8 @@ class Reader {
 const HLINK = '#0563C1';
 /** Our links PowerPoint keeps as show jumps. */
 const SHOW_JUMPS = new Set(['#first', '#last', '#next', '#prev', '#return', '#end']);
+/** PowerPoint's show jumps (ppaction://hlinkshowjump?jump=…) as links here. */
+const SHOW_JUMP_OF: Record<string, string> = { firstslide: '#first', lastslide: '#last', nextslide: '#next', previousslide: '#prev', lastslideviewed: '#return', endshow: '#end' };
 /** A link saved here to a slide that is no longer in the file. */
 const GONE = Symbol('gone');
 /** A design shape's look: taken from PowerPoint when its fill, outline or effects were changed there. */

@@ -12,7 +12,6 @@
 // Footnotes and endnotes come in as notes
 // typed into here, and a table of figures (a TOC field for captions) as one worked out here.
 
-import { addUnique } from './add-unique';
 import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/quick-parts';
 import { readDefaultTab, readKeptSettings } from './docx-settings';
 import { Doc } from '../model';
@@ -48,7 +47,7 @@ import {
 import { linkedHf } from '../document/sections';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
-import { coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
+import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
@@ -145,7 +144,7 @@ const WARN = {
   cmtLost: 'Comments on empty paragraphs in a file with no text were left out.',
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
-  fills: 'Some Word shapes had a fill that could not be read, so they came in unfilled or white.',
+  fills: 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled or white.',
   boxes: 'Some Word shapes came in as boxes.',
   upright: 'Rotated or flipped text boxes and shapes in this file were automatically aligned upright.',
   nestedTurn: 'A group inside a Word group has its own turn or flip, which was left out: what is in it came in where and as it was before that turn.',
@@ -303,7 +302,7 @@ interface WStyle { id: string; type: string; name: string; basedOn?: string; nex
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** The number's own bold and italic (w:lvl/w:rPr). */ r?: { bold?: boolean; italic?: boolean } }
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
-interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
@@ -445,8 +444,10 @@ class DocxReader {
   /** Every bookmark's name (lower case), for fields that refer to them. */
   private allMarks = new Set<string>();
   private markSeq = new Map<string, number>();
-  /** Each open bookmark's caption numbers so far, and the one that ends the text read so far (none once other text follows it): a bookmark ending right after a number is that number's. */
-  private markSeqAll = new Map<string, number[]>();
+  /** Where each open bookmark began (the next object's number then, by its id), and the caption number that ends the text read so far (none once other text follows it): a bookmark ending right after a number it was open for is that number's. */
+  private markFrom = new Map<string, number>();
+  /** The open bookmarks (by id) that no caption number has come into yet: the next one is theirs. */
+  private markWait = new Set<string>();
   private endSeq: number | null = null;
   private refs: { id: number; mark: string; text: string; above?: boolean; page?: boolean }[] = [];
   /** The section the next paragraph starts (after a section break). */
@@ -472,7 +473,7 @@ class DocxReader {
   /** The part whose relationships links are looked up in (the document, or the notes being read). */
   private part = '';
   /** Bookmarks met since the last paragraph was read: they go on the next one. */
-  private pendingMarks: string[] = [];
+  private pendingMarks = new Set<string>();
   /** The references: those in our part, then those read from Zotero's, Mendeley's and EndNote's citations. */
   private liveRefs: Reference[] = [];
   /** The reference manager whose citations or bibliography the file has (the first met). */
@@ -1513,7 +1514,7 @@ class DocxReader {
     this.cmtOpen = new Set();
     this.part = this.pkg.relOfType(this.main, end ? DOCX_REL.endnotes : DOCX_REL.footnotes) ?? part;
     this.link = undefined;
-    this.pendingMarks = [];
+    this.pendingMarks = new Set();
     const met = new Set(this.cmtMet);
     const got = this.boxText(note);
     this.fields = fields;
@@ -1564,7 +1565,8 @@ class DocxReader {
   private blocks(els: Element[]): void {
     for (const el of els) {
       switch (el.localName) {
-        case 'p': this.paragraph(el); break;
+        // (a bookmark ending between paragraphs does not end the caption number of the one before)
+        case 'p': this.paragraph(el); this.endSeq = null; break;
         case 'tbl': {
           // comments on text in its cells (which keep no comment marks here) go on the whole table
           const met = new Set(this.cmtMet), n = this.out.length;
@@ -1797,7 +1799,7 @@ class DocxReader {
     // (and so are a drawn table's notes waiting to be told from the paragraphs after it: a text box's own lines are not them)
     const notesWait = this.pendingNotes;
     this.pendingNotes = null;
-    this.pendingMarks = [];
+    this.pendingMarks = new Set();
     this.clearNext = false;
     this.out = [];
     this.cmtNext = [];
@@ -1808,14 +1810,14 @@ class DocxReader {
     if (!cell) this.cellRoom = null;
     let cmtLeft: number[] = [];
     // (bookmarks still waiting for a paragraph at the end of the box: put on its last one, not dropped)
-    let unplaced: string[] = [];
+    let unplaced = new Set<string>();
     try { this.blocks(kids(content)); } finally { this.pendingNotes = notesWait; this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
     const got = this.out;
-    if (unplaced.length) {
+    if (unplaced.size) {
       const last = got[got.length - 1];
       // (each list as a set: very many names in one paragraph are not scanned for each)
-      if (last) { const have = new Set(last.ps.marks); last.ps = cleanPara({ ...last.ps, marks: [...(last.ps.marks ?? []), ...unplaced.filter((n) => !have.has(n))] }); }
-      else { const have = new Set(wait.marks); this.pendingMarks = [...wait.marks, ...unplaced.filter((n) => !have.has(n))]; }
+      if (last) { const have = new Set(last.ps.marks); last.ps = cleanPara({ ...last.ps, marks: [...(last.ps.marks ?? []), ...[...unplaced].filter((n) => !have.has(n))] }); }
+      else { this.pendingMarks = new Set([...wait.marks, ...unplaced]); }
     }
     this.out = out;
     this.breakNext = brk;
@@ -1926,6 +1928,8 @@ class DocxReader {
   private clearNext = false;
 
   private paragraph(el: Element): void {
+    // (a bookmark ending in this paragraph's text does not end a caption number of the one before)
+    this.endSeq = null;
     // a paragraph holding only Word's clearing break (as this program writes ParaStyle.clear, docx-write.ts CLEAR_PARA): the next one's `clear`
     if (!this.capture && !this.cellLook && isClearPara(el)) { this.clearNext = true; return; }
     // (a page break the paragraph before ended with)
@@ -2081,7 +2085,7 @@ class DocxReader {
         if (pc.pageBreak || carried) q.pageBreak = true;
         if (pc.colBreak) q.colBreak = true;
         if (cont) q.cont = true;
-        if (this.pendingMarks.length) { q.marks = this.pendingMarks; this.pendingMarks = []; }
+        if (this.pendingMarks.size) { q.marks = [...this.pendingMarks]; this.pendingMarks = new Set(); }
       }
       if (pc.xe) q.xe = pc.xe;
       if (pc.ta) q.ta = pc.ta;
@@ -2181,7 +2185,12 @@ class DocxReader {
     }
     if (shown && (top?.ref || top?.form !== undefined || top?.kept !== undefined) && top.phase === 'result') top.text += text;
     // (a caption number kept as Word had it, its result in hidden text: the number it cached is kept, and it stays hidden)
-    if (r.hidden && top?.kept !== undefined && top.phase === 'result' && this.objects[top.kept]?.kind === 'seq') { top.text += text; top.hid = true; }
+    // (hidden text is gathered apart, and is the number's only if no shown text comes with it: Word shows the shown text alone; text deleted while Word
+    // tracked changes is not in it, and a result of nothing but such text is an empty one; spaces shown beside hidden text do not unhide it)
+    if (top?.kept !== undefined && top.phase === 'result' && this.objects[top.kept]?.kind === 'seq') {
+      if (r.hidden) { if (top.gone || !this.revDeleted()) { top.hidSeen = true; top.hidText = (top.hidText ?? '') + text; } }
+      else if (shown && /\S/.test(text)) top.visSeen = true;
+    }
     if (this.swallowing()) { this.tocLook(text, r, ctx.base); return; }
     this.endSeq = null;
     // (hidden text in a manager's bibliography being gathered is left out, as before)
@@ -2516,6 +2525,7 @@ class DocxReader {
   }
 
   private pageBreak(ctx: Ctx, column = false): void {
+    this.endSeq = null;
     if (ctx.cell) return;
     const pc = this.piece(ctx);
     if (!pc.runs.length && !pc.soft) { if (column) pc.colBreak = true; else pc.pageBreak = true; }
@@ -2525,6 +2535,7 @@ class DocxReader {
   }
 
   private lineBreak(ctx: Ctx): void {
+    this.endSeq = null;
     if (ctx.cell) { this.piece(ctx).runs.push({ ...this.runStyle(ctx.base), text: '\n' }); return; }
     ctx.pieces.push({ runs: [], pageBreak: false, soft: true });
   }
@@ -2786,7 +2797,8 @@ class DocxReader {
     const o = f.kept !== undefined ? this.objects[f.kept] : undefined;
     if ((o?.kind === 'field' && o.code === 'word') || o?.kind === 'si' || (o?.kind === 'seq' && o.switches !== undefined)) o.text = o.kind === 'seq' ? f.text.trim() : f.text;
     // (a hidden result: it counts and shows nothing; the number Word cached for it is its text, which a plain one has not otherwise)
-    if (o?.kind === 'seq' && f.hid) { o.hidden = true; o.text = f.text.trim(); }
+    // (its field hidden in Word, with no cached result or an empty one, is hidden as well; one with any shown text is not)
+    if (o?.kind === 'seq' && (f.hid || (!f.visSeen && (f.hidSeen || f.props.hidden)))) { o.hidden = true; o.text = (f.hidText ?? f.text).trim(); }
   }
 
   /**
@@ -2927,11 +2939,12 @@ class DocxReader {
       if (ctx.cell) return;
       const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other || hid ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
       if (id === null) return;
-      for (const name of this.openMarks.values()) {
-        if (!this.markSeq.has(name)) this.markSeq.set(name, id);
-        const all = this.markSeqAll.get(name);
-        if (all) all.push(id); else this.markSeqAll.set(name, [id]);
+      // (each open bookmark takes the first caption number inside it, once: the set is emptied, so the work is not a bookmark for each caption)
+      for (const open of this.markWait) {
+        const name = this.openMarks.get(open);
+        if (name !== undefined && !this.markSeq.has(name)) this.markSeq.set(name, id);
       }
+      this.markWait.clear();
       this.endSeq = id;
       f.swallow = true;
       // (every caption number gathers its result, to tell whether it is hidden text)
@@ -3137,8 +3150,8 @@ class DocxReader {
   /** The bookmarks waiting for a paragraph, with the table's own title's (`carried`), for the table's paragraph: the table is the next thing they begin before. */
   private tableMarks(carried: string[] = []): string[] | undefined {
     const have = new Set(carried);
-    const marks = [...carried, ...this.pendingMarks.filter((n) => !have.has(n))];
-    this.pendingMarks = [];
+    const marks = [...carried, ...[...this.pendingMarks].filter((n) => !have.has(n))];
+    this.pendingMarks = new Set();
     return marks.length ? marks : undefined;
   }
 
@@ -3146,10 +3159,14 @@ class DocxReader {
     const name = this.a(el, 'name');
     // (this program's own marks, read where they are: paragraph, table)
     if (name && OWN_MARK.test(name)) return;
-    if (name && name !== '_GoBack') this.openMarks.set(this.a(el, 'id') ?? name, name);
+    if (name && name !== '_GoBack') {
+      this.openMarks.set(this.a(el, 'id') ?? name, name);
+      this.markFrom.set(this.a(el, 'id') ?? name, this.nextId);
+      if (!this.markSeq.has(name)) this.markWait.add(this.a(el, 'id') ?? name);
+    }
     if (name) this.allMarks.add(name.toLowerCase());
     // a bookmark links can go to: kept on its paragraph (hidden ones only if a link uses them: see keepUsedMarks)
-    if (name && name !== '_GoBack' && !name.startsWith(BIB_MARK)) addUnique(this.pendingMarks, name);
+    if (name && name !== '_GoBack' && !name.startsWith(BIB_MARK)) this.pendingMarks.add(name);
     if (name?.startsWith(BIB_MARK)) this.bibOpen = this.bibMet = name;
   }
 
@@ -3158,8 +3175,10 @@ class DocxReader {
     if (this.openMarks.get(id)?.startsWith(BIB_MARK)) this.bibOpen = null;
     // (a bookmark that ends right after a caption number, which others began with it, is that number's: the label and number a reference shows)
     const name = this.openMarks.get(id);
-    if (name !== undefined && this.endSeq !== null && this.markSeqAll.get(name)?.includes(this.endSeq)) this.markSeq.set(name, this.endSeq);
+    if (name !== undefined && this.endSeq !== null && this.endSeq >= (this.markFrom.get(id) ?? Infinity)) this.markSeq.set(name, this.endSeq);
     this.openMarks.delete(id);
+    this.markFrom.delete(id);
+    this.markWait.delete(id);
   }
 
   /**
@@ -4019,8 +4038,19 @@ class DocxReader {
       const changed = (printed || controlled) && typeof mine.pr === 'string' ? wordChangedCells(mine.pr, mine.cp, tbl, linkOf) : null;
       const ccIn = (c: TableCell) => c.runs.some((r) => r.cc) || !!c.paras?.some((p) => p.cc);
       if ((controlled || printed) && final.rows.length === table.rows.length && final.cols.length === table.cols.length) {
+        // (the size a cell kept as made here had: its runs with no size of their own had the table's, which is Word's now)
+        const wasSize = final.size ?? this.drawingStyle.captionSize ?? WORD_SIZE;
+        // (its title and notes, laid out at the table's size, keep the size they had: the notes at their share of it)
+        const pin = (runs: TextRun[] | undefined, k: number) => runs?.map((r) => (r.size === undefined ? { ...r, size: wasSize * k } : r));
+        if (table.size !== wasSize) {
+          if (final.title) final.title = pin(final.title, 1);
+          if (final.notes) final.notes = pin(final.notes, NOTE_SCALE);
+        }
         final.rows = final.rows.map((row, ri) => row.map((c, ci) => {
-          if (changed && changed[ri]?.[ci] === false && !ccIn(table.rows[ri][ci])) return c;
+          if (changed && changed[ri]?.[ci] === false && !ccIn(table.rows[ri][ci])) {
+            if (table.size !== wasSize) c.runs = c.runs.map((r) => (r.size === undefined ? { ...r, size: wasSize } : r));
+            return c;
+          }
           const theirs = table.rows[ri][ci];
           const out: TableCell = { ...c, runs: theirs.runs };
           if (theirs.paras) out.paras = theirs.paras; else delete out.paras;
@@ -4616,7 +4646,7 @@ class DocxReader {
     this.cmtOpen = new Set();
     this.part = path;
     this.link = undefined;
-    this.pendingMarks = [];
+    this.pendingMarks = new Set();
     const got = this.boxText(root);
     this.fields = fields;
     this.cmtOpen = cmt;

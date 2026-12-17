@@ -921,9 +921,17 @@ function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, h
   // (a group bigger than any label is read into, with hydrogens drawn as atoms besides, is not
   // that label: no need to look further)
   if (ids.length > MAX_LABEL_ATOMS * 4 || new Set(ids).size !== ids.length) return false;
+  // (an atom list or query atom has narrowing a label can't say, a hydrogen-first list [H,F] too, which is read as
+  // a hydrogen and would be left aside with the plain hydrogens below: the group stays drawn out, so Open still
+  // warns of it; outside review of PR #1244)
+  if (ids.some((k) => mol.atoms[k]?.list || mol.atoms[k]?.query)) return false;
   // (a map number on any atom but the label's first would be lost: the label has one atom to carry it)
   const mapped = head ?? ids[0];
   if (ids.some((k) => k !== mapped && mol.atoms[k]?.map)) return false;
+  // (with no bond out of the group, the label takes the map number of the group's first atom and
+  // writes it on the label's first atom: so that atom must be the label's first, not the O of CO2
+  // listed before its C; outside review of PR #1244)
+  const at = head ?? (mol.atoms[ids[0]]?.map ? ids[0] : undefined);
   // (the label's radicals are worked out once, and only for a group that passes the cheap checks)
   let rads: number[] | undefined;
   const getRadicals = () => rads ??= labelRadicals(g, ext);
@@ -932,11 +940,11 @@ function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, h
   const matchRadicals = ids.some((k) => mol.atoms[k]?.rad) ? getRadicals : undefined;
   // (the label's Kekulé structures, the same for both passes: worked out once, when a pass first needs them)
   let kekule: ReturnType<typeof kekuleForms> | undefined;
-  const getForms = () => kekule ??= kekuleForms(g, head === undefined ? undefined : 0);
+  const getForms = () => kekule ??= kekuleForms(g, at === undefined ? undefined : 0);
   // as drawn first (H2, HBF4), then with the plain hydrogens on both sides left aside; nor one whose
   // atoms carry a mass number or a radical the label doesn't say (a 13C or a radical in an "OMe"
   // group): the label's atom would drop them, so the group stays drawn out
-  return [false, true].some((noH) => sameGroupAtoms(g, mol, ids, head, noH, near, getForms, matchRadicals, coord))
+  return [false, true].some((noH) => sameGroupAtoms(g, mol, ids, at, noH, near, getForms, matchRadicals, coord))
     && sameMarks(g, ids.map((k) => mol.atoms[k]), getRadicals);
 }
 

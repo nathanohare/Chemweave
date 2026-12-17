@@ -418,6 +418,23 @@ function carbonX(label: string): boolean {
 }
 
 /**
+ * Count the electrons of every metal in the structures among `atoms`, a salt's atoms with their grouped
+ * counterions: each structure that has a metal, once, in order, whichever structure's atom comes first (a
+ * bromide drawn before its metal complex is not the one counted; outside review of PR #1250).
+ */
+export function countSaltElectrons(doc: Doc, atoms: Iterable<number>): MetalCount[] {
+  const done = new Set<number>();
+  const out: MetalCount[] = [];
+  for (const id of atoms) {
+    if (done.has(id)) continue;
+    const frag = doc.fragmentOf(id);
+    for (const x of frag) done.add(x);
+    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id));
+  }
+  return out;
+}
+
+/**
  * Count the electrons of every metal in the structure containing `atomId`. Metals of the f-block,
  * and "M" or other labels that don't name one metal, are left out.
  */

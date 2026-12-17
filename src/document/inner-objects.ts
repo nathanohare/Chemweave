@@ -1,0 +1,64 @@
+// The objects inside other objects (a table's cells, a text box's or a note's text), and the bookmarks on their
+// paragraphs: one walk, in the order of the text, shared by links (bookmarks.ts) and fields (fields.ts), so both find the same place.
+
+import type { ParaStyle, TextRun } from '../model';
+import type { DocObject } from './document';
+
+/** Ids of the objects in the text, in order. */
+export function objectsInText(runs: TextRun[]): number[] {
+  const out: number[] = [];
+  for (const r of runs) if (r.obj !== undefined) for (let i = 0; i < r.text.length; i++) out.push(r.obj);
+  return out;
+}
+
+/** The objects directly inside an object: a table's cells' (also a table in a cell), a text box's or a note's text. */
+export function innerObjects(o: DocObject | undefined): number[] {
+  if (o?.kind === 'table') return o.table.rows.flatMap((row) => row.flatMap((c) => objectsInText(c.runs)));
+  if (o?.kind === 'note' || o?.kind === 'textbox') return objectsInText(o.runs);
+  return [];
+}
+
+/** A bookmark on a paragraph inside an object, with the paragraph it is shown at (the one holding the outermost object) and that paragraph's words. */
+export interface InnerMark { name: string; para: number; text: string }
+
+/** The bookmarks on paragraphs in table cells, text boxes and notes (also inside each other), in the order of the text. */
+export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObject> }): InnerMark[] {
+  const out: InnerMark[] = [];
+  const seen = new Set<number>();
+  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number) => {
+    // (each paragraph's words, worked out only for a cell with marks; its marks as the walk reaches each paragraph, with any object in it after them)
+    let texts: string[] | undefined;
+    const words = (): string[] => {
+      if (texts) return texts;
+      texts = [''];
+      for (const r of runs) {
+        if (r.obj !== undefined) continue;
+        const parts = r.text.split('\n');
+        texts[texts.length - 1] += parts[0];
+        for (let i = 1; i < parts.length; i++) texts.push(parts[i]);
+      }
+      return texts;
+    };
+    const marks = (k: number) => { for (const name of paras?.[k]?.marks ?? []) out.push({ name, para: at, text: words()[k] ?? '' }); };
+    let k = 0;
+    marks(0);
+    for (const r of runs) {
+      if (r.obj !== undefined) { visit(r.obj, at); continue; }
+      for (const ch of r.text) if (ch === '\n') marks(++k);
+    }
+    for (let i = k + 1; i < (paras?.length ?? 0); i++) marks(i);
+  };
+  const visit = (id: number, at: number) => {
+    const o = t.objects[id];
+    if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note')) return;
+    seen.add(id);
+    if (o.kind === 'table') { for (const row of o.table.rows) for (const cell of row) body(cell.runs, cell.paras, at); }
+    else body(o.runs, o.paras, at);
+  };
+  let para = 0;
+  for (const r of t.runs) {
+    if (r.obj !== undefined) visit(r.obj, para);
+    else for (const ch of r.text) if (ch === '\n') para++;
+  }
+  return out;
+}
