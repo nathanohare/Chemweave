@@ -310,6 +310,8 @@ export interface CellBlock {
   blocks?: RangeStyle[];
   /** Whole rows copied: each row's own formatting (pasted at the left edge, the rows there take it). */
   rowStyles?: (CellStyle | undefined)[];
+  /** The workbook it was copied from: a picture in a cell (Cell.rich) goes only where the workbook holds the picture. */
+  from?: Workbook;
 }
 
 /**
@@ -350,7 +352,7 @@ export function makeStructure(contents: Contents, source?: Structure['source']):
 }
 
 /** A cell with nothing in it and no formatting. */
-const isBlankCell = (c: Cell | undefined): boolean => !c || (!c.input && !c.structure && !c.link && !c.compound && !hasStyle(c.style));
+const isBlankCell = (c: Cell | undefined): boolean => !c || (!c.input && !c.structure && !c.link && !c.compound && !c.rich && !hasStyle(c.style));
 const hasStyle = (s: CellStyle | undefined): boolean => !!s && Object.values(s).some((v) => v !== undefined);
 
 const sameStyle = (a: CellStyle | undefined, b: CellStyle | undefined): boolean =>
@@ -1825,7 +1827,9 @@ export class Sheet {
       // a Compound card goes with its name, and a legacy array formula stays one
       const compound = same && src?.compound ? { compound: src.compound } : {};
       const array = what === 'all' && src?.array && input?.startsWith('=') ? { array: { ...src.array } } : {};
-      this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array });
+      // a picture placed in the cell goes with it, as in Excel (within the workbook that holds the picture)
+      const rich = same && src?.rich && block.from === this.wb ? { rich: { ...src.rich } } : {};
+      this.setCell(row, col, { input, structure: src?.structure, style, link: what === 'values' ? old?.link : src?.link, ...(runs ? { runs } : {}), ...compound, ...array, ...rich });
       const note = block.notes?.[i]?.[j];
       if (what === 'all' && note) this.setNote(row, col, copyNote(note));
     };
@@ -1885,7 +1889,7 @@ export class Sheet {
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc);
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: follow(c.input, this.name) } : c)));
     this.wb.rewriteAllFormulas(follow);
-    return this.paste(at, { ...block, origin: null }, 'all');
+    return this.paste(at, { ...block, origin: null, from: block.from }, 'all');
   }
 
   /**
@@ -1903,7 +1907,7 @@ export class Sheet {
     // (a formula that moves to another sheet names the sheet its other references are on)
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: qualifyRefs(follow(c.input, this.name), this.name) } : c)));
     this.wb.rewriteAllFormulas(follow);
-    return dest.paste(at, { ...block, origin: null }, 'all');
+    return dest.paste(at, { ...block, origin: null, from: block.from }, 'all');
   }
 
   /**
@@ -1935,7 +1939,7 @@ export class Sheet {
       // (the empty cells of a whole row copied: its own formatting goes with the row, not with each cell)
       const style = wholeRows && !c && this.rowStyles.has(row) && !this.defAt(row, col) && !this.rangeStyleAt(row, col) ? undefined : this.styleAt(row, col);
       const runs = runsOf(c);
-      const cell = input || c?.structure || style || c?.link ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}) } : undefined;
+      const cell = input || c?.structure || style || c?.link ? { input, structure: c?.structure, style, ...(c?.link ? { link: c.link } : {}), ...(runs ? { runs } : {}), ...(c?.compound ? { compound: c.compound } : {}), ...(c?.array ? { array: { ...c.array } } : {}), ...(c?.rich ? { rich: { ...c.rich } } : {}) } : undefined;
       // what a formula shows, for Paste Values; a cell its copied array spilled into has no input of
       // its own, so it is kept the same way (review: Paste Values of a spill kept only the first value)
       if (input?.startsWith('=')) { formulas = true; return { cell, seen: valueInput(this.value(row, col)) }; }
@@ -2010,7 +2014,10 @@ export class Sheet {
     }
     // (always for whole rows, so pasting a plain row takes a formatted one's formatting away)
     const rowStyles = wholeRows && !wholeCols ? Array.from({ length: r.r2 - r.r1 + 1 }, (_, i) => this.rowStyles.get(r.r1 + i)) : undefined;
-    return { rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, cells, origin: { row: r.r1, col: r.c1 }, ...(formulas ? { shown } : {}), ...(noted ? { notes } : {}), ...(colStyles ? { colStyles } : {}), ...(blocks.length ? { blocks } : {}), ...(rowStyles ? { rowStyles } : {}) };
+    const block: CellBlock = { rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, cells, origin: { row: r.r1, col: r.c1 }, ...(formulas ? { shown } : {}), ...(noted ? { notes } : {}), ...(colStyles ? { colStyles } : {}), ...(blocks.length ? { blocks } : {}), ...(rowStyles ? { rowStyles } : {}) };
+    // (not part of what the block says when it is compared or saved as text: only where it may be pasted)
+    Object.defineProperty(block, 'from', { value: this.wb, enumerable: false });
+    return block;
   }
 
   /** The used part of a range (null when it holds nothing). */
@@ -2099,7 +2106,9 @@ export class Sheet {
         const same = !!s.cell?.input && input === s.cell.input;
         const runs = same ? runsOf(s.cell) : undefined;
         const array = s.cell?.array && input?.startsWith('=') ? { array: { ...s.cell.array } } : {};
-        this.setCell(r, c, { input: keepsDef ? undefined : input, structure: s.cell?.structure, style: s.cell?.style, link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array });
+        // (a picture placed in the cell goes with it, as in Excel)
+        const rich = same && s.cell?.rich ? { rich: { ...s.cell.rich } } : {};
+        this.setCell(r, c, { input: keepsDef ? undefined : input, structure: s.cell?.structure, style: s.cell?.style, link: s.cell?.link, ...(runs ? { runs } : {}), ...(same && s.cell?.compound ? { compound: s.cell.compound } : {}), ...array, ...rich });
       }
     }
   }
