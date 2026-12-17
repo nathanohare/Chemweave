@@ -38,6 +38,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { DOCX_MAX_UNPACKED } from './ms-read';
 import { zipEntryBytes } from '../io/ooxml';
+import { wellFormed } from '../links';
 import { compileSi, type CompileHost, type PagePicture } from './compile-doc';
 import { journalOf } from './journal';
 import { safeFilename } from './ids';
@@ -137,6 +138,33 @@ export function savedHere(bytes: Uint8Array): boolean {
   }
 }
 
+/** What a snapshot's Manager property says before the name of the project file it was made from. */
+const SOURCE_LEAD = 'Snapshot of ';
+const projectFileName = (file: string): string => file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+
+/**
+ * A project file's name as a snapshot's Manager property holds it once written and read back: the characters XML cannot
+ * hold left out (as xml() does) and a lone surrogate half made the replacement character (as the zip's text has it).
+ */
+export function sourceAsStored(name: string): string {
+  return wellFormed(name).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+}
+
+/** The name of the project file a snapshot says it was made from, or null (one written before, or another program's). */
+export function snapshotSource(bytes: Uint8Array): string | null {
+  try {
+    let total = 0;
+    const got = unzipSync(bytes, { filter: (f) => { total += zipEntryBytes(f); return f.name === 'docProps/app.xml' && zipEntryBytes(f) <= 1024 * 1024; } })['docProps/app.xml'];
+    if (total > DOCX_MAX_UNPACKED || !got) return null;
+    const m = /<Manager>([\s\S]*?)<\/Manager>/.exec(strFromU8(got));
+    if (!m) return null;
+    const text = m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    return text.startsWith(SOURCE_LEAD) ? text.slice(SOURCE_LEAD.length) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What Chemweave knows of the snapshot it wrote last (to tell, without reading it, that it is still that one). */
 interface Known { name: string; size?: number; modified?: number }
 
@@ -183,14 +211,18 @@ export type SnapshotWhy = 'timer' | 'manual' | 'close';
 export type SnapshotOutcome = 'written' | 'up-to-date' | 'skipped' | 'read-only' | 'theirs' | 'failed';
 
 /** Is the snapshot there now, and is it the one written here? */
-async function lookAt(folder: SiFolder, name: string, known: Known | null): Promise<'absent' | 'ours' | 'theirs'> {
+async function lookAt(folder: SiFolder, name: string, known: Known | null, source: string | null = null): Promise<'absent' | 'ours' | 'theirs'> {
   const e = (await folder.entries('')).find((x) => x.name === name);
   if (!e && !(await folder.exists(name))) return 'absent';
   if (e?.folder) return 'theirs';
   if (known && known.name === name && e?.size !== undefined && e.modified !== undefined && e.size === known.size && e.modified === known.modified) return 'ours';
   const bytes = await folder.readBytes(name);
   if (!bytes) return 'absent';
-  return savedHere(bytes) ? 'ours' : 'theirs';
+  if (!savedHere(bytes)) return 'theirs';
+  // (one that says it was made from another project file, of a name that came out the same, is that project's: one written before this was said is taken as ours)
+  const from = snapshotSource(bytes);
+  // (the names compared as stored, and without regard to case: a file renamed from Run.chemsi to run.chemsi on a system that ignores case is the same file)
+  return source !== null && from !== null && from.toLowerCase() !== source.toLowerCase() ? 'theirs' : 'ours';
 }
 
 /**
@@ -200,16 +232,18 @@ async function lookAt(folder: SiFolder, name: string, known: Known | null): Prom
 export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, 'compileHost' | 'docx'>, known: Known | null = null, stop?: () => boolean, notes?: string[]): Promise<Known | 'theirs' | 'stopped'> {
   const folder = snapshotFolder(p);
   const name = snapshotNameOf(p);
+  const source = besideFile.has(p) && p.file ? sourceAsStored(projectFileName(p.file)) : null;
   if (stop?.()) return 'stopped';
-  if ((await lookAt(folder, name, known)) === 'theirs') return 'theirs';
+  if ((await lookAt(folder, name, known, source)) === 'theirs') return 'theirs';
   if (stop?.()) return 'stopped';
   // (the flags on the SI page as comments on their text: the snapshot is to go on working from)
   const got = await compileSi(p, host.compileHost(p), undefined, { flagComments: true });
   if (stop?.()) return 'stopped';
-  const bytes = await host.docx(got.doc, p, notes);
+  // (the project file's name goes into the Word file's Manager property as it is written, so a project whose snapshot has this name can tell it is not its own)
+  const bytes = await host.docx(source !== null ? { ...got.doc, props: { ...got.doc.props, manager: SOURCE_LEAD + source } } : got.doc, p, notes);
   if (stop?.()) return 'stopped';
   // (looked at again: Word may have saved the file while the project was compiled)
-  if ((await lookAt(folder, name, known)) === 'theirs') return 'theirs';
+  if ((await lookAt(folder, name, known, source)) === 'theirs') return 'theirs';
   if (stop?.()) return 'stopped';
   // (the project may have become read-only meanwhile; the folder asks it again as it writes)
   if (p.readOnly) throw new Error('the project is open read-only');

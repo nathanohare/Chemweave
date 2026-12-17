@@ -853,12 +853,12 @@ describe('Optional parts ▸ a damaged properties, settings or styles part costs
     expect(rt.plainText(doc.runs)).toBe('Body words');
     expect(warnings.some((w) => /damaged/.test(w))).toBe(true);
   });
-  it.each([[unclosed, true], [entity, false]])('opens an ODT file whose styles.xml is damaged (%#), with its text', (styles, said) => {
+  it.each([[unclosed, true], [entity, true]])('opens an ODT file whose styles.xml is damaged (%#), with its text', (styles, said) => {
     const { doc, warnings } = readOdt(odt('<text:p>Body words</text:p>', [['styles.xml', styles as string]]));
     expect(rt.plainText(doc.runs)).toBe('Body words');
     expect(warnings.some((w) => /styles/.test(w))).toBe(said);
   });
-  it.each([[unclosed, true], [entity, false]])('opens an ODS file whose styles.xml is damaged (%#), with its values', (styles, said) => {
+  it.each([[unclosed, true], [entity, true]])('opens an ODS file whose styles.xml is damaged (%#), with its values', (styles, said) => {
     const content = `<?xml version="1.0"?><office:document-content ${NS}><office:body><office:spreadsheet><table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p>hello</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`;
     const bytes = zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.spreadsheet'), false], ['content.xml', strToU8(content), true], ['styles.xml', strToU8(styles as string), true]]);
     const { book, warnings } = readOds(bytes);

@@ -3,6 +3,7 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
+import { PASSWORD_NOTE, passwordKind } from '../io/ooxml';
 import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
@@ -256,6 +257,8 @@ export async function foundInFile(bytes: Uint8Array, name: string, read: FileRea
     if (scene && query) addQueryCounts(query, scene);
     return scene ? foundIn(sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, { kind: 'drawing' }) : [];
   }
+  // (one saved with a password is a compound file, not a zip: said so, not counted as one with no structures)
+  if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
   if (!zip(bytes)) return [];
   if (WORD_ZIPS.includes(ext)) return foundInDocument(await read.document(bytes, name));
   if (ext === 'xlsx' || ext === 'xlsm') return foundInWorkbook(await read.sheet(bytes, name));

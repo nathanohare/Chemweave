@@ -110,6 +110,11 @@ export function removeBookmark(t: DocText, name: string): DocText {
   // (one on a paragraph in a table's cell goes too, so a name is on one place only)
   let objects = out.objects;
   for (const [id, o] of Object.entries(t.objects)) {
+    // (and one in a text box or a note, which the bookmark list shows too)
+    if ((o?.kind === 'textbox' || o?.kind === 'note') && o.paras?.some(has)) {
+      objects = { ...objects, [Number(id)]: { ...o, paras: o.paras.map((p) => (has(p) ? without(p) : p)) } };
+      continue;
+    }
     if (o?.kind !== 'table' || !o.table.rows.some((row) => row.some((c) => c.paras?.some(has)))) continue;
     const rows = o.table.rows.map((row) => row.map((c) => (c.paras?.some(has) ? { ...c, paras: c.paras.map((p) => (has(p) ? without(p) : p)) } : c)));
     objects = { ...objects, [Number(id)]: { ...o, table: { ...o.table, rows } } };

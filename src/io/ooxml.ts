@@ -2,7 +2,7 @@
 // of XML parts, described in the published Office Open XML standard (ECMA-376).
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
-import { cfbStreams, isCfb } from './cfb';
+import { cfbPeek, isCfb } from './cfb';
 import { withoutDoctype } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 
@@ -289,10 +289,31 @@ export function zipEntryBytes(f: { size: number; originalSize: number }): number
 
 export const PASSWORD_NOTE = 'This file is protected with a password. Open it in Word, Excel or PowerPoint, take the password off, and save it again.';
 
-/** Is this an Office file saved with a password to open (whatever its name says)? */
-export function passwordProtected(bytes: Uint8Array): boolean {
-  if (!isCfb(bytes)) return false;
-  try { return cfbStreams(bytes).has('EncryptedPackage'); } catch { return false; /* a damaged compound file */ }
+/** How much of an Excel file's stream is looked at for its FILEPASS record. */
+const BIFF_LOOK = 64 * 1024;
+
+/** What a file saved with a password to open is, by its markers: a new Office file ('ooxml'), a legacy Word file ('doc') or a legacy Excel file ('xls'); null when it is none. Only the start of the streams that hold the markers is read. */
+export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null {
+  if (!isCfb(bytes)) return null;
+  try {
+    const s = cfbPeek(bytes, { WordDocument: 512, Workbook: BIFF_LOOK, Book: BIFF_LOOK });
+    if (s.has('EncryptedPackage')) return 'ooxml';
+    // (a Word file's FIB: its magic number, and fEncrypted among the flags at 0x0A; [MS-DOC] 2.5.1)
+    const wd = s.get('WordDocument');
+    if (wd && wd.length >= 12 && wd[0] === 0xec && wd[1] === 0xa5 && (wd[0x0b] & 0x01)) return 'doc';
+    // (an Excel file's globals begin with a BOF and have a FILEPASS record when encrypted; [MS-XLS] 2.4.117)
+    const wb = s.get('Workbook') ?? s.get('Book');
+    if (wb && wb.length >= 4 && wb[0] === 0x09 && wb[1] === 0x08) {
+      // (the records are walked as far as the part of the stream read: a FILEPASS follows the globals' first records, but a file can have many before it)
+      for (let at = 0; at + 4 <= wb.length; ) {
+        const id = wb[at] | (wb[at + 1] << 8);
+        if (id === 0x002f) return 'xls';
+        if (id === 0x000a) break;
+        at += 4 + (wb[at + 2] | (wb[at + 3] << 8));
+      }
+    }
+    return null;
+  } catch { return null; /* a damaged compound file */ }
 }
 
 /**
@@ -303,7 +324,8 @@ export function passwordProtected(bytes: Uint8Array): boolean {
 export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
   // Office saves a file with a password to open as a compound file holding the encrypted zip
   // ([MS-OFFCRYPTO]: streams EncryptionInfo and EncryptedPackage)
-  if (passwordProtected(bytes)) throw new PackageError(PASSWORD_NOTE);
+  // (a legacy Word or Excel file with a password, whatever its name says, is a compound file too: no zip inside)
+  if (passwordKind(bytes) !== null) throw new PackageError(PASSWORD_NOTE);
   let total = 0, largest = 0;
   try {
     unzipSync(bytes, { filter: (f) => { const n = zipEntryBytes(f); total += n; largest = Math.max(largest, n); return false; } });

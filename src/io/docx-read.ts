@@ -57,7 +57,7 @@ import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zo
 import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
-import { linkFromTarget } from '../links';
+import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
@@ -136,6 +136,7 @@ const EXT_MIME: Record<string, string> = lookup({ wmf: 'image/x-wmf', emf: 'imag
 
 const WARN = {
   links: 'Links were kept as plain text.',
+  damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   cellMarks: 'Index entries and marked citations inside table cells were left out.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
@@ -219,7 +220,9 @@ function linkChars(runs: TextRun[]): (string | undefined)[] {
  * null when the links are the same.
  */
 function relinked(model: TextRun[], theirs: TextRun[]): TextRun[] | null {
-  const want = linkChars(theirs), have = linkChars(model);
+  // (the saved links as the file gives them back: a character a relationship target can't hold is not an edit)
+  const back = (l: string | undefined) => (l === undefined || l.startsWith('#') ? l : linkFromTarget(officeTarget(l)));
+  const want = linkChars(theirs), have = linkChars(model).map(back);
   if (want.length !== have.length || want.every((l, i) => l === have[i])) return null;
   const out: TextRun[] = [];
   let at = 0;
@@ -464,7 +467,7 @@ class DocxReader {
   /** A table's notes, written after it as a paragraph, to leave out when the table comes from our own part. */
   private pendingNotes: string[] | null = null;
   /** The drawn table (object `id`) whose notes are being read from the lines after it, and the runs of those lines so far. */
-  private notesLinks: { id: number; table: TableData; got: TextRun[] } | null = null;
+  private notesLinks: { id: number; table: TableData; got: TextRun[]; lines: number } | null = null;
   private measure: Measure = documentMeasure((t, size, _f, style) => arialWidth(t, size, /bold/.test(style)));
   /** How the footnotes and endnotes are numbered, where not Word's own way. */
   private noteFormats: NoteFormats = {};
@@ -530,9 +533,15 @@ class DocxReader {
     if (!root || !body) throw new Error('This is not a Word document');
     this.W = root.namespaceURI ?? W_NS;
     // (the properties and the settings are optional: a damaged one, an unclosed comment or an entity, costs them, not the document)
-    for (const path of [pkg.relOfType('', REL.coreProps), pkg.relOfType('', REL.extendedProps), pkg.relOfType(this.main, DOCX_REL.settings)]) {
+    const settingsPath = pkg.relOfType(this.main, DOCX_REL.settings);
+    for (const path of [pkg.relOfType('', REL.coreProps), pkg.relOfType('', REL.extendedProps), pkg.relOfType('', REL.customProps), settingsPath]) {
       if (!path) continue;
-      try { pkg.xml(path); } catch { pkg.drop(path); this.warn('damagedPart'); }
+      // (the settings hold Restrict Editing: its loss is said when the damaged part had one, as it is not only a property)
+      try { pkg.xml(path); } catch {
+        const restricted = path === settingsPath && (pkg.text(path) ?? '').indexOf('documentProtection') >= 0;
+        pkg.drop(path);
+        this.warn(restricted ? 'damagedSettings' : 'damagedPart');
+      }
     }
     this.readTheme();
     this.readStyles();
@@ -1797,8 +1806,9 @@ class DocxReader {
     // (bookmarks and a clearing paragraph waiting for the next paragraph are the text's, not the box's or cell's)
     const wait = { marks: this.pendingMarks, clear: this.clearNext };
     // (and so are a drawn table's notes waiting to be told from the paragraphs after it: a text box's own lines are not them)
-    const notesWait = this.pendingNotes;
+    const notesWait = this.pendingNotes, linksWait = this.notesLinks;
     this.pendingNotes = null;
+    this.notesLinks = null;
     this.pendingMarks = new Set();
     this.clearNext = false;
     this.out = [];
@@ -1811,7 +1821,7 @@ class DocxReader {
     let cmtLeft: number[] = [];
     // (bookmarks still waiting for a paragraph at the end of the box: put on its last one, not dropped)
     let unplaced = new Set<string>();
-    try { this.blocks(kids(content)); } finally { this.pendingNotes = notesWait; this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
+    try { this.blocks(kids(content)); } finally { this.pendingNotes = notesWait; this.notesLinks = linksWait; this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; unplaced = this.pendingMarks; this.pendingMarks = wait.marks; this.clearNext = wait.clear; }
     const got = this.out;
     if (unplaced.size) {
       const last = got[got.length - 1];
@@ -1980,7 +1990,7 @@ class DocxReader {
         if (notes.length > 1) this.pendingNotes = notes.slice(1);
         const nl = this.notesLinks;
         if (nl) {
-          if (nl.got.length) nl.got.push({ text: '\n' });
+          if (nl.lines++) nl.got.push({ text: '\n' });
           nl.got.push(...ctx.pieces.flatMap((pc) => pc.runs));
           if (notes.length === 1) {
             this.notesLinks = null;
@@ -4083,7 +4093,7 @@ class DocxReader {
     const ctx: Ctx = { base: normal, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: false };
     const drawn = this.emitObject(ctx, { kind: 'drawing', contents }, normal);
     // (its notes, written after it, are read from the lines after it: a link address changed in Word in one is Word's)
-    if (mine?.table && this.pendingNotes && drawn !== null) this.notesLinks = { id: drawn, table: final, got: [] };
+    if (mine?.table && this.pendingNotes && drawn !== null) this.notesLinks = { id: drawn, table: final, got: [], lines: 0 };
     const np = mergeP(this.docDefaults.p, this.chain('paragraph', this.defaultPara).p);
     this.used.add(this.defaultPara);
     this.out.push({

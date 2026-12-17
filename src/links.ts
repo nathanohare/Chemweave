@@ -372,7 +372,7 @@ export function linkOfFormula(input: string | undefined, calculate?: (address: N
 // ------------------------------------------------------------------ links in Office files
 
 /** The text with each lone surrogate half (one with no partner) made U+FFFD, so it can be encoded. */
-function wellFormed(text: string): string {
+export function wellFormed(text: string): string {
   let out = '', from = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
@@ -391,13 +391,19 @@ function wellFormed(text: string): string {
  * as a file: address (a path on its own stays relative to the file, with forward slashes).
  */
 export function officeTarget(link: string): string {
-  if (linkKind(link) !== 'file' || /^file:/i.test(link)) return link;
+  // (a web or e-mail address as the file gives it back: the characters XML can't hold are left out when it is written, and a tab or line break in an attribute is read as a space)
+  if (linkKind(link) !== 'file' || /^file:/i.test(link)) return asReadBack(link);
   // (a lone surrogate half, from a damaged file, has no UTF-8 form: encodeURI throws on it, so it is read as the replacement character)
   const enc = (p: string) => encodeURI(wellFormed(p.replace(/\\/g, '/'))).replace(/#/g, '%23');
   if (/^[a-z]:[\\/]/i.test(link)) return `file:///${enc(link)}`;
   if (/^\\\\/.test(link)) return `file:${enc(link)}`;
   if (link.startsWith('/')) return `file://${enc(link)}`;
   return enc(link);
+}
+
+/** Text as an XML attribute gives it back after it is written: no lone surrogate halves (the zip's text has the replacement character), none of the characters XML can't hold, and a tab or line break a space. */
+function asReadBack(text: string): string {
+  return wellFormed(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/\r\n?|[\n\t]/g, ' ');
 }
 
 /** A link from an Office file's relationship target (the other way from officeTarget). */

@@ -9,7 +9,7 @@ import type { DocxReadDeps } from './docx-read';
 import { readRtf, writeRtf } from './rtf';
 import { readOdt, writeOdt } from './odt';
 import { readDoc } from './doc-binary';
-import { PASSWORD_NOTE, passwordProtected } from './ooxml';
+import { PASSWORD_NOTE, passwordKind } from './ooxml';
 import { isRtf, isOdt, isDoc } from './doc-sniff';
 export { DOC_OPEN_ONLY, isOtherDocument, documentSaveNote } from './doc-sniff';
 
@@ -18,7 +18,8 @@ const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase() ?
 /** Open a document file of any of these kinds. */
 export async function readDocumentFile(bytes: Uint8Array, name: string, deps: DocxReadDeps = {}): Promise<{ doc: DocText; warnings: string[] }> {
   // (a file with a password to open is a compound file whatever its name says)
-  if (passwordProtected(bytes)) throw new Error(PASSWORD_NOTE);
+  // (a legacy Word or Excel file with a password too, before the name is looked at)
+  if (passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
   if (isRtf(bytes)) return readRtf(bytes);
   if (isOdt(bytes)) return readOdt(bytes);
   if (isDoc(bytes)) return readDoc(bytes);

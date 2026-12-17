@@ -882,6 +882,11 @@ class RtfReader {
     return true;
   }
 
+  /** A stray \\intbl with no cell ended yet is settled; cells already ended may still be a row's, so they are left (its \\trowd can follow). */
+  private settleStray(): void {
+    if (this.maybe && !this.maybe.cells) this.settleMaybe();
+  }
+
   /** The cell being read has something in it: an object, or text that is not only spaces and breaks. */
   private cellHasContent(): boolean {
     return this.cell.runs.some((r) => r.text.trim() !== '');
@@ -1090,14 +1095,16 @@ class RtfReader {
       case 'tab': this.chars('\t'); return;
       // a page break after a table goes before the next paragraph, so the table is closed first
       // (in a note, a text box or a table cell it ends the paragraph but starts no page of the body: like \sect)
-      case 'page': if (st.dest === 'text') { this.settleMaybe(); if (this.paraHasText()) this.par(); if (!this.ps.intbl) { if (!this.note) this.flushTable(); else this.flushHfTable(); } if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
+      case 'page': if (st.dest === 'text') { this.settleStray(); if (this.paraHasText()) this.par(); if (!this.ps.intbl) { if (!this.note) this.flushTable(); else this.flushHfTable(); } if (!this.note && !this.ps.intbl) this.b.pendingBreak = true; } return;
       // a column break ends its paragraph (no column break is kept: the text after it is a paragraph of its own, not joined to the text before)
-      case 'column': if (st.dest === 'text') { this.settleMaybe(); if (this.paraHasText()) this.par(); } return;
+      // (not settled: the row it may be in can still follow, as the cells before a \\trowd do)
+      case 'column': if (st.dest === 'text' && this.paraHasText()) this.par(); return;
       // a section break ends its paragraph, and starts a new page unless the section says not (\sbknone)
       case 'sect':
         // (in a note or a table cell it ends the paragraph and starts no section, as \page starts no page there)
-        if (st.dest === 'text' && (this.note || this.ps.intbl)) { this.settleMaybe(); if (this.paraHasText()) this.par(); return; }
-        if (st.dest === 'text' && !this.note) this.settleMaybe();
+        // (a stray \\intbl with no cell is settled first: it is not a row's cell, so the break goes through; cells that ended may be a row's, whose \\trowd can follow)
+        if (st.dest === 'text') this.settleStray();
+        if (st.dest === 'text' && (this.note || this.ps.intbl)) { if (this.paraHasText()) this.par(); return; }
         if (st.dest === 'text' && !this.note && !this.ps.intbl) {
           // (a file saved here ends an empty paragraph before a section break with \\sect alone, as it ends the others: that paragraph is kept; another program's \\sect after text only ends its paragraph)
           if (this.b.hasText || (this.own && (this.pardBegun || (this.pardRowSeen && Object.keys(this.ps).some((k) => k !== 'intbl'))))) this.par();

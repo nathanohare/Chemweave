@@ -22,6 +22,8 @@ export interface DocProps {
   subject?: string;
   author?: string;
   company?: string;
+  /** Written as the Manager property of a Word file (an SI snapshot says which project file it is of); no field shows it. */
+  manager?: string;
   keywords?: string;
   /** When the document was first made and last saved (ISO dates). */
   created?: string;

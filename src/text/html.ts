@@ -255,6 +255,40 @@ function styleDecl(el: Element, prop: string): string | null {
 const MAX_DEPTH = 200;
 
 /**
+ * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
+ * between [if !supportLists] and [endif] comments, and "mso-list: ignore" spans), are left out. A line break (BR) and the
+ * start and end of each block are a "\n"; the spaces in the text itself are as they were read.
+ */
+function plainTextOf(root: Node): string {
+  let out = '';
+  let skipping = false;
+  // (what is still to be walked: a node, or the text its closing puts out)
+  const todo: (Node | string)[] = [root];
+  while (todo.length) {
+    const n = todo.pop()!;
+    if (typeof n === 'string') { out += n; continue; }
+    if (n.nodeType === 8) {
+      const d = (n as Comment).data;
+      if (/\[if !supportLists\]/i.test(d)) skipping = true;
+      else if (/\[endif\]/i.test(d)) skipping = false;
+      continue;
+    }
+    if (n.nodeType === 3) { if (!skipping) out += (n as Text).data; continue; }
+    if (n.nodeType !== 1 && n !== root) continue;
+    if (n.nodeType === 1 && n !== root) {
+      const el = n as Element;
+      const tag = el.tagName.toUpperCase();
+      if (SKIP.has(tag) && tag !== 'O:P') continue;
+      if (/mso-list\s*:\s*ignore/i.test(el.getAttribute('style') ?? '')) continue;
+      if (tag === 'BR') { out += '\n'; continue; }
+      if (BLOCKS.has(tag)) { out += '\n'; todo.push('\n'); }
+    }
+    for (let c = n.lastChild; c; c = c.previousSibling) todo.push(c);
+  }
+  return out;
+}
+
+/**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
  * those of the text it is pasted into). Lists come as lists, and alignment with each paragraph.
@@ -389,7 +423,9 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         const at = n !== null && (value !== null || n !== 1) ? n : undefined;
         if (at !== undefined) p.startAt = at;
         // (a list that comes right after another numbered list is a list of its own, as a browser shows it: it begins again, at its own number)
-        const last = started ? paras[paras.length - 1] : undefined;
+        // (the last item at this level or above: a nested bullet at the end of the list above doesn't hide it)
+        let last: ParaStyle | undefined;
+        if (started) for (let i = paras.length - 1; i >= 0; i--) if ((paras[i].level ?? 0) <= (p.level ?? 0)) { last = paras[i]; break; }
         // (not the first list inside an item of another: there the item above already starts it)
         const nested = !ol?.previousElementSibling && ol?.parentElement?.tagName === 'LI';
         if (first && last?.list === 'number' && !nested) p.restart = true;
@@ -431,8 +467,16 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   const walk = (node: Node, c: Ctx) => {
     if (depth >= MAX_DEPTH) {
       // (a page nested thousands deep: its text is read without its tags, not by a recursion that would run out of stack)
-      const t = (node.textContent ?? '').replace(/[\r\n\t ]+/g, ' ').replace(/\u00a0/g, ' ');
-      if (!skipping && t.trim()) addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+      // (each line, from a break or a block's start or end, as a line of its own)
+      if (skipping) return;
+      let first = true;
+      for (const line of plainTextOf(node).split('\n')) {
+        const t = line.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
+        if (!t.trim()) continue;
+        if (first) addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+        else { lineBreak(); addText(t.trim(), c); }
+        first = false;
+      }
       return;
     }
     depth++;
@@ -508,7 +552,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         // (a paragraph that starts a list item, <li><p>…</p></li>, is that item)
         if (tag !== 'LI' && pendingItem) {
           const item = pendingItem;
-          if (!p.list) { p.list = item.list; if (item.level !== undefined) p.level = item.level; if (item.startAt !== undefined) p.startAt = item.startAt; }
+          if (!p.list) { p.list = item.list; if (item.level !== undefined) p.level = item.level; if (item.startAt !== undefined) p.startAt = item.startAt; if (item.restart) p.restart = true; }
         }
         if (tag === 'LI') pendingItem = p.list ? p : null;
         if (tag === 'TR') cellTab = false;
