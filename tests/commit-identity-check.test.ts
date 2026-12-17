@@ -15,12 +15,12 @@ const DOT_LOCAL = at('user#laptop.local');
 
 describe('placeholderEmail', () => {
   it('passes real and service addresses', () => {
-    for (const e of ['noreply@anthropic.com', '12345+researcher@users.noreply.github.com', 'noreply@github.com', 'researcher@lab.edu', 'a.b-c+d#sub.domain.co.uk']) {
+    for (const e of ['noreply@anthropic.com', '12345+researcher@users.noreply.github.com', 'noreply@github.com', 'researcher@lab.edu', 'a.b-c+d#sub.domain.co.uk', '41898282+github-actions[bot]#users.noreply.github.com', '49699333+dependabot[bot]#users.noreply.github.com', 'NOREPLY#GitHub.com', 'jdoe#xn--bcher-kva.ch']) {
       expect(placeholderEmail(at(e)), e).toBeNull();
     }
   });
   it('refuses throwaway and machine addresses', () => {
-    for (const e of ['x#x', 'root#localhost', DOT_LOCAL, 'USER#LAPTOP.LOCAL', 'jdoe#example.com', 'jdoe#mail.example.org', 'me#box.lan', 'me#box.home', 'me#host.internal', 'me#host.test', 'me#host.invalid', 'me#host.localdomain', 'root#192.168.1.5', 'me#host.local.']) {
+    for (const e of ['x#x', 'root#localhost', DOT_LOCAL, 'USER#LAPTOP.LOCAL', 'jdoe#example.com', 'jdoe#mail.example.org', 'me#box.lan', 'me#box.home', 'me#host.internal', 'me#host.test', 'me#host.invalid', 'me#host.localdomain', 'root#192.168.1.5', 'me#host.local.', 'me#x.home.arpa', 'u#host.(none)', 'me#router.fritz.box', 'x#x.x', 'a#b.c', 'x#x.com', 'test#test.com', 'User#user.org', 'jdoe#users.noreply.github.com']) {
       expect(placeholderEmail(at(e)), e).not.toBeNull();
     }
   });
@@ -39,6 +39,9 @@ describe('coAuthors', () => {
       { name: 'Claude', email: 'noreply@anthropic.com' },
       { name: 'Researcher', email: '12+r@users.noreply.github.com' },
     ]);
+  });
+  it('reads every address on a line, and the name before the first', () => {
+    expect(coAuthors('Co-authored-by: x <x@x> <noreply@anthropic.com> (note)')).toEqual([{ name: 'x', email: 'x@x' }, { name: 'x', email: 'noreply@anthropic.com' }]);
   });
   it('keeps a line without an address, so it is reported', () => {
     expect(coAuthors('Co-authored-by: someone')).toEqual([{ name: 'someone', email: '' }]);
@@ -94,6 +97,29 @@ describe('readCommits', () => {
       const out = problems(commits);
       expect(out).toHaveLength(3);
       expect(out.join('\n')).toMatch(/author x <x@x>[\s\S]*committer x <x@x>[\s\S]*side work": Co-authored-by x <x@x>/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('reads past separator-like control characters in names and messages', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'identity-'));
+    try {
+      const git = (args: string[], env: Record<string, string> = {}) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', HOME: dir, ...env } });
+      git(['init', '-q', '-b', 'base']);
+      git(['config', 'commit.gpgsign', 'false']);
+      git(['config', 'log.showSignature', 'true']);
+      const good = { GIT_COMMITTER_NAME: 'Claude', GIT_COMMITTER_EMAIL: 'noreply@anthropic.com' };
+      git(['commit', '-q', '--allow-empty', '-m', 'base'], { ...good, GIT_AUTHOR_NAME: 'Claude', GIT_AUTHOR_EMAIL: 'noreply@anthropic.com' });
+      git(['checkout', '-q', '-b', 'branch']);
+      writeFileSync(join(dir, 'msg.txt'), 'one\x1f two\n\nbody \x1e more\x1f\nCo-authored-by: x <x@x>\n');
+      git(['commit', '-q', '--allow-empty', '-F', 'msg.txt'], { ...good, GIT_AUTHOR_NAME: 'A\x1fnoreply@anthropic.com\x1fC', GIT_AUTHOR_EMAIL: 'x@x' });
+      git(['commit', '-q', '--allow-empty', '--allow-empty-message', '-m', ''], { ...good, GIT_AUTHOR_NAME: 'Claude', GIT_AUTHOR_EMAIL: 'noreply@anthropic.com' });
+      const commits = readCommits('base', 'branch', (args: string[]) => git(args));
+      expect(commits).toHaveLength(2);
+      const out = problems(commits);
+      expect(out).toHaveLength(2);
+      expect(out[0]).toMatch(/author .* <x@x>/);
+      expect(out[1]).toMatch(/Co-authored-by x <x@x>/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
