@@ -439,6 +439,8 @@ export class AssistantBar {
       // Not when something was (a failure after the structure was drawn): a second Accept would draw it twice.
       if (!/^(Replaced|Drew|Added)/.test(said)) {
         if (this.samePosition(start, this.position())) accept.disabled = reject.disabled = false;
+        // (the drawing changed meanwhile, by this or by the person: the card stays as it is, and the message does not send them to a button that is off)
+        else status.textContent = `${said} The drawing has changed since this was proposed, so Accept is off for it: ask again if you still want it.`;
         return;
       }
       const after = this.position();

@@ -135,7 +135,7 @@ import { drawnAtomIds } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
-import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, oneBySalt, fileChecksUnchanged, OpenedWindows } from './ui/shell-guards';
+import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, fileChecksUnchanged, OpenedWindows } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
@@ -327,7 +327,7 @@ import { groupLabel, neighbours, newmanConformers, newmanView, norm360, poseMol,
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
-import { newmanCentres, parseNewmanPrefs, staleStep, structureKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues } from './editor/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
 import type { QmOptions } from './chem/qm-input';
@@ -3446,6 +3446,8 @@ async function newmanLookOnly(id: number, d: NewmanData): Promise<void> {
 
 /** Linked projections whose structure changed are worked out again, as the most stable conformer of the new structure (or as drawn). */
 const newmanRedo = new PerDrawing<ReturnType<typeof setTimeout>>();
+// how many recalculations each projection has begun: one that finds the structure changed under it leaves the work to a later one
+const newmanRuns = new PerDrawing<number>();
 /** Projections whose drawing went out of sight before they were worked out: done when it shows again (review F309). */
 const newmanLater = new WeakMap<object, Set<number>>();
 function newmanWhenShown(key: object, id: number): void {
@@ -3486,22 +3488,26 @@ async function redoNewman(id: number): Promise<void> {
   const step = newmanStep.get(key, id)?.step ?? {};
   newmanStep.delete(key, id);
   const d = doc.shapes.get(id)?.newman;
-  if (!d?.link || structureKey(doc, doc.fragmentOf(d.link.front)) === d.link.key) return;
+  if (!d?.link || fragmentKey(doc, d.link.front) === d.link.key) return;
   const { front, back } = d.link;
+  const run = (newmanRuns.get(key, id) ?? 0) + 1;
+  newmanRuns.set(key, id, run);
   const basis = newmanBasis(d);
   try {
     const w = newmanWork(front, back);
     // (the conformer is for the structure as it is now: the link is stamped with this key, never one read after the wait)
-    const worked = structureKey(doc, w.ids);
+    const worked = fragmentKey(doc, front);
     const method = d.method === 'GFN2-xTB' && conformerTools(w.ex.molblock).xtb ? 'xtb' : 'mmff';
     const conf = d.source === 'drawn' ? await w.drawn(false) : (await w.list(false, method, () => {}))[0];
     if (!conf || typeof conf === 'string') throw new Error(typeof conf === 'string' ? conf : 'No conformer was found.');
     if (doc.contentsKey !== key) { newmanWhenShown(key, id); return; }
     // the structure was edited again while the conformer was worked out: work it out again for the new one
     // (unless that edit's own wait is still running, which will: not a second run beside it)
-    if (structureKey(doc, w.ids) !== worked) { if (!newmanRedo.has(key, id)) void redoNewman(id); return; }
+    // (the structure as it is now, whole: an atom bonded to the ones worked out since is not in their list, and the
+    // later recalculation, begun for it, would find the key this one stamped and be thrown away: the maintainer)
     const shape = doc.shapes.get(id);
     if (!shape?.newman?.link || !doc.atoms.has(front) || !doc.atoms.has(back)) return;
+    if (fragmentKey(doc, front) !== worked) { if (newmanRuns.get(key, id) === run && !newmanRedo.has(key, id)) void redoNewman(id); return; }
     // (its kind, turn, mark and look as they are now: the person may have changed them while the conformer was worked out;
     // one whose method or source was changed meanwhile, in its dialog, is not worked out here: that change did it)
     const now = newmanAfterWait(basis, shape.newman);
@@ -9197,19 +9203,25 @@ window.addEventListener('pointerup', (e) => {
   setTimeout(() => {
     const d = deckNow();
     const s = d?.current;
-    if (!d || !s || ws.active.mode !== 'slides' || masterViewNow() || slideViewNow() !== 'normal' || s.canvas || s.refList) return;
-    if (editor.tool.kind !== 'select' || editor.typingCaption) return;
+    if (!d || !s || refsPopupBlocked(s)) return;
     const box = refsBoxRect(d.master, s.layout, d.size);
-    const sel = editor.sel;
-    if (!box || sel.atoms.size + sel.bonds.size + sel.captions.size + sel.arrows.size + sel.shapes.size) return;
+    if (!box) return;
     const r = overlay.getBoundingClientRect(), v = renderer.view;
     const x = (e.clientX - r.left - v.ox) / v.scale, y = (e.clientY - r.top - v.oy) / v.scale;
     if (x < box.x1 || x > box.x2 || y < box.y1 || y > box.y2) return;
-    // (its library group is read the first time it is needed, as the References window reads it)
+    // (its library group is read the first time it is needed, as the References window reads it; the view, typing and selection are looked at again after)
     const slide = s;
-    void continueAfter(useLibrary(), () => deckNow() !== d || d.current !== slide || ws.active.mode !== 'slides' || refsBox.isOpen).then((go) => { if (go) refsBox.open(slideBoxOnScreen(box), 'tick'); });
+    void continueAfter(useLibrary(), () => deckNow() !== d || d.current !== slide || refsBox.isOpen || refsPopupBlocked(slide)).then((go) => { if (go) refsBox.open(slideBoxOnScreen(box), 'tick'); });
   }, 0);
 }, true);
+
+/** Whether the slide's References box may not open its tick list now: not in Normal view of a slide's drawing, text being typed, or something selected. */
+function refsPopupBlocked(s: { canvas?: unknown; refList?: unknown }): boolean {
+  if (ws.active.mode !== 'slides' || masterViewNow() || slideViewNow() !== 'normal' || s.canvas || s.refList) return true;
+  if (editor.tool.kind !== 'select' || editor.typingCaption) return true;
+  const sel = editor.sel;
+  return sel.atoms.size + sel.bonds.size + sel.captions.size + sel.arrows.size + sel.shapes.size > 0;
+}
 
 /** Insert ▸ Citation: pick a reference for the text being typed on the slide. */
 async function insertCitation(): Promise<void> {
@@ -18362,7 +18374,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     frags.push(new Set());
     extras.push([c, ...mates]);
   }
-  const key = doc.version + ':' + live.version + ':' + frags.map((f, i) => [...f].join(',') + '+' + extras[i].map((c) => c.id).join(',')).join('|');
+  const key = analysisRunKey(doc, live.version, frags.map((f, i) => [...f].join(',') + '+' + extras[i].map((c) => c.id).join(',')).join('|'));
   if (!force && key === analysisKey) return;
   analysisKey = key;
   const panel = $('#analysis-body');

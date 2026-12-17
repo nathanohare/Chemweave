@@ -92,6 +92,8 @@ export async function replaceFile(path: string, data: Uint8Array | string): Prom
       } catch (e) {
         // (Windows: the file is held for a moment by a virus scanner or an indexer)
         const code = (e as NodeJS.ErrnoException).code;
+        // (a sticky folder such as /tmp refuses to replace another user's file the person may write: the file itself is written, as before the temporary file was used)
+        if (process.platform !== 'win32' && (code === 'EPERM' || code === 'EACCES')) { await writeFile(target, data, { flag: 'w' }); await unlink(temp).catch(() => {}); break; }
         if (process.platform !== 'win32' || (code !== 'EPERM' && code !== 'EBUSY') || tries >= 4) throw e;
         await wait(50 * (tries + 1));
       }

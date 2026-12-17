@@ -38,6 +38,11 @@ function safeSegment(s: string): string {
   return isDeviceName(t) ? tidy(fitName('_' + t)) : t;
 }
 
+/** A string's length in UTF-8 bytes. */
+function utf8Length(t: string): number {
+  return new TextEncoder().encode(t).length;
+}
+
 /** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
 function rawEntryParts(name: string): string[] | null {
   const n = name.replace(/\\/g, '/');
@@ -310,13 +315,17 @@ export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], l
     if (count > maxEntries) throw new SiUnpackError(`${folder.where} holds too many files (more than ${maxEntries}) to be saved as a project file.`);
     if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again.`);
     // (and the depth and folder paths the reader above refuses: a file saved over them could not be opened again)
-    const parts = path.split('/');
+    // (parts as the reader counts them: a backslash is a separator there too, and empty and "." parts are dropped)
+    const parts = path.replace(/\\/g, '/').split('/').filter((p) => p !== '' && p !== '.');
     if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${folder.where} has a file nested ${MAX_NAME_PARTS} or more folders deep, too deep to be saved as a project file that can be opened again.`);
-    let key = '';
+    // (the key's length in UTF-8 bytes, as the desktop app counts it against the same limit, not in UTF-16 units)
+    let key = '', keyLen = 0;
     for (let d = 0; d < parts.length; d++) {
-      key = d ? `${key}/${parts[d].toLowerCase()}` : parts[d].toLowerCase();
-      if (d + 1 === parts.length) keyChars += key.length;
-      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += key.length; }
+      const part = parts[d].toLowerCase();
+      key = d ? `${key}/${part}` : part;
+      keyLen += (d ? 1 : 0) + utf8Length(part);
+      if (d + 1 === parts.length) keyChars += keyLen;
+      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += keyLen; }
     }
     if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${folder.where} holds too many deeply nested folders to be saved as a project file that can be opened again.`);
     const ext = (/\.([^./]+)$/.exec(path)?.[1] ?? '').toLowerCase();

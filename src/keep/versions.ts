@@ -192,7 +192,15 @@ export class Versions {
       throw new Error(TOO_LATE);
     }
     idx.versions.push({ file, at: now, how, size: data.length, hash });
-    await this.prune(idx, opts, live);
+    const pruning = { listing: false };
+    try {
+      await this.prune(idx, opts, live, pruning);
+    } catch (e) {
+      // (the list was not begun, so nothing lists the new copy: it goes, as the one that landed late does; one whose list
+      // write was begun may still land with it, so it stays: the maintainer)
+      if (!pruning.listing) await this.store.remove(`${this.folder(path)}/${file}`).catch(() => {});
+      throw e;
+    }
     return true;
   }
 
@@ -250,18 +258,22 @@ export class Versions {
     }
   }
 
-  private async prune(idx: Index, opts: { keep: number; days: number }, live: () => boolean = () => true): Promise<void> {
+  private async prune(idx: Index, opts: { keep: number; days: number }, live: () => boolean = () => true, state?: { listing: boolean }): Promise<void> {
     const now = this.now();
     const sorted = idx.versions.slice().sort((a, b) => b.at - a.at);
     const keep = sorted.filter((v, i) => i < opts.keep && (!opts.days || now - v.at <= opts.days * 86_400_000));
-    for (const v of sorted) {
-      if (!live()) throw new Error(TOO_LATE);
-      if (!keep.includes(v)) await this.store.remove(`${this.folder(idx.path)}/${v.file}`);
-    }
+    const drop = sorted.filter((v) => !keep.includes(v));
     // (an operation that was given up on writes nothing: its list was read before later changes)
     if (!live()) throw new Error(TOO_LATE);
     idx.versions = keep;
-    await this.writeIndex(idx);
+    // (the list first, then the files: one that stops between leaves unlisted copies, which the tidy-up takes, not a listed version without its file)
+    if (state) state.listing = true;
+    // (a write that failed outright landed nothing; one that is still going when the call is given up on may yet)
+    try { await this.writeIndex(idx); } catch (e) { if (state) state.listing = false; throw e; }
+    for (const v of drop) {
+      if (!live()) throw new Error(TOO_LATE);
+      await this.store.remove(`${this.folder(idx.path)}/${v.file}`);
+    }
   }
 
   private writeIndex(idx: Index): Promise<void> {

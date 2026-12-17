@@ -36,9 +36,10 @@ export function replaceTargetKey(selected: Iterable<number>, structures: Iterabl
  * The method a Newman projection is worked out with when its dialog opens: the one it was made with
  * (editing a projection made with GFN2-xTB doesn't switch it to the default), else the default.
  */
-export function newmanMethodOf(made: string | undefined, preferred: 'mmff' | 'xtb'): 'mmff' | 'xtb' {
+export function newmanMethodOf(made: unknown, preferred: 'mmff' | 'xtb'): 'mmff' | 'xtb' {
+  // (a method that is not text, from a damaged file, is no method)
   if (made === 'GFN2-xTB') return 'xtb';
-  if (made && made.startsWith('MMFF')) return 'mmff';
+  if (typeof made === 'string' && made.startsWith('MMFF')) return 'mmff';
   return preferred;
 }
 
@@ -70,6 +71,16 @@ export async function readWebStamp(handle: { getFile(): Promise<{ lastModified: 
  */
 export function analysisCurrent(a: { shown: object; version: number; restores: number }, drawing: object, version: number, restores: number): boolean {
   return a.shown === drawing && a.version === version && a.restores === restores;
+}
+
+/**
+ * What the Analysis panel's run is for: the drawing's version and its count of restored versions (a save
+ * that gives up its own step sets the version back, and the panel's results are marked for the count), the live
+ * link's version, and the structures. A run with the same key as the last is not made again, so a key
+ * without the count leaves results that were marked out of date for good.
+ */
+export function analysisRunKey(drawing: { version: number; restores: number }, liveVersion: number, structures: string): string {
+  return `${drawing.version}.${drawing.restores}:${liveVersion}:${structures}`;
 }
 
 /**

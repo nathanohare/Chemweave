@@ -283,9 +283,11 @@ export class Library {
     // (what the new place's own library says of each reference: a reference changed here since is newer than the one kept there)
     const newerHere = new Set<string>();
     try {
-      const theirs = new Map(parseLibrary(await place.read()).references.map((r) => [r.id, r.modified] as const));
+      const their = parseLibrary(await place.read());
+      const theirs = new Map(their.references.map((r) => [r.id, r.modified] as const));
       for (const r of this.data.references) {
-        const t = theirs.get(r.id);
+        // (one deleted there counts as older than a change made here since: the merge brings it back, so it shows this PDF)
+        const t = theirs.get(r.id) ?? their.deleted[r.id];
         if (isAttachmentName(r.pdf) && t !== undefined && r.modified > t) newerHere.add(r.pdf);
       }
     } catch { /* a new place, or one that can't be read (read again below) */ }
@@ -309,6 +311,8 @@ export class Library {
         for (let n = 2; !next; n++) {
           const tryName = name.replace(/(\.[^.]*)?$/, (ext) => `-${n}${ext ?? ''}`);
           if (!isAttachmentName(tryName)) throw new Error('no name for the copy');
+          // (never the name of another reference's PDF still to be copied: it would be taken for that one's file there)
+          if (names.has(tryName)) continue;
           held = await find(place, tryName);
           // (a copy kept under it by an earlier move is the same file, or the start of it: used again)
           if (!held || isStartOf(held, bytes)) next = tryName;
