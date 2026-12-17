@@ -10,7 +10,7 @@ import { askChoice } from './ask';
 import type { Sheet } from '../sheet/workbook';
 import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
-  FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
+  cellsToAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
   PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
@@ -323,7 +323,8 @@ export class SheetData {
       const v = this.view;
       const mine = hits.filter((h) => h.s === v.sheet);
       if (!mine.length) { status.textContent = 'None of the matches are on this sheet.'; return; }
-      v.selectAreas(mine.map((h) => ({ r1: h.r, c1: h.c, r2: h.r, c2: h.c })));
+      // (the first match in the search's order is the active cell)
+      v.selectAreas(cellsToAreas(mine.map((h) => keyOf(h.r, h.c))), { r: mine[0].r, c: mine[0].c });
       status.textContent = `Selected ${mine.length} cell${mine.length === 1 ? '' : 's'}.`;
     });
     list.append(table, pickAll);
