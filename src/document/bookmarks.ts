@@ -166,3 +166,10 @@ export function placeName(t: DocText, link: string): string | null {
   const h = tocEntries(t, 9).find((e) => e.para === para);
   return h ? `Heading “${h.text}”` : name;
 }
+
+/** The name a caption's cross-reference bookmark is given: `_Ref` and a number from its id, with a count before the number when a bookmark of the document's own has the name (`kept`: names in lower case). */
+export function captionRefName(id: number, kept: Set<string>): string {
+  let name = `_Ref${100000000 + id}`;
+  for (let k = 1; kept.has(name.toLowerCase()); k++) name = `_Ref${k}${100000000 + id}`;
+  return name;
+}

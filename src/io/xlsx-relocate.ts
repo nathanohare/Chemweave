@@ -90,9 +90,12 @@ const areaLength = (q: string, col: boolean, i: number) => q.length + 2 * (col ?
  */
 export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Grid | null {
   const cols = new Set<number>(), rows = new Set<number>();
+  // the relative ends of blocks (listed after the rest, in the room left: a block is moved only through them, moveFormula)
+  const rel = new Set<number>();
   const refsOf = (formula: string) => {
     for (const r of formulaRefs(formula)) {
       if (!onSheet(r, sheet) || r.broken) continue;
+      if (r.b && r.kind !== 'cols') for (const c of [r.a, r.b]) if (!c.absRow) rel.add(c.row);
       for (const c of [r.a, r.b]) {
         if (!c) continue;
         cols.add(c.col);
@@ -113,8 +116,6 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     if (m.formula) refsOf(m.formula);
   }
   for (const c of ms.chemCols) cols.add(c);
-  for (const c of ms.chemOffCols ?? []) cols.add(c);
-  for (const r of ms.chemOffRows ?? []) rows.add(r);
   // (rules left out of Excel's copy for their chemistry: their ends, so they move with their cells;
   // whole columns and whole rows stay whole)
   const ends = (r: { r1: number; c1: number; r2: number; c2: number }) => {
@@ -152,23 +153,28 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   // at one is only moved when the listed ones on each side of it moved alike (crossMap), as nothing
   // else says where it went
   const cross: number[] = [];
+  const more = (have: number[], from: Iterable<number>, col: boolean, mark: boolean) => {
+    const had = new Set(have);
+    const all = [...new Set(from)].filter((i) => !had.has(i)).sort((a, b) => a - b);
+    if (mark && all.length > 1) all.unshift(all.pop()!);
+    for (const i of all) {
+      const n = areaLength(q, col, i);
+      if (len + n > MAX_NAME_FORMULA) break;
+      len += n;
+      have.push(i);
+      if (mark && !col) cross.push(i);
+    }
+    have.sort((a, b) => a - b);
+  };
   if (elsewhere) {
-    const more = (have: number[], from: Set<number>, col: boolean) => {
-      const had = new Set(have);
-      const all = [...from].filter((i) => !had.has(i)).sort((a, b) => a - b);
-      if (all.length > 1) all.unshift(all.pop()!);
-      for (const i of all) {
-        const n = areaLength(q, col, i);
-        if (len + n > MAX_NAME_FORMULA) break;
-        len += n;
-        have.push(i);
-        if (!col) cross.push(i);
-      }
-      have.sort((a, b) => a - b);
-    };
-    more(grid.cols, elsewhere.cols, true);
-    more(grid.rows, elsewhere.rows, false);
+    more(grid.cols, elsewhere.cols, true, true);
+    more(grid.rows, elsewhere.rows, false, true);
   }
+  // then the relative ends of blocks, then the columns and rows Formula Style was set off on (columns first), in the room
+  // left, so many of them never push out the places that formulas and the filter point at, here or on other sheets
+  more(grid.rows, rel, false, false);
+  more(grid.cols, ms.chemOffCols ?? [], true, false);
+  more(grid.rows, ms.chemOffRows ?? [], false, false);
   if (!grid.cols.length && !grid.rows.length) return null;
   return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
@@ -300,11 +306,17 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     const o = here ? m : m.sheets?.(r.sheet!);
     if (!o || (!here && o === STILL)) return r;
     const whole = r.kind === 'cols';
+    // A block on this sheet with a relative end (one end or both) is not moved with the formula's own cell: rows put in
+    // or taken out between the two cells would make it too long or too short, and the formula's cell staying put says
+    // nothing of rows taken out above its end. Its end is where the grid's name lists its row, else not known
+    // (the formula keeps Excel's value). Movers that list nothing (the grid still, or made by hand) move it with the cell.
+    const listedEnds = here && !whole && !!r.b && !!o.rowListed && (!r.a.absRow || !r.b.absRow);
     // where one row (or column) of the reference is now: a number; GONE when Excel took it out; null when that is not known
     // (`listed`: only as the grid's name lists it, nothing guessed, for the places looked through to find what is left of a block)
     const rowNow = (c: CellRef, i: number, listed = false): number | null => {
       if (whole) return i;
-      if (here && !c.absRow) { const v = i + to.row - from.row; return v >= 0 && v < MAX_ROWS ? v : null; }
+      if (listedEnds && !c.absRow) listed = true;
+      else if (here && !c.absRow) { const v = i + to.row - from.row; return v >= 0 && v < MAX_ROWS ? v : null; }
       let v: number | null | undefined;
       if (listed) v = o.rowListed ? o.rowListed(i) : o.rowGone?.(i) ? null : undefined;
       else v = (here ? o.row : o.crossRow ?? o.row)(i);
@@ -463,13 +475,37 @@ export function restoreSheet(
     const c = m.col(col);
     if (c !== null) s.patchColumn(c, { chem: false });
   }
-  for (const row of ms.chemOffRows ?? []) {
-    const r = m.row(row);
-    if (r !== null) s.patchStyle({ r1: r, c1: 0, r2: r, c2: MAX_COLS - 1 }, { chem: false });
+  // (a row's own formatting, and only the cells that are there in it, from an index of the sheet's cells by row made once:
+  // not a visit to every column of every row)
+  const offRows = new Set<number>();
+  for (const row of ms.chemOffRows ?? []) { const r = m.row(row); if (r !== null) offRows.add(r); }
+  if (offRows.size) {
+    const inRow = new Map<number, number[]>();
+    for (const k of s.cells.keys()) {
+      const r = rowOf(k);
+      if (!offRows.has(r)) continue;
+      const list = inRow.get(r);
+      if (list) list.push(colOf(k)); else inRow.set(r, [colOf(k)]);
+    }
+    const off = { chem: false };
+    for (const r of offRows) {
+      const whole = { r1: r, c1: 0, r2: r, c2: MAX_COLS - 1 };
+      s.patchLineStyles(whole, () => off);
+      s.patchEmpty(whole, off);
+      // (the cells where a formatted column crosses the row take the row's setting too)
+      const at = new Set(inRow.get(r) ?? []);
+      for (const c of s.colStyles.keys()) at.add(c);
+      for (const c of s.colDefs.keys()) at.add(c);
+      for (const c of at) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, off);
+    }
   }
   // cells with formatting of their own in a chemistry column are chemistry too
   const chemCols = new Set(ms.chemCols.map((col) => m.col(col)).filter((c): c is number => c !== null));
   if (chemCols.size) for (const [k, c] of [...s.cells]) if (c.style && c.style.chem === undefined && chemCols.has(colOf(k))) s.setCell(rowOf(k), colOf(k), { ...c, style: { ...c.style, chem: true } });
+  // and cells with formatting of their own in a column set off are off (their own formatting would otherwise
+  // shadow the column's setting, as Excel's file can't say it)
+  const offCols = new Set((ms.chemOffCols ?? []).map((col) => m.col(col)).filter((c): c is number => c !== null));
+  if (offCols.size) for (const [k, c] of [...s.cells]) if (c.style && c.style.chem === undefined && offCols.has(colOf(k))) s.setCell(rowOf(k), colOf(k), { ...c, style: { ...c.style, chem: false } });
   // property columns, with their formulas' references moved as Excel moved the cells
   for (const { col, def } of ms.defs) {
     // it starts under its header row, wherever that went (rows put in under the header are in the table)
@@ -505,6 +541,8 @@ export function restoreSheet(
     const byValue = new Map<string, number[]>();
     // the same by value and column, rows in order (a cell other than a structure's looks in its own column only)
     const byCol = new Map<string, number[]>();
+    // the cells holding a value, by row, for a structure looking in other columns
+    const sorted = new Map<string, number[]>();
     for (const [k, v] of raw) {
       if (v === null || v === '') continue;
       const key = valueKey(v);
@@ -517,46 +555,62 @@ export function restoreSheet(
       if (rows) rows.push(rowOf(k)); else byCol.set(ck, [rowOf(k)]);
     }
     for (const rows of byCol.values()) rows.sort((a, b) => a - b);
+    // the nearest row holding it in a column, outward from where it was (the upper one of two as near); one found
+    // is taken off the list, so a column of few values isn't searched again and again
+    const nearestIn = (i: number, key: string, c0: number, r0: number): boolean => {
+      const rows = byCol.get(`${key}|${c0}`);
+      if (!rows) return false;
+      let lo = 0, hi = rows.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < r0) lo = mid + 1; else hi = mid; }
+      let L = lo - 1, R = lo;
+      while (L >= 0 || R < rows.length) {
+        const dl = L >= 0 ? r0 - rows[L] : Infinity, dr = R < rows.length ? rows[R] - r0 : Infinity;
+        const left = dl <= dr;
+        const j = left ? L : R;
+        if (holds(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return true; }
+        if (left) L--; else R++;
+      }
+      return false;
+    };
     ms.cells.forEach((x, i) => {
       if (at.has(i) || replaced.has(i) || x.wrote === null || x.wrote === '') return;
       const r0 = m.row(x.r) ?? x.r, c0 = m.col(x.c);
-      if (!x.structure) {
-        // the nearest row holding it in its column, outward from where it was (the upper one of two
-        // as near); one found is taken off the list, so a column of few values isn't searched again and again
-        const rows = c0 === null ? undefined : byCol.get(`${valueKey(x.wrote)}|${c0}`);
-        if (!rows || c0 === null) return;
-        let lo = 0, hi = rows.length;
-        while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < r0) lo = mid + 1; else hi = mid; }
-        let L = lo - 1, R = lo;
-        while (L >= 0 || R < rows.length) {
-          const dl = L >= 0 ? r0 - rows[L] : Infinity, dr = R < rows.length ? rows[R] - r0 : Infinity;
-          const left = dl <= dr;
-          const j = left ? L : R;
-          if (holds(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return; }
-          if (left) L--; else R++;
-        }
-        return;
+      const key = valueKey(x.wrote);
+      // (a cell other than a structure's looks in its own column only)
+      if (c0 !== null && nearestIn(i, key, c0, r0)) return;
+      if (!x.structure) return;
+      // a structure's SMILES (hidden by its format, or saved shown where no picture could be made) may be in another column:
+      // only looked for when its own column has none (every cell there that can hold it was already looked at)
+      let best: number | null = null;
+      // (the cells holding the value, by row, made once for it: the nearest eligible one is found outward from where
+      // the structure was, and a cell another structure or a value in its column took is taken off the list as it is passed)
+      let cand = sorted.get(key);
+      if (!cand) {
+        cand = (byValue.get(key) ?? []).filter((k) => !claimed.has(k)).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b));
+        sorted.set(key, cand);
       }
-      let best: number | null = null, bestD = Infinity;
-      // (cells a formula or a value found by its column took are off this list too: the list is cut to the ones still free)
-      const free = (byValue.get(valueKey(x.wrote)) ?? []).filter((k) => !claimed.has(k));
-      if (free.length) byValue.set(valueKey(x.wrote), free);
-      for (const k of free) {
+      let lo = 0, hi = cand.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (rowOf(cand[mid]) < r0) lo = mid + 1; else hi = mid; }
+      let L = lo - 1, R = lo;
+      while (L >= 0 || R < cand.length) {
+        const dl = L >= 0 ? r0 - rowOf(cand[L]) : Infinity, dr = R < cand.length ? rowOf(cand[R]) - r0 : Infinity;
+        const left = dl <= dr;
+        const ix = left ? L : R;
+        const k = cand[ix];
+        if (claimed.has(k)) {
+          cand.splice(ix, 1);
+          // (those after it moved up one: the next one on the right is at R still, and the right side moves down with the left)
+          if (left) { L--; R--; }
+          continue;
+        }
         const r = rowOf(k), c = colOf(k);
-        if (!holds(i, r, c)) continue;
-        // in its own column; a structure's SMILES (hidden by its format, or saved shown where no picture could be made) anywhere
-        const inCol = c === c0;
-        if (!inCol && !(x.structure && (x.shown || s.cell(r, c)?.style?.numFmt === hidden))) continue;
-        const d = Math.abs(r - r0) + (inCol ? 0 : MAX_ROWS);
-        if (d < bestD) { best = k; bestD = d; }
+        if (c !== c0 && holds(i, r, c) && (x.shown || s.cell(r, c)?.style?.numFmt === hidden)) { best = k; break; }
+        if (left) L--; else R++;
       }
       if (best !== null) {
         claim(i, rowOf(best), colOf(best));
-        // (and off the list, so it is not looked at again for each structure after it)
-        const list = byValue.get(valueKey(x.wrote))!;
-        list.splice(list.indexOf(best), 1);
         // and off the by-column list, so a later cell with the same value does not look at it
-        const rows = byCol.get(`${valueKey(x.wrote)}|${colOf(best)}`);
+        const rows = byCol.get(`${key}|${colOf(best)}`);
         if (rows) {
           let lo = 0, hi = rows.length;
           while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < rowOf(best)) lo = mid + 1; else hi = mid; }

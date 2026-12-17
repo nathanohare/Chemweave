@@ -65,7 +65,7 @@ export function unitAfterNumber(rest: string): 'g/mL' | 'kg/m3' | 'other' | null
 }
 // (a decimal comma, "1,25", is not read; a comma after a number with a decimal point is a separator only when a
 // temperature follows it, "1.25,20 °C": "1.5,3.0" and "0.9,5" are no density; outside review of PR #1250)
-const RELATIVE_DENSITY = /(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d(]*:?\s*([−-]?(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K\b))|(?!,\d))|\d+(?!\d|[.,]\d)))/i;
+const RELATIVE_DENSITY = /(?:relative density|specific gravity)(\s*\([^)]*\))?[^:\d(]*:?\s*([−-]?(?:\d+\.\d+(?!\d|\.\d)(?:(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))|(?!,\d))|\d+(?!\d|[.,]\d)))/i;
 const PRESSURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i;
 // what marks a value as a gas's or vapor's density: in its own clause, before it ("vapor density",
 // "Gas: 1.2") or right after it ("(GAS)", "(cold gas)", "(VAPOR)", "(gaseous)", "(relative gas
@@ -96,7 +96,13 @@ function isGas(clause: string, at: number, end: number): boolean {
   const label = before.slice(Math.max(before.lastIndexOf(','), 0));
   if (GAS_BEFORE.test(label) && !/liquid|liquefied|solid/i.test(label)) return true;
   const after = clause.slice(end);
-  return GAS_AFTER.test(after.slice(0, (after.search(/[,;]/) + 1 || after.length + 1) - 1));
+  // (a gas's tag may come after a temperature that follows the number, "0.637,-20 °C (GAS)", "0.637,20°C,(GAS)", "0.637,20 °C, GAS",
+  // "0.637,20 °C gas": the temperature and its separators are skipped, then up to the next comma or semicolon)
+  const temperature = /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°\s*[CFK]?|[Dd]eg(?:rees?)?\.?\s*[CFK]?|K(?:elvin)?\b)[\s,]*/.exec(after);
+  // (a number after it is another value's, "0.98,20 °C, 1.5 (GAS)": that one is the gas's, not this)
+  const rest = temperature ? (/^[−-]?\d/.test(after.slice(temperature[0].length)) ? '' : ` ${after.slice(temperature[0].length)}`) : after;
+  const cut = rest.search(/[,;]/);
+  return GAS_AFTER.test(cut < 0 ? rest : rest.slice(0, cut));
 }
 
 /**
@@ -135,7 +141,7 @@ export function readDensity(texts: string[]): number | null {
       // percentage or a number with another unit
       // (and a number with a decimal point straight before a comma and a temperature, "0.98,20 °C", whose comma is no
       // decimal comma; a comma and another number that is no temperature, "1.5,3.0 g/mL", is none; outside review of PR #1250)
-      const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/.exec(t) ?? /^\s*(\d+\.\d+)(?=,\s*\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K\b))/.exec(t);
+      const bare = /^\s*(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/.exec(t) ?? /^\s*(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|Pa\b|atm|bar\b/i.test(t) || isGas(t, 0, bare[0].length)) continue;

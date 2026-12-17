@@ -171,7 +171,8 @@ function inBox<B extends Rect>(box: B, inset: BlipImage['inset']): B {
 }
 
 /** Where a shape's own coordinates land on the slide (groups scale and move what they hold). */
-interface Xf { sx: number; sy: number; tx: number; ty: number }
+/** A place's change of scale and position; in a group, `cx0` and `cy0` are where the group's own corner is in its children's space (a:chOff). */
+interface Xf { sx: number; sy: number; tx: number; ty: number; cx0?: number; cy0?: number }
 const IDENTITY: Xf = { sx: 1, sy: 1, tx: 0, ty: 0 };
 const apply = (t: Xf, x: number, y: number): Vec => ({ x: t.tx + t.sx * x, y: t.ty + t.sy * y });
 
@@ -203,7 +204,8 @@ function boxOf(xfrmEl: Element | null, t: Xf, onBad?: () => void): (Rect & { rot
   if (!at.every((n) => Number.isFinite(n))) {
     if (!onBad) return null;
     onBad();
-    for (let i = 0; i < 4; i++) if (!Number.isFinite(at[i])) at[i] = i < 2 ? 0 : 72;
+    // (the corner is the slide's, or the group's: where its children's space starts)
+    for (let i = 0; i < 4; i++) if (!Number.isFinite(at[i])) at[i] = i === 0 ? t.cx0 ?? 0 : i === 1 ? t.cy0 ?? 0 : 72;
   }
   const a = apply(t, at[0], at[1]);
   const w = at[2] * t.sx, h = at[3] * t.sy;
@@ -1377,9 +1379,7 @@ class Reader {
       const ph = phOf(sp);
       // picture placeholders (Picture with Caption's picture), in order (see picSlot)
       if (ph?.type === 'pic') {
-        // (no a:xfrm of its own: the master's place for it, as a text placeholder takes)
-        const xf = kid(sp, 'spPr', 'xfrm') ?? this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
-        const b = boxOf(xf, IDENTITY, () => this.warnings.add(BOX_WARNING));
+        const b = this.layoutPicBox(sp, ph, () => this.warnings.add(BOX_WARNING));
         const lst = lstXml(sp);
         if (b) pics.push({ x: r(b.x1 / this.size.w), y: r(b.y1 / this.size.h), w: r((b.x2 - b.x1) / this.size.w), h: r((b.y2 - b.y1) / this.size.h), ...(lst ? { lst } : {}) });
         continue;
@@ -1566,8 +1566,9 @@ class Reader {
           // (a value that is not there, or no length, is none: it does not stop the other one being used)
           const pt = (e: Element | null, a: string) => { const n = e?.getAttribute(a) == null ? NaN : fromEmu(e.getAttribute(a)); return Number.isFinite(n) ? n : null; };
           const cx0 = pt(chOff, 'x') ?? pt(off, 'x') ?? 0, cy0 = pt(chOff, 'y') ?? pt(off, 'y') ?? 0;
-          const o = apply(t, pt(off, 'x') ?? cx0, pt(off, 'y') ?? cy0);
-          inner = { sx, sy, tx: o.x - sx * cx0, ty: o.y - sy * cy0 };
+          // (no place of its own, and no children's place: at its parent's corner, where its children's space starts)
+          const o = apply(t, pt(off, 'x') ?? pt(chOff, 'x') ?? t.cx0 ?? 0, pt(off, 'y') ?? pt(chOff, 'y') ?? t.cy0 ?? 0);
+          inner = { sx, sy, tx: o.x - sx * cx0, ty: o.y - sy * cy0, cx0, cy0 };
         }
         let gb = boxOf(x, t);
         const before = doc.idMark;
@@ -1576,13 +1577,14 @@ class Reader {
         // (a group whose place or size is missing or no length: its place is the corner (the slide's, or its parent's) and its size its children's, so a turn
         // or flip is still about their middle, and said so)
         if (!gb && x) {
-          const len = (e: Element | null, a: string) => (e ? fromEmu(e.getAttribute(a)) : NaN);
+          // (an attribute that is not there is none, not zero: each side of the place and size is taken apart from the others)
+          const len = (e: Element | null, a: string) => (e?.getAttribute(a) == null ? NaN : fromEmu(e.getAttribute(a)));
           const ox = len(off, 'x'), oy = len(off, 'y'), ew = len(ext, 'cx'), eh = len(ext, 'cy');
-          // (no place of its own: where its children's place puts it, which is where they are)
-          const dx = off || !chOff ? 0 : fromEmuOr(chOff.getAttribute('x')), dy = off || !chOff ? 0 : fromEmuOr(chOff.getAttribute('y'));
+          // (no place of its own on a side: where its children's place puts it, which is where they are)
+          const dx = Number.isFinite(len(chOff, 'x')) ? len(chOff, 'x') : 0, dy = Number.isFinite(len(chOff, 'y')) ? len(chOff, 'y') : 0;
           const p = apply(t, Number.isFinite(ox) ? ox : dx, Number.isFinite(oy) ? oy : dy);
           const cw = chExt ? fromEmuOr(chExt.getAttribute('cx')) * inner.sx : 0, chh = chExt ? fromEmuOr(chExt.getAttribute('cy')) * inner.sy : 0;
-          const known = (e: Element | null, a: string) => e?.getAttribute(a) != null && Number.isFinite(fromEmu(e.getAttribute(a)));
+          const known = (e: Element | null, a: string) => Number.isFinite(len(e, a));
           fromKids = {
             x: !((Number.isFinite(ox) || known(chOff, 'x')) && (Number.isFinite(ew) || cw > 0)),
             y: !((Number.isFinite(oy) || known(chOff, 'y')) && (Number.isFinite(eh) || chh > 0)),
@@ -2117,10 +2119,16 @@ class Reader {
     }
   }
 
-  /** Which of its layout's picture placeholders (in order, as LayoutDef.pics lists them) a picture placeholder is. */
+  /** A layout's picture placeholder's box (no a:xfrm of its own: the master's place for it, as a text placeholder takes); null when it has none. */
+  private layoutPicBox(sp: Element, ph: PhInfo, warn: () => void): ReturnType<typeof boxOf> {
+    const xf = kid(sp, 'spPr', 'xfrm') ?? this.inherited(null, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
+    return boxOf(xf, IDENTITY, warn);
+  }
+
+  /** Which of its layout's picture placeholders (in order, as LayoutDef.pics lists them: the same ones customLayout makes) a picture placeholder is. */
   private picSlot(layout: Part | null, ph: PhInfo | null): number | undefined {
     if (ph?.type !== 'pic' || !layout) return undefined;
-    const pics = kids(layout.tree, 'sp').filter((sp) => phOf(sp)?.type === 'pic' && kid(sp, 'spPr', 'xfrm'));
+    const pics = kids(layout.tree, 'sp').filter((sp) => { const p = phOf(sp); return p?.type === 'pic' && this.layoutPicBox(sp, p, () => undefined); });
     const k = pics.findIndex((sp) => ph.idx !== null && phOf(sp)?.idx === ph.idx);
     return k >= 0 ? k : pics.length === 1 ? 0 : undefined;
   }
@@ -2547,7 +2555,12 @@ class Reader {
     const ph = phOf(sp);
     if (ph && SKIP_PH.has(ph.type)) return; // slide numbers, footers and dates come from the master
     // an empty picture placeholder isn't text (it is saved again with its layout's picture placeholders)
-    if (ph?.type === 'pic' && !this.plain(sp).trim()) return;
+    // (one with a picture fill has none kept: said, as for another placeholder below)
+    if (ph?.type === 'pic' && !this.plain(sp).trim()) {
+      const fill = kid(sp, 'spPr');
+      if (kid(fill, 'blipFill') && !kid(fill, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
+      return;
+    }
     // reference lines saved here are made again from the references
     if (!ph && this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.refLines]) return;
     const from = ph ? this.inherited(layout, ph) : [];

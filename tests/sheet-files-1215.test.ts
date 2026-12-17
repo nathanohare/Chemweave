@@ -310,10 +310,10 @@ describe('100% stacked charts (coordinators #774)', () => {
   it('is turned off with stacking when the chart becomes a kind that doesn\'t stack', () => {
     const { wb, chart } = stackedBook();
     const p = settings({ ...chart, percent: true }, wb);
-    p.charts.setKind('line');
+    p.charts.setKind('scatter');
     expect(p.chart.stacked).toBeUndefined();
     expect(p.chart.percent).toBeUndefined();
-    expect(chartXml(p.chart, chartData(wb, wb.sheet, p.chart))).toContain('<c:grouping val="standard"/>');
+    expect(chartXml(p.chart, chartData(wb, wb.sheet, p.chart))).not.toContain('percentStacked');
     // (columns keep it)
     const q = settings({ ...chart, percent: true }, wb);
     q.charts.setKind('bar');
@@ -374,11 +374,11 @@ describe('100% stacked charts (coordinators #774)', () => {
   it('sets the value axis again when a change of chart type takes 100% away', () => {
     const { wb, chart } = stackedBook();
     const col = settings({ ...chart, percent: true, y: { ...chart.y, numFmt: '0%', min: 0, max: 1, grid: false } }, wb);
-    col.charts.setKind('line');
+    col.charts.setKind('scatter');
     expect([col.chart.y.min, col.chart.y.max, col.chart.y.numFmt]).toEqual([undefined, undefined, undefined]);
     expect(col.chart.y.grid).toBe(false);
     const bar = settings({ ...chart, kind: 'bar', percent: true, x: { ...chart.x, numFmt: '0%', min: 0, max: 1 }, y: { ...chart.y, min: 5, max: 50 } }, wb);
-    bar.charts.setKind('line');
+    bar.charts.setKind('scatter');
     expect([bar.chart.x.min, bar.chart.x.max, bar.chart.x.numFmt]).toEqual([undefined, undefined, undefined]);
     expect([bar.chart.y.min, bar.chart.y.max]).toEqual([5, 50]);
     // (bars made columns stay 100%: the percent settings move from the x axis to the y axis's own)

@@ -237,7 +237,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   for (const k of kept) if (k.def) s.setColDef(k.from, undefined);
   for (const k of kept) {
     if (k.from !== k.to) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all');
-    s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null });
+    s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null, from: k.block.from });
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
   }
   for (const k of kept) if (k.def) s.setColDef(k.to, { ...k.def, firstRow: k.def.firstRow + R.r1 - own!.range.r1 });

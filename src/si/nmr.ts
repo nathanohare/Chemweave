@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------- solvents
 import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
-import { peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
+import { bracketStop, peakCount, peakMultiplicity, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 import { preambleEnd, reportFrequency, reportHeader, withoutFrequencies, withoutHeadingNote } from '../chem/nmr/frequency';
 import { reportSolvent } from '../chem/nmr/known-peaks';
@@ -65,8 +65,22 @@ export function frequency(text: string): number | null {
 }
 
 /** The usual name of the solvent a report names, or '': the header's ("(400 MHz, acetone)", read as
- *  Check NMR Data reads it, plain names too) first, else the first one named anywhere in the text. */
-export const solventOf = (text: string): string => headerSolvent(text)?.name ?? preferredSolvent(text)?.name ?? '';
+ *  Check NMR Data reads it, plain names too) first, else the one `namedSolvent` finds. */
+export const solventOf = (text: string): string => headerSolvent(text)?.name ?? namedSolvent(text)?.name ?? '';
+
+/** The solvent a report names when its header names none: one named in the header's text and the preamble before the first shift,
+ *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first named in the
+ *  rest of the text, outside the brackets of a peak ("exchanges in D2O") and before a literature comparison ("lit. in DMSO-d6"). The
+ *  "in" rule is for the preamble only (outside review of PRs #1262 and #1269). One reader for the SI Project checks and the spectrum
+ *  pages. */
+export function namedSolvent(text: string): { name: string; written: string } | null {
+  const t = plainChars(text);
+  const head = reportHeader(t);
+  const where = `${head ? `${head.before} ${head.after} ` : ''}${t.slice(0, preambleEnd(t))}`;
+  const lit = t.search(/(?:^|[^A-Za-z])(?:lit|cf|compare|literature)\b/i);
+  const rest = (lit < 0 ? t : t.slice(0, lit)).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ');
+  return preferredSolvent(where) ?? preferredSolvent(rest, false);
+}
 
 /** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", read as Check NMR Data
  *  reads it (`reportSolvent`: only the header before the first shift, or a solvent on its own before it): `name`,
@@ -157,7 +171,7 @@ export function peaks(text: string): Peak[] {
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
   const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
-  let pos = 0;
+  let pos = 0, base = 0;
   for (;;) {
     pattern.lastIndex = pos;
     const m = pattern.exec(data);
@@ -165,18 +179,23 @@ export function peaks(text: string): Peak[] {
     const mEnd = m.index + m[0].length;
     pos = mEnd;
     // numbers inside brackets (J values, "2C") are part of the details
-    const before = data.slice(0, m.index);
+    // (counted from the end of a bracket never closed, whose "(" would otherwise hide every later peak)
+    const before = data.slice(base, m.index);
     if (before.split('(').length - 1 > before.split(')').length - 1) continue;
     let details = '';
     if (data.startsWith('(', mEnd)) {
-      let depth = 0;
+      let depth = 0, close = -1;
       for (let i = mEnd; i < data.length; i++) {
         if (data[i] === '(') depth++;
-        else if (data[i] === ')') {
-          depth--;
-          if (depth === 0) { details = data.slice(mEnd + 1, i).trim(); pos = i + 1; break; }
-        }
+        else if (data[i] === ')' && --depth === 0) { close = i; break; }
       }
+      // (a bracket never closed, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)": its details are what follows its "(" up to the next peak,
+      // a bare decimal after its Hz or the end, as Check NMR Data reads it, so its multiplicity and count are kept; outside review
+      // of PR #1269)
+      const stop = bracketStop(data, mEnd + 1, close >= 0 ? close : data.length, close < 0);
+      if (stop >= 0) { details = (close < 0 ? data.slice(mEnd + 1, stop).replace(/\)\s*$/, '') : data.slice(mEnd + 1, stop)).trim(); pos = stop; base = stop; }
+      else if (close >= 0) { details = data.slice(mEnd + 1, close).trim(); pos = close + 1; }
+      else { details = data.slice(mEnd + 1).trim(); pos = data.length; base = pos; }
     }
     out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
   }
