@@ -481,7 +481,7 @@ describe('PowerPoint reader ▸ a group with one attribute of its place or size 
     + `<p:sp><p:nvSpPr><p:cNvPr id="4" name="A"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(100, 100, 100, 60)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>`
     + `<p:sp><p:nvSpPr><p:cNvPr id="5" name="B"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(300, 120, 100, 80)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></p:spPr></p:sp></p:grpSp>`;
   const kids = `<a:chOff x="${100 * EMU}" y="${100 * EMU}"/><a:chExt cx="${300 * EMU}" cy="${100 * EMU}"/>`;
-  const read = (xfrm: string) => readPptx(pptDeck(grp(xfrm))).slides[0].contents.shapes.map((s) => [Math.round(s.x1), Math.round(s.x2)]);
+  const read = (xfrm: string) => readPptx(pptDeck(grp(xfrm))).slides[0].contents.shapes.map((s) => [Math.round(s.x1), Math.round(s.y1), Math.round(s.x2), Math.round(s.y2)]);
   it('a flipped group with an off that has x but no y flips about its own middle, as with both', () => {
     const whole = read(`<a:xfrm flipH="1"><a:off x="${100 * EMU}" y="${100 * EMU}"/><a:ext cx="${300 * EMU}" cy="${100 * EMU}"/>${kids}</a:xfrm>`);
     const bad = read(`<a:xfrm flipH="1"><a:off x="${100 * EMU}"/><a:ext cx="${300 * EMU}" cy="${100 * EMU}"/>${kids}</a:xfrm>`);
