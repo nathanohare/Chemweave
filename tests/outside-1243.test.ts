@@ -179,7 +179,7 @@ describe('Find in Files: a numbered group too large to draw out is no hit', () =
     // n-octane: PubChem CID 356
     expect(smilesOfMol(f.molblock)).toBe('CCCCCCCC');
     // (files indexed before are read again)
-    expect(INDEX_VERSION).toBe(6);
+    expect(INDEX_VERSION).toBe(7);
   });
 });
 

@@ -222,8 +222,16 @@ function linkChars(runs: TextRun[]): (string | undefined)[] {
  */
 function relinked(model: TextRun[], theirs: TextRun[]): TextRun[] | null {
   // (the saved links as the file gives them back: a character a relationship target can't hold is not an edit)
-  const back = (l: string | undefined) => (l === undefined || l.startsWith('#') ? l : linkFromTarget(officeTarget(l)));
-  const want = linkChars(theirs), have = linkChars(model).map(back);
+  // (each run's link once, not once per character; a link that is not text, from a damaged model, is no link)
+  const done = new Map<string, string>();
+  const back = (l: unknown): string | undefined => {
+    if (typeof l !== 'string') return undefined;
+    if (l.startsWith('#')) return l;
+    let t = done.get(l);
+    if (t === undefined) done.set(l, t = linkFromTarget(officeTarget(l)));
+    return t;
+  };
+  const want = linkChars(theirs), have = linkChars(model.map((r) => ({ ...r, link: back(r.link) })));
   if (want.length !== have.length || want.every((l, i) => l === have[i])) return null;
   const out: TextRun[] = [];
   let at = 0;
@@ -1980,19 +1988,21 @@ class DocxReader {
     if (inToc && ctx.pieces.every((pc) => !pc.runs.length)) { sectionBreak(); return; }
     const bib = bibBefore ?? this.bibMet ?? undefined;
     const text = ctx.pieces.map((pc) => rt.plainText(pc.runs)).join('\n');
+    // (a text box or other object in a line of a table's notes isn't one of the notes' words)
+    const noteText = ctx.pieces.map((pc) => rt.plainText(pc.runs.filter((q) => q.obj === undefined))).join('\n');
     // the empty paragraph Word needs after a table to hold a section break: the break is kept, the paragraph isn't
     if (sect && !text && this.out[this.out.length - 1]?.table && ctx.pieces.length === 1) { this.breakNext = null; sectionBreak(); return; }
     // a table's notes written after it (by this program): the table has them already
     if (this.pendingNotes !== null) {
       const notes = this.pendingNotes;
       this.pendingNotes = null;
-      if (text === notes[0]) {
+      if (text === notes[0] || noteText === notes[0]) {
         // (each line of its notes is a paragraph: the rest are still to come)
         if (notes.length > 1) this.pendingNotes = notes.slice(1);
         const nl = this.notesLinks;
         if (nl) {
           if (nl.lines++) nl.got.push({ text: '\n' });
-          nl.got.push(...ctx.pieces.flatMap((pc) => pc.runs));
+          nl.got.push(...ctx.pieces.flatMap((pc) => pc.runs.filter((q) => q.obj === undefined)));
           if (notes.length === 1) {
             this.notesLinks = null;
             const relink = nl.table.notes ? relinked(nl.table.notes, nl.got) : null;

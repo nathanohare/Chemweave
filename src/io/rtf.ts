@@ -884,7 +884,23 @@ class RtfReader {
 
   /** A stray \\intbl with no cell ended yet is settled; cells already ended may still be a row's, so they are left (its \\trowd can follow). */
   private settleStray(): void {
-    if (this.maybe && !this.maybe.cells) this.settleMaybe();
+    if (this.maybe && !this.maybe.cells && !this.cellAhead()) this.settleMaybe();
+  }
+
+  /**
+   * Whether the paragraph being read is the first cell of a row (a \\cell or \\trowd comes before a \\pard clears its \\intbl),
+   * so a break inside it is inside the cell. Looks a short way on only.
+   */
+  private cellAhead(): boolean {
+    const s = this.src;
+    const end = Math.min(s.length, this.i + 2000);
+    for (let j = this.i; j < end; j++) {
+      if (s[j] !== '\\') continue;
+      for (const w of ['cell', 'trowd']) if (s.startsWith(w, j + 1) && !/[a-zA-Z]/.test(s[j + 1 + w.length] ?? '')) return true;
+      if (s.startsWith('pard', j + 1) && !/[a-zA-Z]/.test(s[j + 5] ?? '')) return false;
+      j++;
+    }
+    return false;
   }
 
   /** The cell being read has something in it: an object, or text that is not only spaces and breaks. */

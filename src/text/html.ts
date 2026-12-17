@@ -257,9 +257,10 @@ const MAX_DEPTH = 200;
 /**
  * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
  * between [if !supportLists] and [endif] comments, and "mso-list: ignore" spans), are left out. A line break (BR) and the
- * start and end of each block are a "\n"; the spaces in the text itself are as they were read.
+ * start and end of each block are a "\n"; the spaces in the text itself are as they were read (a new line in
+ * the source of a text is one space, unless `pre`).
  */
-function plainTextOf(root: Node): string {
+function plainTextOf(root: Node, pre = false): string {
   let out = '';
   let skipping = false;
   // (what is still to be walked: a node, or the text its closing puts out)
@@ -273,7 +274,8 @@ function plainTextOf(root: Node): string {
       else if (/\[endif\]/i.test(d)) skipping = false;
       continue;
     }
-    if (n.nodeType === 3) { if (!skipping) out += (n as Text).data; continue; }
+    // (a new line in the source of a text is a space, as in the tags' own reading, unless it is preformatted; only a BR and a block's edges break)
+    if (n.nodeType === 3) { if (!skipping) out += pre ? (n as Text).data : (n as Text).data.replace(/[\r\n]+/g, ' '); continue; }
     if (n.nodeType !== 1 && n !== root) continue;
     if (n.nodeType === 1 && n !== root) {
       const el = n as Element;
@@ -469,13 +471,15 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       // (a page nested thousands deep: its text is read without its tags, not by a recursion that would run out of stack)
       // (each line, from a break or a block's start or end, as a line of its own)
       if (skipping) return;
-      let first = true;
-      for (const line of plainTextOf(node).split('\n')) {
+      let first = true, pending = false;
+      for (const line of plainTextOf(node, c.pre).split('\n')) {
         const t = line.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
-        if (!t.trim()) continue;
-        if (first) addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
-        else { lineBreak(); addText(t.trim(), c); }
+        if (!first) pending = true;
         first = false;
+        if (!t.trim()) continue;
+        // (a break at the start, or between empty lines, still breaks the line: "One<span><br>Two</span>" is two lines)
+        if (pending) { if (started) lineBreak(); addText(t.trim(), c); } else addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+        pending = false;
       }
       return;
     }
