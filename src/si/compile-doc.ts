@@ -29,7 +29,7 @@ import { formatMz, listingFailed, peaksNear, reportListing, summary, type Report
 import { readReportFile } from './report-files';
 import type { MolFacts } from './chem';
 import type { SiFolder } from './folder';
-import { R, formatChemistry, formatNmr, scriptCharacters, type Leave } from './format';
+import { R, formatChemistry, formatNmr, plainWhereFormatted, scriptCharacters, type Leave } from './format';
 import { compoundBlock, gpSentence, inlineFigures } from './blocks';
 import { attachmentDir, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, captionText, effective, nmrNucleus, idSizeOf, structureBoxAt, structureBoxSize, GUTTERS, headerParts, HEADER_PT, printKind, printsReports, reportItems, sectionDefaults, shownSize, slotSize, spectrumItems, structureSize, BOX_PAD as SI_BOX_PAD, type Crop, type InkMap, type SpectrumLayout } from './spectra';
 import type { Float, PageSetup, SectionBreak } from '../document/document';
@@ -1444,10 +1444,11 @@ class Compiler {
   }
 
   /** A spectrum's header or caption as runs. One made from the peak report (`made`) writes its solvent with real
-   *  subscripts (CDCl₃, nmrConditions): with the chemistry formatting on, it is formatted from plain digits, as typed
-   *  text is (DMSO-d6 then gets its italic d too); either way the subscript digits print as subscript runs, in any font. */
+   *  subscripts (CDCl₃, nmrConditions): with the chemistry formatting on, a name it writes with an italic d is formatted
+   *  from plain digits, as typed text is (DMSO-d6), and every other keeps its subscripts ("[D₆]DMSO", "CH₂Cl₂"); either
+   *  way the subscript digits print as subscript runs, in any font. */
   private nmrRuns(parts: string[], made: boolean): Run[] {
-    const plain = (t: string) => (made ? t.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)) : t);
+    const plain = (t: string) => (made ? plainWhereFormatted(t, this.leave) : t);
     return scriptCharacters(this.helpers ? formatNmr(parts.map((t) => R(plain(t))), this.leave) : parts.map((t) => R(t)));
   }
 

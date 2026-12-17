@@ -109,20 +109,28 @@ const HEADER_ALL = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{
  *  a decimal number that is no frequency, coupling, temperature, concentration, amount or time ("7.26", "170,5", not
  *  "400.1 MHz", "25.0 °C", "0.1 M"), or a whole number with a peak's details in brackets after it ("2 (s, 3H)", "128
  *  (2C)", "7 (d, J = 8 Hz)"; not a compound's number, "3 (major isomer)", and never a bracket that holds a frequency,
- *  "3 (400 MHz, CDCl3)"). Every gap is bounded. */
-const SHIFT_TOKEN = /[-−]?(?:\d{1,5}[.,]\d{1,6}(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))|\d{1,5}(?=\s{0,3}\(\s{0,3}(?!\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))))/y;
+ *  "3 (400 MHz, CDCl3)"; nor a name's locants, "1,2-dioxane"). Every gap is bounded. */
+const SHIFT_TOKEN = /[-−]?(?:\d{1,5}[.,]\d{1,6}(?!\d)(?![-‐][A-Za-z])(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))|\d{1,5}(?=\s{0,3}\(\s{0,3}(?!\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))))/y;
 /** A frequency at the place (sticky): "400 MHz", "100,6 MHz". */
 const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
-/** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21". */
-const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])/y;
+/** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane". */
+const BARE_RUN = /\d{1,5}\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?![\d.])(?!\s{0,3}[Mm][Hh][Zz])(?![-‐][A-Za-z])/y;
 /** A bracket that holds one decimal only, a shift written as a label's detail, "C1 (170.5)". */
 const BRACKETED_DECIMAL = /\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
 /** A whole number with a bracket after it that holds no frequency: "170 (C=O)", "7 (ArH)", or a compound's number, "3 (major isomer)". */
 const WEAK_TOKEN = /\d{1,5}\s{0,3}\((?!\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])/y;
 /** The end of a sentence: a full stop with a capital letter, a bracket or the end of the text after it. */
 const SENTENCE_END = /\.(?:\s{1,3}[A-Z[]|\s{0,3}$)/y;
+/** A short word whose full stop ends no sentence: "ref. TMS", "cf. Lit.", "approx. 5", "Fig. S3" (read on the few characters before the stop). */
+const ABBREVIATION = /(?:^|[^A-Za-z])(?:ref|refs|cf|lit|ca|approx|vs|e\.g|i\.e|fig|figs|no|nos|resp|al|temp|conc|soln|sat|aq|equiv|int|ext|std|calcd|obsd)$/i;
+/** A word before a number that makes it a compound's number, not a shift: "compound 1.2", "entry 3.1". */
+const NAMES_COMPOUND = /(?:^|[^A-Za-z])(?:compound|cmpd|product|entry|sample|isomer|no\.?)\s{1,3}$/i;
+/** A unit after a number that makes it no shift: a temperature, concentration, amount, time, percentage or coupling ("25 °C", "0.1 M", "8 Hz"). */
+const UNIT_AFTER = /^\s{0,3}-?\s{0,3}(?:°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|m?L(?![A-Za-z])|µL|%|h(?![A-Za-z])|min(?![A-Za-z])|equiv|[Hh][Zz])/;
 /** A bracket that is no header: a literature comparison ("(cf. lit. 300 MHz, acetone)"), or one with a coupling in it. */
 const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
+// (the same, to find every one in one pass: written out as a literal, never built from text)
+const NOT_HEADER_ALL = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/gi;
 /** Words just before a bracket that make it a literature comparison: "cf. lit. (300 MHz, acetone)". */
 const QUALIFIED = /(?:^|[^A-Za-z])(?:cf|lit|see|compare|literature)\.?\s{0,3}$/i;
 /** A δ heading with the frequency after it, "δC, 100.6 MHz,": part of the preamble. */
@@ -146,8 +154,9 @@ interface Scanned {
  *  the first "NMR" label is read (a "Rf 0.35" or "0.25 g" before it is no shift), and only outside brackets (a "(" with
  *  no ")" is no bracket). The preamble ends at the first δ (also the math italic 𝛿; but a δ heading with its frequency,
  *  "δC, 100.6 MHz, 170.5", is part of it), the first shift-like token, a run of bare numbers ("170, 128, 21"), the end
- *  of a sentence, a line or a part ";", or, after the label, the first colon that does not follow the label at once
- *  ("13C NMR: 100.6 MHz, acetone, δ …" goes on past "NMR:"). */
+ *  of a sentence (not the full stop of "ref." or "cf."), or, after the label, the first colon that does not follow the
+ *  label at once ("13C NMR: 100.6 MHz, acetone, δ …" goes on past "NMR:"). A line break or ";" ends no preamble:
+ *  "1H NMR, 400 MHz; acetone; δ …" names its solvent after it. */
 function scanOnce(text: string): Scanned {
   const label = text.search(/NMR/i);
   let from = 0;
@@ -190,14 +199,17 @@ function scanOnce(text: string): Scanned {
       if (FREQUENCY_AT.test(text)) { i = FREQUENCY_AT.lastIndex - 1; continue; }
       let digits = i;
       while (digits < text.length && /[\d.,]/.test(text[digits]) && digits - i < 12) digits++;
-      out.lastNumber = digits;
+      // (a number with a unit after it, "25 °C", "0.1 M", or a year, "2019", is no shift: a header with only
+      // these after it is still after the shifts, "7 (ArH), 2 (CH3) (400 MHz, CDCl3), 25 °C")
+      if (!UNIT_AFTER.test(text.slice(digits, digits + 8)) && !/^(?:19|20)\d\d$/.test(text.slice(i, digits))) out.lastNumber = digits;
       if (depth > 0) { i = digits - 1; continue; }
     }
     if (depth > 0) continue;
-    if (ch === '\n' || ch === ';') { if (out.end < 0) out.end = i; continue; }
+    // (a ";" or a line break is a part's end, as the solvent readers split the header: "1H NMR, 400 MHz; acetone; δ …"
+    // goes on past it; the full stop of a short word, "ref. TMS", ends no sentence)
     if (ch === '.') {
       SENTENCE_END.lastIndex = i;
-      if (out.end < 0 && !/\d/.test(text[i - 1] ?? '') && SENTENCE_END.test(text)) out.end = i;
+      if (out.end < 0 && !/\d/.test(text[i - 1] ?? '') && SENTENCE_END.test(text) && !ABBREVIATION.test(text.slice(Math.max(0, i - 8), i))) out.end = i;
       continue;
     }
     if (ch === 'δ' || text.startsWith('𝛿', i)) {
@@ -213,6 +225,8 @@ function scanOnce(text: string): Scanned {
       // (a token starts after no letter, digit or point; or glued to a δH or δC heading, "δH7.26")
       const prev = text[i - 1] ?? '';
       if (/[\w.]/.test(prev) && !gluedToDelta(text, i)) continue;
+      // (a compound's number, "compound 1.2", "entry 3": no shift)
+      if (/\d/.test(ch) && NAMES_COMPOUND.test(text.slice(Math.max(0, i - 12), i))) { while (i + 1 < text.length && /[\d.,]/.test(text[i + 1])) i++; continue; }
       if (/\d/.test(ch) && out.delta >= 0 && out.afterDelta < 0) out.afterDelta = i;
       if (/\d/.test(ch)) {
         WEAK_TOKEN.lastIndex = i;
@@ -266,6 +280,18 @@ export function reportHeaders(text: string): ReportHeader[] {
   const out: ReportHeader[] = [];
   const s = scan(text);
   let around: Map<number, number> | null = null;
+  // (where each literature word or coupling stands, found once: whether one stands in a bracket before a header is a search)
+  let words: number[] | null = null;
+  const wordEnds: number[] = [];
+  const wordBetween = (from: number, to: number): boolean => {
+    if (!words) {
+      words = []; NOT_HEADER_ALL.lastIndex = 0;
+      for (let w = NOT_HEADER_ALL.exec(text); w; w = NOT_HEADER_ALL.exec(text)) { words.push(w.index); wordEnds.push(w.index + w[0].length); }
+    }
+    let lo = 0, hi = words.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (words[mid] < from) lo = mid + 1; else hi = mid; }
+    return lo < words.length && wordEnds[lo] <= to;
+  };
   HEADER_ALL.lastIndex = 0;
   for (let m = HEADER_ALL.exec(text); m; m = HEADER_ALL.exec(text)) {
     const index = m.index;
@@ -273,10 +299,13 @@ export function reportHeaders(text: string): ReportHeader[] {
     // it would leave: FREQUENCY reads none after a digit or point either; outside review of PR #1244)
     let no = NOT_HEADER.test(m[0]) || /[\d.]$/.test(m[1]) || QUALIFIED.test(text.slice(Math.max(0, index - 24), index));
     if (!no) {
-      // (inside a bracket that is a literature comparison itself)
+      // (inside a bracket that is a literature comparison itself, however far before the header its words stand
+      // and at any depth: "(cf. lit. … (a) (300 MHz, acetone))"; at most 64 brackets out)
       around ??= enclosing(text);
-      const outer = around.get(index) ?? -1;
-      if (outer >= 0) no = NOT_HEADER.test(text.slice(Math.max(outer + 1, index - 200), index)) || QUALIFIED.test(text.slice(Math.max(0, outer - 24), outer));
+      let outer = around.get(index) ?? -1;
+      for (let n = 0; outer >= 0 && !no && n < 64; n++, outer = around.get(outer) ?? -1) {
+        no = wordBetween(outer + 1, index) || QUALIFIED.test(text.slice(Math.max(0, outer - 24), outer));
+      }
     }
     if (!no) {
       const late = s.shift < index || (s.afterDelta >= 0 && s.afterDelta < index) || (s.weak >= 0 && s.weak < index && s.lastNumber < index + m[0].length);

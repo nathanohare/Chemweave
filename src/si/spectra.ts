@@ -341,12 +341,31 @@ export function isProtiatedReport(nucleus: string, text: string): boolean {
   return !!own && PROTIATED_NUCLEI.has(own);
 }
 
+/** The formulas of the protiated solvents a report of 2H names (CHCl3, CH2Cl2, CH3OH, (CH3)2SO …), as words of their own. */
+const PROTIATED_FORMULA = /^(?:CHCl3(?:-d)?|chcl3(?:-d)?|CH2Cl2|CH3OH|CH3CN|C6H6|H2O|\(CH3\)2SO|\(CH3\)2CO|C6H5CH3|C7H8|C5H5N|CH3NO2|C4H8O)$/;
+
 /** Digits of a solvent's formula as real subscripts: after a letter or a closing bracket ("CDCl3" → "CDCl₃", "(CD3)2SO" →
- *  "(CD₃)₂SO", "DMSO-d6" → "DMSO-d₆"; S27 in docs/ui-style.md). Only inside a name that is a known solvent's (or CHCl3, the
- *  protiated formula) and its words: the rest of what the report wrote ("AB123", "run 12") keeps its digits. */
+ *  "(CD₃)₂SO", "DMSO-d6" → "DMSO-d₆", "[D6]DMSO" → "[D₆]DMSO"; S27 in docs/ui-style.md). Only inside a name that is a known
+ *  solvent's, of one word or more ("dimethyl sulfoxide-d6"), or a protiated solvent's formula ("CHCl3", "CH2Cl2"): the rest
+ *  of what the report wrote ("AB123", "run 12") keeps its digits. */
 function subscripted(t: string): string {
   const sub = (w: string) => w.replace(/([A-Za-z)\]])(\d+)/g, (_w, pre: string, d: string) => pre + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
-  return t.split(/([\s,;+/:]+)/).map((w) => (/^chcl3(?:-d)?$/i.test(w) || findSolvent(w)?.written === w.trim() ? sub(w) : w)).join('');
+  const words = (part: string) => part.split(/([\s,;+/:]+)/).map((w) => (PROTIATED_FORMULA.test(w) ? sub(w) : w)).join('');
+  let out = '', from = 0;
+  for (let n = 0; n < 12 && from < t.length; n++) {
+    const f = findSolvent(t.slice(from));
+    if (!f) break;
+    out += words(t.slice(from, from + f.start)) + sub(t.slice(from + f.start, from + f.end));
+    from += Math.max(f.end, 1);
+  }
+  return out + words(t.slice(from));
+}
+
+/** The solvent read from a header whose name left the deuteration out: the deuterated solvent's name, or for CHCl3 in a
+ *  mixture, "CHCl3 + D2O", the mixture with CDCl3 for it, so the co-solvent stays in the caption. */
+function readMixture(head: { name: string; written: string }): string {
+  if (head.name !== 'CDCl3' || !/[+/:&]|\band\b/i.test(head.written) || !/(?:^|[^A-Za-z0-9])CHCl3(?:-d)?(?![A-Za-z0-9])/i.test(head.written)) return head.name;
+  return head.written.replace(/(^|[^A-Za-z0-9])CHCl3(?:-d)?(?![A-Za-z0-9])/i, '$1CDCl3');
 }
 
 /** [frequency "400 MHz", solvent as the report writes it, with real subscripts, "CDCl₃"] from the compound's NMR report
@@ -355,12 +374,22 @@ function subscripted(t: string): string {
 export function nmrConditions(c: SiCompound, nucleus: string): [string, string] {
   // (not from reports of an NMR field taken off the page: they aren't printed)
   const reports = (fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).filter((r): r is Json => !!r && typeof r === 'object');
-  const textOf = (r: Json) => parseMarkup(String(r.text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
+  // (each report's text read from its markup only when its nucleus may be the one asked for, and once for both passes)
+  const texts = new Map<Json, string>();
+  const textOf = (r: Json) => {
+    let t = texts.get(r);
+    if (t === undefined) { t = parseMarkup(String(r.text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' '); texts.set(r, t); }
+    return t;
+  };
   const want = reportIsotope(nucleus, '');
   for (const exact of [true, false]) {
     for (const r of reports) {
+      if (exact ? r.nucleus !== nucleus : r.nucleus === nucleus || !want) continue;
+      // (a nucleus field with an isotope of its own is compared without the text)
+      const own = reportIsotope(String(r.nucleus ?? ''), '');
+      if (!exact && own !== null && own !== want) continue;
       const text = textOf(r);
-      if (exact ? r.nucleus !== nucleus : r.nucleus === nucleus || !want || reportIsotope(String(r.nucleus ?? ''), text) !== want) continue;
+      if (!exact && reportIsotope(String(r.nucleus ?? ''), text) !== want) continue;
       const freq = reportFrequency(text);
       // (the header's solvent first, plain names too: "(400 MHz, acetone)" is acetone-d6. As the author wrote it
       // when written deuterated, "(CD3)2SO" and methanol-d4 as they are; the deuterated solvent only for a plain
@@ -370,7 +399,7 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
       const protiated = isProtiatedReport(nucleus, text);
       const head = headerSolvent(text);
       const solvent = protiated && headerWritten(text) ? { written: headerWritten(text) }
-        : head ? { written: head.plain && !protiated ? head.name : head.written } : namedSolvent(text);
+        : head ? { written: head.plain && !protiated ? readMixture(head) : head.written } : namedSolvent(text);
       // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
       if (!freq && !solvent) continue;
       return [freq ? `${freq} MHz` : '', solvent ? subscripted(solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))) : ''];

@@ -316,11 +316,11 @@ describe('Check NMR Data and SI Project: CHCl3 in a header is read as CDCl3, wit
     expect(nmrSolventOf('CHCl3', true)).toBeNull();
     expect(matchSolvent(['CHCl3'], 'CDCl3')).toBeNull();
   });
-  it('reads it in a mixture, in a bracket with no frequency and as CHCl3-d, with the same note', () => {
+  it('reads it in a mixture, in a bracket with no frequency and as CHCl3-d, with a note', () => {
     const { CHCL3_NOTE } = knownPeaks;
     expect(check('1H NMR (400 MHz, CHCl3 + D2O) δ 7.26 (s, 1H)')).toMatchObject({ solvent: 'CDCl3', solventNote: CHCL3_NOTE });
     expect(check('1H NMR (CHCl3) δ 7.26 (s, 1H)')).toMatchObject({ solvent: 'CDCl3', solventNote: CHCL3_NOTE });
-    expect(check('1H NMR (400 MHz, CHCl3-d) δ 7.26 (s, 1H)')).toMatchObject({ solvent: 'CDCl3', solventNote: CHCL3_NOTE });
+    expect(check('1H NMR (400 MHz, CHCl3-d) δ 7.26 (s, 1H)')).toMatchObject({ solvent: 'CDCl3', solventNote: knownPeaks.CHCL3_D_NOTE });
     // (a deuterated solvent named in a part of its own is the one read, with no note)
     expect(check('1H NMR (400 MHz, CHCl3, D2O) δ 4.79 (s, 1H)')).toMatchObject({ solvent: 'D2O' });
     expect(check('1H NMR (400 MHz, CHCl3, D2O) δ 4.79 (s, 1H)').solventNote).toBeUndefined();
@@ -366,7 +366,7 @@ describe('Canvas, Slides and Design: Copy as SMILES, Copy as Molfile Text and Co
     const deps = {
       editor: { hasSelection: () => o.selected, sel: { atoms: new Set(o.holds ? [1, 2] : []) } },
       WHY, NOTHING_TO_COPY: canRun.NOTHING_TO_COPY, SELECT_STRUCTURE_TO_COPY: canRun.SELECT_STRUCTURE_TO_COPY, NO_STRUCTURE_TO_COPY: canRun.NO_STRUCTURE_TO_COPY,
-      flash: (m: string) => said.push(m), chem: { ready: true }, engineDownText: () => '', doc: {}, selectionHoldsStructure: () => o.holds, loneAtomStructure: () => null,
+      flash: (m: string) => said.push(m), chem: { ready: true }, engineDownText: () => '', doc: {}, selectionHoldsStructure: () => o.holds, loneAtomStructure: () => null, chemistryInSelection: () => ({ atoms: o.holds ? [1, 2] : [], species: [] }),
       molfileToSave: () => ({ molblock: 'MOL' }), molfileNote: () => 'Copied as molfile text', copyText: async (t: string) => { copied.push(t); },
       pickedStep: () => null,
     };
