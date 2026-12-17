@@ -13,6 +13,5 @@ Fixed: RTF: after a bullet list split twice at one level, the next numbered item
 Fixed: RTF: a caption's cross-reference bookmark that only a later section's header or footer links to is saved.
 Fixed: Word: a caption's cross-reference bookmark never gets the name of a bookmark on a paragraph in a table cell or text box, and a file with many references to one caption saves at once.
 Fixed: PowerPoint: a picture placeholder in a layout that takes its place from the master counts with the layout's other picture placeholders, so pictures keep the right one.
-Fixed: PowerPoint: a group with only one of its place or size values missing (for instance an x but no y) still flips and turns about the middle of its children.
 Fixed: PowerPoint: a shape, or a group, with no place of its own in a group whose children's space starts away from 0 is at the group's corner, not far outside it.
 Fixed: PowerPoint: an empty picture placeholder with a picture fill says picture fills were left out.
