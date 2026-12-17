@@ -8,7 +8,7 @@ import { bracketStop, multParts, plainDigits, plainSpaces, peakCount, peakMultip
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { PEAK_DETAILS_START, SHIFT_DECIMAL, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote } from './frequency';
+import { PEAK_DETAILS_START, SHIFT_DECIMAL, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote } from './frequency';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -289,20 +289,28 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     }
   } else {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*(\\())?`, 'g');
+    // (a whole number is a shift in the run of numbers that starts the list straight after an early header, "(101 MHz,
+    // CDCl3) 170, 128, 21" or "C=O 170, CH 128.4", as the SI Project reads it (listStartsAt); elsewhere bare whole
+    // numbers are no shifts: years, counts)
+    let run = !!head && !head.late && delta < 0 && listStartsAt(body, 0), runEnd = 0;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
-      if (!m[1].includes('.') && !m[3]) continue; // bare integers are not shifts (years, counts)
+      if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
+      if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
       const whole = m[3] ? peakBracket(body, m.index + m[0].length) : null;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;
       out.peaks.push(p);
+      runEnd = re.lastIndex;
     }
   }
   return out;
 }
+/** What may stand between two shifts of a list's first run: a comma, semicolon or line break, and a short label ("CH"). */
+const RUN_GAP = /^[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
 
 /**
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label

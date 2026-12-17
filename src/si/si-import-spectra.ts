@@ -17,6 +17,7 @@
 import { cdxToCdxml } from '../io/cdx';
 import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
+import { reportNucleus } from './fields';
 import { type ImportedCompound, type ImportPlan } from './si-import';
 import type { ImportedSpectrum } from './si-import-apply';
 import { drawingLabels, drawingStructures, type StructureTools } from './si-import-structures';
@@ -170,7 +171,7 @@ export function matchScore(peaks: number[], report: string, kind: string): numbe
 }
 
 const reportsOf = (c: ImportedCompound | undefined, kind: string): string[] =>
-  ((c?.values.nmr ?? []) as { nucleus?: string; text?: string }[]).filter((r) => r.nucleus === kind).map((r) => r.text ?? '');
+  ((c?.values.nmr ?? []) as { nucleus?: string; text?: string }[]).filter((r) => typeof r.nucleus === 'string' && reportNucleus(r.nucleus) === kind).map((r) => r.text ?? '');
 
 /** Each report's peaks, read once (every spectrum of an import is matched against every report). */
 const parsedReports = new Map<string, ReturnType<typeof reportPeaks>>();

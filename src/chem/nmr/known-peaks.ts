@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { preambleEnd, reportHeaders } from './frequency';
+import { preambleEnd, reportHeaders, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -155,7 +155,9 @@ function tidy(part: string): string {
  *  ("(400 MHz, acetone, CDCl3)" is CDCl3), else the first that is a plain name, with the note of
  *  `assumedDeuteration` where it applies; null when it names none. */
 export function headerSolventOf(before: string, after: string, bracketed = false, protiated = false): HeaderSolvent | null {
-  const parts = `${before},${after}`.split(/[,;]/).map((part) => part.replace(/^\s*(?:in|using|with)\s+/i, ''));
+  // (a part is read only up to where it turns to a reference, a lock or a standard: "CHCl3 + D2O ref. TMS" is "CHCl3 +
+  // D2O", "external reference CDCl3" and "CDCl3 capillary" name no solvent of the sample; withoutReference)
+  const parts = `${before},${after}`.split(/[,;]/).map((part) => withoutReference(part.replace(/^\s*(?:in|using|with)\s+/i, '')));
   // (a deuterated name first; then, in a bracketed header only, a part that holds a solvent among other words or several
   // solvents, "CDCl3 + D2O", "10% CD3OD in CDCl3", "CDCl3 with 0.03% TMS": only the solvent is written unless the part
   // is nothing but solvents and their ratios, so a plain name in another part never beats it; then a plain name.
@@ -165,8 +167,6 @@ export function headerSolventOf(before: string, after: string, bracketed = false
     for (const part of parts) {
       const written = tidy(part);
       if (pass === 'mixture') {
-        // (a reference, "external reference CDCl3", names no solvent of the sample)
-        if (REFERENCE_WORD.test(part)) continue;
         // (CHCl3 in a mixture, "CHCl3 + D2O", is CDCl3, with the note, as on its own; but beside another deuterated
         // solvent, "CD3OD + CHCl3", that one is the solvent read, and the mixture is written as it is)
         if (!protiated && holdsChcl3(part)) return { solvent: 'CDCl3', written, plain: true, note: holdsWord(part, 'CHCl3-d') ? CHCL3_D_NOTE : CHCL3_NOTE };
@@ -195,8 +195,6 @@ function holdsChcl3(part: string): boolean {
   const other = preferredSolvent(part.replace(/CHCl3(?:-d)?/gi, ' '), false);
   return !other || other.name === 'D2O' || !looksDeuterated(other.written);
 }
-/** Words that make a part of a header a reference, not the solvent: "ref.", "reference", "internal", "external". */
-const REFERENCE_WORD = /(?:^|[^A-Za-z])(?:ref|reference[ds]?|referenced|internal|external)(?![a-z])/i;
 /** Whether a part of a header is nothing but solvents, their ratios and the signs between them ("CDCl3 + D2O", "CDCl3/CD3OD 9:1", "CD3OD in CDCl3 (1:1)"). */
 function onlySolvents(part: string): boolean {
   const pieces = part.replace(/\(\s{0,3}[\d:.]{1,12}\s{0,3}\)/g, ' ').split(/[+/:&,]|\band\b|\bin\b/i).map((x) => x.trim().replace(/^[\d.]{1,8}\s{0,3}(?:%|v\/v|\bparts?\b)?\s{0,3}/i, '').replace(/\s{1,3}[\d:.]{1,8}$/, '').trim()).filter(Boolean);
@@ -229,13 +227,14 @@ export function reportSolvent(text: string): HeaderSolvent | null {
     let n = 0;
     for (const m of pre.slice(start).matchAll(/\(([^()]{1,80})\)/g)) {
       if (++n > 20) break;
-      const strip = (x: string) => x.replace(/^\s*(?:in|using|with)\s+/i, '');
-      const part = m[1].split(/[,;]/).find((x) => assumedDeuteration(strip(x), true)?.solvent === 'CDCl3' && !/[+/:&]/.test(x));
-      if (part) return { solvent: 'CDCl3', written: tidy(part), plain: true, note: assumedDeuteration(strip(part), true)!.note };
+      const strip = (x: string) => withoutReference(x.replace(/^\s*(?:in|using|with)\s+/i, ''));
+      const part = m[1].split(/[,;]/).map(strip).find((x) => assumedDeuteration(x, true)?.solvent === 'CDCl3' && !/[+/:&]/.test(x));
+      if (part) return { solvent: 'CDCl3', written: tidy(part), plain: true, note: assumedDeuteration(part, true)!.note };
     }
   }
   // (else a solvent's usual name anywhere in the early header, "(400 MHz, DMSO/acetone)": a later bracket never overrides it)
-  const named = early ? preferredSolvent(`${early.before} ${early.after}`) : null;
+  // (not a reference's, "acetone, locked on CDCl3", "acetone (external reference CDCl3)")
+  const named = early ? preferredSolvent(`${early.before},${early.after}`.split(/[,;]/).map(withoutReference).join(' ')) : null;
   if (named) return { solvent: named.name, written: named.written, plain: !looksDeuterated(named.written), note: null };
   const late = heads.find((h) => h.late);
   return late ? headerSolventOf(late.before, late.after, true, protiated) : null;

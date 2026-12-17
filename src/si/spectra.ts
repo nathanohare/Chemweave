@@ -341,16 +341,29 @@ export function isProtiatedReport(nucleus: string, text: string): boolean {
   return !!own && PROTIATED_NUCLEI.has(own);
 }
 
-/** The formulas of the protiated solvents a report of 2H names (CHCl3, CH2Cl2, CH3OH, (CH3)2SO …), as words of their own. */
-const PROTIATED_FORMULA = /^(?:CHCl3(?:-d)?|chcl3(?:-d)?|CH2Cl2|CH3OH|CH3CN|C6H6|H2O|\(CH3\)2SO|\(CH3\)2CO|C6H5CH3|C7H8|C5H5N|CH3NO2|C4H8O)$/;
+/** Element symbols, and the short groups a solvent's formula is written with ("Et2O"), for `formulaShaped`. */
+const FORMULA_SYMBOLS: ReadonlySet<string> = new Set([...SYMBOLS.filter(Boolean), 'D', 'Me', 'Et', 'Bu', 'Ph']);
+/** Whether a word is a formula: element symbols (or Me, Et, Bu, Ph) with counts and brackets, two symbols at least and a
+ *  digit ("CH2Cl2", "Et2O", "C2H5OH", "CH3CH2OH", "(CH3)2SO"); not "AB123", "C12" or "run". CHCl3 in any case, "CHCL3",
+ *  as the author wrote it. */
+function formulaShaped(w: string): boolean {
+  if (/^chcl3(?:-d)?$/i.test(w)) return true;
+  if (!/\d/.test(w) || w.length > 40) return false;
+  let symbols = 0, other = false;
+  const rest = w.replace(/[()]\d*|([A-Z][a-z]?)\d*/g, (_g, sym?: string) => {
+    if (sym) { if (FORMULA_SYMBOLS.has(sym)) symbols++; else other = true; }
+    return '';
+  });
+  return !rest && !other && symbols >= 2;
+}
 
 /** Digits of a solvent's formula as real subscripts: after a letter or a closing bracket ("CDCl3" → "CDCl₃", "(CD3)2SO" →
  *  "(CD₃)₂SO", "DMSO-d6" → "DMSO-d₆", "[D6]DMSO" → "[D₆]DMSO"; S27 in docs/ui-style.md). Only inside a name that is a known
- *  solvent's, of one word or more ("dimethyl sulfoxide-d6"), or a protiated solvent's formula ("CHCl3", "CH2Cl2"): the rest
- *  of what the report wrote ("AB123", "run 12") keeps its digits. */
+ *  solvent's, of one word or more ("dimethyl sulfoxide-d6"), or a word that is a formula ("CHCl3", "CH2Cl2", "Et2O",
+ *  formulaShaped): the rest of what the report wrote ("AB123", "run 12") keeps its digits. */
 function subscripted(t: string): string {
   const sub = (w: string) => w.replace(/([A-Za-z)\]])(\d+)/g, (_w, pre: string, d: string) => pre + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
-  const words = (part: string) => part.split(/([\s,;+/:]+)/).map((w) => (PROTIATED_FORMULA.test(w) ? sub(w) : w)).join('');
+  const words = (part: string) => part.split(/([\s,;+/:]+)/).map((w) => (formulaShaped(w) ? sub(w) : w)).join('');
   let out = '', from = 0;
   for (let n = 0; n < 12 && from < t.length; n++) {
     const f = findSolvent(t.slice(from));
@@ -365,7 +378,7 @@ function subscripted(t: string): string {
  *  mixture, "CHCl3 + D2O", the mixture with CDCl3 for it, so the co-solvent stays in the caption. */
 function readMixture(head: { name: string; written: string }): string {
   if (head.name !== 'CDCl3' || !/[+/:&]|\band\b/i.test(head.written) || !/(?:^|[^A-Za-z0-9])CHCl3(?:-d)?(?![A-Za-z0-9])/i.test(head.written)) return head.name;
-  return head.written.replace(/(^|[^A-Za-z0-9])CHCl3(?:-d)?(?![A-Za-z0-9])/i, '$1CDCl3');
+  return head.written.replace(/(^|[^A-Za-z0-9])CHCl3(?:-d)?(?![A-Za-z0-9])/gi, '$1CDCl3');
 }
 
 /** [frequency "400 MHz", solvent as the report writes it, with real subscripts, "CDCl₃"] from the compound's NMR report

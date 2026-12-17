@@ -10,7 +10,7 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, partText, type FieldDef } from './fields';
+import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, partText, reportNucleus, type FieldDef } from './fields';
 import { fieldKeys, fieldsOf, valuesOf, printedName, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, printedIonLabel } from './checks';
 import { ChemError, parseAdduct, type MolFacts } from './chem';
@@ -115,7 +115,7 @@ export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string;
   const t = plain(runs);
   const m = NMR_HEADER.exec(t);
   const label = partText(report.label).trim();
-  const link = o.nmrLink?.(partText(report.nucleus) || '1H') ?? null;
+  const link = o.nmrLink?.(reportNucleus(partText(report.nucleus)) || '1H') ?? null;
   if (m) {
     const end = m[0].length;
     runs = boldPrefix(runs, end);

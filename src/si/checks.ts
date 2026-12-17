@@ -13,7 +13,7 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
-import { defaultAdduct, fieldDef, hrmsAdduct, nucleusLabel, partText, NUCLEI, SPECTRUM_TYPES } from './fields';
+import { defaultAdduct, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
 import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
@@ -696,11 +696,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     }
   }
 
-  // (a report's nucleus by its leading isotope where that is a nucleus, "13C{1H}" and "¹³C" as 13C, for checks 6 and 8)
-  const nucleusOf = (r: { nucleus?: unknown }): string | undefined => {
-    const n = r.nucleus as string | undefined, iso = typeof n === 'string' ? leadingIsotope(n) : '';
-    return iso && (NUCLEI as readonly string[]).includes(iso) ? iso : n;
-  };
+  // (a report's 1D nucleus, "13C{1H}" and "¹³C" as 13C, but not "1H-13C HSQC" or "13C DEPT-135" (reportNucleus), for checks 6 and 8)
+  const nucleusOf = (r: { nucleus?: unknown }): string | undefined => (typeof r.nucleus === 'string' ? reportNucleus(r.nucleus) : r.nucleus as undefined);
 
   // 6. spectra present
   if (keys.has('nmr') && keys.has('spectra')) {
