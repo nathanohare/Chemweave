@@ -13,6 +13,7 @@ import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
 import { atomsShiftedBy, moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, ROLE_LIMITS, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
 import { plainText } from '../richtext';
+import { minOf } from '../io/min-max';
 import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../style';
 import type { ArrowTextSide, Caption } from '../model';
 import { isNumberedList } from './step-list';
@@ -424,11 +425,13 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
   for (const it of fixed) placed.set(it, it.box);
   // (a step that is not chosen stays as it is: the starting material of a chosen step that it ends at is already in its place,
   // so a row that goes on from it is still known to start a new row, not pulled up beside it)
+  const chosen = new Set(mine), startsOf = new Set<Item>();
+  for (const o of steps) for (const r of o.roles.reactants) { const it = find(r); if (it) startsOf.add(it); }
   for (const s of laid) {
-    if (skipped.has(s) || mine.includes(s)) continue;
+    if (skipped.has(s) || chosen.has(s)) continue;
     for (const ref of s.roles.products) {
       const it = find(ref);
-      if (it && !placed.has(it) && steps.some((o) => o.roles.reactants.some((r) => find(r) === it))) placed.set(it, it.box);
+      if (it && !placed.has(it) && startsOf.has(it)) placed.set(it, it.box);
     }
   }
   const move = (it: Item, d: Vec) => {
@@ -513,9 +516,9 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     if (P.length && P.every((it) => fixed.has(it)) && anchor && R.every((it) => fixed.has(it))) {
       pinnedL = span(P).t1 - g;
       if (pinnedL < own.get(st)!) continue;
-      // (a product that lies off the arrow's line, further than a product may, is not this arrow's to reach: it stays as drawn)
+      // (a product or starting material that lies off the arrow's line, further than one may, is not this arrow's to reach: it stays as drawn)
       const lane = ROLE_LIMITS.lane * bond;
-      if (P.some((it) => { const q = span([it]); return q.s1 > lane || q.s2 < -lane; })) continue;
+      if ([...P, ...R].some((it) => { const q = span([it]); return q.s1 > lane || q.s2 < -lane; })) continue;
     }
     // the arrow fits its conditions, and matches the scheme's other arrows
     let widest = 0;
@@ -557,7 +560,11 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>, extra?: PlanE
     const moveIn = (it: Item, dt: number, ds: number) => move(it, add(mul(f.u, dt), mul(f.n, ds)));
 
     lineUp(wrapped ? groupsR.filter((gr) => gr !== anchor) : groupsR, -g, -1, 'reactants');
-    if (rowStart === null && f.u.x === 1 && f.u.y === 0) rowStart = R.length ? Math.min(...R.map((it) => boxOf(it).x1)) : f.tail.x;
+    // (the row's own starting materials: a wrapped step's anchor is the end of the row above, not where this row starts)
+    if (rowStart === null && f.u.x === 1 && f.u.y === 0) {
+      const here = wrapped && anchor ? R.filter((it) => !anchor.includes(it)) : R;
+      rowStart = here.length ? minOf(here.map((it) => boxOf(it).x1)) : f.tail.x;
+    }
     const groupsP = clusters(P.sort((a, b) => inFrame(f, boxOf(a)).t1 - inFrame(f, boxOf(b)).t1), boxOf, f, 0.6 * bond);
     lineUp(groupsP, L + g, 1, 'products');
 

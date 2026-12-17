@@ -69,12 +69,13 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
 /**
  * Which structure each chiral flag belongs to: by the lowest atom id of the structure, its flag.
  * A flag that is shown and stuck to an atom belongs to that atom's structure; a loose flag that is shown, to the nearest
- * structure that has none (within a few bond lengths), the nearest flag first.
+ * structure that has none (within a few bond lengths), the nearest flag first. `withHidden`: hidden flags count too (what
+ * showing them again would give), for taking a structure's flags away.
  */
-export function flagOwners(doc: Doc): Map<number, Shape> {
+export function flagOwners(doc: Doc, withHidden = false): Map<number, Shape> {
   const out = new Map<number, Shape>();
   // (a flag that is hidden, in the Layers panel or as a hidden ChemDraw object, is not drawn, so it is no structure's, stuck to an atom or not)
-  const flags = [...doc.shapes.values()].filter((s) => isChiralFlag(s) && !s.hidden && !s.ole?.hidden);
+  const flags = [...doc.shapes.values()].filter((s) => isChiralFlag(s) && (withHidden || (!s.hidden && !s.ole?.hidden)));
   if (!flags.length) return out;
   const fragKey = new Map<number, number>();
   const keyOf = (id: number) => {
@@ -124,16 +125,23 @@ export function structureFlag(doc: Doc, atomIds: Iterable<number>): Shape | unde
  * as the structure's flag when shown again (the maintainer's call: setting a flag replaces them all).
  */
 export function removeStructureFlags(doc: Doc, atomIds: Iterable<number>): number {
-  const frag = new Set<number>();
+  const keys = new Set<number>(), frag = new Set<number>();
   for (const id of atomIds) if (doc.atoms.has(id)) for (const k of doc.fragmentOf(id)) frag.add(k);
-  if (!frag.size) return 0;
+  for (const id of frag) keys.add(minOf(doc.fragmentOf(id)));
+  if (!keys.size) return 0;
   const gone = new Set<number>();
-  const own = structureFlag(doc, frag);
-  if (own) gone.add(own.id);
-  for (const s of doc.shapes.values()) {
-    if (isChiralFlag(s) && s.pin?.on === 'atom' && frag.has(s.pin.ref[0])) gone.add(s.id);
+  // (every flag stuck to one of its atoms, then each flag it owns, shown or hidden, loose ones within reach included, until none is left)
+  for (const s of [...doc.shapes.values()]) {
+    if (isChiralFlag(s) && s.pin?.on === 'atom' && frag.has(s.pin.ref[0])) { gone.add(s.id); doc.removeShape(s.id); }
   }
-  for (const id of gone) doc.removeShape(id);
+  // bounded: each pass takes one flag out of the drawing, and there are only so many
+  for (;;) {
+    const owners = flagOwners(doc, true);
+    const own = [...keys].map((k) => owners.get(k)).find((f): f is Shape => !!f);
+    if (!own) break;
+    gone.add(own.id);
+    doc.removeShape(own.id);
+  }
   return gone.size;
 }
 

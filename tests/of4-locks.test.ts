@@ -97,6 +97,25 @@ describe('Chiral Flag ▸ setting a flag takes away the structure\'s hidden flag
     expect([...flagOwners(doc).values()].map((s) => s.symbol)).toEqual(['Racemic']);
     expect(mainBody('async function setChiralFlag(')).toContain('removeStructureFlags(doc');
   });
+  it('takes away a hidden flag that is stuck to nothing, as one read from a file is', async () => {
+    const at = '../src/chem/chiral-flag';
+    const m = await import(/* @vite-ignore */ at) as typeof import('../src/chem/chiral-flag');
+    const doc = new Doc();
+    let atoms: number[] = [];
+    doc.edit('Draw', () => {
+      atoms = chain(doc, 100, 100, 3);
+      const old = addChiralFlag(doc, atoms, 'Absolute')!;
+      doc.updateShape(old, { hidden: true, pin: undefined });
+    });
+    doc.edit('Chiral Flag', () => {
+      m.removeStructureFlags(doc, atoms);
+      addChiralFlag(doc, atoms, 'Racemic');
+    });
+    // showing every flag again leaves the one just set
+    doc.edit('Show', () => { for (const s of doc.shapes.values()) if (isChiralFlag(s)) doc.updateShape(s.id, { hidden: false }); });
+    expect([...doc.shapes.values()].filter(isChiralFlag).map((s) => s.symbol)).toEqual(['Racemic']);
+    expect([...flagOwners(doc).values()].map((s) => s.symbol)).toEqual(['Racemic']);
+  });
 });
 
 // ---------------------------------------------------------------- 2. a hidden flag is not written in the fragment
@@ -140,6 +159,24 @@ describe('Clean Up Reaction ▸ on the second row of a wrapped scheme alone, the
     expect(a2.tail.y - a1.tail.y).toBeGreaterThan(3 * L);
     expect(Math.abs(a2.tail.y - a2.head.y)).toBeLessThan(1e-6);
   });
+  it('with the second and third rows chosen, starts the third row at the left, not under the first row\'s product', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let r2 = 0, r3 = 0;
+    doc.edit('Draw', () => {
+      chain(doc, 100, 100, 2);
+      arrow(doc, 100 + 1.6 * L, 100 + 4 * L, 103);
+      chain(doc, 100 + 4.6 * L, 96, 2);
+      r2 = arrow(doc, 100, 100 + 2.5 * L, 100 + 4 * L);
+      chain(doc, 100 + 3.1 * L, 100 + 4 * L + 5, 2);
+      r3 = arrow(doc, 100, 100 + 2.5 * L, 100 + 8 * L);
+      chain(doc, 100 + 3.1 * L, 100 + 8 * L + 5, 2);
+    });
+    const m = plainMeasure(doc);
+    const plan = planCleanUp(doc, m, [r2, r3]);
+    if (plan) applySchemePlan(doc, m, plan);
+    expect(doc.arrows.get(r3)!.tail.x).toBeLessThan(100 + 2 * L);
+  });
 });
 
 // ---------------------------------------------------------------- 4. Clean Up Cycle on a page with no structures
@@ -166,12 +203,56 @@ describe('Clean Up Cycle ▸ a cycle of text alone is cleaned up under Lock Stru
     expect(JSON.stringify([...doc.captions.values()].map((c) => [c.x, c.y]))).not.toBe(before);
   });
   it('is not a locked command for a cycle of text alone, though structures are drawn elsewhere on the page', () => {
-    const lockedCommand = (holds: boolean) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
-      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, selectedSmart: () => 7, smartHoldsStructures: () => holds },
+    const lockedCommand = (holds: boolean, selected: number | null = 7) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
+      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, selectedSmart: () => selected, smartHoldsStructures: () => holds, reactionHoldsStructures: () => holds },
       doc: { atoms: { size: 6 } },
     });
     expect(lockedCommand(false)('clean-up-cycle')).toBe(false);
     expect(lockedCommand(true)('clean-up-cycle')).toBe(true);
+    // (no Smart Scheme selected: the command's own message says what it needs, not the lock's)
+    expect(lockedCommand(true, null)('clean-up-cycle')).toBe(false);
+    // (a reaction of text alone has no structure to hold; Clean Up and Orient turns every structure on the page, so it stays held)
+    expect(lockedCommand(false)('clean-up-reaction')).toBe(false);
+    expect(lockedCommand(true)('clean-up-reaction')).toBe(true);
+    expect(lockedCommand(false)('clean-up-reaction-orient')).toBe(true);
+  });
+  it('cleans up the conditions of an arrow with no structure beside it under the lock, and leaves a step with structures as it is', () => {
+    const build = () => {
+      const doc = new Doc();
+      const L = doc.style.bondLength;
+      let cond = 0;
+      doc.edit('Draw', () => {
+        // (an arrow with its conditions typed well off its middle, and no structure at either end)
+        arrow(doc, 100, 100 + 4 * L, 100);
+        cond = doc.addCaption({ x: 100 + 3 * L, y: 100 - 0.9 * L, runs: [{ text: 'cat.' }], justify: 'left' }).id;
+        // (a structure elsewhere on the page, in no step)
+        chain(doc, 100 + 8 * L, 400, 2);
+      });
+      return { doc, cond };
+    };
+    const text = build();
+    const ed = editor(text.doc);
+    ed.structuresLocked = true;
+    expect(ed.reactionHoldsStructures()).toBe(false);
+    const at = () => JSON.stringify([...text.doc.captions.values()].map((c) => [c.x, c.y]));
+    const was = at();
+    expect(arial(() => ed.cleanUpReaction())).not.toBe(false);
+    expect(at()).not.toBe(was);
+
+    // a step with a structure at each end holds
+    const held = new Doc();
+    const L = held.style.bondLength;
+    held.edit('Draw', () => {
+      chain(held, 100, 100, 2);
+      arrow(held, 100 + 2 * L, 100 + 5 * L, 100);
+      chain(held, 100 + 6 * L, 100 + 0.9 * L, 2);
+    });
+    const ed2 = editor(held);
+    ed2.structuresLocked = true;
+    expect(ed2.reactionHoldsStructures()).toBe(true);
+    const before = JSON.stringify([...held.atoms.values()].map((a) => [a.x, a.y]));
+    expect(arial(() => ed2.cleanUpReaction())).toBe(false);
+    expect(JSON.stringify([...held.atoms.values()].map((a) => [a.x, a.y]))).toBe(before);
   });
 });
 
@@ -208,6 +289,39 @@ describe('Smart pane ▸ resizing, step names and species edits leave the struct
     ed.structuresLocked = false;
     expect(arial(() => ed.smartResize(id, 600, 300))).toBe(true);
     expect(where()).not.toBe(before);
+  });
+  it('takes conditions typed under the lock, adding and taking away their text, with the structures where they are', () => {
+    const { doc, id, where } = scheme();
+    const ed = editor(doc);
+    const said: number[] = [];
+    ed.onSmartLocked = () => said.push(1);
+    // (drawn slightly off the line a layout would give, so laying out again would move the structures)
+    doc.edit('Nudge', () => { const [a1] = [...doc.atoms.keys()]; doc.moveAtoms([a1], 0, 9); });
+    ed.structuresLocked = true;
+    const before = where();
+    const caps = doc.captions.size;
+    expect(arial(() => ed.smartStepRuns(id, 0, 'above', [{ text: 'cat.' }]))).toBe(true);
+    expect(doc.captions.size).toBe(caps + 1);
+    expect(where()).toBe(before);
+    expect(arial(() => ed.smartStepRuns(id, 0, 'above', [{ text: '' }]))).toBe(true);
+    expect(doc.captions.size).toBe(caps);
+    expect(where()).toBe(before);
+    expect(said.length).toBe(0);
+  });
+  it('says the lock first, and only once, when a step is reversed or a structure drawn in a scheme that has structures', () => {
+    const lockedFirst = (src: string) => {
+      const at = mainText.indexOf(src);
+      expect(at, src).toBeGreaterThan(-1);
+      const end = mainText.indexOf('\n  },\n', at);
+      const body = mainText.slice(at, end);
+      const lock = body.indexOf('smartLocked(id)');
+      expect(lock, src).toBeGreaterThan(-1);
+      // (before the editor is opened or the step tried, whose own message would replace the lock's)
+      for (const later of ['editCellStructure(', 'smartReverseStep(']) if (body.includes(later)) expect(lock).toBeLessThan(body.indexOf(later));
+    };
+    lockedFirst("'smart-reverse-step': () => {");
+    lockedFirst('  drawStructure: (id, k) => {');
+    lockedFirst('  drawStepStructure: (id, k, part) => {');
   });
 });
 
@@ -260,6 +374,24 @@ describe('Clean Up Structure ▸ an arrow is left as drawn when a structure that
     expect(a.tail.y).toBeCloseTo(100, 5);
     expect(a.head.y).toBeCloseTo(100, 5);
   });
+  it('does not put the arrow on the nearer reactant\'s line when another reactant that stays is out of its reach', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let r = 0;
+    doc.edit('Draw', () => {
+      chain(doc, 100, 100 + 0.8 * L, 2);
+      doc.addCaption({ x: 100 + 2 * L, y: 100 + 0.3 * L, runs: [{ text: '+' }], justify: 'left' });
+      chain(doc, 100 + 3 * L, 100 - 0.9 * L, 2);
+      r = arrow(doc, 100 + 5 * L, 100 + 8 * L, 100);
+      chain(doc, 100 + 9 * L, 100, 2);
+    });
+    const m = plainMeasure(doc);
+    const plan = planCleanUp(doc, m, undefined, undefined, { fixStructures: true });
+    if (plan) applySchemePlan(doc, m, plan);
+    const a = doc.arrows.get(r)!;
+    expect(a.tail.y).toBeCloseTo(100, 5);
+    expect(a.head.y).toBeCloseTo(100, 5);
+  });
 });
 
 // ---------------------------------------------------------------- 8. salt charge across groups
@@ -284,18 +416,63 @@ describe('Salt grouping ▸ a structure that joins two salts is counted once, so
     const chargeOf = (n: number) => ((doc.captions.get(n)?.runs.map((r) => r.text).join('') ?? '').startsWith('Na') ? 1 : null);
     expect(counterionPartner(doc, third, 1, boxes, chargeOf)).toBeNull();
   });
+  /** A succinate-like chain whose two ends are in groups 1 and 2 (two oxides, charge -2 in all), with typed ions as given; returns the incoming ion's partner. */
+  function partnerOf(ions: { text: string; grp?: number; x: number; y: number }[], incoming: { text: string; x: number; y: number; grp?: number }) {
+    const doc = new Doc();
+    const ids: number[] = [];
+    let inc = 0;
+    doc.edit('Draw', () => {
+      const a = doc.addAtom(100, 100, 8, { charge: -1, grp: 1 } as never).id;
+      const b = doc.addAtom(114, 100, 6, { grp: 1 } as never).id;
+      const c = doc.addAtom(128, 100, 6, { grp: 2 } as never).id;
+      const d = doc.addAtom(142, 100, 8, { charge: -1, grp: 2 } as never).id;
+      doc.addBond(a, b, 1); doc.addBond(b, c, 1); doc.addBond(c, d, 1);
+      for (const o of ions) ids.push(doc.addCaption({ x: o.x, y: o.y, runs: [{ text: o.text }], justify: 'left', ...(o.grp !== undefined ? { grp: o.grp } : {}) } as never).id);
+      inc = doc.addCaption({ x: incoming.x, y: incoming.y, runs: [{ text: incoming.text }], justify: 'left', ...(incoming.grp !== undefined ? { grp: incoming.grp } : {}) } as never).id;
+    });
+    const boxes = (n: number) => { const c = doc.captions.get(n)!; return { x1: c.x, y1: c.y - 5, x2: c.x + 20, y2: c.y + 5 }; };
+    const chargeOf = (n: number) => { const t = doc.captions.get(n)?.runs.map((r) => r.text).join('') ?? ''; return t.startsWith('Na') ? 1 : t.startsWith('Cl') ? -1 : null; };
+    return counterionPartner(doc, inc, incoming.text.startsWith('Na') ? 1 : -1, boxes, chargeOf);
+  }
+  it('counts the group an ion is in with the group its structure joins it to, so a salt balanced between them takes no ion', () => {
+    // (the ion's own group alone holds one cation too many; with the chloride of the group the succinate joins it to, all balance)
+    const got = partnerOf([
+      { text: 'Na+', grp: 1, x: 400, y: 440 }, { text: 'Na+', grp: 1, x: 400, y: 480 },
+      { text: 'Cl-', grp: 2, x: 400, y: 520 },
+      // (a chloride with no group, near the ion: the partner it would be given)
+      { text: 'Cl-', x: 400, y: 400 },
+    ], { text: 'Na+', grp: 1, x: 400, y: 380 });
+    expect(got).toBeNull();
+  });
+  it('counts a text box partner\'s group with the group its structure joins it to', () => {
+    const got = partnerOf([
+      { text: 'Na+', grp: 1, x: 400, y: 440 }, { text: 'Na+', grp: 1, x: 400, y: 480 }, { text: 'Na+', grp: 1, x: 400, y: 520 },
+      { text: 'Cl-', grp: 2, x: 400, y: 400 },
+    ], { text: 'Na+', x: 400, y: 380 });
+    expect(got).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------- 9. paste note before the wait
 
-describe('Paste Reaction ▸ the pasted-reaction note is said before the page-edge check, so it never covers another drawing\'s notice', () => {
-  it('flashes the note before it waits for keepPasteInside', () => {
+describe('Paste Reaction ▸ the pasted-reaction note is said before the page-edge check, and joined to its notice, so neither covers the other', () => {
+  it('flashes the note before it waits for the page-edge check', () => {
     const body = mainBody('async function pasteReaction(');
     const note = body.indexOf('if (note) flash(note');
-    const wait = body.indexOf('await keepPasteInside()');
+    const wait = body.indexOf('await keepPasteInsideTold()');
     expect(note).toBeGreaterThan(-1);
     expect(wait).toBeGreaterThan(-1);
     expect(note).toBeLessThan(wait);
+  });
+  it('says the page-edge notice in one message with the note, not in a flash of its own that replaces it', () => {
+    const body = mainBody('async function pasteReaction(');
+    expect(body).toContain('flash(note ? `${note} ${room}` : room');
+    expect(body).not.toContain('await keepPasteInside()');
+    // (the check hands its message back; the other callers' wrapper flashes it as before)
+    const told = mainBody('async function keepPasteInsideTold(');
+    expect(told).not.toContain('flash(');
+    expect(told).toContain('larger than the room');
+    expect(mainBody('async function keepPasteInside(')).toContain('flash(told, 7000)');
   });
 });
 

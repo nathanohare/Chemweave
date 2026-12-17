@@ -4816,7 +4816,9 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     // the whole reaction stays selected, its arrow and + signs too, so keeping it on the page and
     // dragging it move all of it (review F020)
     selectPastedReaction(made, caps, arrows);
-    await keepPasteInside();
+    // (a notice from the page-edge check joins the note: the later flash would replace it, so one message says both)
+    const room = await keepPasteInsideTold();
+    if (room) flash(note ? `${note} ${room}` : room, 8000);
   } catch (err) {
     // (a paste that failed half-way is taken back whole: Doc.edit keeps what was done before a throw)
     if (!placed && doc.topStep !== stepBefore) {
@@ -13746,9 +13748,11 @@ function smartLocked(id: number | null): boolean {
 function lockedCommand(name: string): boolean {
   // (with no structure on the page, none is locked: the command says what it needs instead)
   if (!doc.atoms.size) return false;
-  // (a cycle drawn as text alone has no structure to hold)
-  if (name === 'clean-up-cycle') { const id = editor.selectedSmart(); return id === null || editor.smartHoldsStructures(id); }
-  if (name === 'clean-up-reaction' || name === 'clean-up-reaction-orient') return true;
+  // (a cycle drawn as text alone has no structure to hold; with no Smart Scheme selected the command says what it needs itself)
+  if (name === 'clean-up-cycle') { const id = editor.selectedSmart(); return id !== null && editor.smartHoldsStructures(id); }
+  // (a reaction of text alone has none either; Clean Up and Orient turns every structure on the page, so it is always held)
+  if (name === 'clean-up-reaction') return editor.reactionHoldsStructures();
+  if (name === 'clean-up-reaction-orient') return true;
   if (editor.sel.atoms.size) return false;
   if (name === 'smart-clean') return !editor.hasSelection();
   return name === 'clean-up' || name === 'match-focal-points' || name === 'orient-like' || name === 'next-structure' || name === 'prev-structure';
@@ -14666,6 +14670,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'smart-reverse-step': () => {
     const id = editor.selectedSmart(), step = editor.smartPicked()?.step;
     if (id === null || step === undefined || !smartTakesBranch()) { flash('Select a step arrow of a Smart Scheme first.'); return; }
+    if (smartLocked(id)) return;
     if (!editor.smartReverseStep(id, step)) flash('That step cannot be reversed: it would lead back around to itself.', 4000);
   },
   'clean-up-cycle': () => smartLocked(editor.selectedSmart()) || editor.smartCleanUpCycle() || flash('Select a catalytic cycle drawn as a Smart Scheme, with three or more species in one loop.', 5000),
@@ -21385,14 +21390,20 @@ const PASTE_MARGIN = 18;
 
 // (quiet: never asks; an assistant's Live Link insert adds pages, as "Adding pages" does)
 async function keepPasteInside(quiet = false): Promise<void> {
+  const told = await keepPasteInsideTold(quiet);
+  if (told) flash(told, 7000);
+}
+
+/** keepPasteInside, giving back what it would flash (the paste is larger than the room) instead of flashing it, so a caller can join it to its own note; null when there is nothing to say. */
+async function keepPasteInsideTold(quiet = false): Promise<string | null> {
   const p = gridPage();
-  if (!p || !editor.hasSelection()) return;
+  if (!p || !editor.hasSelection()) return null;
   const here = sameDrawing('The paste', 'moved inside the page');
   const walls = wallRect(p), box = editor.selBox();
-  if (!box) return;
+  if (!box) return null;
   // a paste is kept a little way in from a fixed edge, not right against it
   const inner = insetWalls(walls, PASTE_MARGIN, box);
-  if (!crossesWalls(box, inner)) return;
+  if (!crossesWalls(box, inner)) return null;
   let how: 'pages' | 'wrap' = pageLook.pasteAtWall === 'wrap' ? 'wrap' : 'pages';
   // only near the edge, not past it: moved in, without asking
   if (!crossesWalls(box, walls)) how = 'pages';
@@ -21408,7 +21419,7 @@ async function keepPasteInside(quiet = false): Promise<void> {
     how = got?.how === 'wrap' ? 'wrap' : 'pages';
     if (got?.remember === 'true') setPageLook({ ...pageLook, pasteAtWall: how });
   }
-  if (here.left()) return;
+  if (here.left()) return null;
   const sel = editor.sel;
   doc.amend('Paste', () => {
     // (an arrow or + sign wraps with the structure before it, not on a row of its own)
@@ -21427,7 +21438,7 @@ async function keepPasteInside(quiet = false): Promise<void> {
     if (now) { const d = clampMove(now, { x: 0, y: 0 }, insetWalls(walls, PASTE_MARGIN, now)); if (d.x || d.y) for (const u of units(doc, sel, editor.measure())) moveUnit(doc, u, d); }
   });
   editor.changed();
-  if (crossesWalls(editor.selBox() ?? box, walls)) flash('What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.', 7000);
+  return crossesWalls(editor.selBox() ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
 }
 
 /** Settings ▸ Canvas Page and Navigation: default new-canvas page, ruler units, page grid, Document Map, edge arrows and dot grid. */
@@ -21974,12 +21985,14 @@ const smartPane = new SmartPane({
   stepToStructure: (id, k, part) => editor.smartStepToHolder(id, k, part),
   stepToText: (id, k, part) => editor.smartStepToText(id, k, part),
   drawStructure: (id, k) => {
+    if (smartLocked(id)) return;
     const existing = editor.smartSlotContents(id, k);
     editCellStructure(existing, `Structure for Species ${k + 1} (Smart Scheme)`, (got) => {
       if (got && got.atoms.length) editor.smartPutSlotStructure(id, k, structureDoc(got, doc.style));
     }, doc.style);
   },
   drawStepStructure: (id, k, part) => {
+    if (smartLocked(id)) return;
     const existing = editor.smartStepContents(id, k, part);
     const label = part === 'above' ? 'Entering / Above' : 'Leaving / Below';
     editCellStructure(existing, `${label} Reagent for Step ${k + 1} (Smart Scheme)`, (got) => {
