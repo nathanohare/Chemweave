@@ -3266,6 +3266,8 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   }
   let w: ReturnType<typeof newmanWork>;
   try { w = newmanWork(front, back, srcDoc); } catch (e) { flash((e as Error).message); return; }
+  // (the structure as the window was opened on: a group added meanwhile is not in what it worked out, and the link must not be stamped with the new key)
+  const openedOn = built ? null : fragmentKey(doc, front);
   const start: NewmanChoice = {
     reversed: false,
     kind: keep?.kind ?? old?.kind ?? lastNewman.kind ?? newmanPrefs.kind,
@@ -3316,6 +3318,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
     return;
   }
   if (!built && (!doc.atoms.has(front) || !doc.atoms.has(back))) { flash('The structure was changed while the window was open. Open Newman Projection again.'); return; }
+  if (!built && fragmentKey(doc, front) !== openedOn) { flash('The structure was changed while the window was open, so the projection was not made from it. Open Newman Projection again.'); return; }
   const data = newmanData(w, got.choice, got.conf, front, back, old?.look, undefined, srcDoc);
   const mark = !built && got.choice.mark ? (old?.mark?.color ?? newmanPrefs.markColor) : null;
   const linked = built ? false : got.choice.linked;
@@ -3324,6 +3327,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   const at = await placeWithPointer(editor.newmanPreview(data, undefined, linkRs(data)), data.kind === 'sawhorse' ? 'sawhorse' : 'projection', got.drag);
   if (!at) return;
   if (!built && (!doc.atoms.has(front) || !doc.atoms.has(back))) { flash('The structure was changed before the projection was placed. Open Newman Projection again.'); return; }
+  if (!built && fragmentKey(doc, front) !== openedOn) { flash('The structure was changed before the projection was placed, so it was not made from it. Open Newman Projection again.'); return; }
   editor.putNewmanProjection(data, { mark, linked, page: deckNow()?.size, at });
 }
 
@@ -9211,7 +9215,9 @@ window.addEventListener('pointerup', (e) => {
     if (x < box.x1 || x > box.x2 || y < box.y1 || y > box.y2) return;
     // (its library group is read the first time it is needed, as the References window reads it; the view, typing and selection are looked at again after)
     const slide = s;
-    void continueAfter(useLibrary(), () => deckNow() !== d || d.current !== slide || refsBox.isOpen || refsPopupBlocked(slide)).then((go) => { if (go) refsBox.open(slideBoxOnScreen(box), 'tick'); });
+    // (the box as it is when the library has loaded: a change of layout or master meanwhile moved or took it away)
+    const boxMoved = () => { const b = refsBoxRect(d.master, slide.layout, d.size); return !b || b.x1 !== box.x1 || b.y1 !== box.y1 || b.x2 !== box.x2 || b.y2 !== box.y2; };
+    void continueAfter(useLibrary(), () => deckNow() !== d || d.current !== slide || refsBox.isOpen || boxMoved() || refsPopupBlocked(slide)).then((go) => { if (go) refsBox.open(slideBoxOnScreen(box), 'tick'); });
   }, 0);
 }, true);
 
@@ -18082,7 +18088,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   const [kind, n] = b.dataset.insert!.split(':');
   const r = lastAnalysis.results[Number(n)], frag = lastAnalysis.frags[Number(n)];
   // (the results and structures are for the drawing as it was when they were worked out: nothing from them goes in the drawing once it has changed, before they are calculated again)
-  if (!analysisCurrent(lastAnalysis, doc.contentsKey, doc.version, doc.restores)) { flash('The structure just changed, so the analysis is being calculated again. Try again in a moment.'); return; }
+  if (!analysisCurrent(lastAnalysis, doc.contentsKey, doc.version, doc.restores)) { flash('The structure just changed, so the analysis is being calculated again. Try again in a moment.'); scheduleAnalysis(true); return; }
   if (kind === 'formula') { if (frag) void attachDescriptors([frag]); return; }
   if (kind === 'cas') {
     const st = r?.smiles ? casStateOf(r.smiles) : null;

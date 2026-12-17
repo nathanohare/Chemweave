@@ -214,9 +214,10 @@ export class Versions {
       const idx = await this.index(path, true);
       idx.versions = idx.versions.filter((x) => x.file !== v.file);
       if (!live()) throw new Error(TOO_LATE);
-      // (the list first, then the file: one that stops between the two leaves an unlisted copy, which the tidy-up takes, not a listed version without its file)
+      // (the list first, then the file: one that stops between the two leaves an unlisted copy, which the tidy-up takes when it is set to a number of days, not a listed version without its file)
       await this.writeIndex(idx);
-      await this.store.remove(`${this.folder(path)}/${keyPart(v.file)}`);
+      // (the list is written, so the version is gone: a file that can't be taken out now is left for the tidy-up, not reported as a failure)
+      await this.store.remove(`${this.folder(path)}/${keyPart(v.file)}`).catch(() => {});
     });
   }
 
@@ -266,13 +267,15 @@ export class Versions {
     // (an operation that was given up on writes nothing: its list was read before later changes)
     if (!live()) throw new Error(TOO_LATE);
     idx.versions = keep;
-    // (the list first, then the files: one that stops between leaves unlisted copies, which the tidy-up takes, not a listed version without its file)
+    // (the list first, then the files: one that stops between leaves unlisted copies, which the tidy-up takes when it is set to a number of days, not a listed version without its file)
     if (state) state.listing = true;
     // (a write that failed outright landed nothing; one that is still going when the call is given up on may yet)
     try { await this.writeIndex(idx); } catch (e) { if (state) state.listing = false; throw e; }
+    // (the list is written, so the save is done: taking the old files out is best effort, and one that fails (a file in use) or
+    // comes after a give-up leaves an unlisted copy, which the tidy-up takes once it is `days` old, and never fails the save: the maintainer)
     for (const v of drop) {
-      if (!live()) throw new Error(TOO_LATE);
-      await this.store.remove(`${this.folder(idx.path)}/${v.file}`);
+      if (!live()) return;
+      await this.store.remove(`${this.folder(idx.path)}/${v.file}`).catch(() => {});
     }
   }
 

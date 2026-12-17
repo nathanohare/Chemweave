@@ -8,17 +8,17 @@
 // with what they use passed in.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, writeFile, readdir, chmod } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, readdir, chmod, link, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { strToU8, unzipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { Versions, fileKey } from '../src/keep/versions';
 import { memoryStore, type KeepStore } from '../src/keep/store';
 import { Doc } from '../src/model';
 import { MemoryFolder } from '../src/si/folder';
-import { packMemory, SiUnpackError } from '../src/si/unpack-memory';
+import { packMemory, unpackToMemory, SiUnpackError } from '../src/si/unpack-memory';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
 import { blankRef } from '../src/document/references';
@@ -86,6 +86,12 @@ describe('Newman Projection: two recalculations overlap and a group is added mea
     expect(put[0].atoms).toContain(c);
     expect(put[0].key).toBe(structureKey(doc, doc.fragmentOf(a)));
   });
+  it('refuses a projection from the Newman window when a group was added while it was open', () => {
+    const body = mainFunction('newmanProjection');
+    // (the structure as the window opened on it is compared with the structure when the projection is put)
+    expect(body).toMatch(/const openedOn = built \? null : fragmentKey\(doc, front\)/);
+    expect(body.match(/fragmentKey\(doc, front\) !== openedOn/g)).toHaveLength(2);
+  });
 });
 
 describe('Version History: a save whose store calls stall while old versions are taken out', () => {
@@ -127,6 +133,33 @@ describe('Version History: a save whose store calls stall while old versions are
     expect(listed).toHaveLength(1);
     expect(await v.read(path, listed[0])).not.toBeNull();
   }));
+  it('still keeps the new version when an old file cannot be taken out afterwards', () => withWait(async () => {
+    const mem = memoryStore();
+    let t = 1_700_000_000_000;
+    let busy = false;
+    // (a file in use: the list is written, then the old file refuses to go)
+    const store: KeepStore = { ...mem, remove: (k) => (busy && !k.endsWith('index.json') ? Promise.reject(new Error('EBUSY: resource busy or locked')) : mem.remove(k)) };
+    const v = new Versions(store, () => (t += 61_000));
+    await v.add(path, bytes('one'), 'saved', opts);
+    busy = true;
+    await expect(v.add(path, bytes('two'), 'saved', opts)).resolves.toBe(true);
+    const listed = await v.list(path);
+    expect(listed).toHaveLength(1);
+    expect(new TextDecoder().decode((await v.read(path, listed[0]))!)).toBe('two');
+  }));
+  it('does not report a failure when removing a version has written the list but its file cannot be taken out', () => withWait(async () => {
+    const mem = memoryStore();
+    let t = 1_700_000_000_000;
+    let busy = false;
+    const store: KeepStore = { ...mem, remove: (k) => (busy && !k.endsWith('index.json') ? Promise.reject(new Error('EBUSY: resource busy or locked')) : mem.remove(k)) };
+    const v = new Versions(store, () => (t += 61_000));
+    await v.add(path, bytes('one'), 'saved', { keep: 5, days: 0, ext: 'cdxml' });
+    await v.add(path, bytes('two'), 'saved', { keep: 5, days: 0, ext: 'cdxml' });
+    const [newest, older] = await v.list(path);
+    busy = true;
+    await expect(v.remove(path, older)).resolves.toBeUndefined();
+    expect(await v.list(path)).toEqual([newest]);
+  }));
 });
 
 describe('Analysis panel: insert buttons after a save that gave up its own step', () => {
@@ -148,6 +181,10 @@ describe('Analysis panel: insert buttons after a save that gave up its own step'
   it('is how the app keys its run', () => {
     const body = mainFunction('runAnalysis');
     expect(body).toMatch(/analysisRunKey\(doc, /);
+  });
+  it('starts the calculation again when it refuses an insert because the structure changed', () => {
+    const src = readFileSync(join(__dirname, '../src/main.ts'), 'utf8');
+    expect(src).toMatch(/being calculated again\. Try again in a moment\.'\); scheduleAnalysis\(true\); return;/);
   });
 });
 
@@ -183,6 +220,25 @@ describe('Library: moving it when another reference’s PDF has the name a renam
     // (the PDF that was there stays as it was)
     expect([...there.files.get('r-1.pdf')!]).toEqual([...y]);
   });
+  it('does not take a name of another reference’s PDF that differs from it only in capitals', async () => {
+    const x = new Uint8Array([9, 9, 9, 9, 9]), y = new Uint8Array([1, 2, 3, 4, 5, 6]), z = new Uint8Array([7, 7, 7, 7, 7, 7, 7]);
+    // (a place that does not tell capitals apart, as on Windows and the Mac: its files are found by any case)
+    const caseless = (files: Map<string, Uint8Array>, text: string | null) => {
+      const p = mk(files, text) as LibraryPlace & { findFile: (n: string) => Promise<Uint8Array | null> };
+      p.findFile = async (n: string) => { for (const [k, v] of files) if (k.toLowerCase() === n.toLowerCase()) return v; return null; };
+      return p;
+    };
+    const here = caseless(new Map([['r-1.pdf', x], ['R-1-2.pdf', z]]), libraryText({ ...emptyLibrary(), references: [ref('r-1', 'r-1.pdf', 80), ref('r-2', 'R-1-2.pdf', 80)] }));
+    const there = caseless(new Map([['r-1.pdf', y]]), libraryText({ ...emptyLibrary(), references: [ref('r-1', 'r-1.pdf', 5)] }));
+    const lib = new Library(here, 0, 60_000);
+    await lib.load();
+    await lib.moveTo(there);
+    const refs = parseLibrary(there.text).references;
+    const a = refs.find((r) => r.id === 'r-1')!, b = refs.find((r) => r.id === 'r-2')!;
+    expect(a.pdf!.toLowerCase()).not.toBe(b.pdf!.toLowerCase());
+    expect([...there.files.get(a.pdf!)!]).toEqual([...x]);
+    expect([...there.files.get(b.pdf!)!]).toEqual([...z]);
+  });
 });
 
 describe('Library: moving it when the other place deleted a reference that was changed here since', () => {
@@ -214,6 +270,34 @@ describe('Library: moving it when the other place deleted a reference that was c
     expect([...there.files.get(kept.pdf!)!]).toEqual([...mine]);
     expect([...there.files.get('r-1.pdf')!]).toEqual([...old]);
   });
+  const mk2 = (files: Map<string, Uint8Array>, text: string | null) => {
+    const p = {
+      text, files,
+      async read() { return p.text; },
+      async write(t: string) { p.text = t; },
+      async readFile(name: string) { return files.get(name) ?? null; },
+      async writeFile(name: string, b: Uint8Array) { files.set(name, b); },
+      async removeFile() {},
+      async where() { return 'memory'; },
+      async filePath() { return null; },
+    };
+    return p as typeof p & LibraryPlace;
+  };
+  it('keeps the reference’s own PDF when the other place has no record of the reference at all', async () => {
+    const mine = new Uint8Array([9, 9, 9, 9, 9]), other = new Uint8Array([1, 2, 3, 4, 5, 6]);
+    const r = { ...blankRef('article', 'r-1'), title: 'A', pdf: 'r-1.pdf', added: 1, modified: 80 };
+    const here = mk2(new Map([['r-1.pdf', mine]]), libraryText({ ...emptyLibrary(), references: [r] }));
+    // (a deleted mark that expired, or a place whose own library was never told of it: another PDF of the same name is there, for another reference)
+    for (const text of [libraryText(emptyLibrary()), null]) {
+      const there = mk2(new Map([['r-1.pdf', other]]), text);
+      const lib = new Library(here, 0, 60_000);
+      await lib.load();
+      await lib.moveTo(there);
+      const kept = parseLibrary(there.text).references.find((x) => x.id === 'r-1')!;
+      expect([...there.files.get(kept.pdf!)!]).toEqual([...mine]);
+      expect([...there.files.get('r-1.pdf')!]).toEqual([...other]);
+    }
+  });
 });
 
 describe('Command line: overwriting a file in a folder where only its owner may replace files', () => {
@@ -226,9 +310,34 @@ describe('Command line: overwriting a file in a folder where only its owner may 
     await chmod(path, 0o640);
     // (a sticky folder such as /tmp refuses to replace a file someone else owns, whoever may write it)
     let tried = 0;
-    await replaceFile(path, 'new output', async () => { tried++; throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); });
+    // (a file of another user: the process is told it is not the owner)
+    const other = (await stat(path)).uid + 1;
+    await replaceFile(path, 'new output', async () => { tried++; throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); }, other);
     expect(tried).toBeGreaterThan(0);
     expect(await readFile(path, 'utf8')).toBe('new output');
+    expect(await readdir(dir)).toEqual(['out.txt']);
+  }, 30_000);
+  it('writes a shorter text over a longer one in place, leaving none of the old text, and without making the file', async () => {
+    if (process.platform === 'win32') return;
+    const { replaceFile } = await import('../src/cli/files');
+    const dir = await mkdtemp(join(tmpdir(), 'of4-link-'));
+    const path = join(dir, 'a.txt');
+    await writeFile(path, 'a much longer previous output');
+    // (a file with another name is written in place, so both names see the new text)
+    await link(path, join(dir, 'b.txt'));
+    await replaceFile(path, 'short', async () => { throw new Error('not used'); });
+    expect(await readFile(join(dir, 'b.txt'), 'utf8')).toBe('short');
+    expect(await readFile(path, 'utf8')).toBe('short');
+  }, 30_000);
+  it('does not write into a file the person owns when it cannot be replaced: that is an error, and no temporary file stays', async () => {
+    if (process.platform === 'win32') return;
+    const { replaceFile } = await import('../src/cli/files');
+    const dir = await mkdtemp(join(tmpdir(), 'of4-own-'));
+    const path = join(dir, 'out.txt');
+    await writeFile(path, 'previous output');
+    const me = (await stat(path)).uid;
+    await expect(replaceFile(path, 'new output', async () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); }, me)).rejects.toThrow(/not permitted/);
+    expect(await readFile(path, 'utf8')).toBe('previous output');
     expect(await readdir(dir)).toEqual(['out.txt']);
   }, 30_000);
 });
@@ -246,6 +355,37 @@ describe('Attach Descriptors: a grouped salt whose chloride has the lower ID', (
     expect([...attachedAtoms(doc, attach)].sort()).toEqual([cl, na].sort());
     // (a label or a caption stays with the one structure it was put on)
     expect([...attachedAtoms(doc, { ...attach, role: 'label' })]).toEqual([cl]);
+  });
+  it('takes descriptors saved for one ion of the salt as current, without marking the file changed', async () => {
+    const { descriptorSig, descriptorSigNow } = await import('../src/editor/attached');
+    const doc = new Doc();
+    let cl = 0, na = 0;
+    doc.edit('Salt', () => {
+      cl = doc.addAtom(0, 0, 17, { charge: -1, grp: 1 } as never).id;
+      na = doc.addAtom(80, 0, 11, { charge: 1, grp: 1 } as never).id;
+    });
+    // (saved before the salt's descriptors were worked out for the whole salt: its signature is over the one ion)
+    const attach = { atoms: [cl], side: 'below' as const, gap: 6, shift: 0, role: 'descriptors' as const, sig: descriptorSig(doc, doc.fragmentOf(cl)) };
+    const before = doc.version;
+    const whole = new Set([cl, na]);
+    const r = descriptorSigNow(doc, attach, whole);
+    expect(r.current).toBe(true);
+    expect(attach.sig).toBe(r.sig);
+    expect(doc.version).toBe(before);
+    // (a signature of neither the ion nor the salt is still out of date)
+    expect(descriptorSigNow(doc, { ...attach, sig: 'nothing' }, whole).current).toBe(false);
+  });
+  it('ties descriptors found for a caption near a grouped salt to the whole salt', async () => {
+    const { fillAttachments } = await import('../src/editor/attached');
+    const doc = new Doc();
+    let cl = 0, na = 0, cap = 0;
+    doc.edit('Salt', () => {
+      cl = doc.addAtom(0, 0, 17, { charge: -1, grp: 1 } as never).id;
+      na = doc.addAtom(80, 0, 11, { charge: 1, grp: 1 } as never).id;
+    });
+    doc.edit('Caption', () => { cap = doc.addCaption({ x: 0, y: 30, runs: [{ text: 'd' }], attach: { atoms: [], side: 'below', gap: 6, shift: 0, role: 'descriptors' } } as never).id; });
+    doc.edit('Fit', () => fillAttachments(doc, undefined, new Map([[cap, { atom: cl }]]) as never));
+    expect([...doc.captions.get(cap)!.attach!.atoms].sort()).toEqual([cl, na].sort());
   });
 });
 
@@ -274,6 +414,11 @@ describe('Slide References box: its list opens only where it still may after the
     const src = readFileSync(join(__dirname, '../src/main.ts'), 'utf8');
     expect(src).toMatch(/continueAfter\(useLibrary\(\), \(\) => [^\n]*refsPopupBlocked\(slide\)\)[^\n]*refsBox\.open\(slideBoxOnScreen\(box\), 'tick'\)/);
   });
+  it('does not open where the box was when its place changed, or it went, while the library loaded', () => {
+    const src = readFileSync(join(__dirname, '../src/main.ts'), 'utf8');
+    expect(src).toMatch(/const boxMoved = \(\) => \{ const b = refsBoxRect\(d\.master, slide\.layout, d\.size\); return !b \|\| /);
+    expect(src).toMatch(/continueAfter\(useLibrary\(\), \(\) => [^\n]*boxMoved\(\)[^\n]*refsPopupBlocked\(slide\)\)/);
+  });
 });
 
 describe('SI Project: a project file’s folder paths counted in bytes, as the desktop app counts them', () => {
@@ -287,6 +432,13 @@ describe('SI Project: a project file’s folder paths counted in bytes, as the d
     // a limit the key lengths in units fit and those in bytes don't
     expect(() => packMemory(folder, [], { planChars: units })).toThrow(SiUnpackError);
     expect(() => packMemory(folder, [], { planChars: bytes })).not.toThrow();
+  });
+  it('refuses the same project when it is opened, counting its folder names in bytes too', () => {
+    const dir = 'é'.repeat(10);
+    const zip = zipSync({ 'project.json': strToU8('{}'), [`${dir}/${dir}/a.txt`]: strToU8('x') });
+    const units = 12 + 10 + 21 + 27, bytes = 12 + 20 + 41 + 47;
+    expect(() => unpackToMemory(zip, 'Example.chemsi', 'Example', { planChars: units })).toThrow(SiUnpackError);
+    expect(() => unpackToMemory(zip, 'Example.chemsi', 'Example', { planChars: bytes })).not.toThrow();
   });
 });
 
@@ -336,9 +488,12 @@ describe('Assistant: a refused proposal after the drawing changed', () => {
     await vi.waitFor(() => expect(bar.el.querySelector('.ai-prop')).not.toBeNull());
     const buttons = () => [...bar.el.querySelectorAll('.ai-prop button')] as HTMLButtonElement[];
     buttons().find((x) => x.textContent === 'Accept')!.click();
-    await vi.waitFor(() => expect(bar.el.querySelector('.ai-prop')!.textContent).toContain('nothing was replaced'));
+    await vi.waitFor(() => expect(bar.el.querySelector('.ai-prop')!.textContent).toContain('ask again'));
     const card = bar.el.querySelector('.ai-prop')!.textContent!;
     expect(buttons().find((x) => x.textContent === 'Accept')!.disabled).toBe(true);
-    expect(card).toMatch(/ask again/i);
+    // (the host's own "try again" is not kept beside it, and the card can still be dismissed)
+    expect(card).not.toMatch(/try again/i);
+    expect(card).not.toMatch(/since this was proposed/i);
+    expect(buttons().find((x) => x.textContent === 'Reject')!.disabled).toBe(false);
   });
 });

@@ -660,6 +660,16 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
       }
     }
   }
+  // (descriptors saved before a salt's were worked out for the whole salt carry the signature of the one ion they were tied to; taken as current
+  // when that ion is as it was, and set in place, as the others are, so the file is not marked changed: the maintainer)
+  if (a.role === 'descriptors' && a.sig !== undefined) {
+    const id = a.atoms.find((x) => doc.atoms.has(x));
+    const one = id === undefined ? null : doc.fragmentOf(id);
+    if (one && one.size !== atoms.size && descriptorSigNow(doc, { ...a }, one, m, groups).current) {
+      a.sig = sig;
+      return { sig, current: true };
+    }
+  }
   return { sig, current: false };
 }
 
@@ -909,6 +919,8 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
     // (a caption moved far from the structure the file names, with no other one near it, stays tied to the one named: a
     // tied caption can be moved anywhere here and still follows its structure)
     f ??= named;
+    // (descriptors are tied to the whole salt, as attachedAtoms has them)
+    if (f && c.attach.role === 'descriptors') f = saltFragment(doc, [...f][0]);
     // descriptors saved with a signature keep it, so they are redone if the structure no longer
     // matches it (changed in ChemDraw); older files had none, so theirs are taken to match
     if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m, undefined, showsName(c.attach)) } : {}) } });

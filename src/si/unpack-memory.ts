@@ -39,8 +39,11 @@ function safeSegment(s: string): string {
 }
 
 /** A string's length in UTF-8 bytes. */
+const encoder = new TextEncoder();
 function utf8Length(t: string): number {
-  return new TextEncoder().encode(t).length;
+  // (names are almost always plain ASCII, where the length is the length: no copy made)
+  // eslint-disable-next-line no-control-regex
+  return /^[\x00-\x7f]*$/.test(t) ? t.length : encoder.encode(t).length;
 }
 
 /** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
@@ -118,11 +121,14 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     const parts = rawEntryParts(k);
     if (!parts) continue;
     // (each folder counted once, as planning keeps it, so a big shallow project is never refused)
-    let key = '';
+    // (counted in UTF-8 bytes, as the desktop app and the writer below count it, not in UTF-16 units)
+    let key = '', keyLen = 0;
     for (let d = 0; d < parts.length; d++) {
-      key = d ? `${key}/${parts[d].toLowerCase()}` : parts[d].toLowerCase();
-      if (d + 1 === parts.length) keyChars += key.length;
-      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += key.length; }
+      const part = parts[d].toLowerCase();
+      key = d ? `${key}/${part}` : part;
+      keyLen += (d ? 1 : 0) + utf8Length(part);
+      if (d + 1 === parts.length) keyChars += keyLen;
+      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += keyLen; }
     }
     if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${name} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.`);
     // (no SI project nests folders this deep; a zip that does is refused rather than planned, which

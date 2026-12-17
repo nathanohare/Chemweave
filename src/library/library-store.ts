@@ -282,17 +282,22 @@ export class Library {
     const names = new Set(this.data.references.map((r) => r.pdf).filter(isAttachmentName));
     // (what the new place's own library says of each reference: a reference changed here since is newer than the one kept there)
     const newerHere = new Set<string>();
-    try {
-      const their = parseLibrary(await place.read());
-      const theirs = new Map(their.references.map((r) => [r.id, r.modified] as const));
-      for (const r of this.data.references) {
-        // (one deleted there counts as older than a change made here since: the merge brings it back, so it shows this PDF)
-        const t = theirs.get(r.id) ?? their.deleted[r.id];
-        if (isAttachmentName(r.pdf) && t !== undefined && r.modified > t) newerHere.add(r.pdf);
-      }
-    } catch { /* a new place, or one that can't be read (read again below) */ }
+    // (names the PDFs there already go by, lower-cased: a name a copy would take must not be one of these, whatever its case)
+    const taken = new Set<string>();
+    let their: LibraryData | null = null;
+    try { their = parseLibrary(await place.read()); } catch { /* a new place, or one that can't be read (read again below) */ }
+    const theirs = new Map((their?.references ?? []).map((r) => [r.id, r.modified] as const));
+    for (const r of their?.references ?? []) if (isAttachmentName(r.pdf)) taken.add(r.pdf.toLowerCase());
+    for (const r of this.data.references) {
+      // (one deleted there counts as older than a change made here since: the merge brings it back, so it shows this PDF;
+      // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
+      const t = theirs.get(r.id) ?? their?.deleted[r.id];
+      if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t)) newerHere.add(r.pdf);
+    }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
     const renamed = new Map<string, string>();
+    const reserved = new Set([...names].map((n) => n.toLowerCase()));
+    for (const n of taken) reserved.add(n);
     for (const name of names) {
       try {
         const bytes = await find(from, name);
@@ -312,7 +317,7 @@ export class Library {
           const tryName = name.replace(/(\.[^.]*)?$/, (ext) => `-${n}${ext ?? ''}`);
           if (!isAttachmentName(tryName)) throw new Error('no name for the copy');
           // (never the name of another reference's PDF still to be copied: it would be taken for that one's file there)
-          if (names.has(tryName)) continue;
+          if (reserved.has(tryName.toLowerCase())) continue;
           held = await find(place, tryName);
           // (a copy kept under it by an earlier move is the same file, or the start of it: used again)
           if (!held || isStartOf(held, bytes)) next = tryName;
