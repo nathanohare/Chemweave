@@ -219,6 +219,7 @@ function linkChars(runs: TextRun[]): (string | undefined)[] {
 /** True when two runs lists have no link that differs, or are not of one length of text (nothing to relink); compared run against run, not character by character. */
 function sameLinks(a: TextRun[], b: TextRun[]): boolean {
   let i = 0, j = 0, ao = 0, bo = 0, differ = false;
+  // bounded: each pass takes at least one character off one of the lists, or returns
   for (;;) {
     while (i < a.length && ao >= a[i].text.length) { i++; ao = 0; }
     while (j < b.length && bo >= b[j].text.length) { j++; bo = 0; }
