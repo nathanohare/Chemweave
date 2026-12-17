@@ -19,6 +19,8 @@ import { openProject } from './review-batch06-helpers';
 
 const check = (text: string) => parsePeakLists(text)[0];
 const ASSUMED = 'acetone-d₆ was assumed';
+// (spectrum headers and captions write a solvent's formula with real subscripts: the maintainer's decision, 2026-12-16)
+const sub = (t: string) => t.replace(/([A-Za-z)\]])(\d+)/g, (_w, p: string, d: string) => p + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
 
 async function compoundWith(nucleus: string, text: string) {
   const { p } = await openProject();
@@ -54,11 +56,11 @@ describe('2H NMR in a protiated solvent is not printed as the deuterated solvent
       expect((await warningsOf(nuc, '2H NMR (61 MHz, acetone) δ 2.05 (s)')).some((m) => m.includes(ASSUMED)), nuc).toBe(false);
     }
     const { c } = await compoundWith('2H', '2H NMR (61 MHz, CHCl3) δ 7.26 (s)');
-    expect(nmrConditions(c, '2H')).toEqual(['61 MHz', 'CHCl3']);
+    expect(nmrConditions(c, '2H')).toEqual(['61 MHz', 'CHCl₃']);
   });
   it('still prints a 1H plain name as the deuterated solvent', async () => {
     const { c } = await compoundWith('1H', '1H NMR (400 MHz, chloroform) δ 7.26 (s, 1H)');
-    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'CDCl3']);
+    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'CDCl₃']);
   });
 });
 
@@ -66,14 +68,14 @@ describe('A solvent written deuterated keeps its spelling in spectrum headers an
   it('prints (CD3)2SO, methanol-d4 and [D6]DMSO as written', async () => {
     for (const w of ['(CD3)2SO', 'methanol-d4', '[D6]DMSO', 'MeOD', 'deuterium oxide']) {
       const { c } = await compoundWith('1H', `1H NMR (400 MHz, ${w}) δ 2.05 (s, 3H)`);
-      expect([w, nmrConditions(c, '1H')]).toEqual([w, ['400 MHz', w]]);
+      expect([w, nmrConditions(c, '1H')]).toEqual([w, ['400 MHz', sub(w)]]);
     }
   });
   it('writes the spelling into the caption and the header line, and the deuterated name only for a plain name', async () => {
     const { c } = await compoundWith('1H', '1H NMR (400 MHz, (CD3)2SO) δ 2.05 (s, 3H)');
-    expect(captionText(c, { type: '1H' })).toBe('1H NMR ((CD3)2SO, 400 MHz)');
+    expect(captionText(c, { type: '1H' })).toBe('1H NMR ((CD₃)₂SO, 400 MHz)');
     const plain = await compoundWith('1H', '1H NMR (400 MHz, DMSO) δ 2.05 (s, 3H)');
-    expect(nmrConditions(plain.c, '1H')).toEqual(['400 MHz', 'DMSO-d6']);
+    expect(nmrConditions(plain.c, '1H')).toEqual(['400 MHz', 'DMSO-d₆']);
   });
 });
 
@@ -130,7 +132,7 @@ describe('Check NMR Data and SI Project read one header, before the first shift,
       expect([text, check(text).sf]).toEqual([text, f === null ? undefined : Number(f)]);
     }
     const { c } = await compoundWith('1H', cases[0][0]);
-    expect(nmrConditions(c, '1H')).toEqual(['', 'CDCl3']);
+    expect(nmrConditions(c, '1H')).toEqual(['', 'CDCl₃']);
   });
   it('keeps the shifts of a report whose header follows them', () => {
     expect(check('1H NMR δ 7.26 (s, 1H), 2.10 (s, 3H) (400 MHz, CDCl3)').peaks.map((p) => p.value)).toEqual([7.26, 2.1]);
@@ -144,7 +146,7 @@ describe('Check NMR Data and SI Project read one header, before the first shift,
     });
     it('gives the spectrum header the real solvent, and still reads δH (400 MHz, acetone) 2.05', async () => {
       const { c } = await compoundWith('1H', text);
-      expect(nmrConditions(c, '1H')[1]).toBe('CDCl3');
+      expect(nmrConditions(c, '1H')[1]).toBe('CDCl₃');
       expect(check('δH (400 MHz, acetone) 2.05 (s, 3H)').solvent).toBe('acetone-d6');
       expect(siNmr.solventOf('δH (400 MHz, acetone) 2.05 (s, 3H)')).toBe('acetone-d6');
     });

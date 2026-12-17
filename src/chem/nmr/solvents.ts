@@ -7,10 +7,11 @@
 //    solvent only where a header or a Solvent cell names it, never in a shift column's label;
 //  - `headerOnly`: short plain spellings (MeOH, DCM) that name the solvent only inside a bracketed
 //    spectrometer header ("(400 MHz, MeOH)"): elsewhere they are an eluent or a protiated solvent, so
-//    no preamble, column or Solvent cell of the Knowledge Base reads them. CHCl3 is left out on purpose: it is
-//    the protiated formula, not a plain name (left for the maintainer).
+//    no preamble, column or Solvent cell of the Knowledge Base reads them. CHCl3, the protiated formula, is
+//    not in this table: the header readers alone read it, in a bracketed header only, as CDCl3 with a note
+//    (the maintainer's decision, 2026-12-16; known-peaks.ts, assumedDeuteration).
 // A plain name stands for the fully deuterated solvent (the maintainer's decision, 2026-12); the header
-// readers add a note for acetone and methanol-d (known-peaks.ts, assumedDeuteration).
+// readers add a note for acetone, acetone-d, DMSO-d, methanol-d and CHCl3 (known-peaks.ts, assumedDeuteration).
 // Spellings are compared in lower case with no spaces, subscripts as digits.
 
 export interface SolventRow { key: string; names: string[]; plain: string[]; plainImpurity: string[]; headerOnly?: string[] }
