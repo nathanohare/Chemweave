@@ -168,11 +168,12 @@ export function groupRows(spec: PredictedSpectrum, rows: NmrRow[], rowOf: number
 }
 
 /** Whether the hydrogens on an atom exchange with the solvent and are often not seen: an H on O, N,
- *  S, Se or Te (alcohols, amines, thiols, selenols, tellurols). A hydrogen on Si, P or B (Si-H,
- *  P-H, B-H) does not, and Check Data judges it as a C-H. */
+ *  S, Se or Te (alcohols, amines, thiols, selenols, tellurols), or on a halogen, a hydrogen halide's
+ *  acidic H (HF, HCl, HBr, HI; outside review of PR #1250). A hydrogen on Si, P or B (Si-H, P-H, B-H)
+ *  does not, and Check Data judges it as a C-H. */
 export function isExchangeableH(graph: JGraph, atom: number): boolean {
   const a = graph.atoms[atom];
-  return a.h > 0 && ['O', 'N', 'S', 'Se', 'Te'].includes(a.el);
+  return a.h > 0 && ['O', 'N', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(a.el);
 }
 
 /**
@@ -184,7 +185,10 @@ export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleu
   s.rows.forEach((r, k) => {
     const a = s.graph.atoms[r.atoms[0]];
     const name = a.el === 'C' ? r.numbers.map((x) => `C${x}`).join(', ') : r.label;
-    if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, mult: r.mult, j: r.j, exchangeable: isExchangeableH(s.graph, r.atoms[0]), range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
+    // (a hydrogen on Si, P or B has no predicted pattern, only the broad singlet put on every hydrogen not on a
+    // carbon: no multiplicity or J is compared for it, so a P-H doublet is no mismatch; outside review of PR #1250)
+    const exchangeable = isExchangeableH(s.graph, r.atoms[0]), patterned = a.el === 'C' || exchangeable;
+    if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, ...(patterned ? { mult: r.mult, j: r.j } : {}), exchangeable, range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
     if (nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
   });
   return { rowIdx, rows };
