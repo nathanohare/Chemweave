@@ -18,6 +18,14 @@ export function elementNumber(sym: string): number | undefined {
 }
 
 /**
+ * The usual valence of an atom of an η-bonded ring or chain on a metal (B, C, N, O, Si, P, S, Ge,
+ * As, Se, Sb, Te), by atomic number: what the molfile writer writes such a ligand out Kekulé with
+ * (toMolfile), what its reader takes back (chem-formats haptoRings) and what the hydrogen count of
+ * an η³ chain's O or S end goes by (Doc.valenceSum), so all three agree.
+ */
+export const ETA_LIGAND_VALENCE: Readonly<Record<number, number>> = { 5: 3, 6: 4, 7: 3, 8: 2, 14: 4, 15: 3, 16: 2, 32: 4, 33: 3, 34: 2, 51: 3, 52: 2 };
+
+/**
  * The mass number of each element's most abundant isotope (IUPAC CIAAW, Isotopic Compositions of the
  * Elements 2021), by atomic number from hydrogen to uranium; 0 for an element with no stable isotope
  * and no terrestrial isotopic composition (Tc, Pm, Po to Ac), and none past uranium.
@@ -92,6 +100,14 @@ export function spinOneIsSinglet(z: number | undefined, used: number, own: numbe
 export function hasImplicitH(z: number): boolean {
   return z in VALENCES;
 }
+
+/**
+ * Elements whose hydrogens the chemistry engine (RDKit) works out otherwise than a label states
+ * them: tin, whose first valence there is 2 (SnH4 read as SnH2), and the elements with no
+ * hydrogen rule here (hasImplicitH), lead, aluminium and the rest. A label on one keeps its
+ * hydrogens written (the molfile writer saves them by the atom's valence).
+ */
+export const statedH = (z: number): boolean => z === 50 || (!hasImplicitH(z) && z !== 1);
 
 /** Group of a main-group element used to adjust valence for charge. */
 function isPnictogenOrChalcogen(z: number): boolean {

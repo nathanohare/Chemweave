@@ -3,7 +3,7 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
-import { parseNoDoctype } from './xml';
+import { parseSvgText } from './xml';
 import { Doc, type Arrow, type Atom, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { mapPin } from '../chem/pins';
@@ -288,7 +288,7 @@ export function drawingInSvg(svg: Uint8Array): { cdxml: string; box: string } | 
   const text = new TextDecoder().decode(svg);
   if (!text.includes(SVG_NS)) return null;
   try {
-    const dom = parseNoDoctype(text, 'image/svg+xml');
+    const dom = parseSvgText(text);
     const el = dom.getElementsByTagNameNS(SVG_NS, 'drawing')[0];
     const cdxml = el?.textContent ?? '';
     return cdxml ? { cdxml, box: el.getAttribute('box') ?? '' } : null;

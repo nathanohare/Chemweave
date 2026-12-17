@@ -38,7 +38,7 @@ function inside(p: Vec, pts: Vec[]): boolean {
 }
 
 /** The smallest ring drawn round a point (its atoms in order), or null. */
-export function ringAround(doc: Doc, p: Vec): number[] | null {
+export function ringAround(doc: Doc, p: Vec, ok?: (atomId: number) => boolean): number[] | null {
   const L = doc.style.bondLength || 14.4;
   let best: number[] | null = null, bestArea = Infinity;
   const seen = new Set<number>();
@@ -47,9 +47,12 @@ export function ringAround(doc: Doc, p: Vec): number[] | null {
     for (const bid of doc.adj.get(a.id) ?? []) {
       if (seen.has(bid)) continue;
       seen.add(bid);
-      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond)
-      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
+      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond, nor through an atom that can't be picked: a hidden
+      // shortcut atom inside a ring would otherwise make every shortest ring pass through it)
+      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e) && (!ok || (ok(e.a1) && ok(e.a2))))) {
         if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
+        // (a ring with an atom that can't be picked is no ring to pick: the next one out may be)
+        if (ok && !ring.every(ok)) continue;
         const pts = ring.map((id) => doc.atoms.get(id)!);
         if (!inside(p, pts)) continue;
         const ar = Math.abs(area2(pts));
@@ -65,14 +68,14 @@ export function ringAround(doc: Doc, p: Vec): number[] | null {
  * ring round the point, or the bond the point is on (η²). Atoms in `skip` (the metal itself)
  * are never part of it.
  */
-export function haptoTarget(doc: Doc, p: Vec, skip?: number): { centre?: Atom; atoms: number[]; at: Vec } | null {
+export function haptoTarget(doc: Doc, p: Vec, skip?: number, ok?: (atomId: number) => boolean): { centre?: Atom; atoms: number[]; at: Vec } | null {
   const L = doc.style.bondLength || 14.4;
   // (a Markush variable attachment point is no π-system: a substituent's bond to one of the ring's atoms)
-  for (const a of doc.atomsNear(p, 0.35 * L)) if (a.multi && !a.variable && a.id !== skip) return { centre: a, atoms: a.multi, at: a };
+  for (const a of doc.atomsNear(p, 0.35 * L)) if (a.multi && !a.variable && a.id !== skip && (!ok || (ok(a.id) && a.multi.every(ok)))) return { centre: a, atoms: a.multi, at: a };
   // a bond under the pointer: η² (an alkene, an alkyne, an agostic C–H)
   let bb: Bond | null = null, bd = 0.22 * L;
   for (const b of doc.bondsNear(p, bd)) {
-    if (b.a1 === skip || b.a2 === skip) continue;
+    if (b.a1 === skip || b.a2 === skip || (ok && !(ok(b.a1) && ok(b.a2)))) continue;
     const q = doc.atoms.get(b.a1), r = doc.atoms.get(b.a2);
     if (!q || !r || q.multi || r.multi || isMetalAtom(q) || isMetalAtom(r)) continue;
     const d = distToSegment(p, q, r);
@@ -82,7 +85,7 @@ export function haptoTarget(doc: Doc, p: Vec, skip?: number): { centre?: Atom; a
     const q = doc.atoms.get(bb.a1)!, r = doc.atoms.get(bb.a2)!;
     return { atoms: [bb.a1, bb.a2], at: { x: (q.x + r.x) / 2, y: (q.y + r.y) / 2 } };
   }
-  const ring = ringAround(doc, p);
+  const ring = ringAround(doc, p, ok);
   if (ring && !ring.includes(skip ?? -1)) {
     const c = doc.centreOf({ multi: ring })!;
     // well inside the ring, not just near its edge

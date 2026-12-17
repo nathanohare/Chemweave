@@ -29,7 +29,9 @@ export interface MolProps {
   charge: number;
   /** The structure has a wildcard (*) or other atom of no known element: it has no one formula, mass or isotope pattern. */
   unknownAtoms?: boolean;
+  /** Canonical SMILES; a CXSMILES naming its and/or stereo groups for a racemate or relative configuration (C[C@H](N)C(=O)O |&1:1|). */
   smiles: string;
+  /** Standard InChIKey, which says nothing of and/or groups: a racemate's is its drawn enantiomer's. */
   inchikey: string;
   /** Null for a salt or mixture (more than one molecule or ion). */
   clogp: number | null;
@@ -43,6 +45,16 @@ export interface MolProps {
   mp?: number | null;
   pka?: number | null;
   pkaH?: number | null;
+}
+
+/**
+ * What makes two molecules the same compound for DUPLICATE: the InChIKey (the same however it was
+ * drawn), or, for a racemate or a relative configuration, its CXSMILES with its and/or groups, as
+ * a standard InChIKey gives a racemate its enantiomer's key (IUPAC InChI Technical Manual: standard
+ * InChI has absolute stereo only).
+ */
+export function molIdentity(m: Pick<MolProps, 'smiles' | 'inchikey'>): string {
+  return /\|[^|]*[&o]\d+:/.test(m.smiles) ? m.smiles : m.inchikey || m.smiles;
 }
 
 export interface PropertyDef {
@@ -103,7 +115,7 @@ export function propertyValue(name: string, m: MolProps, extra: Value[] = []): V
       const base = formulaCounts(withoutCharge(m.formula, 0));
       if (base) {
         const lab = labeledIon(base, adduct, m.smiles);
-        if (!lab) return ERR.value(`${adduct.label} removes more atoms than the molecule has`);
+        if (!lab) return ERR.value(`${adduct.label} removes atoms the molecule does not have, or every atom of it`);
         if (lab.loss === null) return ERR.na('The ion loses atoms of an isotope label that can\'t be weighed');
         return ionMz(m.exact, adduct) - lab.loss / Math.abs(adduct.z);
       }

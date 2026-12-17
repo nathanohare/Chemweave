@@ -15,7 +15,7 @@ import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, LONE_PAIR_DONORS, SYMBOLS, valenceOfBonds } from './elements';
 import { groupNumber } from './electrons';
-import { headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
+import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolAtom, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
@@ -73,7 +73,7 @@ export function arrowEnd(doc: Doc, m: Measure, r: Arrow, which: 'tail' | 'head')
     return b ? { kind: 'bond', id: b.id } : { kind: 'gap', a1, a2 };
   }
   const p = r[which];
-  const e = pushEndAt(doc, m, p);
+  const e = pushEndAt(doc, m, p, which);
   if (which === 'head') return headEnd(doc, e, p);
   const t = tailEnd(doc, e, p);
   if (t.kind !== 'pair') return t;
@@ -282,8 +282,10 @@ export function pushedAtoms(reading: PushReading): Set<number> {
 function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
   const out = new Map<number, Shape[]>();
   for (const s of doc.shapes.values()) {
-    if (!isAtomSymbol(s)) continue;
-    const o = s.pin?.on === 'atom' && atoms.has(s.pin.ref[0]) ? s.pin.ref[0] : pairOwner(doc, s);
+    if (!isAtomSymbol(s) || s.hidden || s.ole?.hidden) continue;
+    // (the atom it sits on, its pin first, even one of a locked figure, which is drawn and keeps its own symbols in the
+    // next drawing; a symbol on a locked atom is still no visible neighbour's, as the nearest drawn atom is the locked one)
+    const o = symbolAtom(doc, s).id;
     if (o === null || !atoms.has(o)) continue;
     out.set(o, [...(out.get(o) ?? []), s]);
   }
@@ -377,8 +379,17 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         // carbene adding to an alkene, or SO2 to a diene, has them all on one atom, which goes
         // between the other structure's atoms with its own bonds turned away)
         const movers = new Set(links.map(([, b]) => b)), anchors = new Set(links.map(([a]) => a));
-        const lin = (links.length > 1 && movers.size > 1 ? fitAlongside(out, links, moving) : null)
-          ?? (links.length > 1 && movers.size === 1 && anchors.size > 1 ? capAlongside(out, [...anchors], [...movers][0], moving) : null)
+        // (a structure that comes away in this step, or goes to another one by a bond of its own, is no
+        // obstacle: it is not where it is drawn when the step is done)
+        const leaving = new Set<number>();
+        for (const [x, y] of broken) { const sx = out.fragmentOf(x); if (!sx.has(y)) { const sy = out.fragmentOf(y); for (const id of sy.size <= sx.size ? sy : sx) leaving.add(id); } }
+        for (const [x, y] of formed) {
+          if (out.bondBetween(x, y) || links.some(([a, b]) => (a === x && b === y) || (a === y && b === x))) continue;
+          const sx = out.fragmentOf(x);
+          if (!sx.has(y)) { const sy = out.fragmentOf(y); for (const id of sy.size <= sx.size ? sy : sx) leaving.add(id); }
+        }
+        const lin = (links.length > 1 && movers.size > 1 ? fitAlongside(out, links, moving, leaving) : null)
+          ?? (links.length > 1 && movers.size === 1 && anchors.size > 1 ? capAlongside(out, [...anchors], [...movers][0], moving, leaving) : null)
           ?? turnLin(bringAlongside(out, anchor, mover, moving, doc.atoms.get(mover)!));
         for (const id of moving) turned.set(id, compose(lin, turned.get(id) ?? turnLin(0)));
       }
@@ -441,7 +452,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       for (const st of reading.steps) {
         const tail = st.from.kind === 'atom' && st.from.id === id ? doc.arrows.get(st.arrow)?.tail : undefined;
         if (!tail) continue;
-        let best: Shape | undefined, bestD = 0.5 * L;
+        // (the pair of this atom nearest the tail: the tail starts the gap it was drawn with beyond the pair's
+        // dots, which today's Settings may not give, so any gap Settings allows is allowed on top of the half bond)
+        let best: Shape | undefined, bestD = 0.5 * L + ARROW_GAP_MAX;
         for (const s of ownPairs) { const d = dist(centre(s), tail); if (!used.has(s.id) && d < bestD) { bestD = d; best = s; } }
         if (best) used.add(best.id);
       }
@@ -567,9 +580,11 @@ function bringAlongside(doc: Drawing, anchor: number, mover: number, moving: Set
  * Where the structure would then run into the other one, it is flipped over the line through its
  * linked atoms (its other bonds to the other side), its wedges and H-Dots turned over so its
  * stereocentres stay as they were; not when it has plain bold, hashed or dashed bonds. Gives how it was turned (and flipped), or null, with nothing moved, when it
- * runs into the other structure either way.
+ * runs into the other structure either way. Running into another structure of the drawing (`leaving` aside: those
+ * that come away or go elsewhere in this step) is only a reason to take the side that runs into it less, never to
+ * refuse a place: that would leave the new bonds as long as the drawing had them. (Exported for the tests.)
  */
-function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<number>): Lin | null {
+export function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<number>, leaving: Set<number>): Lin | null {
   const L = doc.style.bondLength;
   const anchors = links.map(([a]) => doc.atoms.get(a)!);
   // the moving atoms' places, turned by `ang` about the origin and then shifted by `t`
@@ -592,13 +607,20 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
     if (Math.abs(da) < 1e-6 && Math.hypot(ct.x - cf.x, ct.y - cf.y) < 1e-4 * L) break;
   }
   // a moved atom too near an atom of the other structure runs into it (but for the atom it makes
-  // its new bond to)
-  const other = new Set<number>();
-  for (const [a] of links) for (const id of doc.fragmentOf(a)) if (!moving.has(id)) other.add(id);
-  const fixed = [...other].map((id) => doc.atoms.get(id)!);
+  // its new bond to): a clash that rules the place out. One near an atom of a third structure only
+  // counts against it, so the side with less of that is taken
+  const own = new Set<number>();
+  for (const [a] of links) for (const id of doc.fragmentOf(a)) if (!moving.has(id)) own.add(id);
+  const hard = [...own].map((id) => doc.atoms.get(id)!);
+  const soft = [...doc.atoms.values()].filter((x) => !moving.has(x.id) && !own.has(x.id) && !leaving.has(x.id));
   const linked = new Set(links.map(([a, b]) => `${a} ${b}`));
-  const clashes = (at: (id: number) => Vec) => [...moving].some((id) => { const q = at(id); return fixed.some((o) => !linked.has(`${o.id} ${id}`) && dist(q, o) < 0.9 * L); });
-  if (!clashes(placed)) {
+  const overlap = (at: (id: number) => Vec, among: Atom[]) => {
+    let sum = 0;
+    for (const id of moving) { const q = at(id); for (const o of among) if (!linked.has(`${o.id} ${id}`)) { const d = dist(q, o); if (d < 0.9 * L) sum += (0.9 * L - d) / L; } }
+    return sum;
+  };
+  const plain = overlap(placed, hard) === 0 ? overlap(placed, soft) : null;
+  if (plain === 0) {
     for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
     return turnLin(ang);
   }
@@ -614,7 +636,11 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
     const u = norm(sub(ends[1], ends[0]));
     const flip: Lin = [u.x * u.x - u.y * u.y, 2 * u.x * u.y, 2 * u.x * u.y, u.y * u.y - u.x * u.x];
     const mirrored = (id: number) => add(ends[0], apply(flip, sub(placed(id), ends[0])));
-    if (!clashes(mirrored)) {
+    const turned = overlap(mirrored, hard) === 0 ? overlap(mirrored, soft) : null;
+    // (a flip over the line through the first two linked atoms moves the others: when the unflipped place is free of a hard
+    // clash, a flip must not leave any new bond longer than that place gives it; when it clashes hard, the flip is all there is)
+    const lengthens = plain !== null && links.some(([a, b]) => dist(doc.atoms.get(a)!, mirrored(b)) > dist(doc.atoms.get(a)!, placed(b)) + 1e-6);
+    if (turned !== null && (plain === null || turned < plain) && !lengthens) {
       // (an atom drawn in perspective, a chair's or a 3-D template's, has its depth turned over too, as
       // Flip does (turnDepthsOver): mirrored on the page with its depth kept, its stereocentre would invert)
       const deep: number[] = [];
@@ -630,6 +656,10 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
       return compose(flip, turnLin(ang));
     }
   }
+  if (plain !== null) {
+    for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+    return turnLin(ang);
+  }
   return null;
 }
 
@@ -639,7 +669,7 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
  * as near a bond length from each as they allow, on the side away from the rest of their
  * structure, and its structure turns so its own bonds point on away. Gives how it was turned.
  */
-function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Set<number>): Lin {
+function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Set<number>, leaving: Set<number>): Lin {
   const L = doc.style.bondLength;
   const v = doc.atoms.get(mover)!;
   const as = anchors.map((id) => doc.atoms.get(id)!);
@@ -657,13 +687,38 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
     n = Math.abs(along) > 1e-6 ? mul(p, Math.sign(along)) : ((v.x - c.x) * p.x + (v.y - c.y) * p.y < 0 ? mul(p, -1) : p);
   }
   const r = Math.max(...as.map((a) => dist(a, c)));
-  const at = add(c, mul(n, Math.sqrt(Math.max(L * L - r * r, 0))));
   const nbrs = doc.neighbors(mover).filter((x) => moving.has(x.id));
   const back = nbrs.length ? angleOf(sub(nbrs.reduce((s, x) => add(s, x), { x: 0, y: 0 }), mul(v, nbrs.length))) : null;
-  const ang = back === null ? 0 : angleOf(n) - back;
-  const pts = [...moving].map((id) => { const a = doc.atoms.get(id)!; return { id, q: add(at, turn(sub(a, v), ang)) }; });
-  for (const { id, q } of pts) doc.updateAtom(id, { x: q.x, y: q.y });
-  return turnLin(ang);
+  const place = (side: Vec) => {
+    const at = add(c, mul(side, Math.sqrt(Math.max(L * L - r * r, 0))));
+    const ang = back === null ? 0 : angleOf(side) - back;
+    return { ang, pts: [...moving].map((id) => { const a = doc.atoms.get(id)!; return { id, q: add(at, turn(sub(a, v), ang)) }; }) };
+  };
+  // a moved atom too near an atom of the other structure runs into it (but for the mover by the
+  // anchors it bonds to), as fitAlongside has it: then the other side, when that is clear. One near
+  // a third structure's atom only counts against a side (less of it is better), as there
+  const own = new Set(doc.fragmentOf(anchors[0]));
+  const hard = [...own].filter((id) => !moving.has(id)).map((id) => doc.atoms.get(id)!);
+  const soft = [...doc.atoms.values()].filter((x) => !moving.has(x.id) && !own.has(x.id) && !leaving.has(x.id));
+  const overlap = (pts: { id: number; q: Vec }[], among: Atom[], reach = 0.9) => {
+    let sum = 0;
+    for (const { id, q } of pts) for (const o of among) {
+      if (id === mover && anchors.includes(o.id)) continue;
+      const d = dist(q, o), r = (id === mover ? reach : 0.9) * L;
+      if (d < r) sum += (r - d) / L;
+    }
+    return sum;
+  };
+  let put = place(n);
+  const hardHere = overlap(put.pts, hard), softHere = overlap(put.pts, soft);
+  if (hardHere > 0 || softHere > 0) {
+    // (the other side is the side of the anchors' own structure: taken only where the mover is
+    // well clear of it, so not in the middle of a ring, whose atoms are all about a bond away)
+    const other = place(mul(n, -1));
+    if (overlap(other.pts, hard, 1.15) === 0 && (hardHere > 0 || overlap(other.pts, soft) < softHere)) put = other;
+  }
+  for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y });
+  return turnLin(put.ang);
 }
 
 /** The box round some atoms and arrows (for placing what comes after them). */

@@ -7,11 +7,12 @@ import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph, type StereoRef } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
-import { v2000Lines } from './engine-guard';
+import { drawnComplex, givenPairs } from './given-pairs';
+import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
 function metalOf(doc: Doc, a: Atom): Atom | null {
@@ -102,7 +103,14 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   if (nick && nick !== '*') return nick;
   if (isGenericLabel(a.label)) return null;
   const g = labelGraph(a.label, ext);
-  return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;
+  if (!g || !g.atoms.length || g.atoms.some((x) => x.dummy)) return null;
+  // (a metal with neutral ligands written in it, PtCl2(en), PdCl2(PPh3)2, Fe(CO)5: drawn as a text
+  // box of it is (Species.drawn), each ligand's lone pair a dative bond from its donor atom (carbon
+  // monoxide as C≡O), so every ligand keeps the hydrogens it has as a free molecule, as the label's
+  // formula counts them; a side-on ligand (cod) is drawn free beside the metal)
+  const given = givenPairs(g, a.label, { ext });
+  if (given) return miniSmiles(drawnComplex(g, a.label, ext) ?? given);
+  return miniSmiles(g);
 }
 
 /**
@@ -130,7 +138,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
   const g = atomLabelGraph(a, own);
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return read;
-  const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b));
+  const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id));
   if (k === null || k === 0) return read;
   // A contracted label, or one with its own charge (which the writer keeps on its first atom), joined
   // at a later atom can't be drawn out from there here: left as it is, not drawn joined wrongly
@@ -159,14 +167,21 @@ const FILLED = new Set([5, 6, 7, 8, 9, 14, 15, 16, 17, 35, 53]);
 /**
  * SMILES for a label's atoms, from its first atom. A label in more than one piece (a salt written
  * as one label, KOtBu or LiAlH4: the metal cation and the anion) has each piece, joined by dots.
+ * The stereo of a group read from SMILES (a nickname's @, @@, / and \\, MiniAtom.chiral and dbl)
+ * is written again for the order the atoms are written in here. A / or \\ on the bond the label
+ * joins by is written before the first atom, so the SMILES then needs the * written before it
+ * (expandSmiles); else it is taken off.
  */
 export function miniSmiles(g: MiniGraph): string {
   const nbrs = g.atoms.map(() => [] as { to: number; order: number }[]);
   for (const b of g.bonds) { nbrs[b.a].push({ to: b.b, order: b.order }); nbrs[b.b].push({ to: b.a, order: b.order }); }
+  // (a coordination bond, order 9 from its donor (givenPairs for files): written as the dative bond it
+  // is, -> from the donor, and taking none of the donor's valence)
+  const donors = new Set(g.bonds.filter((b) => b.order === 9).map((b) => `${b.a}-${b.b}`));
   const seen = new Array(g.atoms.length).fill(false);
-  const ringAt = new Map<number, string[]>();
+  const ringAt = new Map<number, { text: string; to: number }[]>();
   let ring = 0;
-  const bondSym = (o: number, i: number, j: number) => (o === 2 ? '=' : o === 3 ? '#' : o === 1 && g.atoms[i].aromatic && g.atoms[j].aromatic ? '-' : '');
+  const bondSym = (o: number, i: number, j: number) => (o === 9 ? (donors.has(`${i}-${j}`) ? '->' : '<-') : o === 2 ? '=' : o === 3 ? '#' : o === 1 && g.atoms[i].aromatic && g.atoms[j].aromatic ? '-' : '');
   const atomSym = (i: number) => {
     const x = g.atoms[i];
     const sym = SYMBOLS[x.z] ?? '*';
@@ -180,13 +195,36 @@ export function miniSmiles(g: MiniGraph): string {
     // be ionic), and not aromatic (its hydrogens depend on its ring). The first atom of each piece is left as
     // written: its free valence is where it joins the drawing (NMe2+ on one bond stays [N+](C)C), the maintainer
     // can choose otherwise. Heavier atoms (Ge, Sn, Se, Te...) and a chain's last atom (CH2N+) keep the text's count.)
-    const nb = nbrs[i];
+    const nb = nbrs[i].filter((n) => n.order !== 9);
     const hs = x.hCount ?? (!roots.includes(i) && FILLED.has(x.z) && !(x.z === 6 && x.charge) && !x.aromatic && nb.length >= 2
       && !nb.some((n) => n.order === 1.5 || isMetal(g.atoms[n.to].z))
       ? implicitHydrogens(x.z, nb.reduce((t, n) => t + n.order, 0), x.charge ?? 0) : 0);
     const h = hs ? (hs > 1 ? `H${hs}` : 'H') : '';
     const c = x.charge ? (x.charge > 0 ? '+' : '-') + (Math.abs(x.charge) > 1 ? Math.abs(x.charge) : '') : '';
-    return `[${x.iso || ''}${s}${h}${c}]`;
+    return `[${x.iso || ''}${s}${chiralMark(i, hs)}${h}${c}]`;
+  };
+  // A centre's @ or @@ for the order its neighbours are written in here: the atom before it (or, for
+  // the first atom, the bond the label joins by), its hydrogen, its ring-closure digits, then the atoms
+  // after it (OpenSMILES 3.9), compared with the order the group's own SMILES had; an even
+  // permutation keeps the mark, an odd one turns it. None when the neighbours aren't the same ones.
+  const refOf = (j: number, refs: StereoRef[]): StereoRef => {
+    const sid = g.atoms[j].sid;
+    return sid !== undefined && refs.includes(sid) ? sid : 'ext';
+  };
+  const chiralMark = (i: number, hs: number): string => {
+    const ch = g.atoms[i].chiral;
+    if (!ch || hs > 1) return '';
+    const written: StereoRef[] = [];
+    if (parent[i] >= 0) written.push(refOf(parent[i], ch.ref));
+    if (hs === 1) written.push('H');
+    for (const r of ringAt.get(i) ?? []) written.push(refOf(r.to, ch.ref));
+    for (const { to } of nbrs[i]) if (parent[to] === i) written.push(refOf(to, ch.ref));
+    if (i === roots[0] && parent[i] < 0 && ch.ref.includes('ext') && !written.includes('ext')) written.unshift('ext');
+    if (written.length !== ch.ref.length || new Set(written).size !== written.length || !written.every((r) => ch.ref.includes(r))) return '';
+    let odd = false;
+    const p = written.map((r) => ch.ref.indexOf(r));
+    for (let a = 0; a < p.length; a++) for (let b = a + 1; b < p.length; b++) if (p[a] > p[b]) odd = !odd;
+    return odd ? (ch.at === '@' ? '@@' : '@') : ch.at;
   };
   // ring closures first: bonds back to atoms already reached
   const order: number[] = [];
@@ -207,19 +245,125 @@ export function miniSmiles(g: MiniGraph): string {
     const n = ++ring;
     const d = n > 9 ? `%${n}` : String(n);
     const [first, second] = order.indexOf(b.a) < order.indexOf(b.b) ? [b.a, b.b] : [b.b, b.a];
-    (ringAt.get(first) ?? ringAt.set(first, []).get(first)!).push(bondSym(b.order, b.a, b.b) + d);
-    (ringAt.get(second) ?? ringAt.set(second, []).get(second)!).push(d);
+    (ringAt.get(first) ?? ringAt.set(first, []).get(first)!).push({ text: bondSym(b.order, first, second) + d, to: second });
+    (ringAt.get(second) ?? ringAt.set(second, []).get(second)!).push({ text: d, to: first });
   }
+  const dir = doubleBondMarks(g, nbrs, parent, roots[0]);
   const write = (i: number): string => {
-    let s = atomSym(i) + (ringAt.get(i) ?? []).join('');
+    let s = atomSym(i) + (ringAt.get(i) ?? []).map((r) => r.text).join('');
     const kids = nbrs[i].filter(({ to }) => parent[to] === i);
     kids.forEach(({ to, order: o }, k) => {
-      const part = bondSym(o, i, to) + write(to);
+      const part = (dir.marks.get(`${i}-${to}`) ?? '') + bondSym(o, i, to) + write(to);
       s += k < kids.length - 1 ? `(${part})` : part;
     });
     return s;
   };
-  return roots.map(write).join('.');
+  return dir.lead + roots.map(write).join('.');
+}
+
+/**
+ * The / and \\ marks that give each double bond of a group read from SMILES its E or Z
+ * (MiniAtom.dbl) when written from the atoms' parents here: `marks` by "parent-child" bond, and
+ * `lead`, a mark on the bond the label joins by, written before the first atom. A double bond whose
+ * marks would clash with another's, or whose neighbours aren't there, is written without.
+ */
+function doubleBondMarks(g: MiniGraph, nbrs: { to: number; order: number }[][], parent: number[], root: number): { marks: Map<string, string>; lead: string } {
+  const marks = new Map<string, string>();
+  let lead = '';
+  // the side (+1 above, −1 below) a marked bond gives neighbour n of atom a ('ext': the joining bond
+  // of the first atom), and the mark that gives it: written from a to n it is the side, from n to a
+  // the other (OpenSMILES 3.9.4)
+  const sideOf = (a: number, n: number | 'ext'): number => {
+    const m = n === 'ext' ? (a === root ? lead : '') : marks.get(`${a}-${n}`) ?? marks.get(`${n}-${a}`) ?? '';
+    if (!m) return 0;
+    const s = m === '/' ? 1 : -1;
+    return n !== 'ext' && parent[n] === a ? s : -s;
+  };
+  const setSide = (a: number, n: number | 'ext', side: number) => {
+    if (n === 'ext') { lead = side > 0 ? '\\' : '/'; return; }
+    const written = parent[n] === a ? side : -side;
+    marks.set(parent[n] === a ? `${a}-${n}` : `${n}-${a}`, written > 0 ? '/' : '\\');
+  };
+  // each end's neighbours that a mark can go on: single bonds written parent to child (not ring
+  // closures, and not a bond between two aromatic atoms), or the first atom's joining bond; an aryl
+  // on a double bond's end takes one (the phenyl of a styryl, /C=C\\c1ccccc1)
+  const ends = (at: number, other: number): (number | 'ext')[] => {
+    const out: (number | 'ext')[] = nbrs[at].filter((x) => x.to !== other && x.order === 1 && !(g.atoms[at].aromatic && g.atoms[x.to].aromatic) && (parent[x.to] === at || parent[at] === x.to)).map((x) => x.to);
+    if (at === root && parent[at] < 0) out.push('ext');
+    return out;
+  };
+  // the double bonds with their two ends (a, b) and the neighbours (x of a, y of b) their E/Z names
+  const todo: { a: number; b: number; x: number | 'ext'; y: number | 'ext'; same: boolean; ea: (number | 'ext')[]; eb: (number | 'ext')[] }[] = [];
+  for (let a = 0; a < g.atoms.length; a++) {
+    for (const d of g.atoms[a].dbl ?? []) {
+      const b = nbrs[a].find((x) => x.order === 2 && g.atoms[x.to].sid === d.to)?.to;
+      if (b === undefined) continue;
+      // (the bond the group joins by: its one neighbour from outside the group's SMILES, or for the first atom the bond the label joins by)
+      const find = (at: number, r: StereoRef): number | 'ext' | null => {
+        if (r === 'H') return null;
+        if (r !== 'ext') return nbrs[at].find((x) => g.atoms[x.to].sid === r)?.to ?? null;
+        // (a group joined to an atom of the label names that atom (joinStereoRefs): 'ext' is only the
+        // bond the label joins by, before its first atom; written from another atom, that bond isn't
+        // there, and the E/Z is not written rather than put on another neighbour)
+        return at === root && parent[at] < 0 ? 'ext' : null;
+      };
+      const x = find(a, d.mine), y = find(b, d.theirs);
+      if (x === null || y === null) continue;
+      const ea = ends(a, b), eb = ends(b, a);
+      if (!ea.length || !eb.length) continue;
+      todo.push({ a, b, x, y, same: d.same, ea, eb });
+    }
+  }
+  // the side of neighbour ref of atom at, from a mark already on one of at's bonds (a conjugated
+  // diene's middle bond); a neighbour other than ref is on ref's other side
+  const sideAt = (at: number, list: (number | 'ext')[], ref: number | 'ext'): number => {
+    for (const n of list) { const s = sideOf(at, n); if (s) return n === ref ? s : -s; }
+    return 0;
+  };
+  const put = (at: number, list: (number | 'ext')[], ref: number | 'ext', side: number) => {
+    const n = list.includes(ref) ? ref : list[0];
+    setSide(at, n, n === ref ? side : -side);
+  };
+  // (each next a double bond with an end already marked, when there is one: a conjugated triene's
+  // middle bond right after one outer bond and before the other, so no two ends are chosen apart)
+  const left = [...todo];
+  while (left.length) {
+    const i = Math.max(0, left.findIndex((u) => sideAt(u.a, u.ea, u.x) || sideAt(u.b, u.eb, u.y)));
+    const t = left.splice(i, 1)[0];
+    const sx = sideAt(t.a, t.ea, t.x), sy = sideAt(t.b, t.eb, t.y);
+    // (an end already marked by another double bond, in a conjugated system, gives the other end its side)
+    if (sx && !sy) put(t.b, t.eb, t.y, t.same ? sx : -sx);
+    else if (!sx && sy) put(t.a, t.ea, t.x, t.same ? sy : -sy);
+    else if (!sx && !sy) { put(t.a, t.ea, t.x, 1); put(t.b, t.eb, t.y, t.same ? 1 : -1); }
+  }
+  // Every double bond read back from the marks as written: one that comes out other than its E or Z
+  // (marks that clash round a ring or a cross-conjugated system, or two marks on one atom's bonds on
+  // the same side) means none are written: the engine then lays the group out as it would with no
+  // marks, and the drawing's geometry gives each double bond its E or Z, as before marks were kept
+  const sides = (at: number, list: (number | 'ext')[]): Map<number | 'ext', number> => {
+    const m = new Map<number | 'ext', number>();
+    for (const n of list) { const s = sideOf(at, n); if (s) m.set(n, s); }
+    return m;
+  };
+  const sideFrom = (m: Map<number | 'ext', number>, ref: number | 'ext'): number | null => {
+    if (!m.size) return 0;
+    const vals = [...m.values()];
+    if (vals.length > 1 && new Set(vals).size < vals.length) return null;
+    const [n, s] = [...m.entries()][0];
+    return n === ref ? s : m.has(ref) ? m.get(ref)! : -s;
+  };
+  for (const t of todo) {
+    const sx = sideFrom(sides(t.a, t.ea), t.x), sy = sideFrom(sides(t.b, t.eb), t.y);
+    if (sx === null || sy === null || !sx || !sy || (t.same ? sx !== sy : sx !== -sy)) return { marks: new Map(), lead: '' };
+  }
+  // nor may a double bond with no E/Z of its own (the CH=CH of XvaCH=CHXva) be given one by the marks
+  // its neighbours' double bonds put on both its ends: then none are written either
+  const done = new Set(todo.map((t) => `${Math.min(t.a, t.b)}-${Math.max(t.a, t.b)}`));
+  for (const e of g.bonds) {
+    if (e.order !== 2 || g.atoms[e.a].aromatic || g.atoms[e.b].aromatic || done.has(`${Math.min(e.a, e.b)}-${Math.max(e.a, e.b)}`)) continue;
+    if (sides(e.a, ends(e.a, e.b)).size && sides(e.b, ends(e.b, e.a)).size) return { marks: new Map(), lead: '' };
+  }
+  return { marks, lead };
 }
 
 /**
@@ -278,6 +422,14 @@ interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?
 
 function readMolblock(mb: string): RawMol {
   const lines = mb.split(/\r?\n/);
+  // (the engine writes V3000 for a molecule with a dative bond, a metal label's ligand given as a
+  // lone pair: read when it has one; any other V3000 is left unread, as before, and so is one with
+  // what readV3000 doesn't read, stereo groups (a collection) or a radical (RAD=), so neither is lost)
+  if (/V3000/.test(lines[3] ?? '')) {
+    const dative = lines.some((l) => /^M {2}V30 \d+ 9 \d+ \d+/.test(l));
+    const more = lines.some((l) => /^M {2}V30 BEGIN COLLECTION/.test(l) || /^M {2}V30 \d+ .*\bRAD=/.test(l));
+    return dative && !more ? readV3000(lines) : { atoms: [], bonds: [] };
+  }
   // (only the atom and bond lines the file has, however many its counts line claims)
   const table = v2000Lines(lines) ?? { atoms: [], bonds: [] };
   const atoms: RawMol['atoms'] = [];
@@ -312,6 +464,39 @@ function readMolblock(mb: string): RawMol {
       const v = parseInt(l.slice(14 + k * 8, 17 + k * 8), 10);
       if (!at || !Number.isFinite(v)) continue;
       if (chg) at.chg = v; else at.iso = v;
+    }
+  }
+  return { atoms, bonds };
+}
+
+/**
+ * A V3000 molfile's atoms and bonds as readMolblock gives a V2000 one's (BIOVIA CTfile Formats,
+ * V3000: an atom's CHG=, MASS= and VAL= (-1 is none, 0 or missing is the default); a bond's CFG=, 1 a
+ * wedge and 3 a hashed wedge from its first atom). Only the atoms and bonds of its one connection table.
+ */
+function readV3000(lines: string[]): RawMol {
+  const atoms: RawMol['atoms'] = [];
+  const bonds: RawMol['bonds'] = [];
+  const index = new Map<string, number>();
+  let block = '';
+  for (const raw of joinV3000(lines)) {
+    const l = raw.replace(/^M {2}V30 /, '');
+    if (l.startsWith('BEGIN ')) { block = l.slice(6).trim(); continue; }
+    if (l.startsWith('END ')) { block = ''; continue; }
+    const w = l.trim().split(/\s+/);
+    const key = (name: string) => { const kv = w.find((x) => x.startsWith(name + '=')); return kv ? parseInt(kv.slice(name.length + 1), 10) : NaN; };
+    if (block === 'ATOM' && w.length >= 5) {
+      const sym = w[1];
+      const chg = key('CHG'), mass = key('MASS'), val = key('VAL');
+      index.set(w[0], atoms.length);
+      atoms.push({ x: parseFloat(w[2]), y: -parseFloat(w[3]), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: Number.isFinite(chg) ? chg : 0,
+        ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : Number.isFinite(mass) ? { iso: mass } : {}),
+        ...(val === -1 ? { val: 0 } : val > 0 ? { val } : {}) });
+    } else if (block === 'BOND' && w.length >= 4) {
+      const i = index.get(w[2]), j = index.get(w[3]);
+      if (i === undefined || j === undefined) continue;
+      const cfg = key('CFG');
+      bonds.push([i, j, parseInt(w[1], 10), cfg === 1 ? 1 : cfg === 3 ? 6 : 0]);
     }
   }
   return { atoms, bonds };
@@ -366,7 +551,8 @@ function passNumbers(doc: Doc, from: Atom, to: number): void {
 export function expandSmiles(doc: Doc, labelId: number, smiles: string): string {
   const bonds = doc.adj.get(labelId) ?? [];
   const b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
-  return (b && !outsideValence(b) && !oneBondGives(doc, labelId) ? '*' : '') + smiles;
+  // (a / or \\ before the first atom, on the bond the label joins by, needs that *: else taken off)
+  return b && !outsideValence(b) && !oneBondGives(doc, labelId) ? '*' + smiles : smiles.replace(/^[/\\]/, '');
 }
 
 /**
@@ -377,6 +563,10 @@ export function expandSmiles(doc: Doc, labelId: number, smiles: string): string 
 export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
+  // (a molfile with no atom lines read, as the engine writes V3000 for *[CH3][Na] with its dative
+  // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
+  // with nothing but the * read)
+  if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const L = doc.style.bondLength * (a.s ?? 1);
   const bondIds = doc.adj.get(a.id) ?? [];
   const old: Bond | undefined = bondIds.length === 1 ? doc.bonds.get(bondIds[0]) : undefined;
@@ -435,6 +625,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const look = (st: number | undefined, mirror: boolean): BondDisplay => !st ? 'solid' : (st === 1) !== mirror ? 'wedge' : 'hashWedge';
   for (const [i, j, o, st] of raw.bonds) {
     if (i === dummy || j === dummy || ids[i] < 0 || ids[j] < 0) continue;
+    // (a coordination bond, type 9, a metal label's ligand's lone pair: the dative arrow from its donor)
+    if (o === 9) { doc.addBond(ids[i], ids[j], 1, 'dative', { ...extra, display: 'dative' }); continue; }
     doc.addBond(ids[i], ids[j], o === 4 ? 1.5 : o, look(st, mirrored), extra);
   }
   // (a wedge from the first atom to the *, the bond the label hangs from, goes on that bond)
@@ -446,7 +638,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     const z = elementNumber(p.sym);
     if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
     const bonded = raw.bonds.filter(([u, v]) => (u === i || v === i) && u !== dummy && v !== dummy);
-    const used = bonded.reduce((t, [, , o]) => t + (o === 4 ? 1.5 : o), 0) + (i === f && old && !outsideValence(old) ? old.order : 0);
+    // (a dative bond counts for the atom taking the pair, as the engine states its valence, and not for its donor)
+    const used = bonded.reduce((t, [, v, o]) => t + (o === 9 ? (v === i ? 1 : 0) : o === 4 ? 1.5 : o), 0) + (i === f && old && !outsideValence(old) ? old.order : 0);
     const h = Math.round(p.val - used);
     if (h <= 0 || h > 8) return;
     const at = doc.atoms.get(ids[i])!;
@@ -478,8 +671,16 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
       void _b; void _e;
       doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...plain, display: 'dative' });
     }
-    else if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
-    else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
+    else {
+      // (the label's attach character goes with its characters; the other end's, the neighbor's own label's, stays)
+      const { beginAttach, endAttach, ...kept } = rest;
+      const own = { ...kept, ...(a1 !== a.id && beginAttach !== undefined ? { beginAttach } : {}), ...(a2 !== a.id && endAttach !== undefined ? { endAttach } : {}) };
+      // (drawn from the first atom: the neighbor's attach character is then the end attach)
+      if (toStar && rest.order === 1 && rest.display === 'solid') {
+        const theirs = a1 === a.id ? endAttach : beginAttach;
+        doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...kept, display: toStar, ...(theirs !== undefined ? { endAttach: theirs } : {}) });
+      } else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, own);
+    }
     // A chelate's label on a metal over a group other than the one its name stands for, with the
     // same donor atoms (an iPr pincer under PNP: sameDonorAtoms), is bonded by all its donor atoms,
     // not one: each other donor gets a dative bond to the metal (chelateDonors)
@@ -510,7 +711,7 @@ function chelateDonors(label: string, raw: RawMol, f: number, ids: number[]): nu
   if (!how) return [];
   const adj = raw.atoms.map((): number[] => []);
   for (const [u, v] of raw.bonds) if (ids[u] >= 0 && ids[v] >= 0 && u !== v) { adj[u].push(v); adj[v].push(u); }
-  const sum = (i: number) => raw.bonds.reduce((t, [u, v, o]) => t + (u === i || v === i ? (o === 4 ? 1.5 : o) : 0), 0);
+  const sum = (i: number) => raw.bonds.reduce((t, [u, v, o]) => t + (u === i || v === i ? (o === 9 ? 0 : o === 4 ? 1.5 : o) : 0), 0);
   const z = (i: number) => elementNumber(raw.atoms[i].sym) ?? 0;
   // (when the label joins the metal by its X site, a shared bond (the * of the molblock) that takes
   // the atom to its lowest valence, the NTs of TsDPEN, the other donors are L ones and may keep their
@@ -548,6 +749,9 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   if (!a.label || deg < 2) return null;
   const smi = labelSmiles(a, deg);
+  // (nor one drawn as more than one molecule, a side-on ligand left free beside its metal (cod): its
+  // free atoms would be placed on the head, review)
+  if (smi?.includes('.')) return null;
   // (a contracted label is read by the group it keeps, as labelSmiles reads it, not by its text)
   const g = smi ? atomLabelGraph(a, deg) : null;
   if (!smi || !g || g.atoms.length < 2 || g.atoms.some((x) => x.dummy)) return null;
@@ -585,6 +789,7 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
 export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
+  if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const L = doc.style.bondLength * (a.s ?? 1);
   let sum = 0, n = 0;
   for (const [i, j] of raw.bonds) { sum += Math.hypot(raw.atoms[i].x - raw.atoms[j].x, raw.atoms[i].y - raw.atoms[j].y); n++; }
@@ -666,6 +871,12 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   const outside = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   const site = labelChargeSite(raw, 0, a.charge ?? 0, -1, outside);
   doc.updateAtom(a.id, { z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0), ...(o.iso ? { isotope: o.iso } : {}) });
+  // (the label's characters are gone: its bonds keep no attach character at its end; the other end's stays)
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a1 === a.id && b.beginAttach !== undefined) doc.updateBond(bid, { beginAttach: undefined });
+    if (b.a2 === a.id && b.endAttach !== undefined) doc.updateBond(bid, { endAttach: undefined });
+  }
   const ids: number[] = [a.id];
   raw.atoms.forEach((p, i) => {
     if (i === 0) return;
@@ -683,6 +894,8 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
     const gi = groupOf.get(i);
     const mirror = gi !== undefined && options[gi][pick[gi]].flipped;
     const display: BondDisplay = i === 0 || !st ? 'solid' : (st === 1) !== mirror ? 'wedge' : 'hashWedge';
+    // (a coordination bond, type 9: the dative arrow from its donor, as expandWithMolblock draws it)
+    if (ord === 9) { doc.addBond(ids[i], ids[j], 1, 'dative', { ...extra, display: 'dative' }); continue; }
     doc.addBond(ids[i], ids[j], ord === 4 ? 1.5 : ord, display, extra);
   }
   // An element with no rule for its hydrogens here (Al, Ga, Zn) gets the ones the engine states
@@ -691,7 +904,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   raw.atoms.forEach((p, i) => {
     const z = elementNumber(p.sym);
     if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
-    const used = raw.bonds.filter(([u, v]) => u === i || v === i).reduce((t, [, , o]) => t + (o === 4 ? 1.5 : o), 0);
+    const used = raw.bonds.filter(([u, v]) => u === i || v === i).reduce((t, [, v, o]) => t + (o === 9 ? (v === i ? 1 : 0) : o === 4 ? 1.5 : o), 0);
     const h = Math.round(p.val - used);
     if (h <= 0 || h > 8) return;
     const at = doc.atoms.get(ids[i])!;

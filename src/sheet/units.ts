@@ -70,6 +70,12 @@ export function readWithUnit(s: string): { value: number; format: string } | nul
   return t ? { value: t.value, format: unitFormat(t.u, t.decimals) } : null;
 }
 
+/** Whether text is a number with a unit after it that typing can read ("5 g", "500 µL", "2 M"). */
+export function numberWithUnit(s: string): boolean {
+  const t = s.trim();
+  return !!(typedWithUnit(t) ?? typedWithUnit(t, MORE));
+}
+
 /**
  * Units that measure the same thing, each with its size in the smallest of them (exact SI
  * prefixes, and 60 minutes to the hour). Units written two ways ("mol%" typed, "mol %" in a
@@ -129,7 +135,8 @@ export function formatUnit(code: string): string | null | undefined {
 /**
  * Typing a number with a unit into a cell whose format already has its own (review: "500 uL" in
  * an mL cell was kept as 500 mL). The same unit, or a cell with no number format, is kept as
- * typed. Another size of the same quantity is converted to the cell's unit (500 µL in an mL cell
+ * typed. A cell whose format has no unit (a plain number or General) takes the unit of its
+ * heading (`heading`, "%" for "Yield (%)") instead, when it has one. Another size of the same quantity is converted to the cell's unit (500 µL in an mL cell
  * is 0.5), with more decimal places shown when the cell's would round it away. Any other unit,
  * or a number format with no unit, can't show it: the typing stays text, as Excel keeps "500 uL",
  * so a formula on it shows an error instead of using the wrong number. A format that isn't a
@@ -137,16 +144,25 @@ export function formatUnit(code: string): string | null | undefined {
  * cell that shows a literal % or mol% is that many percent (95). Returns what to keep as the
  * cell's typing and, when it changes, the cell's format.
  */
-export function unitEntry(input: string, numFmt: string | undefined): { input: string; numFmt?: string } {
-  if (!numFmt || numFmt === '@' || /^general$/i.test(numFmt) || input.startsWith('=') || input.startsWith("'")) return { input };
+export function unitEntry(input: string, numFmt: string | undefined, heading?: string | null): { input: string; numFmt?: string } {
+  if (numFmt === '@' || input.startsWith('=') || input.startsWith("'")) return { input };
+  // a General cell (no number format) reads a unit only from its heading ("85%" under "Yield (%)"
+  // is 85); a unit of another quantity ("2 mg" under "Volume (mL)") is kept as text, as in a
+  // formatted cell, so it is not added up as a number in the heading's unit
+  const general = !numFmt || /^general$/i.test(numFmt);
+  if (general) {
+    if (!heading) return { input };
+    return { input: unitEntry(input, '0', heading).input };
+  }
   const s = input.trim();
-  const cell = formatUnit(numFmt);
-  if (cell === undefined) return { input };
+  const own = formatUnit(numFmt);
+  if (own === undefined) return { input };
+  const cell = own ?? (heading ? unitNamed(heading) : null);
   const pct = /^([+\-−]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$/.exec(s);
   if (pct && cell !== null && (SIZES[cell]?.of === 'percent' || SIZES[cell]?.of === 'loading')) return { input: pct[1].replace('−', '-') };
   const t = typedWithUnit(s) ?? (cell !== null ? typedWithUnit(s, MORE) : null);
   if (!t) return { input };
-  if (t.u.unit === cell) return MORE.includes(t.u) ? { input: String(t.value) } : { input };
+  if (t.u.unit === cell) return own === null || MORE.includes(t.u) ? { input: String(t.value) } : { input };
   const from = SIZES[t.u.unit], to = cell !== null ? SIZES[cell] : undefined;
   // (a unit read only for converting, put where it can't be converted, stays as it was typed)
   if (MORE.includes(t.u) && (!to || !from || from.of !== to.of)) return { input };
@@ -160,9 +176,10 @@ export function unitEntry(input: string, numFmt: string | undefined): { input: s
     if (shown === value || (shown !== 0 && Math.abs(shown - value) < 0.05 * Math.abs(value))) break;
     need++;
   }
-  const m = /^(0(?:\.0+)?)("[^"]*")(?:;"[−-]"0(?:\.0+)?"[^"]*")?$/.exec(numFmt);
+  const m = /^(0(?:\.0+)?)("[^"]*")?(?:;"[−-]"0(?:\.0+)?(?:"[^"]*")?)?$/.exec(numFmt);
   const has = m && m[1].includes('.') ? m[1].length - 2 : 0;
   if (!m || need <= has) return { input: String(value) };
   const num = `0.${'0'.repeat(need)}`;
-  return { input: String(value), numFmt: `${num}${m[2]};"−"${num}${m[2]}` };
+  const lit = m[2] ?? '';
+  return { input: String(value), numFmt: `${num}${lit};"−"${num}${lit}` };
 }

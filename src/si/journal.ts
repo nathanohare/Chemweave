@@ -155,9 +155,22 @@ export class JournalFolder implements SiFolder {
     this.undos.push(s);
     const gone = this.redos;
     this.redos = [];
-    this.forget([...gone, ...this.trim()]);
+    // (the Redo steps a step that may be taken back ends are kept until the next one, so takeBack can
+    // give them back; any other step's go at once, with what they kept in the holding folder)
+    const before = this.dropped;
+    const keep = gone.length > 0 && this.takeable.has(s);
+    this.dropped = keep ? { step: s, redos: gone } : null;
+    this.forget([...(before?.redos ?? []), ...(keep ? [] : gone), ...this.trim()]);
     this.onChange?.();
   }
+
+  /** The Redo steps the last step ended, kept so takeBack can give them back with it. */
+  private dropped: { step: UndoStep; redos: UndoStep[] } | null = null;
+  /** Steps that may be taken back (mayTakeBack). */
+  private takeable = new WeakSet<UndoStep>();
+
+  /** The step begun (openStep) may be taken back if it fails part way: what it leaves nothing to Redo is kept until then. */
+  mayTakeBack(step: UndoStep): void { this.takeable.add(step); }
 
   /** Take the oldest steps off the history while it is too long or holds too many bytes; the steps taken off. */
   private trim(): UndoStep[] {
@@ -202,6 +215,7 @@ export class JournalFolder implements SiFolder {
     this.settle();
     this.undos = [];
     this.redos = [];
+    this.dropped = null;
     this.onChange?.();
     if (await this.inner.exists(UNDO_HOLDING).catch(() => false)) await this.inner.removeTrash(UNDO_HOLDING);
   }
@@ -218,6 +232,8 @@ export class JournalFolder implements SiFolder {
     const redos = this.redos.length;
     if (await this.undo() !== step.label || this.undos.includes(step)) return false;
     if (this.redos.length > redos) { this.forget(this.redos.splice(redos)); this.onChange?.(); }
+    // (what was waiting to be redone before the step comes back: taken back, it never happened)
+    if (this.dropped?.step === step && !this.redos.length) { this.redos = this.dropped.redos; this.dropped = null; this.onChange?.(); }
     return true;
   }
 
@@ -277,8 +293,13 @@ export class JournalFolder implements SiFolder {
     for (const c of step.changes) {
       if (c.kind === 'write') expect.set(c.path, c.after);
       else {
-        for (const k of [...expect.keys()]) if (under(k, c.from)) expect.delete(k);
-        expect.set(c.to, true);
+        // (a file the step wrote, then moved, as a new copy written under a passing name and moved
+        // into place: its bytes are checked where it went, not only that something is there)
+        const moved: [string, string | true][] = [];
+        for (const k of [...expect.keys()]) if (under(k, c.from)) { moved.push([c.to + k.slice(c.from.length), expect.get(k)!]); expect.delete(k); }
+        for (const k of [...expect.keys()]) if (under(k, c.to)) expect.delete(k);
+        for (const [k, v] of moved) if (v !== true) expect.set(k, v);
+        if (!expect.has(c.to)) expect.set(c.to, true);
       }
     }
     const out: string[] = [];

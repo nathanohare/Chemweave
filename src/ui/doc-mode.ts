@@ -20,6 +20,7 @@ import type { Tab } from '../workspace';
 import type { Measure } from '../text/layout';
 import { askAltText } from './accessibility-pane';
 import { keymap, chordOf, parseAction, type KeyContext } from '../editor/keymap';
+import { NOTHING_TO_COPY } from '../editor/can-run';
 import * as rt from '../richtext';
 import type { Move, TextEditing } from '../text/editing';
 import type { ObjectLook, TextLook } from '../format-painter';
@@ -27,12 +28,12 @@ import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
-import { checkedOwn, type OwnCopy } from '../document/own-clip';
+import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
   PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
@@ -47,12 +48,14 @@ import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
+import { compareMessage, compareTitle } from '../document/compare-names';
 import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { countText, documentText, rangeText } from '../document/word-count';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -82,7 +85,7 @@ import { BRIGHTNESS_STEPS, CONTRAST_STEPS, CROP_ASPECTS, RECOLOR_PRESETS, SHARPE
 import type { PictureFx } from '../model';
 import { chemdrawCdx, embedFile, fileInside, isChemDraw, objectKind, withFile } from '../io/ole-object';
 import { showsContents, type ObjectPicture } from '../render/object-picture';
-import { newChartBox, sizedBox } from '../sheet/chart-box';
+import { newChartBox, sizedBox, withoutBook } from '../sheet/chart-box';
 import { chartBoxPng, chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { figures, type DocFile } from '../document/doc-file';
 import { outgrownFrame } from '../document/figures';
@@ -105,8 +108,8 @@ import { PLACE_MARGIN, type InPlace } from './in-place';
 import { FigureOffer } from './doc-figure-offer';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
-import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
-import type { FieldCode } from '../document/fields';
+import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
+import { SEQ_HIDDEN_TEXT, type FieldCode } from '../document/fields';
 import { docPagePrefs } from './mode-prefs';
 import { popupMenu } from './sheet-view';
 import { wordPasteChoices } from './paste-options';
@@ -165,7 +168,8 @@ export interface DocModeHost {
   /** The number of the last drawing put on the clipboard (see DocPaste.own). */
   lastCopyStamp?(): number;
   /** What a paste brings: a drawing (from ChemDraw or a drawing here), a picture, or text. */
-  readPaste(e: ClipboardEvent | null): Promise<DocPaste>;
+  /** `html`: also the clipboard's HTML where the browser gives it (asked only when it is needed: some browsers ask the person). */
+  readPaste(e: ClipboardEvent | null, html?: boolean): Promise<DocPaste>;
   /** A drawing copied here that the browser would not put on the clipboard is what Paste gives (readPaste gives it), not the older copy still there. */
   copyRefused?(): boolean;
   /** A name or SMILES as a drawing. */
@@ -202,9 +206,10 @@ export interface DocModeHost {
   /** The name put on tracked changes was changed (save settings). */
   reviewNameChanged?(): void;
   /** The documents open in tabs, by name (Review > Compare offers them). */
-  openDocuments?(): { name: string; t: DocText }[];
-  /** Choose a Word file and read it (not opened in a tab). */
-  pickDocument?(): Promise<{ name: string; t: DocText } | null>;
+  /** The documents open in tabs: `name` as the tab shows it (with its window's number), `file` the file's own name. */
+  openDocuments?(): { name: string; file?: string; t: DocText }[];
+  /** Choose a document file (Word, RTF, OpenDocument or old Word) and read it (not opened in a tab); what the reader had to say about it comes with it. */
+  pickDocument?(): Promise<{ name: string; t: DocText; warnings?: string[] } | null>;
   /** Show a document made here (Compare's result) in a new tab, unsaved. */
   showDocument?(t: DocText, name: string): void;
   /** The person's saved Quick Parts (Insert > Quick Parts), and saving them with the settings. */
@@ -217,12 +222,27 @@ export interface DocModeHost {
 
 export interface DocPaste {
   drawing?: Contents;
+  /** What the paste says about the drawing (a ChemDraw copy's element lists, read as plain labels or atoms). */
+  drawingNote?: string;
   /** The drawing is the last one copied here, read back: that copy's number (see DocHost.lastCopyStamp). */
   own?: number;
   picture?: { bytes: Uint8Array; mime: string };
   html?: string;
   text?: string;
 }
+
+/**
+ * What the fields copied in a box show: as numbered in the document's text, and those not in it (a
+ * header's or footer's page number or title) as the copied text shows them.
+ */
+function copiedFieldTexts(t: DocText, runs: TextRun[]): Map<number, string> {
+  const all = fieldTexts(t);
+  if (runs.some((r) => r.obj !== undefined && !all.has(r.obj))) for (const [k, v] of fieldTexts({ ...t, runs })) if (!all.has(k)) all.set(k, v);
+  return all;
+}
+
+/** The attribute that marks the HTML of a copy made in a header, note or text box as this window's copy (see clip.stamp). */
+const OWN_STAMP = 'data-chemweave-copy';
 
 /** Two clicks this close together are a double-click (Windows' own setting is 500 ms out of the box). */
 const DOUBLE_CLICK_MS = 500;
@@ -237,7 +257,7 @@ const ignored = leftAsWritten;
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Commands that, in a text box, work on its text (others leave the box first). */
-const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$)/;
+const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol$|doc-(align-|justify|bold|italic|underline|strike|small-caps|all-caps|sub|sup|formula|stereo-italic|raise-charges|highlight|bullets|numbering|indent|outdent)|case-|change-case$|clear-(char-)?formatting$|line-|font-|select-all$|undo$|redo$|zoom-|copy$|cut$|paste$|delete$|box-|find$|replace$|wrap-|para-tabs$|word-count$|(accept|reject)-change$|(next|prev)-change$)/;
 
 /**
  * The Header & Footer tab's commands, run while a header or footer is typed into: they work on
@@ -292,6 +312,36 @@ const OWN_KIND = 'chem-illustrator-document';
 
 /** Said when Keep Text Only meets a drawing with no text. */
 const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
+
+/**
+ * The figures and fields a header or footer, a note or a text box takes back when its own text is
+ * pasted into it again (the rest go in as the text they showed). A header or footer: what Insert
+ * puts there (pictures, structures, page numbers and other fields; no tables, text boxes, notes,
+ * lists, citations or equations). A note: its citations only (a Word file's notes bring them, and
+ * Save keeps them; a picture there would be left out of the Word file). A text box: what a pasted
+ * text box keeps (pictures, structures, equations and fields), not tables, text boxes, notes or lists.
+ */
+const LISTS_AND_BOXES = ['table', 'textbox', 'bib', 'toc', 'tof', 'index', 'toa', 'note'];
+const BOX_TAKES: Record<OwnBox, (kind: string) => boolean> = {
+  hf: (k) => !LISTS_AND_BOXES.includes(k) && k !== 'cite' && k !== 'math',
+  note: (k) => k === 'cite',
+  textbox: (k) => !LISTS_AND_BOXES.includes(k),
+};
+
+/**
+ * The target of a reference pasted with `ids` (its id in the copy → here): its pasted caption, or
+ * the caption it pointed to here when that was not copied. A compound number pasted as another
+ * mention of the number still here (pastedObjects makes it a reference to that number): that number.
+ * Pasted into a box (`placed`, the objects the box took): a caption copied but left out of the box
+ * points at nothing (-1), as one not copied from another document does.
+ */
+function pastedTarget(target: number, ids: Map<number, number>, objects: Record<number, DocObject>, placed?: Set<number>): number {
+  const id = ids.get(target);
+  if (id === undefined) return target;
+  const to = objects[id];
+  if (to?.kind === 'ref') return to.target;
+  return !placed || placed.has(id) ? id : -1;
+}
 
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
@@ -405,7 +455,7 @@ export class DocumentMode {
     return hits;
   }
   /** The last copy made here: pasting the same text back brings its figures and fields too (and the references its citations cite). */
-  private clip: (OwnCopy & { text: string }) | null = null;
+  private clip: (OwnCopy & { text: string; /** Copied in a box: the mark its HTML carries (OWN_STAMP). */ stamp?: string }) | null = null;
   /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
   private clipJson: string | null = null;
   /** The pixel size of a picture copied here on its own (it goes out as a PNG): pasted back, it is the copy above. */
@@ -548,6 +598,7 @@ export class DocumentMode {
       si: () => this.host.si?.() ?? null,
       reveal: () => this.host.revealSide?.(),
       stopBox: () => this.stopBox(),
+      cellAgain: () => this.cellAgain(),
     });
     this.siPanel = new DocSiPanel($('#msi-section'), $('#msi-body'), this.siUi, {
       file: () => this.file,
@@ -866,15 +917,15 @@ export class DocumentMode {
     switch (cmd) {
       case 'table-row-above': this.setTable(id, insertRow(t, r), 'Insert Row', { r, c }); break;
       case 'table-row-below': this.setTable(id, insertRow(t, r + rowSpanOf(t, r, c)), 'Insert Row', { r: r + rowSpanOf(t, r, c), c }); break;
-      case 'table-col-left': this.setTable(id, insertColumn(t, c), 'Insert Column', { r, c }); break;
-      case 'table-col-right': this.setTable(id, insertColumn(t, c + span), 'Insert Column', { r, c: c + span }); break;
+      case 'table-col-left': this.setTable(id, insertColumn(t, c, undefined, 'left'), 'Insert Column', { r, c }); break;
+      case 'table-col-right': this.setTable(id, insertColumn(t, c + span, undefined, 'left'), 'Insert Column', { r, c: c + span }); break;
       case 'table-del-row':
         if (t.rows.length <= 1) { this.tableCommand('table-delete'); return; }
         this.setTable(id, deleteRow(t, r), 'Delete Row', { r: Math.min(r, t.rows.length - 2), c });
         break;
       case 'table-del-col':
         if (t.cols.length <= 1) { this.tableCommand('table-delete'); return; }
-        this.setTable(id, deleteColumn(t, c), 'Delete Column', { r, c: Math.min(c, t.cols.length - 2) });
+        this.setTable(id, deleteColumn(t, c, 'left'), 'Delete Column', { r, c: Math.min(c, t.cols.length - 2) });
         break;
       case 'table-delete': {
         // a table inside a cell: out of the cell's text
@@ -1110,8 +1161,8 @@ export class DocumentMode {
     const tg = this.tableTarget();
     if (!tg) return;
     let t = tg.t;
-    if (this.file?.box?.cell) t = setColumnAlign(t, tg.c, a);
-    else for (let c = 0; c < t.cols.length; c++) t = setColumnAlign(t, c, a);
+    if (this.file?.box?.cell) t = setColumnAlign(t, tg.c, a, 'left');
+    else for (let c = 0; c < t.cols.length; c++) t = setColumnAlign(t, c, a, 'left');
     this.setTable(tg.id, t, 'Column Alignment');
   }
 
@@ -1741,8 +1792,10 @@ export class DocumentMode {
   /** A citation or bibliography picked on its own (a selection of just its character). */
   private pickedField<K extends 'cite' | 'bib' | 'toc' | 'tof' | 'index' | 'toa' | 'note'>(kind: K): { id: number; o: Extract<DocObject, { kind: K }> } | null {
     const f = this.file;
-    if (!f || f.ed.end - f.ed.start !== 1) return null;
-    const id = rt.sliceRuns(f.ed.t.runs, f.ed.start, f.ed.end)[0]?.obj;
+    // (in the table cell, note or header typed into, when one is: not the text's selection from before)
+    const ed = f?.textEd;
+    if (!f || !ed || ed.end - ed.start !== 1) return null;
+    const id = rt.sliceRuns(ed.t.runs, ed.start, ed.end)[0]?.obj;
     const o = id !== undefined ? f.t.objects[id] : undefined;
     return o?.kind === kind ? { id: id!, o: o as Extract<DocObject, { kind: K }> } : null;
   }
@@ -2262,6 +2315,39 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- clipboard
 
+  /**
+   * This window's own copy of what was copied (its figures, fields, citations and their references
+   * with it), kept here and put on the clipboard beside the text, so a paste here brings them back.
+   */
+  private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox): void {
+    const objects: Record<number, DocObject> = {};
+    // with the structures in any table's cells
+    const add = (id: number) => {
+      const o = f.t.objects[id];
+      if (!o || objects[id]) return;
+      objects[id] = o;
+      for (const x of innerObjects(o)) add(x);
+    };
+    for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
+    // citations bring the references they cite, so they work when pasted into another document
+    const cited = new Set(Object.values(objects).flatMap((o) => (o.kind === 'cite' ? o.refs : [])));
+    const references = (f.t.references ?? []).filter((r) => cited.has(r.id));
+    // (comments stay with the words they are on: a copy doesn't bring them)
+    const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
+    const from = this.docKey(f);
+    // (a chart's kept workbook is left off what goes on the clipboard, withoutBook, but kept in this
+    // window's copy: a chart cut and pasted back here is moved, and keeps the workbook its file came with,
+    // as a drawing's chart does, ownDrawing)
+    const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
+    // (copied in a header, note or text box: which, and the text its fields showed)
+    const all = box ? copiedFieldTexts(f.t, sel.runs) : null;
+    const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
+    const where = box ? { box } : {};
+    this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
+    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where });
+    try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
+  }
+
   private copy(e: ClipboardEvent, cut: boolean): void {
     e.preventDefault();
     const f = this.file;
@@ -2271,9 +2357,31 @@ export class DocumentMode {
       const ed = f.box.ed;
       if (ed.collapsed) return;
       // (as the markup view shows it, like the document's own text below)
-      const sel = shownOnly(ed.selected(), f.review);
-      e.clipboardData.setData('text/plain', richToPlain(sel));
-      e.clipboardData.setData('text/html', richToHtml(sel, { defaultSize: 11 }));
+      const picked = ed.selected();
+      const sel = shownOnly(picked, f.review);
+      // (other programs get the numbers a list shows here, copied from partway down too)
+      const shown = shownOnly({ runs: picked.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], picked.paras) }, f.review);
+      // (its fields as the text they show, its pictures left out, as the document's text is copied)
+      const texts = sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f.t, sel.runs) : null;
+      const asText = (r: TextRun): TextRun => (r.obj === undefined ? r : { ...r, obj: undefined, text: ((x) => (x === SEQ_HIDDEN_TEXT ? '' : x))(texts?.get(r.obj) ?? '') });
+      const flat = { runs: shown.runs.map(asText), paras: shown.paras };
+      const plain = richToPlain(flat);
+      e.clipboardData.setData('text/plain', plain);
+      const html = richToHtml(flat, { defaultSize: 11, ownParas: sel.paras });
+      // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
+      // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
+      if (texts) {
+        this.keepOwnCopy(f, sel, plain, e.clipboardData, this.boxKind(f)!);
+        // (marked in its HTML as this copy, so the ribbon's Paste, which has no own type to read,
+        // tells it from another copy of the same text, another window's logo say)
+        const stamp = Math.random().toString(36).slice(2, 12);
+        if (this.clip) this.clip.stamp = stamp;
+        e.clipboardData.setData('text/html', `<div ${OWN_STAMP}="${stamp}">${html}</div>`);
+      } else {
+        e.clipboardData.setData('text/html', html);
+        // (else no own copy: an older one, of the same words copied elsewhere, isn't what a paste of these means)
+        this.clip = null; this.clipJson = null;
+      }
       if (cut) ed.replaceSelection([], undefined, 'cut');
       return;
     }
@@ -2287,7 +2395,7 @@ export class DocumentMode {
       if (o.kind === 'drawing') {
         // (nothing drawn in it, so nothing is copied: and then nothing is cut, the figure with its frame and picture kept;
         // a copy leaves what was copied before, so Paste still gives that, not this blank figure)
-        if (emptyContents(o.contents)) { this.host.flash('There is nothing to copy.'); return; }
+        if (emptyContents(o.contents)) { this.host.flash(NOTHING_TO_COPY); return; }
         // kept here as the figure itself too: pasted back, it comes with its frame, picture and look
         const sel = ed.selected();
         const objects: Record<number, DocObject> = {};
@@ -2317,6 +2425,8 @@ export class DocumentMode {
     this.clipFigure = null;
     const sel = ed.selected();
     const shown = fieldTexts(f.t);
+    // (a caption number shown as nothing is nothing in other programs, not an invisible character)
+    for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
     // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
     const view = f.review;
     const seen = (runs: TextRun[]) => shownOnly({ runs, paras: [] }, view).runs;
@@ -2333,31 +2443,16 @@ export class DocumentMode {
     // fields show their text in other programs; figures are left out of plain text
     // (the paragraphs' styles fitted to what is left)
     const vis = shownOnly(sel, view);
-    const visible = vis.runs, visParas = vis.paras;
+    const visible = vis.runs, ownParas = vis.paras;
+    // (other programs get the numbers a list shows here, copied from partway down too)
+    const visParas = shownOnly({ runs: sel.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], sel.paras) }, view).paras;
     const plainRuns = visible.map((r) => (r.obj !== undefined ? { ...r, obj: undefined, text: shown.get(r.obj) ?? '' } : r));
     const plain = table ? tableTsv(table) : richToPlain({ runs: plainRuns, paras: visParas });
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
-    e.clipboardData.setData('text/html', table ? tableHtml(table) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t) : null; } }));
-    const objects: Record<number, DocObject> = {};
-    // with the structures in any table's cells
-    const add = (id: number) => {
-      const o = f.t.objects[id];
-      if (!o || objects[id]) return;
-      objects[id] = o;
-      for (const x of innerObjects(o)) add(x);
-    };
-    for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
-    // citations bring the references they cite, so they work when pasted into another document
-    const cited = new Set(Object.values(objects).flatMap((o) => (o.kind === 'cite' ? o.refs : [])));
-    const references = (f.t.references ?? []).filter((r) => cited.has(r.id));
-    // (comments stay with the words they are on: a copy doesn't bring them)
-    const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
-    const from = this.docKey(f);
-    this.clip = { text: plain, runs, paras: sel.paras, objects, references, from };
-    this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects, references, from });
-    try { e.clipboardData.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
+    e.clipboardData.setData('text/html', table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } }));
+    this.keepOwnCopy(f, sel, plain, e.clipboardData);
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
@@ -2408,6 +2503,15 @@ export class DocumentMode {
     return !got || cp.thumbs.some((t) => sameThumb(t, got));
   }
 
+  /**
+   * Is what the clipboard holds (its text, and its HTML when there is any) this window's last copy?
+   * A copy made in a box is known by the mark in its HTML; without HTML to look in, by its text.
+   */
+  private isClip(c: { text: string; stamp?: string }, text: string, html?: string): boolean {
+    if (c.stamp && html) return html.includes(`${OWN_STAMP}="${c.stamp}"`);
+    return text.replace(/\r\n?/g, '\n') === c.text;
+  }
+
   /** Paste (from the text field's paste event, or from a menu with null). */
   async paste(e: ClipboardEvent | null): Promise<void> {
     e?.preventDefault();
@@ -2423,19 +2527,31 @@ export class DocumentMode {
     if (!refused) try {
       const j = e?.clipboardData?.getData('application/x-' + OWN_KIND);
       // (written by another window, another program or a page: its text checked first)
-      if (j) own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));
+      // (this window's own copy: as it was made, with any chart's kept workbook, which its text leaves off)
+      if (j) own = j === this.clipJson ? this.clip ?? JSON.parse(j) : checkedOwn(JSON.parse(j));
     } catch { own = null; }
     const html = e?.clipboardData?.getData('text/html') ?? '';
     const text0 = e?.clipboardData?.getData('text/plain') ?? '';
-    if (!own && !refused && this.clip && text0 && text0.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
+    // (a copy made in a box is known by the mark in its HTML, when there is HTML: another copy of the same text is not it)
+    if (!own && !refused && this.clip && text0) own = this.isClip(this.clip, text0, html) ? this.clip : null;
     if (f.box && !f.box.cell) {
       // into a text box: text only (figures go in the page's text); from Paste ▾, as the clipboard has it
       // (after a drawing copied here that the browser would not take: that drawing is what Paste means,
       // and it has no text, so the older text still on the clipboard is not pasted into the text box)
       if (refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
       const box = f.box;
-      const read = e ? null : await this.host.readPaste(null);
-      if (f.box !== box) return;
+      const read = e ? null : await this.host.readPaste(null, !!this.clip?.stamp);
+      // (another document shown, or another box typed in, while the clipboard was read: nowhere)
+      if (this.file !== f || f.box !== box) return;
+      // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V
+      // finds it; a copy made in a box is known by the mark in its HTML, when the clipboard gives the
+      // HTML, as another copy of the same text is not this one)
+      if (!own && !e && !plain && this.clip && (read?.text || read?.html)) own = this.isClip(this.clip, read.text ?? '', read.html) ? this.clip : null;
+      // this window's own copy with figures or fields in it, copied in a box of this kind (a header's
+      // logo or page number cut): with them (copied in the text, it comes as its text, below, as
+      // a header takes no citation and a note no picture)
+      const kind = this.boxKind(f);
+      if (own && !plain && kind && own.box === kind && own.runs.some((r) => r.obj !== undefined)) { this.pasteOwnInBox(own, kind); return; }
       const h = plain ? '' : html || read?.html || '';
       const t = text0 || read?.text || '';
       const r = h ? htmlToRich(h) : null;
@@ -2451,7 +2567,7 @@ export class DocumentMode {
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
     // from a menu (no paste event): the clipboard's text is still what was copied here last
-    if (!e && !plain && !refused && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
+    if (!e && !plain && !refused && this.clip && got.text && this.isClip(this.clip, got.text, got.html)) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;
@@ -2472,6 +2588,7 @@ export class DocumentMode {
       // a pasted figure leaves the caret after it (as pasted text does), so typing doesn't replace it
       this.insertObject({ kind: 'drawing', contents: got.drawing }, 'Paste Structure');
       this.caretAfterPaste();
+      if (got.drawingNote) this.host.flash(got.drawingNote, 8000);
       return;
     }
     if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime); this.caretAfterPaste(); return; }
@@ -2523,6 +2640,67 @@ export class DocumentMode {
     ed.setCaret(ed.end, false);
   }
 
+  /** A header or footer, a note or a text box being typed into (not a table cell): which. */
+  private boxKind(f: DocFile): OwnBox | null {
+    const b = f.box;
+    if (!b || b.cell) return null;
+    return b.hf ? 'hf' : f.t.objects[b.id]?.kind === 'note' ? 'note' : 'textbox';
+  }
+
+  /**
+   * This window's own copy, made in a box of the same kind, pasted into the header, footer, note
+   * or text box typed into: its figures and fields with it, as far as such a box takes them
+   * (BOX_TAKES), the rest as the text they showed.
+   */
+  private pasteOwnInBox(own: OwnCopy, kind: OwnBox): void {
+    const f = this.file!;
+    const b = f.box!;
+    const { ids, objects: all } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
+    // (only the figures and fields placed join the document: none left over that nothing shows)
+    const objects = { ...f.t.objects };
+    const placed = new Set<number>();
+    const runs = own.runs.flatMap((r): TextRun[] => {
+      if (r.obj === undefined) return r.text.includes(OBJECT_CHAR) ? [] : [r];
+      const id = ids.get(r.obj);
+      const o = id === undefined ? undefined : all[id];
+      if (id !== undefined && o && BOX_TAKES[kind](o.kind)) { placed.add(id); return [{ ...r, obj: id }]; }
+      const text = own.shown?.[r.obj];
+      const { obj: _, ...rest } = r;
+      return text ? [{ ...rest, text }] : [];
+    });
+    for (const id of placed) {
+      const o = all[id];
+      objects[id] = o.kind === 'ref' ? { ...o, target: pastedTarget(o.target, ids, all, placed) } : o;
+    }
+    // (references for the citations placed only)
+    const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
+    const have = new Set((f.t.references ?? []).map((r) => r.id));
+    const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
+    const was = f.t;
+    f.ed.update({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, 'paste');
+    // (refused, in a protected document: nothing pasted, rather than text whose figures were never put in)
+    if (f.t === was) return;
+    // (the box's text joins the paste's step of Undo)
+    b.recorded = true;
+    b.ed.replace(b.ed.start, b.ed.end, rt.normalizeRuns(runs), own.paras.length > 1 ? own.paras : undefined, 'edit');
+    // a header's typing goes on in the same step, as after Insert; a note's or text box's starts
+    // again from here, so the paste is the document's step of Undo alone (not also one of the
+    // box's own, whose Undo would leave the figures behind and make a step over the paste)
+    if (!b.hf) this.boxAgain();
+  }
+
+  /** As cellAgain, for the note or text box typed into: its typing starts again from here. */
+  private boxAgain(): void {
+    const f = this.file;
+    const b = f?.box;
+    if (!f || !b || b.cell || b.hf) return;
+    const { id } = b;
+    const { start, end } = b.ed;
+    f.endBox();
+    if (!this.startBox(id)) return;
+    f.box?.ed.select(start, end);
+  }
+
   /** Paste text copied in a document here, with new ids for its figures and fields. */
   private pasteOwn(own: OwnCopy): void {
     const f = this.file!;
@@ -2531,11 +2709,7 @@ export class DocumentMode {
     const remap = (runs: TextRun[]) => runs.map((r) => (r.obj !== undefined ? { ...r, obj: ids.get(r.obj) } : r)).filter((r) => r.obj !== undefined || !r.text.includes(OBJECT_CHAR));
     for (const [, id] of ids) {
       const o = objects[id];
-      if (o.kind === 'ref' && ids.has(o.target)) {
-        // (a compound number pasted as another mention of the number still here: that number is the target)
-        const to = objects[ids.get(o.target)!];
-        objects[id] = { ...o, target: to?.kind === 'ref' ? to.target : ids.get(o.target)! };
-      }
+      if (o.kind === 'ref') objects[id] = { ...o, target: pastedTarget(o.target, ids, objects) };
       // the structures in a pasted table's cells are its own copies
       if (o.kind === 'table') objects[id] = { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map((cell) => ({ ...cell, runs: remap(cell.runs) }))) } };
       // and the citations in a pasted footnote
@@ -3001,7 +3175,8 @@ export class DocumentMode {
     const ed = this.ed;
     const here = ed.linkHere();
     const range = here && ed.collapsed ? here : { start: ed.start, end: ed.end };
-    const shown = ed.text.slice(range.start, range.end);
+    // (the link's text as it reads: text a tracked change deleted is left out, else the window shows old and new run together)
+    const shown = rt.plainText(shownOnly({ runs: rt.sliceRuns(ed.t.runs, range.start, range.end), paras: [] }, { mode: 'none' }).runs);
     const got = await askLink({
       text: /[\n\uFFFC]/.test(shown) ? null : shown, link: here?.link,
       places: docPlaces(f.t), placeTitle: 'Place in this document',
@@ -3017,7 +3192,8 @@ export class DocumentMode {
         link = placed.link;
         f.ed.update({ ...f.t, paras: placed.t.paras }, 'Bookmark');
       }
-      ed.setLink(link, got.text);
+      // (the text left as it read: only the address changes, the text and its tracked changes kept)
+      ed.setLink(link, got.text === shown ? undefined : got.text);
     });
   }
 
@@ -4915,7 +5091,10 @@ export class DocumentMode {
     if (!f) return;
     const sec = this.section();
     if (!sec.hf.bodies) { this.host.flash('This section\'s header and footer are plain text already.'); return; }
-    this.setSection((now) => { const { bodies: _b, ...hf } = now.hf; return { hf }; }, 'Plain Header and Footer');
+    // (the text typed into each is kept: only pictures, tables and formatting are taken out)
+    const hf = plainHf(sec.hf, f.t, Math.max(36, sec.page.w - sec.page.left - sec.page.right));
+    if (!hf) { this.host.flash('The header and footer were left as they are: as plain text (one line of left, center and right text) they would lose a second line, text after the page number, a second page number, a page number on the first or even pages in another place than on the others, or a field that changes (a date or time, the number of pages, a page reference, Above or Below, Bookmark Text, File Name, or another Word field such as a running title). Take those out first, or type the text in their place.', 9000); return; }
+    this.setSection({ hf }, 'Plain Header and Footer');
   }
 
   /** Layout > Hyphenation > Hyphenation Options: on or off, the hyphenation zone, how many hyphens in a row, and words in capitals. */
@@ -5358,7 +5537,16 @@ export class DocumentMode {
     if (!look.on) return;
     const k = px * (window.devicePixelRatio || 1);
     const img = traceImage(fp.picture.src, fp.picture.crop, look, fp.at.w * k, fp.at.h * k, again);
-    if (img) ctx.drawImage(img, fp.at.x, fp.at.y, fp.at.w, fp.at.h);
+    if (!img) return;
+    // turned and flipped as the picture was shown, about its middle, as the structures were (turnedLike)
+    const pic = fp.picture;
+    if (!pic.rot && !pic.flipH && !pic.flipV) { ctx.drawImage(img, fp.at.x, fp.at.y, fp.at.w, fp.at.h); return; }
+    ctx.save();
+    ctx.translate(fp.at.x + fp.at.w / 2, fp.at.y + fp.at.h / 2);
+    ctx.rotate(((pic.rot ?? 0) * Math.PI) / 180);
+    ctx.scale(pic.flipH ? -1 : 1, pic.flipV ? -1 : 1);
+    ctx.drawImage(img, -fp.at.w / 2, -fp.at.h / 2, fp.at.w, fp.at.h);
+    ctx.restore();
   }
 
   /** Review > Original Pictures: the pictures kept with figures shown beside them always, only while the figure is drawn in, or never. */
@@ -5746,7 +5934,7 @@ export class DocumentMode {
     if (!refs || this.file !== f) return;
     if (cur && f.t.objects[cur.id]?.kind === 'cite') {
       ed.update({ ...f.t, objects: { ...f.t.objects, [cur.id]: { kind: 'cite', refs } } } as DocText, 'Edit Citation');
-      ed.setCaret(ed.end);
+      f.textEd.setCaret(f.textEd.end);
       return;
     }
     // (the text typed in: the table cell's, when it is being typed in)
@@ -6108,7 +6296,7 @@ export class DocumentMode {
     const others = open.filter((d) => d.t !== f.t);
     const FILE = '__file';
     const choices = [here, ...others].map((d, i) => ({ value: String(i), label: d.name }));
-    choices.push({ value: FILE, label: 'Choose a Word file…' });
+    choices.push({ value: FILE, label: 'Choose a Document File…' });
     const got = await ask(combine ? 'Combine Documents' : 'Compare Documents', [
       { name: 'a', label: 'Original document', value: '0', options: choices },
       { name: 'b', label: 'Revised document', value: others.length ? '1' : FILE, options: choices },
@@ -6127,12 +6315,13 @@ export class DocumentMode {
     if (!a) return;
     const b = await take(got.b);
     if (!b) return;
+    // (what reading a chosen file left out, such as pictures, comes after the result: both go in the one status line)
+    const readNotes = [a, b].map((d) => ({ name: d.name, warnings: (d as { warnings?: string[] }).warnings }));
     if (a.t === b.t) { this.host.flash('Choose two different documents to compare.'); return; }
     const opts = { author: got.who.trim() || 'Revised', level: got.level === 'char' ? 'char' as const : 'word' as const };
     const { doc, changes } = combine ? combineDocuments(a.t, b.t, opts) : compareDocuments(a.t, b.t, opts);
-    const stem = (n: string) => n.replace(/\.docx$/i, '');
-    this.host.showDocument?.(doc, combine ? `Combined ${stem(a.name)}` : `Compared ${stem(b.name)}`);
-    this.host.flash(changes ? `${changes} change${changes === 1 ? '' : 's'} found. Go through them with Review ▸ Next, Accept and Reject.` : 'The documents read the same: no changes found.', 7000);
+    this.host.showDocument?.(doc, compareTitle(combine, a, b));
+    this.host.flash(compareMessage(changes, readNotes), readNotes.some((d) => d.warnings?.length) ? 12000 : 7000);
   }
 
   /** The name put on your changes (kept in your settings). */
@@ -6815,14 +7004,50 @@ export class DocumentMode {
   private words: { f: DocFile; t: DocText; view: ReviewView; text: string; n: number } | null = null;
   private wordTimer = 0;
 
+  /** The words of the selection last counted, so a caret or view change that keeps it isn't counted again. */
+  private pickedCount: { t: unknown; start: number; end: number; view: ReviewView; n: number | null } | null = null;
+  private pickedTimer = 0;
+
+  /**
+   * The number of words in the selected text (in the body, a text box, a note or a table cell), or
+   * null with nothing selected, a figure picked, or text selected in a header or footer (whose words
+   * the document's count leaves out). Counted as Review ▸ Word Count counts a selection. A long
+   * selection is counted once the selecting stops, as the document's words are.
+   */
+  private pickedWords(f: DocFile): number | null {
+    const ed = f.textEd;
+    if (ed.collapsed || f.box?.hf) return null;
+    const { start, end } = ed, t = ed.t, view = f.review;
+    const p = this.pickedCount;
+    if (p && p.t === t && p.start === start && p.end === end && p.view === view) return p.n;
+    const work = (): number | null => {
+      const text = rangeText({ runs: t.runs, objects: f.t.objects }, [start, end], view);
+      // a figure picked (a selection of the figure alone) is not a selection of words
+      const n = text.split(OBJECT_CHAR).join('') ? countText(text).words : null;
+      // (kept when null too: a long selection of only figures or hidden text is not counted over and over)
+      this.pickedCount = { t, start, end, view, n };
+      return n;
+    };
+    clearTimeout(this.pickedTimer);
+    if (end - start < 20000) return work();
+    this.pickedTimer = window.setTimeout(() => {
+      if (this.file !== f || typeof document === 'undefined') return;
+      work();
+      this.updateStatus();
+    }, 150);
+    // (meanwhile the last count, while a selection is being dragged longer or shorter)
+    return p?.t === t ? p.n : null;
+  }
+
   /** The status bar: the page the caret is on, and the words. */
   private updateStatus(): void {
     const f = this.file;
     const status = document.querySelector<HTMLElement>('#doc-status');
     if (!f || !status) return;
-    // the text as the markup view shows it (deleted text left out in Simple Markup and No Markup, as Word Count does)
-    const shown = (): string => f.t.runs.map((r) => (goneInView(r, f.review) ? '' : r.text)).join('');
-    const count = (t: string) => t.split(/[\s￼]+/).filter((w) => /\p{L}|\p{N}/u.test(w)).length;
+    // the text as Review ▸ Word Count counts it: tables, text boxes and notes in; deleted text left
+    // out in Simple Markup and No Markup
+    const shown = (): string => documentText(f.t, true, f.review);
+    const count = (t: string) => countText(t).words;
     const w = this.words;
     if (w?.f !== f) { const text = shown(); this.words = { f, t: f.t, view: f.review, text, n: count(text) }; }
     else if (w.t !== f.t || w.view !== f.review) {
@@ -6846,7 +7071,9 @@ export class DocumentMode {
     const boxPage = !b ? undefined : b.hf ? b.hf.page : b.cell ? lay.tables.get(b.id)?.rows[b.cell.r]?.page : lay.notes.get(b.id)?.page ?? lay.objects.find((o) => o.id === b.id)?.page;
     const page = boxPage ?? lay.pages.findIndex((p) => c.line >= p.first && c.line < p.end);
     const words = this.words!.n;
-    const wordCount = `${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
+    // text selected (in the body, a text box, a note or a table cell): "12 of 340 words", as Word's status bar
+    const picked = this.pickedWords(f);
+    const wordCount = picked === null ? `${words.toLocaleString()} word${words === 1 ? '' : 's'}` : `${picked.toLocaleString()} of ${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
     // the views without pages have no page numbers to show
     const where = lay.pages.some((p) => p.section > 0) ? `  ·  Section ${(lay.pages[page]?.section ?? 0) + 1}` : '';
     status.textContent = continuous(f.view.kind) ? `${VIEW_LABEL[f.view.kind]}  ·  ${wordCount}` : `Page ${page + 1} of ${lay.pages.length}${where}  ·  ${wordCount}`;

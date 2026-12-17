@@ -165,8 +165,9 @@ export function parseSymop(text: string): [M3, V3] {
   const rot: M3 = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
   const trans: V3 = [0, 0, 0];
   parts.forEach((part, row) => {
-    // (each part only terms such as -x, +1/2, 2*y or x-y: "foo" is no operation, not a row of zeros)
-    if (!/^[+-]?(?:[\d./]+\*?[xyz]?|[xyz])(?:[+-](?:[\d./]+\*?[xyz]?|[xyz]))*$/.test(part.replace(/\s+/g, ''))) throw new CrystalError(`The symmetry operation “${text}” could not be read.`);
+    // (each part only terms such as -x, +1/2, 2*y or x-y: "foo" is no operation, not a row of zeros;
+    // a number is a decimal or one fraction, so 1/2/3 is no number rather than read as 1/2)
+    if (!/^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:\/(?:\d+(?:\.\d*)?|\.\d+))?\*?[xyz]?|[xyz])(?:[+-](?:(?:\d+(?:\.\d*)?|\.\d+)(?:\/(?:\d+(?:\.\d*)?|\.\d+))?\*?[xyz]?|[xyz]))*$/.test(part.replace(/\s+/g, ''))) throw new CrystalError(`The symmetry operation “${text}” could not be read.`);
     for (const m of part.replace(/\s+/g, '').matchAll(/([+-]?)([\d./]*)\*?([xyz]?)/g)) {
       const [, sign, coef, v] = m;
       if (!coef && !v) continue;
@@ -306,6 +307,14 @@ export function structureFromCif(block: CifBlock): Structure {
  * top of each other that a formula would count in full. The sites are given back so the figure can say
  * which they are (review of PR #1074).
  */
+/**
+ * The atom that stands for a site shared by several elements: the one with the largest share, the
+ * first listed on a tie (as the figure draws the site, and as the molecule's formula counts it).
+ */
+export function siteMain<T>(site: readonly T[], share: (a: T) => number): T {
+  return site.reduce((m, a) => (share(a) > share(m) ? a : m), site[0]);
+}
+
 function oneAtomPerSite(atoms: XAtomSite[]): { kept: XAtomSite[]; shared: SharedSite[] } {
   const at = (a: XAtomSite) => `${a.part}|${a.frac.map((v) => Math.round((v - Math.floor(v + 1e-6)) * 2000) % 2000).join(',')}`;
   const bySite = new Map<string, XAtomSite[]>();
@@ -314,7 +323,7 @@ function oneAtomPerSite(atoms: XAtomSite[]): { kept: XAtomSite[]; shared: Shared
   const shared: SharedSite[] = [];
   for (const l of bySite.values()) {
     if (new Set(l.map((a) => a.element)).size < 2) continue;
-    const main = l.reduce((m, a) => (a.occupancy > m.occupancy ? a : m), l[0]);
+    const main = siteMain(l, (a) => a.occupancy);
     for (const a of l) if (a !== main) drop.add(a);
     shared.push({ label: main.label, shares: l.map((a) => ({ element: a.element, occupancy: a.occupancy })) });
   }

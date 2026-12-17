@@ -4,10 +4,14 @@
 // and Arabic's joined letters for a PDF, whose fonts draw each character as it is given (the
 // screen's canvas joins them itself).
 
-/** A character written right to left: Hebrew, Arabic, Syriac, Thaana, N'Ko and their presentation forms (not digits: Arabic-Indic digits read left to right). */
+/**
+ * A character written right to left: Hebrew, Arabic, Syriac, Thaana, N'Ko and their presentation forms (not digits:
+ * Arabic-Indic digits read left to right; nor the Arabic decimal and thousands separators, U+066B and U+066C, which
+ * go with them).
+ */
 export function isRtlChar(ch: string): boolean {
   const c = ch.codePointAt(0)!;
-  if (/\p{Nd}/u.test(ch)) return false;
+  if (/\p{Nd}/u.test(ch) || c === 0x066b || c === 0x066c) return false;
   return (c >= 0x0590 && c <= 0x08ff) || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfefe) || (c >= 0x10800 && c <= 0x10fff) || (c >= 0x1e800 && c <= 0x1efff);
 }
 
@@ -29,18 +33,19 @@ export function dirOf(ch: string): Dir {
   return /\p{L}/u.test(ch) ? 'L' : 'N';
 }
 
-/** Separators inside a number (12.5, 1,000, 3:45) and signs that go with one (50 %, $5). */
-const CS = /^[.,:\/ ]$/, ET = /^[%‰‱°+\-#$¢£¥€٪]$/;
+/** Separators inside a number (12.5, 1,000, 3:45, and Arabic's ١٢٫٥ and ١٬٢٠٠) and signs that go with one (50 %, $5). */
+const CS = /^[.,:\/ ٫٬]$/, ET = /^[%‰‱°+\-#$¢£¥€٪]$/;
 
 /** Each character's direction, with a number's separators and signs taken into it (the algorithm's rules W4 and W5). */
 function classes(chars: readonly string[]): Dir[] {
   const d = chars.map(dirOf);
   for (let i = 1; i + 1 < d.length; i++) if (d[i] === 'N' && CS.test(chars[i]) && d[i - 1] === 'EN' && d[i + 1] === 'EN') d[i] = 'EN';
-  for (let i = 0; i < d.length; i++) {
-    if (d[i] !== 'N' || !ET.test(chars[i])) continue;
+  // (each run of signs looked at once: a long run is not scanned again for each of its signs)
+  for (let i = 0; i < d.length;) {
+    if (d[i] !== 'N' || !ET.test(chars[i])) { i++; continue; }
     let j = i; while (j < d.length && d[j] === 'N' && ET.test(chars[j])) j++;
-    let k = i; while (k >= 0 && d[k] === 'N' && ET.test(chars[k])) k--;
-    if ((j < d.length && d[j] === 'EN') || (k >= 0 && d[k] === 'EN')) d[i] = 'EN';
+    if ((j < d.length && d[j] === 'EN') || (i > 0 && d[i - 1] === 'EN')) for (let k = i; k < j; k++) d[k] = 'EN';
+    i = j;
   }
   return d;
 }
@@ -90,14 +95,16 @@ function levelsOf(dirs: readonly (Dir | 'B' | null)[], rtl: boolean): number[] {
   }
   // N1 and N2: neutrals take their sides' direction where both agree (digits counting as right to left), else the paragraph's
   const side = (x: Dir | 'B'): 'L' | 'R' | null => (x === 'L' ? 'L' : x === 'R' || x === 'EN' ? 'R' : x === 'B' ? (rtl ? 'R' : 'L') : null);
+  // (each neutral's nearest side before and after it, found in one pass each way: a long run of spaces or punctuation is
+  // not scanned again for each of its characters)
+  const para: 'L' | 'R' = rtl ? 'R' : 'L';
+  const before: ('L' | 'R')[] = new Array(n), after: ('L' | 'R')[] = new Array(n);
+  for (let i = 0, p: 'L' | 'R' = para; i < n; i++) { before[i] = p; p = side(d[i]) ?? p; }
+  for (let i = n - 1, q: 'L' | 'R' = para; i >= 0; i--) { after[i] = q; q = side(d[i]) ?? q; }
   const res: ('L' | 'R' | 'EN')[] = d.map((x, i) => {
-    if (x === 'B') return rtl ? 'R' : 'L';
+    if (x === 'B') return para;
     if (x !== 'N') return x as 'L' | 'R' | 'EN';
-    let p: 'L' | 'R' | null = null, q: 'L' | 'R' | null = null;
-    for (let k = i - 1; k >= 0 && p === null; k--) p = side(d[k]);
-    for (let k = i + 1; k < n && q === null; k++) q = side(d[k]);
-    p ??= rtl ? 'R' : 'L'; q ??= rtl ? 'R' : 'L';
-    return p === q ? p : rtl ? 'R' : 'L';
+    return before[i] === after[i] ? before[i] : para;
   });
   // I1 and I2
   return res.map((x) => (rtl ? (x === 'R' ? 1 : 2) : (x === 'R' ? 1 : x === 'EN' ? 2 : 0)));
@@ -118,7 +125,10 @@ export function visualOrder(dirs: readonly (Dir | 'B' | null)[], rtl: boolean): 
 function byLevels(levels: readonly number[]): number[] {
   const n = levels.length;
   const order = Array.from({ length: n }, (_, i) => i);
-  for (let lv = Math.max(0, ...levels); lv >= 1; lv--) {
+  // (the highest level by a loop: Math.max(...levels) spreads every level as an argument, too many for a long text)
+  let top = 0;
+  for (const l of levels) if (l > top) top = l;
+  for (let lv = top; lv >= 1; lv--) {
     for (let i = 0; i < n;) {
       if (levels[order[i]] < lv) { i++; continue; }
       let j = i;

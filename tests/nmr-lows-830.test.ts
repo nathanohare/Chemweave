@@ -400,13 +400,13 @@ describe('Energy diagrams ▸ Gaussian and ORCA logs', () => {
     const r = readQmOutput(log, 'x.log')!;
     expect(r.free).toBeNull();
     expect(r.note).toMatch(/Job 1 of the log is on another molecule/);
-    // the same molecule in both jobs (moved a little): the frequency job's free energy is used
+    // the same molecule in both jobs (moved a little): the frequency job's thermal correction is used (G − E added to the single point)
     const moved = ETHANOL.map(([z, x, y, w]) => [z, x + 0.02, y, w] as [number, number, number, number]);
     const same = [
       gJob('#p opt freq b3lyp/6-31g(d)', [...orientation(ETHANOL), ' SCF Done:  E(RB3LYP) =  -155.0000000     A.U. after    9 cycles', ...thermal], true),
       gJob('#p b3lyp/6-311+g(d,p) geom=check', [...orientation(moved), ' SCF Done:  E(RB3LYP) =  -155.0500000     A.U. after    9 cycles']),
     ].join('\n');
-    expect(readQmOutput(same, 'x.log')!.free).toBeCloseTo(-154.93, 6);
+    expect(readQmOutput(same, 'x.log')!.free).toBeCloseTo(-155.05 + (-154.93 - -155.0), 6);
   });
 
   // a benzene ring (C–C 1.39 Å) with C–H 1.09 and C–F 1.35 Å outward (textbook bond lengths), F on
@@ -436,7 +436,7 @@ describe('Energy diagrams ▸ Gaussian and ORCA logs', () => {
       gJob('#p b3lyp/6-311+g(d,p) geom=check', [...orientation(ts(2.21)), sp]),
     ].join('\n');
     const r = readQmOutput(log, 'x.log')!;
-    expect(r.free).toBeCloseTo(-429.93, 6);
+    expect(r.free).toBeCloseTo(-430.05 + (-429.93 - -430.0), 6);
     expect(r.note ?? '').not.toMatch(/another molecule/);
   });
   it('a broken last job of a log that stopped early does not make the good jobs another molecule; most jobs choose the bonds', () => {
@@ -458,7 +458,7 @@ describe('Energy diagrams ▸ Gaussian and ORCA logs', () => {
     ].join('\n');
     const m = readQmOutput(most, 'x.log')!;
     expect(m.scf).toBeCloseTo(-155.05, 6);
-    expect(m.free).toBeCloseTo(-154.93, 6);
+    expect(m.free).toBeCloseTo(-155.05 + (-154.93 - -155.0), 6);
     expect(m.note).toMatch(/Job 3 of the log is on another molecule/);
   });
 
@@ -732,7 +732,7 @@ describe('SI Project', () => {
       { nucleus: '1H', text: '' },
       { nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H)' },
     ]);
-    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'CDCl3']);
+    expect(nmrConditions(c, '1H')).toEqual(['400 MHz', 'CDCl₃']);
     expect(nmrConditions(compound([{ nucleus: '1H', text: '' }]), '1H')).toEqual(['', '']);
   });
 });

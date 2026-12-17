@@ -5,7 +5,7 @@
 import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import type { Deck } from '../deck/deck';
-import { citeCounts, citationWarning, citeSuper, fieldOrder, withCitesRaised, type Reference } from '../document/references';
+import { citeCounts, citationWarning, citeSuper, fieldOrder, forgetShownText, withCitesRaised, type Reference } from '../document/references';
 import { citeFormat } from '../document/cite-styles';
 import type { RefHolder } from './references-dialog';
 
@@ -16,7 +16,8 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
   return {
     key, name, kind: 'Document',
     refs: () => file.t.references ?? [],
-    setRefs: (label, refs) => { file.ed.update({ ...file.t, references: refs } as DocText, label); changed(); },
+    // (a reference made another paper, or its details changed, no longer shows the manager's kept text of it: same undo step)
+    setRefs: (label, refs) => { file.ed.update({ ...forgetShownText(file.t, refs), references: refs } as DocText, label); changed(); },
     citeStyle: () => file.t.citeStyle,
     citeOptions: () => file.t.citeOptions,
     // citations go up into superscript or down onto the line as the style has them
@@ -38,7 +39,7 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     warning: () => citationWarning(file.t),
     manager: {
       get: () => file.t.citeManager,
-      set: (app) => { file.ed.update({ ...file.t, citeManager: app } as DocText, 'Save Citations for'); changed(); },
+      set: (app) => { file.ed.update({ ...file.t, citeManager: app } as DocText, 'Citation Manager'); changed(); },
     },
   };
 }

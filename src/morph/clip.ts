@@ -225,6 +225,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   };
   const atomsOf = (g: Item[]) => g.flatMap((it) => it.atoms);
   const shares = (x: number[], y: number[]) => { const ys = new Set(y); return x.some((a) => ys.has(a)); };
+  const within = (x: number[], y: number[]) => { const ys = new Set(y); return x.length > 0 && x.every((a) => ys.has(a)); };
   const same = (x: Item[], y: Item[]) => { const a = atomsOf(x), b = atomsOf(y); return a.length === b.length && a.every((v) => b.includes(v)); };
   const done = () => {
     const out: Plan = { groups: groups.map(atomsOf), arrows, kinds, poses: groups.map((g) => (g.length === 1 ? guides.get(g[0].ref) ?? null : null)) };
@@ -259,21 +260,33 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     let pending: number | null = null;
     // the first step of a reaction of its own, after another chain ended
     let fresh = false;
+    // the last step's products were all shown, with a by-product the next step doesn't take
+    let spare = false;
     while (cur !== null && !seen.has(cur)) {
       seen.add(cur);
       const s = steps[cur];
       if (!groups.length) s.r.forEach((g) => add(g, 'turn', null));
       else {
-        const at = s.r.findIndex((g) => same(g, groups[groups.length - 1]));
-        if (at < 0) add(s.r[0], fresh ? 'next' : 'morph', pending);
+        const last = groups[groups.length - 1];
+        const at = s.r.findIndex((g) => same(g, last));
+        // (the last step's products already on screen hold this starting material, with a by-product beside it:
+        // not added again, so this step morphs on from them and the by-product goes as it does)
+        const shown = at < 0 && !fresh && pending === null && within(atomsOf(s.r[0]), atomsOf(last));
+        // (one that also holds a new reagent, A -> B + C then B + E -> F: C doesn't become E, so B + C fade to
+        // B + E, as for a reaction of its own, and the step's arrow then turns them into F)
+        if (at < 0 && !shown) add(s.r[0], fresh || (spare && shares(atomsOf(s.r[0]), atomsOf(last))) ? 'next' : 'morph', pending);
         s.r.slice(at < 0 ? 1 : at + 1).forEach((g) => add(g, 'turn', null));
       }
       pending = null;
       fresh = false;
+      spare = false;
       let nxt: number | null = null;
       const prod = s.p.flatMap(atomsOf);
       for (let k = 0; k < steps.length; k++) if (!seen.has(k) && steps[k].r.some((g) => shares(atomsOf(g), prod))) { nxt = k; break; }
-      if (nxt === null || s.p.length > 1) s.p.forEach((g, i) => add(g, i ? 'turn' : 'morph', i ? null : s.arrow));
+      // (the products wait for the next step's starting materials only when those hold all of them: the
+      // product with a new reagent; a by-product the next step doesn't take, A -> B + C then B -> D, is shown)
+      spare = nxt !== null && s.p.length === 1 && !within(prod, steps[nxt].r.flatMap(atomsOf));
+      if (nxt === null || s.p.length > 1 || spare) s.p.forEach((g, i) => add(g, i ? 'turn' : 'morph', i ? null : s.arrow));
       else pending = s.arrow;
       if (nxt === null) {
         // a reaction of its own after the chain ends (sharing no structure with it): its chain
@@ -412,6 +425,12 @@ export interface Step {
   /** For a turn measured in 3-D, what it was measured from, so a new pairing can measure it again. */
   solid?: SolidFrom;
   error?: string;
+  /** `error` says what leftOut left out of the saved pairing, and some of the saved pairs, shifts or slides were used: the step is not paired wholly automatically. */
+  kept?: boolean;
+  /** `kept`, and the saved pairing is "your pairs only" (exact): the atoms it does not name stay unpaired, not paired automatically. */
+  keptExact?: boolean;
+  /** `error` says why the rotation could not be measured in 3-D (a solid turn was tried), so the atoms are carried across the page instead. */
+  flat?: boolean;
 }
 
 /** The second drawing of a turn step as drawn (before it is laid over the first), and the 3-D poses above the two, if any. */
@@ -485,7 +504,16 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     const morph = morphs ? morphs[i] : savedMorph(doc, plan, i);
     const cfg = configOf(morph, A, Bdrawn);
     // (an atom deleted since is left out quietly; one of the drawing in the wrong structure is said)
-    let error = leftOut(morph, A, Bdrawn, (id) => doc.atoms.has(id));
+    const stray = leftOut(morph, A, Bdrawn, (id) => doc.atoms.has(id));
+    let error = stray;
+    // (the rest of the saved pairing is kept only when some pair, shift or slide of it survived: a lone stray entry leaves nothing)
+    const usable = !!(cfg.pairs?.length || cfg.shifts?.length || cfg.slides?.length);
+    const keptNote = (e: string | undefined) => (e && e === stray && usable ? { kept: true, ...(cfg.exact ? { keptExact: true } : {}) } : {});
+    // (a 3-D turn reads only the saved pairs, not shifts or slides: it kept the pairing only when a pair survived)
+    const keptTurn = (e: string | undefined) => (e && e === stray && cfg.pairs?.length ? { kept: true, ...(cfg.exact ? { keptExact: true } : {}) } : {});
+    let flat = false;
+    // (what a turn step was tried from, kept even when the first fit fails, so Edit Pairing can measure it again with other pairs)
+    let tried: SolidFrom | undefined;
     if (kind === 'turn') {
       // the same molecule redrawn: turned in 3-D when poses say how (or the drawings carry their own
       // coordinates), else carried atom for atom from one drawing to the other
@@ -494,19 +522,23 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       if (solid) {
         try {
           const from: SolidFrom = { Bdrawn, SA, SB };
+          tried = from;
           const { B, map, opt, turn } = solidTurn(A, from, cfg);
-          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}) });
+          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}), ...keptTurn(error) });
           prev = B;
           continue;
         } catch (e) {
           error = (e as Error).message;
+          flat = true;
         }
       }
     }
     if (kind === 'next') {
       // another reaction: nothing pairs, so the one fades out and the other in where it stood
       const map: Mapping = { nmap: new Map(), bmap: new Map(), shifts: new Map(), slides: [] };
-      const B = align(A, Bdrawn, map);
+      // (a structure in both, a product the next reaction takes, stays where it is: the scenes lined up on it)
+      const both = new Map([...A.nodes.keys()].filter((k) => Bdrawn.nodes.has(k)).map((k) => [k, k] as const));
+      const B = align(A, Bdrawn, { ...map, nmap: both });
       out.push({ A, B, map, opt: {}, swaps: new Map(), arrow, kind });
       prev = B;
       continue;
@@ -517,6 +549,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     } catch (e) {
       // a saved pairing that no longer fits the drawing: say so, and animate the automatic one
       error = (e as Error).message;
+      flat = false;
       map = resolve({}, A, Bdrawn, kind === 'turn');
     }
     const B = align(A, Bdrawn, map);
@@ -527,11 +560,15 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null,
       flip: reflectionAxis(A, B, map.nmap),
     };
-    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error });
+    out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...keptNote(error), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });
     prev = B;
   }
   return out;
 }
+
+/** The sentence a step's window row gives when part of its saved pairing was left out and the rest is kept. */
+export const keptText = (s: Pick<Step, 'error' | 'keptExact'>): string =>
+  `${s.error} The rest of the saved pairing is kept, and ${s.keptExact ? 'the other atoms stay unpaired' : 'the other atoms are paired automatically'}.`;
 
 /** What each step does (for the pairing editor and the tests). */
 export const stepSummary = (s: Step): StepSummary => summary(s.A, s.B, s.map, s.opt.kekule?.[0]);

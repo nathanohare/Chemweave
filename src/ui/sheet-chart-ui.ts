@@ -8,15 +8,16 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
-import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, parseCellRef, type Range } from '../sheet/refs';
+import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, rangesOverlap, type Range } from '../sheet/refs';
+import { cellHoldsContent } from '../sheet/cell-holds';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
+  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
-import { chartCanvas, chartItems, chartFits, markupRuns } from '../render/chart-draw';
+import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked, stackedLines } from '../render/chart-draw';
 import { itemsToSvg } from '../render/svg';
 import { copyPictureItems, copySvg } from '../io/clipboard';
 import { saveFileDialog, writeFile, PICTURE, SVG } from '../io/files';
@@ -135,17 +136,18 @@ export class SheetCharts {
     popupMenu(x, y, [
       ...KINDS.map((k) => [`${c.kind === k ? '✓ ' : ''}${CHART_NAMES[k]}`, () => this.setKind(k)] as MenuItem),
       null,
-      [`${c.stacked ? '✓ ' : ''}Stacked (columns, bars, areas)`, () => this.patch((x2) => ({ ...x2, stacked: !x2.stacked || undefined }), 'Stacked'), c.kind === 'column' || c.kind === 'bar' || c.kind === 'area'],
+      [`${c.stacked && !c.percent ? '✓ ' : ''}Stacked (columns, bars, areas)`, () => this.patch((x2) => stackedChoice(x2, 'stacked'), 'Stacked'), canStack(c.kind) || stackedLines(c)],
+      [`${c.stacked && c.percent ? '✓ ' : ''}100% Stacked (columns, bars, areas)`, () => this.patch((x2) => stackedChoice(x2, 'percent'), '100% Stacked'), canStack(c.kind) || stackedLines(c)],
     ]);
   }
 
   setKind(k: ChartKind): void {
     this.patch((c) => {
-      const out: Chart = { ...c, kind: k };
+      const out = withKind(c, k);
       if (k === 'pie' && c.legend === 'none') out.legend = 'right';
       if (k !== 'pie' && c.kind === 'pie' && c.series.length === 1) out.legend = 'none';
       // (a pie has no axes, so its grid setting is left as it was and comes back with the next kind)
-      out.y = { ...c.y, grid: c.y.grid ?? true };
+      out.y = { ...out.y, grid: out.y.grid ?? true };
       return out;
     }, 'Chart Type');
   }
@@ -363,11 +365,13 @@ export class SheetCharts {
   /** Put SLOPE, INTERCEPT and RSQ formulas for a series' straight line into cells, so they follow the data. */
   async fitToCells(i: number): Promise<void> {
     const c = this.chart;
-    if (!c) return;
+    const wb = this.view.wb;
+    const sheet = this.view.sheet;
+    if (!c || !wb || !sheet) return;
     const s = c.series[i];
     if (unionParts(s.y) || unionParts(s.x)) { this.host.flash('Fitted Line in Cells needs the series\' values and labels each in one block of cells.'); return; }
-    const yr = readRef(this.view.wb!, s.y, this.sheet);
-    const xr = s.x ? readRef(this.view.wb!, s.x, this.sheet) : null;
+    const yr = readRef(wb, s.y, sheet);
+    const xr = s.x ? readRef(wb, s.x, sheet) : null;
     if (!yr) return;
     const at = { r: Math.min(yr.range.r2 + 2, MAX_ROWS - 4), c: Math.min(xr && xr.sheet === yr.sheet ? xr.range.c1 : yr.range.c1, MAX_COLS - 2) };
     // as in Excel, the chart leaves out hidden rows and columns (unless it shows them) but SLOPE and the others don't
@@ -378,7 +382,7 @@ export class SheetCharts {
       note: 'Writes Slope, Intercept and R² with formulas (SLOPE, INTERCEPT, RSQ) that follow the data, and the standard error of y (STEYX).' + hiddenNote,
     });
     const ref = got ? parseCellRef(got.at.trim()) : null;
-    if (!ref) return;
+    if (!ref || this.view.wb !== wb || this.view.sheet !== sheet) return;
     const plain = (t: string | undefined) => (t ?? '').replace(/^=/, '');
     const yref = plain(s.y), xs = plain(s.x);
     if (!xs) return;
@@ -392,6 +396,36 @@ export class SheetCharts {
     if (!fitsOnSheet(range)) {
       this.host.flash('The fitted line cells do not fit there: choose a cell further up or to the left.', 6000);
       return;
+    }
+    // (looked at again after the question: the sheet may change while it is open)
+    const blocked = (): string | null =>
+      sheet.merges.some((m) => rangesOverlap(m, range)) ? 'The fitted line cells would overlap merged cells: choose an empty location.'
+        : sheet.tables.some((t) => rangesOverlap(t.range, range)) ? 'The fitted line cells would overlap a table: choose an empty location.'
+          : sheet.pivots.some((p) => p.last && rangesOverlap(p.last, range)) ? 'The fitted line cells would overlap a PivotTable: choose an empty location.'
+            // (a What-If data table's results are worked out by it, not typed: writing over them would stop them)
+            : sheet.dataTables.some((d) => rangesOverlap(d.ref, range)) ? 'The fitted line cells would overlap a data table: choose an empty location.'
+              : null;
+    const no = blocked();
+    if (no) { this.host.flash(no, 6000); return; }
+    // which cells hold something, so a question answered while more cells filled (as by a background refresh) is asked again
+    const filled = (): string => {
+      const out: string[] = [];
+      for (let r = range.r1; r <= range.r2; r++) {
+        for (let col = range.c1; col <= range.c2; col++) {
+          if (cellHoldsContent(sheet.cell(r, col)) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col}`);
+        }
+      }
+      return out.join(' ');
+    };
+    for (let agreed = ''; filled() && filled() !== agreed;) {
+      agreed = filled();
+      const ok = await ask('Replace the cells?', [], {
+        ok: 'Replace',
+        note: `The fitted line cells (${rangeName(range)}) would overwrite existing cell data. Replace it?`,
+      });
+      if (!ok || this.view.wb !== wb || this.view.sheet !== sheet) return;
+      const now = blocked();
+      if (now) { this.host.flash(now, 6000); return; }
     }
     this.host.edit('Fitted Line in Cells', (sh) => rows.forEach(([label, f], k) => { sh.setInput(ref.row + k, ref.col, label); sh.setInput(ref.row + k, ref.col + 1, f); }));
     this.view.pickChart(null);
@@ -466,7 +500,12 @@ export class SheetCharts {
     out.push(row('Title', text(c.title ?? '', (v) => this.patch((x) => clean({ ...x, title: v || undefined }), 'Chart Title'), 'none')));
     out.push(row('Legend', select([['right', 'Right'], ['bottom', 'Bottom'], ['top', 'Top'], ['none', 'None']], c.legend, (v) => this.patch((x) => ({ ...x, legend: v as Chart['legend'] }), 'Legend'))));
     out.push(row('Colors', select([...(c.themePalette && !c.palette ? [['theme', "The file's theme"]] : []), ...Object.entries(CHART_PALETTES).map(([k, p]) => [k, p.name])] as [string, string][], c.palette ?? (c.themePalette ? 'theme' : 'office'), (v) => v !== 'theme' && this.patch((x) => clean({ ...x, palette: v === 'office' ? undefined : v, themePalette: undefined, series: x.series.map((s) => ({ ...s, scheme: undefined, themeColor: undefined })) }), 'Chart Colors'))));
-    if (c.kind === 'column' || c.kind === 'bar' || c.kind === 'area') out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => clean({ ...x, stacked: v || undefined }), 'Stacked'))));
+    if (canStack(c.kind) || stackedLines(c)) {
+      // (as the chart menu's choices: 100% off leaves the chart stacked, stackedChoice)
+      out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => withStacking(x, v, !!x.percent), 'Stacked'))));
+      // (each category's stack as shares of its whole, as Excel's 100% stacked charts)
+      out.push(row('100% Stacked', check(!!c.stacked && !!c.percent, (v) => this.patch((x) => withStacking(x, v || !!x.stacked, v), '100% Stacked'))));
+    }
     if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));
     if (c.kind === 'histogram') {
       const b = c.bins ?? {};
@@ -524,6 +563,10 @@ export class SheetCharts {
         }
         out.push(row('Grid lines', check(p === 'y' ? a.grid !== false : !!a.grid, (v) => set({ grid: v }))));
         if (c.kind !== 'radar') out.push(row('Reverse', check(!!a.reverse, (v) => set({ reverse: v || undefined }))));
+        // (the category axis of a chart whose categories have outer levels: Excel's Format Axis ▸ Multi-level Category Labels)
+        if (p === (c.kind === 'bar' ? 'y' : 'x') && showsLevels(c.kind) && c.series.some((s) => s.xLevels && s.xLevels !== s.x)) {
+          out.push(row('Multi-level Category Labels', check(!c.oneLevel, (v) => this.patch((x) => clean({ ...x, oneLevel: v ? undefined : true }), 'Multi-level Category Labels'))));
+        }
       };
       if (c.kind !== 'radar') axis('x', c.kind === 'bar' ? 'Value axis (across)' : 'Horizontal axis');
       axis('y', c.kind === 'bar' ? 'Category axis (down)' : c.kind === 'radar' ? 'Values (along the spokes)' : 'Vertical axis');
@@ -531,7 +574,8 @@ export class SheetCharts {
     }
 
     const data = this.dataOf(c);
-    const fits = chartFits(c, data);
+    // (fitted to what the chart draws: on a 100% stacked chart, the shares, drawChart)
+    const fits = chartFits(c, percentStacked(c) ? percentData(data) : data);
     c.series.forEach((s, i) => {
       out.push(head(`${levels ? 'Level' : 'Series'} ${i + 1}: ${data[i]?.name ?? ''}`));
       const nameRow = row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v), 'Series Name'), `Series ${i + 1}`));
@@ -635,6 +679,46 @@ const HINTS: Partial<Record<ChartKind, string>> = {
 const seriesLabel = (c: Chart, i: number) => c.series[i].name && !nameIsRef(c.series[i]) ? c.series[i].name! : `Series ${i + 1}`;
 
 /** Drop unset fields, so saved charts stay small and "unset" means automatic. */
+/** Can a chart of this kind be stacked (columns, bars and areas)? */
+export const canStack = (k: ChartKind): boolean => k === 'column' || k === 'bar' || k === 'area';
+
+/**
+ * A chart stacked or not, and to 100% or not (100% only when stacked). Turning 100% on or off
+ * changes what the value axis counts (shares or the values): its minimum, maximum and unit are
+ * set again automatically, and its percent format goes with 100%.
+ */
+export function withStacking(c: Chart, stacked: boolean, percent: boolean): Chart {
+  const out: Chart = clean({ ...c, stacked: stacked || undefined, percent: (stacked && percent) || undefined });
+  if (!!out.percent === (!!c.stacked && !!c.percent)) return out;
+  const k = c.kind === 'bar' ? 'x' : 'y';
+  const { min: _min, max: _max, step: _step, ...axis } = out[k];
+  return { ...out, [k]: clean({ ...axis, numFmt: axis.numFmt === '0%' ? undefined : axis.numFmt }) };
+}
+
+/**
+ * A chart made another kind, stacked and 100% stacked only where the new kind stacks (a line is
+ * drawn and saved unstacked). A 100% stacked chart's value axis is set again (withStacking) where
+ * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
+ * the other axis (bars made columns, or columns bars).
+ */
+export function withKind(c: Chart, k: ChartKind): Chart {
+  if (!canStack(k)) return { ...withStacking(c, false, false), kind: k };
+  const pct = !!c.stacked && !!c.percent;
+  if (!pct || (c.kind === 'bar') === (k === 'bar')) return { ...c, kind: k };
+  return withStacking({ ...withStacking(c, true, false), kind: k }, true, true);
+}
+
+/**
+ * The chart menu's Stacked and 100% Stacked, each turned on, or off when it is the one on: Stacked
+ * off leaves the columns side by side; 100% Stacked off leaves them stacked, as the chart pane's
+ * 100% Stacked box does.
+ */
+export function stackedChoice(c: Chart, which: 'stacked' | 'percent'): Chart {
+  const pct = !!c.stacked && !!c.percent, plain = !!c.stacked && !c.percent;
+  if (which === 'stacked') return withStacking(c, !plain, false);
+  return withStacking(c, true, !pct);
+}
+
 function clean<T extends object>(o: T): T {
   const out = { ...o } as Record<string, unknown>;
   for (const k of Object.keys(out)) if (out[k] === undefined || out[k] === '') delete out[k];

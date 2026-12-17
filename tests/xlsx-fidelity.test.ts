@@ -462,7 +462,8 @@ describe('structures and property columns after Excel moved cells', () => {
     const { s, warnings } = await open(moved);
     expect(s.colDefs.size).toBe(0);
     expect(s.value(1, 0)).toBeCloseTo(46.07, 2);
-    expect(warnings[0]).toMatch(/^6 structure or calculated cells were changed in another program/);
+    // (4: the two chemistry formulas reading the column taken out are kept with #REF! in them, as Excel shows them, not counted)
+    expect(warnings[0]).toMatch(/^4 structure or calculated cells were changed in another program/);
   });
 
   it('shows a structure\'s SMILES when the structure can\'t be put back', async () => {

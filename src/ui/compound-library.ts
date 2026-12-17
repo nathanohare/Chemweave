@@ -10,7 +10,7 @@ import { addCloseX } from './window-x';
 import { splitPath } from '../io/path-name';
 import { sdTitle, sdValue } from '../io/sd-text';
 import {
-  compoundText, compoundTitle, newId, parseTags, tagsOf,
+  compoundText, compoundTitle, newId, formatTags, parseTags, tagsOf,
   type LibCompound, type LibraryData, type LibSpectrum,
 } from '../library/library';
 import type { Library } from '../library/library-store';
@@ -143,7 +143,7 @@ export function compoundSdf(c: LibCompound): string {
   lines[0] = sdTitle(c.label || c.name || '');
   // (each item's lines as SD export writes them: no blank line, none starting $$$$; sheet-files.ts sdValue)
   const item = (k: string, v: string) => (sdValue(v) ? `> <${k}>\n${sdValue(v)}\n\n` : '');
-  return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', c.tags.join(', '))}${item('Notes', c.notes)}$$$$\n`;
+  return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', formatTags(c.tags))}${item('Notes', c.notes)}$$$$\n`;
 }
 
 /**
@@ -632,7 +632,7 @@ export class CompoundLibraryWindow {
       const syn = el('textarea', { rows: 2, value: c.synonyms.join('\n'), placeholder: 'one per line: abbreviations, trade names' });
       row('Other names', syn);
       const cas = text('CAS number', c.cas, '64-17-5');
-      const tags = text('Tags', c.tags.join(', '), 'separated by commas');
+      const tags = text('Tags', formatTags(c.tags), 'separated by commas');
       const notes = el('textarea', { rows: 4, value: c.notes, placeholder: 'notebook page, where it is kept, how it was made…' });
       row('Notes', notes);
       form.append(withInfo(el('h3', { textContent: c.files.length ? 'Appears in' : 'Appears in no file yet' }), 'Files are noted as they are saved or opened with this structure in them.'));

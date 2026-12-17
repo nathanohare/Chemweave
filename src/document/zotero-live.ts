@@ -103,13 +103,15 @@ export function htmlSuper(html: string): boolean {
 /** Pieces of an element's text, in italic or bold as its HTML has them. */
 function htmlPieces(el: Node): Piece[] {
   const out: Piece[] = [];
-  const walk = (n: Node, italic: boolean, bold: boolean): void => {
+  // (subscripts and superscripts too: the charge and counts of a formula in a title, as SO<sub>4</sub><sup>2-</sup>)
+  const walk = (n: Node, italic: boolean, bold: boolean, raise: 'sub' | 'sup' | '' = ''): void => {
     if (n.nodeType === 3) {
       const text = (n.textContent ?? '').replace(/\s+/g, ' ');
       if (!text) return;
       const last = out[out.length - 1];
-      if (last && !!last.italic === italic && !!last.bold === bold) last.text += text;
-      else out.push({ text, ...(italic ? { italic } : {}), ...(bold ? { bold } : {}) });
+      const lastRaise = last?.sup ? 'sup' : last?.sub ? 'sub' : '';
+      if (last && !!last.italic === italic && !!last.bold === bold && lastRaise === raise) last.text += text;
+      else out.push({ text, ...(italic ? { italic } : {}), ...(bold ? { bold } : {}), ...(raise ? { [raise]: true } : {}) });
       return;
     }
     if (n.nodeType !== 1) return;
@@ -121,7 +123,11 @@ function htmlPieces(el: Node): Piece[] {
     if (/font-style:\s*normal/.test(style)) i = false;
     if (tag === 'b' || tag === 'strong' || /font-weight:\s*(bold|[6-9]00)/.test(style)) b = true;
     if (/font-weight:\s*normal/.test(style)) b = false;
-    for (const c of Array.from(e.childNodes)) walk(c, i, b);
+    let r = raise;
+    if (tag === 'sup' || /vertical-align:\s*super/.test(style)) r = 'sup';
+    else if (tag === 'sub' || /vertical-align:\s*sub/.test(style)) r = 'sub';
+    else if (/vertical-align:\s*baseline/.test(style)) r = '';
+    for (const c of Array.from(e.childNodes)) walk(c, i, b, r);
   };
   walk(el, false, false);
   if (out.length) {
@@ -500,21 +506,30 @@ class DocStore implements ZoteroStore {
     this.host.change({ ...t, references: got.list, objects: { ...t.objects, [id]: { kind: 'cite', refs: got.ids, live } } });
   }
 
+  /** The citations' text and the bibliography as they were when Zotero began unlinking (each field unlinked takes a citation out of the document, which would renumber the rest and empty the bibliography). */
+  private beforeUnlink: { cites: Map<number, string>; bib: ReturnType<typeof bibliography> } | null = null;
+
   unlink(fieldId: string): void {
     const { id, o } = this.field(fieldId);
     const run = objectRunOf(this.t, id)!;
     const look = { ...run, obj: undefined };
+    this.beforeUnlink ??= { cites: citationTexts(this.t), bib: bibliography(this.t) };
     if (o.kind === 'cite') {
-      const text = citationTexts(this.t).get(id) ?? '';
+      const text = this.beforeUnlink.cites.get(id) ?? '';
       this.host.replaceObject(id, text ? [{ ...look, text }] : []);
       return;
     }
-    const entries = bibliography(this.t);
+    const entries = this.beforeUnlink.bib;
     const runs: TextRun[] = [];
     entries.forEach((e, i) => {
       if (i) runs.push({ ...look, text: '\n' });
       if (e.label) runs.push({ ...look, text: `${e.label}\t` });
-      for (const p of e.pieces) runs.push({ ...look, italic: p.italic || undefined, bold: p.bold || undefined, text: p.text });
+      for (const p of e.pieces) {
+        runs.push({
+          ...look, italic: p.italic || undefined, bold: p.bold || undefined, text: p.text,
+          ...(p.underline ? { underline: true } : {}), ...(p.sup ? { sup: true } : {}), ...(p.sub ? { sub: true } : {}), ...(p.link ? { link: p.link } : {}),
+        });
+      }
     });
     this.host.replaceObject(id, runs);
   }

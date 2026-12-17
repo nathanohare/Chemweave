@@ -12,6 +12,7 @@
 
 import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
 import { arialWidth } from '../text-metrics';
+import { atomDrawn } from '../editor/frames';
 import { maxOf, minOf } from '../io/min-max';
 
 export type ChiralFlag = 'Absolute' | 'Relative' | 'Racemic';
@@ -67,12 +68,13 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
 
 /**
  * Which structure each chiral flag belongs to: by the lowest atom id of the structure, its flag.
- * A flag stuck to an atom belongs to that atom's structure; a loose flag to the nearest structure
- * that has none (within a few bond lengths), the nearest flag first.
+ * A flag that is shown and stuck to an atom belongs to that atom's structure; a loose flag that is shown, to the nearest
+ * structure that has none (within a few bond lengths), the nearest flag first.
  */
 export function flagOwners(doc: Doc): Map<number, Shape> {
   const out = new Map<number, Shape>();
-  const flags = [...doc.shapes.values()].filter(isChiralFlag);
+  // (a flag that is hidden, in the Layers panel or as a hidden ChemDraw object, is not drawn, so it is no structure's, stuck to an atom or not)
+  const flags = [...doc.shapes.values()].filter((s) => isChiralFlag(s) && !s.hidden && !s.ole?.hidden);
   if (!flags.length) return out;
   const fragKey = new Map<number, number>();
   const keyOf = (id: number) => {
@@ -92,8 +94,9 @@ export function flagOwners(doc: Doc): Map<number, Shape> {
   for (const s of loose) {
     const c = centre(s);
     const best = new Map<number, number>();
+    // (an atom of a hidden figure isn't drawn, so a loose flag beside one is no flag of it; a locked figure's structure keeps its own flag, as locking changes nothing in what is saved)
     for (const a of doc.atomsNear(c, LOOSE_REACH * L)) {
-      if (a.multi) continue;
+      if (a.multi || !atomDrawn(doc, a.id)) continue;
       const d = Math.hypot(a.x - c.x, a.y - c.y), k = keyOf(a.id);
       if (d <= LOOSE_REACH * L && d < (best.get(k) ?? Infinity)) best.set(k, d);
     }

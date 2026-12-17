@@ -9,6 +9,10 @@ import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin }
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
+// (design/diagrams imports this file too: only its functions are used here, when called, so the
+// cycle is harmless)
+import { diagramContents } from '../design/diagrams';
+import { addStructureParts } from './compound-parts';
 
 export interface Selection {
   atoms: Set<number>;
@@ -24,6 +28,31 @@ export interface Measure {
   /** Which side a double bond's second line is drawn on (+1 right of a1→a2 on screen, −1 left, 0 centred), as drawn. */
   bondSide?(b: Bond): number;
   captionBox(c: Caption): Rect;
+}
+
+/**
+ * `m`, remembering each atom's label boxes and each caption's box (by the atom or caption as it is
+ * now), for one pass over a drawing that measures the same things many times (reading a file: every
+ * frame and every tied caption looks at every structure). Only while atoms, bonds and captions are
+ * not changed: a changed atom or caption is a new object and is measured again, but an atom's label
+ * also depends on its bonds.
+ */
+export function rememberingMeasure(m: Measure): Measure {
+  const atoms = new WeakMap<Atom, Rect[]>();
+  const caps = new WeakMap<Caption, Rect>();
+  return {
+    atomBoxes(a) {
+      let got = atoms.get(a);
+      if (!got) atoms.set(a, (got = m.atomBoxes(a)));
+      return got;
+    },
+    ...(m.bondSide ? { bondSide: (b: Bond) => m.bondSide!(b) } : {}),
+    captionBox(c) {
+      let got = caps.get(c);
+      if (!got) caps.set(c, (got = m.captionBox(c)));
+      return got;
+    },
+  };
 }
 
 /** Positions only (labels and text ignored); good enough for tests and very large selections. */
@@ -95,7 +124,7 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
   for (const id of sel.shapes) {
     const s = doc.shapes.get(id);
     if (!s?.frame?.fit || carried.shapes.has(id)) continue;
-    const mem = frameMembers(doc, s.frame);
+    const mem = heldBy(doc, s);
     let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
     // a frame round some of another's contents (one nested in another by hand) is one object with
     // it, so what they share moves once
@@ -347,15 +376,34 @@ export interface Snapshot {
 }
 
 /**
+ * What a frame holds: its members, and for a diagram the structures sitting in its items too,
+ * found by where they are (a frame read from a file may not list them), as Move, Copy, Cut and
+ * Delete take them (withCompoundParts).
+ */
+export function heldBy(doc: Doc, s: Shape, stay?: ReadonlySet<number>): Selection {
+  const mem = frameMembers(doc, s.frame!);
+  if (s.diagram) {
+    for (const a of diagramContents(doc, s)) {
+      // (`stay`: atoms drawn before the diagram was put over them, which are not its own)
+      if (mem.atoms.has(a) || stay?.has(a)) continue;
+      for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
+    }
+    // (with the text linked to its structures and the marks and arrows stuck to them, as Cut and Copy take them)
+    addStructureParts(doc, mem);
+  }
+  return mem;
+}
+
+/**
  * The selection with what its auto-fit frames hold, so a flip, rotation or scaling takes a
  * frame's contents with it (and the frame fits round them again after, still following them).
  */
-export function withFrameContents(doc: Doc, sel: Selection): Selection {
-  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)?.frame).filter((f) => f?.fit);
+export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<number>): Selection {
+  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s?.frame?.fit);
   if (!fits.length) return sel;
   const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   for (const f of fits) {
-    const mem = frameMembers(doc, f!);
+    const mem = heldBy(doc, f, stay);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) all[k].add(id);
   }
   return all;

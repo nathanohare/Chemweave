@@ -1,6 +1,6 @@
 // scripts/precheck.mjs: its options, the changed tests it adds, and when the fix-tests check runs.
 import { describe, expect, it } from 'vitest';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { addsFixed, changedTests, HOSTILE, LINT_TESTS, options } from '../scripts/precheck.mjs';
 
 describe('precheck', () => {
@@ -23,6 +23,10 @@ describe('precheck', () => {
     expect(addsFixed('+Fixed: Canvas: x.\n')).toBe(true);
     expect(addsFixed('+  fixed: y\n')).toBe(true);
     expect(addsFixed('-Fixed: old\n+Changed: z\n')).toBe(false);
+  });
+  it('checks the branch\'s commit identities, as the commit identities job in Checks does', () => {
+    expect(readFileSync('scripts/precheck.mjs', 'utf8')).toMatch(/'scripts\/commit-identity-check\.mjs', base\]/);
+    expect(readFileSync('.github/workflows/ci.yml', 'utf8')).toMatch(/commit-identities:[\s\S]*?fetch-depth: 0[\s\S]*?node scripts\/commit-identity-check\.mjs HEAD\^1 HEAD\^2/);
   });
   it('names lint tests that exist', () => {
     expect([...LINT_TESTS, HOSTILE[0]].filter((t) => !existsSync(t))).toEqual([]);

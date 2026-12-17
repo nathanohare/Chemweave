@@ -164,6 +164,8 @@ export interface Chart {
   legend: 'right' | 'bottom' | 'top' | 'none';
   /** Columns, bars and areas stacked on each other. */
   stacked?: boolean;
+  /** Stacked to 100%: each category's stack shows the shares of its whole (Excel's 100% stacked; only with `stacked`). */
+  percent?: boolean;
   /** Colours given to series without their own. */
   palette?: string;
   /** The accent colours of the theme of the Word or PowerPoint file the chart came from: given to series without their own while no palette is picked here. */
@@ -176,6 +178,12 @@ export interface Chart {
   border?: boolean;
   /** Include data from hidden rows and columns (off: a filtered table charts what shows). */
   showHidden?: boolean;
+  /**
+   * The category axis shows its labels in one level only (Excel's "Multi-level Category Labels"
+   * off, c:noMultiLvlLbl, ECMA-376 part 1, 21.2.2.118): the outer levels are kept with the series
+   * (Series.xLevels) and saved, but not drawn.
+   */
+  oneLevel?: boolean;
   /** Combo charts: the second value axis, on the right. */
   y2?: ChartAxis;
   /** Histograms: how the numbers are put into bins (unset: Excel's automatic width, Scott's rule). */

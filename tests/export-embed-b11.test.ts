@@ -20,10 +20,13 @@ import { ACS_1996 } from '../src/style';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { drawingInSvg, svgWithDrawing } from '../src/io/picture-drawing';
 import { writeBatchItem } from '../src/io/batch-convert';
-import { readPasteEvent, embeddedForWord } from '../src/io/clipboard';
+import { readPasteEvent, embeddedForWord, isEmpty } from '../src/io/clipboard';
 import { embedDrawingOf, snapshotOf, takeForExport } from '../src/io/picture-embed';
 import { recordPicture } from '../src/render/picture';
 import { drawingInEmf } from '../src/render/emf';
+import { readCdxml } from '../src/io/cdxml';
+import { extractDrawing } from '../src/io/extract-drawing';
+import { withoutHidden } from '../src/live/visible';
 
 const L = ACS_1996.bondLength;
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -87,6 +90,110 @@ describe('only what the picture shows goes inside it', () => {
     expect(part.kept.map((k) => k.xml)).toEqual(['<other/>']);
   });
 
+  it('drops a kept ChemDraw object that names nothing here, or names a hidden ChemDraw object\'s structure, when something is hidden', () => {
+    const d = drawing();
+    d.bulk(() => {
+      // a second structure (methane), part of a ChemDraw object hidden in PowerPoint's Selection Pane
+      const m = d.addAtom(0, 300);
+      d.updateAtom(m.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never);
+    });
+    const ole = [...d.atoms.values()].find((a) => a.ole)!.id;
+    d.kept = [{ xml: '<named-nothing/>', refs: {} }, { xml: '<names-hidden-structure/>', refs: { 5: `frag:a${ole}` } }, { xml: '<names-hidden-bond/>', refs: { 6: 'a1', 7: `a${ole}` } }, { xml: '<names-ethanol/>', refs: { 8: 'frag:a1' } }];
+    expect(embedDrawingOf(d).kept.map((k) => k.xml)).toEqual(['<names-ethanol/>']);
+    // (with nothing hidden, a kept object naming nothing goes along: there is nothing hidden for it to hold)
+    const plain = new Doc();
+    plain.bulk(() => { plain.addAtom(0, 0); });
+    plain.kept = [{ xml: '<named-nothing/>', refs: {} }];
+    expect(embedDrawingOf(plain).kept.map((k) => k.xml)).toEqual(['<named-nothing/>']);
+  });
+
+  it('leaves out of a picture\'s drawing a ChemDraw property that names a structure hidden there, in a file read from CDXML', () => {
+    // a CDXML file with two one-atom structures (methane, a textbook example), each with a ChemDraw property naming it and a
+    // caption showing it
+    const cdxml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">
+      <fragment id="10"><n id="11" p="100 100"/></fragment>
+      <fragment id="20"><n id="21" p="200 100"/></fragment>
+      <t id="30" p="100 130"><s font="3" size="10" face="0">CH4 shown</s></t>
+      <t id="40" p="200 130"><s font="3" size="10" face="0">CH4 hidden</s></t>
+      <chemicalproperty id="50" ChemicalPropertyDisplayID="30" BasisObjects="10" ChemicalPropertyType="Formula"/>
+      <chemicalproperty id="60" ChemicalPropertyDisplayID="40" BasisObjects="20" ChemicalPropertyType="ExactMass"/>
+    </page></CDXML>`;
+    const d = readCdxml(cdxml).doc;
+    expect(d.kept.length).toBe(2);
+    // the second structure is part of a ChemDraw object hidden in PowerPoint (its caption shown, so only the atom is hidden)
+    const hid = [...d.atoms.values()].find((a) => a.x > 150)!;
+    d.bulk(() => d.updateAtom(hid.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never));
+    const out = writeCdxml(embedDrawingOf(d), { name: 'Picture.cdxml', own: true });
+    expect(out).toContain('ChemicalPropertyType="Formula"');
+    expect(out).not.toContain('ExactMass');
+  });
+
+  it('drops a kept ChemDraw object whose names all point at things the drawing has not got, when something is hidden', () => {
+    const d = drawing();
+    // (a property naming atom 99 and caption 98, neither in the drawing: it can't be told apart from hidden content)
+    d.kept = [{ xml: '<dangling/>', refs: { 5: 'a99', 6: 'c98' } }, { xml: '<names-ethanol/>', refs: { 8: 'frag:a1', 9: 'a99' } }];
+    expect(embedDrawingOf(d).kept.map((k) => k.xml)).toEqual(['<names-ethanol/>']);
+  });
+
+  it('leaves out of a picture\'s drawing an id-less ChemDraw property that names a structure hidden there, in a file read from CDXML', () => {
+    // as the test above, the hidden structure's property (ChemDraw writes chemicalproperty with an id, but CDXML does not
+    // need one) with no id of its own
+    const cdxml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">
+      <fragment id="10"><n id="11" p="100 100"/></fragment>
+      <fragment id="20"><n id="21" p="200 100"/></fragment>
+      <t id="30" p="100 130"><s font="3" size="10" face="0">CH4 shown</s></t>
+      <t id="40" p="200 130"><s font="3" size="10" face="0">CH4 hidden</s></t>
+      <chemicalproperty id="50" ChemicalPropertyDisplayID="30" BasisObjects="10" ChemicalPropertyType="Formula"/>
+      <chemicalproperty ChemicalPropertyDisplayID="40" BasisObjects="20" ChemicalPropertyType="ExactMass"/>
+    </page></CDXML>`;
+    const d = readCdxml(cdxml).doc;
+    expect(d.kept.length).toBe(2);
+    const hid = [...d.atoms.values()].find((a) => a.x > 150)!;
+    d.bulk(() => d.updateAtom(hid.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never));
+    const out = writeCdxml(embedDrawingOf(d), { name: 'Picture.cdxml', own: true });
+    expect(out).toContain('ChemicalPropertyType="Formula"');
+    expect(out).not.toContain('ExactMass');
+    // (with nothing hidden, the file is written as it was read: both kept)
+    const all = writeCdxml(readCdxml(cdxml).doc, { name: 'Picture.cdxml', own: true });
+    expect(all).toContain('ExactMass');
+  });
+
+  it('takes out of a CDXML file written in place only the id-less ChemDraw property the drawing kept, not a like one inside a structure', () => {
+    // as the test above, with an element of the same XML inside the shown structure: this program does not read it as a
+    // kept object (it is not on the page or in a group), so it is not the one taken out
+    const prop = '<chemicalproperty ChemicalPropertyDisplayID="40" BasisObjects="20" ChemicalPropertyType="ExactMass"/>';
+    const cdxml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">
+      <fragment id="10"><n id="11" p="100 100"/>${prop}</fragment>
+      <fragment id="20"><n id="21" p="200 100"/></fragment>
+      <t id="40" p="200 130"><s font="3" size="10" face="0">CH4 hidden</s></t>
+      ${prop}
+    </page></CDXML>`;
+    const d = readCdxml(cdxml).doc;
+    expect(d.kept.length).toBe(1);
+    const hid = [...d.atoms.values()].find((a) => a.x > 150)!;
+    d.bulk(() => d.updateAtom(hid.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never));
+    const out = new DOMParser().parseFromString(writeCdxml(embedDrawingOf(d), { name: 'Picture.cdxml', own: true }), 'application/xml');
+    const props = Array.from(out.getElementsByTagName('chemicalproperty'));
+    expect(props.map((e) => e.parentElement?.nodeName)).toEqual(['fragment']);
+  });
+
+  it('Copy As CDXML of a selection leaves out a kept ChemDraw object that names a shown atom and a hidden one', () => {
+    const d = drawing();
+    d.bulk(() => {
+      // methane, part of a ChemDraw object hidden in PowerPoint's Selection Pane
+      const m = d.addAtom(0, 300);
+      d.updateAtom(m.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never);
+    });
+    const ole = [...d.atoms.values()].find((a) => a.ole)!.id;
+    d.kept = [{ xml: '<names-both/>', refs: { 6: 'a1', 7: `a${ole}` } }, { xml: '<names-ethanol/>', refs: { 8: 'frag:a1' } }];
+    const sel = { atoms: new Set([1, 2, 3]), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+    expect(embedDrawingOf(d, sel).kept.map((k) => k.xml)).toEqual(['<names-ethanol/>']);
+    // (the CDXML written of it, as Copy As CDXML of a selection writes it)
+    const text = writeCdxml(embedDrawingOf(d, sel), { name: 'Clipboard.cdxml' });
+    expect(text).toContain('names-ethanol');
+    expect(text).not.toContain('names-both');
+  });
+
   it('forgets a hidden label in a frame drawn from data, in its labels, its data and its member list', () => {
     const d = drawing();
     const hid = hiddenCaption(d), shown = [...d.captions.values()].find((c) => !c.hidden)!;
@@ -108,6 +215,81 @@ describe('only what the picture shows goes inside it', () => {
     expect(plain.frame!.fit).toBe(true);
     // (and nothing of the hidden words is written)
     expect(writeCdxml(part, { own: true })).not.toContain('hidden note');
+  });
+
+  it('Copy As CDXML of the whole drawing, of a sheet cell and of a Document\'s drawing, and Live Link\'s read, forget a hidden label in a frame', () => {
+    const d = drawing();
+    const hid = hiddenCaption(d), shown = [...d.captions.values()].find((c) => !c.hidden)!;
+    d.bulk(() => {
+      // an energy diagram's frame (kept as data), holding both notes as its labels
+      d.addShape({ kind: 'rect', x1: -10, y1: 40, x2: 100, y2: 110, energy: { levels: [] }, madeLabels: [{ text: 'hidden note', runs: [{ text: 'hidden note' }] }, { text: 'shown note', runs: [{ text: 'shown note' }] }], frame: { atoms: [], captions: [hid.id, shown.id], arrows: [], shapes: [], padX: 4, padY: 4, fit: true } } as never);
+    });
+    // the whole drawing's Copy As CDXML (extractDrawing of the shown drawing), a sheet cell's and a Document's (the shown
+    // drawing written whole, as Live Link's read writes it)
+    for (const part of [extractDrawing(withoutHidden(d), null), withoutHidden(d)]) {
+      const energy = [...part.shapes.values()].find((s) => s.frame)!;
+      expect(energy.energy).toBeUndefined();
+      expect(energy.madeLabels).toBeUndefined();
+      expect(energy.frame!.captions).toEqual([shown.id]);
+      const text = writeCdxml(part, { name: 'Clipboard.cdxml' });
+      expect(text).not.toContain('hidden note');
+      expect(text).toContain('shown note');
+    }
+    // (the drawing in the window keeps all of it)
+    expect([...d.shapes.values()].find((s) => s.frame)!.madeLabels).toHaveLength(2);
+  });
+
+  it('keeps the data of a frame whose own shown label has the words of another frame\'s hidden one', () => {
+    const d = drawing();
+    const hid = hiddenCaption(d);
+    d.bulk(() => {
+      // an energy diagram holding the hidden note, and a second one, far from it, with its own shown label of the same words
+      d.addShape({ kind: 'rect', x1: -10, y1: 40, x2: 100, y2: 110, energy: { levels: [] }, madeLabels: [{ text: 'hidden note', runs: [{ text: 'hidden note' }] }], frame: { atoms: [], captions: [hid.id], arrows: [], shapes: [], padX: 4, padY: 4, fit: true } } as never);
+      const own = d.addCaption({ x: 500, y: 60, runs: [{ text: 'hidden note', size: 10 }] });
+      d.addShape({ kind: 'rect', x1: 450, y1: 40, x2: 600, y2: 110, energy: { levels: [] }, madeLabels: [{ text: 'hidden note', runs: [{ text: 'hidden note' }] }], frame: { atoms: [], captions: [own.id], arrows: [], shapes: [], padX: 4, padY: 4, fit: true } } as never);
+    });
+    const part = embedDrawingOf(d, { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set([...d.captions.keys()]), arrows: new Set<number>(), shapes: new Set([...d.shapes.keys()]) });
+    const frames = [...part.shapes.values()].filter((s) => s.frame).sort((a, b) => a.x1 - b.x1);
+    expect(frames).toHaveLength(2);
+    expect(frames[0].energy).toBeUndefined();
+    expect(frames[1].energy).toBeDefined();
+    expect(frames[1].madeLabels).toHaveLength(1);
+  });
+
+  it('takes out of a CDXML file written in place a kept ChemDraw object on its second page that names a hidden structure', () => {
+    // as above, a file of two pages, the hidden structure and its property on the second
+    const cdxml = `<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">
+      <fragment id="10"><n id="11" p="100 100"/></fragment>
+      <t id="30" p="100 130"><s font="3" size="10" face="0">CH4 shown</s></t>
+      <chemicalproperty id="50" ChemicalPropertyDisplayID="30" BasisObjects="10" ChemicalPropertyType="Formula"/>
+    </page><page id="2">
+      <fragment id="20"><n id="21" p="200 100"/></fragment>
+      <t id="40" p="200 130"><s font="3" size="10" face="0">CH4 hidden</s></t>
+      <chemicalproperty id="60" ChemicalPropertyDisplayID="40" BasisObjects="20" ChemicalPropertyType="ExactMass"/>
+      <chemicalproperty ChemicalPropertyDisplayID="40" BasisObjects="20" ChemicalPropertyType="MolecularWeight"/>
+    </page></CDXML>`;
+    const d = readCdxml(cdxml).doc;
+    expect(d.kept.length).toBe(3);
+    const hid = [...d.atoms.values()].find((a) => a.x > 150)!;
+    d.bulk(() => d.updateAtom(hid.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } } as never));
+    const out = writeCdxml(embedDrawingOf(d), { name: 'Picture.cdxml', own: true });
+    expect(out).toContain('ChemicalPropertyType="Formula"');
+    expect(out).not.toContain('ExactMass');
+    expect(out).not.toContain('MolecularWeight');
+  });
+
+  it('Copy As CDXML of a sheet cell or a Document\'s drawing with nothing shown copies nothing and says so', () => {
+    // (the commands are in main.ts's command tables, which run the app when imported: checked from their source)
+    const bodies = main.split("'copy-cdxml': () => {").slice(1).map((b) => b.slice(0, b.indexOf('\n  },')));
+    expect(bodies.length).toBeGreaterThanOrEqual(2);
+    for (const b of bodies) {
+      if (!b.includes('withoutHidden(d)')) continue;
+      expect(b).toMatch(/isEmpty\(shown\)\) \{ flash\(NOTHING_TO_COPY\); return; \}/);
+    }
+    // (and an empty drawing is one: nothing but a hidden note)
+    const d = new Doc();
+    d.bulk(() => d.addCaption({ x: 0, y: 0, runs: [{ text: 'hidden note', size: 10 }], hidden: true }));
+    expect(isEmpty(withoutHidden(d))).toBe(true);
   });
 
   it('a Batch Convert SVG keeps no hidden note in the drawing inside it', async () => {
@@ -320,7 +502,8 @@ describe('pasting a picture with a drawing inside', () => {
   });
   it('pasteFrom offers it only while this tab is in front, at the point the drawing went, and Insert Picture and drops share it', () => {
     const src = fnSource('async function pasteFrom(');
-    expect(src).toContain('if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, done.note);');
+    expect(src).toContain('if (got.picture && !here.left()) offerInsertAsPicture(got.picture, point, before, said);');
+    expect(src).toContain('const said = [done.note, listNote].filter(Boolean).join(\' \');');
     expect(src.indexOf('await keepPasteInside()')).toBeLessThan(src.indexOf('offerInsertAsPicture('));
     const inside = fnSource('async function placeDrawingInside(');
     expect(inside).toContain('picture: { mime, bytes }');

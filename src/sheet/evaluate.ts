@@ -15,7 +15,7 @@ import { TEXT_FUNCTIONS } from './fn-text';
 import { STATS_FUNCTIONS } from './fn-stats';
 import { ANALYSIS_FUNCTIONS } from './fn-analysis';
 import { CHEM_FUNCTIONS } from './fn-chem';
-import { MolProps, PROPERTIES, propertyValue } from './properties';
+import { MolProps, PROPERTIES, molIdentity, propertyValue } from './properties';
 import { hammettValue, hammettWhat, orthoAsPara } from './hammett-fn';
 import type { HammettResult } from '../chem/hammett-match';
 import { ISOTOPE_FUNCTIONS, isotopeValue, noAtoms, readsAsFormula, type IsotopeSource } from './isotopes';
@@ -84,6 +84,14 @@ export function evaluateArg(n: Node, host: EvalHost): Arg {
 function refRange(r: RefToken): Range {
   const b = r.b ?? r.a;
   return { r1: Math.min(r.a.row, b.row), c1: Math.min(r.a.col, b.col), r2: Math.max(r.a.row, b.row), c2: Math.max(r.a.col, b.col) };
+}
+
+function resolvedRange(r: RefToken, host: EvalHost): Range | CellError {
+  if (r.spill) {
+    if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return ERR.ref(`There is no sheet called "${r.sheet}"`);
+    return host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
+  }
+  return refRange(r);
 }
 
 function evalNode(n: Node, host: EvalHost): Arg {
@@ -744,7 +752,8 @@ function fieldValue(argNodes: Node[], host: EvalHost): Arg {
     if (v === null) return ERR.field(`The compound has no field "${String(name ?? '')}"`);
     return v;
   };
-  const R = refRange(r);
+  const R = resolvedRange(r, host);
+  if (isError(R)) return R;
   if (R.r1 === R.r2 && R.c1 === R.c2) return one(R.r1, R.c1);
   if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > 100000) return ERR.value('FIELDVALUE takes a block of up to 100,000 cells');
   return array(Array.from({ length: R.r2 - R.r1 + 1 }, (_, i) => Array.from({ length: R.c2 - R.c1 + 1 }, (_, j) => one(R.r1 + i, R.c1 + j))));
@@ -759,12 +768,8 @@ function rowCol(argNodes: Node[], host: EvalHost, row: boolean): Arg {
   }
   const r = refOf(argNodes[0], host);
   if (isError(r)) return r;
-  let R = refRange(r);
-  if (r.spill) {
-    const sp = host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
-    if (isError(sp)) return sp;
-    R = sp;
-  }
+  const R = resolvedRange(r, host);
+  if (isError(R)) return R;
   if (row) {
     if (R.r1 === R.r2 || R.r2 - R.r1 >= 100000) return R.r1 + 1;
     return array(Array.from({ length: R.r2 - R.r1 + 1 }, (_, i) => [R.r1 + i + 1]));
@@ -815,7 +820,8 @@ function offsetRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (argNodes.length < 3 || argNodes.length > 5) return ERR.value('OFFSET needs a reference, rows and columns, then optionally height and width');
   const base = refOf(argNodes[0], host);
   if (isError(base)) return base;
-  const r = refRange(base);
+  const r = resolvedRange(base, host);
+  if (isError(r)) return r;
   const num = (i: number, dflt: number): number | CellError => {
     if (i >= argNodes.length || isEmptySlot(argNodes[i])) return dflt;
     // a written "" is text, not a number (#VALUE!, as in Excel), as for optNumber
@@ -1037,7 +1043,8 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
 
 /**
  * DUPLICATE(B2, B:B): the first other cell of the block holding the same molecule as B2 (the
- * same InChIKey, so the same compound however it was drawn), or "" when there is none.
+ * same InChIKey, so the same compound however it was drawn; a racemate and its enantiomer are not
+ * the same: molIdentity), or "" when there is none.
  */
 function duplicate(argNodes: Node[], host: EvalHost): Value {
   const usage = 'DUPLICATE needs a structure cell and the cells to look in: DUPLICATE(B2,B:B)';
@@ -1049,8 +1056,9 @@ function duplicate(argNodes: Node[], host: EvalHost): Value {
   if (mol === null) return '';
   if (isError(mol)) return mol;
   if (!host.identities) return '';
-  const me = mol.inchikey || mol.smiles;
-  const range = refRange(b.v);
+  const me = molIdentity(mol);
+  const range = resolvedRange(b.v, host);
+  if (isError(range)) return range;
   const ids = host.identities(b.v.sheet, range);
   // the formula's own sheet named or not (DUPLICATE(B2,Sheet1!B:B) on Sheet1) is the same sheet
   const sameSheet = host.sameSheet ? host.sameSheet(a.v.sheet, b.v.sheet) : (a.v.sheet ?? '').toLowerCase() === (b.v.sheet ?? '').toLowerCase();

@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process';
 import { launch } from '../bench/browser.mjs';
 import { a11yProblems, compareA11y } from './a11y-check.mjs';
-import { desktopStub, essentialProblems, sweepEssentials } from './essentials-check.mjs';
+import { desktopStub, essentialProblems, SWEEP, sweepEssentials, TOUCH } from './essentials-check.mjs';
 import { motionProblems } from './motion-check.mjs';
 
 const PORT = 4179;
@@ -279,9 +279,7 @@ try {
   await page.waitForTimeout(300);
 
   step('the controls nobody can do without are never squeezed to nothing, covered or off the window: every tab, menu bar and File tab, web and desktop (scripts/essentials-check.mjs)');
-  // (wide, narrow and short: a laptop split in two, a phone, a window dragged low)
-  const SWEEP = [[1366, 768], [1100, 700], [1024, 700], [800, 600], [900, 400], [390, 700], [390, 300]];
-  const TOUCH = [[1366, 768], [1024, 700], [600, 260], [390, 300]];
+  // (SWEEP and TOUCH: the sizes in scripts/essentials-check.mjs, also swept on pull requests by scripts/smoke-essentials.mjs)
   for (const p of await sweepEssentials(page, SWEEP, 'web')) fail(p);
   // (with Touch Mode's bigger buttons, and at a larger interface size)
   await page.evaluate(() => window.__app.command('touch-mode-on'));

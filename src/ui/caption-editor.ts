@@ -12,6 +12,7 @@ import { TextEditing, type Move, type RichText } from '../text/editing';
 import { drawLayout } from '../text/draw';
 import { layoutText, selectionRects, type Measure } from '../text/layout';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { fitParas, numberedAsShown, paraCount } from '../text/paragraphs';
 import { afterTyping, finishWord, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
 import { findIssues, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
@@ -21,6 +22,7 @@ import { touchOn } from './touch-ui';
 import { placeTextMenu } from './text-menu';
 import { buildTextBar, type TextBar } from './text-bar';
 import { applyFormat } from '../text/format';
+import { copyWasRefused } from '../io/clipboard';
 
 /** What the editor needs from the drawing it sits on. */
 export interface EditorHost {
@@ -53,6 +55,8 @@ export interface EditorHost {
    * PowerPoint): no dashed box or width handle of the editor's own inside it.
    */
   framed?: boolean;
+  /** Say why Ctrl+V pasted nothing (the last copy was a drawing the browser would not put on the clipboard, so the text there is older). */
+  refused?(message: string): void;
 }
 
 /** A finished caption: the text and where it now starts. */
@@ -720,8 +724,10 @@ export class CaptionEditor {
     e.preventDefault();
     if (this.ed.collapsed || !e.clipboardData) return;
     const sel = this.ed.selected();
-    e.clipboardData.setData('text/plain', richToPlain(sel));
-    e.clipboardData.setData('text/html', richToHtml(sel, { justify: this.ed.t.justify, defaultSize: this.h.defaultSize }));
+    // (other programs get the numbers a list shows here, copied from partway down too)
+    const shown = { runs: sel.runs, paras: numberedAsShown(fitParas(this.ed.t.paras, paraCount(this.ed.text)), this.ed.selectedParas()[0], sel.paras) };
+    e.clipboardData.setData('text/plain', richToPlain(shown));
+    e.clipboardData.setData('text/html', richToHtml(shown, { justify: this.ed.t.justify, defaultSize: this.h.defaultSize, ownParas: sel.paras }));
     if (cut) this.ed.replaceSelection([], undefined, 'cut');
   }
 
@@ -730,6 +736,9 @@ export class CaptionEditor {
     e.stopPropagation();
     const plain = this.plainPaste;
     this.plainPaste = false;
+    // (after a drawing copied here that the browser would not put on the clipboard, the text still there is
+    // from before the copy: never pasted, as Paste elsewhere refuses it; coordinators #1164, from #1126)
+    if (copyWasRefused()) { this.h.refused?.('There is no text to paste: the drawing copied last has none.'); return; }
     const data = e.clipboardData;
     if (!data) return;
     const html = plain ? '' : data.getData('text/html');

@@ -54,12 +54,18 @@ for (const [k, row] of Object.entries(UNSAT_N_ROWS)) {
   const h = HAMMETT.find((x) => x.row === row);
   if (h && h.sm !== null && h.sp !== null) SIGMA[k] = [h.sm, h.sp, h.spMinus ?? h.sp];
 }
+// a quaternary ammonium group, N(CH3)3⁺, Table I no. 300 (σm 0.88, σp 0.82; Hansch, Leo and Taft, "A survey of Hammett substituent constants and resonance and field parameters", Chem. Rev. 1991, 91, 165).
+// (An ammonium with an H, NH3⁺, is not looked up: it is drawn as the neutral parent amine first, below, as the estimate is for that.)
+{
+  const h = HAMMETT.find((x) => x.row === 300);
+  if (h && h.sm !== null && h.sp !== null) SIGMA.NMe3 = [h.sm, h.sp, h.spMinus ?? h.sp];
+}
 const UNSAT_N = new Set(['unsatN', ...Object.keys(UNSAT_N_ROWS)]);
 
 /** Taft σ* of a group X as felt through one CH2 (σ*(CH2X) = 0.4·g). */
 const G: Record<string, number> = {
   F: 2.75, Cl: 2.63, Br: 2.5, I: 2.13, OH: 1.39, OR: 1.3, OAr: 1.6, OCOR: 1.7, NH2: 0.62, NHR: 0.62, NR2: 0.62,
-  NH3: 4.0, NHCOR: 1.4, NHSO2R: 1.6, NO2: 4.0, CN: 3.3, CHO: 2.15, COR: 1.65, CO2R: 2.0, CO2H: 2.08, CONR2: 1.68,
+  NH3: 4.0, NMe3: 4.0, NHCOR: 1.4, NHSO2R: 1.6, NO2: 4.0, CN: 3.3, CHO: 2.15, COR: 1.65, CO2R: 2.0, CO2H: 2.08, CONR2: 1.68,
   SO2R: 3.3, SO2NR2: 3.0, SO3H: 3.5, SOR: 2.9, SR: 1.3, SH: 1.3, aryl: 0.6, vinyl: 0.4, alkynyl: 1.74,
   B: 0, Si: -0.3, P: 2.0, aza: 0,
 };
@@ -150,16 +156,24 @@ export function estimatePka(json: string): PkaSite[] {
       case 15: return 'P';
       case 8:
         if (hs[x]) return 'OH';
-        // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is no ether O: with the ring N
-        // on that carbon it is a vinylogous amide, so it takes the amide's constants (CONH2, Table I
-        // of the Chem. Rev. 1991 survey), not a ketone's
-        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) return 'CONR2';
+        // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is no ether O: as a
+        // vinylogous amide it takes the amide's constants (CONH2, Table I of the Chem. Rev. 1991
+        // survey), not a ketone's; with a ring O and no ring N on that carbon (a 2-pyrone or a
+        // coumarin) it is a lactone's C=O, so an ester's (CO2Me)
+        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) {
+          const ring = heavy(from).filter((b) => b !== x && arom.has(b));
+          return ring.some((b) => z[b] === 8) && !ring.some((b) => z[b] === 7) ? 'CO2R' : 'CONR2';
+        }
         if (others.some(isCarbonyl)) return 'OCOR';
         if (others.some((b) => arom.has(b))) return 'OAr';
         return 'OR';
       case 7: {
         if (arom.has(x)) return 'aryl';
-        if (oxo(x).length === 2 || (others.filter((b) => z[b] === 8 && deg(b) === 1).length === 2)) return 'NO2';
+        // (a nitro group: two terminal O, one of them double-bonded or charged, as the Joback check reads it; N(OH)OH, with an H on each O, is no nitro group)
+        const tO = others.filter((b) => z[b] === 8 && deg(b) === 1);
+        if (oxo(x).length === 2 || (tO.length === 2 && tO.every((b) => hs[b] === 0) && tO.some((b) => chg[b] !== 0 || nb[x].some(([n, bo]) => n === b && bo === 2)))) return 'NO2';
+        // (N,N-dihydroxy, N(OH)2, has no row in Table I: no Hammett constant, and not an amine's)
+        if (tO.length === 2 && tO.every((b) => hs[b] > 0) && chg[x] === 0) return 'NOH2';
         if (nb[x].some(([b, bo]) => b === from && bo === 3)) return 'CN';
         // an N with a double or triple bond (azide, azo, isocyanate, imine N, nitroso, isocyanide,
         // diazonium) is no amino group: its own Table I constants (UNSAT_N_ROWS), or none
@@ -168,6 +182,8 @@ export function estimatePka(json: string): PkaSite[] {
         if (others.length === 1 && z[others[0]] === 7 && chg[others[0]] > 0 && nb[others[0]].some(([b, bo]) => bo === 3 && z[b] === 7 && deg(b) === 1)) return 'N3';
         if (others.some(isCarbonyl)) return 'NHCOR';
         if (others.some(isSulfonyl)) return 'NHSO2R';
+        // (a quaternary ammonium, with no H and three carbons besides the ring, has its own Table I row; any other charged N keeps the ammonium's old reading, which has no σ)
+        if (chg[x] > 0 && hs[x] === 0 && others.length === 3 && others.every((b) => z[b] === 6)) return 'NMe3';
         if (chg[x] > 0) return 'NH3';
         return hs[x] >= 2 ? 'NH2' : hs[x] === 1 ? 'NHR' : 'NR2';
       }
@@ -340,9 +356,11 @@ export function estimatePka(json: string): PkaSite[] {
         // boric acid itself, B(OH)3, a Lewis acid that takes OH− rather than losing a proton: its
         // measured pKa, 9.27 (CRC Handbook of Chemistry and Physics, 84th ed., Dissociation
         // Constants of Inorganic Acids and Bases, 20 °C), as the Acids and Bases table uses
-        if (deg(c) === 3 && heavy(c).every((b) => z[b] === 8 && hs[b] && deg(b) === 1)) { add(a, 'acid', 9.27, 'boric acid'); continue; }
+        // (B itself with no H and no charge: [BH-](O)(O)O, a hydroxyborohydride, is not boric acid)
+        if (deg(c) === 3 && !hs[c] && !chg[c] && heavy(c).every((b) => z[b] === 8 && hs[b] && deg(b) === 1)) { add(a, 'acid', 9.27, 'boric acid'); continue; }
         // a boronic acid has one B–C bond; borate esters have none, and a borinic acid, R2B–OH,
-        // two: the rules have no value for them
+        // two: the rules have no value for them (nor for a boronate or B–H, [BH-](c1ccccc1)(O)O: as for boric acid)
+        if (hs[c] || chg[c]) continue;
         if (heavy(c).filter((b) => z[b] === 6).length !== 1) continue;
         const ar = attachedAryl(c);
         const h = ar !== undefined ? hammett(ar, c, { ortho: 'max' }) : null;

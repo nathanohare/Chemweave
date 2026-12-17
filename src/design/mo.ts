@@ -34,6 +34,8 @@ export interface MoLevel {
   fromSide?: 'left' | 'right' | 'each';
   /** Filled in from the diagram's atoms (see MoSpec.atoms): how many orbitals, their electrons and what they are made from follow from the atoms. Not set: a level added by hand. */
   auto?: boolean;
+  /** Its name is kept (the orbitals made from it are found by it) but not drawn: the name's text was erased from the page. */
+  noText?: boolean;
   /** A d-orbital splitting diagram's split level: its energy in units of the splitting (−0.4 for t2g in an octahedral field), for the LFSE (dsplit.ts). */
   lf?: number;
 }
@@ -230,6 +232,25 @@ export function aufbau(levels: MoLevel[], total: number): MoLevel[] {
   return out;
 }
 
+/**
+ * The molecule's levels filled from the electrons they already hold (each atom's own, for a pair
+ * that does not mix), with `total` in all: electrons added go into the lowest levels with room,
+ * and ones taken away come out of the highest that hold any.
+ */
+export function ownFill(levels: MoLevel[], total: number): MoLevel[] {
+  const out = levels.map((l) => ({ ...l }));
+  const mid = out.filter((l) => l.column === 'middle').sort((a, b) => a.e - b.e);
+  const room = (l: MoLevel) => 2 * hund(l.n, 0).length;
+  for (const l of mid) l.electrons = Math.max(0, Math.min(room(l), l.electrons));
+  let more = total - mid.reduce((t, l) => t + l.electrons, 0);
+  for (const l of mid) { if (more <= 0) break; const k = Math.min(more, room(l) - l.electrons); l.electrons += k; more -= k; }
+  for (const l of [...mid].reverse()) { if (more >= 0) break; const k = Math.min(-more, l.electrons); l.electrons -= k; more += k; }
+  return out;
+}
+
+/** Two different atoms of which one is a closed-shell noble gas (Ne, Ar, its p set full): drawn as not mixing at all. */
+const unmixedPair = (A: MoAtom, B: MoAtom): boolean => A.id !== B.id && (pOf(A)?.electrons === 6 || pOf(B)?.electrons === 6);
+
 /** The atomic orbitals on one side from an atom. */
 export const atomLevels = (atom: MoAtom, column: 'left' | 'right'): MoLevel[] => atom.orbitals.map((o) => lv(column, o.label, o.e, o.n, o.electrons));
 
@@ -301,11 +322,14 @@ export function fromAtoms(a: string, b: string, electrons?: number, mixing?: boo
    */
   const s1 = moPeriod(A) === 3 || moPeriod(B) === 3 ? 1 : 2;
   const sg = (k: number, star = false) => `${s1 + k}σ${star ? '^{*}' : ''}`;
-  const nb = (label: string, e: number, n: number, from: string, s: 'left' | 'right') => { const l = lv('middle', label, e, n, 0, from, s); kept.add(l); return l; };
-  if (a !== b && (pa?.electrons === 6 || pb?.electrons === 6)) {
+  const nb = (label: string, e: number, n: number, from: string, s: 'left' | 'right', own = 0) => { const l = lv('middle', label, e, n, own, from, s); kept.add(l); return l; };
+  /** No orbital mixes (a noble gas beside another atom): the molecule's levels are the atoms' own, holding their own electrons. */
+  let unmixed = false;
+  if (unmixedPair(A, B)) {
     // A closed-shell noble gas (Ne, Ar) beside a different atom does not mix: every orbital stays as it was (no bond, as for He).
-    for (const o of A.orbitals) mid.push(nb(o.label, o.e, o.n, o.label, 'left'));
-    for (const o of B.orbitals) mid.push(nb(o.label, o.e, o.n, o.label, 'right'));
+    for (const o of A.orbitals) mid.push(nb(o.label, o.e, o.n, o.label, 'left', o.electrons));
+    for (const o of B.orbitals) mid.push(nb(o.label, o.e, o.n, o.label, 'right', o.electrons));
+    unmixed = true;
     names = 'numbered';
   } else if (pa && pb && a !== b && Math.min(pa.electrons, pb.electrons) === 0 && Math.max(pa.electrons, pb.electrons) > 0 && Math.max(pa.electrons, pb.electrons) < 6 && sGap > 14) {
     // An atom with no p electrons (Li, Be) beside one whose orbitals lie far below it, as in LiF
@@ -393,7 +417,9 @@ export function fromAtoms(a: string, b: string, electrons?: number, mixing?: boo
   const own = sides.reduce((t, l) => t + l.electrons, 0);
   const room = mid.reduce((t, l) => t + 2 * l.n, 0);
   const total = Math.max(0, Math.min(room, Math.round(electrons ?? own)));
-  const levels = aufbau([...sides, ...mid].map((l) => ({ ...l, auto: true })), total);
+  // (with no bond, each atom keeps its own electrons in its own orbitals: filling them all together by energy
+  // would move electrons from one atom to the other, as from argon's 3p to fluorine's lower 2p)
+  const levels = unmixed ? ownFill([...sides, ...mid].map((l) => ({ ...l, auto: true })), total) : aufbau([...sides, ...mid].map((l) => ({ ...l, auto: true })), total);
   const spec = toRelative({ titles: [symA, title, symB], axis: true, rich: true, levels, atoms: { left: a, right: b, mixing: mix } });
   if (pa && pb && a !== b) {
     // two different atoms spread the diagram out, which can leave the molecule's middle orbitals
@@ -572,7 +598,21 @@ export const moPictures = (spec: Pick<MoSpec, 'pictures' | 'molecule'>): boolean
 /** The molecule's electrons put in again lowest first, `total` of them (as many as there is room for). */
 export function fillElectrons(spec: MoSpec, total: number): MoSpec {
   const room = spec.levels.filter((l) => l.column === 'middle').reduce((t, l) => t + 2 * hund(l.n, 0).length, 0);
-  return { ...spec, levels: aufbau(spec.levels, Math.max(0, Math.min(room, Math.round(total)))) };
+  const n = Math.max(0, Math.min(room, Math.round(total)));
+  // (two atoms that do not mix: each keeps its own electrons, as fromAtoms fills them)
+  const sides = moSides(spec), A = MO_ATOMS.find((x) => x.id === sides.left), B = MO_ATOMS.find((x) => x.id === sides.right);
+  if (A && B && unmixedPair(A, B)) {
+    // (each of the molecule's levels from one atom takes that atom's level's electrons, found by its name as written
+    // (`from` keeps it plain); one added by hand, from neither, starts empty and is filled with the rest by energy)
+    const own = spec.levels.map((l) => {
+      if (l.column !== 'middle') return l;
+      if (l.fromSide !== 'left' && l.fromSide !== 'right') return { ...l, electrons: 0 };
+      const at = spec.levels.find((x) => x.column === l.fromSide && moPlain(x.label) === moPlain(l.from ?? ''));
+      return { ...l, electrons: at?.electrons ?? 0 };
+    });
+    return { ...spec, levels: ownFill(own, n) };
+  }
+  return { ...spec, levels: aufbau(spec.levels, n) };
 }
 
 /** What a diagram adds up to: electrons and orbitals on the atoms and in the molecule, the bond order and the unpaired electrons in the molecule. */
@@ -608,12 +648,18 @@ export const nextElectrons = (l: Pick<MoLevel, 'n' | 'electrons'>): number => (l
  * level the electrons are always drawn by Hund's rule, and no orbital can hold more than two.)
  * Empty: the ground state for that many electrons. Levels at one energy do not count against each other.
  */
-export function fillProblems(levels: MoLevel[]): { empty: MoLevel; filled: MoLevel }[] {
+export function fillProblems(levels: MoLevel[], spec?: MoSpec): { empty: MoLevel; filled: MoLevel }[] {
   const mos = levels.filter((l) => l.column === 'middle' && Number.isFinite(l.e)).sort((a, b) => a.e - b.e);
   const out: { empty: MoLevel; filled: MoLevel }[] = [];
+  // (`spec`: two atoms that do not mix (a noble gas beside another) keep their own electrons, so a level of one is not
+  // compared with a level of the other: ArF has fluorine's 2p one short below argon's full 3p)
+  const sides = spec ? moSides(spec) : null;
+  const A = sides && MO_ATOMS.find((x) => x.id === sides.left), B = sides && MO_ATOMS.find((x) => x.id === sides.right);
+  const apart = !!(A && B && unmixedPair(A, B));
+  const other = (p: MoLevel, q: MoLevel) => apart && (p.fromSide === 'left' || p.fromSide === 'right') && (q.fromSide === 'left' || q.fromSide === 'right') && p.fromSide !== q.fromSide;
   for (const low of mos) {
     if (low.electrons >= 2 * hund(low.n, 0).length) continue;
-    const high = mos.find((h) => h.e > low.e && h.electrons > 0);
+    const high = mos.find((h) => h.e > low.e && h.electrons > 0 && !other(low, h));
     if (high) out.push({ empty: low, filled: high });
   }
   return out;
@@ -915,7 +961,7 @@ export function moColumnAt(spec: MoSpec, at: Vec, w: number, L: number, p: Vec):
  */
 export function moCaptionRoles(spec: MoSpec): ({ level: number } | { title: number } | { axis: true })[] {
   const out: ({ level: number } | { title: number } | { axis: true })[] = [];
-  spec.levels.forEach((l, i) => { if (Number.isFinite(l.e) && l.label.trim()) out.push({ level: i }); });
+  spec.levels.forEach((l, i) => { if (Number.isFinite(l.e) && l.label.trim() && !l.noText) out.push({ level: i }); });
   spec.titles.forEach((t, i) => { if (t?.trim()) out.push({ title: i }); });
   if (spec.axis) out.push({ axis: true });
   return out;
@@ -934,6 +980,8 @@ export function withLevel(spec0: MoSpec, index: number, patch: Partial<MoLevel> 
   if (!was) return spec;
   if (patch === null) return { ...spec, levels: spec.levels.filter((_, i) => i !== index) };
   const next = { ...was, ...patch };
+  // (a name typed for a level whose text was erased is drawn again)
+  if (patch.label !== undefined && patch.noText === undefined) delete next.noText;
   next.n = hund(next.n, 0).length;
   next.electrons = Math.max(0, Math.min(2 * next.n, Math.round(next.electrons)));
   let levels = spec.levels.map((l, i) => (i === index ? next : l));
@@ -1074,7 +1122,7 @@ export function drawMo(doc: Doc, m: Measure, spec: MoSpec, at: Vec, w: number, h
       if (e === 2) { electron(cx - apart, yy, true); electron(cx + apart, yy, false); }
     });
     const [, x1] = span(l);
-    if (!l.label.trim()) continue;
+    if (!l.label.trim() || l.noText) continue;
     const left = dsMirrored ? nameLeft.has(l) : l.column === 'left' || nameLeft.has(l);
     let box = left ? caption(l.label.trim(), { x: x0 - gap, y: yy }, 'left') : caption(l.label.trim(), { x: x1 + gap, y: yy }, 'right');
     if (spec.labelClear && l.column === 'middle') {

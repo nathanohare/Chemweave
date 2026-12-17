@@ -15,6 +15,7 @@
 import type { TextRun } from './model';
 import * as rt from './richtext';
 import { quoteSheet } from './sheet/refs';
+import { parseFormula, type Node } from './sheet/formula';
 import { caretPos, offsetAt, type TextLayout } from './text/layout';
 
 /** The colour Word, PowerPoint and Excel give links (their Hyperlink style). */
@@ -49,11 +50,25 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
   let s = typed.trim();
   if (!s) return null;
   if (kind === 'place') return s.startsWith('#') ? s : `#${s}`;
-  if (kind === 'file') return s.replace(/^"(.*)"$/, '$1');
+  // (a file's name may start with a space, kept as typed: only the end is trimmed; a path in
+  // quotes, as Copy as Path gives it, is what is inside them, with spaces around them dropped)
+  if (kind === 'file') {
+    const q = /^"(.*)"$/.exec(s);
+    if (q) return q[1].trim() ? q[1] : null;
+    // (nothing but invisible characters is no file)
+    if (!s.replace(/\p{Cf}/gu, '')) return null;
+    // (the plain spaces typed right before it: a tab or line break before them is no part of a name)
+    // (counted back from the name, not found with / *$/, which tries every start in a long run of
+    // spaces that ends in a tab)
+    const before = typed.slice(0, typed.indexOf(s));
+    let i = before.length;
+    while (i > 0 && before[i - 1] === ' ') i--;
+    return before.slice(i) + s;
+  }
   const doi = doiOf(s);
   if (doi) return `https://doi.org/${doi}`;
   if (kind === 'doi') return /^10\./.test(s) ? `https://doi.org/${s}` : null;
-  if (kind === 'mail' || (!/^\w+:/.test(s) && /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(s))) return /^mailto:/i.test(s) ? s : `mailto:${s}`;
+  if (kind === 'mail' || (!/^\w+:/.test(s) && mailLike(s))) return /^mailto:/i.test(s) ? s : `mailto:${s}`;
   if (s.startsWith('#')) return s;
   if (/^www\./i.test(s)) return `https://${s}`;
   if (/^[a-z][\w+.-]*:\/\//i.test(s) || /^mailto:/i.test(s)) return s;
@@ -97,9 +112,28 @@ export function filePath(link: string): string {
   return p;
 }
 
+/**
+ * Whether text is written as an e-mail address: one @, text before it, and after it a name with a
+ * point inside it, none of them spaces or slashes. (Read by hand: the regular expression for it,
+ * /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/, tries every point of a long run of them before it fails.)
+ */
+function mailLike(s: string): boolean {
+  const at = s.indexOf('@');
+  if (at <= 0 || s.indexOf('@', at + 1) >= 0 || /[\s/]/.test(s)) return false;
+  const host = s.slice(at + 1);
+  return host.length >= 3 && host.slice(1, -1).includes('.');
+}
+
+/** `word` without the punctuation after it (a full stop ends the sentence, not the link), counted back from its end. */
+function withoutTrailingPunctuation(word: string): string {
+  let i = word.length;
+  while (i > 0 && '.,;:!?)]\'"’”'.includes(word[i - 1])) i--;
+  return word.slice(0, i);
+}
+
 /** Text that a word processor turns into a link once it is typed (Word's AutoFormat as You Type). */
 export function typedLink(word: string): string | null {
-  const w = word.replace(/[.,;:!?)\]'"’”]+$/, '');
+  const w = withoutTrailingPunctuation(word);
   if (w.length < 4) return null;
   if (/^(https?|ftp):\/\/[^\s/$.?#].\S*$/i.test(w)) return w;
   if (/^www\.[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(w)) return `https://${w}`;
@@ -110,7 +144,7 @@ export function typedLink(word: string): string | null {
 
 /** The length of a typed link's text, without the punctuation after it (a full stop ends the sentence, not the link). */
 export function typedLinkLength(word: string): number {
-  return word.replace(/[.,;:!?)\]'"’”]+$/, '').length;
+  return withoutTrailingPunctuation(word).length;
 }
 
 // ------------------------------------------------------------------ links in runs
@@ -321,25 +355,55 @@ export function shownLinkAt(lay: TextLayout, x: number, y: number): string | nul
   return null;
 }
 
-/** Where a HYPERLINK formula links to, when its address is written in it (=HYPERLINK("https://…", "shown")). */
-export function linkOfFormula(input: string | undefined): string | null {
-  const m = input ? /^=\s*HYPERLINK\s*\(\s*"((?:[^"]|"")*)"/i.exec(input) : null;
-  return m ? normalizeLink(m[1].replace(/""/g, '"')) : null;
+/** The complete first argument of HYPERLINK. Calculated addresses need the cell's workbook. */
+export function linkOfFormula(input: string | undefined, calculate?: (address: Node) => unknown): string | null {
+  if (!input || !/^=\s*HYPERLINK\s*\(/i.test(input)) return null;
+  try {
+    const tree = parseFormula(input);
+    if (tree.t !== 'fn' || tree.name !== 'HYPERLINK' || !tree.args.length || tree.args.length > 2) return null;
+    const address = tree.args[0];
+    const value = address.t === 'str' ? address.v : calculate?.(address);
+    return typeof value === 'string' ? normalizeLink(value) : null;
+  } catch {
+    return null;
+  }
 }
 
 // ------------------------------------------------------------------ links in Office files
+
+/** The text with each lone surrogate half (one with no partner) made U+FFFD, so it can be encoded. */
+export function wellFormed(text: string): string {
+  let out = '', from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { i++; continue; }
+    } else if (c < 0xdc00 || c > 0xdfff) continue;
+    out += text.slice(from, i) + '\uFFFD';
+    from = i + 1;
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
 
 /**
  * A link as an Office file's relationship target: web and e-mail addresses as they are, a file
  * as a file: address (a path on its own stays relative to the file, with forward slashes).
  */
 export function officeTarget(link: string): string {
-  if (linkKind(link) !== 'file' || /^file:/i.test(link)) return link;
-  const enc = (p: string) => encodeURI(p.replace(/\\/g, '/')).replace(/#/g, '%23');
+  // (a web or e-mail address as the file gives it back: the characters XML can't hold are left out when it is written, and a tab or line break in an attribute is read as a space)
+  if (linkKind(link) !== 'file' || /^file:/i.test(link)) return asReadBack(link);
+  // (a lone surrogate half, from a damaged file, has no UTF-8 form: encodeURI throws on it, so it is read as the replacement character)
+  const enc = (p: string) => encodeURI(wellFormed(p.replace(/\\/g, '/'))).replace(/#/g, '%23');
   if (/^[a-z]:[\\/]/i.test(link)) return `file:///${enc(link)}`;
   if (/^\\\\/.test(link)) return `file:${enc(link)}`;
   if (link.startsWith('/')) return `file://${enc(link)}`;
   return enc(link);
+}
+
+/** Text as an XML attribute gives it back after it is written: no lone surrogate halves (the zip's text has the replacement character), none of the characters XML can't hold, and a tab or line break a space. */
+function asReadBack(text: string): string {
+  return wellFormed(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/\r\n?|[\n\t]/g, ' ');
 }
 
 /** A link from an Office file's relationship target (the other way from officeTarget). */

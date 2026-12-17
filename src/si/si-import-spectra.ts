@@ -284,7 +284,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
       let cdxml: string;
       try { cdxml = cdxToCdxml(d.cdx); } catch { continue; }
       for (const l of drawingLabels(cdxml)) if (known.has(l)) labels.add(l);
-      for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1) mols.push(s.molblock);
+      for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1 && !s.listed) mols.push(s.molblock);
     }
     const drawnKeys = new Set<string>();
     if (mols.length) (await tools.facts(mols)).forEach((f) => { for (const k of structureKeys(f ?? null, true)) drawnKeys.add(k); });

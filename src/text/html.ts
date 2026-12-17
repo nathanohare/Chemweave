@@ -115,7 +115,7 @@ function olType(marker: string | null, n: number | undefined): string {
 }
 
 /** HTML for a styled text, for Word and other programs (and for pasting back here exactly). */
-export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null } = {}): string {
+export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSize?: number; font?: string; objectHtml?: (r: TextRun) => string | null; ownParas?: ParaStyle[] } = {}): string {
   const defaultSize = opts.defaultSize ?? 10;
   const n = paraCount(rt.plainText(text.runs));
   const paras = fitParas(text.paras, n);
@@ -146,6 +146,8 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
   let html = '';
   // open lists, innermost last: [kind, level]
   const open: ['ul' | 'ol', number][] = [];
+  // each level's last number written, for an item that doesn't follow on from it
+  const lastN: number[] = [];
   const closeTo = (level: number) => { while (open.length && open[open.length - 1][1] >= level) html += `</li></${open.pop()![0]}>`; };
   groups.forEach((group) => {
     const i = group[0];
@@ -169,19 +171,28 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
     }
     // close deeper lists, and a list of another kind at this level
     while (open.length && (open[open.length - 1][1] > level || (open[open.length - 1][1] === level && open[open.length - 1][0] !== kind))) html += `</li></${open.pop()![0]}>`;
-    if (open.length && open[open.length - 1][1] === level) html += '</li>';
-    else {
-      const type = kind === 'ol' ? olType(infos[i].marker, infos[i].n) : '';
-      html += `<${kind}${type} style="margin-top:0;margin-bottom:0">`;
+    const n = kind === 'ol' ? infos[i].n : undefined;
+    let value = '';
+    if (open.length && open[open.length - 1][1] === level) {
+      html += '</li>';
+      // (an item that starts the numbering again, or doesn't follow on, carries its own number)
+      if (n !== undefined && n !== (lastN[level] ?? 0) + 1) value = ` value="${n}"`;
+    } else {
+      const type = kind === 'ol' ? olType(infos[i].marker, n) : '';
+      // (a list that starts above 1, its own start or copied from partway down, keeps its first number)
+      const from = n !== undefined && n !== 1 ? ` start="${n}"` : '';
+      html += `<${kind}${type}${from} style="margin-top:0;margin-bottom:0">`;
       open.push([kind, level]);
     }
+    if (n !== undefined) lastN[level] = n;
     // (a table in a list item goes in the item, after its text: review F2-R07)
-    html += `<li>${objectBlocks(runs, style) ?? `<p style="${style}">${paraHtml(runs)}</p>`}`;
+    html += `<li${value}>${objectBlocks(runs, style) ?? `<p style="${style}">${paraHtml(runs)}</p>`}`;
   });
   closeTo(0);
   // (an object written as a block is not in our own copy, as before: the document pastes its objects from its own clipboard)
   const ownRuns = opts.objectHtml ? text.runs.map((r) => (r.obj !== undefined && opts.objectHtml!(r) !== null ? { ...r, obj: undefined, text: '' } : r)) : text.runs;
-  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(text.paras, n) }));
+  // (`ownParas`: the paragraphs as Chemweave keeps them, when the numbers written for other programs differ)
+  const own = esc(JSON.stringify({ runs: ownRuns, paras: fitParas(opts.ownParas ?? text.paras, n) }));
   return `<div ${OWN_ATTR}="${own}">${html}</div>`;
 }
 
@@ -240,6 +251,43 @@ function styleDecl(el: Element, prop: string): string | null {
   return null;
 }
 
+/** How many tags deep htmlToRich follows a page's tags. */
+const MAX_DEPTH = 200;
+
+/**
+ * The text under a node, by a walk of its own (no recursion): style and script text, and Word's list markers (the text
+ * between [if !supportLists] and [endif] comments, and "mso-list: ignore" spans), are left out. A line break (BR) and the
+ * start and end of each block are a "\n"; the spaces in the text itself are as they were read.
+ */
+function plainTextOf(root: Node): string {
+  let out = '';
+  let skipping = false;
+  // (what is still to be walked: a node, or the text its closing puts out)
+  const todo: (Node | string)[] = [root];
+  while (todo.length) {
+    const n = todo.pop()!;
+    if (typeof n === 'string') { out += n; continue; }
+    if (n.nodeType === 8) {
+      const d = (n as Comment).data;
+      if (/\[if !supportLists\]/i.test(d)) skipping = true;
+      else if (/\[endif\]/i.test(d)) skipping = false;
+      continue;
+    }
+    if (n.nodeType === 3) { if (!skipping) out += (n as Text).data; continue; }
+    if (n.nodeType !== 1 && n !== root) continue;
+    if (n.nodeType === 1 && n !== root) {
+      const el = n as Element;
+      const tag = el.tagName.toUpperCase();
+      if (SKIP.has(tag) && tag !== 'O:P') continue;
+      if (/mso-list\s*:\s*ignore/i.test(el.getAttribute('style') ?? '')) continue;
+      if (tag === 'BR') { out += '\n'; continue; }
+      if (BLOCKS.has(tag)) { out += '\n'; todo.push('\n'); }
+    }
+    for (let c = n.lastChild; c; c = c.previousSibling) todo.push(c);
+  }
+  return out;
+}
+
 /**
  * Read styled text from HTML. Bold, italic, underline, subscripts, superscripts and colours
  * come with the text; with `keepFonts` its fonts and sizes do too (otherwise the text takes
@@ -266,6 +314,14 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   // a table's next cell in its row: its text starts after a tab (not a new paragraph)
   let cellTab = false;
   const listStack: ('bullet' | 'number')[] = [];
+  // a list item whose text hasn't started (<li><p>…</p></li>): the paragraph that starts it is the item
+  let pendingItem: ParaStyle | null = null;
+  // the number of a Word list's last item at each level (Word's HTML: paragraphs with the number in front)
+  const wordNums: (number | undefined)[] = [];
+  // the Start At each <ol>'s last item had (undefined: none)
+  const itemAt = new WeakMap<Element, number | undefined>();
+  // how deep the walk is in the page's tags (past the limit a tag's text is read as plain text)
+  let depth = 0;
   // a line break has just been made, and no text has come since: the source's own line break
   // and indent after a <br> are not text (the next text starts at its first letter)
   let justBroke = false;
@@ -275,6 +331,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     else if (breakWanted) { runs.push({ text: '\n' }); paras.push(nextStyle); }
     breakWanted = false;
     nextStyle = {};
+    pendingItem = null;
   };
   const addText = (t: string, c: Ctx) => {
     if (!t) return;
@@ -352,13 +409,50 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
     const msoList = /mso-list\s*:\s*l\d+\s+level(\d+)/i.exec(el.getAttribute('style') ?? '');
     if (tag === 'LI' && listStack.length) {
       p.list = listStack[listStack.length - 1];
-      if (listStack.length > 1) p.level = listStack.length - 1;
+      // (a level is 0 to 8, as a list has nine)
+      if (listStack.length > 1) p.level = Math.min(8, listStack.length - 1);
+      // (an item with its own number, <li value="7">, or the first of a list that starts above 1,
+      // <ol start="3">, keeps that number; read as a browser reads them, digits only)
+      if (p.list === 'number') {
+        const ol = el.parentElement;
+        const value = listNumber(el.getAttribute('value'));
+        const start = value === null && ol?.tagName === 'OL' ? listNumber(ol.getAttribute('start')) : null;
+        let first = false;
+        if (ol?.tagName === 'OL') { let c = ol.firstElementChild; while (c && c.tagName !== 'LI') c = c.nextElementSibling; first = c === el; }
+        const n = value ?? (first ? start : null);
+        const at = n !== null && (value !== null || n !== 1) ? n : undefined;
+        if (at !== undefined) p.startAt = at;
+        // (a list that comes right after another numbered list is a list of its own, as a browser shows it: it begins again, at its own number)
+        // (the last item at this level or above: a nested bullet at the end of the list above doesn't hide it)
+        let last: ParaStyle | undefined;
+        if (started) for (let i = paras.length - 1; i >= 0; i--) if ((paras[i].level ?? 0) <= (p.level ?? 0)) { last = paras[i]; break; }
+        // (not the first list inside an item of another: there the item above already starts it)
+        const nested = !ol?.previousElementSibling && ol?.parentElement?.tagName === 'LI';
+        if (first && last?.list === 'number' && !nested) p.restart = true;
+        // (an item with its own number begins again at the number the item before had: <li value=3> twice is 3, 3; one that only goes on, 3 then 4, needs no restart)
+        else if (at !== undefined && value !== null && ol && itemAt.get(ol) === at) p.restart = true;
+        if (ol) itemAt.set(ol, at);
+      }
     } else if (msoList) {
       // a Word list item: its level is in the style, its kind in the number or bullet in front
       const marker = wordMarker(el);
       p.list = marker !== null && /^\(?[0-9a-zA-Z]{1,6}[.)]/.test(marker) ? 'number' : 'bullet';
-      const level = Number(msoList[1]) - 1;
+      // (a level is 0 to 8, as a list has nine: a long run of digits is no length to size the counts by)
+      const level = Math.min(8, Number(msoList[1]) - 1);
       if (level > 0) p.level = level;
+      // (a number other than the one after the item before, "3." first: the list starts or starts again there)
+      const num = p.list === 'number' ? /^\(?(\d{1,5})[.)]/.exec(marker ?? '') : null;
+      if (num) {
+        const n = Number(num[1]);
+        const before = wordNums[Math.max(0, level)];
+        if (n !== (before ?? 0) + 1) {
+          p.startAt = n;
+          // (the same number again, "3." after "3.": the list begins again there)
+          if (before !== undefined) p.restart = true;
+        }
+        wordNums[Math.max(0, level)] = n;
+        wordNums.length = Math.max(0, level) + 1;
+      } else wordNums.length = Math.max(0, level);
     } else if (tag === 'LI') p.list = 'bullet';
     return p;
   };
@@ -371,6 +465,24 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   };
 
   const walk = (node: Node, c: Ctx) => {
+    if (depth >= MAX_DEPTH) {
+      // (a page nested thousands deep: its text is read without its tags, not by a recursion that would run out of stack)
+      // (each line, from a break or a block's start or end, as a line of its own)
+      if (skipping) return;
+      let first = true;
+      for (const line of plainTextOf(node).split('\n')) {
+        const t = line.replace(/[\r\t ]+/g, ' ').replace(/\u00a0/g, ' ');
+        if (!t.trim()) continue;
+        if (first) addText(started && !breakWanted ? t : t.replace(/^ +/, ''), c);
+        else { lineBreak(); addText(t.trim(), c); }
+        first = false;
+      }
+      return;
+    }
+    depth++;
+    try { walkIn(node, c); } finally { depth--; }
+  };
+  const walkIn = (node: Node, c: Ctx) => {
     for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
       if (ch.nodeType === 8) {
         // Word wraps the bullet or number of a list item in [if !supportLists] … [endif]
@@ -435,12 +547,21 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
       }
       if (BLOCKS.has(tag)) {
         const p = blockPara(el, tag);
+        // (a paragraph outside any list ends a Word list: the next one counts from 1 again)
+        if (!p.list && !pendingItem && /^(P|DIV|H[1-6])$/.test(tag)) wordNums.length = 0;
+        // (a paragraph that starts a list item, <li><p>…</p></li>, is that item)
+        if (tag !== 'LI' && pendingItem) {
+          const item = pendingItem;
+          if (!p.list) { p.list = item.list; if (item.level !== undefined) p.level = item.level; if (item.startAt !== undefined) p.startAt = item.startAt; if (item.restart) p.restart = true; }
+        }
+        if (tag === 'LI') pendingItem = p.list ? p : null;
         if (tag === 'TR') cellTab = false;
         // (a paragraph that starts a table's cell carries on the row's line)
         breakWanted = started && !cellTab;
         nextStyle = p;
         const before = runs.length;
         walk(el, cc);
+        if (tag === 'LI') pendingItem = null;
         // an empty paragraph (Word writes a blank line as a paragraph holding a space) stays
         if (runs.length === before && (tag === 'P' || /^H[1-6]$/.test(tag)) && (el.textContent !== '' || el.querySelector('br'))) {
           nextStyle = p;
@@ -466,6 +587,14 @@ const cleanList = (p: ParaStyle): ParaStyle => {
 };
 
 /** The bullet or number Word writes in front of a list item (null if it has none). */
+/** A list's number as HTML reads one (an optional sign and digits; anything else is no number), within what Word can keep. */
+function listNumber(v: string | null): number | null {
+  const m = /^\s*([+-]?\d{1,9})/.exec(v ?? '');
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 0 && n <= 32767 ? n : null;
+}
+
 function wordMarker(el: Element): string | null {
   const ign = el.querySelector('[style*="mso-list:Ignore" i], [style*="mso-list: Ignore" i]');
   if (ign) return (ign.textContent ?? '').replace(/ /g, ' ').trim();

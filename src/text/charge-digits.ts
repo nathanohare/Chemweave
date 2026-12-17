@@ -10,7 +10,9 @@
 //   ([Fe(CN)6]4- → [Fe(CN)₆]⁴⁻, [Co(NH3)6]3+, [M+10H]10+);
 // - two or more digits after an element or a ")": the last one is the charge and the rest the
 //   count before it (SO42- → SO₄²⁻, PO43-, Cr2O72-, S2O82-, Hg22+, B12H122-, Fe(CN)63-);
-//   if that last digit is 0 it is all count and nothing is raised (C60-); carbon alone with two
+//   if that last digit is 0 it is all count and nothing is raised (C60-); if it is 1 it is left
+//   and said why, a charge of 1 having no digit (C12H22O11+ is a count of 11) though NO31- may be
+//   typed for nitrate, NO₃⁻, with a charge digit of 1; carbon alone with two
 //   digits can't be told either (C78+ is the fullerene cation C₇₈⁺; C22- is acetylide C₂²⁻, which
 //   is raised), so all but C22- are left and said why;
 // - one digit after a formula of two or more elements, or after a ")": it is the count of what
@@ -67,6 +69,10 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
           unsure.push(formula + digits + m[2]);
           continue;
         }
+        // (a last digit of 1: by the Red Book part of the count, a charge of 1 not being written, so
+        // C12H22O11+ is a count of 11 and a charge of 1; but NO31- may be typed meaning a charge of
+        // 1-, so it is left as typed and said, not raised)
+        if (digits.endsWith('1')) { unsure.push(formula + digits + m[2]); continue; }
         n = 1;
       }
       // (a metal and one O with a lone digit and a + sign: an oxo cation, VO²⁺ or VO₂⁺, TiO²⁺ or TiO₂⁺)

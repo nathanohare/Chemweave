@@ -38,6 +38,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { DOCX_MAX_UNPACKED } from './ms-read';
 import { zipEntryBytes } from '../io/ooxml';
+import { wellFormed } from '../links';
 import { compileSi, type CompileHost, type PagePicture } from './compile-doc';
 import { journalOf } from './journal';
 import { safeFilename } from './ids';
@@ -84,6 +85,38 @@ export function snapshotFolder(p: SiProject): SiFolder {
   return besideFile.get(p) ?? journalOf(p.folder)?.inner ?? p.folder;
 }
 
+/**
+ * The snapshot's name for a project: beside a project file (.chemsi), the file's own name, which no
+ * other project file in that folder can share (two projects with one title in one folder would
+ * otherwise write over each other's snapshot); in a project folder, the project's title. A file
+ * name that had to be cut or cleaned to be a snapshot's name, or whose extension is not exactly
+ * ".chemsi" (Run.CHEMSI), gets a short mark of the whole name, so two names alike in their first 80
+ * characters, alike once cleaned, or alike but for the case of the extension, still differ.
+ */
+export function snapshotNameOf(p: SiProject): string {
+  const file = besideFile.has(p) ? p.file : null;
+  if (file) {
+    const base = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+    // (only a name ending in exactly ".chemsi" is left unmarked: Run.chemsi and Run.CHEMSI can sit in one folder)
+    const exact = base.endsWith('.chemsi');
+    const stem = base.toLowerCase().endsWith('.chemsi') ? base.slice(0, -'.chemsi'.length) : base;
+    if (stem.trim()) {
+      const name = snapshotDocxName(stem);
+      if (exact && name === stem + SNAPSHOT_TAIL) return name;
+      const front = name.endsWith(SNAPSHOT_TAIL) ? name.slice(0, -SNAPSHOT_TAIL.length) : 'SI';
+      return `${front} ${nameMark(exact ? stem : base)}${SNAPSHOT_TAIL}`;
+    }
+  }
+  return snapshotDocxName(p.title);
+}
+
+/** Six letters and digits from a name (FNV-1a), to tell apart two names cut or cleaned alike. */
+function nameMark(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36).padStart(7, '0').slice(-6);
+}
+
 /** The folder a project file (.chemsi) is in, when the project is one (where its snapshots go); null for a project folder. */
 export function besideFolderOf(p: SiProject): SiFolder | null {
   return besideFile.get(p) ?? null;
@@ -102,6 +135,33 @@ export function savedHere(bytes: Uint8Array): boolean {
     return !!got && /<Application>Chemweave<\/Application>/.test(strFromU8(got));
   } catch {
     return false;
+  }
+}
+
+/** What a snapshot's Manager property says before the name of the project file it was made from. */
+const SOURCE_LEAD = 'Snapshot of ';
+const projectFileName = (file: string): string => file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+
+/**
+ * A project file's name as a snapshot's Manager property holds it once written and read back: the characters XML cannot
+ * hold left out (as xml() does) and a lone surrogate half made the replacement character (as the zip's text has it).
+ */
+export function sourceAsStored(name: string): string {
+  return wellFormed(name).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+}
+
+/** The name of the project file a snapshot says it was made from, or null (one written before, or another program's). */
+export function snapshotSource(bytes: Uint8Array): string | null {
+  try {
+    let total = 0;
+    const got = unzipSync(bytes, { filter: (f) => { total += zipEntryBytes(f); return f.name === 'docProps/app.xml' && zipEntryBytes(f) <= 1024 * 1024; } })['docProps/app.xml'];
+    if (total > DOCX_MAX_UNPACKED || !got) return null;
+    const m = /<Manager>([\s\S]*?)<\/Manager>/.exec(strFromU8(got));
+    if (!m) return null;
+    const text = m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    return text.startsWith(SOURCE_LEAD) ? text.slice(SOURCE_LEAD.length) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -151,14 +211,18 @@ export type SnapshotWhy = 'timer' | 'manual' | 'close';
 export type SnapshotOutcome = 'written' | 'up-to-date' | 'skipped' | 'read-only' | 'theirs' | 'failed';
 
 /** Is the snapshot there now, and is it the one written here? */
-async function lookAt(folder: SiFolder, name: string, known: Known | null): Promise<'absent' | 'ours' | 'theirs'> {
+async function lookAt(folder: SiFolder, name: string, known: Known | null, source: string | null = null): Promise<'absent' | 'ours' | 'theirs'> {
   const e = (await folder.entries('')).find((x) => x.name === name);
   if (!e && !(await folder.exists(name))) return 'absent';
   if (e?.folder) return 'theirs';
   if (known && known.name === name && e?.size !== undefined && e.modified !== undefined && e.size === known.size && e.modified === known.modified) return 'ours';
   const bytes = await folder.readBytes(name);
   if (!bytes) return 'absent';
-  return savedHere(bytes) ? 'ours' : 'theirs';
+  if (!savedHere(bytes)) return 'theirs';
+  // (one that says it was made from another project file, of a name that came out the same, is that project's: one written before this was said is taken as ours)
+  const from = snapshotSource(bytes);
+  // (the names compared as stored, and without regard to case: a file renamed from Run.chemsi to run.chemsi on a system that ignores case is the same file)
+  return source !== null && from !== null && from.toLowerCase() !== source.toLowerCase() ? 'theirs' : 'ours';
 }
 
 /**
@@ -167,14 +231,19 @@ async function lookAt(folder: SiFolder, name: string, known: Known | null): Prom
  */
 export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, 'compileHost' | 'docx'>, known: Known | null = null, stop?: () => boolean, notes?: string[]): Promise<Known | 'theirs' | 'stopped'> {
   const folder = snapshotFolder(p);
-  const name = snapshotDocxName(p.title);
+  const name = snapshotNameOf(p);
+  const source = besideFile.has(p) && p.file ? sourceAsStored(projectFileName(p.file)) : null;
   if (stop?.()) return 'stopped';
-  if ((await lookAt(folder, name, known)) === 'theirs') return 'theirs';
+  if ((await lookAt(folder, name, known, source)) === 'theirs') return 'theirs';
   if (stop?.()) return 'stopped';
   // (the flags on the SI page as comments on their text: the snapshot is to go on working from)
   const got = await compileSi(p, host.compileHost(p), undefined, { flagComments: true });
   if (stop?.()) return 'stopped';
-  const bytes = await host.docx(got.doc, p, notes);
+  // (the project file's name goes into the Word file's Manager property as it is written, so a project whose snapshot has this name can tell it is not its own)
+  const bytes = await host.docx(source !== null ? { ...got.doc, props: { ...got.doc.props, manager: SOURCE_LEAD + source } } : got.doc, p, notes);
+  if (stop?.()) return 'stopped';
+  // (looked at again: Word may have saved the file while the project was compiled)
+  if ((await lookAt(folder, name, known, source)) === 'theirs') return 'theirs';
   if (stop?.()) return 'stopped';
   // (the project may have become read-only meanwhile; the folder asks it again as it writes)
   if (p.readOnly) throw new Error('the project is open read-only');
@@ -267,7 +336,7 @@ export class SnapshotKeeper {
     if (p.readOnly) return;
     const where = snapshotFolder(p).where;
     const due = this.dueOnOpen.delete(where);
-    const there = await snapshotFolder(p).exists(snapshotDocxName(p.title)).catch(() => true);
+    const there = await snapshotFolder(p).exists(snapshotNameOf(p)).catch(() => true);
     if ((!there || due) && s.gen === s.done) { s.gen++; this.arm(p, s); }
   }
 
@@ -326,7 +395,7 @@ export class SnapshotKeeper {
     if (s.gen === s.done) {
       if (why !== 'manual') return 'up-to-date';
       // (asked again with nothing changed: the snapshot written last, still there as it was written, is the answer)
-      const name = snapshotDocxName(p.title);
+      const name = snapshotNameOf(p);
       if (s.known?.name === name && (await lookAt(snapshotFolder(p), name, s.known).catch(() => 'absent')) === 'ours') return 'up-to-date';
     }
     if (s.timer) { clearTimeout(s.timer); s.timer = null; }
@@ -350,7 +419,7 @@ export class SnapshotKeeper {
         out = 'skipped';
       } else if (got === 'theirs') {
         out = 'theirs';
-        if (!s.said || s.runningWhy === 'manual') this.host.flash(`“${snapshotDocxName(p.title)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
+        if (!s.said || s.runningWhy === 'manual') this.host.flash(`“${snapshotNameOf(p)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
         s.said = true;
       } else {
         out = 'written';
@@ -361,7 +430,7 @@ export class SnapshotKeeper {
         // (one asked for says them with its message (saveNow); one made by itself says each note once for this project)
         if (s.runningWhy !== 'manual') {
           const fresh = notes.filter((n) => !s.saidNotes.has(n));
-          if (fresh.length) this.host.flash(`${snapshotDocxName(p.title)}: ${fresh.join(' ')}`, 9000);
+          if (fresh.length) this.host.flash(`${snapshotNameOf(p)}: ${fresh.join(' ')}`, 9000);
         }
         for (const n of notes) s.saidNotes.add(n);
       }
@@ -387,7 +456,7 @@ export class SnapshotKeeper {
     const out = await this.snapshot(p, 'manual');
     if (out === 'written' || out === 'up-to-date') {
       const notes = this.state(p).notes;
-      this.host.flash([`Saved “${snapshotDocxName(p.title)}” ${placeOf(p)}. This Word copy is a backup.`, ...notes].join(' '), notes.length ? 10000 : 6000);
+      this.host.flash([`Saved “${snapshotNameOf(p)}” ${placeOf(p)}. This Word copy is a backup.`, ...notes].join(' '), notes.length ? 10000 : 6000);
     }
     else if (out === 'read-only') this.host.flash('This SI project is open read-only, so its Word snapshot is not saved.');
     return out;

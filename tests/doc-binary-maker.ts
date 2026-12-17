@@ -29,10 +29,12 @@ export interface TestList { nfc: number; start?: number }
 /** A further list override ([MS-DOC] 2.9.131 LFO) of list `lsid` (from 1), after each list's own: the levels it starts again (LFOLVL with fStartAt, from iStartAt). Its ilfo is the number of lists plus its place, from 1. */
 export interface TestOverride { lsid: number; starts: { ilvl: number; start: number }[] }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; ccpAtn?: number; ccpEdn?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = []): Uint8Array {
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; pieceSize?: number; ccpAtn?: number; ccpEdn?: number; ccpHdd?: number; ccpTxbx?: number; ccpHdrTxbx?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = [], headers: string[] = []): Uint8Array {
   let main = paras.map((p) => p.text).join('');
   const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
-  const all = main + ftn + (ftn ? '\r' : '');
+  // the header document ([MS-DOC] Headers and Plcfhdd: after the footnote document, in the stories PlcfHdd gives): each story that has content ends with a paragraph mark that is not its content (the guard), and the document with one more
+  const hdd = headers.length ? headers.map((h) => (h ? `${h}\r` : '')).join('') + '\r' : '';
+  const all = main + ftn + (ftn ? '\r' : '') + hdd;
   const TEXT = 0x400;
   const fcOf = (cp: number) => TEXT + cp;
   // character runs: the default (none), then the given ones
@@ -60,8 +62,12 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
   const put = (off: number, v: number) => { wd.b[off] = v & 0xff; wd.b[off + 1] = (v >> 8) & 0xff; wd.b[off + 2] = (v >> 16) & 0xff; wd.b[off + 3] = (v >>> 24) & 0xff; };
   put(lw + 12, damage.ccpText ?? main.length);
   put(lw + 16, ftn ? ftn.length + 1 : 0);
+  if (hdd) put(lw + 20, hdd.length);
+  if (damage.ccpHdd) put(lw + 20, damage.ccpHdd);
   if (damage.ccpAtn) put(lw + 28, damage.ccpAtn);
   if (damage.ccpEdn) put(lw + 32, damage.ccpEdn);
+  if (damage.ccpTxbx) put(lw + 36, damage.ccpTxbx);
+  if (damage.ccpHdrTxbx) put(lw + 40, damage.ccpHdrTxbx);
   wd.at(TEXT);
   for (const ch of all) wd.u8(ch.charCodeAt(0));
   // CHPX page
@@ -105,8 +111,9 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
   const tb = new Buf();
   const pair = (k: number, fc: number, lcb: number) => { put(fcl + 8 * k, fc); put(fcl + 8 * k + 4, lcb); };
   const clx = tb.length;
-  tb.u8(2).u32(4 + 4 + 8).u32(0).u32(damage.pieceEnd ?? all.length).u16(0).u32(((damage.pieceAt ?? TEXT) * 2) | 0x40000000).u16(0);
-  pair(33, clx, tb.length - clx);
+  tb.u8(2).u32(damage.pieceSize ?? 4 + 4 + 8).u32(0).u32(damage.pieceEnd ?? all.length).u16(0).u32(((damage.pieceAt ?? TEXT) * 2) | 0x40000000).u16(0);
+  // (a damaged size, past the table, leaves room after it: the table stream goes on)
+  pair(33, clx, tb.length - clx + (damage.pieceSize ? 12 : 0));
   const bc = tb.length;
   tb.u32(fcOf(0)).u32(fcOf(all.length)).u32(chpPage);
   pair(12, bc, 12);
@@ -184,6 +191,14 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
     for (const n of notes) { tb.u32(c); c += n.text.length + 3; }
     tb.u32(c).u32(c + 1);
     pair(3, ft, tb.length - ft);
+  }
+  if (headers.length) {
+    // PlcfHdd (FibRgFcLcb97 entry 11): the start of each story, the end of the last (the header document's length less 1), and one more that is ignored
+    const ph = tb.length;
+    let c = 0;
+    for (const h of headers) { tb.u32(c); c += h ? h.length + 1 : 0; }
+    tb.u32(c).u32(c + 1);
+    pair(11, ph, tb.length - ph);
   }
   return writeCfb([['WordDocument', new Uint8Array(wd.b)], ['1Table', new Uint8Array(tb.b)]]);
 }

@@ -3,9 +3,10 @@
 // labels, so its formula and mass can be worked out.
 
 import { Doc } from '../model';
-import { isGenericLabel, tokenize } from './labels';
+import { isGenericLabel, rCountedAfter, tokenize } from './labels';
 import { toMolfile, type MolExport } from './molfile';
 import { hasWildcard } from './formula';
+import { expandNumbered, repeatGroups } from './polymer';
 import type { TextRun } from '../model';
 
 /**
@@ -41,8 +42,7 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
   const out: { name: string; at: number; end: number; n: number }[] = [];
   toks.forEach((t, k) => {
     if ((t.kind !== 'generic' && t.kind !== 'nick') || t.at === undefined || !/^(?:R\d*'*|Ar\d*'*|Het\d*'*|X)$/.test(t.text) || !isGenericLabel(t.text)) return;
-    const prev = toks[k - 1];
-    const counted = /^R\d$/.test(t.text) && !t.rNum && prev?.kind === 'el';
+    const counted = /^R\d$/.test(t.text) && !t.rNum && rCountedAfter((j) => toks[j], k);
     out.push({ name: counted ? t.text.slice(0, -1) : t.text, at: t.at, end: t.at + t.text.length, n: counted ? Number(t.text.slice(-1)) : 1 });
   });
   return out;
@@ -174,9 +174,15 @@ export function rGroupCells(labels: string[], rows: { number: string; values: st
  * or mass. A plain attachment point, with no label, is no such group.
  */
 export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly string[] }[]): (MolExport | null)[] {
+  // Expand the core once, including any R labels inside a repeated unit.
+  const ids = new Set(atomIds);
+  const groups = repeatGroups(doc).filter((g) => g.inner.some((id) => ids.has(id)));
+  const expanded = expandNumbered(doc, ids, groups);
+  // Never report a single unit's mass for an indeterminate or unexpandable repeat.
+  if ((expanded?.left ?? groups).some((g) => g.count !== 1)) return rows.map(() => null);
   return rows.map((r) => {
     if (!r.values.every((v) => v)) return null;
-    const m = substituted(doc, atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])));
+    const m = substituted(expanded?.doc ?? doc, expanded?.ids ?? atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])));
     return !m.unknownLabels.length && !m.generic.some(([, l]) => l) ? m : null;
   });
 }

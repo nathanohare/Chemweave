@@ -3,11 +3,11 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, outsideValence, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
@@ -197,8 +197,8 @@ function elementAtom(t: string): { z: number; isotope: number } | null {
 /**
  * The structure with these choices made, as a Doc of its own with the same atom and bond ids as
  * the source (so a caller can tell which atoms came from where). An R group typed H at the end of
- * a plain bond is left out (its place goes back to an implicit hydrogen); one on a wedge, a hash
- * or inside a chain becomes a drawn H, so the stereo and the structure stay. An empty choice
+ * a plain bond can be left out when its neighbor gains an implicit hydrogen. On a metal, a
+ * wedge, a hash or inside a chain the H stays drawn. An empty choice
  * leaves the site as drawn.
  */
 export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
@@ -402,12 +402,14 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       }
       // the new bond keeps the old one's look and its direction (a wedge still starts where it did)
       if (b) {
-        const { id: _id, a1, a2: _a2, order: o, display, beginAttach: _b, endAttach: _e, ...rest } = b;
+        const { id: _id, a1, a2: _a2, order: o, display, beginAttach, endAttach, ...rest } = b;
         tmp.removeBond(b.id);
         // (a group already bonded straight to the chosen atom keeps that bond: no second one beside it)
         if (tmp.bondBetween(ring, s.sub)) return;
-        if (a1 === s.sub) tmp.addBond(s.sub, ring, o, display, rest);
-        else tmp.addBond(ring, s.sub, o, display, rest);
+        // (the group's label keeps the character its bond meets, BeginAttach or EndAttach; the
+        // point's, which the ring atom takes over, isn't the ring atom's)
+        if (a1 === s.sub) tmp.addBond(s.sub, ring, o, display, { ...rest, ...(beginAttach !== undefined ? { beginAttach } : {}) });
+        else tmp.addBond(ring, s.sub, o, display, { ...rest, ...(endAttach !== undefined ? { endAttach } : {}) });
       } else if (!tmp.bondBetween(ring, s.sub)) tmp.addBond(ring, s.sub);
     });
     // the points are gone once all their groups are placed (one still holding a group left as drawn,
@@ -422,8 +424,20 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
           if (!tmp.atoms.has(id)) continue;
           if (t !== 'H') { relabel(id, t); continue; }
           const bonds = [...(tmp.adj.get(id) ?? [])].map((bid) => tmp.bonds.get(bid)!);
-          // left out only at the end of a plain bond; otherwise a drawn H keeps the stereo and the chain
-          if (bonds.length <= 1 && bonds.every((bb) => bb.display === 'solid' && bb.order === 1)) {
+          const b = bonds[0];
+          const neighbor = b && tmp.atoms.get(b.a1 === id ? b.a2 : b.a1);
+          // A variable attachment with no substituent disappears. At an ordinary atom the
+          // bond can disappear only if its removal returns exactly one implicit hydrogen: never on
+          // a metal or tin (statedH: their hydrogens are written, not worked out), nor on an atom
+          // bonded to a metal, whose freed valence the metal bond can take instead (Pd–PHMe2 would
+          // become the phosphido Pd–PMe2; Doc.valenceSum)
+          const implicit = (a: Atom): boolean => {
+            if (a.multi || a.label || !hasImplicitH(a.z) || statedH(a.z) || isMetal(a.z)) return false;
+            if ([...(tmp.adj.get(a.id) ?? [])].some((bid) => { const bb = tmp.bonds.get(bid)!; return isMetalAtom(tmp.atoms.get(bb.a1 === a.id ? bb.a2 : bb.a1)); })) return false;
+            const used = tmp.valenceSum(a.id);
+            return implicitHydrogens(a.z, used - 1, a.charge) === implicitHydrogens(a.z, used, a.charge) + 1;
+          };
+          if (bonds.length === 1 && b.display === 'solid' && b.order === 1 && neighbor && (neighbor.variable || implicit(neighbor))) {
             const pt = [...(tmp.centresOf.get(id) ?? [])];
             tmp.removeAtom(id);
             for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);

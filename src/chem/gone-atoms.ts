@@ -12,17 +12,19 @@
 // written. A Smart Scheme's species frames name one atom of each structure in them (chem/smart-scheme.ts),
 // so a gone one is swapped for what is left of its structure, as attached labels are.
 
-import type { Bond, Doc, Entity, Frame, MorphStep, StepRoles } from '../model';
+import type { Arrow, Bond, Doc, Entity, Frame, MorphStep, StepRoles } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
+import { moCaptionRoles } from '../design/mo';
 
-const ROLE_LISTS = ['reactants', 'products', 'above', 'below', 'plusses', 'inside'] as const;
+/** The lists of a reaction step's roles. */
+export const ROLE_LISTS = ['reactants', 'products', 'above', 'below', 'plusses', 'inside'] as const;
 
 /** A structure left after the change: how many atoms it has and its lowest atom id. */
 interface Piece { size: number; lowest: number; atoms: Set<number> }
 
 /**
  * At the end of a change (`before` holds how the changed things were): ids of atoms the change
- * took away are let go. A reaction step's role or an attached label naming a structure by one of
+ * took away are let go (returns the shapes whose frame lists that changed). A reaction step's role or an attached label naming a structure by one of
  * them names it by an atom of what is left of it (the largest piece, by its lowest id, as reaction
  * steps name structures); a label whose structure is gone altogether goes with it, as it does in
  * the editor (editor/attached.ts, refitAttached). A frame only lets go of the atoms that are gone:
@@ -30,16 +32,44 @@ interface Piece { size: number; lowest: number; atoms: Set<number> }
  * from its data, which deletes the atoms it holds). A ring fill that lost a corner goes, as its
  * ring is broken. Call inside the edit, so it is undone with it.
  */
-export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>): void {
+export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>): Set<number> {
+  const changed = new Set<number>();
+  forgetAtoms(doc, before, changed);
+  // then the texts, arrows and shapes the change took away, those this took away with the atoms (a
+  // label whose structure is gone, a ring fill) included: `before` is the change's own record, which
+  // the removals above add to (frames and reaction steps let go of them too)
+  const goneOther = { c: new Set<number>(), r: new Set<number>(), s: new Set<number>() };
+  for (const [key, was] of before) {
+    if (!was) continue;
+    const id = Number(key.slice(1));
+    if (key[0] === 'c') { if (!doc.captions.has(id)) goneOther.c.add(id); }
+    else if (key[0] === 'r') { if (!doc.arrows.has(id)) goneOther.r.add(id); }
+    else if (key[0] === 's') { if (!doc.shapes.has(id)) goneOther.s.add(id); }
+  }
+  if (goneOther.c.size || goneOther.r.size || goneOther.s.size) forgetGoneParts(doc, goneOther, changed, before);
+  return changed;
+}
+
+function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, changed: Set<number>): void {
   const gone = new Set<number>();
   for (const [key, was] of before) {
     if (key[0] !== 'a' || !was) continue;
     const id = Number(key.slice(1));
     if (!doc.atoms.has(id)) gone.add(id);
   }
-  if (!gone.size) return;
+  // bonds taken out between atoms that stay (Delete or the Eraser on a bond alone, or on a bond and
+  // an atom nearby together): the structure may be in two pieces now, as it is when an atom goes
+  const cut: Bond[] = [];
+  for (const [key, e] of before) {
+    if (key[0] !== 'b' || !e || doc.bonds.has(Number(key.slice(1)))) continue;
+    const { a1, a2 } = e as Bond;
+    if (doc.atoms.has(a1) && doc.atoms.has(a2)) cut.push(e as Bond);
+  }
+  if (!gone.size && !cut.length) return;
   // what joined a gone atom to the rest of its structure (taken away with it): its bonds, and a
-  // multicentre point's atoms (η-bonded rings), as fragmentOf follows them
+  // multicentre point's atoms (η-bonded rings), as fragmentOf follows them. (A bond taken out between
+  // atoms that stay is not one of them: a piece beyond it is found by cutLinks, which a Smart Scheme
+  // frame walks only past pieces no other frame holds)
   const was = new Map<number, number[]>();
   const link = (a: number, b: number) => { const l = was.get(a); if (l) l.push(b); else was.set(a, [b]); };
   for (const [key, e] of before) {
@@ -89,6 +119,53 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     for (const x of f) pieceOf.set(x, p);
     return p;
   };
+  /** Which Smart Scheme frames name an atom of each piece (as the drawing is now: the pieces a frame holds). */
+  let held: Map<Piece, Set<number>> | undefined;
+  const heldBy = (): Map<Piece, Set<number>> => {
+    if (held) return held;
+    held = new Map();
+    for (const sh of doc.shapes.values()) {
+      if (!sh.smart || !sh.frame) continue;
+      for (const id of sh.frame.atoms) {
+        if (!doc.atoms.has(id)) continue;
+        const p = piece(id), l = held.get(p);
+        if (l) l.add(sh.id); else held.set(p, new Set([sh.id]));
+      }
+    }
+    return held;
+  };
+  /** The Smart Scheme frames, each with the atoms it names (made once). */
+  let smartList: { id: number; names: Set<number> }[] | undefined;
+  const smarts = (): { id: number; names: Set<number> }[] => (smartList ??= [...doc.shapes.values()].filter((o) => o.smart && o.frame).map((o) => ({ id: o.id, names: new Set(o.frame!.atoms) })));
+  /**
+   * The frames that took in a piece no frame held, with the frames that held the piece it came from (one
+   * structure held by several frames is theirs together): a later frame takes it only if it is one of them.
+   * A piece between two frames that each hold a different piece goes to the first of them and no other.
+   */
+  const claimed = new Map<Piece, Set<number>>();
+  const holdersOf = (p: Piece): Set<number> => new Set([...(heldBy().get(p) ?? []), ...(claimed.get(p) ?? [])]);
+  /** For each piece, the pieces on the other side of a bond taken out between atoms that stay (made once). */
+  let links: Map<Piece, Piece[]> | undefined;
+  const cutLinks = (): Map<Piece, Piece[]> => {
+    if (links) return links;
+    links = new Map();
+    // (a structure as the drawing is now, found once a structure: a bond taken out and another made, in the same change, still joins the two)
+    const now = new Map<number, Set<number>>();
+    const joined = (u: number, v: number): boolean => {
+      let f = now.get(u);
+      if (!f) { f = doc.fragmentOf(u); for (const x of f) now.set(x, f); }
+      return f.has(v);
+    };
+    const add = (p: Piece, q: Piece) => { const l = links!.get(p); if (l) l.push(q); else links!.set(p, [q]); };
+    for (const b of cut) {
+      if (joined(b.a1, b.a2)) continue;
+      const p = piece(b.a1), q = piece(b.a2);
+      if (p === q) continue;
+      add(p, q);
+      add(q, p);
+    }
+    return links;
+  };
   const memo = new Map<number, number[]>();
   /**
    * The pieces left of the structure atom `id` was in: each by its lowest atom id, the largest first.
@@ -120,12 +197,51 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     for (const x of seen) if (gone.has(x)) memo.set(x, out);
     return out;
   };
+  /**
+   * The atom of what is left of a gone atom's structure that names it now: the largest piece, counting a
+   * piece beyond a bond taken out between atoms that stay as well (not one a Smart Scheme frame holds, and
+   * not one `avoid` has: the pieces the same list names already), else the largest piece joined to the gone atom.
+   */
+  const heir = (id: number, avoid?: ReadonlySet<Piece>): number | undefined => {
+    const hs = heirs(id);
+    if (!hs.length) return undefined;
+    const joined = hs.map((x) => piece(x));
+    const seen = new Set(joined);
+    if (cut.length) {
+      const next = cutLinks(), queue = [...seen];
+      for (let i = 0; i < queue.length; i++) {
+        for (const q of next.get(queue[i]) ?? []) {
+          if (seen.has(q)) continue;
+          seen.add(q);
+          queue.push(q);
+        }
+      }
+      for (const q of [...seen]) if (!joined.includes(q) && heldBy().get(q)?.size) seen.delete(q);
+    }
+    let best: Piece | undefined;
+    for (const p of seen) if ((joined.includes(p) || !avoid?.has(p)) && (!best || p.size > best.size || (p.size === best.size && p.lowest < best.lowest))) best = p;
+    return (best ?? joined[0]).lowest;
+  };
+  /** For each piece left, the gone atoms whose structure it was part of (worked out once). */
+  let joinedTo: Map<Piece, number[]> | undefined;
+  const goneJoinedTo = (): Map<Piece, number[]> => {
+    if (joinedTo) return joinedTo;
+    joinedTo = new Map();
+    for (const g of gone) {
+      for (const x of heirs(g)) {
+        const p = piece(x), l = joinedTo.get(p);
+        if (!l) joinedTo.set(p, [g]); else if (l[l.length - 1] !== g) l.push(g);
+      }
+    }
+    return joinedTo;
+  };
   /** A list of atom ids with each gone one swapped for an atom of what is left of its structure. */
   const swap = (ids: number[]): number[] => {
     const out: number[] = [], has = new Set<number>();
+    const named = new Set<Piece>(ids.filter((id) => !gone.has(id) && doc.atoms.has(id)).map((id) => piece(id)));
     for (const id of ids) {
-      const x = gone.has(id) ? heirs(id)[0] : id;
-      if (x !== undefined && !has.has(x)) { has.add(x); out.push(x); }
+      const x = gone.has(id) ? heir(id, named) : id;
+      if (x !== undefined && !has.has(x)) { has.add(x); out.push(x); if (gone.has(id)) named.add(piece(x)); }
     }
     return out;
   };
@@ -139,6 +255,8 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     return doc.atoms.has(a) && doc.atoms.has(b) && (piece(a) === piece(b) || doc.fragmentOf(a).has(b));
   };
 
+  // (worked out before any frame is changed, so what one frame takes in doesn't count against another)
+  if (cut.length || gone.size) heldBy();
   /** Labels that went with their structures, let go of by the frames round them too. */
   const goneLabels = new Set<number>();
   for (const c of [...doc.captions.values()]) {
@@ -154,7 +272,7 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     if (s.kind === 'ring' && s.ring && names(s.ring)) { doc.removeShape(s.id); continue; }
     const f = s.frame;
     // (a Smart Scheme's frame: an atom gone anywhere in one of its structures may leave a piece outside it)
-    if (f && (names(f.atoms) || f.captions.some((id) => goneLabels.has(id)) || (s.smart && gone.size))) {
+    if (f && (names(f.atoms) || f.captions.some((id) => goneLabels.has(id)) || (s.smart && (gone.size || cut.length)))) {
       // (a frame that lists atoms of the structure still there keeps them; a hand-drawn frame lets go of a
       // structure when every atom it named is gone)
       const kept = f.atoms.filter((id) => !gone.has(id));
@@ -164,21 +282,60 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
       if (s.smart) {
         const inFrame = new Set(kept.map((id) => piece(id)));
         const named = new Set(f.atoms);
-        for (const g of gone) {
+        // (a worklist: a piece taken into the frame queues the gone atoms that were joined to it and the pieces
+        // a cut bond joins to it, so each is looked at once, whichever the order: A-B-C-D-E with A-B cut and C
+        // gone, frame on A: B by the cut, then D-E by the gone C that B was joined to)
+        const work: Piece[] = [...inFrame], tried = new Set<number>();
+        const takeFrom = (g: number): void => {
           const hs = heirs(g);
-          // (a gone atom of a structure the frame held: named itself, or joined before to a piece still in the frame)
-          if (!named.has(g) && !hs.some((x) => inFrame.has(piece(x)))) continue;
+          // (the frames that held this gone atom's structure as this one did: the atom named by them too, or the
+          // piece still in the frame held by them; not a frame holding another piece of it)
+          let owners: Set<number> | undefined;
+          const ownersOf = (): Set<number> => {
+            if (owners) return owners;
+            owners = new Set<number>([s.id]);
+            for (const o of smarts()) if (o.names.has(g)) owners.add(o.id);
+            for (const x of hs) { const q = piece(x); if (inFrame.has(q)) for (const id of holdersOf(q)) owners.add(id); }
+            return owners;
+          };
           for (const x of hs) {
             const p = piece(x);
             if (inFrame.has(p)) continue;
+            // (not a piece another Smart Scheme frame holds: a species of its own)
+            const by = heldBy().get(p), cl = claimed.get(p);
+            if ((by && (by.size > 1 || !by.has(s.id))) || (cl && !cl.has(s.id))) continue;
             inFrame.add(p);
+            if (!by) claimed.set(p, ownersOf());
             if (!has.has(x)) { has.add(x); atoms.push(x); }
+            work.push(p);
+          }
+        };
+        // (a gone atom the frame named itself)
+        for (const g of gone) if (named.has(g)) { tried.add(g); takeFrom(g); }
+        for (let i = 0; i < work.length; i++) {
+          const p = work[i];
+          // (a gone atom of a structure the frame held: joined before to this piece, now in the frame)
+          for (const g of goneJoinedTo().get(p) ?? []) if (!tried.has(g)) { tried.add(g); takeFrom(g); }
+          // a bond taken out between two atoms that stay: the piece it cut off stays in the scheme with the
+          // piece in the frame, unless it is one another Smart Scheme frame holds (two species each held by a
+          // frame, joined by the bond)
+          if (cut.length) {
+            for (const q of cutLinks().get(p) ?? []) {
+              if (inFrame.has(q)) continue;
+              const by = heldBy().get(q), cl = claimed.get(q);
+              if ((by && (by.size > 1 || !by.has(s.id))) || (cl && !cl.has(s.id))) continue;
+              inFrame.add(q);
+              if (!by) claimed.set(q, holdersOf(p));
+              work.push(q);
+              if (!has.has(q.lowest)) { has.add(q.lowest); atoms.push(q.lowest); }
+            }
           }
         }
       }
       if (atoms.length !== f.atoms.length || atoms.some((id, i) => id !== f.atoms[i]) || f.captions.some((id) => goneLabels.has(id))) {
-        const frame: Frame = { ...f, atoms, captions: f.captions.filter((id) => !goneLabels.has(id)) };
+        const frame: Frame = { ...f, atoms, captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
         doc.updateShape(s.id, { frame });
+        changed.add(s.id);
       }
     }
   }
@@ -195,9 +352,14 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
       const l = st[k];
       if (!l) continue;
       const out: string[] = [];
+      // (the pieces this list names by an atom that stays: a gone atom is named by another piece if it can be)
+      const named = new Set<Piece>();
+      for (const x of l) { const n = /^a\d+$/.test(x) ? Number(x.slice(1)) : NaN; if (doc.atoms.has(n)) named.add(piece(n)); }
       for (const x of l) {
         const id = /^a\d+$/.test(x) ? Number(x.slice(1)) : NaN;
-        const ref = gone.has(id) ? (heirs(id).length ? 'a' + heirs(id)[0] : null) : x;
+        const h = gone.has(id) ? heir(id, named) : undefined;
+        if (h !== undefined) named.add(piece(h));
+        const ref = gone.has(id) ? (h !== undefined ? 'a' + h : null) : x;
         // (a structure named twice once a piece of it is gone, by its old and its new name, is named once)
         if (ref !== null && !out.some((y) => sameStructure(y, ref))) out.push(ref);
       }
@@ -207,3 +369,64 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
   }
 }
 
+
+/**
+ * Texts, arrows and shapes a change took away let go of by what lists them: a frame's captions,
+ * arrows and shapes, and a reaction step's 'c<id>' and 's<id>' roles (chem/reaction.ts), so a file
+ * saved after Delete doesn't keep ids of things that are gone (coordinators #1065, from #1058).
+ */
+function forgetGoneParts(doc: Doc, gone0: { c: Set<number>; r: Set<number>; s: Set<number> }, changed: Set<number>, before: ReadonlyMap<string, Entity | null>): void {
+  const gone = { c: gone0.c, r: new Set(gone0.r), s: gone0.s };
+  // (a list a damaged file or script left out stays as it is)
+  const keep = (l: number[], g: Set<number>) => (g.size && Array.isArray(l) && l.some((id) => g.has(id)) ? l.filter((id) => !g.has(id)) : l);
+  for (const sh of [...doc.shapes.values()]) {
+    const f = sh.frame;
+    if (!f) continue;
+    let plate = sh.plate;
+    const mo = plate?.mo;
+    // (an MO diagram's energy arrow: the first upright arrow with one head the diagram drew with no width of its own,
+    // as drawMo makes it; its electrons have a width, and the splitting arrows a head at each end)
+    const axisArrow = mo?.axis ? f.arrows.find((id) => {
+      const a = doc.arrows.get(id) ?? (before.get('r' + id) as Arrow | null | undefined);
+      return !!a && a.tail.x === a.head.x && a.tailStyle === 'none' && a.headStyle === 'full' && a.lineWidth === undefined;
+    }) : undefined;
+    if (mo && (f.captions.some((id) => gone.c.has(id)) || (axisArrow !== undefined && gone.r.has(axisArrow)))) {
+      // an MO diagram's texts are named by their place in its list (moCaptionRoles, design/mo.ts), which a
+      // file keeps only as the texts there are: so a text taken out leaves its name or title empty in the
+      // diagram too (the same texts, in the same places, whatever is saved and opened again)
+      const roles = moCaptionRoles(mo);
+      const levels = mo.levels.map((l) => ({ ...l })), titles = [...mo.titles] as typeof mo.titles;
+      let axis = mo.axis;
+      // (the arrow itself erased: not drawn again with the next redraw either)
+      if (axisArrow !== undefined && gone.r.has(axisArrow)) axis = false;
+      f.captions.forEach((id, i) => {
+        const role = roles[i];
+        if (!gone.c.has(id) || !role) return;
+        // (a level keeps its name, which the orbitals made from it are found by, and only stops drawing it)
+        if ('level' in role) levels[role.level].noText = true;
+        else if ('title' in role) titles[role.title] = '';
+        else {
+          // (the energy arrow's text erased: its arrow goes in the same step, not with some later redraw)
+          axis = false;
+          if (axisArrow !== undefined && doc.arrows.has(axisArrow)) { doc.removeArrow(axisArrow); gone.r.add(axisArrow); }
+        }
+      });
+      plate = { ...plate!, mo: { ...mo, levels, titles, axis } };
+    }
+    const captions = keep(f.captions, gone.c), arrows = keep(f.arrows, gone.r), shapes = keep(f.shapes, gone.s);
+    if (captions !== f.captions || arrows !== f.arrows || shapes !== f.shapes) { doc.updateShape(sh.id, { frame: { ...f, captions, arrows, shapes }, ...(plate !== sh.plate ? { plate } : {}) }); changed.add(sh.id); }
+  }
+  // (a role as reaction steps write one: 'c' or 's' and the id's digits, nothing else)
+  const goneRef = (x: unknown) => {
+    const m = typeof x === 'string' ? /^([cs])(\d+)$/.exec(x) : null;
+    return !!m && (m[1] === 'c' ? gone.c : gone.s).has(Number(m[2]));
+  };
+  const listed = (l: unknown): l is string[] => Array.isArray(l);
+  for (const r of [...doc.arrows.values()]) {
+    const st = r.step;
+    if (!st || !ROLE_LISTS.some((k) => listed(st[k]) && st[k]!.some(goneRef))) continue;
+    const next: StepRoles = { ...st };
+    for (const k of ROLE_LISTS) { const l = st[k]; if (listed(l)) (next as unknown as Record<string, string[]>)[k] = l.filter((x) => !goneRef(x)); }
+    doc.updateArrow(r.id, { step: next });
+  }
+}

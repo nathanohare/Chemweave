@@ -5,6 +5,8 @@
 // tables, pictures, footnotes and endnotes, links, and the page's size and margins from
 // styles.xml, with the master page's headers and footers. The page number and page count stay live fields; what ODT can't hold of ours (other fields, citations) is saved as the text it shows.
 
+import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';
+import { pictureScale, placeholderPicture } from './picture-placeholder';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { xmlPart } from './xml';
 import * as rt from '../richtext';
@@ -18,11 +20,11 @@ import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, Tex
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, SHADOWS, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
+import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
-import { bodyEmpty, bodyFromZones, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { bodyEmpty, bodyFromZones, pageTotalOf, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
-import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
+import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf } from './min-max';
@@ -37,6 +39,7 @@ const NS = {
   xlink: 'http://www.w3.org/1999/xlink',
   svg: 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0',
   meta: 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0',
+  dc: 'http://purl.org/dc/elements/1.1/',
   manifest: 'urn:oasis:names:tc:opendocument:xmlns:manifest:1.0',
   xml: 'http://www.w3.org/XML/1998/namespace',
 };
@@ -71,6 +74,18 @@ const MAX_START = 32767;
 const MAX_NEST = 8;
 /** Said when notes or text boxes nested deeper than that are left out. */
 export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were left out.';
+/**
+ * How many levels of lists, list items, sections, indexes and spans the reader goes down, counted on the
+ * reader (one count for all of them: a list is read in two levels, itself and its item's contents). Word has 9
+ * levels of list and OpenDocument 10; a damaged file can nest any of them past what the reader's stack holds.
+ */
+const MAX_DEPTH = 64;
+/** How many times blocks past MAX_DEPTH can be read flat inside one another (a table in flat text holds more). */
+const MAX_FLAT = 4;
+/** Said when styles.xml could not be read. */
+const DAMAGED_STYLES = 'The styles of this file were damaged and were left out; the text was read.';
+/** Said when lists, sections or text nested deeper than that are read flat. */
+export const NESTED_LIST = `Lists, sections and text nested more than ${MAX_DEPTH} levels deep were read flat: their text is kept, their nesting is not.`;
 
 /** Said when tracked deletions in an OpenDocument file are left out (the text opens as it will read). */
 export const TRACKED_DELETIONS_NOTE = 'Tracked deletions were left out (the text is as it will read).';
@@ -168,6 +183,8 @@ class OdtReader {
   private warnings = new Set<string>();
   /** Text (with repeated copies) still allowed in tables, across the whole document: MAX_TABLE_TEXT in all. */
   private tableRoom = MAX_TABLE_TEXT;
+  /** Pictures and other objects still allowed as copies of a repeated cell or row, across the whole document: MAX_TABLE_OBJECTS in all. */
+  private objectRoom = MAX_TABLE_OBJECTS;
   private page: Partial<DocText['page']> = {};
   /** How the page number fields read are written (the first one's style:num-format), for the document's. */
   private pageFormat: PageNumFormat | undefined;
@@ -186,9 +203,13 @@ class OdtReader {
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');
-    const stylesDoc = parse('styles.xml');
+    // (styles.xml is optional too: a damaged one, an unclosed comment or an entity, costs the styles, page and headers, not the text)
+    let stylesDoc: Document | null = null;
+    try { stylesDoc = parse('styles.xml'); } catch { this.warnings.add(DAMAGED_STYLES); }
+    // (one that fails to parse is no document: the same said)
+    if (!stylesDoc && this.part('styles.xml')) this.warnings.add(DAMAGED_STYLES);
     for (const d of [stylesDoc, content]) if (d) this.readStyles(d);
-    if (stylesDoc) this.readPage(stylesDoc);
+    if (stylesDoc) this.readPage(stylesDoc, this.startMaster(stylesDoc, content, body));
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
     this.blocks(kids(body), { list: null });
     // (frames anchored to the page after the last paragraph: in a paragraph of their own)
@@ -201,7 +222,41 @@ class OdtReader {
     }
     const page = { ...this.b.doc.page, ...this.page };
     const hf = this.masterHf(stylesDoc, content, body);
-    return { doc: this.b.finish({ page, hf, ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
+    // the document's title (dc:title in meta.xml, ODF 1.3 Part 3, 4.3.1; saved the same way)
+    // (meta.xml is optional: a damaged one, an unclosed comment or an entity, costs the title, not the document)
+    let title: string | undefined;
+    try { title = parse('meta.xml')?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim(); } catch { title = undefined; }
+    return { doc: this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
+  }
+
+  /**
+   * The master page the text starts on (style:master-page, ODF 1.3 Part 3, 16.9: the one its first
+   * paragraph's style names, style:master-page-name, else Standard, else the first); null when the
+   * styles have none.
+   */
+  private startMaster(stylesDoc: Document | null, content: Document, body: Element): Element | null {
+    const masters = stylesDoc ? Array.from(stylesDoc.getElementsByTagNameNS(NS.style, 'master-page')) : [];
+    if (!masters.length) return null;
+    // (paragraph styles and table styles, each by its own name: either can name the master page the text starts on)
+    const styleEls = new Map<string, Element>();
+    for (const d of [stylesDoc, content]) for (const e of Array.from(d?.getElementsByTagNameNS(NS.style, 'style') ?? [])) {
+      const family = attr(e, 'style', 'family');
+      if (family === 'paragraph' || family === 'table') styleEls.set(styleKey(family, attr(e, 'style', 'name') ?? ''), e);
+    }
+    // the first block of the text: a paragraph or a table, in document order; a paragraph inside text:tracked-changes (a deleted one kept there) is not in the text
+    let first: Element | null = null;
+    outer: for (const e of Array.from(body.getElementsByTagName('*'))) {
+      const isTable = e.namespaceURI === NS.table && e.localName === 'table';
+      if (!isTable && !(e.namespaceURI === NS.text && isPara(e))) continue;
+      // (and a paragraph inside a drawing (a frame, a custom shape, a rectangle, a group...), such as a text box anchored to the page that comes first, is the drawing's, not the text's)
+      for (let up: Element | null = e.parentElement; up && up !== body; up = up.parentElement) if ((up.namespaceURI === NS.text && up.localName === 'tracked-changes') || up.namespaceURI === NS.draw) continue outer;
+      first = e;
+      break;
+    }
+    const family = first?.localName === 'table' ? 'table' : 'paragraph';
+    let named: string | null = null;
+    for (let st = styleEls.get(styleKey(family, attr(first, family === 'table' ? 'table' : 'text', 'style-name') ?? '')), n = 0; st && !named && n < 20; st = styleEls.get(styleKey(family, attr(st, 'style', 'parent-style-name') ?? '')), n++) named = attr(st, 'style', 'master-page-name') || null;
+    return masters.find((m) => attr(m, 'style', 'name') === named) ?? masters.find((m) => attr(m, 'style', 'name') === 'Standard') ?? masters[0];
   }
 
   /**
@@ -217,16 +272,8 @@ class OdtReader {
   private masterHf(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
     const hf = defaultHeaderFooter();
     hf.numbers = 'none';
-    const masters = stylesDoc ? Array.from(stylesDoc.getElementsByTagNameNS(NS.style, 'master-page')) : [];
-    if (!masters.length) return hf;
-    // the master page the text starts on
-    const styleEls = new Map<string, Element>();
-    for (const d of [stylesDoc, content]) for (const e of Array.from(d?.getElementsByTagNameNS(NS.style, 'style') ?? [])) if (attr(e, 'style', 'family') === 'paragraph') styleEls.set(attr(e, 'style', 'name') ?? '', e);
-    let firstPara: Element | null = null;
-    for (const e of body.getElementsByTagNameNS(NS.text, '*')) if (isPara(e)) { firstPara = e; break; }
-    let named: string | null = null;
-    for (let st = styleEls.get(attr(firstPara, 'text', 'style-name') ?? ''), n = 0; st && !named && n < 20; st = styleEls.get(attr(st, 'style', 'parent-style-name') ?? ''), n++) named = attr(st, 'style', 'master-page-name') || null;
-    const master = masters.find((m) => attr(m, 'style', 'name') === named) ?? masters.find((m) => attr(m, 'style', 'name') === 'Standard') ?? masters[0];
+    const master = this.startMaster(stylesDoc, content, body);
+    if (!master) return hf;
     // (one with style:display="false" is none: LibreOffice writes an empty style:header-left so when
     // even pages share the odd pages' header, and style:header-first when the first page shares it)
     const shown = (name: string): Element | null => {
@@ -302,6 +349,8 @@ class OdtReader {
   private plainHf(b: HfBody): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
+    // (a list item keeps its marker: only its paragraphs say so)
+    if (ps.list) return null;
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
@@ -386,8 +435,11 @@ class OdtReader {
     }
   }
 
-  private readPage(d: Document): void {
-    const pl = d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
+  private readPage(d: Document, master: Element | null): void {
+    // (the page layout the text's master page names, style:page-layout-name, ODF 1.3 Part 3, 16.9; the first layout when none is named or found)
+    const layoutName = attr(master, 'style', 'page-layout-name');
+    const layout = layoutName ? Array.from(d.getElementsByTagNameNS(NS.style, 'page-layout')).find((l) => attr(l, 'style', 'name') === layoutName) : undefined;
+    const pl = (layout ? layout.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0] : undefined) ?? d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
     if (!pl) return;
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
@@ -422,7 +474,52 @@ class OdtReader {
     return out;
   }
 
+  /** How many levels of blocks are being read inside one another (MAX_DEPTH). */
+  private depth = 0;
+  /** How many levels of spans and links are being read inside one another in the paragraph being read (MAX_DEPTH): a paragraph starts at none, whatever level of blocks it is at. */
+  private inlineDepth = 0;
+
   private blocks(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
+    if (this.depth >= MAX_DEPTH) { this.flat(els, ctx, into); return; }
+    this.depth++;
+    try { this.blocksIn(els, ctx, into); } finally { this.depth--; }
+  }
+
+  /** How many times blocks past MAX_DEPTH are being read flat inside one another (a table in flat text holds more of it): MAX_FLAT. */
+  private flatLevel = 0;
+
+  /**
+   * Blocks nested past MAX_DEPTH, read as paragraphs of the level they are at: the text of every paragraph
+   * in them, in order (a table in them is read as a table, a frame as a frame; not what a note, annotation or
+   * tracked deletion inside one holds). Found without going down level by level, which is what overflows
+   * the stack. Each paragraph is read from the middle of the depth count, not the end of it, so its own links,
+   * line breaks, tabs and spans are read (the count still ends the reading of what nests deeper, and `flatLevel` ends this).
+   */
+  private flat(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
+    this.warnings.add(NESTED_LIST);
+    const room = this.flatLevel < MAX_FLAT;
+    const was = this.depth;
+    if (room) { this.flatLevel++; this.depth = MAX_DEPTH / 2; }
+    try {
+      // (found by walking down with a list of what is left, not by calling itself: preorder, so in the order of the text)
+      const todo: Element[] = els.filter((e) => e.namespaceURI !== NS.draw || e.localName === 'frame').reverse();
+      for (let el = todo.pop(); el; el = todo.pop()) {
+        const name = el.localName;
+        if (name === 'p' || name === 'h') { this.paragraph(el, ctx, into); continue; }
+        // (what holds text of its own that is not the body's: left to the paragraph it is in, or tracked as a deletion)
+        if (name === 'note' || name === 'annotation' || name === 'deletion' || name === 'tracked-changes') continue;
+        if (name === 'frame') { if (!into) this.pageFrames.push(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); continue; }
+        if (name === 'table' && room && !(into && into.holder !== 'hf')) { this.table(el, undefined, undefined, into); continue; }
+        // (a drawing's shapes other than a frame, as at shallow depth, are not the body's text; elements of other namespaces that wrap paragraphs are followed)
+        for (let c = el.lastElementChild; c; c = c.previousElementSibling) if (c.namespaceURI !== NS.draw || c.localName === 'frame') todo.push(c);
+      }
+    } finally {
+      this.depth = was;
+      if (room) this.flatLevel--;
+    }
+  }
+
+  private blocksIn(els: Element[], ctx: { list: ListCtx | null }, into?: Into): void {
     // a table's title, read ahead of the table it is above (and where such paragraphs, not above a table, end: not looked at again)
     let title: TextRun[] | undefined;
     let plainTo = 0;
@@ -465,13 +562,16 @@ class OdtReader {
             // (a paragraph after the item's first goes on in the item: no number or bullet of its own, OpenDocument 1.3 part 3, 5.3.3)
             let cont = false;
             const ks = kids(item);
+            // (where title paragraphs that no table follows end: not looked at again, as outside a list)
+            let plainTo = 0;
             for (let j = 0; j < ks.length; j++) {
               // (a table in the item is read with its title just above it and its notes just below, as one
               // outside a list is: they are its title and notes, not paragraphs of the item)
               let to = j + 1;
-              if (!into && isPara(ks[j]) && this.inStyle(ks[j], TITLE_STYLE)) {
+              if (!into && j >= plainTo && isPara(ks[j]) && this.inStyle(ks[j], TITLE_STYLE)) {
                 const got = this.captionParas(ks, j, TITLE_STYLE);
                 if (ks[got.to]?.localName === 'table') to = got.to + 1;
+                else plainTo = got.to;
               }
               if (ks[to - 1].localName === 'table') to = this.captionParas(ks, to, NOTES_STYLE).to;
               const k = ks[j];
@@ -640,10 +740,19 @@ class OdtReader {
     const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(look.text) };
     const runs: TextRun[] = [];
     if (!into) for (const f of this.pageFrames.splice(0)) this.frame(f, base, runs, false);
-    this.inline(el, base, runs, undefined, !!into);
+    // (a note or text box in it has paragraphs with bookmarks of their own)
+    const outerMarks = this.marks, outerSet = this.markSet;
+    this.marks = [];
+    this.markSet = new Set();
+    const outerInline = this.inlineDepth;
+    this.inlineDepth = 0;
+    try { this.inline(el, base, runs, undefined, !!into); } finally { this.inlineDepth = outerInline; }
+    if (this.marks.length) ps.marks = this.marks;
+    this.marks = outerMarks;
+    this.markSet = outerSet;
     // a line break (text:line-break) starts the paragraph's next line: a soft paragraph of its own
     const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
-    const { pageBreak: _pb, startAt: _sa, restart: _rs, ...rest } = ps;
+    const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, ...rest } = ps;
     // (in a list, the next line is in the same item: no number or bullet of its own)
     const softPs: ParaStyle = { ...rest, soft: true, ...(ps.list ? { cont: true } : {}) };
     if (into) {
@@ -665,6 +774,11 @@ class OdtReader {
     this.b.endPara(cur);
   }
 
+  /** The bookmarks met in the paragraph being read. */
+  private marks: string[] = [];
+  /** The same names, to tell a name met before in the paragraph without walking the list (a paragraph can hold very many). */
+  private markSet = new Set<string>();
+
   /** Frames anchored to the page met outside a paragraph, waiting for the next one. */
   private pageFrames: Element[] = [];
 
@@ -684,6 +798,24 @@ class OdtReader {
   }
 
   private inline(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
+    if (this.inlineDepth >= MAX_DEPTH) {
+      // (spans in spans past the limit: all their text at the look of the last level, found without going down level by level)
+      this.warnings.add(NESTED_LIST);
+      // (its tabs and line breaks are runs of their own, as inlineIn makes them)
+      let text = '', textLink: string | undefined;
+      const flush = () => { if (text) out.push({ ...look, ...(textLink ? { link: textLink } : {}), text }); text = ''; };
+      // (a link in them goes on the words inside it, as at shallower levels)
+      for (const [part, at] of bodyText(el, link)) {
+        if (part === '\t') { flush(); out.push({ ...look, ...(at ? { link: at } : {}), text: '\t' }); } else if (part === '\n') { flush(); out.push({ ...look, text: '\n' }); } else { if (text && at !== textLink) flush(); textLink = at; text += part; }
+      }
+      flush();
+      return;
+    }
+    this.inlineDepth++;
+    try { this.inlineIn(el, look, out, link, cell); } finally { this.inlineDepth--; }
+  }
+
+  private inlineIn(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
     for (let n = el.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === 3) {
         const t = (n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ');
@@ -724,7 +856,9 @@ class OdtReader {
           this.holdObject({ kind: 'field', code: c.localName === 'page-number' ? 'page' : 'numpages' }, out, look, cell, link);
           break;
         }
-        case 'bookmark': case 'bookmark-start': case 'bookmark-end': case 'reference-mark': case 'reference-mark-start': case 'reference-mark-end': case 'soft-page-break': case 'annotation': case 'annotation-end': case 'change-start': case 'change-end': case 'change': break;
+        // a bookmark (text:bookmark, or where one starts: ODF 1.3 Part 3, 6.2.1) is a bookmark of its paragraph, where links to it (#name) go
+        case 'bookmark': case 'bookmark-start': { const name = attr(c, 'text', 'name'); if (name && !this.markSet.has(name)) { this.markSet.add(name); this.marks.push(name); } break; }
+        case 'bookmark-end': case 'reference-mark': case 'reference-mark-start': case 'reference-mark-end': case 'soft-page-break': case 'annotation': case 'annotation-end': case 'change-start': case 'change-end': case 'change': break;
         default:
           // fields (page numbers, dates, references) and anything else: the text they show
           this.inline(c, look, out, link, cell);
@@ -755,7 +889,7 @@ class OdtReader {
     const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
     const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
     const mime = path ? pictureMime(path, bytes) : null;
-    if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); return; }
+    if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell, link); return; }
     if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
     const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
     const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
@@ -770,7 +904,7 @@ class OdtReader {
    * and style:vertical-rel, 20.290 and 20.387), its wrap (style:wrap and style:run-through, 20.393 and
    * 20.352) and its fill. One in the line of text (as-char) is placed at its paragraph.
    */
-  private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean): void {
+  private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): void {
     const inner: Into = { runs: [] as TextRun[], paras: [] as ParaStyle[], holder: 'box' };
     if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); return; }
     this.nest++;
@@ -809,7 +943,8 @@ class OdtReader {
       ...(lineLook ? { look: lineLook } : {}),
       ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}),
     };
-    this.holdObject(o, out, look, cell);
+    // (inside a link, as a picture is: the box keeps the link it was in)
+    this.holdObject(o, out, look, cell, link);
   }
 
   /**
@@ -884,7 +1019,7 @@ class OdtReader {
       // (each table keeps its first row, as a later table met after the budget is spent would otherwise be left empty)
       if (this.tableRoom <= 0 && rows.length) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
-      let rowWeight = 0;
+      let rowWeight = 0, rowObjects = 0;
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
         if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
@@ -898,8 +1033,13 @@ class OdtReader {
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
         // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
         const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
-        const fit = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, this.tableRoom - text) / copy)));
-        if (fit < times) this.warnings.add(LONG_TEXT_TABLE_NOTE);
+        // (and the objects they copy: a few bytes of text repeating a small picture would otherwise fill memory with objects, however little text it holds)
+        const objects = this.objectCount(cell);
+        const byText = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, this.tableRoom - text) / copy)));
+        const fit = objects ? Math.max(1, Math.min(byText, 1 + Math.floor(this.objectRoom / objects))) : byText;
+        if (fit < times) this.warnings.add(fit < byText ? LONG_OBJECT_TABLE_NOTE : LONG_TEXT_TABLE_NOTE);
+        this.objectRoom -= (fit - 1) * objects;
+        rowObjects += fit * objects;
         for (let i = 0; i < fit; i++) row.push(i ? this.cloneCell(cell) : cell);
         // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
         for (let i = fit; i < times; i++) row.push({ runs: [{ text: '' }] });
@@ -909,9 +1049,11 @@ class OdtReader {
       widest = Math.max(widest, row.length);
       const weight = Math.max(1, rowWeight);
       const byText = 1 + Math.max(0, Math.floor(this.tableRoom / weight));
-      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText));
-      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
+      const byObjects = rowObjects ? 1 + Math.floor(this.objectRoom / rowObjects) : Infinity;
+      const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText, byObjects));
+      if (times < repeat(r.el, 'rows')) this.warnings.add(times === byObjects && byObjects < byText ? LONG_OBJECT_TABLE_NOTE : times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
       this.tableRoom -= Math.max(0, times - 1) * weight;
+      this.objectRoom -= Math.max(0, times - 1) * rowObjects;
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
         rows.push(i ? row.map((c) => this.cloneCell(c)) : row);
@@ -956,6 +1098,29 @@ class OdtReader {
     return copy;
   }
 
+  /** How many objects (pictures, text boxes, nested tables and what they hold) a table cell holds, which a copy of the cell copies. */
+  private objectCount(cell: TableCell): number {
+    let n = 0;
+    const seen = new Set<number>();
+    const add = (runs: TextRun[]) => {
+      for (const r of runs) {
+        if (r.obj === undefined || seen.has(r.obj)) continue;
+        seen.add(r.obj);
+        const o = this.b.objects[r.obj];
+        if (!o) continue;
+        n++;
+        if ('runs' in o && Array.isArray(o.runs)) add(o.runs);
+        else if (o.kind === 'table') {
+          for (const row of o.table.rows) for (const c of row) add(c.runs);
+          if (o.table.title) add(o.table.title);
+          if (o.table.notes) add(o.table.notes);
+        }
+      }
+    };
+    add(cell.runs);
+    return n;
+  }
+
   /** About how many characters the objects a table cell holds take (a picture its data's), which a copy of the cell copies. */
   private objectWeight(cell: TableCell): number {
     let w = 0;
@@ -998,8 +1163,35 @@ function shareCopy<T>(v: T, depth = 0): T {
 
 /** The most text (as characters of their cells' data) all the tables of a document read here hold, every repeated copy counted. */
 const MAX_TABLE_TEXT = 64_000_000;
+/** The most pictures and other objects the copies a repeated table cell or row makes hold, in all the tables of a document (the text budget counts their data, not how many there are). */
+const MAX_TABLE_OBJECTS = 10_000;
+/** Said when copies of a repeated cell or row past MAX_TABLE_OBJECTS were left out. */
+const LONG_OBJECT_TABLE_NOTE = 'Tables repeating too many pictures or other objects were cut to fewer rows or cells.';
 /** Said when table rows past MAX_TABLE_TEXT were left out. */
 const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
+
+/** An element's own text, found without going down level by level, leaving out what a note, annotation, frame or tracked deletion in it holds. */
+function bodyText(el: Element, inherited?: string): [string, string | undefined][] {
+  const out: [string, string | undefined][] = [];
+  const todo: [Node, string | undefined][] = [[el, inherited]];
+  for (let it = todo.pop(); it; it = todo.pop()) {
+    const [n, link] = it;
+    if (n.nodeType === 3) { out.push([(n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' '), link]); continue; }
+    if (n.nodeType !== 1) continue;
+    const e = n as Element;
+    const name = e.localName;
+    if (n !== el && (name === 'note' || name === 'annotation' || name === 'frame' || name === 'deletion')) continue;
+    // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)
+    if (e.namespaceURI === NS.text) {
+      if (name === 'tab') { out.push(['\t', link]); continue; }
+      if (name === 's') { out.push([' '.repeat(Math.min(1000, Math.max(1, Number(attr(e, 'text', 'c') ?? '1')))), link]); continue; }
+      if (name === 'line-break') { out.push(['\n', link]); continue; }
+    }
+    const here = name === 'a' && e.namespaceURI === NS.text ? attr(e, 'xlink', 'href') ?? undefined : link;
+    for (let c = n.lastChild; c; c = c.previousSibling) todo.push([c, here]);
+  }
+  return out;
+}
 
 /** A paragraph or heading. */
 const isPara = (e: Element): boolean => e.localName === 'p' || e.localName === 'h';
@@ -1076,7 +1268,7 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
   try {
     files = unzipPackage(bytes);
   } catch (e) {
-    throw e instanceof ZipTooBigError ? e : new Error('This is not an OpenDocument text (or it is damaged).');
+    throw e instanceof PackageError ? e : new Error('This is not an OpenDocument text (or it is damaged).');
   }
   if (files['META-INF/manifest.xml'] && /encryption-data/.test(strFromU8(files['META-INF/manifest.xml']))) {
     throw new Error('This document is protected with a password. Open it in LibreOffice, take the password off, and save it again.');
@@ -1124,6 +1316,9 @@ export interface OdtDeps {
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** An SVG picture as PNG, of this many pixels: a cropped SVG picture is drawn as PNG before it is cut down. */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
+  /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a page count field shows in the saved file; 1 when not laid out). */
+  pages?: string[];
+  pageCount?: number;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -1185,6 +1380,27 @@ class ListState {
 }
 
 class OdtWriter {
+  /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
+  private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
+  /** The bookmark names written so far: a name is in the file once (ODF 1.3 Part 3, 6.2.1: text:name of text:bookmark names it, so two with one name would be one). */
+  private markNames = new Set<string>();
+
+  /**
+   * A paragraph's bookmarks (ParaStyle.marks), where links to them (#name) go: text:bookmark at its start (ODF 1.3 Part 3, 6.2.1);
+   * a name already written, or empty, is left out. A name is the same whatever its case (Word's bookmark names are not case-sensitive,
+   * as the RTF writer's marksWritten has them), so Report and report are one.
+   */
+  private bookmarksXml(ps: ParaStyle): string {
+    let out = '';
+    for (const m of ps.marks ?? []) {
+      const key = m.toLowerCase();
+      if (!m || this.markNames.has(key)) continue;
+      this.markNames.add(key);
+      out += `<text:bookmark text:name="${esc(m)}"/>`;
+    }
+    return out;
+  }
+
   private autoText = new Map<string, string>();
   private autoPara = new Map<string, string>();
   private fonts = new Set<string>();
@@ -1198,8 +1414,12 @@ class OdtWriter {
   /** The frames' names so far (draw:name), each its own. */
   private names = new Set<string>();
 
+  /** How many pages the text has as laid out: what a header's or footer's page count shows (1 when not laid out). */
+  private pageTotal = 1;
+
   constructor(private t: DocText, private deps: OdtDeps) {
-    this.fields = fieldTexts(t);
+    this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
+    this.fields = fieldTexts(t, undefined, this.pageTotal);
   }
 
   private textStyle(r: TextRun): string | null {
@@ -1264,8 +1484,10 @@ class OdtWriter {
   private async object(r: TextRun): Promise<string> {
     const o = this.t.objects[r.obj!];
     if (!o) return '';
+    // (a caption number that is shown as nothing is written as nothing: its count is in the numbers written after it, and a zero width space would be text)
+    if (o.kind === 'seq' && o.hidden) return '';
     // (a header's page number made for the writing has no text worked out: the first page's)
-    const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? '1' : undefined);
+    const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? (o.code === 'numpages' ? String(this.pageTotal) : '1') : undefined);
     if (shown !== undefined && o.kind !== 'note') {
       // the page number and the number of pages stay live fields (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7), with
       // what they show where saved (the first page: the pages aren't laid out here) as their text
@@ -1317,21 +1539,31 @@ class OdtWriter {
       }
       // WebP as PNG, which Word and older versions of LibreOffice show (as the Word files do); where it can't be made one, it is saved as it is
       if (ext === 'webp' && this.deps.pictureToPng) {
-        const png = await this.deps.pictureToPng(bytes, 'image/webp').catch(() => null);
+        let png: Uint8Array | null = null;
+        try { png = await this.deps.pictureToPng(bytes, 'image/webp'); } catch { png = null; }
         if (png) { bytes = png; ext = 'png'; }
       }
       return this.image(bytes, ext, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt, r.link);
     }
     // (a turned or flipped drawing goes upright: said so)
-    if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
+    if (o.kind === 'drawing' && turnOf(o) && !emptyContents(o.contents)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
-      const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
-      if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt, r.link);
+      // (a drawing that can't be drawn is a gray box with the note below, never an aborted save)
+      let pic: Awaited<ReturnType<NonNullable<OdtDeps['picture']>>> = null;
+      try { pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame); } catch { pic = null; }
+      // (a drawing with something in it whose picture can't be made: a light gray box in its place, and said so; a figure with nothing in it yet has nothing to show)
+      if (!pic && !emptyContents(o.contents)) { this.deps.warn?.(PICTURE_STANDIN_FLAT_NOTE); pic = placeholderPicture(o.contents, o.frame); }
+      if (pic) return this.image(pic.png, 'png', pic.w * pictureScale(o.scale), pic.h * pictureScale(o.scale), o.alt, r.link);
     }
+    // (a figure with nothing in it yet: nothing to show and nothing left out, so no note)
+    if (o.kind === 'drawing' && emptyContents(o.contents)) return '';
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });
     // a bibliography in a line with other text, a table cell or a note: its entries on lines of their own (a paragraph of its own is written by body(), an entry to a paragraph)
     if (o.kind === 'bib') return (await this.bibEntries(r)).join('<text:line-break/>');
-    if (o.kind === 'textbox') return await this.textBox(o);
+    if (o.kind === 'textbox') {
+      const box = await this.textBox(o);
+      return r.link && box ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${box}</text:a>` : box;
+    }
     // (nothing above was written: said so, rather than left out without a word)
     this.deps.warn?.(o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' ? ODT_TABLES_NOTE : ODT_LEFT_OUT_NOTE);
     return '';
@@ -1412,7 +1644,7 @@ class OdtWriter {
     for (const r of runs) {
       if (r.obj === undefined) { text.push(r); continue; }
       const o = this.t.objects[r.obj];
-      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: fieldText(o, this.t, 0) });
+      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: fieldText(o, this.t, 0, undefined, this.pageTotal, this.fieldCache) });
       else this.deps.warn?.(ODT_CAPTION_NOTE);
     }
     let out = '';
@@ -1420,11 +1652,13 @@ class OdtWriter {
     return out;
   }
 
-  private async table(tb: TableData, n: number): Promise<string> {
-    return (await this.caption(tb.title, TITLE_STYLE)) + (await this.tableOnly(tb, n)) + (await this.caption(tb.notes, NOTES_STYLE));
+  /** `marks`: the bookmarks of the paragraph the table stands in (a table has no paragraph of its own here: they go at the start of its first cell). */
+  private async table(tb: TableData, n: number, marks: string[] = []): Promise<string> {
+    return (await this.caption(tb.title, TITLE_STYLE)) + (await this.tableOnly(tb, n, marks)) + (await this.caption(tb.notes, NOTES_STYLE));
   }
 
-  private async tableOnly(tb: TableData, n: number): Promise<string> {
+  private async tableOnly(tb: TableData, n: number, marks: string[] = []): Promise<string> {
+    let carry = marks;
     let out = `<table:table table:name="Table${n}">`;
     tb.cols.forEach((w, i) => { out += `<table:table-column table:style-name="Tc${n}_${i}"/>`; this.colWidths.push([`Tc${n}_${i}`, w]); });
     const head = Math.min(tb.head ?? 0, tb.rows.length);
@@ -1438,6 +1672,7 @@ class OdtWriter {
         const paras = splitParagraphs(c.runs);
         const ca = docCellAlign(tb, r, k);
         const cellParas = fitParas(c.paras, paras.length).map((ps) => ({ ...ps, align: ps.align ?? ca }));
+        if (carry.length && cellParas.length) { cellParas[0] = { ...cellParas[0], marks: [...carry, ...(cellParas[0].marks ?? [])] }; carry = []; }
         const inner = await this.paragraphs(paras, cellParas, (ps) => `text:style-name="${this.paraStyle(ps, 'Table_20_Contents')}"`);
         // (a merge reaches no further than the table: ODF 1.3 Part 3, table:number-columns-spanned and table:number-rows-spanned)
         const across = Math.min(Math.floor(c.span ?? 1), tb.cols.length - k), down = Math.min(Math.floor(c.rowSpan ?? 1), tb.rows.length - r);
@@ -1446,7 +1681,9 @@ class OdtWriter {
       out += '</table:table-row>';
       if (r === head - 1) out += '</table:table-header-rows>';
     }
-    return out + '</table:table>';
+    // (a table with no cell to take the bookmarks of its paragraph: they go on an empty paragraph before it)
+    const left = carry.length ? this.bookmarksXml({ marks: carry }) : '';
+    return (left ? `<text:p text:style-name="Standard">${left}</text:p>` : '') + out + '</table:table>';
   }
 
   private colWidths: [string, number][] = [];
@@ -1504,12 +1741,15 @@ class OdtWriter {
     const runsOf = splitParagraphs(b.runs);
     const ps = fitParas(b.paras, runsOf.length);
     let out = '';
+    // (its bulleted and numbered paragraphs in lists, as the body's: with no list written they would lose their bullets and numbers)
+    const lists = new ListState(listInfo(ps));
     for (let p = 0; p < runsOf.length; p++) {
       const only = runsOf[p].filter((r) => r.text);
       const o = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-      if (o?.kind === 'table') { out += await this.table(o.table, 1000 + ++this.hfTables); continue; }
-      out += `<text:p text:style-name="${this.paraStyle(ps[p] ?? {}, 'Standard')}">${await this.runs(runsOf[p])}</text:p>`;
+      if (o?.kind === 'table') { out += lists.close(); out += await this.table(o.table, 1000 + ++this.hfTables, ps[p]?.marks); continue; }
+      out += `${lists.enter(ps[p] ?? {}, p)}<text:p text:style-name="${this.paraStyle(ps[p] ?? {}, 'Standard')}">${this.bookmarksXml(ps[p] ?? {})}${await this.runs(runsOf[p])}</text:p>`;
     }
+    out += lists.close();
     return out || '<text:p/>';
   }
   private hfTables = 0;
@@ -1533,20 +1773,25 @@ class OdtWriter {
       const rs = runsOf[p] ?? [];
       const only = rs.filter((r) => r.text);
       const tb = blockAt(p);
-      if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables); continue; }
+      if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables, paras[p].marks); continue; }
       // (a paragraph with lines after line breaks keeps the space below its last one)
       const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
       out += lists.enter(ps, p);
       // a bibliography on its own: each entry a paragraph of its own, in the paragraph's look
       if (tb?.kind === 'bib') {
         const name = this.paraStyle(ps, 'Standard');
-        for (const e of await this.bibEntries(only[0])) out += `<text:p text:style-name="${name}">${e}</text:p>`;
+        // (the paragraph's bookmarks go at the start of the first entry)
+        const entries = await this.bibEntries(only[0]);
+        let marks = this.bookmarksXml(ps);
+        for (const e of entries) { out += `<text:p text:style-name="${name}">${marks}${e}</text:p>`; marks = ''; }
+        // (a bibliography with no entries: its bookmarks are on an empty paragraph, not recorded and then lost)
+        if (marks) out += `<text:p text:style-name="${name}">${marks}</text:p>`;
         continue;
       }
       const h = /^Heading(\d)$/.exec(ps.style ?? '');
       const parent = h ? `Heading_20_${h[1]}` : ps.style === 'Title' ? 'Title' : ps.style === 'Caption' ? 'Caption' : 'Standard';
       const name = this.paraStyle(ps, parent);
-      const inner = await this.lines(g, runsOf);
+      const inner = this.bookmarksXml(ps) + await this.lines(g, runsOf);
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
@@ -1564,7 +1809,7 @@ class OdtWriter {
   private async paragraphs(paras: TextRun[][], ps: ParaStyle[], tag: (ps: ParaStyle) => string): Promise<string> {
     const lists = new ListState(listInfo(ps));
     let out = '';
-    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${await this.lines(g, paras)}</text:p>`;
+    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${this.bookmarksXml(ps[g[0]])}${await this.lines(g, paras)}</text:p>`;
     return out + lists.close();
   }
 

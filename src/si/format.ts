@@ -61,7 +61,10 @@ function split(runs: readonly Run[], find: (text: string) => Found[], make: (m: 
 
 // (the J of a coupling, labeled as Check NMR Data reads one, J_ITALIC)
 const J = notAfter(J_ITALIC, /[A-Za-z]/);
-const HZ = after(/(Hz|MHz)\b/g, /\d/);
+/** The unit as it is written: Hz or MHz, whatever case the text has. */
+const unitCase = (u: string): string => (u.toLowerCase() === 'mhz' ? 'MHz' : 'Hz');
+// (MHz in any case but "mHz", millihertz, which stays as typed; see chem/nmr/frequency.ts)
+const HZ = after(/([Hh][Zz]|(?!mHz)[Mm][Hh][Zz])\b/g, /\d/);
 
 /** Words to print as written (the project's dictionary.txt): formulas among them are not subscripted. */
 export interface Leave { words: ReadonlySet<string> }
@@ -73,9 +76,10 @@ function formulaPieces(m: Found): Run[] {
 
 /** Subscripts in formulas (CDCl3 → CDCl₃, Na2SO4, Et3N) and deuterated solvents (DMSO-d6 → DMSO-d₆). */
 export function formatChemistry(runs: readonly Run[], leave: Leave = NO_WORDS): Run[] {
-  let out = split(runs, (t) => allMatches(DEUTERATED, t).filter((m) => !leave.words.has(m.groups[0].toLowerCase())),
-    (m) => [R(`${m.groups[1]}-`), R('d', { italic: true }), R(m.groups[2], { valign: 'sub' })]);
-  out = split(out, (t) => allMatches(DEUTERATED_PREFIX, t), (m) => [R('d', { italic: true }), R(m.groups[1], { valign: 'sub' }), R('-')]);
+  let out = split(runs, (t) => allMatches(DEUTERATED, t).filter((m) => !leave.words.has(m.groups[0].toLowerCase().replace(/[‐‑]/g, '-'))),
+    // (the hyphen as written: a non-breaking one stays non-breaking)
+    (m) => [R(`${m.groups[1]}${m.groups[0].charAt(m.groups[1].length)}`), R('d', { italic: true }), R(m.groups[2], { valign: 'sub' })]);
+  out = split(out, (t) => allMatches(DEUTERATED_PREFIX, t), (m) => [R('d', { italic: true }), R(m.groups[1], { valign: 'sub' }), R(m.groups[0].slice(-1))]);
   return split(out, (t) => formulaMatches(t, leave.words), formulaPieces);
 }
 
@@ -84,7 +88,7 @@ export function formatNmr(runs: readonly Run[], leave: Leave = NO_WORDS): Run[] 
   let out = split(runs, (t) => allMatches(NUCLEUS, t), (m) => [R(m.groups[1], { valign: 'super' }), R(m.groups[2])]);
   out = split(out, (t) => allMatches(J, t), () => [R('J', { italic: true })]);
   out = split(out, rangeMatches, () => [R('–')]);
-  out = split(out, (t) => allMatches(HZ, t), (m) => [R(' ' + m.groups[1])]);
+  out = split(out, (t) => allMatches(HZ, t), (m) => [R(' ' + unitCase(m.groups[1]))]);
   return formatChemistry(out, leave);
 }
 

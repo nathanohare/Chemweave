@@ -11,6 +11,8 @@ import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf } from './min-max';
+import { hyperlinkParts } from './field-link';
+import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
 
@@ -198,6 +200,93 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
   return id ? { scheme: id } : {};
 }
 
+/** The most fields kept open at once; a field begun deeper is read flat (its text is its enclosing field's), as the ODT reader caps its nesting. */
+const MAX_FIELD_DEPTH = 64;
+
+/**
+ * The fields being read in a stretch of text ([MS-DOC] 2.4.1 fields: begin 0x13, separator 0x14, end 0x15). The
+ * innermost field still in its instruction, and the innermost link, are kept as stacks of their own, so each character
+ * costs the same however many fields are open (a file of thousands of fields that never end is not slow to read).
+ * What a field met in an outer field's instruction shows is part of that instruction, not text.
+ */
+class FieldStack {
+  private all: { inCode: boolean; code: string; link?: string }[] = [];
+  /** The fields still in their instruction, and those that are links, in the order of the nesting. */
+  private codes: { inCode: boolean; code: string; link?: string }[] = [];
+  private links: { inCode: boolean; code: string; link?: string }[] = [];
+  /** Fields begun past the cap, not kept: their ends and separators are matched to them first; each is true while still in its instruction. */
+  private flatCode: boolean[] = [];
+  /** How many of those are still in their instruction (what is read then is that instruction, not text). */
+  private flatInCode = 0;
+  /** Where the instruction of a field past the cap is read to and dropped. */
+  private sink = { inCode: true, code: '' };
+
+  private get flat(): number { return this.flatCode.length; }
+
+  get length(): number { return this.all.length + this.flat; }
+
+  begin(): void {
+    if (this.all.length >= MAX_FIELD_DEPTH) { this.flatCode.push(true); this.flatInCode++; return; }
+    const f = { inCode: true, code: '' };
+    this.all.push(f);
+    this.codes.push(f);
+  }
+
+  separate(): void {
+    if (this.flat) {
+      if (this.flatCode[this.flat - 1]) { this.flatCode[this.flat - 1] = false; this.flatInCode--; }
+      return;
+    }
+    const f = this.all[this.all.length - 1];
+    if (!f || !f.inCode) return;
+    f.inCode = false;
+    this.codes.pop();
+    f.link = hyperlinkOf(f.code);
+    if (f.link) this.links.push(f);
+  }
+
+  end(): void {
+    if (this.flat) { if (this.flatCode.pop()) this.flatInCode--; return; }
+    const f = this.all.pop();
+    if (!f) return;
+    if (f.inCode) this.codes.pop();
+    if (this.links[this.links.length - 1] === f) this.links.pop();
+  }
+
+  /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
+  code(): { code: string } | undefined {
+    if (this.flatInCode) { this.sink.code = ''; return this.sink; }
+    return this.codes[this.codes.length - 1];
+  }
+
+  /** The link the text read now is in, if any. */
+  link(): string | undefined { return this.links[this.links.length - 1]?.link; }
+}
+
+/**
+ * Bookmarks kept on paragraphs: those named by people, and Word's hidden ones (_Toc..., _Ref...: a name starting
+ * with an underscore, [MS-DOC] SttbfBkmk) only where a link here goes to them, as docx-read does.
+ */
+function keepUsedMarks(t: DocText): void {
+  const used = new Set<string>();
+  const note = (runs: TextRun[]) => { for (const r of runs) if (r.link?.startsWith('#')) used.add(r.link.slice(1).toLowerCase()); };
+  note(t.runs);
+  for (const o of Object.values(t.objects)) {
+    if (o.kind === 'note' || o.kind === 'textbox') note(o.runs);
+    if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) note(c.runs);
+  }
+  const keep = (p: ParaStyle): ParaStyle => {
+    if (!p?.marks) return p;
+    const marks = p.marks.filter((m) => !m.startsWith('_') || used.has(m.toLowerCase()));
+    const { marks: _m, ...rest } = p;
+    return marks.length ? { ...rest, marks } : rest;
+  };
+  t.paras = t.paras.map(keep);
+  for (const o of Object.values(t.objects)) {
+    if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) if (c.paras) c.paras = c.paras.map(keep);
+  }
+}
+
 class DocReader {
   private wd: Uint8Array;
   private tbl: Uint8Array;
@@ -243,23 +332,90 @@ class DocReader {
     const lw = 34 + csw * 2 + 2;
     const cslw = this.u16(wd, lw - 2);
     const ccpText = this.u32(wd, lw + 12), ccpFtn = this.u32(wd, lw + 16);
-    // comments and endnotes ([MS-DOC] 2.5.4 FibRgLw97: ccpAtn at 28, ccpEdn at 32) aren't read: said, not dropped unsaid
-    // (only where the FIB's list of counts reaches them: cslw is 22 in Word 97 and later)
-    const ccpAtn = cslw >= 9 ? this.u32(wd, lw + 28) : 0, ccpEdn = cslw >= 9 ? this.u32(wd, lw + 32) : 0;
-    if (ccpEdn > 0) this.warnings.add('Endnotes were left out: open the file in Word and save it as .docx to keep them.');
-    if (ccpAtn > 0) this.warnings.add('Comments were left out: open the file in Word and save it as .docx to keep them.');
+    // what is in the other stories (comments, endnotes, text boxes, [MS-DOC] 2.5.4 FibRgLw97: ccpAtn at 28, ccpEdn at 32,
+    // ccpTxbx at 36, ccpHdrTxbx at 40) isn't read: said, not dropped unsaid
+    // (each only where the FIB's list of counts reaches it: cslw is 22 in Word 97 and later)
+    const ccp = (byte: number) => (cslw > byte / 4 ? this.u32(wd, lw + byte) : 0);
+    if (ccp(32) > 0) this.warnings.add('Endnotes were left out: open the file in Word and save it as .docx to keep them.');
+    if (ccp(28) > 0) this.warnings.add('Comments were left out: open the file in Word and save it as .docx to keep them.');
+    if (ccp(36) > 0 || ccp(40) > 0) this.warnings.add('Text boxes were left out: open the file in Word and save it as .docx to keep them.');
+    const ccpHdd = ccp(20);
     const fcl = lw + cslw * 4 + 2;
     const fcLcb = (k: number) => ({ fc: this.u32(wd, fcl + 8 * k), lcb: this.u32(wd, fcl + 8 * k + 4) });
     this.readFonts(fcLcb(15));
     this.readStyles(fcLcb(1));
     // (fcPlfLst and fcPlfLfo: FibRgFcLcb97 entries 73 and 74, [MS-DOC] 2.5.6)
     this.readLists(fcLcb(73), fcLcb(74));
-    const chars = this.pieces(fcLcb(33), ccpText + ccpFtn);
+    // (the header document follows the footnote document: read as far as its stories are looked at, for the headers' note)
+    const chars = this.pieces(fcLcb(33), ccpText + ccpFtn + ccpHdd);
+    if (this.hasHeaders(fcLcb(11), chars, ccpText + ccpFtn, ccpHdd)) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
     const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to), 'pap');
     const notes = this.footnotes(fcLcb(2), fcLcb(3), ccpText, ccpFtn, chars, chp, pap);
-    this.text(chars.slice(0, ccpText), chp, pap, notes);
-    return { doc: this.b.finish(), warnings: [...this.warnings] };
+    // (SttbfBkmk, PlcfBkf: FibRgFcLcb97 entries 21 and 22, [MS-DOC] 2.5.6, as the example of a bookmark there shows them at 0x142 and 0x14A)
+    this.text(chars.slice(0, ccpText), chp, pap, notes, this.bookmarks(fcLcb(21), fcLcb(22), ccpText));
+    const doc = this.b.finish();
+    keepUsedMarks(doc);
+    return { doc, warnings: [...this.warnings] };
+  }
+
+  /**
+   * The bookmarks of the text, by the character each starts at: the names of SttbfBkmk ([MS-DOC] SttbfBkmk: an STTB of
+   * extended characters, fExtend 0xFFFF, cData, cbExtra 0, then each name as its length and UTF-16 characters, 1 to 40 of them)
+   * and the starts of PlcfBkf (2.8.10: the character positions of the starts, one more than there are bookmarks, then an FBKF of
+   * 4 bytes for each). The nth name belongs to the nth start (the example of a bookmark in [MS-DOC], "parallel to the SttbfBkmk").
+   * Only a start inside the text itself counts; a name met again is the first one's.
+   */
+  private bookmarks(names: { fc: number; lcb: number }, starts: { fc: number; lcb: number }, ccpText: number): Map<number, string[]> {
+    const out = new Map<number, string[]>();
+    const t = this.tbl;
+    if (names.lcb < 6 || names.fc + 6 > t.length || starts.lcb < 12 || starts.fc + 12 > t.length) return out;
+    if (this.u16(t, names.fc) !== 0xffff) return out;
+    const count = Math.min(this.u16(t, names.fc + 2), 0x3ffc);
+    const end = Math.min(t.length, names.fc + names.lcb);
+    // (a name is its length then its characters; a cbExtra other than 0 isn't one of these tables)
+    if (this.u16(t, names.fc + 4) !== 0) return out;
+    const startsEnd = Math.min(t.length, starts.fc + starts.lcb);
+    const n = Math.floor((startsEnd - starts.fc - 4) / 8);
+    const seen = new Set<string>();
+    let at = names.fc + 6;
+    for (let i = 0; i < count && i < n && at + 2 <= end; i++) {
+      const cch = this.u16(t, at);
+      at += 2;
+      if (at + 2 * cch > end) break;
+      let name = '';
+      for (let k = 0; k < Math.min(cch, 40); k++) name += String.fromCharCode(this.u16(t, at + 2 * k));
+      at += 2 * cch;
+      const cp = this.u32(t, starts.fc + 4 * i);
+      if (!name || seen.has(name) || cp >= ccpText) continue;
+      seen.add(name);
+      const list = out.get(cp);
+      if (list) list.push(name); else out.set(cp, [name]);
+    }
+    return out;
+  }
+
+  /**
+   * Whether the file has a header or footer with something in it. The header document ([MS-DOC] Headers) holds
+   * more than headers and footers: its first six stories are the footnote and endnote separators (the count of
+   * its characters, FibRgLw97.ccpHdd, is not zero for a file with a footnote), and a header's story can be empty
+   * or only a paragraph. PlcfHdd (FibRgFcLcb97 entry 11, fcPlcfHdd and lcbPlcfHdd, 2.5.5) gives where each
+   * story starts, as characters from the start of the header document: every one but the last two starts a story,
+   * which ends where the next starts; a story with content ends with a paragraph mark that is not part of it.
+   * The stories after the sixth are the headers and footers, six for each section.
+   */
+  private hasHeaders({ fc, lcb }: { fc: number; lcb: number }, chars: { ch: string }[], base: number, ccpHdd: number): boolean {
+    if (ccpHdd <= 0 || lcb < 8 || fc + 8 > this.tbl.length) return false;
+    const n = Math.floor(Math.min(lcb, this.tbl.length - fc) / 4);
+    const cp = (i: number) => this.u32(this.tbl, fc + 4 * i);
+    // (a damaged file can give any numbers: only the characters there are, none looked at twice over, and not the guard mark at a story's end)
+    const end = Math.min(ccpHdd, chars.length - base);
+    let budget = Math.max(0, end);
+    for (let k = 6; k < n - 2; k++) {
+      const from = cp(k), to = Math.min(cp(k + 1), end);
+      for (let c = from; c < to - 1 && budget-- > 0; c++) if (chars[base + c].ch !== '\r') return true;
+    }
+    return false;
   }
 
   /** A level (LVL: its LVLF, the paragraph and character properties, and its number text) at `at`, with how many bytes it takes; null past the stream. */
@@ -489,7 +645,7 @@ class DocReader {
     const size = this.u32(t, at + 1);
     at += 5;
     // (a damaged file can give any sizes: no more pieces than the table holds, no more text than the stream)
-    const count = Math.min((size - 4) / 12, Math.max(0, (Math.min(end, t.length) - at - 4) / 12));
+    const count = Math.floor(Math.min((size - 4) / 12, Math.max(0, (Math.min(end, t.length) - at - 4) / 12)));
     n = Math.min(n, wd.length);
     const out: { ch: string; fc: number }[] = [];
     for (let i = 0; i < count && out.length < n; i++) {
@@ -546,6 +702,7 @@ class DocReader {
   private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[]): Map<number, DocObject> {
     const out = new Map<number, DocObject>();
     if (!ref.lcb || !txt.lcb || !ccpFtn) return out;
+    const storyEnd = Math.min(chars.length, ccpText + ccpFtn);
     const t = this.tbl;
     // (no more notes than both tables hold, whatever a damaged header says)
     const n = Math.min(Math.floor((Math.min(ref.lcb, Math.max(0, t.length - ref.fc)) - 4) / 6), Math.floor((Math.min(txt.lcb, Math.max(0, t.length - txt.fc)) - 4) / 4));
@@ -556,15 +713,17 @@ class DocReader {
       /** Each paragraph's end and line break in the note, in order: whether it is a line break. */
       const breaks: boolean[] = [];
       // fields as in the text: their codes left out, what they show kept (a link's text links)
-      const fields: { inCode: boolean; code: string; link?: string }[] = [];
-      for (let cp = a; cp < b && cp < chars.length; cp++) {
+      const fields = new FieldStack();
+      // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
+      for (let cp = a; cp < b && cp < storyEnd; cp++) {
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
-        if (code === 0x13) { fields.push({ inCode: true, code: '' }); continue; }
-        if (code === 0x14 && fields.length) { const f = fields[fields.length - 1]; f.inCode = false; f.link = hyperlinkOf(f.code); continue; }
-        if (code === 0x15 && fields.length) { fields.pop(); continue; }
-        const field = fields[fields.length - 1];
-        if (field?.inCode) { field.code += ch; continue; }
+        if (code === 0x13) { fields.begin(); continue; }
+        if (code === 0x14 && fields.length) { fields.separate(); continue; }
+        if (code === 0x15 && fields.length) { fields.end(); continue; }
+        // (what a field in an outer field's instruction shows is part of that instruction, not text)
+        const field = fields.code();
+        if (field) { field.code += ch; continue; }
         const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
         if (c.deleted || c.hidden) continue;
         if (code === 0x01 || code === 0x08) { this.pictures++; continue; }
@@ -572,7 +731,7 @@ class DocReader {
         const text = code === 0x0d || code === 0x0b ? '\n' : code === 0x07 || code === 0x09 ? '\t' : code === 0x1e ? '‑' : code < 0x20 ? '' : ch;
         if (!text) continue;
         if (text === '\n') breaks.push(code === 0x0b);
-        const link = [...fields].reverse().find((f) => f.link)?.link;
+        const link = fields.link();
         runs.push({ ...this.look(c), ...(link ? { link } : {}), text });
       }
       let r = rt.normalizeRuns(runs);
@@ -631,9 +790,9 @@ class DocReader {
     return out;
   }
 
-  private text(chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], notes: Map<number, DocObject>): void {
+  private text(chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], notes: Map<number, DocObject>, bookmarks: Map<number, string[]>): void {
     // fields: their codes are left out, what they show kept (a link's text links)
-    const fields: { inCode: boolean; code: string; link?: string }[] = [];
+    const fields = new FieldStack();
     let row: TableCell[] = [];
     let rows: TableCell[][] = [];
     let cols: number[] = [];
@@ -664,13 +823,25 @@ class DocReader {
     /** The paragraph whose lines are being read, after a line break (0x0B): the lines after it are soft lines of it. */
     let lineOf: ParaStyle | null = null;
     const softLine = (ps: ParaStyle): ParaStyle => {
-      const { pageBreak: _pb, startAt: _sa, restart: _rs, ...rest } = ps;
+      const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, ...rest } = ps;
       const out: ParaStyle = { ...rest, soft: true, ...(ps.list ? { cont: true } : {}) };
       this.counter.step(out);
       return out;
     };
     /** The style of the paragraph (or line) ending here, its properties `p`. */
-    const ending = (p: Pap): ParaStyle => (lineOf ? softLine(lineOf) : this.paraStyle(p));
+    // the bookmarks that started in the paragraph (or line) being read: put on the paragraph style that ends it
+    let pendingMarks: string[] = [];
+    const marked = (ps: ParaStyle): ParaStyle => {
+      if (pendingMarks.length) { ps.marks = pendingMarks; pendingMarks = []; }
+      return ps;
+    };
+    /** The place of the first line of the paragraph whose lines are being read: bookmarks that start in a later line go on it, as the first line carries the paragraph's. */
+    let lineAt = -1;
+    const ending = (p: Pap): ParaStyle => {
+      if (!lineOf) return marked(this.paraStyle(p));
+      if (pendingMarks.length) { this.b.addMarks(lineAt, pendingMarks); pendingMarks = []; }
+      return softLine(lineOf);
+    };
     // the cell being read: each of its paragraphs' styles so far (lists numbered as in the cell, which counts its own
     // items here, Word's numbers kept where they differ), and the paragraph whose lines are being read
     let cellParas: ParaStyle[] = [];
@@ -679,7 +850,12 @@ class DocReader {
     const cellEnding = (p: Pap): ParaStyle => {
       const was = this.counter;
       this.counter = cellCounter;
-      try { return cellLine ? softLine(cellLine) : this.paraStyle(p); } finally { this.counter = was; }
+      try {
+        if (!cellLine) return marked(this.paraStyle(p));
+        // (a mark that starts in a later line of the cell's paragraph goes on its first line's style)
+        if (pendingMarks.length) { cellLine.marks = [...(cellLine.marks ?? []), ...pendingMarks]; pendingMarks = []; }
+        return softLine(cellLine);
+      } finally { this.counter = was; }
     };
     const endCell = (last?: ParaStyle) => {
       let runs = rt.normalizeRuns(cell);
@@ -697,19 +873,17 @@ class DocReader {
       const { ch, fc } = chars[cp];
       const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
       const code = ch.charCodeAt(0);
-      if (code === 0x13) { fields.push({ inCode: true, code: '' }); continue; }
-      if (code === 0x14 && fields.length) {
-        const f = fields[fields.length - 1];
-        f.inCode = false;
-        f.link = hyperlinkOf(f.code);
-        continue;
-      }
-      if (code === 0x15 && fields.length) { fields.pop(); continue; }
-      const field = fields[fields.length - 1];
-      if (field?.inCode) { field.code += ch; continue; }
+      const started = bookmarks.get(cp);
+      if (started) pendingMarks.push(...started);
+      if (code === 0x13) { fields.begin(); continue; }
+      if (code === 0x14 && fields.length) { fields.separate(); continue; }
+      if (code === 0x15 && fields.length) { fields.end(); continue; }
+      // (what a field in an outer field's instruction shows is part of that instruction, not text)
+      const field = fields.code();
+      if (field) { field.code += ch; continue; }
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
-      const link = fields.length ? [...fields].reverse().find((f) => f.link)?.link : undefined;
+      const link = fields.link();
       const base = this.look(c);
       const look = link ? { ...base, link } : base;
       const p = code === 0x0d || code === 0x07 ? lookup(pap, fc) ?? {} : null;
@@ -718,6 +892,15 @@ class DocReader {
         if (p.rowEnd) {
           if (cell.length) endCell();
           if (p.cols && p.cols.length > cols.length) cols = p.cols;
+          // (a bookmark that starts at the row's end mark is on the last paragraph of the row's last cell, not on the paragraph after the table)
+          const lastCell = row[row.length - 1];
+          if (pendingMarks.length && lastCell) {
+            const n = paraCount(rt.plainText(lastCell.runs));
+            const paras = Array.from({ length: n }, (_, i) => lastCell.paras?.[i] ?? {});
+            paras[n - 1] = { ...paras[n - 1], marks: [...(paras[n - 1].marks ?? []), ...pendingMarks] };
+            lastCell.paras = paras;
+            pendingMarks = [];
+          }
           rows.push(row);
           row = [];
         } else endCell(cellEnding(p));
@@ -747,6 +930,7 @@ class DocReader {
           if (lookup(pap, fc)?.inTable || cell.length) { cell.push({ ...look, text: '\n' }); const ps = cellEnding(lookup(pap, fc) ?? {}); cellParas.push(ps); cellLine ??= ps; continue; }
           flushTable();
           const ps = ending(lookup(pap, fc) ?? {});
+          if (!lineOf) lineAt = this.b.paraCount;
           this.b.endPara(ps);
           lineOf ??= ps;
           continue;
@@ -768,8 +952,16 @@ class DocReader {
     if (cell.length) endCell();
     if (row.length) rows.push(row);
     flushTable();
+    // (bookmarks that started after the last paragraph mark: on the last paragraph, as the text there is its own, not dropped)
+    if (pendingMarks.length) {
+      // (after a line break they are the paragraph's, on its first line; with no paragraph before, an empty one holds them)
+      if (lineOf) this.b.addMarks(lineAt, pendingMarks);
+      else if (this.b.hasText || !this.b.paraCount) this.b.endPara({ marks: pendingMarks });
+      else this.b.addMarks(this.b.paraCount - 1, pendingMarks);
+      pendingMarks = [];
+    }
     const pictures = this.pictures;
-    if (pictures) this.warnings.add(`${pictures} picture${pictures === 1 ? ' and shape was' : 's and shapes were'} left out: open the file in Word and save it as .docx to keep them.`);
+    if (pictures) this.warnings.add(`${pictures} picture${pictures === 1 ? ' or shape was' : 's or shapes were'} left out: open the file in Word and save it as .docx to keep ${pictures === 1 ? 'it' : 'them'}.`);
   }
 }
 
@@ -778,23 +970,10 @@ class DocReader {
  * (#bookmark); other switches (\\o tool tip, \\t target frame, \\h, \\m, \\n) are skipped.
  */
 export function hyperlinkOf(code: string): string | undefined {
-  const m = /^\s*HYPERLINK\b(.*)$/is.exec(code);
-  if (!m) return undefined;
-  let url = '', place = '';
-  const re = /\\([a-z])\s*(?:"([^"]*)"|(\S+))?|"([^"]*)"|(\S+)/gi;
-  for (let k: RegExpExecArray | null; (k = re.exec(m[1]));) {
-    if (k[1]) {
-      const sw = k[1].toLowerCase(), arg = k[2] ?? k[3] ?? '';
-      if (sw === 'l') place = arg;
-      // switches without an argument take none: a word after them is the address
-      else if ((sw === 'h' || sw === 'm' || sw === 'n') && k[3] && !url) url = k[3];
-      continue;
-    }
-    if (!url) url = k[4] ?? k[5] ?? '';
-  }
-  url = url.trim();
-  if (!url && !place) return undefined;
-  return place ? `${url}#${place}` : url;
+  const got = hyperlinkParts(code);
+  if (!got) return undefined;
+  const url = got.file.trim() ? linkFromTarget(got.file) : '';
+  return got.mark ? `${url}#${got.mark}` : url;
 }
 
 /** Open an old Word document (.doc) as a document. */

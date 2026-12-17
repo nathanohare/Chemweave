@@ -5,10 +5,13 @@
  * one of Word's own, is read with these as arrows and freeforms instead of leaving them out.
  */
 import type { Vec } from '../geom';
-import { kid, kids } from './ooxml';
+import { kid, kids, MAX_COORD } from './ooxml';
 
 /** One path: its Bézier points (the start, then two handles and a point for each segment), whether it is closed, and whether it may be filled. */
 export interface WordPath { pts: Vec[]; closed: boolean; filled: boolean }
+
+/** A shape's paths; `cut`: it had more paths or points than are read, so the first ones are kept and the rest left out. */
+export type WordPaths = WordPath[] & { cut?: boolean };
 
 /** The lines and connectors Word draws with no fill (ECMA-376 Part 1, 20.1.10.56 ST_ShapeType). */
 export const WORD_LINE_PRST = /^(?:line|lineInv|straightConnector1|bentConnector[2-5]|curvedConnector[2-5])$/;
@@ -22,7 +25,7 @@ function lineTo(pts: Vec[], to: Vec): void {
 /** A preset's adjust value (a:avLst's a:gd "val n", in 100000ths), or its default. */
 function adjust(geom: Element | null, name: string, dflt: number): number {
   const gd = kids(kid(geom, 'avLst'), 'gd').find((g) => g.getAttribute('name') === name);
-  const m = /^val\s+(-?\d+)$/.exec(gd?.getAttribute('fmla')?.trim() ?? '');
+  const m = /^val\s+([+-]?\d+)$/.exec(gd?.getAttribute('fmla')?.trim() ?? '');
   // (a number too big to be one, in a damaged or hostile file, is the default; a bend far off its box (Word writes
   // them for a thin one) is kept, and a shape whose points land too far off is not read, in wordShapePaths)
   const v = m ? Number(m[1]) / 100000 : dflt;
@@ -68,13 +71,10 @@ function num(v: string | null): number | null {
   return Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : null;
 }
 
-/** The largest coordinate or angle read (ST_Coordinate's limit, ECMA-376 Part 1, 20.1.10.16): past it the shape is not read. */
-const MAX_COORD = 27273042316900;
-
-/** The most Bézier points one shape's paths are read to: past it the shape is not read, so a hostile file can't fill memory. */
+/** The most Bézier points one shape's paths are read to: past it the paths that fit are kept and the rest left out (`cut`), so a hostile file can't fill memory. */
 export const MAX_PATH_POINTS = 100000;
 
-/** The most paths one shape is read to (each becomes a figure of its own). */
+/** The most paths one shape is read to (each becomes a figure of its own): past it the first ones are kept. */
 export const MAX_PATHS = 5000;
 
 /** The farthest from its box, in points, a shape's point may be: past it the shape is not read. */
@@ -86,8 +86,10 @@ const MAX_REACH = 1e6;
  * h is drawn in. Null when a point is given by a guide (a formula, not worked out here) or a path
  * has nothing to draw.
  */
-function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: number }): WordPath[] | null {
-  const out: WordPath[] = [];
+function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: number }): WordPaths | null {
+  const out: WordPaths = [];
+  // (set once a path or point past the limits is met: what was read before it is kept, with the rest left out)
+  let cutOff = false;
   // (the points of the paths done, for MAX_PATH_POINTS)
   let total = 0;
   for (const path of kids(kid(geom, 'pathLst'), 'path')) {
@@ -98,12 +100,38 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
     const sx = pw > 0 ? w / pw : 0, sy = ph > 0 ? h / ph : 0;
     const filled = path.getAttribute('fill') !== 'none';
     let cur: WordPath | null = null;
+    const steps = kids(path);
+    let at = 0;
+    // (whether the sub-path being read goes on to a close step before the next one begins)
+    const closesLater = (): boolean => {
+      for (let i = at; i < steps.length; i++) { if (steps[i].localName === 'close') return true; if (i > at && steps[i].localName === 'moveTo') return false; }
+      return false;
+    };
     const pt = (el: Element | undefined): Vec | null => {
       const x = num(el?.getAttribute('x') ?? null), y = num(el?.getAttribute('y') ?? null);
       return x === null || y === null ? null : { x: x * sx, y: y * sy };
     };
-    const done = () => { if (cur && cur.pts.length >= 4) { out.push(cur); total += cur.pts.length; } cur = null; };
-    for (const step of kids(path)) {
+    // (a path past the limit is cut at the end of the last whole segment that fits, closed if it was to be closed, rather than left out)
+    const done = (mid = false) => {
+      if (cur && cur.pts.length >= 4) {
+        if (out.length >= MAX_PATHS) cutOff = true;
+        else {
+          const room = MAX_PATH_POINTS - total;
+          if (cur.pts.length > room) {
+            cutOff = true;
+            // (a start and three points to each segment)
+            cur.pts.length = room >= 4 ? 1 + 3 * Math.floor((room - 1) / 3) : 0;
+            // (one that was to be closed stays closed, the end of what is kept joined to its start by a straight edge, so a fill-only shape still shows; the cut can come before its close step is read)
+            cur.closed = cur.closed || (mid && closesLater());
+          }
+          if (cur.pts.length >= 4) { out.push(cur); total += cur.pts.length; }
+        }
+      }
+      cur = null;
+    };
+    for (const [i, step] of steps.entries()) {
+      at = i;
+      if (cutOff) break;
       const ps = kids(step, 'pt').map(pt);
       if (ps.some((p) => !p)) return null;
       const p = ps as Vec[];
@@ -125,7 +153,17 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         // (a sweep of more than a whole turn draws the same ellipse: one turn and what is left over, so the
         // parts below stay few and the arc still ends where the file has it)
         const turns = Math.abs(sw) > 21600000 ? Math.sign(sw) * (21600000 + (Math.abs(sw) % 21600000)) : sw;
-        const a0 = (st / 60000) * (Math.PI / 180), da = (turns / 60000) * (Math.PI / 180);
+        const v0 = (st / 60000) * (Math.PI / 180), v1 = v0 + (turns / 60000) * (Math.PI / 180);
+        // the angles are visual ones, as the preset definitions use them (ECMA-376 Part 1, presetShapeDefinitions.xml, arc:
+        // dx = wd2 * cos(cat2(wd2, ht1, wt1)), the point at the angle's own direction), so on an ellipse of unequal radii
+        // each is turned into the angle that point has on the ellipse (tan t = rx/ry * tan v), keeping whole turns
+        // (the radii of the path's own space: the stretch to the shape's size keeps the parametric angle)
+        const par = (a: number): number => {
+          if (!(wr > 0 && hr > 0)) return a;
+          const t = Math.atan2(wr * Math.sin(a), hr * Math.cos(a));
+          return t + 2 * Math.PI * Math.round((a - t) / (2 * Math.PI));
+        };
+        const a0 = par(v0), da = par(v1) - a0;
         const cx = last.x - rx * Math.cos(a0), cy = last.y - ry * Math.sin(a0);
         const parts = Math.max(1, Math.ceil(Math.abs(da) / (Math.PI / 2)));
         const d = da / parts, k = (4 / 3) * Math.tan(d / 4);
@@ -143,11 +181,15 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         c.closed = true;
         done();
       }
-      if (total + ((cur as WordPath | null)?.pts.length ?? 0) > MAX_PATH_POINTS || out.length > MAX_PATHS) return null;
+      // (a path that is itself past the limit: cut there, and no more is read of it)
+      if (total + ((cur as WordPath | null)?.pts.length ?? 0) > MAX_PATH_POINTS) done(true);
     }
     done();
+    if (cutOff) break;
   }
-  return out.length && out.length <= MAX_PATHS && total <= MAX_PATH_POINTS ? out : null;
+  if (cutOff) out.cut = true;
+  // (nothing left after a cut is no shape to draw, and said so by the caller, rather than not read)
+  return out.length || cutOff ? out : null;
 }
 
 /**
@@ -156,10 +198,10 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
  * geometry's. Null for any other shape, or one not read here. `group`: the turn and flips of the
  * Word group it is in, done after its own, about its middle (where the group puts it is the caller's).
  */
-export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: { w: number; h: number }, group?: { rot?: number; flipH?: boolean; flipV?: boolean }): WordPath[] | null {
+export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: { w: number; h: number }, group?: { rot?: number; flipH?: boolean; flipV?: boolean }): WordPaths | null {
   const prst = kid(spPr, 'prstGeom');
   const cust = kid(spPr, 'custGeom');
-  let paths: WordPath[] | null = null;
+  let paths: WordPaths | null = null;
   if (prst && WORD_LINE_PRST.test(prst.getAttribute('prst') ?? '')) {
     const one = presetPath(prst, prst.getAttribute('prst')!, w, h);
     paths = one ? [one] : null;
@@ -182,7 +224,8 @@ export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: 
     return { x: cx + x * gcos - y * gsin, y: cy + x * gsin + y * gcos };
   };
   const all = group && (group.rot || group.flipH || group.flipV) ? (p: Vec) => inGroup(place(p)) : place;
-  const out = paths.map((p) => ({ ...p, pts: p.pts.map(all) }));
+  const out: WordPaths = paths.map((p) => ({ ...p, pts: p.pts.map(all) }));
+  if (paths.cut) out.cut = true;
   // (points far off the shape, from a path whose own size is tiny or whose numbers are huge, leave it unread)
   const reach = MAX_REACH + Math.abs(w) + Math.abs(h);
   return out.every((p) => p.pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && Math.abs(q.x) <= reach && Math.abs(q.y) <= reach)) ? out : null;

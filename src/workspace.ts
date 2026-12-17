@@ -5,6 +5,7 @@
 // New, Open, Save, Save As, Close and the unsaved-changes questions go through here.
 
 import { startsAsCdxml } from './io/cdxml-sniff';
+import { isPictureNote } from './io/picture-note';
 import { flattenFile, flattenNote, type Flattened } from './io/molfile-3d';
 import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
@@ -24,11 +25,12 @@ import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/
 import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
-import { zipHas } from './io/ooxml';
+import { PASSWORD_NOTE, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
 import { networkPath } from './io/path-name';
 import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
+import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
   FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
@@ -226,6 +228,16 @@ const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mr
 /** What each kind of tab saves as (the first is the default). */
 const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXCHANGE], slides: [PPTX], design: [PPTX], sheet: [XLSX, XLSM, CSV, SDF], document: [DOCX, RTF, ODT], si: [] };
 
+/**
+ * The extension a copy of a tab is written with: its own when the file type can be saved, else the mode's
+ * first type; a workbook with macros (a macro-enabled template, .xltm) falls to .xlsm, which keeps them.
+ */
+export function copyExtension(mode: Mode, name: string, macros: boolean): string {
+  const own = extensionOf(name);
+  if (SAVE_TYPES[mode].some((x) => x.extension === own)) return own;
+  return mode === 'sheet' && macros ? XLSM.extension : SAVE_TYPES[mode][0].extension;
+}
+
 /** What each chemistry format is called in messages. */
 const FORMAT_NAMES: Record<ChemFormat, string> = { mol: 'molfile', sdf: 'SD file', rxn: 'RXN file', mrv: 'Marvin document', ket: 'Ketcher file', cml: 'CML file', cdjson: 'ChemDoodle JSON file' };
 
@@ -253,8 +265,7 @@ function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { 
     : type === MRV ? writeMrvFile(doc) : type === KET ? writeKetFile(doc) : type === CML ? writeCmlFile(doc) : writeChemDoodleJson(doc);
   const kept = type === MOL || type === SDF ? 'structures only' : type === RXN ? 'the first reaction step only' : type === CDJSON ? 'structures and arrows only' : 'structures, straight arrows and text only';
   const unknown = got.unknown.length ? `; labels kept as text, not read as chemistry: ${got.unknown.join(', ')}` : '';
-  const notes = (got.notes ?? []).map((n) => `; ${n}`).join('');
-  return { data: got.text, type, note: ` (${kept}: save as .cdxml to keep everything${unknown}${notes})` };
+  return { data: got.text, type, note: saveNoteWith(` (${kept}: save as .cdxml to keep everything${unknown})`, got.notes ?? []) };
 }
 
 /** Tabs already told, this session, how their structures look in Office (said once, not on every save). */
@@ -264,7 +275,7 @@ const officeNoted = new WeakSet<Tab>();
 function officeNote(tab: Tab, program: 'Word' | 'PowerPoint'): string {
   if (officeNoted.has(tab)) return '';
   officeNoted.add(tab);
-  return `. In ${program} the structures are pictures (their SMILES are in the alt text); open the file here to edit them, or copy them from here into ChemDraw`;
+  return `In ${program} the structures are pictures (their SMILES are in the alt text); open the file here to edit them, or copy them from here into ChemDraw.`;
 }
 
 /** Whether a document's text (or its headers and footers) holds a structure: a drawing with atoms (not only shapes, a diagram or a table). */
@@ -290,6 +301,25 @@ export const drawingCounts = (s: { atoms: number; bonds: number; captions: numbe
 
 /** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeOnce). */
 class LentNow extends Error {}
+
+/**
+ * A save's own note (empty, or in brackets after the file name) with what the writers said after it, as sentences
+ * with one period each and a space between: "Saved Paper.docx. A picture…", "Saved Paper.rtf (as RTF: …). A picture…".
+ */
+export function saveNoteWith(base: string, notes: string[]): string {
+  const said = notes.map((n) => n.trim()).filter(Boolean).map((n) => (/[.!?]$/.test(n) ? n : `${n}.`));
+  if (!said.length) return base;
+  return `${/[.!?]$/.test(base) ? base : `${base}.`} ${said.join(' ')}`;
+}
+
+/** The picture notes among a save's notes (each once, the left-out one beside a gray-box one), as a field of the save's result. */
+export function pictureNoteOf(notes: string[]): { pictureNote?: string } {
+  const n = [...new Set(notes.filter(isPictureNote))].join(' ');
+  return n ? { pictureNote: n } : {};
+}
+
+/** Names of Office files (Open XML) whose readers say a file has a password themselves: a compound file under one of them goes to the reader. */
+const PASSWORD_SAID_BY_READER = ['docx', 'docm', 'dotx', 'dotm', 'xlsx', 'xlsm', 'pptx', 'pptm', 'potx', 'potm', 'ppsx', 'ppsm'];
 
 export class Workspace {
   tabs: Tab[] = [];
@@ -373,6 +403,10 @@ export class Workspace {
 
   private putAway(tab: Tab): void {
     this.hooks.leave(tab);
+    // (leaving commits the cell or text being typed, which can be the first change to a new
+    // workbook, document or deck: counted now, so opening a file doesn't drop it as untouched. A
+    // drawing's edits are counted as they are made.)
+    if (tab.fresh && !tab.dirty && tab.mode !== 'drawing') this.noteChange(tab);
     this.paneOut();
     if (tab.deck) tab.deck.detach();
     else this.host.swap(tab.stash);
@@ -559,8 +593,10 @@ export class Workspace {
    * View > Document > New Window: the document (or workbook) showing in another tab too, each with its own view and
    * place in the text. Typing in either shows in both; Save in either saves the one file.
    */
-  newWindow(): Tab | null {
-    const from = this.active;
+  newWindow(of?: Tab): Tab | null {
+    // (`of`: a window of that tab's document, made behind the tab showing, as the tabs reopened
+    // after an update are; else of the tab showing, and shown)
+    const from = of ?? this.active;
     const doc = this.shared(from);
     if (!doc) return null;
     const main = this.mainOf(from);
@@ -573,7 +609,8 @@ export class Workspace {
     // after the last window of this document
     const last = Math.max(...this.tabs.map((x, i) => (this.shared(x) === doc ? i : -1)));
     this.tabs.splice(last + 1, 0, t);
-    this.activate(t, true);
+    if (!of) this.activate(t, true);
+    else this.hooks.changed();
     return t;
   }
 
@@ -644,7 +681,7 @@ export class Workspace {
     if (st) t.deck.useDrawingStyle(st);
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -657,7 +694,7 @@ export class Workspace {
     if (st) t.deck.useDrawingStyle(st);
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -673,7 +710,7 @@ export class Workspace {
     if (st) t.book.drawingStyle = { ...st };
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -691,7 +728,7 @@ export class Workspace {
     t.document = new DocFile(start && st ? { ...start, drawingStyle: { ...st } } : start);
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -705,7 +742,7 @@ export class Workspace {
     const spare = this.active.mode === 'drawing' ? this.spare() : null;
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     return t;
   }
 
@@ -719,7 +756,7 @@ export class Workspace {
     t.savedEdits = -1;
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     this.activate(t, true);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     this.noteChange();
     return t;
   }
@@ -766,19 +803,22 @@ export class Workspace {
    * again while it is still being read (a sheet, a document, a 3-D molfile the engine lays out)
    * waits for that and goes to its tab, so one file never gets two tabs.
    */
-  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name, stamp?: FileStamp | null): Promise<boolean> {
+  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name, stamp?: FileStamp | null, o: { behind?: boolean } = {}): Promise<boolean> {
+    // (`behind`: the tab opened goes behind the tab showing without coming to the front, as the
+    // tabs reopened after an update do, so none is drawn, recalculated or analyzed until it shows)
+    const at = (): OpenAt => ({ behind: !!o.behind });
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
-    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp);
+    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp, at());
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
       // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settled = await Promise.race([run.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); })]);
       clearTimeout(timer);
-      return settled ? this.openBytes(bytes, name, ref, file, stamp) : this.openBytesNow(bytes, name, ref, file, stamp);
+      return settled ? this.openBytes(bytes, name, ref, file, stamp, o) : this.openBytesNow(bytes, name, ref, file, stamp, at());
     }
-    const run = this.openBytesNow(bytes, name, ref, file, stamp);
+    const run = this.openBytesNow(bytes, name, ref, file, stamp, at());
     this.opening.set(ref.path, run);
     try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
   }
@@ -789,8 +829,10 @@ export class Workspace {
     const alreadyOpen = (): boolean => {
       const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
       if (!same) return false;
-      this.activate(same);
-      if (same.dirty) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
+      // (`at.behind`: the tab stays where it is, behind the tab showing, as a tab reopened after an
+      // update does; else it comes to the front)
+      if (!at.behind) this.activate(same);
+      if (same.dirty && !at.behind) this.hooks.flash(`${name} is already open (with changes not saved yet).`);
       return true;
     };
     if (alreadyOpen()) return true;
@@ -817,10 +859,14 @@ export class Workspace {
     try {
       let ok: boolean;
       let recovered: boolean | undefined;
+      // (one with a password to open, named as something other than an Office file whose reader says so itself (.csv, .rtf, .doc, .xls,
+      // .xltx ...): said so, not read as text or called damaged)
+      if (!PASSWORD_SAID_BY_READER.includes(ext) && passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
       if (isOtherDocument(bytes, file) && !TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openDocument(bytes, name, ref, file, at);
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file, at);
-      else if (ext === 'docx' || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file, at);
-      else if (ext === 'pptx' || zip) ok = await this.openSlides(bytes, name, ref, at);
+      // (by name too: a Word or PowerPoint macro file or template with a password is a compound file, not a ZIP, and a damaged one is no Word file inside)
+      else if (ext === 'docx' || DOC_OPEN_ONLY.includes(ext) || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file, at);
+      else if (ext === 'pptx' || SLIDES_OPEN_ONLY.includes(ext) || zip) ok = await this.openSlides(bytes, name, ref, at);
       else if (isPictureFile(bytes, ext)) {
         // (opened as a new drawing: the picture's place isn't its file, so not in Recent and no stamp)
         ok = (await this.openPicture(bytes, name, at)).ok;
@@ -878,6 +924,26 @@ export class Workspace {
     else if (!at.behind) this.activate(t, true);
   }
 
+  /** The tab showing, when it is new and untouched (tabs opened behind it then take its place: dropUntouched). */
+  spareShowing(): Tab | null {
+    return this.spare();
+  }
+
+  /**
+   * Take away `t`, the new and untouched tab that was showing (spareShowing) while tabs were
+   * opened behind it, now that another tab shows: as a file opened in front takes its place.
+   * `changes`: its change count when it was found untouched; any change since keeps it.
+   */
+  dropUntouched(t: Tab, changes = t.changes): boolean {
+    if (t === this.active || t === this.pane || !this.tabs.includes(t) || this.held.includes(t) || t.dirty || t.changes !== changes) return false;
+    // (saved since, which sets its file and name but not its change count: kept)
+    if (t.ref.kind !== 'none' || !isNewName(t.name)) return false;
+    if (this.tabs.some((x) => x.windowOf === t)) return false;
+    if (t.mode === 'sheet' ? t.book?.edits !== 0 : t.mode === 'document' ? t.document?.edits !== 0 : t.mode !== 'drawing' && t.deck?.edits !== 0) return false;
+    this.drop(t);
+    return true;
+  }
+
   /** The tab showing (or `t`), when it is new and untouched (an opened file takes its place). */
   private spare(t: Tab = this.active): Tab | null {
     if (!this.tabs.includes(t)) return null;
@@ -907,7 +973,7 @@ export class Workspace {
     if (fmt === 'ket' && extensionOf(name) === 'json') t.ketJson = true;
     this.place(t, o.at);
     t.seen = this.host.version;
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     const parts = [counted(stats.atoms, 'atom'), counted(stats.bonds, 'bond'), ...(stats.arrows ? [counted(stats.arrows, 'arrow')] : []), ...(stats.texts ? [counted(stats.texts, 'text')] : [])];
     // (atoms the file gives no place are said, not drawn in a heap; review F554)
     const lost = scene.leftOut ? ` ${scene.leftOut} atom${scene.leftOut === 1 ? '' : 's'} with no place in the file ${scene.leftOut === 1 ? 'was' : 'were'} left out.` : '';
@@ -941,7 +1007,7 @@ export class Workspace {
     t.stash = doc;
     this.place(t, at);
     t.seen = this.host.version;
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     const sk = skippedText(stats.skipped);
     // (and what was kept as ChemDraw drew it, G1-13)
     const notes = (stats.notes ?? []).map((n) => ` ${n}`).join('');
@@ -986,7 +1052,7 @@ export class Workspace {
     deck.picKept = got.picKept;
     t.deck = deck;
     this.place(t, at);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     const n = got.slides.length;
     if (got.design) this.hooks.flash(`Opened ${name}.${got.warnings.length ? ' ' + got.warnings.join(' ') : ''}`, got.warnings.length ? 12000 : 3500);
     else this.hooks.flash(`Opened ${name}: ${n} slide${n === 1 ? '' : 's'}.${got.warnings.length ? ' ' + got.warnings.join(' ') : ''}`, got.warnings.length ? 12000 : 3500);
@@ -999,7 +1065,7 @@ export class Workspace {
     const t = this.makeTab('sheet', name, ref);
     t.book = book;
     this.place(t, at);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     const n = book.sheets.length;
     this.hooks.flash(`Opened ${name}${n > 1 ? `: ${n} sheets` : ''}.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length ? 12000 : 3500);
     return true;
@@ -1011,7 +1077,7 @@ export class Workspace {
     const t = this.makeTab('document', name, ref);
     t.document = new DocFile(doc);
     this.place(t, at);
-    if (spare) this.drop(spare);
+    if (spare) this.dropUntouched(spare);
     this.hooks.flash(`Opened ${name}.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length ? 12000 : 3500);
     return true;
   }
@@ -1022,7 +1088,7 @@ export class Workspace {
    * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking;
    * when that tab was closed while the copy was read, or `still` says no, the copy is not kept.
    */
-  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; stampUnknown?: boolean; replace?: Tab; still?: () => boolean; behind?: boolean }): Promise<Tab | null> {
+  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; stampUnknown?: boolean; replace?: Tab; still?: () => boolean; behind?: boolean; background?: boolean }): Promise<Tab | null> {
     const rep = as.replace ? this.mainOf(as.replace) : undefined;
     if (as.replace && (!this.tabs.includes(as.replace) || !this.tabs.includes(rep!))) return null;
     // (a structure for a figure or cell is being drawn into it: refused before opening anything, since opening
@@ -1031,7 +1097,9 @@ export class Workspace {
     // (`behind`: a tab replaced behind the one showing, as a file reloaded from disk, is opened
     // without coming to the front, so the tab showing is never left (its typing, Outline View or
     // notes kept as they are), and an untouched new tab showing stays open)
-    const at: OpenAt = { behind: !!as.behind && !!rep && rep !== this.active };
+    // (`background`: a new tab, replacing none, opened behind the tab showing, as the tabs reopened
+    // after an update are)
+    const at: OpenAt = { behind: (!!as.behind && !!rep && rep !== this.active) || (!!as.background && !rep) };
     if (rep) at.keepBehind = () => this.tabs.includes(rep) && this.drawnOver(rep);
     const before = this.active;
     if (!(await this.openBytesNow(bytes, as.name, { kind: 'none' }, file, undefined, at))) return null;
@@ -1157,6 +1225,8 @@ export class Workspace {
       clearTimeout(timer);
       if (!this.tabs.includes(tab)) return true;
       if (tab.windowOf) { this.drop(tab); return true; }
+      if (tab === this.active) this.hooks.closing?.(tab);
+      if (this.heldTyping()) return false;
       this.leavePaneOf(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
@@ -1172,6 +1242,7 @@ export class Workspace {
       if (answer === 'discard') { this.discardedTabs.add(tab); this.hooks.si?.discarded(tab); break; }
       // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
       if (tab === this.active) this.hooks.closing?.(tab);
+      if (this.heldTyping()) return false;
       // (a split screen canvas: a caption typed there while it saved is finished there, so it is counted)
       this.leavePaneOf(tab);
       if (tab.mode === 'si' && this.hooks.si) await this.hooks.si.flush(tab);
@@ -1382,7 +1453,7 @@ export class Workspace {
     if (!tab.book && !tab.document && this.hooks.drawingLent?.(tab)) throw new LentNow();
   }
 
-  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string }> {
+  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -1396,7 +1467,7 @@ export class Workspace {
         size: deck.size, master: deck.master, design: tab.mode === 'design', sections: deck.sectionCounts(), settings: deck.settings, kept: deck.kept, oleKept: deck.oleKept, picKept: deck.picKept,
         slides: deck.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: frozenCopy(deck.docOf(i)), notes: s.notes, notesKept: s.notesKept, notesLook: s.notesLook, transition: s.transition, anims: s.anims, comments: s.comments, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, refs: s.refs, refLook: s.refLook, refList: s.refList, zotero: s.zotero, ownItems: s.ownItems })),
       })), { ...this.hooks.pptx, title: name.replace(/\.[^.]+$/, ''), notes: told });
-      return { data: bytes, type: PPTX, note: told.length ? ` (${told.join('; ')})` : '' };
+      return { data: bytes, type: PPTX, note: saveNoteWith('', told), ...pictureNoteOf(told) };
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
@@ -1405,14 +1476,16 @@ export class Workspace {
       // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
       const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
-      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? `. ${told.join(' ')}` : '') };
+      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: saveNoteWith(note, told), ...pictureNoteOf(told) };
     }
     if (tab.mode === 'document') {
       // the contents' page numbers come from the printed pages, whatever view shows
       tab.document!.printLayout();
       const notes: string[] = [];
-      const data = await this.hooks.documents.write(tab.document!.t, name, notes);
-      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: documentSaveNote(name) + notes.map((n) => ` ${n}`).join('') };
+      // (the note is of the text written: the person may edit it while it is being written)
+      const text = tab.document!.t;
+      const data = await this.hooks.documents.write(text, name, notes);
+      return { data, type: ext === 'rtf' ? RTF : ext === 'odt' ? ODT : DOCX, note: saveNoteWith(documentSaveNote(name, hasChangesAnywhere(text)), notes), ...pictureNoteOf(notes) };
     }
     const exchange = ext === 'json' && tab.ketJson && name === tab.name ? KET : CHEM_EXCHANGE.find((t) => t.extension === ext);
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
@@ -1449,6 +1522,9 @@ export class Workspace {
     await this.hooks.beforeSaveAs?.(tab, target.name);
     return this.writeTo(tab, target.ref, target.name);
   }
+
+  /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
+  private autoTold = new WeakMap<Tab, string>();
 
   /** Each tab's save in progress (the last one started), which the next save of it waits for. */
   private writing = new Map<Tab, Promise<unknown>>();
@@ -1530,7 +1606,10 @@ export class Workspace {
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       await writeFile(ref, name, enc.data, enc.type);
-      if (!auto) enc.note += this.officeNoteFor(tab, name);
+      if (!auto) { enc.note = saveNoteWith(enc.note, [this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
+      // (AutoSave shows no save note: a picture it could not make is still said, once until a save has none to say, as Save says it)
+      else if (!enc.pictureNote) this.autoTold.delete(tab);
+      else if (this.autoTold.get(tab) !== enc.pictureNote) { this.autoTold.set(tab, enc.pictureNote); this.hooks.flash(`${name} was saved. ${enc.pictureNote}`, 8000); }
       // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
       if (enc.type === CDXML && this.countChanges(tab) === changes) adoptSaved(this.docOf(tab), enc.data as string);
     } catch (e) {
@@ -1602,7 +1681,7 @@ export class Workspace {
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
-        const ext = SAVE_TYPES[t.mode].some((x) => x.extension === extensionOf(t.name)) ? extensionOf(t.name) : SAVE_TYPES[t.mode][0].extension;
+        const ext = copyExtension(t.mode, t.name, !!t.book?.macros);
         let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
         while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
         taken.add(name);

@@ -11,7 +11,9 @@ import type { Rect, Vec } from '../geom';
 import { dot, norm, sub, turnedCorners } from '../geom';
 import { arrowBox, boxOf } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
-import { labelBonds, labelSpec, layoutLabel } from './labels';
+import { figureHeld } from '../editor/frames';
+import { isHidden, shownFragments } from '../live/visible';
+import { labelBonds, labelLook, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
@@ -34,20 +36,27 @@ export interface Item {
   shape?: number;
 }
 
-/** Every structure, caption and picture in the drawing, as scheme items. */
-export function schemeItems(doc: Doc, m: Measure): Item[] {
+/**
+ * Every structure, caption and picture in the drawing, as scheme items: not one hidden in the
+ * Selection Pane or by a hidden figure (live/visible.ts), which isn't drawn, so Clean Up Reaction,
+ * Number Compounds and the rest neither move it nor count it. `o.keepHidden`: those too, for a file
+ * written or copied (an MRV, KET, CML or CDXML file, a copy of a selection), which keeps what is hidden.
+ */
+export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = {}): Item[] {
   const out: Item[] = [];
-  for (const f of doc.fragments()) {
+  const all = !!o.keepHidden;
+  const held = all ? { captions: new Set<number>() } : figureHeld(doc).hidden;
+  for (const f of all ? doc.fragments() : shownFragments(doc)) {
     const atoms = [...f];
     out.push({ ref: 'a' + Math.min(...atoms), box: atomsBox(doc, atoms, m), plus: false, atoms });
   }
   for (const c of doc.captions.values()) {
     const text = plainText(c.runs).trim();
-    if (!text || c.ph) continue;
+    if (!text || c.ph || (!all && isHidden(c)) || held.captions.has(c.id)) continue;
     out.push({ ref: 'c' + c.id, box: m.captionBox(c), plus: isPlus(text), atoms: [], caption: c.id, ...(c.results ? { results: true } : {}) });
   }
   for (const s of doc.shapes.values()) {
-    if (s.kind === 'picture' || s.kind === 'table' || s.holder) {
+    if ((s.kind === 'picture' || s.kind === 'table' || s.holder) && (all || !isHidden(s))) {
       out.push({ ref: 's' + s.id, box: { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }, plus: false, atoms: [], shape: s.id });
     }
   }
@@ -56,12 +65,29 @@ export function schemeItems(doc: Doc, m: Measure): Item[] {
 
 /**
  * Move a scheme item's shape (a picture, table or holder) by `d`, with its outline points if it has them
- * (a ring fill's corners) and the place it was stuck at if it is stuck to atoms (so it is not taken as
- * moved by hand, as shiftDrawing has it). Call inside an edit.
+ * (a ring fill's corners) and, if it is stuck to atoms that move by `d` with it (`moved`, those of the
+ * change), the place it was stuck at (so it is not taken as moved by hand, as shiftDrawing has it). Moved
+ * on its own, with its atoms staying, it is moved by hand: it stays stuck where it now is, or comes loose.
+ * Call inside an edit.
  */
-export function moveItemShape(doc: Doc, id: number, d: Vec): void {
+export function moveItemShape(doc: Doc, id: number, d: Vec, moved: ReadonlySet<number> = NO_ATOMS): void {
   const s = doc.shapes.get(id);
-  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d) } : {}) });
+  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) });
+}
+const NO_ATOMS: ReadonlySet<number> = new Set();
+
+/** The atoms of items that are all moved by the same distance (what moveItemShape is given as `moved`). */
+export function atomsOf(items: Iterable<Item>): Set<number> {
+  const out = new Set<number>();
+  for (const it of items) for (const id of it.atoms) out.add(id);
+  return out;
+}
+
+/** The atoms of the items a plan's shifts move by `d` (as far as a shape moved by `d` in the same plan: see moveItemShape). */
+export function atomsShiftedBy(find: (ref: string) => Item | undefined, shifts: ReadonlyMap<string, Vec>, d: Vec): Set<number> {
+  const out = new Set<number>();
+  for (const [ref, e] of shifts) if (Math.hypot(e.x - d.x, e.y - d.y) < 1e-9) for (const id of find(ref)?.atoms ?? []) out.add(id);
+  return out;
 }
 
 const isPlus = (t: string) => t === '+' || t === '＋';
@@ -416,13 +442,23 @@ export function chartArrow(doc: Doc, arrowId: number): boolean {
 
 /** A reaction arrow (isReactionArrow) that is not part of a chart drawn in a frame (chartArrow): one that can be a reaction step. */
 export function isStepArrow(doc: Doc, r: Arrow): boolean {
-  return isReactionArrow(r) && !chartArrow(doc, r.id);
+  return isStepArrowAmong(r, doc.chartArrowIds());
 }
 
-/** Every reaction arrow in the drawing, with its roles (a row's first arrow continuing from the row above). */
-export function reactionSteps(doc: Doc, items: Item[]): { arrow: Arrow; roles: StepRoles }[] {
+/** isStepArrow with the chart arrows given: an arrow as it was, with the charts' arrows as they were (a file's, as read). */
+export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): boolean {
+  return isReactionArrow(r) && !chartArrowIds.has(r.id);
+}
+
+/**
+ * Every reaction arrow in the drawing, with its roles (a row's first arrow continuing from the row above).
+ * `o.keepHidden`: hidden arrows too, for a file written or copied (schemeItems).
+ */
+export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean } = {}): { arrow: Arrow; roles: StepRoles }[] {
   const all: { arrow: Arrow; roles: StepRoles }[] = [];
-  for (const r of doc.arrows.values()) if (isStepArrow(doc, r)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
+  const held = o.keepHidden ? new Set<number>() : figureHeld(doc).hidden.arrows;
+  // (not an arrow hidden in the Selection Pane, which isn't drawn, unless for a file)
+  for (const r of doc.arrows.values()) if (isStepArrow(doc, r) && (o.keepHidden || !isHidden(r)) && !held.has(r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
   linkRows(all, items, doc.style.bondLength);
   return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
 }
@@ -478,19 +514,25 @@ export function neighborsOf(r: Arrow, items: Item[], bond: number): { before: st
   return { before: roles.reactants, after: roles.products };
 }
 
-/** Text sizes from Arial's published widths: a measure that needs no screen (tests, files). */
-export function plainMeasure(doc: Doc): Measure {
+/**
+ * Text sizes from Arial's published widths: a measure that needs no screen (tests, files).
+ * Placeholder text takes its sizes from `styles` when given (a slide being read, whose drawing has
+ * no text styles yet), else from the drawing's own.
+ */
+export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
   return {
     atomBoxes(a: Atom): Rect[] {
       const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
       if (!spec) return [];
+      // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
+      Object.assign(spec, labelLook(a));
       const k = a.s ?? 1;
       const lay = layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
       const m = doc.style.marginWidth * k;
       return lay.boxes.map((b) => ({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m }));
     },
     captionBox(c: Caption): Rect {
-      const base = c.ph ? doc.textStyles?.[c.ph] : undefined;
+      const base = c.ph ? (styles !== undefined ? styles : doc.textStyles)?.[c.ph] : undefined;
       const b = layoutText(base ? { ...c, runs: applyBase(c.runs, base) } : c, base?.size ?? doc.style.captionSize, (t, s, _f, style) => arialWidth(t, s, style.includes('bold'))).box;
       const r = { x1: c.x + b.x1, y1: c.y + b.y1, x2: c.x + b.x2, y2: c.y + b.y2 };
       return c.rot ? boxOf(turnedCorners(r, c, c.rot)) : r;

@@ -13,7 +13,7 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
-import { fieldDef, nucleusLabel, partText, NUCLEI, SPECTRUM_TYPES } from './fields';
+import { defaultAdduct, fieldDef, hrmsAdduct, nucleusLabel, partText, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
 import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
@@ -22,7 +22,7 @@ import { isFloat } from './pyjson';
 import { type IdReport } from './compound-ids';
 import { type SiCompound, type SiProject, fieldKeys, fieldsOf, valuesOf } from './project';
 import { differsMessage, r6, type Match } from './ms-reports';
-import { reportItems } from './spectra';
+import { reportItems, isProtiatedReport, leadingIsotope } from './spectra';
 import type { SiLabels } from './labels';
 
 type Json = Record<string, unknown>;
@@ -166,10 +166,10 @@ export function hrmsSpecies(facts: MolFacts | null, value: Json): HrmsSpecies | 
   // [M−Br]+ and the like for a salt drawn with its counter-ion: M is the whole salt as drawn, which
   // loses that drawn piece (never an atom of the compound itself: the aryl Br of a
   // 4-bromobenzylpyridinium bromide stays)
-  if (drawnCounterIonLoss(facts, partText(value.adduct))) {
+  if (drawnCounterIonLoss(facts, hrmsAdduct(value))) {
     // (a neutral piece drawn beside the salt that is neither the compound nor the counter-ion taken
     // away, such as the water of a hydrate, is left out of M: the ion seen has none)
-    const extra = saltExtras(facts, partText(value.adduct));
+    const extra = saltExtras(facts, hrmsAdduct(value));
     if (!extra.size) automatic = choices[0];
     else {
       const counts: chem.Counts = new Map(facts.info.counts);
@@ -349,7 +349,7 @@ export function saltIonLabel(facts: MolFacts | null, value: Json, adduct: string
 export function printedIonLabel(settings: Json | null | undefined, facts: MolFacts | null, value: Json): string {
   const typed = partText(value[ION_LABEL_KEY]).trim();
   if (typed) return typed;
-  const adduct = partText(value.adduct).trim() || '[M+H]+';
+  const adduct = hrmsAdduct(value);
   return saltLabelStyle(settings) === 'whole' ? saltIonLabel(facts, value, adduct) ?? adduct : adduct;
 }
 
@@ -386,7 +386,7 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
   let sp: HrmsSpecies | null;
   try { sp = hrmsSpecies(facts, value); } catch (e) { if (e instanceof StructureError) return [null, e.message]; if (e instanceof ChemError) return [null, `HRMS formula: ${e.message}`]; throw e; }
   if (!sp) return [null, ''];
-  const adduct = partText(value.adduct);
+  const adduct = hrmsAdduct(value);
   // (typed with its charge, or the drawn compound's own formula without one)
   const main = facts?.pieces.length ? facts.pieces[chem.mainSpecies(facts.pieces)] : null;
   if (sp.manual && (sp.info.charge || (main && chem.sameFormula(sp.info.counts, main.info.counts))) && drawnCounterIonLoss(facts, adduct)) {
@@ -396,7 +396,7 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
     return [r, `${TYPED_CATION} (${chem.speciesLabel(sp.info)}) is the compound without its counter-ion, but ${chem.adductDisplay(adduct)} takes the counter-ion away from M. Clear the M formula box (the structure's own counter-ion is then used), or choose [M]⁺.`];
   }
   let r: HrmsResult;
-  try { r = hrmsCalc(sp.info, partText(value.adduct), partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (e instanceof ChemError) return [null, e.message]; throw e; }
+  try { r = hrmsCalc(sp.info, adduct, partText(value.found), hrmsTolerance(project.settings)); } catch (e) { if (e instanceof ChemError) return [null, e.message]; throw e; }
   if (outOfTolerance(r)) return [r, `HRMS error ${pySigned1(r.ppm!)} ppm is outside the ±${pyG(r.tolerance)} ppm tolerance.`];
   return [r, ''];
 }
@@ -426,8 +426,10 @@ function asRead(holder: Json, key: string): unknown {
   return typeof v === 'number' && isFloat(holder, key) ? pyF(v) : v;
 }
 
+// (an adduct of only spaces is read as none, as hrmsAdduct reads it, so the ionization's default goes in;
+// one typed goes in as written, as before)
 function hrmsFp(smiles: string, value: Json, tolerance: unknown): () => string {
-  return later(smiles, pyStrOf(value.formula).trim(), pyStrOf(value.species), pyStrOf(value.adduct) || '[M+H]+', pyStrOf(value.found).trim(), tolerance);
+  return later(smiles, pyStrOf(value.formula).trim(), pyStrOf(value.species), (pyStrOf(value.adduct).trim() ? pyStrOf(value.adduct) : defaultAdduct(pyStrOf(value.ionization).trim())), pyStrOf(value.found).trim(), tolerance);
 }
 
 /** The placeholders of a general procedure's sentence, as written, in order, once each. */
@@ -580,13 +582,13 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     if (unreadable !== null) out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
     const [, problem] = compoundHrms(project, c, facts);
     if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
-    const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, partText(value.adduct));
-    if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(partText(value.adduct))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
+    const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
+    if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {
-      const hint = chargedAdductHint(sp.info, partText(value.adduct));
+      const hint = chargedAdductHint(sp.info, hrmsAdduct(value));
       if (hint) out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
       // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
-      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, partText(value.adduct))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(partText(value.adduct))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose [M]⁺.`, 'hrms:chosen-piece', f, old));
+      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose [M]⁺.`, 'hrms:chosen-piece', f, old));
       if (sp.manual && info) {
         let auto: HrmsSpecies | null = null;
         try { auto = hrmsSpecies(facts, { ...value, formula: '' }); } catch { auto = null; }
@@ -627,7 +629,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const rid = idOf(r, i), text = textOf(r, i);
       if (!text.trim()) return;
       const label = r.label ? ` (${r.label})` : '';
-      if (r.nucleus === '13C') {
+      // (the leading isotope of the nucleus field, so 13C{1H} is 13C)
+      if (leadingIsotope(String(r.nucleus ?? '')) === '13C') {
         const n = nmr.carbonSignalCount(text);
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
@@ -637,7 +640,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
       }
-      if (r.nucleus === '1H') {
+      if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
         const total = nmr.protonCount(text);
         if (total && Math.abs(total - facts.hTotal) > 0.05) {
           let note = '';
@@ -657,19 +660,26 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const rid = idOf(r, i), text = textOf(r, i);
     const solvent = nmr.solventOf(text);
     const nucleus = String(r.nucleus ?? '');
-    if (!solvent || (nucleus !== '1H' && nucleus !== '13C')) return;
+    // (the note about an assumed solvent, for a report of any nucleus; kept under the impurity check, which turns off with the solvent peaks)
+    // (not for a nucleus run in a protiated solvent, 2H, where no deuteration is assumed; and with no nucleus, or one that is
+    // none ("2D NMR"), the note stands without a label)
+    const assumed = isProtiatedReport(nucleus, text) ? null : nmr.solventAssumption(text);
+    const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(nucleus);
+    if (assumed) out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
+    const iso = leadingIsotope(nucleus);
+    if (!solvent || (iso !== '1H' && iso !== '13C')) return;
     for (const p of nmr.peaks(text)) {
       if (p.end !== null) continue;
-      const singlet = ['s', 'br s', 'brs', 'bs', 'br. s'].includes(nmr.multiplicity(p));
-      const what = nmr.impurityMatch(solvent, nucleus, p.shift, singlet, table, tolH, tolC);
-      if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${nucleus === '1H' ? ' (s)' : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
+      const mult = nmr.multiplicity(p), singlet = mult === 's' || mult === 'br s';
+      const what = nmr.impurityMatch(solvent, iso, p.shift, singlet, table, tolH, tolC);
+      if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${iso === '1H' ? ' (s)' : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
     }
   });
 
   // 4b. large ¹H coupling constants (H–F and H–P can be that large)
   const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
-    if (r.nucleus !== '1H') return;
+    if (leadingIsotope(String(r.nucleus ?? '')) !== '1H') return;
     const large = nmr.couplings(textOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
@@ -704,16 +714,18 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // 7. NMR frequencies (¹³C ≈ ¹H × 0.2515: 400 → 101 MHz)
-  const hFreqs = reports.flatMap((r, i) => (r.nucleus === '1H' ? [nmr.frequency(textOf(r, i))] : [])).filter((x): x is number => !!x);
+  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [nmr.frequency(textOf(r, i))] : [])).filter((x): x is number => !!x);
   if (hFreqs.length) {
     reports.forEach((r, i) => {
       const n = String(r.nucleus ?? ''), text = textOf(r, i);
       const f = nmr.frequency(text);
-      if (!(n in NMR_RATIOS) || !f) return;
-      const expected = hFreqs.map((h) => h * NMR_RATIOS[n]);
+      // (the leading isotope: 13C{1H} is 13C)
+      const iso = leadingIsotope(n) in NMR_RATIOS ? leadingIsotope(n) : n;
+      if (!(iso in NMR_RATIOS) || !f) return;
+      const expected = hFreqs.map((h) => h * NMR_RATIOS[iso]);
       if (expected.every((e) => Math.abs(f - e) / e > 0.03)) {
         const hs = [...new Set(hFreqs)].sort((a, b) => a - b), es = [...new Set(expected)].sort((a, b) => a - b);
-        out.push(w('frequency', 'nmr', `${nucleusLabel(n)} NMR at ${pyG(f)} MHz doesn't match ¹H at ${hs.map(pyG).join(', ')} MHz (expected ≈ ${es.map((e) => e.toFixed(0)).join(', ')} MHz).`, `frequency:${r.id ?? i}`, later(text, hFreqs.map(pyF))));
+        out.push(w('frequency', 'nmr', `${nucleusLabel(n)} NMR at ${pyG(f)} MHz doesn't match ¹H at ${hs.map(pyG).join(', ')} MHz (expected ≈ ${es.map((e) => e.toFixed(0)).join(', ')} MHz).`, `frequency:${idOf(r, i)}`, later(text, hFreqs.map(pyF))));
       }
     });
   }

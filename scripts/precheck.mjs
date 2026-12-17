@@ -11,7 +11,10 @@
 //      and the tests of a changed helper);
 //   2. npm run typecheck:strict and npm run typecheck:tests;
 //   3. node scripts/privacy-check.mjs;
-//   4. the change-file check (scripts/changelog.mjs check <base> <labels>);
+//   4. the change-file check (scripts/changelog.mjs check <base> <labels>), the R8 check that an
+//      expected SMILES or mass the tests gain names its source (scripts/smiles-citation-check.mjs),
+//      and the check that the branch's commits name no placeholder address
+//      (scripts/commit-identity-check.mjs);
 //   5. the fix-tests plan and check against the base (scripts/fix-tests.mjs), with the pull
 //      request's description from --body (its "## Fix tests" section), when the branch has "Fixed:" lines.
 // <base> is origin/staging unless --base says otherwise; fetch it first (git fetch origin staging).
@@ -24,6 +27,7 @@ import { isMain } from './is-main.mjs';
 export const LINT_TESTS = [
   'tests/regex-from-data-lint.test.ts',
   'tests/single-entry-point.test.ts',
+  'tests/loop-bounds-lint.test.ts',
   'tests/decisions-folder.test.ts',
   'tests/decisions/',
   'tests/ui-text-lint.test.ts',
@@ -104,6 +108,8 @@ export function main(argv = process.argv.slice(2)) {
     step('type check of the tests', 'npm', ['run', '-s', 'typecheck:tests']),
     step('privacy check', 'node', ['scripts/privacy-check.mjs']),
     step('change files', 'node', ['scripts/changelog.mjs', 'check', base, labels]),
+    step('R8: a source for each expected SMILES and mass the tests gain', 'node', ['scripts/smiles-citation-check.mjs', base]),
+    step('commit identities: no placeholder author, committer or co-author address', 'node', ['scripts/commit-identity-check.mjs', base]),
   ];
   const changeDiff = git('diff', `${base}...HEAD`, '--', 'changes/');
   if (addsFixed(changeDiff)) {

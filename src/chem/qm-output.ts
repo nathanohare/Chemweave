@@ -25,6 +25,8 @@ export interface QmResult {
   free: number | null;
   /** Imaginary frequencies (null: no frequency job). */
   imaginary: number | null;
+  /** The job's route or input asks to move the atoms (an optimization, a scan or a path), so a frequency job before it was at another geometry. */
+  movesGeometry?: boolean;
   /** The level of theory, written the way papers do (B3LYP-D3(BJ)/def2-TZVP, SMD(THF)). */
   theory: string;
   atoms: QmAtom[];
@@ -38,6 +40,9 @@ export interface QmResult {
   excitedSpin?: 'singlets' | 'triplets' | '50-50';
   /** The route asks for a post-HF, double-hybrid, composite, ONIOM or excited-state energy that the output doesn't give, so `scf` is the SCF energy only. */
   missing?: string;
+  /** The molecule's charge and spin multiplicity, where the output gives them (Gaussian's "Charge = 0 Multiplicity = 1", ORCA's "* xyz 0 1"). */
+  charge?: number;
+  multiplicity?: number;
   /**
    * Something the reader wants the user to know about where the numbers came from: a log of several
    * jobs whose energy and thermal values come from different jobs, or an energy line the route
@@ -206,6 +211,12 @@ function excitedRootOf(route: string): { root: number; spin: 'singlets' | 'tripl
 
 /** The same excited state of two jobs: the same root among the same kind of states. */
 const sameRoot = (p: QmResult, e: QmResult) => p.excitedRoot === e.excitedRoot && p.excitedSpin === e.excitedSpin;
+/** Two jobs on the same charge and spin state (where either doesn't say, taken as the same). */
+const sameState = (p: QmResult, e: QmResult) => (p.charge === undefined || e.charge === undefined || p.charge === e.charge)
+  && (p.multiplicity === undefined || e.multiplicity === undefined || p.multiplicity === e.multiplicity);
+const stateText = (p: QmResult) => `charge ${p.charge ?? '?'}, multiplicity ${p.multiplicity ?? '?'}`;
+/** A composite method's (0 K) energy, which holds its own zero-point energy. */
+const isComposite = (p: QmResult) => /\(0 K\)$/.test(p.energyFrom ?? '');
 
 /** An excited state as a note names it: 2, or 1 (triplets). */
 const stateName = (p: QmResult) => `${p.excitedRoot}${p.excitedSpin && p.excitedSpin !== 'singlets' ? ` (${p.excitedSpin})` : ''}`;
@@ -484,20 +495,76 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // state's enthalpy and free energy never go with an excited state's energy, nor the other way)
   const thermal = (p: QmResult) => p.free !== null || p.enthalpy !== null;
   // (and on the same excited state: Root=1's free energy never goes with Root=2's energy)
-  const tAt = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e)).lastIndexOf(true);
+  // (and on the same charge and spin state: a neutral molecule's never go with its radical cation's
+  // energy; and, when the energy is not a composite job's own, the last one that isn't a composite
+  // job, whose own (0 K) based values give no thermal correction, if there is one)
+  const fits = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e));
+  const lastFit = fits.lastIndexOf(true);
+  const plainFit = fits.map((f, i) => f && !isComposite(parts[i])).lastIndexOf(true);
+  const tAt = lastFit >= 0 && lastFit !== eAt && isComposite(parts[lastFit]) && plainFit >= 0 ? plainFit : lastFit;
+  // (frequencies on another charge or spin state only: left out, and said so)
+  const stateLeft = tAt < 0 ? parts.map((p, i) => i !== eAt && thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && !sameState(p, e)).lastIndexOf(true) : -1;
   // (an excited-state energy with only a ground state's frequencies: those are left out, and said so)
-  const groundLeft = isExcitedEnergy(e) && tAt < 0 ? parts.map((p) => thermal(p) && !isExcitedEnergy(p)).lastIndexOf(true) : -1;
+  const groundLeft = isExcitedEnergy(e) && tAt < 0 && stateLeft < 0 ? parts.map((p) => thermal(p) && !isExcitedEnergy(p)).lastIndexOf(true) : -1;
   // (one on another excited state: left out too, and said so)
   const rootLeft = isExcitedEnergy(e) && tAt < 0 && groundLeft < 0 ? parts.map((p) => thermal(p) && isExcitedEnergy(p) && !sameRoot(p, e)).lastIndexOf(true) : -1;
   const out: QmResult = { ...e, unfinished };
+  // (a frequency job with no thermochemistry (a stopped or cut-off log) still tells whether the molecule is a
+  // transition state: its imaginary count is kept when no job's thermal values are used, from the last such job on the
+  // energy's state, unless a later job moves the atoms (an optimization after it): its count is then of another geometry)
+  if (tAt < 0 && e.imaginary === null) {
+    const f = parts.map((p) => p.imaginary !== null && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e)).lastIndexOf(true);
+    if (f >= 0 && !parts.slice(f + 1).some((p) => p.movesGeometry)) {
+      out.imaginary = parts[f].imaginary;
+      out.note = [out.note, `The imaginary frequency count (${parts[f].imaginary}) is from job ${no(f)} of the log, which has no thermochemistry (the log stopped before it).`].filter(Boolean).join(' ');
+    }
+  }
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
   if (tAt >= 0 && tAt !== eAt) {
     const t = parts[tAt];
-    out.enthalpy = t.enthalpy; out.free = t.free; out.imaginary = t.imaginary;
+    // The frequency job's enthalpy and free energy hold its own electronic energy (Gaussian's "Sum
+    // of electronic and thermal …", ORCA's "Final Gibbs free energy"), so they are paired with the
+    // energy taken by their thermal corrections: H = E_high + (H_low − E_low), G = E_high + (G_low −
+    // E_low), the usual pairing of a single point with another level's frequencies (the thermal
+    // corrections as J. W. Ochterski, "Thermochemistry in Gaussian", Gaussian, Inc., 2000, defines
+    // them: G_corr = G − E, added to an electronic energy). A composite method's own (0 K) energy
+    // already holds its zero-point energy, so its free energy gives no such correction: none is used.
+    // The same holds the other way: a composite energy (it holds its own zero-point energy) with
+    // another job's thermal corrections (which hold that job's) would count the zero-point energy
+    // twice, so the composite job's own enthalpy and free energy are kept, if it has any.
+    const corr = (x: number | null) => (x !== null && t.scf !== null && e.scf !== null ? e.scf + (x - t.scf) : null);
+    const composite = isComposite(t), eComposite = !composite && isComposite(e);
+    // (the frequency job's own electronic energy not found: its corrections can't be taken)
+    const raw = !composite && !eComposite && (t.scf === null || e.scf === null);
+    // (the energy job's own method's energy not found: its scf is the SCF reference energy only, so
+    // no corrections are added to it; the diagram then uses electronic energies, as for that job alone)
+    const noEnergy = !!e.missing;
+    out.imaginary = t.imaginary;
+    if (composite || noEnergy) {
+      out.enthalpy = null; out.free = null;
+    } else if (eComposite) {
+      out.enthalpy = e.enthalpy; out.free = e.free;
+    } else if (raw) {
+      out.enthalpy = t.enthalpy; out.free = t.free;
+    } else {
+      out.enthalpy = corr(t.enthalpy); out.free = corr(t.free);
+    }
     const what = e.energyFrom ?? 'electronic';
-    if (t.theory !== e.theory) {
-      out.theory = `${e.theory}//${t.theory}`;
-      out.note = `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}); the enthalpy and free energy are from job ${no(tAt)} (${t.theory || 'its route'}).`;
+    // (uncorrected values are always said so, at the same level too; it is always the frequency job's
+    // energy that is missing, as the energy job is one with an energy when any job has one, and a log
+    // with none is not read)
+    if (t.theory !== e.theory || composite || eComposite || raw || noEnergy) {
+      if (t.theory !== e.theory || composite || eComposite) out.theory = `${e.theory}//${t.theory}`;
+      const from = `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'})`;
+      out.note = noEnergy
+        ? `Job ${no(eIdx)}'s ${e.missing} energy was not found, so job ${no(tAt)}'s thermal corrections (${t.theory || 'its route'}) are not added to its SCF energy: no enthalpy or free energy is given.`
+        : composite
+        ? `${from}; job ${no(tAt)}'s enthalpy and free energy are its own composite method's, so they are not used.`
+        : eComposite
+          ? `${from}; it already holds its zero-point energy, so job ${no(tAt)}'s thermal corrections (${t.theory || 'its route'}) are not added to it${e.free !== null || e.enthalpy !== null ? ': the enthalpy and free energy are its own' : ''}.`
+          : raw
+            ? `${from}; the enthalpy and free energy are job ${no(tAt)}'s own (${t.theory || 'its route'}), not corrected to this energy: job ${no(tAt)}'s electronic energy was not found, so its thermal corrections could not be taken.`
+            : `${from}; the enthalpy and free energy add job ${no(tAt)}'s thermal corrections (${t.theory || 'its route'}) to it.`;
     }
   }
   // (another job's correlated energy, at another level, that isn't the one taken)
@@ -506,10 +573,11 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const lastE = parts.map((p) => p.scf !== null).lastIndexOf(true);
   const later = top === 1 && lastE > eAt && !(tAt >= 0 && tAt !== eAt && parts[tAt].theory !== e.theory)
     ? [`The ${e.energyFrom} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}), not from the last job (${parts[lastE].theory || 'its route'}).`] : [];
+  const stateNote = stateLeft >= 0 ? [`The enthalpy and free energy of job ${no(stateLeft)} are on another charge or spin state (${stateText(parts[stateLeft])}) than the energy of job ${no(eIdx)} (${stateText(e)}), so they are not used.`] : [];
   const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
   const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${stateName(parts[rootLeft])}, so they are not used with the energy of excited state ${stateName(e)} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
-  const notes = [out.note, ...later, ...unused, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
+  const notes = [out.note, ...later, ...unused, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
   return out;
 }
@@ -612,6 +680,8 @@ function readGaussianJob(text: string, name: string): QmResult {
   const freqAt = text.lastIndexOf('Harmonic frequencies');
   if (freqAt >= 0) imaginary = [...text.slice(freqAt).matchAll(/Frequencies --\s+([^\n]+)/g)].flatMap((m) => m[1].trim().split(/\s+/).map(Number)).filter((f) => f < 0).length;
   const atoms = gaussianGeometry(text);
+  // (the first such line: ONIOM prints one for each layer after the whole system's)
+  const cm = /Charge\s*=\s*(-?\d+)\s+Multiplicity\s*=\s*(\d+)/.exec(text);
   let theory = routeLine && !(comp && missing) ? gaussianTheory(routeLine) : '';
   // the level names the excited state only when its energy is the one taken (a TD double hybrid's
   // or ONIOM's energy, or a log without the excited state's, is a ground state's)
@@ -619,7 +689,9 @@ function readGaussianJob(text: string, name: string): QmResult {
   return {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
     theory, atoms, unfinished: !gaussianFinished(text),
+    ...(routeWords(routeLine).some((w) => /^(?:opt|irc|ircmax|scan)(?:$|[=(])/i.test(w)) ? { movesGeometry: true } : {}),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
+    ...(cm ? { charge: Number(cm[1]), multiplicity: Number(cm[2]) } : {}),
     ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root.root, excitedSpin: root.spin } : {}),
   };
 }
@@ -786,14 +858,36 @@ function readOrca(text: string, name: string): QmResult {
     theories.push(now ? levelText(now) : theories[theories.length - 1] || '');
   }
   // one job (or jobs whose banners weren't found: the last job's level, as its energy is the last)
-  if (inputs.length < 2 || !banners.length) return { ...readOrcaJob(text, name, theories[theories.length - 1]), unfinished };
+  // (each job's charge and multiplicity from its coordinates line, * xyz 0 1 or * xyzfile 1 2 …)
+  const states = inputs.map(orcaState);
+  const moves = inputs.map(orcaMoves);
+  if (inputs.length < 2 || !banners.length) return { ...readOrcaJob(text, name, theories[theories.length - 1]), ...states[states.length - 1], ...(moves[moves.length - 1] ? { movesGeometry: true } : {}), unfinished };
   // Each job at the level its banner's number names. Whether job 1 has a banner of its own isn't
   // relied on: text before the first banner is job 1 when that banner is a later job's, and only
   // the header (the input echoed) when it is job 1's own.
   const jobs: { n: number; text: string }[] = [];
   if (banners[0].n > 1) jobs.push({ n: 1, text: text.slice(0, banners[0].at) });
   banners.forEach((b, i) => jobs.push({ n: b.n, text: text.slice(b.at, banners[i + 1]?.at ?? text.length) }));
-  return combineJobs(jobs.map((j) => readOrcaJob(j.text, name, theories[Math.max(0, Math.min(j.n - 1, theories.length - 1))])), unfinished);
+  return combineJobs(jobs.map((j) => {
+    const k = Math.max(0, Math.min(j.n - 1, theories.length - 1));
+    return { ...readOrcaJob(j.text, name, theories[k]), ...states[k], ...(moves[k] ? { movesGeometry: true } : {}) };
+  }), unfinished);
+}
+
+/** Whether an ORCA job's input asks to move the atoms: a simple-input word for an optimization, a transition-state search, a
+ *  nudged elastic band or a reaction path (Opt, OptTS, NEB, IRC …; ORCA 6.1 manual, "Geometry Optimizations, Surface Scans, Transition
+ *  States, MECPs, Conical Intersections", https://www.faccts.de/docs/orca/6.1/manual/), or a Scan in a %geom block. */
+function orcaMoves(input: string[]): boolean {
+  return input.some((l) => (/^\s*!/.test(l) && l.split(/\s+/).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
+}
+
+/** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1), if it has one. */
+function orcaState(input: string[]): Pick<QmResult, 'charge' | 'multiplicity'> {
+  for (const l of input) {
+    const m = /^\s*\*\s*(?:xyz|xyzfile|int|internal|gzmt|gzmtfile|pdbfile)\s+(-?\d+)\s+(\d+)/i.exec(l);
+    if (m) return { charge: Number(m[1]), multiplicity: Number(m[2]) };
+  }
+  return {};
 }
 
 /** One ORCA job, at the level of theory given. */
@@ -830,7 +924,8 @@ function ownBasisMethod(method: string): boolean {
  * cluster or another wavefunction method.
  */
 function takesDispersion(method: string): boolean {
-  return !/-(?:d\d?|v|nl)$|d3$/i.test(method) && !/^(?:hf|mp[234]|.*-mp2|ccsd.*|dlpno-.*|lpno-.*|qcisd.*|cisd?|casscf|nevpt2|caspt2|mrci|cepa.*)$/i.test(method);
+  // (a correction written in the name with its damping, B3LYP-D3(BJ), B3LYP-D3BJ, B3LYP-D3ZERO or B3LYP-D3(0), is one too)
+  return !/-(?:d\d?|v|nl)$|d3$|-d3(?:\(?bj\)?|zero|\(0\))$/i.test(method) && !/^(?:hf|mp[234]|.*-mp2|ccsd.*|dlpno-.*|lpno-.*|qcisd.*|cisd?|casscf|nevpt2|caspt2|mrci|cepa.*)$/i.test(method);
 }
 
 /** The level written the way papers do. */
@@ -844,6 +939,9 @@ function levelText({ method, disp, basis, solv }: OrcaLevel): string {
 const SOLVATION_MODELS: Record<string, string> = { pcm: 'CPCM', cpcm: 'CPCM', cpcmc: 'CPCMC', smd: 'SMD', alpb: 'ALPB', gbsa: 'GBSA', ddcosmo: 'ddCOSMO', cosmo: 'COSMO' };
 
 /** The input file's lines → the parts of the level of theory they name ('' for a part not named). */
+/** An ORCA basis set's name, lower case (see orcaLevel). */
+const ORCA_BASIS = /^(?:(?:ma-)?(?:zora-|dkh-)?(?:ma-)?def2|(?:[a-z]+-){0,2}cc-p|3-21|4-31|6-21|6-31|6-311|sto-|(?:aug-)?pcseg|x2c-|sarc|lanl(?:2|08)|(?:aug-)?pc[js]?-\d|(?:s?aug-)?ano-|cep-|epr-|iglo-|sdd$|crenb[ls]$|d95|(?:def-)?(?:sv|svp|sv\(p\)|tzv|tzvp|tzvpp|tzv\(p\)|qzvp|qzvpp|dzp)$)/;
+
 function orcaLevel(input: string[]): OrcaLevel {
   const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => l.replace(/^\s*!/, '').replace(/#.*$/, '').trim().split(/\s+/)).filter(Boolean);
   let method = '', basis = '', disp = '', solv = '';
@@ -863,7 +961,12 @@ function orcaLevel(input: string[]): OrcaLevel {
       else if (!solv) solv = model;
       continue;
     }
-    if (/^(def2|ma-def2|(aug-)?cc-p|6-31|6-311|sto-|pcseg|x2c-|sarc)/.test(l)) { if (!basis) basis = basisName(w); continue; }
+    // (a basis set the list didn't know was taken for no basis, and the job before's kept. The families in the ORCA 6.1 manual's
+    // "Basis Sets" section (https://www.faccts.de/docs/orca/6.1/manual/): the def2 sets with their ma-, ZORA- and DKH- forms, the Dunning
+    // sets with their jun-, jul-, may-, apr-, aug- and d-aug- prefixes, the Pople sets (3-21G, 4-31G, 6-21G, 6-31G, 6-311G), the older
+    // Karlsruhe SV, SVP and TZVP, the Jensen pc-n, pcJ-n, pcS-n and pcseg sets with aug-, the EPR and IGLO sets, ANO-RCC, the LANL2 and
+    // LANL08, CEP, SDD and CRENBL effective-core-potential sets, D95, SARC and x2c)
+    if (ORCA_BASIS.test(l)) { if (!basis) basis = basisName(w); continue; }
     if (!method) method = methodName(w);
   }
   const block = input.join('\n');
