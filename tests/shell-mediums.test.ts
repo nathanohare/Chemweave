@@ -477,7 +477,7 @@ describe('Attach Descriptors keeps the signature of the structure it weighed', (
     const before = descriptorSig(doc, frag, plainMeasure(doc), [], false);
     const sigs: string[] = [];
     const attachDescriptors = runnable<(frags: Set<number>[]) => Promise<void>>(body('async function attachDescriptors('), 'attachDescriptors', {
-      chosenStructures: () => [frag], WHY: {}, flash: () => {}, chem: { ready: true }, sameDrawing: () => ({ left: () => false }),
+      chosenStructures: () => [frag], oneBySalt: (f: Set<number>[]) => f, saltFragment: () => frag, WHY: {}, flash: () => {}, chem: { ready: true }, sameDrawing: () => ({ left: () => false }),
       repeatGroups: () => [], newDescriptors: () => ['formula'], descriptorSig, descriptorName: async () => null, doc,
       // ethanol, C2H6O, weighed; the oxygen made a nitrogen before the answer comes back
       weighed: async () => { doc.edit('N', () => doc.updateAtom(o, { z: 7 })); return { r: { formula: 'C2H6O' } }; },
