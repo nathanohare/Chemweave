@@ -97,6 +97,7 @@ describe('Excel lows ▸ XLS formulas with functions this program lacks', () => 
   }
 
   it('reads a function it works out, and one it does not, as formula text (never throws)', () => {
+    // no source needed: spreadsheet formula text, not chemistry (BIFF function numbers from [MS-XLS] 2.5.198.17 Ftab)
     expect(call(32)).toBe('LEN(5)');
     expect(call(211)).toBe('LENB(5)');
     expect(call(15)).toBe('SIN(5)');
