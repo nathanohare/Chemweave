@@ -2818,7 +2818,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             const w = saved.get(k);
             if (w === undefined || cell.input?.startsWith('=') || !sameWrote(raw.get(k) ?? null, w)) changed++;
           }
-          if (changed) { const e = excelOn.get(s)!; e.cells = [...s.cells]; e.changed = changed; }
+          // (the cells are kept whenever the sheet as Excel saved it is made: for notes, pictures or shapes added there too, it says it holds them)
+          const e = excelOn.get(s)!;
+          e.cells = [...s.cells];
+          e.changed = changed;
         }
         // (pictures and shapes added there too: the stand-in has none of its own)
         if (s.objects.length) { excelOn.get(s)!.objects = [...s.objects]; s.setObjects([]); }
@@ -3024,6 +3027,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           sheet.setCell(rowOf(k), colOf(k), input === cell.input ? cell : { ...cell, input });
         }
         if (objects.length) sheet.setObjects(objects);
+        // (a picture placed in a cell there goes with the cell)
+        const there = pointers.get(after);
+        if (there) { pointers.set(sheet, there); pointers.delete(after); }
+        // (and the values Excel saved for its formulas, which are kept with them)
+        const values = formulaValues.get(after);
+        if (values) { formulaValues.set(sheet, values); formulaValues.delete(after); }
         for (const [k, n] of notes) sheet.setNote(rowOf(k), colOf(k), n);
         const what = [
           ...(changed ? [`${changed} cell${changed > 1 ? 's' : ''} added or changed`] : []),
