@@ -18,6 +18,9 @@ import { textToTable } from '../src/document/table-convert';
 import { sectionsOf } from '../src/document/sections';
 import * as rt from '../src/richtext';
 import type { ParaStyle, TableData, TextRun } from '../src/model';
+import { bibliography, blankRef, citationTexts, piecesText, type Reference } from '../src/document/references';
+import { docHolder } from '../src/ui/ref-holders';
+import type { DocFile } from '../src/document/doc-file';
 
 const measure = (t: string, s: number) => t.length * s * 0.5;
 const layouter = () => new DocLayouter({ measure, drawingSize: () => ({ w: 10, h: 10 }) });
@@ -111,7 +114,7 @@ describe('Convert Text to Table over a section break', () => {
     expect(secs[1].page.w).toBe(842);
     expect(secs[1].hf.header[1]).toBe('Landscape part');
   });
-  it('keeps what a later break in the text had from an earlier one: page setup, page numbers starting again, its own Different First Page (outside review)', () => {
+  it('keeps what a later break in the text had from an earlier one: page setup, its own Different First Page (outside review)', () => {
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
     const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
@@ -126,10 +129,23 @@ describe('Convert Text to Table over a section break', () => {
     const secs = sectionsOf(textToTable(t, 1, 3, { sep: 'tab', width: 400 }).t);
     expect(secs).toHaveLength(2);
     expect(secs[1].page.w).toBe(842);
-    expect(secs[1].restart).toBe(5);
+    // (the earlier break's page numbers starting again are its own: the last break carries on numbering, Claude review of the outside-review repair)
+    expect(secs[1].restart).toBeUndefined();
     expect(secs[1].hf.header[1]).toBe('Landscape part');
     expect(secs[1].hf.firstPage).toBe(before.hf.firstPage);
     expect(secs[1].hf.firstPage).toBe(true);
+  });
+  it('keeps the page numbers starting again when the last break in the text starts them (Claude review of the outside-review repair)', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const N: ParaStyle = paraFromStyle(d.styles.Normal, {});
+    const t: DocText = {
+      ...d, runs: [{ ...n, text: 'Intro\nA\tB\nC\tD\nE\tF\nAfter' }],
+      paras: [N, N, { ...N, section: { kind: 'nextPage', restart: 5 } }, { ...N, section: { kind: 'nextPage', restart: 9 } }, N],
+    };
+    const secs = sectionsOf(textToTable(t, 1, 3, { sep: 'tab', width: 400 }).t);
+    expect(secs).toHaveLength(2);
+    expect(secs[1].restart).toBe(9);
   });
   it('gives a break just after the text the page setup and headers it had from the break inside (outside review)', () => {
     const d = newDocument();
@@ -317,6 +333,10 @@ describe('Plain Text for a header with a picture and fields (review of the fix a
     const t = doc([objectRun(7, {}), { text: 'Example Lab' }], {});
     t.hf.bodies!.header!.paras = [{ align: 'right' }];
     expect(plainHf(t.hf, t, 400)!.header).toEqual(['', '', 'Example Lab']);
+    // (a tab deleted with Track Changes on is not one of its tabs: Claude review of the outside-review repair)
+    const del = doc([objectRun(7, {}), { text: '\t', rev: rev('del') }, { text: 'Example Lab' }], {});
+    del.hf.bodies!.header!.paras = [{ align: 'right' }];
+    expect(plainHf(del.hf, del, 400)!.header).toEqual(['', '', 'Example Lab']);
     t.hf.bodies!.header!.paras = [{ align: 'center' }];
     expect(plainHf(t.hf, t, 400)!.header).toEqual(['', 'Example Lab', '']);
   });
@@ -347,5 +367,53 @@ describe('Raise Charge Digits and a count ending in 1, typed with a charge digit
     // the count typed plain still gets its subscript
     const plainCount = (i: number): CharLook => ({ pos: i >= 3 ? 'sup' : 'base', italic: false });
     expect(findIssues(text, plainCount).flatMap((x) => x.edits).filter((e) => e.pos === 'sub').map((e) => e.start)).toEqual([2]);
+  });
+});
+
+describe('a Zotero reference given another paper\'s DOI in Edit Reference (Claude review of the outside-review repair)', () => {
+  const ref = (over: Partial<Reference> = {}): Reference => ({ ...blankRef(), id: 'a', authors: ['Researcher, A.'], title: 'Old article', journal: 'J. Example', year: '2020', doi: '10.1000/old1', live: { app: 'zotero', id: '1234', uris: ['http://zotero.org/users/1/items/ABCD1234'] }, ...over });
+  /** A citation and bibliography as Zotero last set them, for the old paper. */
+  function doc(): DocText {
+    const d = newDocument();
+    const objects: Record<number, DocObject> = {
+      1: { kind: 'cite', refs: ['a'], live: { app: 'zotero', code: 'ITEM CSL_CITATION {}', text: '(Researcher 2020)', for: 'a' } },
+      2: { kind: 'bib', live: { code: 'BIBL {}', entries: [{ label: '1', pieces: [{ text: 'Researcher, A. Old article. J. Example 2020.' }] }], for: 'a' } },
+    } as never;
+    return { ...d, runs: [{ text: 'See ' }, objectRun(1), { text: '\n' }, objectRun(2)], objects, references: [ref()] } as DocText;
+  }
+  const holder = () => {
+    const file = { t: doc(), ed: { update(t: DocText) { file.t = t; } } } as unknown as DocFile & { t: DocText };
+    return { file, h: docHolder('k', 'A.docx', file, () => {}) };
+  };
+  it('shows and saves the new paper in the citation and the bibliography, not Zotero\'s kept text of the old one', () => {
+    const { file, h } = holder();
+    expect(citationTexts(file.t).get(1)).toBe('(Researcher 2020)');
+    h.setRefs('Edit Reference', [ref({ title: 'New article', year: '2024', doi: '10.1000/new2', live: undefined })]);
+    expect(citationTexts(file.t).get(1)).not.toBe('(Researcher 2020)');
+    expect(piecesText(bibliography(file.t)[0].pieces)).toContain('New article');
+    // (the fields' codes are kept: Zotero's Refresh still finds them)
+    expect((file.t.objects[2] as { live?: { code?: string } }).live?.code).toBe('BIBL {}');
+  });
+  it('keeps Zotero\'s text when the reference is saved unchanged', () => {
+    const { file, h } = holder();
+    h.setRefs('Edit Reference', [ref()]);
+    expect(citationTexts(file.t).get(1)).toBe('(Researcher 2020)');
+    expect(piecesText(bibliography(file.t)[0].pieces)).toBe('Researcher, A. Old article. J. Example 2020.');
+  });
+});
+
+describe('the ribbon\'s Paste in a box in a browser (Claude review of the outside-review repair)', () => {
+  it('gives the clipboard\'s HTML beside its text when asked, so a copy made in a box is known by its mark there too, not only on Windows', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
+    const head = 'async function readDocPaste(';
+    const body = main.slice(main.indexOf(head), main.indexOf('\n}\n', main.indexOf(head)));
+    const web = body.slice(body.indexOf('const text = e ?'));
+    // (read from the browser when the HTML is asked for, and given back with the text)
+    expect(web).toMatch(/const withHtml = !e && text && wantHtml \? p \?\? await readWebClipboard\(true\)/);
+    expect(web).toMatch(/if \(text\) return \{ text, \.\.\.\(withHtml\?\.kind === 'text' && withHtml\.html \? \{ html: withHtml\.html \}/);
+    // and the document window's Paste asks for it
+    expect(main).toContain('readPaste: (e, html) => readDocPaste(e, html)');
   });
 });

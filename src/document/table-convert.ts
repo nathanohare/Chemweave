@@ -111,16 +111,16 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   if (inside.length) {
     const at = first + 1;
     // (what those sections had from the breaks before them goes with it too: the page setup the
-    // last of them had, the headers and footers it showed with its own Different First Page, and
-    // where the page numbers started again)
+    // last of them had, and the headers and footers it showed with its own Different First Page;
+    // not an earlier break's page numbers starting again, which a section has only of its own: the
+    // last break's own, kept with it, says whether they start again or carry on)
     const secs = sectionsOf(t);
     const was = secs.find((x) => x.first <= last && last < x.end) ?? secs[secs.length - 1];
     const ownHf = [...inside].reverse().find((x) => x.hf)?.hf;
-    const restart = [...inside].reverse().find((x) => x.restart !== undefined)?.restart;
     const next = out[at]?.section;
     if (!next) {
       const br = inside[inside.length - 1];
-      out[at] = { ...(out[at] ?? N), section: { ...br, page: was.page, ...(restart !== undefined ? { restart } : {}), ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg) } : {}) } };
+      out[at] = { ...(out[at] ?? N), section: { ...br, page: was.page, ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg) } : {}) } };
     } else out[at] = { ...out[at], section: { ...next, page: next.page ?? was.page, ...(!next.hf && ownHf ? { hf: linkedHf(ownHf, next.titlePg) } : {}) } };
   }
   return { t: { ...t, runs, paras: out, objects: { ...t.objects, [id]: { kind: 'table', table } } }, id };

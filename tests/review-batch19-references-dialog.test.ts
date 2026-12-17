@@ -299,6 +299,22 @@ describe('Edit Reference on a reference from a reference manager', () => {
     const json = JSON.parse(out.replace(/^ ADDIN ZOTERO_ITEM CSL_CITATION /, ''));
     expect(json.citationItems[0]).toMatchObject({ id: 'a', itemData: { DOI: '10.1000/new2' } });
   });
+  it('keeps Zotero\'s own code, untouched, for items it names another way: a group library\'s id with the same address, the id only in itemData, an empty entry (Claude review of the outside-review repair)', () => {
+    const was = managed();
+    const codeOf = (items: unknown[]) => `ITEM CSL_CITATION ${JSON.stringify({ citationID: 'c1', properties: { formattedCitation: '1', plainCitation: '1', noteIndex: 0 }, citationItems: items, schema: 'x' })}`;
+    const kept = (items: unknown[], ref: Reference) => {
+      const code = codeOf(items);
+      return writeCite('zotero', [ref], { app: 'zotero', code, text: '1', for: 'a' }, '1').instr === ` ADDIN ZOTERO_${code} `;
+    };
+    // (the code's id is the group library's 57, the reference's link its own 1234: the same item by its address)
+    expect(kept([{ id: 57, uris: was.live!.uris, itemData: { id: 57 } }], was)).toBe(true);
+    // (no id on the item, only in its itemData)
+    expect(kept([{ itemData: { id: 1234 } }], was)).toBe(true);
+    // (a null entry is ignored)
+    expect(kept([null, { id: 1234, uris: was.live!.uris }], was)).toBe(true);
+    // and given another paper's DOI, the reference is not that item any more
+    expect(kept([{ id: 57, uris: was.live!.uris, itemData: { id: 57 } }], { ...was, doi: '10.1000/new2', live: undefined })).toBe(false);
+  });
 });
 
 describe('Edit Reference on a managed reference whose DOI is cleared or added, or whose title is made another', () => {

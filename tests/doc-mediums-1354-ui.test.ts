@@ -241,6 +241,49 @@ describe('Cut and Paste in a header (review of the fix)', () => {
     expect(copy.set['text/plain']).toBe('Logo  Lab');
     expect(copy.set['text/html']).not.toContain('\uFFFC');
   }, 60000);
+
+  it('Paste from the menu asks for the clipboard\'s HTML, where the browser gives it, after a copy made in a box (Claude review of the outside-review repair)', async () => {
+    const asked: (boolean | undefined)[] = [];
+    let clip: { text?: string; html?: string } = {};
+    const { dm, f, ta } = await withLogo({ readPaste: async (_e: unknown, html?: boolean) => { asked.push(html); return clip; } });
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const cut = clipEvent('cut');
+    ta.dispatchEvent(cut.e);
+    clip = { text: cut.set['text/plain'], html: cut.set['text/html'] };
+    await dm.paste(null);
+    expect(asked).toEqual([true]);
+  }, 60000);
+
+  it('Ctrl+V with no copy of this window\'s own type does not take another copy of the same text for this one: its HTML\'s mark says (Claude review of the outside-review repair)', async () => {
+    const { f, ta } = await withLogo();
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const cut = clipEvent('cut');
+    ta.dispatchEvent(cut.e);
+    // (a browser that keeps no own types: only the text and HTML; another window's copy of the same words)
+    ta.dispatchEvent(clipEvent('paste', { 'text/plain': cut.set['text/plain'], 'text/html': '<div data-chemweave-copy="otherwindow"><p>Logo  Lab</p></div>' }).e);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.box!.ed.t.runs.some((r) => r.obj !== undefined)).toBe(false);
+    // this window's own copy, with its mark: the picture comes back
+    f.box!.ed.select(0, f.box!.ed.text.length);
+    ta.dispatchEvent(clipEvent('paste', { 'text/plain': cut.set['text/plain'], 'text/html': cut.set['text/html'] }).e);
+    await vi.waitFor(() => expect(f.box!.ed.t.runs.some((r) => r.obj !== undefined && f.t.objects[r.obj]?.kind === 'picture')).toBe(true));
+  }, 60000);
+
+  it('puts the text of a header\'s page number and title fields on the clipboard for other programs (Claude review of the outside-review repair)', async () => {
+    const got = await docMode({ runs: [{ text: 'Body' }], paras: [{}] });
+    const { dm, f, ta } = got;
+    const hf = { ...f.t.hf, bodies: { header: { runs: [objectRun(8, {}), { text: '\tPage ' }, objectRun(9, {})] } } };
+    f.ed.update({ ...f.t, hf, props: { ...f.t.props, title: 'Example Report' }, objects: { ...f.t.objects, 8: { kind: 'field', code: 'title' }, 9: { kind: 'field', code: 'page' } } } as never, 'Set up');
+    expect((dm as never as { startHf(page: number, kind: string): boolean }).startHf(0, 'header')).toBe(true);
+    const ed = f.box!.ed;
+    ed.select(0, ed.text.length);
+    const copy = clipEvent('copy');
+    ta.dispatchEvent(copy.e);
+    expect(copy.set['text/plain']).toBe('Example Report\tPage 1');
+    expect(copy.set['text/html']).toContain('Example Report');
+  }, 60000);
 });
 
 describe('Cut and Paste in a note (outside review of the fix)', () => {

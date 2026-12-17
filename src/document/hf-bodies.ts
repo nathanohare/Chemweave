@@ -267,7 +267,8 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
     const parts = ['', '', ''];
     // (one paragraph centered or right-aligned with no tabs: its text is the center or right part)
     const align = body.paras?.[0]?.align;
-    const tabbed = body.runs.some((r) => r.obj === undefined && r.text.includes('\t'));
+    // (a tab deleted with Track Changes on is not one of its tabs)
+    const tabbed = body.runs.some((r) => r.obj === undefined && r.text.includes('\t') && !(r.rev && parseRev(r.rev)?.kind === 'del'));
     let zone = tabbed ? 0 : align === 'center' ? 1 : align === 'right' ? 2 : 0, field = -1;
     // (past the one line of three parts: a new paragraph, or a tab after the right part)
     let past = false;

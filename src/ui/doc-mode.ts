@@ -168,7 +168,8 @@ export interface DocModeHost {
   /** The number of the last drawing put on the clipboard (see DocPaste.own). */
   lastCopyStamp?(): number;
   /** What a paste brings: a drawing (from ChemDraw or a drawing here), a picture, or text. */
-  readPaste(e: ClipboardEvent | null): Promise<DocPaste>;
+  /** `html`: also the clipboard's HTML where the browser gives it (asked only when it is needed: some browsers ask the person). */
+  readPaste(e: ClipboardEvent | null, html?: boolean): Promise<DocPaste>;
   /** A drawing copied here that the browser would not put on the clipboard is what Paste gives (readPaste gives it), not the older copy still there. */
   copyRefused?(): boolean;
   /** A name or SMILES as a drawing. */
@@ -227,6 +228,16 @@ export interface DocPaste {
   picture?: { bytes: Uint8Array; mime: string };
   html?: string;
   text?: string;
+}
+
+/**
+ * What the fields copied in a box show: as numbered in the document's text, and those not in it (a
+ * header's or footer's page number or title) as the copied text shows them.
+ */
+function copiedFieldTexts(t: DocText, runs: TextRun[]): Map<number, string> {
+  const all = fieldTexts(t);
+  if (runs.some((r) => r.obj !== undefined && !all.has(r.obj))) for (const [k, v] of fieldTexts({ ...t, runs })) if (!all.has(k)) all.set(k, v);
+  return all;
 }
 
 /** The attribute that marks the HTML of a copy made in a header, note or text box as this window's copy (see clip.stamp). */
@@ -2328,7 +2339,7 @@ export class DocumentMode {
     // as a drawing's chart does, ownDrawing)
     const posted = Object.fromEntries(Object.entries(objects).map(([k, o]) => [k, o.kind === 'picture' && o.chart && 'book' in o.chart ? { ...o, chart: withoutBook(o.chart) } : o]));
     // (copied in a header, note or text box: which, and the text its fields showed)
-    const all = box ? fieldTexts(f.t) : null;
+    const all = box ? copiedFieldTexts(f.t, sel.runs) : null;
     const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
     const where = box ? { box } : {};
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
@@ -2350,7 +2361,7 @@ export class DocumentMode {
       // (other programs get the numbers a list shows here, copied from partway down too)
       const shown = shownOnly({ runs: picked.runs, paras: numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], picked.paras) }, f.review);
       // (its fields as the text they show, its pictures left out, as the document's text is copied)
-      const texts = sel.runs.some((r) => r.obj !== undefined) ? fieldTexts(f.t) : null;
+      const texts = sel.runs.some((r) => r.obj !== undefined) ? copiedFieldTexts(f.t, sel.runs) : null;
       const asText = (r: TextRun): TextRun => (r.obj === undefined ? r : { ...r, obj: undefined, text: ((x) => (x === SEQ_HIDDEN_TEXT ? '' : x))(texts?.get(r.obj) ?? '') });
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
@@ -2491,6 +2502,15 @@ export class DocumentMode {
     return !got || cp.thumbs.some((t) => sameThumb(t, got));
   }
 
+  /**
+   * Is what the clipboard holds (its text, and its HTML when there is any) this window's last copy?
+   * A copy made in a box is known by the mark in its HTML; without HTML to look in, by its text.
+   */
+  private isClip(c: { text: string; stamp?: string }, text: string, html?: string): boolean {
+    if (c.stamp && html) return html.includes(`${OWN_STAMP}="${c.stamp}"`);
+    return text.replace(/\r\n?/g, '\n') === c.text;
+  }
+
   /** Paste (from the text field's paste event, or from a menu with null). */
   async paste(e: ClipboardEvent | null): Promise<void> {
     e?.preventDefault();
@@ -2511,24 +2531,21 @@ export class DocumentMode {
     } catch { own = null; }
     const html = e?.clipboardData?.getData('text/html') ?? '';
     const text0 = e?.clipboardData?.getData('text/plain') ?? '';
-    if (!own && !refused && this.clip && text0 && text0.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
+    // (a copy made in a box is known by the mark in its HTML, when there is HTML: another copy of the same text is not it)
+    if (!own && !refused && this.clip && text0) own = this.isClip(this.clip, text0, html) ? this.clip : null;
     if (f.box && !f.box.cell) {
       // into a text box: text only (figures go in the page's text); from Paste ▾, as the clipboard has it
       // (after a drawing copied here that the browser would not take: that drawing is what Paste means,
       // and it has no text, so the older text still on the clipboard is not pasted into the text box)
       if (refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
       const box = f.box;
-      const read = e ? null : await this.host.readPaste(null);
+      const read = e ? null : await this.host.readPaste(null, !!this.clip?.stamp);
       // (another document shown, or another box typed in, while the clipboard was read: nowhere)
       if (this.file !== f || f.box !== box) return;
       // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V
       // finds it; a copy made in a box is known by the mark in its HTML, when the clipboard gives the
       // HTML, as another copy of the same text is not this one)
-      if (!own && !e && !plain && this.clip) {
-        const c = this.clip;
-        if (c.stamp && read?.html) { if (read.html.includes(`${OWN_STAMP}="${c.stamp}"`)) own = c; }
-        else if (read?.text && read.text.replace(/\r\n?/g, '\n') === c.text) own = c;
-      }
+      if (!own && !e && !plain && this.clip && (read?.text || read?.html)) own = this.isClip(this.clip, read.text ?? '', read.html) ? this.clip : null;
       // this window's own copy with figures or fields in it, copied in a box of this kind (a header's
       // logo or page number cut): with them (copied in the text, it comes as its text, below, as
       // a header takes no citation and a note no picture)
@@ -2549,7 +2566,7 @@ export class DocumentMode {
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
     // from a menu (no paste event): the clipboard's text is still what was copied here last
-    if (!e && !plain && !refused && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
+    if (!e && !plain && !refused && this.clip && got.text && this.isClip(this.clip, got.text, got.html)) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;

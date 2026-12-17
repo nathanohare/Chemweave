@@ -935,14 +935,15 @@ export class DocLayouter {
       // (nor the figures that float below that paragraph's top)
       // (a table whose first row starts a vertically merged cell: the rows that cell spans, which go
       // to the next page together, unless taller than a page)
-      const keptRows = (ls: LaidLine[], h: number[]): number => {
+      // (the lines' heights worked out only for such a table)
+      const keptRows = (ls: LaidLine[], h: (l: LaidLine, i: number) => number): number => {
         const to = ls[0]?.block !== undefined ? tables.get(ls[0].block)?.keepTo?.[0] : undefined;
-        const need = to === undefined ? 0 : sum(h.slice(0, to));
+        const need = to === undefined ? 0 : sum(ls.slice(0, to).map((l, i) => h(l, i)));
         return need <= textH ? need : 0;
       };
       if (ps.keepNext && hasContent && p + 1 < n) {
         const next = laid[p + 1].lines;
-        const nextNeed = (paras[p + 1].spaceBefore ?? 0) + Math.max(next.slice(0, Math.min(2, next.length)).reduce((a, l) => a + heightOf(l), 0), keptRows(next, next.map(heightOf)), floatsBelow(p + 1));
+        const nextNeed = (paras[p + 1].spaceBefore ?? 0) + Math.max(next.slice(0, Math.min(2, next.length)).reduce((a, l) => a + heightOf(l), 0), keptRows(next, heightOf), floatsBelow(p + 1));
         const need = before() + sum(hs) + (ps.spaceAfter ?? 0) + nextNeed;
         if (cursor + need > room() + 0.01 && need <= textH) nextColumn();
       }
@@ -957,7 +958,7 @@ export class DocLayouter {
       // to the next one with them, as Word moves it
       // (and a table whose rows must stay together goes before its top is set, so its place, as the
       // contents and a bookmark see it, is the page it is on)
-      const firstNeed = Math.max(sum(hs.slice(0, pl.length >= 2 ? 2 : 1)), keptRows(pl, hs), floatsBelow(p));
+      const firstNeed = Math.max(sum(hs.slice(0, pl.length >= 2 ? 2 : 1)), keptRows(pl, (_l, i) => hs[i]), floatsBelow(p));
       if (hasContent && cursor + before() + firstNeed > room() + 0.01) nextColumn();
       cursor += before();
       paraTops.push({ y: pageTop(pageIdx) + page.top + cursor, page: pageIdx });
