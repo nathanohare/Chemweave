@@ -6,7 +6,7 @@
 // (Fields; Tables; List Table; Bookmarks; Pictures, \binN); OpenDocument is ODF 1.3 Part 3 (text fields); PowerPoint's DrawingML is
 // ECMA-376 Part 1, 20.1.7.5 (a:xfrm) and 19.3.1 (shapes, groups and placeholders).
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { writeDocx, type DocxDeps } from '../src/io/docx';
 import { readRtf, writeRtf } from '../src/io/rtf';
@@ -14,6 +14,9 @@ import { readOdt, writeOdt } from '../src/io/odt';
 import { readPptx } from '../src/io/pptx-read';
 import { Package, NS, REL as PREL } from '../src/io/ooxml';
 import { revText, goneInView } from '../src/document/revisions';
+import * as bookmarks from '../src/document/bookmarks';
+import { saveNoteWith } from '../src/workspace';
+import { documentPictureSvgToShare } from '../src/io/clipboard';
 import { DocLayouter, shownSize } from '../src/document/doc-layout';
 import { fieldTexts, newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
 import { listInfo } from '../src/text/paragraphs';
@@ -59,6 +62,14 @@ describe('Fields ▸ a cross-reference to a bookmarked table cell leaves out tex
     const lay = layouter();
     lay.review = { mode: 'none' };
     expect(lay.layout(doc()).fields.get(2)).toBe('Dose 5 mg');
+  });
+  it('deleted text that holds a paragraph break leaves out what it has after the break too', () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const table: TableData = { cols: [120], head: 0, lines: 'grid', rows: [[{ runs: [{ ...N, text: 'One' }, { ...N, text: '\nOld', rev: del }, { ...N, text: ' New', rev: ins }], paras: [{}, { marks: ['second'] }] }]] };
+    const t: DocText = { ...d, runs: [{ ...N, text: 'See ' }, objectRun(2, N), { ...N, text: '\n' }, objectRun(1, N), { ...N, text: '\n' }], paras: [NORMAL(d), NORMAL(d), NORMAL(d)],
+      objects: { 1: { kind: 'table', table }, 2: { kind: 'field', code: 'ref', target: 'second' } } };
+    expect(fieldTexts(t, undefined, undefined, (r) => goneInView(r, { mode: 'none' })).get(2)).toBe('New');
   });
   it('a paragraph of the body is the same', () => {
     const d = newDocument();
@@ -123,6 +134,38 @@ describe('Word, RTF and OpenDocument writers ▸ a cross-reference in a header o
   });
 });
 
+describe('Fields ▸ a cross-reference in a header or footer on the page shows what it shows in the saved file', () => {
+  /** A caption paragraph "Figure 1. Overview" with a deleted word in it, and a header that refers to it. */
+  const doc = (): DocText => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    return { ...d, runs: [{ ...N, text: 'Figure ' }, objectRun(1, N), { ...N, text: '. Overview' }, { ...N, text: ' draft', rev: del }, { ...N, text: '\nBody' }], paras: [NORMAL(d, { marks: ['cap'] }), NORMAL(d)],
+      objects: { 1: { kind: 'seq', name: 'Figure' }, 2: { kind: 'field', code: 'ref', target: 'cap' } },
+      hf: { ...d.hf, bodies: { header: { runs: [{ ...N, text: 'See: ' }, objectRun(2, N)], paras: [{}] } } } };
+  };
+  const shownOf = (lay: ReturnType<DocLayouter['layout']>) => lay.hfs.filter((h) => h.kind === 'header').flatMap((h) => h.texts.flatMap((l) => l.lines.flatMap((x) => x.pieces.map((g) => g.shown ?? (g.obj === undefined ? g.text : ''))))).join('');
+  it('the page: the caption number is in it, and text No Markup leaves out is not', () => {
+    const lay = layouter();
+    lay.review = { mode: 'none' };
+    expect(shownOf(lay.layout(doc()))).toContain('See: Figure 1. Overview');
+    expect(shownOf(lay.layout(doc()))).not.toContain('draft');
+  });
+  it('the page with all markup shows the deleted text', () => {
+    expect(shownOf(layouter().layout(doc()))).toContain('See: Figure 1. Overview draft');
+  });
+  it('an OpenDocument table title that refers to the paragraph, written first, does not leave the header\'s reference without the number', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const table: TableData = { cols: [120], head: 0, lines: 'grid', rows: [[{ runs: [{ ...N, text: 'x' }] }]], title: [{ ...N, text: 'As in ' }, objectRun(2, N)] };
+    const t: DocText = { ...d, runs: [{ ...N, text: 'Figure ' }, objectRun(1, N), { ...N, text: '. Overview\n' }, objectRun(3, N), { ...N, text: '\n' }], paras: [NORMAL(d, { marks: ['cap'] }), NORMAL(d), NORMAL(d)],
+      objects: { 1: { kind: 'seq', name: 'Figure' }, 2: { kind: 'field', code: 'ref', target: 'cap' }, 3: { kind: 'table', table }, 4: { kind: 'field', code: 'ref', target: 'cap' } },
+      hf: { ...d.hf, bodies: { header: { runs: [{ ...N, text: 'See: ' }, objectRun(4, N)], paras: [{}] } } } };
+    const files = unzipSync(await writeOdt(t));
+    expect(odtPlain(partOf(files, 'styles.xml'))).toContain('See: Figure 1. Overview');
+    expect(odtPlain(partOf(files, 'content.xml'))).toContain('As in Figure 1. Overview');
+  });
+});
+
 describe('OpenDocument writer ▸ a cross-reference in a header or footer is written, not left out', () => {
   it('a REF and an above or below field in the header show their text, with no note that they were left out', async () => {
     const d = newDocument();
@@ -139,14 +182,37 @@ describe('OpenDocument writer ▸ a cross-reference in a header or footer is wri
 
 /** An RTF whose section headers each hold a binary payload with an open brace: its lookahead is not to run to the end of the file for each. */
 describe('RTF reader ▸ a header\'s look ahead for a table row does not read binary data, and does not run on for every section', () => {
-  it('a hundred sections, each with a header with an open brace in \\bin data, are read at once', () => {
-    const N = 6000;
+  // the characters the look aheads go through are counted from what they report (not timed)
+  const stepsFor = async (src: Uint8Array) => {
+    const at = '../src/io/rtf-look';
+    const look = await import(/* @vite-ignore */ at) as typeof import('../src/io/rtf-look');
+    const real = look.rowAheadIn;
+    let steps = 0, calls = 0;
+    const spy = vi.spyOn(look, 'rowAheadIn').mockImplementation((s, from, work) => {
+      // bounded: a look ahead that is not cut short by now is not going to be
+      if (++calls > 100000) throw new Error('too many look aheads');
+      const r = real(s, from, work);
+      steps += r.steps;
+      return r;
+    });
+    try { await readRtf(src); } finally { spy.mockRestore(); }
+    // (the headers' look aheads are made by the shared scan, and are all counted)
+    expect(calls).toBeGreaterThan(0);
+    return steps;
+  };
+  it('headers with an open brace in \\bin data go through no more than a few times the text, however many there are', async () => {
+    const N = 2000;
     let body = '';
     for (let i = 0; i < N; i++) body += `\\sectd{\\header\\pard H${i} {\\*\\x \\bin1 {}\\par}Body ${i}\\sect `;
     const src = rtfBytes(`{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}${body}}`);
-    const start = performance.now();
-    readRtf(src);
-    expect(performance.now() - start).toBeLessThan(1500);
+    expect(await stepsFor(src)).toBeLessThan(8 * src.length);
+  });
+  it('a picture whose \\bin count is wrong (read up to the first brace) does not hide the end of the header from the look ahead', async () => {
+    const N = 2000;
+    let body = '';
+    for (let i = 0; i < N; i++) body += '\\sectd{\\header{\\f0\\pict\\bin2 }}Body\\sect ';
+    const src = rtfBytes(`{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}${body}\\trowd\\cellx1000 \\intbl x\\cell\\row}`);
+    expect(await stepsFor(src)).toBeLessThan(8 * src.length);
   });
   it('a \\trowd inside a destination that is skipped is not the header\'s row: its stray \\intbl paragraphs stay paragraphs', async () => {
     const src = rtfBytes('{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}{\\header\\pard\\intbl A\\par\\pard\\intbl B\\par{\\*\\hidden \\trowd\\cellx1000 \\intbl x\\cell\\row}}\\pard Body\\par}');
@@ -179,6 +245,18 @@ describe('RTF reader ▸ a last cell with no \\cell ends its paragraph, so it do
     const src = rtfBytes('{\\rtf1\\pard\\intbl A\\cell\\pard\\intbl B\\row\\pard C\\par}');
     const { doc } = await readRtf(src);
     expect(rt.plainText(doc.runs).split('\n').map((x) => x.trim()).filter(Boolean)).toEqual(['A', 'B', 'C']);
+  });
+  it('a last cell the input ends in is a paragraph of its own', async () => {
+    const { doc } = await readRtf(rtfBytes('{\\rtf1\\pard Before\\par\\pard\\intbl A\\cell\\pard\\intbl B}'));
+    expect(rt.plainText(doc.runs).split('\n').map((x) => x.trim()).filter(Boolean)).toEqual(['Before', 'A', 'B']);
+  });
+  it('text that goes on in the paragraph of a cell with no \\cell, after a header, stays in it', async () => {
+    const { doc } = await readRtf(rtfBytes('{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}\\pard\\intbl Hello {\\header H\\par}world\\par}'));
+    expect(rt.plainText(doc.runs).split('\n').map((x) => x.trim()).filter(Boolean)).toEqual(['Hello world']);
+  });
+  it('a \\pard in the middle of such a paragraph does not split it', async () => {
+    const { doc } = await readRtf(rtfBytes('{\\rtf1\\pard\\intbl A \\pard B\\par}'));
+    expect(rt.plainText(doc.runs).split('\n').map((x) => x.trim()).filter(Boolean)).toEqual(['A B']);
   });
 });
 
@@ -219,6 +297,19 @@ describe('Word, RTF and OpenDocument writers ▸ a picture scale out of range gi
     expect(xml).not.toContain('Infinity');
     expect(xml).not.toContain('NaN');
   });
+  it('Fit Columns: a picture of an extreme scale in a cell gives a column of a width', () => {
+    const t = pic(1e308);
+    const lay = layouter();
+    const w = lay.naturalWidth(t, t.runs, t.paras);
+    expect(Number.isFinite(w)).toBe(true);
+    expect(w).toBeLessThanOrEqual(40 * 100 + 100);
+  });
+  it('Copy as SVG: a picture of an extreme scale is given at a size', async () => {
+    const got = await documentPictureSvgToShare({ kind: 'picture', src: PNG_URI, w: 40, h: 30, scale: 1e308 });
+    expect(got?.svg).toBeDefined();
+    expect(got!.svg).not.toContain('Infinity');
+    expect(got!.svg).toContain('width="4000"');
+  });
 });
 
 describe('Form fields ▸ the blank items at the end of a Drop-Down list can be taken out and typed into', () => {
@@ -236,9 +327,10 @@ describe('Form fields ▸ the blank items at the end of a Drop-Down list can be 
 
 describe('Saving ▸ a writer\'s note that starts in lower case starts a sentence', () => {
   it('"Saved Map.json (…). Atom-atom map numbers left out."', async () => {
-    const at = '../src/workspace';
-    const { saveNoteWith } = await import(/* @vite-ignore */ at) as typeof import('../src/workspace');
     expect(saveNoteWith(' (as MOL)', ['atom-atom map numbers left out', 'written as V3000.'])).toBe(' (as MOL). Atom-atom map numbers left out. Written as V3000.');
+  });
+  it('a first word that is a name with a capital or a digit inside, or a one-letter prefix, stays as it is ("pH", "n-butyl")', () => {
+    expect(saveNoteWith('', ['pH values left out', 'n-butyl labels kept as text', 'cis-2-butene drawn flat'])).toBe('. pH values left out. n-butyl labels kept as text. cis-2-butene drawn flat.');
   });
 });
 
@@ -263,6 +355,27 @@ describe('RTF writer ▸ numbered items after a list split twice at one level, a
       { text: 'Star', ps: { list: 'bullet', level: 2, bullet: '★' } },
       { text: 'Eee', ps: { list: 'number', level: 1, startAt: 5 } },
     ])).toEqual(['1.', '•', 'a.', '•', '★', 'e.']);
+  });
+});
+
+describe('RTF writer ▸ a nested numbered list starts again after an item above it, and by Restart Numbering or a Start At', () => {
+  const markers = async (paras: { text: string; ps: Partial<ParaStyle> }[]) => listInfo((await readRtf(await writeRtf(docOf(paras)))).doc.paras).map((x) => x.marker);
+  const item = (text: string, level: number, list: 'number' | 'bullet' = 'number', more: Partial<ParaStyle> = {}) => ({ text, ps: { list, level, ...(list === 'bullet' ? { bullet: '•' } : {}), ...more } as Partial<ParaStyle> });
+  it('1., bullet, a., b., 2., a., b. reads back with a., b. under 2.', async () => {
+    expect(await markers([item('One', 0), item('Dot', 1, 'bullet'), item('A', 1), item('B', 1), item('Two', 0), item('A', 1), item('B', 1)]))
+      .toEqual(['1.', '•', 'a.', 'b.', '2.', 'a.', 'b.']);
+  });
+  it('a nested item with Restart Numbering starts again at a.', async () => {
+    expect(await markers([item('One', 0), item('A', 1), item('B', 1), item('C', 1, 'number', { restart: true }), item('D', 1)]))
+      .toEqual(['1.', 'a.', 'b.', 'a.', 'b.']);
+  });
+  it('a nested item with Start At 1 after items with none starts again at a.', async () => {
+    expect(await markers([item('One', 0), item('A', 1), item('B', 1), item('C', 1, 'number', { startAt: 1 }), item('D', 1, 'number', { startAt: 1 })]))
+      .toEqual(['1.', 'a.', 'b.', 'a.', 'b.']);
+  });
+  it('a nested Start At the item before it shares goes on', async () => {
+    expect(await markers([item('One', 0), item('A', 1, 'number', { startAt: 3 }), item('B', 1, 'number', { startAt: 3 })]))
+      .toEqual(['1.', 'c.', 'd.']);
   });
 });
 
@@ -301,12 +414,16 @@ describe('DOCX writer ▸ a caption\'s bookmark and the names of paragraphs in t
     // (the names a caption could be given are all taken but the last: each search that starts again from the first walks them all)
     const marks = Array.from({ length: 200 }, (_, k) => `_Ref${k + 1}100000001`).concat('_Ref100000001');
     const t: DocText = { ...d, runs, paras: [NORMAL(d, { marks }), NORMAL(d)], objects };
-    const limit = 100 * N;
+    // (the searches for a name are counted from the function that makes one: a search for each reference is a call for each)
+    const real = bookmarks.captionRefName;
     let calls = 0;
-    const { has: sHas } = Set.prototype;
-    Set.prototype.has = function (this: Set<unknown>, k: unknown) { if (++calls > limit) throw new Error('a search for each reference'); return sHas.call(this, k); };
-    try { await writeDocx(t, deps); } finally { Set.prototype.has = sHas; }
-    expect(calls).toBeLessThan(limit);
+    const spy = vi.spyOn(bookmarks, 'captionRefName').mockImplementation((id, kept) => {
+      // bounded: more than one call for each reference is not going to stop
+      if (++calls > 2 * N) throw new Error('a search for each reference');
+      return real(id, kept);
+    });
+    try { await writeDocx(t, deps); } finally { spy.mockRestore(); }
+    expect(calls).toBe(1);
   });
 });
 
@@ -383,6 +500,14 @@ describe('PowerPoint reader ▸ a shape with no a:xfrm in a group whose children
       + `<a:chOff x="${100 * EMU}" y="${50 * EMU}"/><a:chExt cx="${200 * EMU}" cy="${100 * EMU}"/></a:xfrm></p:grpSpPr>${rect('Rectangle 3', '')}</p:grpSp>`;
     const sh = readPptx(pptDeck(grp)).slides[0].contents.shapes[0];
     expect([Math.round(sh.x1), Math.round(sh.y1)]).toEqual([200, 100]);
+  });
+  it('a group inside it with no place of its own is at the outer group\'s corner too, its children keep their place in it', () => {
+    const inner = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="10" name="Group 9"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:ext cx="${100 * EMU}" cy="${100 * EMU}"/><a:chExt cx="${100 * EMU}" cy="${100 * EMU}"/></a:xfrm></p:grpSpPr>`
+      + `${rect('Rectangle 4', xf(10, 20, 30, 30))}</p:grpSp>`;
+    const grp = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="9" name="Group 8"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="${200 * EMU}" y="${100 * EMU}"/><a:ext cx="${200 * EMU}" cy="${100 * EMU}"/>`
+      + `<a:chOff x="${100 * EMU}" y="${50 * EMU}"/><a:chExt cx="${200 * EMU}" cy="${100 * EMU}"/></a:xfrm></p:grpSpPr>${inner}</p:grpSp>`;
+    const sh = readPptx(pptDeck(grp)).slides[0].contents.shapes[0];
+    expect([Math.round(sh.x1), Math.round(sh.y1)]).toEqual([210, 120]);
   });
 });
 

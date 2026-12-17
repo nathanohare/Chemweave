@@ -53,6 +53,7 @@ import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
 import { stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
 import { queryNotes, writeMolFile } from './chem-formats';
+import { pictureScale } from '../document/picture-scale';
 
 /** Our own clipboard format: the drawing as CDXML text. */
 export const OWN_FORMAT = 'Chem Illustrator CDXML';
@@ -929,7 +930,7 @@ export function missedPicturesNote(n: number): string {
  * themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
  */
 export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; fx?: PictureFx; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
-  const k = o.scale ?? 1, w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
+  const k = pictureScale(o.scale), w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
   if (hasFx(o.fx)) {
     const d = new Doc();
     d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), fx: o.fx, ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));

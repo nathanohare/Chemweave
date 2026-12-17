@@ -1651,7 +1651,7 @@ class OdtWriter {
     for (const r of runs) {
       if (r.obj === undefined) { text.push(r); continue; }
       const o = this.t.objects[r.obj];
-      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: fieldText(o, this.t, 0, this.pageOf, this.pageTotal, this.fieldCache) });
+      if (o?.kind === 'field') text.push({ ...r, obj: undefined, text: fieldText(o, { ...this.t, shown: this.fields }, 0, this.pageOf, this.pageTotal, this.fieldCache) });
       else this.deps.warn?.(ODT_CAPTION_NOTE);
     }
     let out = '';

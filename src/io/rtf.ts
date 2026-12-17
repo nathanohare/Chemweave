@@ -36,6 +36,7 @@ import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, withoutP
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { seqShowsOther, type FieldObj } from '../document/fields';
+import { lookBudget, rowAheadIn } from './rtf-look';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -392,6 +393,7 @@ class RtfReader {
   private pageFields = new Set<number>();
 
   constructor(private src: string) {
+    this.lookWork = lookBudget(src.length);
     this.own = src.includes('{\\*\\generator Chemweave;}');
   }
 
@@ -437,7 +439,7 @@ class RtfReader {
     }
     // (input that stops inside a note or a text box keeps what was read of it)
     while (this.note) this.endNote();
-    this.settleMaybe();
+    this.settleMaybe(true);
     // (a last paragraph the file ends without \\par keeps its own settings, as Word reads it)
     if (this.b.hasText && (!this.ps.intbl || this.marks.length || this.xe.length || this.ta.length)) this.par();
     // (input that ends inside a table cell, with no \\cell or \\row: the cell's text is kept as a cell of a last row, not lost)
@@ -849,16 +851,16 @@ class RtfReader {
   /**
    * What a \\intbl read with no row set out was: if a \\trowd has not come, and no cell of it has ended (or no row was set
    * out in the file before), its paragraphs are ordinary ones and are put in the body now; else they are a row's cells.
-   * True when they were put in the body.
+   * True when they were put in the body. `closing`: where a \\row or the end of the input settles them, a last cell with no \\cell ends its paragraph.
    */
-  private settleMaybe(): boolean {
+  private settleMaybe(closing = false): boolean {
     const m = this.maybe;
     if (!m || this.note) return false;
     this.maybe = null;
     if (m.cells > 0 && this.rowEver) { this.rowDefined = true; return false; }
     // (the cells' text, in the order it was read, as the paragraphs it is)
-    // (a last cell with text and no \\cell ends its paragraph too, or it would run into the paragraph after it)
-    const raw: NonNullable<RtfReader['maybe']>['raw'] = [...m.raw, this.cell.runs.length ? { ...this.cell, tail: this.cellParaStyle() } : this.cell];
+    // (a last cell with text and no \\cell ends its paragraph too where a \\row or the end of the input follows it, or it would run into the paragraph after it; where other text goes on in it, it is the same paragraph)
+    const raw: NonNullable<RtfReader['maybe']>['raw'] = [...m.raw, closing && this.cell.runs.length ? { ...this.cell, tail: this.cellParaStyle() } : this.cell];
     this.row = [];
     this.cell = { runs: [], paras: [] };
     this.ps.intbl = undefined;
@@ -1184,7 +1186,7 @@ class RtfReader {
         this.endCell(); return;
       case 'row':
         // (cells read with no row set out that no \\trowd, or earlier row, makes a row: their paragraphs, and no row)
-        if (this.settleMaybe()) return;
+        if (this.settleMaybe(true)) return;
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
           if (this.note.box || this.note.hf) this.note.paras.push(this.paraStyle());
@@ -1659,6 +1661,9 @@ class RtfReader {
   /** Where the last look ahead for a \\trowd ended with none found (so a header that begins inside that stretch has none either). */
   private noRowIn: { from: number; to: number } | null = null;
 
+  /** What the look aheads may still go through in all. */
+  private lookWork: { left: number };
+
   /**
    * Whether a \\trowd comes before the group being read ends (a header's cells may be written before the row they are
    * in). \\binN data and nested destinations (a text box's table, \\*) are not looked into, as the reader itself skips
@@ -1668,33 +1673,9 @@ class RtfReader {
     const s = this.src;
     const at = this.noRowIn;
     if (at && this.i >= at.from && this.i < at.to) return false;
-    let depth = 0;
-    // (the depth of the destination being passed over, as a text box's, when inside one)
-    let skipAt = -1;
-    let j = this.i;
-    // bounded: j only goes forward, and a \\bin count past the end of the text ends the loop
-    for (; j < s.length; j++) {
-      const c = s[j];
-      if (c === '\\') {
-        const w = /^([a-zA-Z]+)(-?\d+)?/.exec(s.slice(j + 1, j + 40));
-        if (w && w[1] === 'bin' && w[2] !== undefined) {
-          // (\binN: N bytes of data follow, after one delimiting space, whatever they hold)
-          j += 1 + w[0].length;
-          if (s[j] === ' ') j++;
-          j += Math.max(0, Number(w[2])) - 1;
-          continue;
-        }
-        if (skipAt < 0 && w && w[1] === 'trowd' && w[2] === undefined) return true;
-        j++;
-      } else if (c === '{') {
-        depth++;
-        if (skipAt < 0 && (s.startsWith('\\*', j + 1) || s.startsWith('\\shp', j + 1) || s.startsWith('\\pict', j + 1))) skipAt = depth;
-      } else if (c === '}') {
-        if (skipAt === depth) skipAt = -1;
-        if (--depth < 0) break;
-      }
-    }
-    this.noRowIn = { from: this.i, to: Math.min(s.length, j) + 1 };
+    const r = rowAheadIn(s, this.i, this.lookWork);
+    if (r.found) return true;
+    this.noRowIn = { from: this.i, to: Math.min(s.length, r.end) + 1 };
     return false;
   }
 
@@ -1932,8 +1913,11 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   return out;
 }
 
+/** The lists made from one another by splitting at a deeper level, in the order they were made; `seq` counts the items written, and `low[l]` is the count at the last item above level l. */
+interface ListFamily { lists: ListInst[]; seq: number; low: number[] }
+
 /** A list being written: each separate list (numbering that goes on past nothing) has its own number in the list table. */
-interface ListInst { no: number; /** The lists made from one another by splitting at a deeper level (this one included), in the order they were made: an item carries on the nearest that holds its level, whichever it is after. */ family: ListInst[]; /** The level a list was split off at (an item above it is in an earlier list of its family). */ splitLevel?: number; kind: 'bullet' | 'number'; scheme?: string; levels: Map<number, { kind: 'bullet' | 'number'; bullet?: string; start: number }> }
+interface ListInst { no: number; /** Its family (this list included): an item carries on the nearest list of it that holds its level, whichever it is after. */ family: ListFamily; /** The count of its family's items at the last item it has at each level. */ seen: Map<number, number>; /** The level a list was split off at (an item above it is in an earlier list of its family). */ splitLevel?: number; kind: 'bullet' | 'number'; scheme?: string; levels: Map<number, { kind: 'bullet' | 'number'; bullet?: string; start: number }> }
 
 /** A text box's paragraphs start from this, not the document's Normal style: left, with no space round them. */
 const BOX_STYLE = { align: 'left' as Justify, spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, keepNext: false };
@@ -2127,9 +2111,11 @@ class RtfWriter {
   private listing(paras: ParaStyle[]): (p: number) => { no: number; marker: string | null } {
     const info = listInfo(paras);
     let cur: ListInst | null = null;
+    // (the kind and Start At of the last item at each level, as listInfo keeps them)
+    const kinds: (string | undefined)[] = [], ats: (number | undefined)[] = [];
     return (p) => {
       const ps = paras[p], m = info[p];
-      if (!ps.list) { cur = null; return { no: 0, marker: null }; }
+      if (!ps.list) { cur = null; kinds.length = 0; ats.length = 0; return { no: 0, marker: null }; }
       // (a line carried on in an item has no marker and no number of its own)
       if (m.marker === null) return { no: 0, marker: null };
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
@@ -2138,35 +2124,48 @@ class RtfWriter {
       // kind, or another bullet, or has a Start At of its own, is in a list of its own, split off at its level from the one before)
       // (an item above such a split carries on the list it was split from: 1, bullet, bullet, 2; 1, a, bullet, bullet, b, 2)
       const want = ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 && ps.startAt !== 1 ? Math.round(ps.startAt) : 1;
+      // (a nested item that starts the numbering again, by Restart Numbering or a Start At the item before it at its level doesn't share, as listInfo counts it:
+      // it is in a list of its own, as a level has one start in the list table)
+      const at = ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 ? ps.startAt : undefined;
+      const kind = ps.list === 'number' ? `n${ps.scheme ?? ''}${ps.numType ?? ''}` : 'b';
+      const restarts = level > 0 && ps.list === 'number' && kinds[level] === kind && (!!ps.restart || (at !== undefined && at !== ats[level]));
       const holds = (o: ListInst) => level >= (o.splitLevel ?? 0);
       const fitsIn = (o: ListInst) => {
-        const at = o.levels.get(level);
-        return level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? ''))) && !(ps.list === 'bullet' && at && at.bullet !== m.marker)
-          : !at || (at.kind === ps.list && (ps.list !== 'bullet' || at.bullet === m.marker) && !(ps.list === 'number' && ps.startAt !== undefined && at.start !== want));
+        const had = o.levels.get(level);
+        return level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? ''))) && !(ps.list === 'bullet' && had && had.bullet !== m.marker)
+          : !had || (had.kind === ps.list && (ps.list !== 'bullet' || had.bullet === m.marker) && !restarts && !(ps.list === 'number' && ps.startAt !== undefined && had.start !== want));
       };
       // (the list the item is in: the one before if it fits there; else the nearest of its family that has this level and fits, as 1, bullet, a, bullet, b
-      // goes back to the list of a; else, if the one before has no room for this level, the nearest that has)
+      // goes back to the list of a, but not after an item above this level, which starts the level again: 1, bullet, a, 2, a is a new list; else, if the
+      // one before has no room for this level, the nearest that has)
       let found: ListInst | undefined = cur && holds(cur) && fitsIn(cur) ? cur : undefined;
       if (cur && !found) {
-        const fam = cur.family;
+        const fam = cur.family.lists;
         // (the last 64 lists of a family and its first are looked at, so a document of many splits costs no more for each item)
         const near = (ok: (o: ListInst) => boolean): ListInst | undefined => {
           // bounded: at most 64 lists
           for (let k = fam.length - 1; k >= Math.max(0, fam.length - 64); k--) if (ok(fam[k])) return fam[k];
           return fam.length > 64 && ok(fam[0]) ? fam[0] : undefined;
         };
-        found = near((o) => holds(o) && (level === 0 || o.levels.has(level)) && fitsIn(o));
-        if (!found && !holds(cur)) found = near((o) => holds(o) && fitsIn(o));
+        const low = cur.family.low[level] ?? -1;
+        found = near((o) => holds(o) && (level === 0 || (o.levels.has(level) && (o.seen.get(level) ?? -1) > low)) && fitsIn(o));
+        if (!found && !holds(cur)) found = near((o) => holds(o) && fitsIn(o) && !(o.levels.has(level) && level > 0));
       }
       if (found) cur = found;
       else {
         const from = level > 0 && cur ? cur : undefined;
-        const made: ListInst = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map(), family: from ? from.family : [], splitLevel: from ? level : undefined };
-        made.family.push(made);
+        const made: ListInst = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map(), family: from ? from.family : { lists: [], seq: 0, low: [] }, seen: new Map(), splitLevel: from ? level : undefined };
+        made.family.lists.push(made);
         cur = made;
         this.lists.push(cur);
       }
       if (!cur.levels.has(level)) cur.levels.set(level, { kind: ps.list, bullet: ps.list === 'bullet' ? m.marker : undefined, start: want });
+      // (what the family has had since: this item is above every deeper level, and is the last at its own in this list)
+      const fam = cur.family;
+      fam.seq++;
+      for (let l = level + 1; l <= 8; l++) fam.low[l] = fam.seq;
+      cur.seen.set(level, fam.seq);
+      kinds[level] = kind; ats[level] = ps.startAt; kinds.length = level + 1; ats.length = level + 1;
       return { no: cur.no, marker: m.marker };
     };
   }

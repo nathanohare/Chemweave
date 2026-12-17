@@ -46,6 +46,7 @@ export { parseLength, showLength };
 export { DOC_BOXES, docBoxPrefs, parseDocPins, type DocBoxKey } from './mode-prefs';
 import { DOC_BOXES, docBoxPrefs, type DocBoxKey } from './mode-prefs';
 import { scrollToItem } from './motion';
+import { pictureScale } from '../document/picture-scale';
 const BOX_TITLES: Record<DocBoxKey, string> = { para: 'Paragraph', style: 'Style', page: 'Page Setup', hf: 'Header, Footer and Page Numbers' };
 
 export class DocPanel {
@@ -497,7 +498,7 @@ export class DocPanel {
       const o = t.objects[id];
       const lay = f.layout();
       const sz = lay.sizes.get(id);
-      const scale = o && (o.kind === 'drawing' || o.kind === 'picture') ? o.scale ?? 1 : 1;
+      const scale = o && (o.kind === 'drawing' || o.kind === 'picture') ? pictureScale(o.scale) : 1;
       const isBox = o?.kind === 'textbox';
       const fl = floatOf(o);
       const show = (key: string, on: boolean) => { const el = this.fields.get(key); const row = el?.closest('label'); if (row) row.style.display = on ? '' : 'none'; };

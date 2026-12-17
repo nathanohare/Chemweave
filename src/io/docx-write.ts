@@ -13,7 +13,7 @@
 // is Word's TOC field for a caption label (\c "Figure").
 
 import { chartPictureNow } from '../render/chart-box-paint';
-import { bookmarksOf } from '../document/bookmarks';
+import { bookmarksOf, captionRefName } from '../document/bookmarks';
 import { allHf, hfFieldText, numbersFor, pageTotalOf, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
@@ -524,14 +524,9 @@ class DocxWriter {
     // (those on paragraphs in table cells and text boxes too: they are written as bookmarks as well)
     const kept = new Set<string>();
     for (const b of bookmarksOf(t)) kept.add(b.name.toLowerCase());
-    const refName = (id: number): string => {
-      let name = `_Ref${100000000 + id}`;
-      for (let k = 1; kept.has(name.toLowerCase()); k++) name = `_Ref${k}${100000000 + id}`;
-      return name;
-    };
     for (const o of Object.values(t.objects)) {
       // (a target already named is not searched for again: a file with many references to one caption costs one search)
-      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, refName(o.target));
+      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, captionRefName(o.target, kept));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
     // (kept even when empty while citations are in the text, so they open again as citations)
@@ -545,7 +540,7 @@ class DocxWriter {
     for (const id of compoundSeqs(t)) {
       const o = t.objects[id];
       if (o?.kind !== 'seq' || !o.si || !Object.keys(o.si).length) continue;
-      const name = this.bookmarks.get(id) ?? refName(id);
+      const name = this.bookmarks.get(id) ?? captionRefName(id, kept);
       this.bookmarks.set(id, name);
       (this.model.siLinks ??= {})[name] = o.si;
     }

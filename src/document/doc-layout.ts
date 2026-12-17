@@ -430,7 +430,7 @@ export class DocLayouter {
     const N = cx?.N ?? t.styles.Normal ?? styleOf(t, {});
     const inline = (id: number): InlineBox | null => {
       const o = t.objects[id];
-      const k = o && (o.kind === 'drawing' || o.kind === 'picture') ? o.scale ?? 1 : 1;
+      const k = o && (o.kind === 'drawing' || o.kind === 'picture') ? pictureScale(o.scale) : 1;
       const own = o?.kind === 'drawing' ? drawingOwnSize(o, () => this.deps.drawingSize(o.contents, t.drawingStyle)) : o?.kind === 'picture' ? { w: o.w, h: o.h } : null;
       if (own) {
         const [l, tp, r, b] = lookExtent(lookOf(o));
@@ -1162,7 +1162,7 @@ export class DocLayouter {
     const box = { x1: 0, y1: 0, x2: maxW, y2: last.top + last.h };
     const g0 = geoms[0];
     const textLayout: TextLayout = { lines, boxWidth: g0.textW, box, length: text.length, measure: this.deps.measure };
-    const hfs = this.hfBodies(t, pages, sizes, inline, objKey, N, extentOf, lines, maths);
+    const hfs = this.hfBodies(t, pages, sizes, inline, objKey, N, extentOf, lines, maths, fields);
     const changeBars = colours ? this.changeBars(t, lines, pages) : [];
     stackFloats(objects, t);
     return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
@@ -1174,13 +1174,15 @@ export class DocLayouter {
    * distance from the bottom, between the margins. Tables in them are placed row by row, and
    * pictures where their lines (or cells) put them.
    */
-  private hfBodies(t: DocText, pages: PageBox[], sizes: Map<number, { w: number; h: number }>, inline: (id: number, room: number) => InlineBox | null, objKey: (id: number) => string, N: NamedStyle, extentOf: (id: number) => number[], lines: LaidLine[], maths: Map<number, PlacedMath>): PlacedHf[] {
+  private hfBodies(t: DocText, pages: PageBox[], sizes: Map<number, { w: number; h: number }>, inline: (id: number, room: number) => InlineBox | null, objKey: (id: number) => string, N: NamedStyle, extentOf: (id: number) => number[], lines: LaidLine[], maths: Map<number, PlacedMath>, bodyFields: Map<number, string>): PlacedHf[] {
     const out: PlacedHf[] = [];
     if (!pages.some((p) => p.hf.bodies)) return out;
     // (the bookmarks and paragraph texts fields look up, found once for all the pages)
     const fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
     // a bookmark's page as the text's own fields have it (settled by layout's passes)
     const pageOfPara = (p: number) => this.tocPages[p] ?? '';
+    // (the words of a bookmarked paragraph as the view shows them: without the text it leaves out, with what the objects in it show)
+    const gone = hasChangesAnywhere(t) ? (r: TextRun) => goneInView(r, this.review) : undefined;
     for (const pg of pages) {
       const bodies = pg.hf.bodies;
       if (!bodies) continue;
@@ -1194,7 +1196,7 @@ export class DocLayouter {
         const shown = new Map<number, string>();
         const fieldShown = (id: number, o: FieldObj): string => {
           let s = shown.get(id);
-          if (s === undefined) { s = hfFieldText(o, t, num, pages.length, pageOfPara, fieldCache, lines[pg.first]?.para ?? 0); shown.set(id, s); }
+          if (s === undefined) { s = hfFieldText(o, t, num, pages.length, pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
           return s;
         };
         const own = (id: number, room: number): InlineBox | null => {

@@ -1566,7 +1566,8 @@ class Reader {
           // (a value that is not there, or no length, is none: it does not stop the other one being used)
           const pt = (e: Element | null, a: string) => { const n = e?.getAttribute(a) == null ? NaN : fromEmu(e.getAttribute(a)); return Number.isFinite(n) ? n : null; };
           const cx0 = pt(chOff, 'x') ?? pt(off, 'x') ?? 0, cy0 = pt(chOff, 'y') ?? pt(off, 'y') ?? 0;
-          const o = apply(t, pt(off, 'x') ?? cx0, pt(off, 'y') ?? cy0);
+          // (no place of its own, and no children's place: at its parent's corner, where its children's space starts)
+          const o = apply(t, pt(off, 'x') ?? pt(chOff, 'x') ?? t.cx0 ?? 0, pt(off, 'y') ?? pt(chOff, 'y') ?? t.cy0 ?? 0);
           inner = { sx, sy, tx: o.x - sx * cx0, ty: o.y - sy * cy0, cx0, cy0 };
         }
         let gb = boxOf(x, t);

@@ -43,7 +43,7 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
         const parts = r.text.split('\n');
         // (text a markup view leaves out, as deleted text in No Markup, is not part of the words; its paragraph breaks still count)
         texts[texts.length - 1] += gone?.(r) ? '' : parts[0];
-        for (let i = 1; i < parts.length; i++) texts.push(parts[i]);
+        for (let i = 1; i < parts.length; i++) texts.push(gone?.(r) ? '' : parts[i]);
       }
       return texts;
     };
