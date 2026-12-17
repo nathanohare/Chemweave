@@ -137,7 +137,7 @@ interface Scanned {
  *  "δC, 100.6 MHz, 170.5", is part of it), the first shift-like token, a run of bare numbers ("170, 128, 21"), the end
  *  of a sentence, a line or a part ";", or, after the label, the first colon that does not follow the label at once
  *  ("13C NMR: 100.6 MHz, acetone, δ …" goes on past "NMR:"). */
-function scan(text: string): Scanned {
+function scanOnce(text: string): Scanned {
   const label = text.search(/NMR/i);
   let from = 0;
   if (label >= 0) {
@@ -215,6 +215,17 @@ function scan(text: string): Scanned {
   }
   const n = text.length;
   return { ...out, end: out.end < 0 ? n : out.end, shift: out.shift < 0 ? n : out.shift };
+}
+
+// (each report is read by several checks in turn: the last few texts' scans are kept, as they cost a pass each)
+const scanned = new Map<string, Scanned>();
+function scan(text: string): Scanned {
+  let out = scanned.get(text);
+  if (out) return out;
+  out = scanOnce(text);
+  if (scanned.size >= 64) scanned.delete(scanned.keys().next().value!);
+  scanned.set(text, out);
+  return out;
 }
 
 /** Where the preamble of a report (its label, header and solvent) ends: see `scan`; the text's length when nothing ends it. */
