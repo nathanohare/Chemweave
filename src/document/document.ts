@@ -1436,7 +1436,7 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts(t)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props };
+    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props, gone, shown };
     const cache = {};
     for (const id of order) {
       const o = t.objects[id];
