@@ -18,11 +18,18 @@ export function innerObjects(o: DocObject | undefined): number[] {
   return [];
 }
 
+/** What an object adds to the words of a paragraph it is in: the text a caption number, cross-reference, form field or citation shows; nothing for any other. */
+export function shownInText(o: DocObject | undefined, shown: string | undefined): string {
+  if (!shown || (o?.kind !== 'seq' && o?.kind !== 'ref' && o?.kind !== 'form' && o?.kind !== 'cite')) return '';
+  // (a caption number shown as nothing is one invisible character, which is no word)
+  return shown.split('\u200b').join('');
+}
+
 /** A bookmark on a paragraph inside an object, with the paragraph it is shown at (the one holding the outermost object) and that paragraph's words. */
 export interface InnerMark { name: string; para: number; text: string }
 
-/** The bookmarks on paragraphs in table cells, text boxes and notes (also inside each other), in the order of the text. */
-export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObject> }): InnerMark[] {
+/** The bookmarks on paragraphs in table cells, text boxes and notes (also inside each other), in the order of the text. `gone` leaves out of their words the text a view doesn't show, and `shown` is what the objects in them show (a caption number's, a reference's). */
+export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObject> }, gone?: (r: TextRun) => boolean, shown?: Map<number, string>): InnerMark[] {
   const out: InnerMark[] = [];
   const seen = new Set<number>();
   const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number) => {
@@ -32,9 +39,10 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
       if (texts) return texts;
       texts = [''];
       for (const r of runs) {
-        if (r.obj !== undefined) continue;
+        if (r.obj !== undefined) { if (!gone?.(r)) texts[texts.length - 1] += shownInText(t.objects[r.obj], shown?.get(r.obj)); continue; }
         const parts = r.text.split('\n');
-        texts[texts.length - 1] += parts[0];
+        // (text a markup view leaves out, as deleted text in No Markup, is not part of the words; its paragraph breaks still count)
+        texts[texts.length - 1] += gone?.(r) ? '' : parts[0];
         for (let i = 1; i < parts.length; i++) texts.push(parts[i]);
       }
       return texts;

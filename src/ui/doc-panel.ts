@@ -193,7 +193,7 @@ export class DocPanel {
       const id = this.host.picked();
       const n = Number(v.replace('%', ''));
       // (not a number, or too large to be one, isn't taken; below 5%, the least dragging its handles gives, is 5%)
-      if (id !== null && Number.isFinite(n) && n > 0) this.host.setScale(id, Math.max(5, n) / 100);
+      if (id !== null && Number.isFinite(n) && n > 0) this.host.setScale(id, Math.min(10000, Math.max(5, n)) / 100);
     }), 'Its own size is 100%. A figure wider than the space between the margins is made to fit.');
     this.row(s, 'Width (in)', this.input('fig-width', (v) => {
       const id = this.host.picked();

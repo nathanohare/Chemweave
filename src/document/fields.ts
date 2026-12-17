@@ -7,7 +7,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import type { DocObject } from './document';
-import { innerMarks } from './inner-objects';
+import { innerMarks, shownInText } from './inner-objects';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -135,6 +135,10 @@ export interface FieldDoc {
   /** The text's objects: table cells, text boxes and notes are searched for bookmarks (a REF or PAGEREF to one finds it at its object). */
   objects?: Record<number, DocObject>;
   props?: DocProps;
+  /** Text a markup view leaves out (deleted text in No Markup): not part of a REF's words. */
+  gone?: (r: TextRun) => boolean;
+  /** What the caption numbers, cross-references, form fields and citations show (by object id): part of a REF's words. */
+  shown?: Map<number, string>;
 }
 
 /** The paragraph each bookmark is on (lower-case names); one on a paragraph in a table's cell, a text box or a note (even in a table in one) is at the paragraph of the outermost one. */
@@ -148,14 +152,14 @@ function marksOf(t: FieldDoc, cells?: Map<string, string>): Map<string, number> 
   };
   t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, i); });
   // (one in a table's cell, a text box or a note: the same walk, in the same order, as a link's)
-  if (t.objects) for (const m of innerMarks({ runs: t.runs, objects: t.objects })) add(m.name, m.para, m.text);
+  if (t.objects) for (const m of innerMarks({ runs: t.runs, objects: t.objects }, t.gone, t.shown)) add(m.name, m.para, m.text);
   return out;
 }
 
 /** Where each paragraph starts in the text, for finding a paragraph's words. */
-function paraTexts(runs: TextRun[]): string[] {
+function paraTexts(runs: TextRun[], gone?: (r: TextRun) => boolean, objects?: Record<number, DocObject>, shown?: Map<number, string>): string[] {
   let text = '';
-  for (const r of runs) text += r.obj !== undefined ? '' : r.text;
+  for (const r of runs) text += r.obj !== undefined ? (gone?.(r) ? '' : shownInText(objects?.[r.obj], shown?.get(r.obj))) : gone?.(r) ? r.text.replace(/[^\n]/g, '') : r.text;
   return text.split('\n');
 }
 
@@ -193,7 +197,7 @@ export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: nu
   // (a bookmark in a table's cell: that cell paragraph's words, not the table's paragraph's)
   const inCell = cells.get(o.target!.toLowerCase());
   if (inCell !== undefined) return inCell.trim();
-  const texts = cache ? (cache.texts ??= paraTexts(t.runs)) : paraTexts(t.runs);
+  const texts = cache ? (cache.texts ??= paraTexts(t.runs, t.gone, t.objects, t.shown)) : paraTexts(t.runs, t.gone, t.objects, t.shown);
   return (texts[at] ?? '').trim();
 }
 

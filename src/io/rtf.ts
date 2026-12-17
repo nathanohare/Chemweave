@@ -146,6 +146,8 @@ interface NoteState {
   hf?: HfKey; marks?: string[];
   /** A header or footer with a \\trowd of its own further on: its \\intbl paragraphs before the row are its cells. */
   rowAhead?: boolean;
+  /** The index and authority entries read in the body's paragraph before a header or footer began: they stay the body's. */
+  heldMarks?: { xe: IndexMark[]; ta: AuthorityMark[] };
   /** The body's rows as they were where the note began: a table in a note is the note's, and the body's go on as they were. */
   body?: { rowDefined: boolean; rowEver: boolean; maybe: RtfReader['maybe']; held: ParaStyle[]; cellx: number[]; cellMerge: RtfReader['cellMerge']; nextMerge: RtfReader['nextMerge'] };
 }
@@ -855,7 +857,8 @@ class RtfReader {
     this.maybe = null;
     if (m.cells > 0 && this.rowEver) { this.rowDefined = true; return false; }
     // (the cells' text, in the order it was read, as the paragraphs it is)
-    const raw: NonNullable<RtfReader['maybe']>['raw'] = [...m.raw, this.cell];
+    // (a last cell with text and no \\cell ends its paragraph too, or it would run into the paragraph after it)
+    const raw: NonNullable<RtfReader['maybe']>['raw'] = [...m.raw, this.cell.runs.length ? { ...this.cell, tail: this.cellParaStyle() } : this.cell];
     this.row = [];
     this.cell = { runs: [], paras: [] };
     this.ps.intbl = undefined;
@@ -999,7 +1002,8 @@ class RtfReader {
         if (this.note || this.ps.intbl || this.sec.hfs.has(key)) { st.dest = 'skip'; return; }
         // (a table of the body's before it ends there: a table in the header is the header's)
         this.flushTable();
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], hf: key, marks: this.marks, body: this.leaveBody(), ...(this.rowAheadInGroup() ? { rowAhead: true } : {}) });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], hf: key, marks: this.marks, body: this.leaveBody(), heldMarks: { xe: this.xe, ta: this.ta }, ...(this.rowAheadInGroup() ? { rowAhead: true } : {}) });
+        this.xe = []; this.ta = [];
         // (a header's table is set out by its own \\trowd, not by the body's)
         this.rowDefined = false;
         this.ps = {};
@@ -1466,6 +1470,7 @@ class RtfReader {
     this.ps.intbl = undefined;
     const n = this.notes.pop()!;
     this.returnBody(n);
+    if (n.heldMarks) { this.xe = n.heldMarks.xe; this.ta = n.heldMarks.ta; }
     let runs = rt.normalizeRuns(n.runs);
     const text = rt.plainText(runs);
     const paras = [...n.paras];
@@ -1651,18 +1656,45 @@ class RtfReader {
     this.intblAt.length = 0;
   }
 
-  /** Whether a \\trowd comes before the group being read ends (a header's cells may be written before the row they are in). */
+  /** Where the last look ahead for a \\trowd ended with none found (so a header that begins inside that stretch has none either). */
+  private noRowIn: { from: number; to: number } | null = null;
+
+  /**
+   * Whether a \\trowd comes before the group being read ends (a header's cells may be written before the row they are
+   * in). \\binN data and nested destinations (a text box's table, \\*) are not looked into, as the reader itself skips
+   * them, and a stretch already looked over with none found is not looked over again.
+   */
   private rowAheadInGroup(): boolean {
     const s = this.src;
+    const at = this.noRowIn;
+    if (at && this.i >= at.from && this.i < at.to) return false;
     let depth = 0;
-    for (let j = this.i; j < s.length; j++) {
+    // (the depth of the destination being passed over, as a text box's, when inside one)
+    let skipAt = -1;
+    let j = this.i;
+    // bounded: j only goes forward, and a \\bin count past the end of the text ends the loop
+    for (; j < s.length; j++) {
       const c = s[j];
       if (c === '\\') {
-        if (s.startsWith('trowd', j + 1) && !/[a-zA-Z]/.test(s[j + 6] ?? '')) return true;
+        const w = /^([a-zA-Z]+)(-?\d+)?/.exec(s.slice(j + 1, j + 40));
+        if (w && w[1] === 'bin' && w[2] !== undefined) {
+          // (\binN: N bytes of data follow, after one delimiting space, whatever they hold)
+          j += 1 + w[0].length;
+          if (s[j] === ' ') j++;
+          j += Math.max(0, Number(w[2])) - 1;
+          continue;
+        }
+        if (skipAt < 0 && w && w[1] === 'trowd' && w[2] === undefined) return true;
         j++;
-      } else if (c === '{') depth++;
-      else if (c === '}' && --depth < 0) return false;
+      } else if (c === '{') {
+        depth++;
+        if (skipAt < 0 && (s.startsWith('\\*', j + 1) || s.startsWith('\\shp', j + 1) || s.startsWith('\\pict', j + 1))) skipAt = depth;
+      } else if (c === '}') {
+        if (skipAt === depth) skipAt = -1;
+        if (--depth < 0) break;
+      }
     }
+    this.noRowIn = { from: this.i, to: Math.min(s.length, j) + 1 };
     return false;
   }
 
@@ -1901,7 +1933,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
 }
 
 /** A list being written: each separate list (numbering that goes on past nothing) has its own number in the list table. */
-interface ListInst { no: number; /** The list a nested item of another kind was split from, which the next item at a level above the split carries on, and the level it was split at. */ outer?: ListInst; splitLevel?: number; kind: 'bullet' | 'number'; scheme?: string; levels: Map<number, { kind: 'bullet' | 'number'; bullet?: string; start: number }> }
+interface ListInst { no: number; /** The lists made from one another by splitting at a deeper level (this one included), in the order they were made: an item carries on the nearest that holds its level, whichever it is after. */ family: ListInst[]; /** The level a list was split off at (an item above it is in an earlier list of its family). */ splitLevel?: number; kind: 'bullet' | 'number'; scheme?: string; levels: Map<number, { kind: 'bullet' | 'number'; bullet?: string; start: number }> }
 
 /** A text box's paragraphs start from this, not the document's Normal style: left, with no space round them. */
 const BOX_STYLE = { align: 'left' as Justify, spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, keepNext: false };
@@ -1977,9 +2009,15 @@ class RtfWriter {
   /** How many pages the text has as laid out: what a header's or footer's NUMPAGES field shows (1 when not laid out). */
   private pageTotal = 1;
 
+  /** The page each paragraph is on as laid out here (what a PAGEREF shows in the saved file); none when not laid out. */
+  private get pageOf(): ((p: number) => string) | undefined {
+    const pages = this.deps.pages;
+    return pages ? (p) => pages[p] ?? '' : undefined;
+  }
+
   constructor(private t: DocText, private deps: RtfDeps) {
     this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
-    this.fields = fieldTexts(t, undefined, this.pageTotal, undefined, this.seqCounts);
+    this.fields = fieldTexts(t, this.pageOf, this.pageTotal, undefined, this.seqCounts);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
@@ -1988,13 +2026,15 @@ class RtfWriter {
     }
     // (a link to a heading by its paragraph, as the link window picks one: to the same bookmark)
     for (const r of flatRuns(t)) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
-    for (const b of Object.values(t.hf.bodies ?? {})) for (const r of b?.runs ?? []) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
+    // (the headers and footers of the later sections too, each section's own)
+    const sectionHfs = [t.hf, ...t.paras.flatMap((ps) => (ps?.section?.hf ? [ps.section.hf] : []))];
+    for (const h of sectionHfs) for (const b of Object.values(h.bodies ?? {})) for (const r of b?.runs ?? []) { const p = headingLinkPara(r.link); if (p >= 0) this.tocTargets.add(p); }
     for (const p of this.tocTargets) this.freshMarks.add(tocMark(p));
     // (the bookmarks links here go to by name: a contents' old _Toc one that none goes to is left out, as docx-read's keepUsedMarks)
     const note = (runs: TextRun[]) => { for (const r of runs) if (r.link?.startsWith('#')) this.usedMarks.add(r.link.slice(1).toLowerCase()); };
     note(flatRuns(t));
     for (const o of Object.values(t.objects)) if (o.kind === 'field' && o.target) this.usedMarks.add(o.target.toLowerCase());
-    for (const b of Object.values(t.hf.bodies ?? {})) note(b?.runs ?? []);
+    for (const h of sectionHfs) for (const b of Object.values(h.bodies ?? {})) note(b?.runs ?? []);
   }
 
   /**
@@ -2094,25 +2134,39 @@ class RtfWriter {
       if (m.marker === null) return { no: 0, marker: null };
       const level = Math.max(0, Math.min(8, ps.level ?? 0));
       const scheme = ps.list === 'number' ? ps.scheme ?? '' : undefined;
-      // (an item at a level above such a split carries on the list it was split from: 1, bullet, bullet, 2; 1, a, bullet, bullet, b, 2)
-      // (a list split more than once: the nearest list it was split from that holds this level and fits)
+      // (a level has one kind of item, one bullet and one start in the list table, which every item at it shows: an item that is another
+      // kind, or another bullet, or has a Start At of its own, is in a list of its own, split off at its level from the one before)
+      // (an item above such a split carries on the list it was split from: 1, bullet, bullet, 2; 1, a, bullet, bullet, b, 2)
+      const want = ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 && ps.startAt !== 1 ? Math.round(ps.startAt) : 1;
+      const holds = (o: ListInst) => level >= (o.splitLevel ?? 0);
       const fitsIn = (o: ListInst) => {
         const at = o.levels.get(level);
-        return level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? '')))
-          : !at || (at.kind === ps.list && (ps.list !== 'bullet' || at.bullet === m.marker));
+        return level === 0 ? o.kind === ps.list && !(ps.list === 'number' && (m.start || scheme !== (o.scheme ?? ''))) && !(ps.list === 'bullet' && at && at.bullet !== m.marker)
+          : !at || (at.kind === ps.list && (ps.list !== 'bullet' || at.bullet === m.marker) && !(ps.list === 'number' && ps.startAt !== undefined && at.start !== want));
       };
-      for (let c = cur; c?.outer && level < (c.splitLevel ?? 0); c = c.outer) {
-        if (level >= (c.outer.splitLevel ?? 0) && fitsIn(c.outer)) { cur = c.outer; break; }
+      // (the list the item is in: the one before if it fits there; else the nearest of its family that has this level and fits, as 1, bullet, a, bullet, b
+      // goes back to the list of a; else, if the one before has no room for this level, the nearest that has)
+      let found: ListInst | undefined = cur && holds(cur) && fitsIn(cur) ? cur : undefined;
+      if (cur && !found) {
+        const fam = cur.family;
+        // (the last 64 lists of a family and its first are looked at, so a document of many splits costs no more for each item)
+        const near = (ok: (o: ListInst) => boolean): ListInst | undefined => {
+          // bounded: at most 64 lists
+          for (let k = fam.length - 1; k >= Math.max(0, fam.length - 64); k--) if (ok(fam[k])) return fam[k];
+          return fam.length > 64 && ok(fam[0]) ? fam[0] : undefined;
+        };
+        found = near((o) => holds(o) && (level === 0 || o.levels.has(level)) && fitsIn(o));
+        if (!found && !holds(cur)) found = near((o) => holds(o) && fitsIn(o));
       }
-      // (a level has one kind of item, and one bullet, in the list table, which every item at it shows: another kind or bullet starts a list of its own)
-      const at = cur?.levels.get(level);
-      const other = !!cur && !!at && (at.kind !== ps.list || (ps.list === 'bullet' && at.bullet !== m.marker));
-      if (!cur || other || (level === 0 && (cur.kind !== ps.list || (ps.list === 'number' && (m.start || scheme !== (cur.scheme ?? '')))))) {
-        const from = other && level > 0 && cur ? cur : undefined;
-        cur = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map(), outer: from, splitLevel: from ? level : undefined };
+      if (found) cur = found;
+      else {
+        const from = level > 0 && cur ? cur : undefined;
+        const made: ListInst = { no: this.lists.length + 1, kind: ps.list, scheme: scheme || undefined, levels: new Map(), family: from ? from.family : [], splitLevel: from ? level : undefined };
+        made.family.push(made);
+        cur = made;
         this.lists.push(cur);
       }
-      if (!cur.levels.has(level)) cur.levels.set(level, { kind: ps.list, bullet: ps.list === 'bullet' ? m.marker : undefined, start: ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 && ps.startAt !== 1 ? Math.round(ps.startAt) : 1 });
+      if (!cur.levels.has(level)) cur.levels.set(level, { kind: ps.list, bullet: ps.list === 'bullet' ? m.marker : undefined, start: want });
       return { no: cur.no, marker: m.marker };
     };
   }
@@ -2336,7 +2390,7 @@ class RtfWriter {
     }
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)
-    if (o.kind === 'field') return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', 1, undefined, this.fieldCache) });
+    if (o.kind === 'field') return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) });
     // a bibliography: each entry on a line of its own (a plain newline is nothing in RTF), its number or label before it, its text as the style prints it
     if (o.kind === 'bib') {
       const base: TextRun = { ...r, obj: undefined, link: undefined };
@@ -2370,7 +2424,7 @@ class RtfWriter {
     if (o.kind === 'picture') {
       // (a chart's picture drawn from its data now: the one kept with it is old once the chart was changed another way)
       // (drawn at the size it is placed at, so its text is the size it is shown; its pixel size is its own)
-      const pw = o.w * (o.scale ?? 1), ph = o.h * (o.scale ?? 1);
+      const pw = o.w * pictureScale(o.scale), ph = o.h * pictureScale(o.scale);
       const fresh = o.chart ? chartPictureNow(o.chart, pw, ph, o.src) : null;
       const got = await shownSrc(fresh !== null ? { ...o, src: fresh } : o, this.deps);
       let px = got?.worked ? undefined : o.px;

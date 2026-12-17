@@ -307,7 +307,8 @@ class LentNow extends Error {}
  * with one period each and a space between: "Saved Paper.docx. A picture…", "Saved Paper.rtf (as RTF: …). A picture…".
  */
 export function saveNoteWith(base: string, notes: string[]): string {
-  const said = notes.map((n) => n.trim()).filter(Boolean).map((n) => (/[.!?]$/.test(n) ? n : `${n}.`));
+  // (each starts a sentence, so a writer's note that starts in lower case, "written as V3000…", is capitalized)
+  const said = notes.map((n) => n.trim()).filter(Boolean).map((n) => (/[.!?]$/.test(n) ? n : `${n}.`)).map((n) => n[0].toUpperCase() + n.slice(1));
   if (!said.length) return base;
   return `${/[.!?]$/.test(base) ? base : `${base}.`} ${said.join(' ')}`;
 }

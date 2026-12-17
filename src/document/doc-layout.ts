@@ -18,12 +18,13 @@ import { fitParas, laidParas, listMarkers, paraCount, paragraphMarks, splitParag
 import { isCovered, rowSpanOf, spanOf } from '../table';
 import * as rt from '../richtext';
 import type { Float, PageBorder } from './document';
+import { pictureScale } from './picture-scale';
 import { defaultTabOf, drawingOwnSize, nestedTables, BOX_PAD, LINE_NUMBER_GAP, OBJECT_CHAR, columnsOf, fieldTexts, floatOf, floatGaps, lookExtent, lookOf, noteStyle, objectsInText, styleOf, numberStyle, FORM_SHADE, type DocObject, type DocText, type HeaderFooter, type HfKey, type NamedStyle, type PageSetup, type WrapKind } from './document';
 import { pageNumText, samePaper, sectionOfParas, sectionsOf } from './sections';
 import { bibliography, type BibEntry } from './references';
 import { emptyTof, tocEntries, tocLevelStyle, tocLines, tofEntries, type TocEntry } from './toc';
 import { EMPTY_INDEX, emptyToa, indexItems, listLines, toaItems, type ListItem } from './index-toa';
-import { ALL_MARKUP, authorColours, changesIn, goneInView, hasChanges, showChanges, type ReviewView } from './revisions';
+import { ALL_MARKUP, authorColours, changesIn, goneInView, hasChanges, hasChangesAnywhere, showChanges, type ReviewView } from './revisions';
 import { layoutMath, type MathBox } from './math';
 import { needsPages } from './fields';
 import { borderRoom, paraFrames, type ParaFrame, type ParaSpan } from './para-borders';
@@ -302,9 +303,9 @@ export function pageNumber(hf: HeaderFooter, index: number): string {
 }
 
 /** The size a figure or picture is shown at: its own size (times its scale), made smaller to fit the width between the margins. */
-export function shownSize(own: { w: number; h: number }, scale: number, textW: number): { w: number; h: number } {
-  // (a scale that is no number above zero, as a damaged file may give, is none)
-  const k = Number.isFinite(scale) && scale > 0 ? scale : 1;
+export function shownSize(own: { w: number; h: number }, scale: number | undefined, textW: number): { w: number; h: number } {
+  // (a scale that is no number above zero, as a damaged file may give, is none; one out of range is the nearest end of it)
+  const k = pictureScale(scale);
   let w = own.w * k, h = own.h * k;
   if (w > textW && w > 0) { h *= textW / w; w = textW; }
   return { w, h };
@@ -493,7 +494,7 @@ export class DocLayouter {
     const n = paraCount(text);
     const paras = laidParas(fitParas(t.paras, n));
     const markers = listMarkers(paras);
-    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, hasChanges(t.runs) ? (r) => goneInView(r, this.review) : undefined);
+    const fields = fieldTexts(t, (p) => this.tocPages[p] ?? '', this.pageCount, hasChangesAnywhere(t) ? (r) => goneInView(r, this.review) : undefined);
     const hyph = hyphenation(t.hyphen);
     const paraRuns = splitParagraphs(t.runs);
     const marks = paragraphMarks(t.runs);
