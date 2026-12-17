@@ -3030,6 +3030,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // (a picture placed in a cell there goes with the cell)
         const there = pointers.get(after);
         if (there) { pointers.set(sheet, there); pointers.delete(after); }
+        // (and the values Excel saved for its formulas, which are kept with them)
+        const values = formulaValues.get(after);
+        if (values) { formulaValues.set(sheet, values); formulaValues.delete(after); }
         for (const [k, n] of notes) sheet.setNote(rowOf(k), colOf(k), n);
         const what = [
           ...(changed ? [`${changed} cell${changed > 1 ? 's' : ''} added or changed`] : []),

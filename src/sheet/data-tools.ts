@@ -1226,7 +1226,7 @@ export function applyAdvancedFilter(s: Sheet, f: AdvancedFilter): { shown: numbe
       const c: Cell | undefined = s.cell(from, col);
       const input = s.effectiveInput(from, col);
       const value = input?.startsWith('=') || (input === undefined && s.spillOwner.has(keyOf(from, col))) ? valueInput(s.value(from, col)) : input;
-      line.push({ input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link });
+      line.push({ input: value || undefined, structure: c?.structure, style: s.styleAt(from, col), link: c?.link, ...(c?.rich && input === c.input ? { rich: { ...c.rich } } : {}) });
     }
     return line;
   };

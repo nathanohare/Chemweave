@@ -39,10 +39,13 @@ function hash(text: string, h = 0x811c9dc5): number {
 const valueText = (v: Value): string =>
   v === null ? '' : isError(v) ? `e${v.code}` : typeof v === 'string' ? `s${v}` : typeof v === 'boolean' ? `b${v}` : `n${v}`;
 
-/** What the workbook's defined names stand for, as one number: a name given another meaning (a constant too) changes it. */
+/** What a defined name stands for, as one number: a name given another meaning (a constant too) changes it. */
+const nameSig = (n: { name: string; sheet?: { uid: unknown } | null; formula: string }): number => hash(`${n.name.toLowerCase()}|${n.sheet ? String(n.sheet.uid) : ''}|${n.formula}`);
+
+/** What all the workbook's defined names stand for, as one number. */
 function namesSig(book: Workbook): number {
   let h = 0;
-  for (const n of book.names) h = (h + hash(`${n.name.toLowerCase()}|${n.sheet ? n.sheet.uid : ''}|${n.formula}`)) >>> 0;
+  for (const n of book.names) h = (h + nameSig(n)) >>> 0;
   return h;
 }
 
@@ -152,8 +155,12 @@ function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, 
   return out.length ? out : undefined;
 }
 
-/** The references a formula reads, with those of the names it uses (null when it can't be read here). */
-function refsOf(book: Workbook, text: string, depth = 0): RefToken[] | null {
+/**
+ * The references a formula reads, with those of the names it uses (null when it can't be read here). `used`
+ * gathers what the names it uses stand for (and which words of it are no name now, so one made later counts):
+ * only a formula that uses a name is changed by a name being added or given another meaning.
+ */
+function refsOf(book: Workbook, text: string, depth = 0, used?: { h: number }): RefToken[] | null {
   let toks;
   try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { return null; }
   const refs = formulaRefs(text);
@@ -162,8 +169,9 @@ function refsOf(book: Workbook, text: string, depth = 0): RefToken[] | null {
     // (what INDIRECT and OFFSET read is worked out, not written in the formula)
     if (t.t === 'fn' && (t.v === 'INDIRECT' || t.v === 'OFFSET')) return null;
     const n = book.names.find((x) => x.name.toLowerCase() === t.v.toLowerCase());
+    if (used) used.h = (used.h + (n ? nameSig(n) : hash(`no|${t.v.toLowerCase()}`))) >>> 0;
     if (!n) continue;
-    const more = depth < 4 ? refsOf(book, n.formula, depth + 1) : null;
+    const more = depth < 4 ? refsOf(book, n.formula, depth + 1, used) : null;
     if (!more) return null;
     refs.push(...more);
   }
@@ -245,7 +253,6 @@ class Reader {
  */
 export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, FileValue>>): void {
   const reader = new Reader(book);
-  const names = namesSig(book);
   let unreadable = false;
   for (const [s, list] of values) {
     for (const [k, fv] of list) {
@@ -255,9 +262,10 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const value = valueOf(fv);
       const block = cell.array && cell.array.rows * cell.array.cols > 1 ? blockValues(s, k, cell.array, list) : undefined;
       if (!differs(value, now) && !block) continue;
-      const refs = refsOf(book, cell.input);
+      const used = { h: 0 };
+      const refs = refsOf(book, cell.input, 0, used);
       if (!refs) unreadable = true;
-      kept.set(cell, { value, sig: refs ? (reader.sig(s, refs) + names) >>> 0 : null, ...(block ? { block } : {}) });
+      kept.set(cell, { value, sig: refs ? (reader.sig(s, refs) + used.h) >>> 0 : null, ...(block ? { block } : {}) });
     }
   }
   if (unreadable) bookSigs.set(book, inputsSig(book));
@@ -271,19 +279,52 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
   const reader = new Reader(book);
   const done = new Map<Cell, boolean>();
   let bookSig: number | undefined;
-  const names = namesSig(book);
-  // the cells with kept values, by sheet (a kept value read by another stays only while that one does)
+  // the cells with kept values and the other formula cells, by sheet (a kept value read through them stays only
+  // while those that have one do: a formula between with no kept value of its own passes it on)
   // (as a list and a set, so a range is looked through cell by cell when it is the smaller)
-  let keptKeys: Map<Sheet, { list: number[]; set: Set<number> }> | null = null;
-  const keptCells = () => {
-    if (keptKeys) return keptKeys;
-    keptKeys = new Map();
+  let formulaKeys: Map<Sheet, { list: number[]; set: Set<number> }> | null = null;
+  const formulaCells = () => {
+    if (formulaKeys) return formulaKeys;
+    formulaKeys = new Map();
     for (const s of book.sheets) {
       const list: number[] = [];
-      for (const [k, c] of s.cells) if (kept.has(c)) list.push(k);
-      if (list.length) keptKeys.set(s, { list, set: new Set(list) });
+      for (const [k, c] of s.cells) if (kept.has(c) || c.input?.startsWith('=')) list.push(k);
+      if (list.length) formulaKeys.set(s, { list, set: new Set(list) });
     }
-    return keptKeys;
+    return formulaKeys;
+  };
+  /** Collects the formula cells inside the ranges a formula reads. */
+  const collect = (into: [Sheet, number][]) => (sheet: Sheet, r1: number, c1: number, r2: number, c2: number) => {
+    const on = formulaCells().get(sheet);
+    if (!on) return;
+    if ((r2 - r1 + 1) * (c2 - c1 + 1) <= on.list.length) {
+      for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (on.set.has(keyOf(r, c))) into.push([sheet, keyOf(r, c)]);
+      return;
+    }
+    for (const x of on.list) {
+      const row = rowOf(x), col = colOf(x);
+      if (row >= r1 && row <= r2 && col >= c1 && col <= c2) into.push([sheet, x]);
+    }
+  };
+  // formulas with no kept value that were looked through, and found to read no kept value that changed
+  const passed = new Set<Cell>();
+  /** Whether the kept values among what these cells read (through formulas with none of their own) are as they were. */
+  const through = (first: [Sheet, number][]): boolean => {
+    const stack = [...first];
+    const seen = new Set<Cell>();
+    while (stack.length) {
+      const [sheet, x] = stack.pop()!;
+      const cell = sheet.cells.get(x);
+      if (!cell) continue;
+      if (kept.has(cell)) { if (!valid(sheet, x)) return false; continue; }
+      if (passed.has(cell) || seen.has(cell)) continue;
+      seen.add(cell);
+      // (one that can't be read here, as INDIRECT's, is not looked through)
+      const refs = cell.input?.startsWith('=') ? refsOf(book, cell.input) : null;
+      if (refs) reader.sig(sheet, refs, collect(stack));
+    }
+    for (const c of seen) passed.add(c);
+    return true;
   };
   const valid = (s: Sheet, k: number): boolean => {
     const cell = s.cells.get(k);
@@ -298,21 +339,11 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       bookSig ??= inputsSig(book);
       ok = bookSig === bookSigs.get(book);
     } else {
-      const refs = refsOf(book, cell.input ?? '') ?? [];
+      const used = { h: 0 };
+      const refs = refsOf(book, cell.input ?? '', 0, used) ?? [];
       const inside: [Sheet, number][] = [];
-      ok = (reader.sig(s, refs, (sheet, r1, c1, r2, c2) => {
-        const on = keptCells().get(sheet);
-        if (!on) return;
-        if ((r2 - r1 + 1) * (c2 - c1 + 1) <= on.list.length) {
-          for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (on.set.has(keyOf(r, c))) inside.push([sheet, keyOf(r, c)]);
-          return;
-        }
-        for (const x of on.list) {
-          const row = rowOf(x), col = colOf(x);
-          if (row >= r1 && row <= r2 && col >= c1 && col <= c2) inside.push([sheet, x]);
-        }
-      }) + names >>> 0) === entry.sig;
-      ok &&= inside.every(([sheet, x]) => valid(sheet, x));
+      ok = ((reader.sig(s, refs, collect(inside)) + used.h) >>> 0) === entry.sig;
+      ok &&= through(inside);
     }
     done.set(cell, ok);
     return ok;
