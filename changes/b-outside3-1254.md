@@ -12,7 +12,6 @@ Fixed: SI Project: a concentration, time or reference in a 2H report's header ("
 Fixed: Check NMR Data and SI Project: a mixture with a deuterated solvent ("CDCl₃ + D₂O") is read as that solvent, even when plain acetone is also named in the header.
 Fixed: Check NMR Data and SI Project: a δ inside the header ("1H NMR (δ, ppm, CDCl₃):") no longer hides the solvent, and a frequency after a δC or δH heading ("δC, 100.6 MHz, 170.5") is read.
 Fixed: Check NMR Data and SI Project: a long paste with thousands of bracketed frequencies is read at once instead of freezing the app for seconds.
-Fixed: Check NMR Data and SI Project: a five-digit frequency in brackets ("12345 MHz") is no longer read as 2345 MHz.
 Fixed: Check NMR Data: a frequency in a later literature note ("(cf. lit. 100.6 MHz, CDCl₃)") is no longer read as a ¹³C shift.
 Fixed: SI Project: a temperature in a header that has a δ in it ("(δ, ppm, 101 MHz, DMSO, 25 °C)") is no longer counted as a ¹³C signal.
 Changed: Check NMR Data and SI Project: CHCl₃ named as the solvent in a bracketed NMR header ("(400 MHz, CHCl₃)", also with D₂O, or with no frequency) is read as CDCl₃, with a note that CHCl₃ is not the deuterated formula. Not read from an eluent, the Knowledge Base's tables or a ²H report.
