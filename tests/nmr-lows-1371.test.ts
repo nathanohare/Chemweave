@@ -119,7 +119,7 @@ describe('Export for QM: a charge and multiplicity no molecule can have', () => 
     expect(chargeProblem(water, 0, 13)).not.toBeNull();
     // (a charge that leaves 0 or fewer electrons)
     expect(chargeProblem(water, 10, 1)).toMatch(/0 electrons/);
-    expect(chargeProblem(water, 12, 1)).toMatch(/-2 electrons/);
+    expect(chargeProblem(water, 12, 1)).toMatch(/\u22122 electrons/);
   });
 
   describe('in the Gaussian/ORCA Input window', () => {

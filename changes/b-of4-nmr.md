@@ -11,3 +11,10 @@ Fixed: Knowledge Base: a Solvent cell written "d-DMSO" or "d-acetone" now gives 
 Fixed: NMR: a header solvent written "d-MeOH" or "d-DCM" is read as methanol-d4 or dichloromethane-d2.
 Fixed: NMR: "(600 MHzs, CDCl3)" in a bracketed header is no longer read as 600 MHz.
 Fixed: Analysis: the electron count of a grouped salt lists only d-block metals that have ligands, so sodium or the aluminum of [AlCl4]- no longer gets a d0 or 18-electron line.
+Fixed: Energy Diagram: a Gaussian route written "#opt" or an ORCA line written "!Opt" now counts as a geometry job, so an older imaginary-frequency count is not kept for it, and a "#" comment that names opt does not.
+Fixed: Gaussian/ORCA Input: a multiplicity of 0, 1.4 or a negative number is no longer rounded to a singlet; no file is written and the window says to type a whole number, 1 or more.
+Fixed: Gaussian/ORCA Input: ZINDO/S saved while Gaussian was chosen comes back as ZINDO/S, not the bare ZINDO, when ORCA is chosen again.
+Fixed: Energy Diagram: an ORCA auxiliary basis set such as jun-cc-pVTZ/JK or SARC/J is no longer read as the orbital basis, and ZORA or DKH is no longer read as the method.
+Fixed: Gaussian/ORCA Input: the charge message says "1 electron" and shows a negative number with a minus sign, and its messages open alike.
+Fixed: Lab Calculator: a gas density written "0.637,20 °C (GAS)" is no longer taken for a liquid's density.
+Fixed: Knowledge Base: a density written "1.25,293 K" or "0.98,100 °C" is read as 1.25 or 0.98 g/mL.

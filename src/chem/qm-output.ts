@@ -689,7 +689,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   return {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
     theory, atoms, unfinished: !gaussianFinished(text),
-    ...(routeWords(routeLine).some((w) => /^(?:opt|irc|ircmax|scan)(?:$|[=(])/i.test(w)) ? { movesGeometry: true } : {}),
+    ...(routeWords(route, true).some((w) => /^(?:opt|irc|ircmax|scan)(?:$|[=(])/i.test(w)) ? { movesGeometry: true } : {}),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
     ...(cm ? { charge: Number(cm[1]), multiplicity: Number(cm[2]) } : {}),
     ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root.root, excitedSpin: root.spin } : {}),
@@ -825,7 +825,10 @@ function gaussianGeometry(text: string): QmAtom[] {
 
 // ---------------------------------------------------------------- ORCA
 
-const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|[\w-]+\/c)$/i;
+const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|zora|dkh|dkh2|[\w-]+\/c)$/i;
+
+/** An auxiliary basis set (def2/J, def2/JK, jun-cc-pVTZ/C, SARC/J): never the orbital basis. */
+const ORCA_AUX_WORD = /\/(?:j|jk|c|cabs)$/i;
 
 /**
  * An ORCA output: each $new_job job read on its own (ORCA prints a "JOB NUMBER n" banner before
@@ -878,7 +881,8 @@ function readOrca(text: string, name: string): QmResult {
  *  nudged elastic band or a reaction path (Opt, OptTS, NEB, IRC …; ORCA 6.1 manual, "Geometry Optimizations, Surface Scans, Transition
  *  States, MECPs, Conical Intersections", https://www.faccts.de/docs/orca/6.1/manual/), or a Scan in a %geom block. */
 function orcaMoves(input: string[]): boolean {
-  return input.some((l) => (/^\s*!/.test(l) && l.split(/\s+/).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
+  // (the keyword line without its "!" and any "#" comment, split at spaces and commas: "!Opt", "! SP # on the opt geometry")
+  return input.some((l) => (/^\s*!/.test(l) && l.replace(/^\s*!/, '').replace(/#.*$/, '').split(/[\s,]+/).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
 }
 
 /** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1), if it has one. */
@@ -947,7 +951,7 @@ function orcaLevel(input: string[]): OrcaLevel {
   let method = '', basis = '', disp = '', solv = '';
   for (const w of words) {
     const l = w.toLowerCase();
-    if (ORCA_JOB.test(l)) continue;
+    if (ORCA_JOB.test(l) || ORCA_AUX_WORD.test(l)) continue;
     if (/^d3bj$/.test(l)) { disp = '-D3(BJ)'; continue; }
     if (/^d3(zero)?$/.test(l)) { disp = '-D3'; continue; }
     if (/^d4$/.test(l)) { disp = '-D4'; continue; }

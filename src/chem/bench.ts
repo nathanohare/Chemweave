@@ -96,7 +96,9 @@ function isGas(clause: string, at: number, end: number): boolean {
   const label = before.slice(Math.max(before.lastIndexOf(','), 0));
   if (GAS_BEFORE.test(label) && !/liquid|liquefied|solid/i.test(label)) return true;
   const after = clause.slice(end);
-  return GAS_AFTER.test(after.slice(0, (after.search(/[,;]/) + 1 || after.length + 1) - 1));
+  // (up to the first comma that is no separator before a temperature: "0.637,20 °C (GAS)" is a gas's)
+  const cut = after.search(/;|,(?!\s*\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K\b))/);
+  return GAS_AFTER.test(cut < 0 ? after : after.slice(0, cut));
 }
 
 /**

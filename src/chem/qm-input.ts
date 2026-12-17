@@ -53,7 +53,8 @@ export function methodFor(program: QmProgram, typed: string): string {
   // ORCA's own words with a slash are auxiliary basis sets (def2/J, def2/JK, def2-TZVP/C): only a
   // method/basis word of Gaussian's spelling (B3LYP/6-31G(d)) makes it Gaussian's
   const gaussianSlash = m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w) && !ORCA_SLASH_METHOD.test(w));
-  if (program === 'orca') return gaussianSlash ? QM_METHODS.orca[0] : m;
+  // (Gaussian's bare ZINDO, which a ZINDO/S typed for ORCA was saved as, is ORCA's ZINDO/S again: a bare ZINDO is no ORCA keyword; the maintainer's decision)
+  if (program === 'orca') return gaussianSlash ? QM_METHODS.orca[0] : m.replace(/(^|\s)ZINDO(?=\s|$)/gi, '$1ZINDO/S');
   // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods,
   // an auxiliary basis set such as def2/J and the RI keywords RIJCOSX, RIJK and AutoAux) have no
   // slash but in the auxiliary basis set, which is no Gaussian method/basis
@@ -75,10 +76,25 @@ export function methodFor(program: QmProgram, typed: string): string {
  */
 export function chargeProblem(m: Model3d, charge: number, multiplicity: number): string | null {
   const electrons = m.atoms.reduce((s, a) => s + a.z, 0) - charge;
-  if (electrons <= 0) return `A charge of ${charge} leaves ${electrons} electrons.`;
-  if (multiplicity - 1 > electrons) return `A multiplicity of ${multiplicity} needs ${multiplicity - 1} unpaired electrons, and there are only ${electrons} electrons.`;
-  if ((multiplicity - 1) % 2 !== electrons % 2) return `Charge ${charge} leaves ${electrons} electrons, which cannot have a multiplicity of ${multiplicity}: use ${electrons % 2 ? 'an even' : 'an odd'} multiplicity.`;
+  // (negative numbers with a real minus sign, and "electron" in the singular for 1, as the UI style guide asks)
+  const num = (v: number) => (v < 0 ? `\u2212${-v}` : String(v));
+  const count = (v: number) => `${num(v)} electron${v === 1 ? '' : 's'}`;
+  if (electrons <= 0) return `A charge of ${num(charge)} leaves ${count(electrons)}.`;
+  if (multiplicity - 1 > electrons) return `A multiplicity of ${multiplicity} needs ${multiplicity - 1} unpaired electrons, and there ${electrons === 1 ? 'is only 1 electron' : `are only ${electrons} electrons`}.`;
+  if ((multiplicity - 1) % 2 !== electrons % 2) return `A charge of ${num(charge)} leaves ${count(electrons)}, which cannot have a multiplicity of ${multiplicity}: use ${electrons % 2 ? 'an even' : 'an odd'} multiplicity.`;
   return null;
+}
+
+/**
+ * The multiplicity typed in the Gaussian/ORCA Input window, or why it can't be written: a whole
+ * number, 1 or more (as xtbMultiplicity reads its box). Left empty, the model's own.
+ */
+export function qmMultiplicity(m: Model3d, typed: string): { multiplicity: number } | { error: string } {
+  const t = typed.trim();
+  if (!t) return { multiplicity: chargeAndMultiplicity(m).multiplicity };
+  const v = Number(t);
+  if (!Number.isInteger(v) || v < 1) return { error: 'The multiplicity is a whole number, 1 or more: 1 for a closed shell, 2 for a radical, 3 for a triplet.' };
+  return { multiplicity: v };
 }
 
 /** The lowest multiplicity (2S+1) for a model's atoms: 1 for an even number of electrons, 2 for an odd one. */
