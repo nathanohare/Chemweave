@@ -1006,7 +1006,15 @@ export function withLevel(spec0: MoSpec, index: number, patch: Partial<MoLevel> 
       }
       return out.join(', ');
     };
-    if (!still) levels = levels.map((l) => (l.from ? { ...l, from: renamed(l.from) } : l));
+    if (!still) {
+      levels = levels.map((l) => {
+        if (!l.from) return l;
+        const from = renamed(l.from), parts = from.split(',').map((x) => x.trim());
+        // (an orbital made from one of each side, and both sides now have the one name: it is made from that name, as for two alike atoms)
+        if (l.fromSide === 'each' && parts.length === 2 && moPlain(parts[0]) === moPlain(parts[1])) { const { fromSide: _s, ...rest } = l; return { ...rest, from: parts[0] }; }
+        return { ...l, from };
+      });
+    }
     // the other side still has the old name (a diagram of two alike atoms): an orbital made from both now takes this side's new name and that side's old one
     else if (old.length === 1 && now.length === 1) {
       const mine = was.column === 'left' ? 0 : 1;

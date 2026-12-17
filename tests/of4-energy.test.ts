@@ -6,7 +6,7 @@
 // "2,2'-bipyridine", "cis-1,2-diol") are text to be split, not data.
 
 import { beforeAll, describe, expect, it } from 'vitest';
-import { Doc } from '../src/model';
+import { Doc, type Shape } from '../src/model';
 import { POINTS } from '../src/editor/arrange';
 import { ACS_1996 } from '../src/style';
 import { newPlate, putPlate, plateFromBox } from '../src/design/plates';
@@ -17,7 +17,7 @@ import { plainMeasure } from '../src/chem/reaction';
 import { putOrbital } from '../src/chem/orbitals';
 import { readCdxml, takeFrameTexts, frameTexts } from '../src/io/cdxml';
 import { refitFrames, refitChangedFrames } from '../src/editor/frames';
-import { refitAttached } from '../src/editor/attached';
+import { attachedAtoms, refitAttached } from '../src/editor/attached';
 import { shapeBox } from '../src/objects';
 
 beforeAll(() => {
@@ -51,6 +51,17 @@ const uprightArrows = (doc: Doc, id: number) => doc.shapes.get(id)!.frame!.arrow
   .filter((r) => r && r.tail.x === r.head.x && r.tailStyle === 'none' && r.headStyle === 'full')
   .sort((a, b) => a.tail.x - b.tail.x);
 
+/**
+ * Work that grows in step with its size: the time for `n` is under about nine times the time for a quarter of `n`
+ * (four times when the work is linear, sixteen when it is quadratic), plus a floor for noise; not a wall-clock limit
+ * that a slow machine could pass or fail by itself.
+ */
+function growsInStep(run: (n: number) => void, n: number): void {
+  const time = (k: number): number => { const t = performance.now(); run(k); return performance.now() - t; };
+  const small = time(Math.round(n / 4)), big = time(n);
+  expect(big).toBeLessThan(9 * small + 150);
+}
+
 describe('Files ▸ renaming a shown MO level in an opened file keeps the bond order when a hidden level has the old name', () => {
   it('counts the same bonding electrons and the same orbitals made from the name after the rename', () => {
     const { doc, id } = makeMo();
@@ -72,6 +83,18 @@ describe('Files ▸ renaming a shown MO level in an opened file keeps the bond o
     expect(now.levels.some((l) => !l.noText && l.label === 'zz')).toBe(true);
     expect(moCounts(now.levels).bondOrder).toBe(before);
     expect(sources(now.levels, now.levels[bonding]).length).toBe(linked);
+  });
+  it('names an orbital made from one of each side by the one name once both sides are renamed to it, not "bb, bb"', () => {
+    const { doc, id } = makeMo();
+    const mo = doc.shapes.get(id)!.plate!.mo!;
+    const m = '../src/design/mo';
+    return import(/* @vite-ignore */ m).then((mod: typeof import('../src/design/mo')) => {
+      let via = mo;
+      mo.levels.forEach((l, i) => { if (l.column !== 'middle') via = mod.withLevel(via, i, { label: 'bb' }); });
+      const made = via.levels.filter((l) => l.column === 'middle' && l.from);
+      expect(made.length).toBeGreaterThan(0);
+      for (const l of made) { expect(l.from).toBe('bb'); expect(l.fromSide).toBeUndefined(); }
+    });
   });
 });
 
@@ -116,6 +139,60 @@ describe('Canvas ▸ an orbital recolored or moved on an Energy Diagram species 
     for (const o of after) { const s = byOrb.get(o.orb!.id) ?? new Set(); s.add(o.grp); byOrb.set(o.orb!.id, s); }
     for (const s of byOrb.values()) expect(s.size).toBe(1);
   });
+  it('with the stored lobes in another order than the diagram\'s, two orbitals on one atom stay two, each in one piece', () => {
+    const src = new Doc();
+    src.edit('Structure', () => {
+      const a = src.addAtom(0, 0).id, b = src.addAtom(14.4, 0).id;
+      src.addBond(a, b, 1);
+      putOrbital(src, { kind: 'p', look: 'shaded', angle: 0, size: 20 }, { x: 0, y: 0 }, a);
+      putOrbital(src, { kind: 'p', look: 'shaded', angle: 90, size: 20 }, { x: 0, y: 0 }, a);
+    });
+    const contents = src.contents();
+    const lobes = contents.shapes.filter((sh) => sh.orb);
+    expect(new Set(lobes.map((l) => l.orb!.id)).size).toBe(2);
+    // (the stored list holds the orbitals' lobes interleaved: one of each orbital, then the other of each)
+    const first = lobes.filter((l) => l.orb!.id === lobes[0].orb!.id), second = lobes.filter((l) => l.orb!.id !== lobes[0].orb!.id);
+    const mixed = [first[0], second[0], first[1], second[1]];
+    const stored = { ...contents, shapes: [...contents.shapes.filter((sh) => !sh.orb), ...mixed] };
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const data: EnergyData = {
+      ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 140,
+      paths: [{ name: 'A', color: '#000000', points: [{ label: 'SM', g: 0, drawn: stored }, { label: 'P', g: -5 }] }],
+    };
+    let id = 0;
+    doc.edit('Energy', () => { id = putEnergy(doc, m, data, { x: 0, y: 0 }); });
+    doc.beforeCommit = (before) => refitEnergy(doc, before, m);
+    const orbs = () => [...doc.shapes.values()].filter((sh) => sh.orb);
+    expect(orbs().length).toBe(4);
+    // (the diagram's own list has one orbital's lobes together, then the other's: the second orbital's lobes taken
+    // out and put back, so they come last)
+    doc.edit('Order', () => {
+      const all = orbs();
+      const top = all[0].orb!.id;
+      const swapped = new Map<number, number>();
+      for (const o of all.filter((x) => x.orb!.id !== top)) { const { id: _i, ...rest } = structuredClone(o); doc.removeShape(o.id); swapped.set(o.id, doc.addShape(rest).id); }
+      const f = doc.shapes.get(id)!.frame!;
+      doc.updateShape(id, { frame: { ...f, shapes: f.shapes.map((x) => swapped.get(x) ?? x) } });
+    });
+    expect(orbs().map((o) => o.orb!.id)).toEqual([...orbs().map((o) => o.orb!.id)].sort());
+    const b = doc.shapes.get(id)!;
+    doc.edit('Resize', () => doc.updateShape(id, { x1: b.x1 + 20, x2: b.x2 + 30 }));
+    const after = orbs();
+    expect(after.length).toBe(4);
+    expect(new Set(after.map((o) => o.orb!.id)).size).toBe(2);
+    const byGrp = new Map<number | undefined, Set<number>>();
+    for (const o of after) { const s = byGrp.get(o.grp) ?? new Set(); s.add(o.orb!.id!); byGrp.set(o.grp, s); }
+    expect(byGrp.size).toBe(2);
+    for (const s of byGrp.values()) expect(s.size).toBe(1);
+    // (each orbital's two lobes lie along one line, one up and down, the other side to side: not one lobe of each in a pair)
+    const mid = (o: Shape, k: 'x' | 'y') => (k === 'x' ? o.x1 + o.x2 : o.y1 + o.y2) / 2;
+    for (const n of new Set(after.map((o) => o.orb!.id))) {
+      const two = after.filter((o) => o.orb!.id === n);
+      expect(two.length).toBe(2);
+      expect(Math.abs(mid(two[0], 'x') - mid(two[1], 'x')) < 1 || Math.abs(mid(two[0], 'y') - mid(two[1], 'y')) < 1).toBe(true);
+    }
+  });
 });
 
 describe('Canvas ▸ erasing the E text of an MO Diagram takes its energy arrow, not an electron arrow', () => {
@@ -131,6 +208,28 @@ describe('Canvas ▸ erasing the E text of an MO Diagram takes its energy arrow,
     doc.edit('Delete', () => { doc.removeCaption(doc.shapes.get(id)!.frame!.captions[at]); });
     expect(doc.arrows.has(axis.id)).toBe(false);
     for (const x of others) expect(doc.arrows.has(x)).toBe(true);
+  });
+  const eraseE = (doc: Doc, id: number) => {
+    const at = moCaptionRoles(doc.shapes.get(id)!.plate!.mo!).findIndex((r) => 'axis' in r);
+    doc.edit('Delete', () => { doc.removeCaption(doc.shapes.get(id)!.frame!.captions[at]); });
+  };
+  it('takes the energy arrow dragged to the right of everything, not the electron arrow that is now furthest left', () => {
+    const { doc, id } = makeMo();
+    const axis = uprightArrows(doc, id)[0];
+    const others = uprightArrows(doc, id).slice(1).map((r) => r.id);
+    const right = Math.max(...[...doc.arrows.values()].map((r) => Math.max(r.tail.x, r.head.x))) + 40;
+    doc.edit('Move', () => { doc.updateArrow(axis.id, { tail: { x: right, y: axis.tail.y }, head: { x: right, y: axis.head.y } }); });
+    eraseE(doc, id);
+    expect(doc.arrows.has(axis.id)).toBe(false);
+    for (const x of others) expect(doc.arrows.has(x)).toBe(true);
+  });
+  it('takes no arrow when none is as tall as half the diagram', () => {
+    const { doc, id } = makeMo();
+    const axis = uprightArrows(doc, id)[0];
+    const all = uprightArrows(doc, id).map((r) => r.id);
+    doc.edit('Shorten', () => { doc.updateArrow(axis.id, { head: { x: axis.head.x, y: axis.tail.y - 3 } }); });
+    eraseE(doc, id);
+    for (const x of all) expect(doc.arrows.has(x)).toBe(true);
   });
 });
 
@@ -151,6 +250,28 @@ describe('Canvas ▸ erasing the E text and arrow of an MO Diagram keeps the dia
     expect(now.x).toBeCloseTo(was.x, 1);
     expect(now.y).toBeCloseTo(was.y, 1);
   });
+  it('moves with its contents when every one of them is moved by the same vector, the frame not selected', () => {
+    const { doc, id } = makeMo();
+    doc.beforeCommit = (before) => refitFrames(doc, before, POINTS);
+    doc.afterForget = (changed) => refitChangedFrames(doc, changed, POINTS);
+    const L = doc.style.bondLength;
+    const sh0 = doc.shapes.get(id)!;
+    const was = plateFromBox(shapeBox(sh0), sh0.plate!, L).at;
+    const f = sh0.frame!;
+    doc.edit('Move', () => {
+      for (const c of f.captions) { const k = doc.captions.get(c)!; doc.updateCaption(c, { x: k.x + 50 }); }
+      for (const r of f.arrows) { const k = doc.arrows.get(r)!; doc.updateArrow(r, { tail: { x: k.tail.x + 50, y: k.tail.y }, head: { x: k.head.x + 50, y: k.head.y } }); }
+      for (const q of f.shapes) { const k = doc.shapes.get(q)!; doc.updateShape(q, { x1: k.x1 + 50, x2: k.x2 + 50, ...(k.poly ? { poly: k.poly.map((v) => ({ x: v.x + 50, y: v.y })) } : {}) }); }
+    });
+    const sh = doc.shapes.get(id)!;
+    const moved = plateFromBox(shapeBox(sh), sh.plate!, L).at;
+    expect(moved.x).toBeCloseTo(was.x + 50, 1);
+    // (the next redraw of the diagram draws it where it is now)
+    doc.edit('Redraw', () => { putPlate(doc, POINTS, sh.plate!, moved, id); });
+    const again = doc.shapes.get(id)!;
+    expect(shapeBox(again).x1).toBeCloseTo(shapeBox(sh).x1, 1);
+    expect(plateFromBox(shapeBox(again), again.plate!, L).at.x).toBeCloseTo(was.x + 50, 1);
+  });
 });
 
 describe('Canvas ▸ pasting an integer energy before a species named with locants into the Energy Diagram window', () => {
@@ -161,6 +282,10 @@ describe('Canvas ▸ pasting an integer energy before a species named with locan
   it('still keeps locants in order whole', () => {
     expect(splitPasteLine('SM,1,2-diol,5')).toEqual(['SM', '1,2-diol', '5']);
     expect(splitPasteLine('SM,0,1,2-diol,5')).toEqual(['SM', '0', '1,2-diol', '5']);
+  });
+  it('keeps a number larger than the name\'s first locant a cell of its own, also before a name with two locants', () => {
+    expect(splitPasteLine('SM,3,2-propanol,5')).toEqual(['SM', '3', '2-propanol', '5']);
+    expect(splitPasteLine('TS,4,2,3-pentanol,7')).toEqual(['TS', '4', '2,3-pentanol', '7']);
   });
 });
 
@@ -236,6 +361,16 @@ describe('Canvas ▸ a label of a structure cut in two goes to its larger piece 
     expect(atoms).toContain(a[3]);
     expect(atoms).not.toContain(a[1]);
   });
+  it('two pieces of the same size: the one with the lowest atom id, as a reaction step names it, whatever the order of the label\'s atoms', () => {
+    const doc = new Doc();
+    let a: number[] = [];
+    doc.edit('build', () => { a = chain(doc, 5); });
+    doc.edit('Erase', () => { doc.removeAtom(a[2]); });
+    const lowFirst = attachedAtoms(doc, { atoms: [a[0], a[3]], side: 'below', gap: 5, shift: 0, role: 'label' } as never);
+    const lowLast = attachedAtoms(doc, { atoms: [a[3], a[0]], side: 'below', gap: 5, shift: 0, role: 'label' } as never);
+    expect([...lowFirst].sort()).toEqual([a[0], a[1]].sort());
+    expect([...lowLast].sort()).toEqual([a[0], a[1]].sort());
+  });
 });
 
 describe('Canvas ▸ erasing the energy arrow of an MO Diagram takes its E text with it', () => {
@@ -255,44 +390,52 @@ describe('Canvas ▸ erasing the energy arrow of an MO Diagram takes its E text 
 });
 
 describe('Canvas ▸ naming a structure by its larger piece stays quick with thousands of pieces', () => {
-  it('a step naming 800 erased atoms of a chain of 16000 with every second atom erased, in a few seconds', () => {
-    const doc = new Doc();
-    const N = 16000;
-    let a: number[] = [];
-    doc.edit('build', () => {
-      a = chain(doc, N);
-      stepArrow(doc, a.filter((_, i) => i % 2 === 1).slice(0, 800).map((x) => 'a' + x));
-    });
-    const t = performance.now();
-    doc.edit('Erase', () => { for (let i = 1; i < N; i += 2) doc.removeAtom(a[i]); });
-    const ms = performance.now() - t;
-    expect(doc.atoms.size).toBe(N / 2);
-    expect(ms).toBeLessThan(4000);
-  }, 60000);
+  it('a step naming erased atoms of a chain with every second atom erased takes time in step with the chain', () => {
+    growsInStep((N) => {
+      const doc = new Doc();
+      let a: number[] = [];
+      doc.edit('build', () => {
+        a = chain(doc, N);
+        stepArrow(doc, a.filter((_, i) => i % 2 === 1).slice(0, N / 20).map((x) => 'a' + x));
+      });
+      doc.edit('Erase', () => { for (let i = 1; i < N; i += 2) doc.removeAtom(a[i]); });
+      expect(doc.atoms.size).toBe(N / 2);
+    }, 16000);
+  }, 120000);
+  it('a chain with the first atom erased, C-D cut and every second atom past the cut erased takes time in step with the chain', () => {
+    growsInStep((N) => {
+      const doc = new Doc();
+      let a: number[] = [], arrow = 0;
+      doc.edit('build', () => { a = chain(doc, N); arrow = stepArrow(doc, [a[0], ...a.filter((_, i) => i >= 5 && i % 2 === 1).slice(0, 200)].map((x) => 'a' + x)); });
+      doc.edit('Erase', () => {
+        doc.removeAtom(a[0]);
+        doc.removeBond(bondBetween(doc, a[2], a[3]));
+        for (let i = 5; i < N; i += 2) doc.removeAtom(a[i]);
+      });
+      // (the pieces: B-C and D-E have two atoms, the others one: the one with the lowest id of the two largest)
+      expect(doc.arrows.get(arrow)!.step!.reactants[0]).toBe('a' + a[1]);
+    }, 8001);
+  }, 120000);
 });
 
 describe('Canvas ▸ erasing every second atom of a long chain in a Smart Scheme stays quick', () => {
-  it('a chain of 9000 atoms with every second atom erased keeps every piece in the frame, in about a second', () => {
-    const doc = new Doc();
-    const N = 9000;
-    let a: number[] = [], f = 0;
-    doc.edit('build', () => { a = chain(doc, N); f = smartFrame(doc, [a[0]]); });
-    const t = performance.now();
-    doc.edit('Erase', () => { for (let i = 1; i < N; i += 2) doc.removeAtom(a[i]); });
-    const ms = performance.now() - t;
-    expect(doc.shapes.get(f)!.frame!.atoms.length).toBe(N / 2);
-    expect(ms).toBeLessThan(1500);
-  }, 30000);
+  it('a chain with every second atom erased keeps every piece in the frame, in time in step with the chain', () => {
+    growsInStep((N) => {
+      const doc = new Doc();
+      let a: number[] = [], f = 0;
+      doc.edit('build', () => { a = chain(doc, N); f = smartFrame(doc, [a[0]]); });
+      doc.edit('Erase', () => { for (let i = 1; i < N; i += 2) doc.removeAtom(a[i]); });
+      expect(doc.shapes.get(f)!.frame!.atoms.length).toBe(N / 2);
+    }, 9000);
+  }, 60000);
 });
 
 describe('Canvas ▸ pasting a long row of whole numbers into the Energy Diagram window stays quick', () => {
-  it('splits 40000 integers on one line in well under a second', () => {
-    const line = Array.from({ length: 40000 }, (_, i) => String(i % 90)).join(',');
-    const t = performance.now();
-    const cells = splitPasteLine(line);
-    const ms = performance.now() - t;
-    expect(cells.length).toBe(40000);
-    expect(ms).toBeLessThan(800);
+  it('splits a long row of integers on one line in time in step with its length', () => {
+    growsInStep((n) => {
+      const cells = splitPasteLine(Array.from({ length: n }, (_, i) => String(i % 90)).join(','));
+      expect(cells.length).toBe(n);
+    }, 40000);
   });
 });
 
@@ -304,11 +447,21 @@ describe('Canvas ▸ pasting a line with a quote in it into the Energy Diagram w
   it('keeps a name with prime marks, 2",3"-diol, in one cell', () => {
     expect(splitPasteLine('2",3"-diol')).toEqual(['2",3"-diol']);
   });
+  it('splits what is not quoted as the line would without the quoted cell', () => {
+    expect(splitPasteLine('"a",12,15')).toEqual(['a', '12', '15']);
+    expect(splitPasteLine('"SM",1,5,"TS",2,5')).toEqual(['SM', '1', '5', 'TS', '2', '5']);
+    expect(splitPasteLine('SM,TS,"1,2-diol"')).toEqual(['SM', 'TS', '1,2-diol']);
+    expect(splitPasteLine('SM,"1,2-diol",0.0')).toEqual(['SM', '1,2-diol', '0.0']);
+    expect(splitPasteLine('"a",')).toEqual(['a', '']);
+  });
 });
 
 describe('Canvas ▸ pasting a line with mixed comma spacing into the Energy Diagram window splits the section without a name', () => {
   it('reads "SM,0,TS, 15" as four cells', () => {
     expect(splitPasteLine('SM,0,TS, 15')).toEqual(['SM', '0', 'TS', '15']);
+  });
+  it('reads "SM,0,1,2-diol, 15" as the name, 0, the name with locants and 15', () => {
+    expect(splitPasteLine('SM,0,1,2-diol, 15')).toEqual(['SM', '0', '1,2-diol', '15']);
   });
   it('still keeps a name with a comma put back whole', () => {
     expect(splitPasteLine('1,2-diol, 0.0')).toEqual(['1,2-diol', '0.0']);
@@ -321,6 +474,16 @@ describe('Canvas ▸ pasting names with several locant sets, a prefix or prime m
     expect(splitPasteLine('cis-1,2-diol,0.0')).toEqual(['cis-1,2-diol', '0.0']);
     expect(splitPasteLine("N,N'-DCC,12")).toEqual(["N,N'-DCC", '12']);
     expect(splitPasteLine("2,2'-bipyridine,3")).toEqual(["2,2'-bipyridine", '3']);
+  });
+  it('takes a double quote, ′ and ″ for prime marks as well', () => {
+    expect(splitPasteLine('2",3"-diol,5')).toEqual(['2",3"-diol', '5']);
+    expect(splitPasteLine('2,2′-bipyridine,3')).toEqual(['2,2′-bipyridine', '3']);
+    expect(splitPasteLine('2,2″-bipyridine,3')).toEqual(['2,2″-bipyridine', '3']);
+  });
+  it('does not take a species label such as TS-1 or Int-1 for a prefix of the name', () => {
+    expect(splitPasteLine('TS-1,2,2-propanol,5')).toEqual(['TS-1', '2,2-propanol', '5']);
+    expect(splitPasteLine('Int-1,2,2-propanol,5')).toEqual(['Int-1', '2,2-propanol', '5']);
+    expect(splitPasteLine('trans-2,3-butanediol,4')).toEqual(['trans-2,3-butanediol', '4']);
   });
 });
 

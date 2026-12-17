@@ -209,16 +209,14 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
     return l;
   };
   /**
-   * The atom of what is left of a gone atom's structure that names it now: the largest piece, counting a
-   * piece beyond a bond taken out between atoms that stay as well (and on past another gone atom there, as
-   * heirs does), not one a Smart Scheme frame holds unless the pieces joined to the gone atom are held by
-   * that frame too, and not one `avoid` has (the pieces the same list names already; but a piece in `named`, which
-   * the list names by an atom that stays, may be the gone atom's own piece again, so it is named once), else
-   * the largest piece joined to the gone atom.
+   * The pieces a gone atom's structure can be named by, largest first (lowest atom id on a tie): worked out once
+   * for each set of heirs, which every gone atom of one structure shares. Each heirs list is walked once, however
+   * many pieces reach it, so a long chain with every second atom erased past a cut is not quadratic.
    */
-  const heir = (id: number, avoid?: ReadonlySet<Piece>, named?: ReadonlySet<Piece>): number | undefined => {
-    const hs = heirs(id);
-    if (!hs.length) return undefined;
+  const reach = new Map<number[], { all: Piece[]; own: Set<Piece> }>();
+  const reachable = (hs: number[]): { all: Piece[]; own: Set<Piece> } => {
+    const known = reach.get(hs);
+    if (known) return known;
     const joined = hs.map((x) => piece(x));
     const own = new Set(joined), seen = new Set(joined);
     if (cut.length) {
@@ -230,24 +228,47 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
         for (const f of heldBy().get(q) ?? []) if (!owners.has(f)) return true;
         return false;
       };
-      const queue = [...joined];
+      const queue = [...joined], expanded = new Set<number[]>();
+      const take = (q: Piece): void => {
+        if (seen.has(q) || blocked(q)) return;
+        seen.add(q);
+        queue.push(q);
+      };
       for (let i = 0; i < queue.length; i++) {
-        const found: Piece[] = [];
-        for (const q of next.get(queue[i]) ?? []) found.push(q);
-        // (past a gone atom beyond a cut: A-B-C-D-E-F-G-H with C-D cut and G gone, from the piece D-F to H)
-        if (i >= joined.length) for (const y of goneNextTo(queue[i])) for (const x of heirs(y)) found.push(piece(x));
-        for (const q of found) {
-          if (seen.has(q) || blocked(q)) continue;
-          seen.add(q);
-          queue.push(q);
+        for (const q of next.get(queue[i]) ?? []) take(q);
+        // (past a gone atom beyond a cut: A-B-C-D-E-F-G-H with C-D cut and G gone, from the piece D-F to H; each
+        // list of heirs is gone through once)
+        if (i >= joined.length) {
+          for (const y of goneNextTo(queue[i])) {
+            const l = heirs(y);
+            if (expanded.has(l)) continue;
+            expanded.add(l);
+            for (const x of l) take(piece(x));
+          }
         }
       }
     }
-    let best: Piece | undefined;
+    const all = [...seen].sort((p, q) => q.size - p.size || p.lowest - q.lowest);
+    const made = { all, own };
+    reach.set(hs, made);
+    return made;
+  };
+  /**
+   * The atom of what is left of a gone atom's structure that names it now: the largest piece, counting a
+   * piece beyond a bond taken out between atoms that stay as well (and on past another gone atom there, as
+   * heirs does), not one a Smart Scheme frame holds unless the pieces joined to the gone atom are held by
+   * that frame too, and not one `avoid` has (the pieces the same list names already; but a piece in `named`, which
+   * the list names by an atom that stays, may be the gone atom's own piece again, so it is named once), else
+   * the largest piece joined to the gone atom.
+   */
+  const heir = (id: number, avoid?: ReadonlySet<Piece>, named?: ReadonlySet<Piece>): number | undefined => {
+    const hs = heirs(id);
+    if (!hs.length) return undefined;
+    const { all, own } = reachable(hs);
     // (a piece the list names by an atom that stays is the structure's piece it is joined to: named once; one only an
     // earlier erased atom of the list took is not taken again while another piece is left)
-    for (const p of seen) if ((!avoid?.has(p) || (named?.has(p) && own.has(p))) && (!best || p.size > best.size || (p.size === best.size && p.lowest < best.lowest))) best = p;
-    return (best ?? joined[0]).lowest;
+    for (const p of all) if (!avoid?.has(p) || (named?.has(p) && own.has(p))) return p.lowest;
+    return piece(hs[0]).lowest;
   };
   /** The gone atoms of one structure, which have the same pieces left (heirs). */
   interface Group { gone: number[]; heirs: number[] }
@@ -427,15 +448,17 @@ function forgetGoneParts(doc: Doc, gone0: { c: Set<number>; r: Set<number>; s: S
     if (!f) continue;
     let plate = sh.plate;
     const mo = plate?.mo;
-    // (an MO diagram's energy arrow: the one upright arrow with one head furthest left, as drawMo puts it left of
-    // everything; its electrons are upright arrows too, with the width the file may have dropped, and the splitting
-    // arrows have a head at each end)
+    // (an MO diagram's energy arrow: the longest upright arrow with one head, at least half as tall as the diagram, as
+    // drawMo makes it however it was moved since; the electrons are short upright arrows too, with the width the file
+    // may have dropped, and the splitting arrows have a head at each end; none that long: no arrow is taken for it)
     let axisArrow: number | undefined;
-    if (mo?.axis) {
-      let leftX = Infinity;
+    if (mo?.axis && plate) {
+      let longest = plate.h / 2;
       for (const id of f.arrows) {
         const a = doc.arrows.get(id) ?? (before.get('r' + id) as Arrow | null | undefined);
-        if (a && a.tail.x === a.head.x && a.tailStyle === 'none' && a.headStyle === 'full' && a.tail.x < leftX) { leftX = a.tail.x; axisArrow = id; }
+        if (!a || a.tail.x !== a.head.x || a.tailStyle !== 'none' || a.headStyle !== 'full') continue;
+        const len = Math.abs(a.head.y - a.tail.y);
+        if (len >= longest && (axisArrow === undefined || len > longest || id < axisArrow)) { longest = len; axisArrow = id; }
       }
     }
     if (mo && (f.captions.some((id) => gone.c.has(id)) || (axisArrow !== undefined && gone.r.has(axisArrow)))) {

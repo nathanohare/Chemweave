@@ -106,59 +106,72 @@ function commaValue(s: string): boolean {
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
 }
 
+/** Private-use marks that stand in for a quoted cell while the rest of its line is split (never in a pasted line, which is then left alone). */
+const OPEN = '\uE000', CLOSE = '\uE001';
+
 /**
  * A line read as a table of comma-separated values writes a cell with a comma in it between double quotes
  * ("\"1,2-diol\",0.0"); a doubled quote inside stands for one. Null when no cell opens with a quote (a
- * quote in the middle of a cell, as in 2",3"-diol, is part of its text). What is not quoted is split as
- * a line of its own, so its decimal commas and names with commas stay whole.
+ * quote in the middle of a cell, as in 2",3"-diol, is part of its text). Each quoted cell is set aside and
+ * the whole line split once as any other, so what is not quoted splits as it would on its own ("\"a\",12,15"
+ * is three cells, "SM,TS,\"1,2-diol\"" three), and the quoted cells are put back.
  */
 function quotedCells(line: string): string[] | null {
-  if (!line.includes('"')) return null;
-  const cells: string[] = [];
-  let raw = '', cell = '', mode: 'raw' | 'quoted' | 'tail' = 'raw', any = false, afterComma = false;
-  /** Whether the text since the last comma is blank, so a quote now opens a cell. */
-  const atCellStart = (): boolean => {
-    let e = raw.length;
-    while (e > 0 && /\s/.test(raw[e - 1])) e--;
-    return e === 0 || raw[e - 1] === ',';
-  };
+  if (!line.includes('"') || line.includes(OPEN) || line.includes(CLOSE)) return null;
+  const held: string[] = [];
+  let masked = '', atStart = true;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (mode === 'raw') {
-      if (ch === '"' && atCellStart()) {
-        // (what came before, up to the comma that ends it, is a cell or cells of its own)
-        let e = raw.length;
-        while (e > 0 && /\s/.test(raw[e - 1])) e--;
-        if (e > 0) {
-          const before = raw.slice(0, e - 1).trim();
-          if (before) cells.push(...splitPasteLine(before)); else cells.push('');
-        }
-        any = true; mode = 'quoted'; cell = ''; raw = '';
-      } else raw += ch;
-    } else if (mode === 'quoted') {
-      if (ch !== '"') cell += ch;
-      else if (line[i + 1] === '"') { cell += '"'; i++; } else mode = 'tail';
-    } else if (ch === ',') { cells.push(cell.trim()); mode = 'raw'; raw = ''; afterComma = true; } else cell += ch;
+    if (ch === '"' && atStart) {
+      let cell = '';
+      i++;
+      for (; i < line.length; i++) {
+        if (line[i] !== '"') cell += line[i];
+        else if (line[i + 1] === '"') { cell += '"'; i++; } else break;
+      }
+      // (text after the closing quote, up to the comma, stays with the cell)
+      for (i++; i < line.length && line[i] !== ','; i++) cell += line[i];
+      masked += OPEN + held.length + CLOSE;
+      held.push(cell.trim());
+      if (i < line.length) { masked += ','; atStart = true; }
+      continue;
+    }
+    masked += ch;
+    if (ch === ',') atStart = true; else if (!/\s/.test(ch)) atStart = false;
   }
-  if (!any) return null;
-  if (mode !== 'raw') cells.push(cell.trim());
-  else if (raw.trim()) cells.push(...splitPasteLine(raw.trim()));
-  else if (afterComma) cells.push('');
-  return cells;
+  if (!held.length) return null;
+  const back = (cell: string): string => {
+    let out = cell;
+    for (let k = 0; k < held.length; k++) out = out.split(OPEN + k + CLOSE).join(held[k]);
+    return out;
+  };
+  // (a line with a quoted cell is a table of comma-separated values: with no number in it to tell, it splits on every comma)
+  const split = splitPasteLine(masked.trim());
+  return (split.length === 1 && split[0].includes(',') ? split[0].split(',').map((c) => c.trim()) : split).map(back);
 }
 
-/** The number of a piece that is a locant alone ("2", "2'"), else null. */
+/** The marks that stand for a prime after a locant: ' " ′ ″ ’. */
+const isPrime = (c: string | undefined): boolean => c === "'" || c === '"' || c === '\u2032' || c === '\u2033' || c === '\u2019';
+/** The number of a piece that is a locant alone ("2", "2'", "2\"", "2′"), else null. */
 const locantOf = (t: string): number | null => {
   let n = 0;
   while (n < t.length && t[n] >= '0' && t[n] <= '9') n++;
   if (n === 0) return null;
-  for (let k = n; k < t.length; k++) if (t[k] !== "'") return null;
+  for (let k = n; k < t.length; k++) if (!isPrime(t[k])) return null;
   return Number(t.slice(0, n));
 };
-/** The number of a piece that ends in a locant after a word and a hyphen ("cis-1"), else null. */
+/** Stereo and position descriptors a name starts with, written as capitals or single letters ("E-2", "N-1", "p-1"). */
+const DESCRIPTORS = new Set(['E', 'Z', 'R', 'S', 'N', 'o', 'm', 'p', 'n']);
+/**
+ * The number of a piece that ends in a locant after a descriptor and a hyphen ("cis-1", "rac-2", "E-2"), else null.
+ * The word is a lowercase one (cis, trans, rac, meso, endo, exo, syn, anti, sec, tert, iso) or one of the single
+ * letters in DESCRIPTORS, so a species label such as "TS-1" or "Int-1" is not a prefix.
+ */
 const prefixedLocant = (t: string): number | null => {
   const at = t.lastIndexOf('-');
-  if (at < 1 || !/^[A-Za-z][A-Za-z ]*$/.test(t.slice(0, at))) return null;
+  if (at < 1) return null;
+  const word = t.slice(0, at);
+  if (!DESCRIPTORS.has(word) && !/^[a-z][a-z ]+$/.test(word)) return null;
   return locantOf(t.slice(at + 1));
 };
 /** A piece that is a locant, a hyphen and the start of a name ("2-diol", "2'-bipyridine"). */
@@ -200,7 +213,7 @@ function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
           for (let x = i; x < k; x++) cells.push(pieces[x]);
           let end = j;
           // (more sets: "1,2-dibromo-4,5-dimethylbenzene")
-          while (end + 1 < pieces.length && /[A-Za-z]-\d+'*$/.test(pieces[end])) {
+          while (end + 1 < pieces.length && /[A-Za-z]-\d+['"\u2032\u2033\u2019]*$/.test(pieces[end])) {
             let m = end + 1;
             while (m < pieces.length && locantOf(pieces[m]) !== null) m++;
             if (m < pieces.length && startsName(pieces[m]) !== null) end = m; else break;
@@ -217,11 +230,11 @@ function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
     }
     // (a repeated atom or locant: "N" then "N-DMF" or "N'-DCC")
     const base = pieces[i], next = pieces[i + 1];
-    if (base && next !== undefined && /^[A-Za-z]{1,2}'?$/.test(base)) {
-      const plain = base.endsWith("'") ? base.slice(0, -1) : base;
+    if (base && next !== undefined && /^[A-Za-z]{1,2}['"\u2032\u2033\u2019]?$/.test(base)) {
+      const plain = isPrime(base[base.length - 1]) ? base.slice(0, -1) : base;
       let k = plain.length;
       if (next.startsWith(plain)) {
-        while (next[k] === "'") k++;
+        while (isPrime(next[k])) k++;
         if (next[k] === '-') { cells.push(base + ',' + next); merged = true; i += 2; continue; }
       }
     }
@@ -264,6 +277,8 @@ export function splitPasteLine(ln: string): string[] {
         const joined = joinNames(p.split(',').map((c) => c.trim()));
         if (joined.merged && joined.cells.length === 1) return [p];
         const pieces = joined.cells;
+        // (a name put back with an energy cell beside it: "SM,0,1,2-diol" is the name, 0 and the name)
+        if (joined.merged && pieces.length > 1 && pieces.some((c) => energyNumber(c) !== null)) return pieces;
         const last = pieces[pieces.length - 1];
         const nameEnd = !!last && energyNumber(last) === null && !commaValue(last);
         // (a name with commas put back that ends in a name stays whole; "SM,0,TS" has no name in it, so its commas split)
