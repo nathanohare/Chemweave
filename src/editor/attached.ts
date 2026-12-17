@@ -3,6 +3,7 @@
 // the end of every change, inside the same undo step, as frames are. Moving one by hand keeps
 // the new place (as a gap and a shift from the middle of its side), so it follows from there.
 
+import { minOf } from '../io/min-max';
 import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
 import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
@@ -30,10 +31,23 @@ export function defaultGap(doc: Doc): number {
 
 /** The structure a caption is tied to, as it is now (empty when it is gone). */
 export function attachedAtoms(doc: Doc, a: Attachment): Set<number> {
-  const id = a.atoms.find((x) => doc.atoms.has(x));
-  if (id === undefined) return new Set();
   // (descriptors are worked out for the whole salt, its ions grouped together: the text sits by all of it and is not tied to one ion, which may be the counterion)
-  return a.role === 'descriptors' ? saltFragment(doc, id) : doc.fragmentOf(id);
+  if (a.role === 'descriptors') {
+    const id = a.atoms.find((x) => doc.atoms.has(x));
+    return id === undefined ? new Set() : saltFragment(doc, id);
+  }
+  // (the largest piece the listed atoms are in now, as the Eraser and Delete choose it: a structure cut in two, or
+  // with an atom erased from its middle, keeps its label on the larger piece; the one with the lowest atom id on a tie, as the reaction step names it)
+  let best: Set<number> | undefined, bestLow = Infinity;
+  const seen = new Set<number>();
+  for (const x of a.atoms) {
+    if (!doc.atoms.has(x) || seen.has(x)) continue;
+    const f = doc.fragmentOf(x);
+    for (const y of f) seen.add(y);
+    const low = minOf(f);
+    if (!best || f.size > best.size || (f.size === best.size && low < bestLow)) { best = f; bestLow = low; }
+  }
+  return best ?? new Set();
 }
 
 /** A structure's box, with its atom labels. */
