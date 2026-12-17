@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
 import { cssEscape, tickMenuItems } from './escape';
 import { dismissPopupMenu } from './popup-menu';
@@ -3516,7 +3517,7 @@ export class DocumentMode {
       if (o && other && (other.left || other.top)) {
         const obj = f.t.objects[picked];
         if (obj.kind === 'drawing') {
-          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, scale0: obj.scale ?? 1, x0: other.left ? o.x + o.w : o.x, ...other, ...(obj.float ? { float: obj.float } : {}) };
+          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, scale0: pictureScale(obj.scale), x0: other.left ? o.x + o.w : o.x, ...other, ...(obj.float ? { float: obj.float } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
         }
@@ -3538,7 +3539,7 @@ export class DocumentMode {
           s.setPointerCapture(e.pointerId);
           return;
         }
-        const scale0 = obj.kind === 'drawing' || obj.kind === 'picture' ? obj.scale ?? 1 : obj.kind === 'textbox' ? obj.w : 1;
+        const scale0 = obj.kind === 'drawing' || obj.kind === 'picture' ? pictureScale(obj.scale) : obj.kind === 'textbox' ? obj.w : 1;
         this.dragging = { kind: 'resize', id: picked, w0: o.w, scale0, x0: o.x };
         s.setPointerCapture(e.pointerId);
         return;
@@ -3693,7 +3694,7 @@ export class DocumentMode {
       // from a left or top corner: the corner across from it stays put (a floating one moves)
       if ((d.left || d.top) && o?.kind === 'drawing') {
         const k = w / d.w0;
-        const next: DocObject = { ...o, scale: Math.abs(d.scale0 * k - 1) < 1e-6 ? undefined : Math.max(0.05, d.scale0 * k) };
+        const next: DocObject = { ...o, scale: Math.abs(d.scale0 * k - 1) < 1e-6 ? undefined : Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * k)) };
         if (d.float) next.float = { ...d.float, x: d.float.x + (d.left ? d.w0 - w : 0), y: d.float.y + (d.top ? (d.h0 ?? 0) * (1 - k) : 0) };
         // the first change of the drag makes its undo step; the rest join it
         f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: next } } as DocText, d.recorded ? null : 'Resize');
@@ -3701,7 +3702,7 @@ export class DocumentMode {
         return;
       }
       if (o?.kind === 'textbox') this.setBoxWidth(d.id, Math.max(18, d.scale0 + (w - d.w0)), !d.recorded);
-      else this.setScale(d.id, Math.max(0.05, d.scale0 * (w / d.w0)), !d.recorded);
+      else this.setScale(d.id, Math.min(SCALE_MOST, Math.max(0.05, d.scale0 * (w / d.w0))), !d.recorded);
       d.recorded = true;
       return;
     }
@@ -3906,7 +3907,7 @@ export class DocumentMode {
       // a figure grown to hold its structures: it grows round them, so on the page they stay where they were drawn
       if (grown && cur.frame) {
         const at = f.layout().objects.find((x) => x.id === id);
-        const k = at ? at.w / Math.max(1e-6, cur.frame.w) : cur.scale ?? 1;
+        const k = at ? at.w / Math.max(1e-6, cur.frame.w) : pictureScale(cur.scale);
         next.frame = grown;
         if (cur.float) next.float = { ...cur.float, x: cur.float.x - (cur.frame.x - grown.x) * k, y: cur.float.y - (cur.frame.y - grown.y) * k };
       }
@@ -4101,13 +4102,13 @@ export class DocumentMode {
       current: () => {
         const cur = obj();
         if (!cur?.chart) return null;
-        const k = cur.scale ?? 1;
+        const k = pictureScale(cur.scale);
         return sizedBox(cur.chart, cur.w * k, cur.h * k);
       },
       commit: (b, final, pictureOnly) => {
         const cur = obj();
         if (!cur) return;
-        const k = cur.scale ?? 1;
+        const k = pictureScale(cur.scale);
         const got = sizedBox(b, cur.w * k, cur.h * k);
         const size = chartPoints(got.chart);
         if (f.box?.cell) f.box.recorded = false;
@@ -4160,7 +4161,7 @@ export class DocumentMode {
     const f = this.file!;
     const o = f.t.objects[id];
     if (!o || (o.kind !== 'drawing' && o.kind !== 'picture')) return;
-    const next: DocObject = { ...o, scale: Math.abs(scale - 1) < 1e-6 ? undefined : scale };
+    const next: DocObject = { ...o, scale: Math.abs(scale - 1) < 1e-6 ? undefined : pictureScale(scale) };
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, record ? 'Resize' : null);
   }
 
