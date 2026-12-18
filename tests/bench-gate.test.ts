@@ -48,11 +48,13 @@ describe('speed budgets', () => {
 
   it('keeps a slowdown shared by half the measures from passing as a slower machine', () => {
     const big = Object.keys(TYPICAL).filter((k) => TYPICAL[k] >= INSTANT_MS);
-    const half = big.slice(0, Math.ceil(big.length / 2));
+    // (measures with more room in ALLOWANCES slow down too, but within their room)
+    const half = big.slice(0, Math.ceil(big.length / 2)), caught = half.filter((k) => !(k in ALLOWANCES));
     const base = { ...scaled(1), ...Object.fromEntries(half.map((k) => [k, TYPICAL[k] * 1.6])) };
     const m = machineFactor(base);
     expect(m.factor).toBeCloseTo(1);
-    expect(overBudget(base, budgetsFor(m.factor)).map((o: { k: string }) => o.k).sort()).toEqual([...half].sort());
+    expect(overBudget(base, budgetsFor(m.factor)).map((o: { k: string }) => o.k).sort()).toEqual([...caught].sort());
+    expect(caught.length).toBeGreaterThan(half.length / 2);
   });
 
   it('has typical times for the benchmarks as they are (a changed workload needs a look at its typical time)', () => {
