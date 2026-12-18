@@ -12,12 +12,17 @@ export const cssFamily = (t: string): string => `'${cssString(t)}'`;
 
 /**
  * A colour for CSS or an SVG attribute, only when it is one (#rgb to #rrggbbaa, a name such as
- * red or none, or rgb()/hsl() with numbers): anything else, such as a colour from a file with a
- * quote, a semicolon or url( in it, is null, so it can't end the attribute or add a rule.
+ * red or none, or rgb()/hsl() with numbers, signed or with an angle's unit, hsl(-120deg 50% 50%)
+ * or hsl(0.5turn, 50%, 50%), CSS Color 4 §4 and §7; each number read whole and one way only, its
+ * digits, then a point and digits after it, so neither a long run of digits nor many numbers can be
+ * split every way before it fails): anything else, such as a colour from a file with
+ * a quote, a semicolon or url( in it, is null, so it can't end the attribute or add a rule.
  */
 export function safeColor(v: string | undefined | null): string | null {
   // (a value from a file may be no string at all)
   if (!v || typeof v !== 'string') return null;
   const t = v.trim();
-  return /^(#[0-9a-f]{3,8}|[a-z]+|(rgb|hsl)a?\([\d.,%\s/]+\))$/i.test(t) ? t : null;
+  // (no colour is longer than this: a long text from a file is none, and isn't read through)
+  if (t.length > 200) return null;
+  return /^(#[0-9a-f]{3,8}|[a-z]+|(rgb|hsl)a?\((?:\s|[,/]|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?(?![\d.]))+\))$/i.test(t) ? t : null;
 }

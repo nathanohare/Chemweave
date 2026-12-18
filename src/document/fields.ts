@@ -6,6 +6,8 @@
 // updates it too, and Word's come back as fields.
 
 import type { ParaStyle, TextRun } from '../model';
+import type { DocObject } from './document';
+import { innerMarks, shownInText } from './inner-objects';
 
 /**
  * The fields offered, by Word's names; and two kept from Word files that aren't offered: 'word',
@@ -20,6 +22,8 @@ export interface DocProps {
   subject?: string;
   author?: string;
   company?: string;
+  /** Written as the Manager property of a Word file (an SI snapshot says which project file it is of); no field shows it. */
+  manager?: string;
   keywords?: string;
   /** When the document was first made and last saved (ISO dates). */
   created?: string;
@@ -101,6 +105,13 @@ export function formatDate(d: Date, picture: string): string {
 }
 
 /**
+ * What a caption number that Word counts but doesn't show (a SEQ field with \h, or in hidden text)
+ * has as its text: a zero width space. A DocObject seq with an empty text shows the number it counts
+ * to, so a number shown as nothing is this one invisible character, which still counts in its sequence.
+ */
+export const SEQ_HIDDEN_TEXT = '\u200b';
+
+/**
  * Whether a SEQ field's switches (after its name) show a number other than this program's own
  * caption numbers, so the field keeps the text it showed: \c (the last number again), a number
  * format other than arabic (\* ALPHABETIC, \* roman…; \* CHARFORMAT and MERGEFORMAT only keep the
@@ -121,20 +132,34 @@ export function defaultPicture(code: FieldCode): string {
 export interface FieldDoc {
   runs: TextRun[];
   paras: ParaStyle[];
+  /** The text's objects: table cells, text boxes and notes are searched for bookmarks (a REF or PAGEREF to one finds it at its object). */
+  objects?: Record<number, DocObject>;
   props?: DocProps;
+  /** Text a markup view leaves out (deleted text in No Markup): not part of a REF's words. */
+  gone?: (r: TextRun) => boolean;
+  /** What the caption numbers, cross-references, form fields and citations show (by object id): part of a REF's words. */
+  shown?: Map<number, string>;
 }
 
-/** The paragraph each bookmark is on (lower-case names). */
-function marksOf(t: FieldDoc): Map<string, number> {
+/** The paragraph each bookmark is on (lower-case names); one on a paragraph in a table's cell, a text box or a note (even in a table in one) is at the paragraph of the outermost one. */
+function marksOf(t: FieldDoc, cells?: Map<string, string>): Map<string, number> {
   const out = new Map<string, number>();
-  t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) if (!out.has(m.toLowerCase())) out.set(m.toLowerCase(), i); });
+  const add = (m: string, i: number, text?: string) => {
+    const k = m.toLowerCase();
+    if (out.has(k)) return;
+    out.set(k, i);
+    if (text !== undefined) cells?.set(k, text);
+  };
+  t.paras.forEach((p, i) => { for (const m of p?.marks ?? []) add(m, i); });
+  // (one in a table's cell, a text box or a note: the same walk, in the same order, as a link's)
+  if (t.objects) for (const m of innerMarks({ runs: t.runs, objects: t.objects }, t.gone, t.shown)) add(m.name, m.para, m.text);
   return out;
 }
 
 /** Where each paragraph starts in the text, for finding a paragraph's words. */
-function paraTexts(runs: TextRun[]): string[] {
+function paraTexts(runs: TextRun[], gone?: (r: TextRun) => boolean, objects?: Record<number, DocObject>, shown?: Map<number, string>): string[] {
   let text = '';
-  for (const r of runs) text += r.obj !== undefined ? '' : r.text;
+  for (const r of runs) text += r.obj !== undefined ? (gone?.(r) ? '' : shownInText(objects?.[r.obj], shown?.get(r.obj))) : gone?.(r) ? r.text.replace(/[^\n]/g, '') : r.text;
   return text.split('\n');
 }
 
@@ -142,7 +167,7 @@ function paraTexts(runs: TextRun[]): string[] {
  * What a field shows. `para` is the paragraph it is in; `pages` (when laid out) each paragraph's
  * page number, and `pageCount` how many pages there are.
  */
-export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: number) => string, pageCount?: number, cache?: { marks?: Map<string, number>; texts?: string[] }): string {
+export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: number) => string, pageCount?: number, cache?: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> }): string {
   const props = t.props ?? {};
   const date = (iso: string | undefined) => {
     const d = iso ? new Date(iso) : fieldEnv.now();
@@ -159,16 +184,20 @@ export function fieldText(o: FieldObj, t: FieldDoc, para: number, pages?: (p: nu
     case 'company': return props.company ?? '';
     case 'filename': return fieldEnv.fileName;
     case 'page': return pages?.(para) || '1';
-    case 'numpages': return String(Math.max(1, pageCount ?? 1));
+    case 'numpages': return String(pageCount !== undefined && Number.isFinite(pageCount) ? Math.max(1, pageCount) : 1);
     case 'word': return o.text ?? '';
     case 'hidden': return '';
   }
-  const marks = cache ? (cache.marks ??= marksOf(t)) : marksOf(t);
+  const cells = cache ? (cache.cells ??= new Map<string, string>()) : new Map<string, string>();
+  const marks = cache ? (cache.marks ??= marksOf(t, cells)) : marksOf(t, cells);
   const at = o.target ? marks.get(o.target.toLowerCase()) : undefined;
   if (at === undefined) return 'Error! Bookmark not defined.';
   if (o.code === 'pageref') return pages?.(at) || '1';
   if (o.code === 'abovebelow') return at < para || (at === para) ? 'above' : 'below';
-  const texts = cache ? (cache.texts ??= paraTexts(t.runs)) : paraTexts(t.runs);
+  // (a bookmark in a table's cell: that cell paragraph's words, not the table's paragraph's)
+  const inCell = cells.get(o.target!.toLowerCase());
+  if (inCell !== undefined) return inCell.trim();
+  const texts = cache ? (cache.texts ??= paraTexts(t.runs, t.gone, t.objects, t.shown)) : paraTexts(t.runs, t.gone, t.objects, t.shown);
   return (texts[at] ?? '').trim();
 }
 

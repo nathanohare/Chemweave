@@ -11,8 +11,10 @@
 //
 // Structures can sit in items, as they can in a table's cells: see "Structures held in items".
 
+import { maxOf, minOf } from '../io/min-max';
 import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type ParaStyle, type Shape, type TextRun } from '../model';
 import { POINTS, selectionBox, type Measure, type Selection } from '../editor/arrange';
+import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
 import type { Measure as TextMeasure } from '../text/layout';
 import { layoutText } from '../text/layout';
@@ -158,6 +160,13 @@ export function lineParts(line: string, icons = true): { level: number; text: st
   return { level: Math.floor(level + 1e-9), text, ...(icon ? { icon } : {}) };
 }
 
+/**
+ * The deepest an outline is nested as a tree (a diagram's text comes in from
+ * files, and the walks over its tree, in the layouts, the parts and the selection, go down one call for
+ * each level; a line indented further than this is an item of the last level, beside the one above).
+ */
+export const MAX_OUTLINE_DEPTH = 32;
+
 /** The items as a tree: each line under the nearest line above it that is less indented. */
 export function parseOutline(text: string, icons = true): DiagramItem[] {
   const roots: DiagramItem[] = [];
@@ -167,6 +176,7 @@ export function parseOutline(text: string, icons = true): DiagramItem[] {
     if (!line.trim()) continue;
     const p = lineParts(line, icons);
     while (stack.length && stack[stack.length - 1].level >= p.level) stack.pop();
+    while (stack.length >= MAX_OUTLINE_DEPTH) stack.pop();
     const item: DiagramItem = { text: p.text, kids: [], n: ++n, depth: stack.length, ...(p.icon ? { icon: p.icon } : {}) };
     if (stack.length) stack[stack.length - 1].item.kids.push(item);
     else roots.push(item);
@@ -274,7 +284,7 @@ function grid(n: number, w: number, h: number, g: number, aspect = 1.6): { c: nu
 
 /** Leaves under an item (1 for an item with none). */
 const leaves = (it: DiagramItem): number => (it.kids.length ? it.kids.reduce((a, k) => a + leaves(k), 0) : 1);
-const depth = (it: DiagramItem): number => 1 + Math.max(0, ...it.kids.map(depth));
+const depth = (it: DiagramItem): number => 1 + Math.max(0, maxOf(it.kids.map(depth)));
 
 /** The layout's parts, each item's shape marked with the space its held structure needs. */
 function lay(d: DiagramData): DiagramLaid {
@@ -569,7 +579,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
       const summary = (k: number): TimeSpan | null => {
         const under = withKids(rows[k]).slice(1).map((it) => spans[rowNo.get(it)!]).filter((s): s is TimeSpan => !!s);
         if (!under.length) return null;
-        return { from: Math.min(...under.map((s) => s.from)), to: Math.max(...under.map((s) => s.to)), point: false };
+        return { from: minOf(under.map((s) => s.from)), to: maxOf(under.map((s) => s.to)), point: false };
       };
       const toneOf = new Map<DiagramItem, number>();
       items.forEach((top, k) => { for (const it of withKids(top)) toneOf.set(it, k); });
@@ -749,7 +759,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
     case 'org': case 'tree-h': {
       const across = d.layout === 'tree-h';
       const total = items.reduce((a, it) => a + leaves(it), 0);
-      const levels = Math.max(...items.map(depth));
+      const levels = maxOf(items.map(depth));
       // each level a band along the way the tree grows (down, or to the right); each leaf a slot across it
       const k = across ? 0.35 : 0.55;
       const band = (across ? w : h) / (levels + k * (levels - 1));
@@ -983,7 +993,7 @@ function textOf(p: PartShape, size: number, ink: string, head: number | null): {
   };
   const heading = p.head?.text;
   if (heading) { put(heading, head ?? size, lines.length > 0, p.head?.parts); paras.push({}); }
-  const base = Math.min(...lines.map((x) => x.depth));
+  const base = minOf(lines.map((x) => x.depth));
   for (const it of lines) {
     put(it.text, size, false, it.parts);
     // lines under an item are bullets; in centred text on its own (a timeline's labels) just lines
@@ -1040,7 +1050,8 @@ function sizes(d: DiagramData, laid: DiagramLaid): Map<PartShape, { size: number
   for (const p of laid.shapes) {
     if (!p.head && !p.lines?.length) continue;
     const k = p.group ?? (p.head ? 'items' : 'lines');
-    groups.set(k, [...(groups.get(k) ?? []), p]);
+    const list = groups.get(k);
+    if (list) list.push(p); else groups.set(k, [p]);
   }
   // shapes holding their item and its lines: the item at the main size, its lines a little smaller
   const mixed = (p: PartShape) => !!p.head && !!p.lines?.length;
@@ -1065,7 +1076,7 @@ function sizes(d: DiagramData, laid: DiagramLaid): Map<PartShape, { size: number
   }
   // all mixed shapes in a group take the smallest line size, so they match
   const mixedSizes = [...out].filter(([p]) => mixed(p)).map(([, v]) => v.size);
-  if (mixedSizes.length) { const s = Math.min(...mixedSizes); for (const [p, v] of out) if (mixed(p)) v.size = s; }
+  if (mixedSizes.length) { const s = minOf(mixedSizes); for (const [p, v] of out) if (mixed(p)) v.size = s; }
   // if a mixed shape still doesn't fit, everything comes down together
   if (!d.size) {
     for (let tries = 0; tries < 40; tries++) {
@@ -1242,8 +1253,13 @@ export function textFromShapes(doc: Doc, frame: Shape): string {
   let text = d.text;
   // each item's depth in the outline, by its number (how parseOutline makes the tree)
   const depths = new Map<number, number>();
-  const walk = (items: DiagramItem[]) => { for (const it of items) { depths.set(it.n, it.depth); walk(it.kids); } };
-  walk(parseOutline(d.text, readsIcons(d.layout)));
+  // (with a list of its own, not by calling itself: an outline can be nested as deep as it has lines, and a file's is not ours to trust)
+  const todo = [...parseOutline(d.text, readsIcons(d.layout))];
+  while (todo.length) {
+    const it = todo.pop()!;
+    depths.set(it.n, it.depth);
+    for (const kid of it.kids) todo.push(kid);
+  }
   for (const id of frame.frame?.shapes ?? []) {
     const s = doc.shapes.get(id);
     const held = s && heldLines(s);
@@ -1308,7 +1324,7 @@ const justAtoms = (atoms: Set<number>): Selection => ({ atoms, bonds: new Set(),
 function structureMiddle(doc: Doc, atoms: Set<number>): Vec {
   const xs: number[] = [], ys: number[] = [];
   for (const id of atoms) { const a = doc.atoms.get(id); if (a) { xs.push(a.x); ys.push(a.y); } }
-  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+  return { x: (minOf(xs) + maxOf(xs)) / 2, y: (minOf(ys) + maxOf(ys)) / 2 };
 }
 
 interface ItemSlot { shape: Rect; room: Rect }
@@ -1462,7 +1478,11 @@ function placeHeldContents(doc: Doc, c: Contents): { atoms: Set<number>; caption
   return { atoms: new Set(placed.atoms), captions: placed.captions, shapes: placed.shapes };
 }
 
-/** Extract each item's held structure on `frameId` as a clean `Contents` keyed by 1-based item line. */
+/**
+ * Extract each item's held structure on `frameId` as a clean `Contents` keyed by 1-based item line.
+ * (`_m` is not used: which item holds a structure is found from where its atoms are, not from any
+ * box, so no measure changes the result. It is kept so callers need not change.)
+ */
 export function readDiagramStructures(doc: Doc, frameId: number, _m: Measure = POINTS): Record<string, Contents> {
   const frame = doc.shapes.get(frameId);
   if (!(frame?.diagram && frame.frame)) return {};
@@ -1488,13 +1508,18 @@ export function readDiagramStructures(doc: Doc, frameId: number, _m: Measure = P
   return out;
 }
 
-/** Build a standalone `Doc` containing `d` and any attached `structures` sized and centered inside their item shapes. */
-export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Contents>, style?: Doc['style']): Doc {
+/**
+ * Build a standalone `Doc` containing `d` and any attached `structures` sized and centered inside their
+ * item shapes. Structures are measured with `m` (by default their labels and text as laid out,
+ * plainMeasure: a structure's box is round its labels, not only its atoms' centres).
+ */
+export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Contents>, style?: Doc['style'], measure?: Measure): Doc {
   const tmp = new Doc();
   if (style) tmp.style = { ...style };
+  const m = measure ?? plainMeasure(tmp);
   tmp.edit('Diagram', () => {
     if (structures === undefined) {
-      putDiagram(tmp, POINTS, d, { x: 0, y: 0 });
+      putDiagram(tmp, m, d, { x: 0, y: 0 });
       return;
     }
     const validLines = new Set(wordShapes(layoutParts(d)).keys());
@@ -1509,19 +1534,19 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
       const placed = placeHeldContents(tmp, contents);
       if (!placed.atoms.size) continue;
       placedByLine.set(line, placed);
-      const b = selectionBox(tmp, justAtoms(placed.atoms), POINTS);
+      const b = selectionBox(tmp, justAtoms(placed.atoms), m);
       if (b) spaces[lineStr] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
     const { figs: _was, ...look } = d;
     const dWithFigs: DiagramData = Object.keys(spaces).length ? { ...look, figs: spaces } : look;
-    const fid = putDiagram(tmp, POINTS, dWithFigs, { x: 0, y: 0 });
+    const fid = putDiagram(tmp, m, dWithFigs, { x: 0, y: 0 });
     const now = tmp.shapes.get(fid)!;
     const slots = itemSlots(now, (id) => tmp.shapes.get(id));
     const anchors: number[] = [];
     let shifted = false;
     for (const [line, placed] of placedByLine) {
       const room = slots.get(line)?.room;
-      const b = room ? selectionBox(tmp, justAtoms(placed.atoms), POINTS) : null;
+      const b = room ? selectionBox(tmp, justAtoms(placed.atoms), m) : null;
       if (!(room && b)) {
         for (const cid of placed.captions) tmp.removeCaption(cid);
         for (const s of [...tmp.shapes.values()]) if (pinnedTo(s, placed.atoms)) tmp.removeShape(s.id);

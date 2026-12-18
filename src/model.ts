@@ -8,7 +8,7 @@ import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
-import { SYMBOLS } from './chem/elements';
+import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
 import type { TorsionData } from './design/torsion';
@@ -22,6 +22,7 @@ import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/la
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
+import { cisTrans3d } from './chem/perspective';
 
 /**
  * 'dative' is a coordinate bond, drawn as an arrow from the donor (a1) to the acceptor (a2).
@@ -38,6 +39,11 @@ export const PARTIAL = 0.5;
  * A bond that leaves both atoms' valences as they were: a dative bond (H3N→BF3) or a partial
  * bond in a transition state. Neither counts toward hydrogens, and neither goes to RDKit.
  */
+/** Is the shape a chart drawn in a frame (an energy diagram, torsion chart, TLC plate, Newman projection or diagram), whose arrows are its own (Doc.chartArrowIds)? */
+export function isChartFrame(s: Shape): boolean {
+  return !!s.frame && !!(s.energy || s.torsion || s.plate || s.newman || s.diagram);
+}
+
 export function outsideValence(b: Pick<Bond, 'display' | 'order'>): boolean {
   return b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic' || b.order === PARTIAL;
 }
@@ -548,11 +554,24 @@ export interface Bond {
   /**
    * A double bond to a group (a ring S=O's =O) that a chair or boat put axial or equatorial with no
    * face given: its place there says nothing about the centre, so it is not read as a
-   * configuration (as a wavy bond would say, which a double bond can't be). It is never cleared
-   * (changing the bond's order or color keeps it): the centre's configuration is given by a wedge
-   * on one of its ring bonds.
+   * configuration (as a wavy bond would say, which a double bond can't be). On a double bond it
+   * is never cleared (changing the bond's order or color keeps it): the centre's configuration is
+   * given by a wedge on one of its ring bonds. Also a single bond to a group that starts with a
+   * double bond (a vinyl, acyl or carboxyl group) that the chair or boat placed with no face
+   * given, where a wavy bond would also say the group's E or Z is not known. There it means only
+   * "this group's face was never given", and goes once a face is given: a wedge drawn on the bond
+   * (a wedge, hashed or hollow wedge; another look, plain bold say, keeps it), or the ring redrawn
+   * (layoutRing) with a face read for the group from elsewhere (a wedge on a ring bond at its
+   * centre), or drawn flat, where the next chair notes it again if no face is given by then.
    */
   faceGuessed?: boolean;
+  /**
+   * A wavy bond a chair or boat drew for a group whose face was not given: drawn flat again, it is
+   * a plain bond again (a wavy bond drawn by hand stays wavy). Kept on the bond, so undo, copy, a
+   * save and a recolor keep it; dropped whenever the bond's look is set (wavy again by hand too)
+   * or its order changes.
+   */
+  shapeWavy?: boolean;
   /** Show this double bond's E/Z label when it has one. */
   showStereo?: boolean;
   /** Where the E/Z label sits, relative to the middle of the bond. */
@@ -1259,6 +1278,12 @@ export interface OrbitalTag {
   flip?: boolean;
   colours?: [string, string];
   part: number;
+  /**
+   * Which orbital the part belongs to: the same number on every part of one orbital, a different one
+   * on each orbital in the drawing (new in a copy: freshGroups). Not set in a file written before it
+   * was kept, where the parts' order and numbers tell (chem/orbitals.ts orbitalParts).
+   */
+  id?: number;
 }
 
 /** Lines or dots over a fill (Style panel > Pattern). */
@@ -1652,6 +1677,8 @@ export interface PictureFx {
   bg?: BackgroundRemoval;
   /** The shape the picture is cut to, by PowerPoint's name for it (design/geo.ts); a rectangle when not set. */
   shape?: string;
+  /** The cut shape's adjust values (a star's depth, an arrow's head: prstGeom's avLst) as the file wrote them for that preset, written back while the picture is still cut to it. Not drawn here. */
+  shapeAdj?: { prst: string; gd: string };
 }
 
 /**
@@ -2057,6 +2084,8 @@ export class Doc {
    * before); changes made here join the same undo step (frames follow what they surround).
    */
   beforeCommit: ((before: ReadonlyMap<string, Entity | null>) => void) | null = null;
+  /** Called after what names atoms the change took away has let go of them (chem/gone-atoms.ts), with the shapes whose frame lists it changed (frames fit what they hold now). */
+  afterForget: ((changed: ReadonlySet<number>) => void) | null = null;
   atoms = new Map<number, Atom>();
   bonds = new Map<number, Bond>();
   captions = new Map<number, Caption>();
@@ -2068,6 +2097,12 @@ export class Doc {
   centresOf = new Map<number, number[]>();
   /** Incremented on every change; the renderer and analysis use it to know when to redo work. */
   version = 0;
+  /**
+   * How many times restoreVersion has put `version` back: a memo kept outside the drawing by its
+   * version keys on this too, as the same version number can then come round again for a
+   * different drawing.
+   */
+  restores = 0;
   /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
   amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
@@ -2162,7 +2197,7 @@ export class Doc {
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
-      if (tx.before.size) forgetGoneAtoms(this, tx.before);
+      if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
       this.tx = null;
       this.record(tx);
@@ -2203,6 +2238,7 @@ export class Doc {
    */
   restoreVersion(version: number): void {
     this.version = version;
+    this.restores++;
     this.boundsMemo = null;
     this.nhMemo = null;
     this.longMemo = null;
@@ -2246,7 +2282,7 @@ export class Doc {
       fn();
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
-      if (tx.before.size) forgetGoneAtoms(this, tx.before);
+      if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
       this.tx = null;
     }
@@ -2702,7 +2738,7 @@ export class Doc {
   chartArrowIds(): ReadonlySet<number> {
     if (this.chartMemo?.version === this.version) return this.chartMemo.ids;
     const ids = new Set<number>();
-    for (const s of this.shapes.values()) if (s.frame && (s.energy || s.torsion || s.plate || s.newman || s.diagram)) for (const a of s.frame.arrows) ids.add(a);
+    for (const s of this.shapes.values()) if (isChartFrame(s)) for (const a of s.frame!.arrows) ids.add(a);
     this.chartMemo = { version: this.version, ids };
     return ids;
   }
@@ -2768,10 +2804,79 @@ export class Doc {
   }
 
   moveAtoms(ids: Iterable<number>, dx: number, dy: number): void {
-    for (const id of ids) {
+    const list = [...ids];
+    const doubles = this.depthDoubles(list);
+    for (const id of list) {
       const a = this.atoms.get(id);
       // (a 3-D place kept with it, in the page's frame, moves with it: see Atom.xyz)
       if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy, ...(a.xyz ? { xyz: [a.xyz[0] + dx, a.xyz[1] + dy, a.xyz[2]] as [number, number, number] } : {}) });
+    }
+    if (doubles.length) this.recheckDepthDoubles(doubles, new Set(list));
+  }
+
+  /**
+   * The double bonds by the atoms `ids` drawn in perspective (both ends and the first other
+   * neighbour of each, by id, with depths: as keepDepthDoubles in the molfile reads them), with
+   * where those four atoms are now. See recheckDepthDoubles.
+   */
+  private depthDoubles(ids: number[]): { bond: number; four: number[]; was: [number, number, number][] }[] {
+    if (!ids.some((id) => this.atoms.get(id)?.depth !== undefined)) return [];
+    const near = new Set(ids);
+    for (const id of ids) for (const o of this.neighbors(id)) near.add(o.id);
+    const out: { bond: number; four: number[]; was: [number, number, number][] }[] = [];
+    const seen = new Set<number>();
+    for (const id of near) for (const bid of this.adj.get(id) ?? []) {
+      const b = this.bonds.get(bid)!;
+      if (b.order !== 2 || seen.has(bid)) continue;
+      seen.add(bid);
+      const first = (end: number, partner: number) => this.neighbors(end).map((a) => a.id).filter((o) => o !== partner).sort((p, q) => p - q)[0];
+      const four = [b.a1, b.a2, first(b.a1, b.a2), first(b.a2, b.a1)];
+      const at = four.map((k) => (k === undefined ? undefined : this.atoms.get(k)));
+      if (at.some((a) => a?.depth === undefined)) continue;
+      out.push({ bond: bid, four, was: at.map((a) => [a!.x, a!.y, a!.depth!]) });
+    }
+    return out;
+  }
+
+  /**
+   * A group moved across a double bond's line in the page by hand (or the line moved past it)
+   * changes the bond's E or Z, as the picture shows. Depths kept from a turn, or from a chair or
+   * boat beside it, would still say the old one where the molfile reads E or Z from depths (the
+   * bond seen nearly edge-on, or beside a chair or boat: keepDepthDoubles), so the moved neighbour's
+   * depth is set to the nearest that reads the other way round in 3-D too (a later turn keeps it),
+   * or dropped (the picture then decides) where none does. Review of #795.
+   */
+  private recheckDepthDoubles(doubles: { bond: number; four: number[]; was: [number, number, number][] }[], moved: Set<number>): void {
+    // cis (1) or trans (−1) as the picture shows it: the two neighbours on one side of the bond's line or not
+    const picture = (p: [number, number, number][]) => {
+      const side = (k: number) => Math.sign((p[1][0] - p[0][0]) * (p[k][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[k][0] - p[0][0]));
+      return side(2) * side(3);
+    };
+    const read = (p: [number, number, number][]) => { const ct = cisTrans3d(p[0], p[1], p[2], p[3]); return ct === 'c' ? 1 : ct === 't' ? -1 : 0; };
+    for (const { bond, four, was } of doubles) {
+      const at = four.map((k) => this.atoms.get(k));
+      if (!this.bonds.has(bond) || at.some((a) => a?.depth === undefined)) continue;
+      const now = at.map((a) => [a!.x, a!.y, a!.depth!] as [number, number, number]);
+      const p0 = picture(was), p1 = picture(now);
+      if (!p0 || !p1 || p0 === p1) continue;
+      // (E or Z as the picture now shows it)
+      const want = p1;
+      // the neighbour to set: one that moved (or the first)
+      const k = moved.has(four[2]) || !moved.has(four[3]) ? 2 : 3;
+      const L = Math.hypot(was[1][0] - was[0][0], was[1][1] - was[0][1], was[1][2] - was[0][2]) || 1;
+      // (the depth nearest the one that puts it in the plane of the bond and the other end's
+      // neighbour, so a flat alkene stays flat and a later turn's picture shows what its depths
+      // say; within two bonds of where it was)
+      const [e, f, o] = k === 2 ? [now[0], now[1], now[3]] : [now[1], now[0], now[2]];
+      const ax = [f[0] - e[0], f[1] - e[1], f[2] - e[2]], ov = [o[0] - e[0], o[1] - e[1], o[2] - e[2]];
+      const nrm = [ax[1] * ov[2] - ax[2] * ov[1], ax[2] * ov[0] - ax[0] * ov[2], ax[0] * ov[1] - ax[1] * ov[0]];
+      const z0 = now[k][2];
+      const flat = Math.abs(nrm[2]) > 0.05 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
+      const zs = [flat, z0];
+      for (let j = 1; j <= 40; j++) zs.push(z0 + j * L / 20, z0 - j * L / 20);
+      const near = zs.filter((z) => Math.abs(z - z0) <= 2 * L).sort((p, q) => Math.abs(p - flat) - Math.abs(q - flat));
+      const best = near.find((z) => read(now.map((v, i) => (i === k ? [v[0], v[1], z] as [number, number, number] : v))) === want);
+      if (best !== now[k][2]) this.updateAtom(four[k], { depth: best });
     }
   }
 
@@ -2802,6 +2907,8 @@ export class Doc {
     const id = extra.id ?? this.newId();
     this.touch('b', id);
     const b: Bond = { id, a1, a2, order, display, dpos: 'auto', ...extra };
+    // (a second line is a double bond's: one given for another order is not kept, as updateBond has it)
+    if (b.order !== 2) delete b.line2;
     this.rawSet('b', id, b);
     return b;
   }
@@ -2813,6 +2920,18 @@ export class Doc {
     const next: Bond = { ...b, ...patch, id };
     // (a ChemDraw order kept from the file goes once the bond is given another order)
     if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
+    // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
+    // chair's; a recolor or another change that leaves its look keeps it)
+    if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;
+    // (a single bond's face the chair noted as not given is given once a wedge is drawn on it; any
+    // other look, plain bold say, gives no face and keeps the note; a ring S=O's =O keeps its note,
+    // as Bond.faceGuessed says)
+    if ('display' in patch && next.order === 1 && !('faceGuessed' in patch)
+      && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
+    if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
+    if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
+    // (a dashed, bold or hashed second line is a double bond's: a bond given another order loses it, so it doesn't come back when the bond is made double again)
+    if (('order' in patch || 'line2' in patch) && next.order !== 2 && next.line2) delete next.line2;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);
@@ -3064,7 +3183,73 @@ export class Doc {
       // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
       if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
+    // An O or S at the end of a chain bonded η³ to a metal through its middle (a carboxylate's or
+    // dithiocarboxylate's O–C–O, CpFe(η³-O2CH)) is one end of the anion's π-system: it carries no
+    // hydrogen, as the molfile writer writes it (one O the anion, the other C=O), so it shows O, not OH.
+    if (a && own === 1 && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenEnd(atomId)) own += 1;
+    // (and the chain's middle atom drawn with single bonds to both ends, the C of formate drawn O–C–O,
+    // takes the double bond to one end the writer gives it: CH, not CH2)
+    else if (a && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenMiddle(atomId)) own += 1;
     return own + toMetal + rad;
+  }
+
+  /**
+   * Is the atom the middle of a three-atom chain bonded η³ to a metal, single bonds to both ends,
+   * one end of which is an O, S, Se or Te that takes no hydrogen there (haptoChalcogenEnd)?
+   */
+  private haptoChalcogenMiddle(atomId: number): boolean {
+    const centres = this.centresOf.get(atomId);
+    if (!centres) return false;
+    return centres.some((cid) => {
+      const c = this.atoms.get(cid);
+      if (!c?.multi || c.variable || c.multi.length !== 3) return false;
+      const ends = c.multi.filter((m) => m !== atomId);
+      const toEnds = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b) && ends.includes(b.a1 === atomId ? b.a2 : b.a1));
+      return toEnds.length === 2 && toEnds.every((b) => b.order === 1) && ends.some((e) => this.haptoChalcogenEnd(e));
+    });
+  }
+
+  /**
+   * Is the atom an O, S, Se or Te with one single bond that ends a three-atom chain bonded η³ to a
+   * metal through its middle (valenceSum), one the molfile writer writes out with this atom as the
+   * anion or doubly bonded (toMolfile's solve)? Only where that can be done: no atom of the chain
+   * charged (the writer leaves such a chain as drawn), and the middle atom and the other end each
+   * with room for one more bond by ETA_LIGAND_VALENCE and no double bond out of the chain, so an
+   * O–S–O, O–P(CH3)–O or O–O–O chain keeps the hydrogens it had.
+   */
+  private haptoChalcogenEnd(atomId: number): boolean {
+    const a = this.atoms.get(atomId)!;
+    if (![8, 16, 34, 52].includes(a.z) || a.label || a.charge || a.radical) return false;
+    const centres = this.centresOf.get(atomId);
+    if (!centres) return false;
+    const own = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b));
+    if (own.length !== 1 || own[0].order !== 1) return false;
+    const next = own[0].a1 === atomId ? own[0].a2 : own[0].a1;
+    /** An uncharged atom of the chain, plain or its bare symbol, with room for one more bond (a double bond in the chain). */
+    const room = (id: number, members: number[]) => {
+      const x = this.atoms.get(id);
+      if (!x || x.charge || (x.label && x.label !== SYMBOLS[x.z]) || !Object.hasOwn(ETA_LIGAND_VALENCE, x.z)) return false;
+      let used = 0;
+      for (const bid of this.adj.get(id) ?? []) {
+        const b = this.bonds.get(bid)!;
+        const o = b.a1 === id ? b.a2 : b.a1;
+        if (outsideValence(b) || isMetalAtom(this.atoms.get(o))) continue;
+        if (members.includes(o)) { used += 1; continue; }
+        if (b.order >= 2) return false;
+        used += b.order === 1.5 ? 1 : b.order;
+      }
+      return used + 1 <= ETA_LIGAND_VALENCE[x.z];
+    };
+    return centres.some((cid) => {
+      const c = this.atoms.get(cid);
+      if (!c?.multi || c.variable || c.multi.length !== 3 || !c.multi.includes(next)) return false;
+      const members = c.multi;
+      // (the middle is the atom bonded to both ends: the one this atom is bonded to)
+      const other = members.find((m) => m !== atomId && m !== next)!;
+      if (!(this.adj.get(next) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return (b.a1 === next ? b.a2 : b.a1) === other && !outsideValence(b); })) return false;
+      if (members.some((m) => this.atoms.get(m)?.charge) || !room(next, members) || !room(other, members)) return false;
+      return (this.adj.get(cid) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return isMetalAtom(this.atoms.get(b.a1 === cid ? b.a2 : b.a1)); });
+    });
   }
 
   /**

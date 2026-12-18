@@ -11,6 +11,8 @@
 import { cssFamily } from './css-string';
 import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
+import { rasterSize } from './image-header';
+import { hasRtl, visualText } from '../text/bidi';
 
 export interface EmfSvg {
   svg: string;
@@ -118,12 +120,27 @@ export function rgbaToPng(rgba: Uint8Array, w: number, h: number): Uint8Array {
 
 type Bitmap = { kind: 'rgba'; w: number; h: number; rgba: Uint8Array; /** Its rows were stored top first (a negative height). */ topDown?: boolean } | { kind: 'file'; mime: string; bytes: Uint8Array };
 
-/** How many pixels a device-independent bitmap's header says it holds. */
-function dibPixels(bmi: Uint8Array): number {
+/**
+ * How many pixels a device-independent bitmap holds: what its header says, or, for a JPEG or PNG
+ * inside it (BI_JPEG, BI_PNG), what that picture's own header says, which is what is decoded when it
+ * is drawn (a damaged or hostile file can give a small bitmap header to a huge picture). Null for a
+ * JPEG or PNG that isn't one (the browser decodes it by its own bytes, whatever the header names)
+ * or whose size can't be read: it isn't drawn, as EMF+ bitmaps of no readable size aren't (emf-plus.ts).
+ */
+function dibPixels(bmi: Uint8Array, bits: Uint8Array): number | null {
   if (bmi.length < 12) return 0;
   const dv = new DataView(bmi.buffer, bmi.byteOffset, bmi.byteLength);
   if (dv.getUint32(0, true) === 12) return dv.getUint16(4, true) * Math.abs(dv.getInt16(6, true));
-  return bmi.length < 16 ? 0 : Math.abs(dv.getInt32(4, true) * dv.getInt32(8, true));
+  const said = bmi.length < 16 ? 0 : Math.abs(dv.getInt32(4, true) * dv.getInt32(8, true));
+  const comp = bmi.length >= 20 ? dv.getUint32(16, true) : 0;
+  if (comp !== 4 && comp !== 5) return said;
+  // (the file's own first bytes: a PNG's signature, PNG specification 5.2; a JPEG's SOI marker and the
+  // next marker's FF, ITU T.81 B.1.1.2 and B.2.1)
+  const is = comp === 5
+    ? bits.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => bits[i] === v)
+    : bits.length >= 3 && bits[0] === 0xff && bits[1] === 0xd8 && bits[2] === 0xff;
+  const size = is ? rasterSize(bits, comp === 4 ? 'image/jpeg' : 'image/png') : null;
+  return size ? Math.max(said, size.w * size.h) : null;
 }
 
 /**
@@ -494,7 +511,8 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     }
     if (bmiOff + bmiSize > size || bitsOff + bitsSize > size) return;
     const bmi = bytes.subarray(off + bmiOff, off + bmiOff + bmiSize), bits = bytes.subarray(off + bitsOff, off + bitsOff + bitsSize);
-    if ((pixels += dibPixels(bmi)) > 50e6) return;
+    const n = dibPixels(bmi, bits);
+    if (n === null || (pixels += n) > 50e6) return;
     const dib = decodeDib(bmi, bits, !!blend?.perPixel);
     if (!dib) return;
     let href: string;
@@ -562,6 +580,20 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       adv.push(d);
     }
     if (!chars.length) return;
+    // right-to-left letters (Hebrew, Arabic) are given in the order they are written, each with its own advance, and
+    // Windows puts them in the order they are seen (ExtTextOut's language processing, by the Unicode Bidirectional
+    // Algorithm; ETO_RTLREADING 0x80, or TA_RTLREADING 0x100 in the text alignment, makes the piece run right to left),
+    // unless told not to (ETO_IGNORELANGUAGE 0x1000). Placed one by one here, so put in that order first, Arabic joined (without advances, the SVG's reader orders them)
+    const rtlReading = (options & 0x80) !== 0 || (s.textAlign & 0x100) !== 0;
+    const reorder = (options & 0x1000) === 0 && (rtlReading || hasRtl(chars.join('')));
+    if (reorder && dx.length) {
+      const seen = visualText(chars.join(''), adv, rtlReading);
+      // (by index, not spread: a long piece would be too many arguments)
+      const letters = [...seen.text];
+      letters.forEach((c, i) => { chars[i] = c; });
+      seen.widths.forEach((w, i) => { adv[i] = w; });
+      chars.length = letters.length; adv.length = seen.widths.length;
+    }
     const em = (f.height < 0 ? -f.height : f.height > 0 ? f.height * 0.9 : 12);
     const sxLen = Math.hypot(T[0], T[1]) || 1, syLen = Math.hypot(T[2], T[3]) || 1;
     const size = em * syLen;
@@ -587,7 +619,12 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       let x = start;
       xs = chars.map((_, i) => { const v = num(x); x += adv[i] * sxLen; return v; }).join(' ');
     }
-    const anchor = hasDx || h === 0 ? '' : ` text-anchor="${h === 6 ? 'middle' : 'end'}"`;
+    // (a piece that runs right to left with no advances, ordered by the SVG's reader: direction="rtl" makes its spaces,
+    // punctuation and numbers fall as Windows puts them, and its anchor is turned round with it, so the reference point
+    // is still its left edge for TA_LEFT and its right edge for TA_RIGHT: SVG 1.1, 10.9.1 text-anchor, start and end
+    // follow the direction)
+    const rtlBare = rtlReading && (options & 0x1000) === 0 && !hasDx;
+    const anchor = hasDx ? '' : rtlBare ? ` text-anchor="${h === 6 ? 'middle' : h === 2 ? 'start' : 'end'}" direction="rtl"` : h === 0 ? '' : ` text-anchor="${h === 6 ? 'middle' : 'end'}"`;
     const deco = [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].filter(Boolean).join(' ');
     // (the face's name quoted: a name with an apostrophe or a comma stays one name)
     const family = [...new Set([symbol ? 'Arial' : f.face || 'Arial', 'Arial', 'Helvetica'])].map(cssFamily).concat('sans-serif').join(', ');
@@ -595,7 +632,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const putText = (el: string, clip: string | null, held: boolean) => { if (held) pathTexts.push({ el, clip, color: s.textColor }); else put(el, clip); };
     putText(`<text transform="${tf}" x="${hasDx ? xs : anchor ? '0' : num(start)}" y="${num(base)}" font-family="${esc(family)}"` +
       ` font-size="${num(size)}"${f.weight >= 600 ? ' font-weight="bold"' : ''}${f.italic ? ' font-style="italic"' : ''}` +
-      `${deco ? ` text-decoration="${deco}"` : ''}${anchor} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, s.clip, inPath);
+      `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, s.clip, inPath);
     if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1]];
   };
 

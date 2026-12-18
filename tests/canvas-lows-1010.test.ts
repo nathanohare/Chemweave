@@ -14,6 +14,7 @@ import { Doc } from '../src/model';
 import { Renderer } from '../src/render/renderer';
 import { joinAtoms } from '../src/chem/join';
 import { frameMembers } from '../src/editor/frames';
+import { shownFragments } from '../src/live/visible';
 import { plainMeasure } from '../src/chem/reaction';
 import { applySchemePlan } from '../src/chem/scheme-layout';
 import { applyArrange } from '../src/chem/scheme-arrange';
@@ -92,8 +93,8 @@ describe('Match Focal Points when the drawing changes meanwhile', () => {
     const run = runnable<() => Promise<void>>(mainBody('async function matchFocalPoints('), 'matchFocalPoints', {
       chem: { ready: true, common: async () => { meanwhile(doc); return [[[0, 0], [1, 1]]]; } },
       engineDownText: () => 'engine down', flash: (m: string) => flashes.push(m), WHY: { focalMatch: 'why' },
-      editor: { sel: { atoms: new Set<number>() }, changed: () => { edits++; } },
-      doc, focalAtoms, focalReference: (d: Doc, own: Set<number>[]) => own[0], toMolfile, validFocalSpot, setFocal,
+      editor: { sel: { atoms: new Set<number>() }, changed: () => { edits++; }, wholeDrawingFragments: () => shownFragments(doc) },
+      doc, focalAtoms, focalReference: (d: Doc, own: Set<number>[]) => own[0], toMolfile, validFocalSpot, setFocal, shownFragments,
       sameDrawing: () => ({ left: () => false }),
     });
     return { doc, second, flashes, run, edits: () => edits };

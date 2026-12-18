@@ -15,7 +15,7 @@ import { chartTitles } from '../render/chart-draw';
 import { titleRunsOf, type ChartAxis } from '../sheet/chart';
 import { withHeadlessMeasure } from './figures';
 import { figureAtoms, figureKind, structureSets } from './figure-kind';
-import { structures, type Drawing, type StructureInfo } from './ops';
+import { factIndexOfSets, structures, type Drawing, type StructureInfo } from './ops';
 import { installDom } from './engine';
 
 type Box = { x1: number; y1: number; x2: number; y2: number };
@@ -108,7 +108,7 @@ function figureDetails(s: Shape): Record<string, unknown> {
       type: c.kind, data: s.chart.cells, ...chartTitles(c),
       titleFormat: runLook(titleRunsOf(c.title, c.titleRuns) ?? undefined), titleSize: c.titleSize,
       xAxis: axisDetails(c.x), yAxis: axisDetails(c.y, true), y2Axis: axisDetails(c.y2),
-      legend: c.legend, stacked: !!c.stacked, palette: c.palette, background: col(c.background), border: c.border !== false,
+      legend: c.legend, stacked: !!c.stacked, percent: !!c.percent, palette: c.palette, background: col(c.background), border: c.border !== false,
       font: c.font, fontSize: c.fontSize, alt: c.alt,
       series: c.series.map((x) => ({
         name: x.name, x: x.x, y: x.y, color: col(x.color), marker: x.marker, markerSize: x.markerSize, line: x.line,
@@ -206,14 +206,17 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
     const inFigureAtoms = figureAtoms(doc);
     const atomOrder = new Map([...doc.atoms.keys()].map((id, i) => [id, i]));
     const flags = flagsByAtom(doc, doc.atoms.keys());
-    for (const [i, frag] of structureSets(doc).entries()) {
+    const sets = structureSets(doc);
+    // (structures() lists a salt's grouped counterions once, with its structure: each set's own entry)
+    const factAt = facts ? factIndexOfSets(doc, sets) : [];
+    for (const [i, frag] of sets.entries()) {
       const ids = [...frag].filter((id) => !doc.atoms.get(id)!.multi && !inFigureAtoms.has(id));
       ids.sort((a, b) => atomOrder.get(a)! - atomOrder.get(b)!);
       if (!ids.length) continue;
       const atoms = ids.map((id) => doc.atoms.get(id)!);
       const boxes = atoms.flatMap((a) => { const b = m.atomBoxes(a); return b.length ? b : [{ x1: a.x, y1: a.y, x2: a.x, y2: a.y }]; });
       const bonds = new Set(ids.flatMap((id) => doc.adj.get(id) ?? []));
-      const fact = facts?.[i];
+      const fact = factAt[i] >= 0 ? facts?.[factAt[i]] : undefined;
       // stereo groups with their atoms, numbered from 1 in the file's atom order ("&1: 3, 6")
       const groups = new Map<string, number[]>();
       atoms.forEach((a, k) => { if (a.enhStereo) { const g = enhancedText(a.enhStereo); groups.set(g, [...(groups.get(g) ?? []), k + 1]); } });

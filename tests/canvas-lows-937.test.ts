@@ -676,7 +676,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: 'C4H10O', charge: 0, mw: 74.12, smiles: 'CCO' })) }) },
     });
     const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', {
-      chem: { ready: true }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
+      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
       reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
@@ -747,7 +747,8 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       enhancedGroupsFor: model.enhancedGroupsFor, enhancedGroupsFrom: model.enhancedGroupsFrom, usedStereoGroups: model.usedStereoGroups, rxnWrittenHere: reaction.rxnWrittenHere, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
-      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
+      pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
     });
     expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);
     expect(said).toEqual([]);

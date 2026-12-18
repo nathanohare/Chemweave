@@ -135,10 +135,11 @@ const look = { line: 0, lineColor: '', round: 0, shadow: '' } satisfies Record<k
 // (recolor and bg are objects whose colors are text: a number there would stop the picture being drawn)
 const recolor = { kind: oneOf('grey', 'sepia', 'washout', 'bw', 'tint'), level: 0, dark: '', light: '' } satisfies Record<string, Spec>;
 const background = { tol: 0, keep: [[0]], drop: [[0]] } satisfies Record<keyof BackgroundRemoval, Spec>;
-const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '' } satisfies Record<keyof PictureFx, Spec>;
+const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '', shapeAdj: { prst: '', gd: '' } } satisfies Record<keyof PictureFx, Spec>;
 const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
   hide: true, across: true, narration: true, full: true, length: 0 } satisfies Record<keyof Media, Spec>;
-const orb = { kind: '', look: '', flip: true, colours: [''], part: 0 } satisfies Record<keyof OrbitalTag, Spec>;
+const orb = { kind: '', look: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v) } satisfies Record<keyof OrbitalTag, Spec>;
+// (an orbital number that is no id a file keeps is left off the tag, as reading a file does: soundOrbitalIds)
 const glow = { color: '', size: 0, transparency: 0 } satisfies Record<keyof ShapeGlow, Spec>;
 const bevel = { kind: '', w: 0, h: 0 } satisfies Record<keyof ShapeBevel, Spec>;
 const reflection = { size: 0, opacity: 0, dist: 0, blur: 0 } satisfies Record<keyof ShapeReflection, Spec>;
@@ -161,7 +162,7 @@ const bond = {
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
   circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,
-  spokes: true, faceGuessed: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
+  spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
   ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,
@@ -311,6 +312,12 @@ export function soundContents(c: unknown): Contents | null {
     const { ecount, ...rest } = a;
     const sound = sanitizeEcount(ecount);
     return sound ? { ...rest, ecount: sound } : rest;
+  });
+  // an orbital's number that is no whole number within the size ids have is left off its tag: the tag stays, its parts told apart by their order
+  got.shapes = got.shapes.map((s) => {
+    if (!obj(s.orb) || s.orb.id === undefined || (typeof s.orb.id === 'number' && Number.isInteger(s.orb.id) && s.orb.id > 0 && s.orb.id <= MAX_OBJECT_ID)) return s;
+    const { id: _id, ...orb } = s.orb as Obj;
+    return { ...s, orb: orb as unknown as OrbitalTag };
   });
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   got.shapes = got.shapes.map((s) => (obj(s.plate) ? { ...s, plate: soundPlateDSplit(s.plate) } : s));

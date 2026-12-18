@@ -5,7 +5,7 @@
 // the file there with the structure selected. Files that haven't changed since the last search
 // aren't read again (the index, see file-index.ts).
 
-import { emptyIndex, searchFiles, type FileIndex, type Hit, type SearchDeps, type SearchMode } from '../library/file-index';
+import { emptyIndex, failedList, searchFiles, type FileIndex, type Hit, type SearchDeps, type SearchMode } from '../library/file-index';
 import { addCloseX } from './window-x';
 import { SEARCHED_EXTENSIONS, spotText } from '../library/structures';
 import { queryNotes } from '../io/chem-formats';
@@ -214,11 +214,19 @@ export class FindInFilesWindow {
       // too, "Compound 5 (crude): …", up to the last ": " when what follows it is a structure;
       // else a short one typed)
       const typed = this.query.value.trim();
-      const named = this.label ? `${this.label}:` : '';
+      // (with the space setQuery writes: a SMILES typed over it that starts like the name, c1:ccccc1, keeps its start)
+      const named = this.label ? `${this.label}: ` : '';
       const cut = named && !typed.startsWith(named) ? typed.lastIndexOf(': ') : -1;
       const tail = cut > 0 ? await this.host.toSmiles(typed.slice(cut + 2).trim()) : null;
-      const got = typeof tail === 'string' ? tail
-        : await this.host.toSmiles(named && typed.startsWith(named) ? typed.slice(named.length).trim() : typed.replace(/^[^:\s]{1,12}:\s+/, ''));
+      // (the name with only the space after it taken out: "Compound 5:CCO" loses the name, as a name
+      // with a space can't start a SMILES; "c1:ccccc1" is read whole, as it can; nothing after the name
+      // is nothing typed)
+      const bare = this.label ? `${this.label}:` : '';
+      const rest = bare && typed.startsWith(bare) && !typed.startsWith(named) ? typed.slice(bare.length).trim() : null;
+      const text = named && typed.startsWith(named) ? typed.slice(named.length).trim()
+        : rest !== null ? (!rest ? '' : /\s/.test(this.label!) ? rest : typed)
+        : typed.replace(/^[^:\s]{1,12}:\s+/, '');
+      const got = typeof tail === 'string' ? tail : await this.host.toSmiles(text);
       if (typeof got !== 'string') { this.host.flash(got.error, 8000); this.status.textContent = was; return; }
       if (this.stop) { this.status.textContent = 'Stopped.'; return; }
       smiles = got;
@@ -251,7 +259,7 @@ export class FindInFilesWindow {
       const secs = ((Date.now() - t0) / 1000).toFixed(1);
       const narrowed = r.query ? queryNotes(r.query).map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}.`).join('') : '';
       this.status.textContent = `${r.stopped ? 'Stopped. ' : ''}Found ${r.hits.length ? `${r.hits.length} structure${r.hits.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}` : 'nothing'} (${listed.files.length} file${listed.files.length === 1 ? '' : 's'} searched, ${r.read} read, in ${secs} s).`
-        + (r.failed.length ? ` ${r.failed.length} couldn't be read: ${r.failed.slice(0, 3).map((f) => fileOf(f.path)).join(', ')}${r.failed.length > 3 ? '…' : ''}.` : '')
+        + (r.failed.length ? ` ${r.failed.length} couldn't be read: ${failedList(r.failed, fileOf)}.` : '')
         + (listed.complete ? '' : ' (Only the first 20,000 files were searched: choose a smaller folder.)')
         + narrowed;
       if (r.hits.length) this.picked = 0;

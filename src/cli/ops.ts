@@ -5,7 +5,7 @@
 
 import { sdTitle } from '../io/sd-text';
 import { Doc, type Atom, type Contents } from '../model';
-import { addChiralFlag, flagOwners, isChiralFlag, type ChiralFlag } from '../chem/chiral-flag';
+import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
@@ -30,7 +30,7 @@ import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
-import { OFFICE_FORMATS, OFFICE_OUT_FORMATS, isOffice, readOffice, writeOffice, type OfficeFormat } from './office';
+import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
@@ -90,7 +90,7 @@ export const OUT_FORMATS: { format: OutFormat; about: string }[] = [
 ];
 
 /** The file types read, by extension. */
-export const IN_EXTENSIONS = ['cdxml', 'cdx', 'mol', 'mdl', 'sdf', 'sd', 'smi', 'smiles', 'rxn', 'mrv', 'ket', 'cml', 'json', ...OFFICE_FORMATS];
+export const IN_EXTENSIONS = ['cdxml', 'cdx', 'mol', 'mdl', 'sdf', 'sd', 'smi', 'smiles', 'rxn', 'mrv', 'ket', 'cml', 'json', ...OFFICE_FORMATS, ...OFFICE_READ_ONLY];
 
 const extensionOf = (file: string) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
 // (node's basename: a backslash is part of a file's name on Linux and Mac, as src/io/files.ts baseName has it)
@@ -318,7 +318,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
   const inPage = (k: number) => !page || (k >= page.offset && k < page.offset + page.limit);
   let total = 1;
   const empty: number[] = [];
-  if (isOffice(ext)) {
+  if (officeKindOf(ext)) {
     // (each drawing of a PowerPoint or Word file is a record: one per slide, one per figure; an empty slide keeps its place)
     const warnings: string[] = [];
     const all = await readOffice(file, bytes, stem, warnings);
@@ -567,7 +567,7 @@ function carried(drawn: Doc, n: NonNullable<Drawing['numbered']>): Doc | null {
       const want = drawnOwners.get(minOf(frag))?.symbol as ChiralFlag | undefined;
       const first = to.get(id)!, mine = out.fragmentOf(first), key = minOf(mine), old = outOwners.get(key);
       if (old?.symbol === want) continue;
-      if (old) { out.removeShape(old.id); outOwners.delete(key); }
+      if (removeStructureFlags(out, mine) > 0) outOwners.delete(key);
       const added = want ? addChiralFlag(out, mine, want) : null;
       if (added !== null) { const flag = out.shapes.get(added)!; outOwners.set(key, flag); if (!pinned(flag)) loose = true; }
       if (loose) outOwners = flagOwners(out);
@@ -833,6 +833,27 @@ function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
 }
 
 /**
+ * For each structure set (structureSets, as describe_objects and Compare Drawings list them), the
+ * index of its entry in `structures(doc)`, or -1 for a counterion grouped into a salt listed with
+ * another structure (the salt's facts are given once, on the structure that starts it). Pairing
+ * the two lists by position instead would give a structure after a grouped salt the facts of the
+ * next one.
+ */
+export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(doc)): number[] {
+  const merged = mergeGroupedIons(doc, sets);
+  const of = new Map<number, number>();
+  merged.forEach((m, k) => { for (const id of m) of.set(id, k); });
+  const given = new Set<number>();
+  return sets.map((ids) => {
+    const first = ids.values().next().value;
+    const k = first === undefined ? undefined : of.get(first);
+    if (k === undefined || given.has(k)) return -1;
+    given.add(k);
+    return k;
+  });
+}
+
+/**
  * The structures of a drawing, as the app's Analysis panel would describe them: each connected
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
@@ -850,10 +871,21 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
     const x = groups.length ? expandNumbered(doc, ids, groups) : null;
     // (with any ion written as text and grouped with it, BF4- beside a cation, as the Analysis panel's analysisExport has it)
-    let charge = 0;
-    // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
-    for (const id of ids) { const a = doc.atoms.get(id); if (a) charge += ionCharge(a); }
-    const ions = charge ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
+    // (asked for any structure made of a charged fragment, even when the drawn ions merged here sum
+    // to none: a drawn cation and anion grouped with typed K+ and Cl- still take them. A neutral
+    // structure in the group takes none, a methane or nitromethane drawn CH3-N+(=O)-O-, whose
+    // charges are in one fragment)
+    const charged = (() => {
+      const seen = new Set<number>();
+      for (const id of ids) {
+        if (seen.has(id)) continue;
+        let q = 0;
+        for (const x of doc.fragmentOf(id)) { seen.add(x); const a = doc.atoms.get(x); if (a && ids.has(x)) q += ionCharge(a); }
+        if (q) return true;
+      }
+      return false;
+    })();
+    const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
     const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);

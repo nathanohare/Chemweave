@@ -27,7 +27,8 @@ import type { ContentControl, KeptParts } from '../io/kept-parts';
 import type { ChartBox } from '../sheet/chart-box';
 import type { DocHyphenation } from '../text/hyphenate';
 import { allHf, hfObjectIds } from './hf-bodies';
-import { fieldText, needsPages, type DocProps, type FieldObj } from './fields';
+import { innerObjects, objectsInText } from './inner-objects';
+import { fieldText, needsPages, SEQ_HIDDEN_TEXT, type DocProps, type FieldObj } from './fields';
 
 /** The character that stands for a figure, table or field in the text (Unicode's object replacement character). */
 export const OBJECT_CHAR = '￼';
@@ -537,6 +538,11 @@ export type DocObject =
      * its sequence, as in Word (seqStep), so the numbers after it stay Word's.
      */
     switches?: string; text?: string;
+    /**
+     * Counted but shown as nothing (a \h field, or one whose result is hidden text): `text` is still the number Word cached
+     * for it, which a \s or \r after it reads, and what is drawn is a zero width space (SEQ_HIDDEN_TEXT).
+     */
+    hidden?: boolean;
   }
   /** A reference to a caption ("see Figure 2"), which follows its number. */
   | { kind: 'ref'; target: number }
@@ -1091,12 +1097,7 @@ export function clearFormatting(t: DocText, start: number, end: number, first: n
 
 // ---------------------------------------------------------------- objects and fields
 
-/** Ids of the objects in the text, in order. */
-export function objectsInText(runs: TextRun[]): number[] {
-  const out: number[] = [];
-  for (const r of runs) if (r.obj !== undefined) for (let i = 0; i < r.text.length; i++) out.push(r.obj);
-  return out;
-}
+export { innerObjects, objectsInText };
 
 export function nextObjectId(t: Pick<DocText, 'objects'>): number {
   let max = 0;
@@ -1114,12 +1115,6 @@ export function equationRun(id: number, style: rt.RunStyle): TextRun {
   return objectRun(id, rt.cleanStyle({ ...style, sub: undefined, sup: undefined }));
 }
 
-/** The objects inside an object (structures in a table's cells, citations in a footnote, equations and fields in a text box), in order. */
-export function innerObjects(o: DocObject | undefined): number[] {
-  if (o?.kind === 'table') return o.table.rows.flatMap((row) => row.flatMap((c) => objectsInText(c.runs)));
-  if (o?.kind === 'note' || o?.kind === 'textbox') return objectsInText(o.runs);
-  return [];
-}
 
 /**
  * The text with each table's cells' text after its character, cell by cell: the order the
@@ -1327,8 +1322,44 @@ export function seqStep(o: { switches?: string; text?: string }, n: number): num
     // (another format led by its number, as \* Ordinal's 1st)
     const lead = /^(\d+)/.exec(t);
     if (lead) return Number(lead[1]);
+    // (in words: \* CardText's "three", \* OrdText's "third")
+    if (/\\\*\s*(?:cardtext|ordtext)\b/i.test(sw)) {
+      const words = numberWords(t);
+      if (words !== null) return words;
+    }
   }
   return n + 1;
+}
+
+// (Maps, not objects: a word from a file such as "constructor" must not find anything through the prototype)
+const WORD_UNITS = new Map<string, number>(Object.entries({ zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 }));
+const WORD_TENS = new Map<string, number>(Object.entries({ twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }));
+/** An ordinal word's cardinal one (Word's \* OrdText: first, second, third, fifth, eighth, ninth, twelfth, twentieth, and the rest by -th). */
+const ORDINAL_WORDS = new Map<string, string>(Object.entries({ first: 'one', second: 'two', third: 'three', fifth: 'five', eighth: 'eight', ninth: 'nine', twelfth: 'twelve' }));
+
+/**
+ * The number words say, as Word's \* CardText ("twenty-one", "one hundred five") and \* OrdText
+ * ("twenty-first") show it, up to 999,999; null when they are not such a number.
+ */
+export function numberWords(text: string): number | null {
+  // (spaces, hyphens and the non-breaking hyphen Word may write between the words of a number)
+  const parts = text.toLowerCase().trim().split(/[\s\-\u2010\u2011]+/).filter((w) => w && w !== 'and');
+  if (!parts.length || parts.length > 12) return null;
+  // (only the last word of an ordinal is one)
+  const last = parts[parts.length - 1];
+  const card = ORDINAL_WORDS.get(last) ?? (/(?:hundred|thousand|ie)th$/.test(last) ? last.replace(/ieth$/, 'y').replace(/th$/, '') : last.endsWith('th') ? last.slice(0, -2) : last);
+  parts[parts.length - 1] = card;
+  let total = 0, group = 0;
+  for (const w of parts) {
+    const unit = WORD_UNITS.get(w), tens = WORD_TENS.get(w);
+    if (unit !== undefined) group += unit;
+    else if (tens !== undefined) group += tens;
+    else if (w === 'hundred') group = (group || 1) * 100;
+    else if (w === 'thousand') { total += (group || 1) * 1000; group = 0; }
+    else return null;
+  }
+  const n = total + group;
+  return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
 /** A roman numeral's value (either case), or null when it isn't one written the usual way. */
@@ -1347,8 +1378,9 @@ function romanValue(text: string): number | null {
  * "label and number" does: the caption's text from its start up to the number ("Figure S3").
  * A reference to a compound shows just its number. A citation shows the numbers of the
  * references it cites (in the order references are first cited).
+ * `numbers`, if given, is filled with the count each caption number reached (a hidden one shows nothing, but a file writes the number it counts to).
  */
-export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean): Map<number, string> {
+export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocText, 'references' | 'citeStyle' | 'citeOptions' | 'notes' | 'paras' | 'props'>>, pages?: (para: number) => string, pageCount?: number, gone?: (r: TextRun) => boolean, numbers?: Map<number, number>): Map<number, string> {
   const shown = new Map<number, string>();
   const counts = new Map<string, number>();
   const top = t.runs;
@@ -1380,8 +1412,9 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     if (o?.kind !== 'seq') continue;
     const n = seqStep(o, counts.get(o.name) ?? 0);
     counts.set(o.name, n);
-    // (one kept as Word had it but with no result in its file: the number it counts to)
-    shown.set(id, o.text || String(n));
+    numbers?.set(id, n);
+    // (one kept as Word had it but with no result in its file: the number it counts to; a hidden one shows nothing but its cached number stays in its text)
+    shown.set(id, o.hidden ? SEQ_HIDDEN_TEXT : o.text || String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
     const lined = flatRuns({ runs: top, objects: t.objects }, true);
@@ -1390,19 +1423,20 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     for (const id of order) {
       const o = t.objects[id];
       if (o?.kind !== 'ref') continue;
-      if (standIns?.has(o.target)) { shown.set(id, shown.get(o.target)!); continue; }
+      // (a hidden caption number shows nothing, in a reference to it too: no invisible character in its text)
+      if (standIns?.has(o.target)) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
       const target = at.get(o.target);
       if (target === undefined || !shown.has(o.target)) { shown.set(id, 'Error! Reference source not found.'); continue; }
       const seq = t.objects[o.target];
-      if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!); continue; }
-      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).trim());
+      if (seq?.kind === 'seq' && seq.name === COMPOUND) { shown.set(id, shown.get(o.target)!.split(SEQ_HIDDEN_TEXT).join('')); continue; }
+      shown.set(id, labelText(text, target, (i) => objectAtChar(lined, i), shown).split(SEQ_HIDDEN_TEXT).join('').trim());
     }
   }
   // (citations in footnotes too, as note styles put them)
   if (Object.values(t.objects).some((o) => o.kind === 'cite')) for (const [id, s] of citationTexts(t)) shown.set(id, s);
   if (order.some((id) => t.objects[id]?.kind === 'field')) {
     const at = objectParas({ runs: top, objects: t.objects });
-    const doc = { runs: top, paras: t.paras ?? [], props: t.props };
+    const doc = { runs: top, paras: t.paras ?? [], objects: t.objects, props: t.props, gone, shown };
     const cache = {};
     for (const id of order) {
       const o = t.objects[id];
@@ -1428,7 +1462,7 @@ export function objectParas(t: Pick<DocText, 'runs' | 'objects'>): Map<number, n
 /** What a form field shows: its entry (five wide spaces when empty, as in Word), its box ticked or not, its item chosen. */
 export function formShown(o: Extract<DocObject, { kind: 'form' }>): string {
   if (o.type === 'check') return o.checked ? '\u2612' : '\u2610';
-  if (o.type === 'drop') return o.value || o.items?.[0] || EMPTY_FORM;
+  if (o.type === 'drop') return o.value || (o.value === '' && o.items?.includes('') ? EMPTY_FORM : o.items?.[0] || EMPTY_FORM);
   return o.value || EMPTY_FORM;
 }
 
@@ -1495,7 +1529,8 @@ export function documentPlainText(t: Pick<DocText, 'runs' | 'objects'> & Partial
   for (const r of t.runs) {
     if (r.obj === undefined) { out += r.text; continue; }
     const s = shown.get(r.obj);
-    if (s !== undefined) out += s;
+    // (a hidden caption number is nothing: no invisible character in a plain copy)
+    if (s !== undefined) out += s.split(SEQ_HIDDEN_TEXT).join('');
   }
   return out;
 }

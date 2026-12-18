@@ -7,7 +7,7 @@
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
-import { windowsSafeName } from './ids';
+import { fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 export { windowsSafeName };
 
@@ -26,18 +26,24 @@ export const MAX_UNPACKED = 1024 ** 3;
 /** Why a file could not be opened as an SI project (the message is for the person). */
 export class SiUnpackError extends Error {}
 
-/** A name cut to fit Windows' 255 UTF-16 units, keeping its extension (as si_file.rs fit_name). */
-function fitName(s: string): string {
-  const MOST = 255;
-  if (s.length <= MOST) return s;
-  const i = s.lastIndexOf('.');
-  const hasExt = i > 0 && s.length - i <= 16;
-  const stem = hasExt ? s.slice(0, i) : s;
-  const ext = hasExt ? s.slice(i) : '';
-  const room = Math.max(0, MOST - ext.length);
-  let cut = Math.min(stem.length, room);
-  if (cut > 0 && cut < stem.length && stem.charCodeAt(cut - 1) >= 0xd800 && stem.charCodeAt(cut - 1) <= 0xdbff) cut--;
-  return stem.slice(0, cut) + ext;
+/** One folder or file name as the web version keeps it: made safe for Windows, and cut to its 255 UTF-16 units (a long name Windows could not make either, as the desktop app). */
+function safeSegment(s: string): string {
+  const safe = windowsSafeName(s);
+  const cut = fitName(safe);
+  if (cut === safe) return safe;
+  // (a cut can end in a space or dot, which Windows drops, or leave a device name, "aux    .x": made safe
+  // again, ending in "_" in place of the spaces and dots, as windowsSafeName's own)
+  const tidy = (t: string): string => (/[ .]$/.test(t) ? t.replace(/[ .]+$/, '') + '_' : t);
+  const t = tidy(cut);
+  return isDeviceName(t) ? tidy(fitName('_' + t)) : t;
+}
+
+/** A string's length in UTF-8 bytes. */
+const encoder = new TextEncoder();
+function utf8Length(t: string): number {
+  // (names are almost always plain ASCII, where the length is the length: no copy made)
+  // eslint-disable-next-line no-control-regex
+  return /^[\x00-\x7f]*$/.test(t) ? t.length : encoder.encode(t).length;
 }
 
 /** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
@@ -55,7 +61,7 @@ function rawEntryParts(name: string): string[] | null {
 export function entryPath(name: string): string | null {
   const parts = rawEntryParts(name);
   if (!parts) return null;
-  return parts.map((p) => { const s = windowsSafeName(p); return s === p ? s : fitName(s); }).join('/');
+  return parts.map(safeSegment).join('/');
 }
 
 /**
@@ -101,7 +107,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (resolve folders one level at a time against mapped paths using Windows-safe, case-insensitive
   // keys so web-saved project files open cleanly on Windows too, and nested renamed folders such as
   // "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge)
-  interface PlannedEntry { parts: string[]; bytes: Uint8Array; mappedDirs: string[]; mappedKey: string; skipped: boolean }
+  interface PlannedEntry { parts: string[]; bytes: Uint8Array; mappedDirs: string[]; mappedKey: string; skipped: boolean; /** Written as it is kept (no "./" or "//" in it). */ plain: boolean }
   const joinKey = (parent: string, seg: string): string => {
     const k = seg.toLowerCase();
     return parent ? `${parent}/${k}` : k;
@@ -115,20 +121,27 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     const parts = rawEntryParts(k);
     if (!parts) continue;
     // (each folder counted once, as planning keeps it, so a big shallow project is never refused)
-    let key = '';
+    // (counted in UTF-8 bytes, as the desktop app and the writer below count it, not in UTF-16 units)
+    let key = '', keyLen = 0;
     for (let d = 0; d < parts.length; d++) {
-      key = d ? `${key}/${parts[d].toLowerCase()}` : parts[d].toLowerCase();
-      if (d + 1 === parts.length) keyChars += key.length;
-      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += key.length; }
+      const part = parts[d].toLowerCase();
+      key = d ? `${key}/${part}` : part;
+      keyLen += (d ? 1 : 0) + utf8Length(part);
+      if (d + 1 === parts.length) keyChars += keyLen;
+      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += keyLen; }
     }
     if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${name} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.`);
     // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
     // would hold every one of its folder paths, as the desktop app does)
     if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${name} could not be opened: a file in it is nested ${MAX_NAME_PARTS} or more folders deep; SI projects are never nested that deep.`);
-    planned.push({ parts, bytes: v, mappedDirs: [], mappedKey: '', skipped: false });
+    planned.push({ parts, bytes: v, mappedDirs: [], mappedKey: '', skipped: false, plain: parts.join('/') === k.replace(/\\/g, '/') });
   }
-  // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed)
-  planned.sort((a, b) => Number(b.parts[b.parts.length - 1] === PROJECT_FILE) - Number(a.parts[a.parts.length - 1] === PROJECT_FILE));
+  // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed;
+  // and of two such, the one written plainly, so "project.json" is kept and "./project.json" is the
+  // one renamed)
+  // (other files keep the zip's order)
+  const rank = (e: PlannedEntry): number => (e.parts[e.parts.length - 1] === PROJECT_FILE ? (e.plain ? 2 : 1) : 0);
+  planned.sort((a, b) => rank(b) - rank(a));
   const reserved = new Set<string>();
   const mappedDirs = new Set<string>();
   const dirMap = new Map<string, string>();
@@ -139,7 +152,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     for (const idx of active) {
       const p = planned[idx];
       const raw = p.parts[depth];
-      if (windowsSafeName(raw) === raw) {
+      if (safeSegment(raw) === raw) {
         const childKey = joinKey(p.mappedKey, raw);
         reserved.add(childKey);
         if (depth + 1 < p.parts.length) mappedDirs.add(childKey);
@@ -149,17 +162,18 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
       const p = planned[idx];
       if (depth + 1 >= p.parts.length) continue;
       const raw = p.parts[depth];
-      const n = windowsSafeName(raw);
+      const n = safeSegment(raw);
       let chosen: string;
       if (n === raw) {
         chosen = n;
       } else {
-        const mapKey = `${p.mappedKey}\0${raw}`;
+        // (by the name's case-folded key, as unchanged folders merge: "NUL/" and "nul/" are one folder)
+        const mapKey = `${p.mappedKey}\0${raw.toLowerCase()}`;
         const existing = dirMap.get(mapKey);
         if (existing !== undefined) {
           chosen = existing;
         } else {
-          const base = fitName(n);
+          const base = n;
           const startKey = joinKey(p.mappedKey, base);
           let bump = bumps.get(startKey) ?? 0;
           let found: [string, string] | null = null;
@@ -190,9 +204,8 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   for (const p of planned) {
     if (p.skipped) continue;
     const origLast = p.parts[p.parts.length - 1];
-    const safeLast0 = windowsSafeName(origLast);
-    const fileChanged = safeLast0 !== origLast;
-    const safeLast = fileChanged ? fitName(safeLast0) : safeLast0;
+    const safeLast = safeSegment(origLast);
+    const fileChanged = safeLast !== origLast;
     const dirPrefix = p.mappedDirs.length ? p.mappedDirs.join('/') + '/' : '';
     const relKey = joinKey(p.mappedKey, safeLast);
     let chosenLast = safeLast;
@@ -231,6 +244,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
   }
   for (const [p, note] of renamed) if (p.startsWith(root)) folder.renamed.push(note);
+  folder.renamedRoot = root.replace(/\/$/, '');
   return folder;
 }
 
@@ -292,19 +306,34 @@ export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []
  * (the Word snapshot: packed.ts packSkips). Refused only above what the desktop app opens (a file
  * it can open is never refused here); `reopenWarning` says when this web version could not open it.
  */
-export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number } = {}): Uint8Array {
+export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], limits: { entries?: number; bytes?: number; planChars?: number } = {}): Uint8Array {
   if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_PACK_BYTES;
   // (no prototype; a file named __proto__ is refused when a project file is opened)
   const z: Zippable = Object.create(null) as Zippable;
-  let count = 0, total = 0;
+  let count = 0, total = 0, keyChars = 0;
+  const planDirs = new Set<string>();
   for (const [path, bytes] of packable(folder, skip)) {
     // (the limits the desktop app opens with: a file saved over them could not be opened again there, and would have replaced one that could)
     count += 1;
     total += bytes.length;
     if (count > maxEntries) throw new SiUnpackError(`${folder.where} holds too many files (more than ${maxEntries}) to be saved as a project file.`);
     if (total > maxBytes) throw new SiUnpackError(`${folder.where} holds more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much to be saved as a project file that can be opened again.`);
+    // (and the depth and folder paths the reader above refuses: a file saved over them could not be opened again)
+    // (parts as the reader counts them: a backslash is a separator there too, and empty and "." parts are dropped)
+    const parts = path.replace(/\\/g, '/').split('/').filter((p) => p !== '' && p !== '.');
+    if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${folder.where} has a file nested ${MAX_NAME_PARTS} or more folders deep, too deep to be saved as a project file that can be opened again.`);
+    // (the key's length in UTF-8 bytes, as the desktop app counts it against the same limit, not in UTF-16 units)
+    let key = '', keyLen = 0;
+    for (let d = 0; d < parts.length; d++) {
+      const part = parts[d].toLowerCase();
+      key = d ? `${key}/${part}` : part;
+      keyLen += (d ? 1 : 0) + utf8Length(part);
+      if (d + 1 === parts.length) keyChars += keyLen;
+      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += keyLen; }
+    }
+    if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${folder.where} holds too many deeply nested folders to be saved as a project file that can be opened again.`);
     const ext = (/\.([^./]+)$/.exec(path)?.[1] ?? '').toLowerCase();
     z[path] = [bytes, { level: STORED.has(ext) ? 0 : 6 }];
   }

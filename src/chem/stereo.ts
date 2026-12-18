@@ -260,9 +260,14 @@ export function turnedHDot(h: 'dot' | 'dash'): 'dot' | 'dash' {
   return h === 'dot' ? 'dash' : 'dot';
 }
 
-/** True when a structure could have a stereo label: a stereo bond, or a double bond with something on both ends. */
+/**
+ * True when a structure could have a stereo label: a stereo bond, a double bond with something on
+ * both ends, or an H-Dot or H-Dash (a ring-fusion hydrogen toward or away from the reader, which
+ * the molfile writer turns into a hashed or wedged bond).
+ */
 export function mayHaveStereo(doc: Doc, atoms: Iterable<number>): boolean {
   for (const id of atoms) {
+    if (doc.atoms.get(id)?.hDot) return true;
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
       if (b.a1 !== id) continue;
@@ -453,7 +458,8 @@ function readV3000(lines: string[]): Ctab | null {
     if (!l.startsWith('M  V30 ')) { if (pending) return null; tail.push(l); continue; }
     if (tail.length) return null;
     const t = pending ? pending + v30Continued(l, indent) : l.slice(7).trimStart();
-    if (t.endsWith('-')) { pending = t.slice(0, -1); continue; }
+    // (spaces after the "-" don't stop it going on, as the molfile reader has it)
+    if (t.trimEnd().endsWith('-')) { pending = t.trimEnd().slice(0, -1); continue; }
     pending = '';
     body.push(t);
   }

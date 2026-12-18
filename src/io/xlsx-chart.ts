@@ -10,7 +10,7 @@ import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
-import { textRuns } from '../render/chart-draw';
+import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
 export const C_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -170,13 +170,13 @@ function sticksXml(color: string, width: number): string {
 
 const MARKER_NAME: Record<MarkerShape, string> = { circle: 'circle', square: 'square', diamond: 'diamond', triangle: 'triangle', cross: 'x', none: 'none' };
 
-function axisXml(kind: 'cat' | 'val', id: number, cross: number, pos: string, a: ChartAxis, deleteIt: boolean, grid: boolean, crossBetween?: string, labelsLow = false, crosses = 'autoZero'): string {
+function axisXml(kind: 'cat' | 'val', id: number, cross: number, pos: string, a: ChartAxis, deleteIt: boolean, grid: boolean, crossBetween?: string, labelsLow = false, crosses = 'autoZero', oneLevel = false): string {
   const scaling = `<c:scaling>${a.log ? v('logBase', 10) : ''}${v('orientation', a.reverse ? 'maxMin' : 'minMax')}${kind === 'val' && a.max !== undefined ? v('max', a.max) : ''}${kind === 'val' && a.min !== undefined ? v('min', a.min) : ''}</c:scaling>`;
   const gridXml = grid ? `<c:majorGridlines><c:spPr><a:ln w="9525">${fill('#d9d9d9')}</a:ln></c:spPr></c:majorGridlines>` : '';
   const fmt = `<c:numFmt formatCode="${xml(a.numFmt ?? 'General')}" sourceLinked="${a.numFmt ? 0 : 1}"/>`;
   const common = `${v('axId', id)}${scaling}${v('delete', deleteIt)}${v('axPos', pos)}${gridXml}${titleXml(a.title, 10, false, a.titleRuns)}${fmt}` +
     `${v('majorTickMark', 'out')}${v('minorTickMark', 'none')}${v('tickLblPos', labelsLow ? 'low' : 'nextTo')}<c:spPr><a:ln w="9525">${fill('#bfbfbf')}</a:ln></c:spPr>${v('crossAx', cross)}${v('crosses', crosses)}`;
-  if (kind === 'cat') return `<c:catAx>${common}${v('auto', true)}${v('lblAlgn', 'ctr')}${v('lblOffset', 100)}${v('noMultiLvlLbl', false)}</c:catAx>`;
+  if (kind === 'cat') return `<c:catAx>${common}${v('auto', true)}${v('lblAlgn', 'ctr')}${v('lblOffset', 100)}${v('noMultiLvlLbl', oneLevel)}</c:catAx>`;
   return `<c:valAx>${common}${crossBetween ? v('crossBetween', crossBetween) : ''}${a.step ? v('majorUnit', a.step) : ''}</c:valAx>`;
 }
 
@@ -227,8 +227,27 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   return `<c:ser>${head}${marker}${dLbls}${trend}${errs}${xy}</c:ser>`;
 }
 
+/**
+ * The series' category labels, outer levels and names as saved: no more than MAX_LEVEL_CHARS characters of them in
+ * all (chartData keeps the outer levels to it alone): a label past it is saved empty (the chart keeps its
+ * categories, only their text is left out). The same data, untouched, where it is within.
+ */
+function cappedLabels(data: SeriesData[]): SeriesData[] {
+  let total = 0;
+  for (const d of data) {
+    total += d.name.length;
+    for (const x of d.cats) total += x.length;
+    for (const l of d.levels ?? []) for (const x of l) total += x.length;
+  }
+  if (total <= MAX_LEVEL_CHARS) return data;
+  let used = 0;
+  const fit = (t: string): string => { if (used + t.length > MAX_LEVEL_CHARS) return ''; used += t.length; return t; };
+  return data.map((d) => ({ ...d, name: fit(d.name), cats: d.cats.map(fit), ...(d.levels ? { levels: d.levels.map((l) => l.map(fit)) } : {}) }));
+}
+
 /** The chart part of a chart, with a copy of its numbers. */
 export function chartXml(c: Chart, data: SeriesData[]): string {
+  data = cappedLabels(data);
   if (isChartEx(c.kind)) return chartExXml(c, data);
   // a chart of levels is written as bars of the same cells (a bar for each level of each row), since
   // Excel draws no Sankey chart or decomposition tree and can't drill into a treemap; our own copy
@@ -239,7 +258,11 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
   }
   const sizePt = (c.fontSize ?? 12) * 0.75;
   const all = (k: SerKind) => c.series.map((s, i) => serXml(c, s, i, data[i], k)).join('');
-  const grouping = c.stacked ? 'stacked' : c.kind === 'column' || c.kind === 'bar' ? 'clustered' : 'standard';
+  const grouping = c.stacked ? (c.percent ? 'percentStacked' : 'stacked') : c.kind === 'column' || c.kind === 'bar' ? 'clustered' : 'standard';
+  // (a 100% stacked chart's value axis as drawn here, percentAxis: in percent unless it has a format
+  // of its own, as with the source's format Excel would show the shares as 0 to 1; and bounds only
+  // where they are shares, as a maximum of 100 would run Excel's axis to 10000%)
+  const pctAxis = (a: ChartAxis): ChartAxis => (percentStacked(c) ? percentAxis(a) : a);
   const ax = `${v('axId', 101)}${v('axId', 102)}`;
   let plot = '';
   switch (c.kind) {
@@ -252,18 +275,18 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
     }
     case 'line': case 'area':
       plot = `<c:${c.kind}Chart>${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${c.kind === 'line' ? v('marker', true) : ''}${ax}</c:${c.kind}Chart>` +
-        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
+        axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.kind === 'area' || c.kind === 'line' ? pctAxis(c.y) : c.y, false, c.y.grid !== false, c.kind === 'area' ? 'midCat' : 'between');
       break;
     case 'radar':
       plot = `<c:radarChart>${v('radarStyle', c.filled ? 'filled' : 'marker')}${v('varyColors', false)}${all('radar')}${ax}</c:radarChart>` +
-        axisXml('cat', 101, 102, 'b', c.x, false, true) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between');
+        axisXml('cat', 101, 102, 'b', c.x, false, true, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between');
       break;
     case 'column': case 'bar': {
       const bar = c.kind === 'bar';
       // a bar chart's categories run down its left side: they are its "y" axis here
       plot = `<c:barChart>${v('barDir', bar ? 'bar' : 'col')}${v('grouping', grouping)}${v('varyColors', false)}${all(c.kind)}${v('gapWidth', 80)}${c.stacked ? v('overlap', 100) : ''}${ax}</c:barChart>` +
-        axisXml('cat', 101, 102, bar ? 'l' : 'b', bar ? c.y : c.x, false, bar ? !!c.y.grid : !!c.x.grid) +
-        axisXml('val', 102, 101, bar ? 'b' : 'l', bar ? c.x : c.y, false, bar ? c.x.grid !== false : c.y.grid !== false, 'between');
+        axisXml('cat', 101, 102, bar ? 'l' : 'b', bar ? c.y : c.x, false, bar ? !!c.y.grid : !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) +
+        axisXml('val', 102, 101, bar ? 'b' : 'l', pctAxis(bar ? c.x : c.y), false, bar ? c.x.grid !== false : c.y.grid !== false, 'between');
       break;
     }
     case 'combo': {
@@ -277,7 +300,7 @@ export function chartXml(c: Chart, data: SeriesData[]): string {
         if (lines) groups.push(`<c:lineChart>${v('grouping', 'standard')}${v('varyColors', false)}${lines}${v('marker', true)}${ids}</c:lineChart>`);
       }
       const second = c.series.some((s, i) => onSecondAxis(s, i));
-      plot = groups.join('') + axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between') +
+      plot = groups.join('') + axisXml('cat', 101, 102, 'b', c.x, false, !!c.x.grid, undefined, false, 'autoZero', !!c.oneLevel) + axisXml('val', 102, 101, 'l', c.y, false, c.y.grid !== false, 'between') +
         (second ? axisXml('cat', 103, 104, 'b', {}, true, false) + axisXml('val', 104, 103, 'r', c.y2 ?? {}, false, !!c.y2?.grid, 'between', false, 'max') : '');
       break;
     }
@@ -572,7 +595,7 @@ const MARKER_FROM: Record<string, MarkerShape> = { circle: 'circle', square: 'sq
  * One series of a chart. `lost` gathers what of it can't be shown here (standard error bars);
  * `scatterStyle` is its scatter chart's (c:scatterStyle).
  */
-function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterStyle?: string | null, noLevels = false): Series {
+function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterStyle?: string | null): Series {
   const s: Series = { y: '' };
   const tx = kid(ser, 'tx');
   const nameRef = kid(tx, 'strRef', 'f')?.textContent;
@@ -588,13 +611,15 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   // (labels in several levels: the innermost level's column or row, the labels the chart shows next to its axis)
   const multi = kid(xEl, 'multiLvlStrRef');
   const multiCache = kid(multi, 'multiLvlStrCache');
-  const lb = multi ? levelBlock(kid(multi, 'f')?.textContent ?? '', Math.max(1, kids(multiCache, 'lvl').length), Number(kid(multiCache, 'ptCount')?.getAttribute('val') ?? 0) || 0, seriesAcross(multi)) : null;
+  // (a reference with no cache still covers every level it has columns or rows for: ECMA-376 part 1,
+  // 21.2.2.115 has the levels in the reference's own block, so none is counted from a cache that isn't there)
+  const lb = multi ? levelBlock(kid(multi, 'f')?.textContent ?? '', kids(multiCache, 'lvl').length || Number.MAX_SAFE_INTEGER, Number(kid(multiCache, 'ptCount')?.getAttribute('val') ?? 0) || 0, seriesAcross(multi)) : null;
   const inner = lb?.ref(0);
   s.x = withEq(kid(xEl, 'numRef', 'f')?.textContent ?? kid(xEl, 'strRef', 'f')?.textContent ?? inner);
-  // (and the block of its levels, so the outer levels are shown and saved back too: as many as the
-  // cache has, not every column of a reference as wide as the sheet; none when the axis is set to
-  // show no levels, c:noMultiLvlLbl, ECMA-376 part 1, 21.2.2.118)
-  if (inner && s.x === withEq(inner) && !noLevels) s.xLevels = withEq(lb!.block);
+  // (and the block of its levels, so the outer levels are saved back too: as many as the cache has,
+  // not every column of a reference as wide as the sheet; an axis set to show no levels,
+  // c:noMultiLvlLbl, ECMA-376 part 1, 21.2.2.118, keeps them and draws none: Chart.oneLevel)
+  if (inner && s.x === withEq(inner)) s.xLevels = withEq(lb!.block);
   s.y = withEq(kid(yEl, 'numRef', 'f')?.textContent) ?? '';
   if (kind === 'bubble') s.size = withEq(kid(ser, 'bubbleSize', 'numRef', 'f')?.textContent);
   const sp = kid(ser, 'spPr');
@@ -744,7 +769,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const series = kind === 'combo'
     ? found.flatMap((g) => kids(g, 'ser').map((e) => {
       const as = g.localName === 'barChart' ? 'column' : 'line';
-      const s = readSeries(e, as === 'column' ? 'column' : 'line', lost, undefined, noLevels);
+      const s = readSeries(e, as === 'column' ? 'column' : 'line', lost, undefined);
       return { s, order: numVal(e, 'order') ?? 0, as, right: isRight(g) } as const;
     })).sort((a, b) => a.order - b.order).map(({ s, as, right }, i): Series => {
       const out: Series = { ...s };
@@ -752,7 +777,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
       if (right !== i > 0) out.secondary = right;
       return out;
     }).filter((s) => s.y)
-    : found.flatMap((g) => kids(g, 'ser').map((s) => readSeries(s, kind, lost, val(g, 'scatterStyle'), noLevels))).filter((s) => s.y);
+    : found.flatMap((g) => kids(g, 'ser').map((s) => readSeries(s, kind, lost, val(g, 'scatterStyle')))).filter((s) => s.y);
   if (!series.length) return null;
   const grouping = val(main, 'grouping');
   let xAx: Element | null, yAx: Element | null, y2Ax: Element | null = null;
@@ -791,6 +816,8 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   if (!title && deleted !== true && kid(ch, 'title')) chart.autoTitle = 'title';
   else if (!title && deleted === false) chart.autoTitle = 'on';
   if (grouping === 'stacked' || grouping === 'percentStacked') chart.stacked = true;
+  // (100% stacked: shown and saved as that, not as plain stacked, coordinators #774)
+  if (grouping === 'percentStacked') chart.percent = true;
   if (bgNone) chart.background = 'none';
   else if (bg && bg !== '#ffffff') chart.background = bg;
   if (kid(chartSp, 'ln') && kid(kid(chartSp, 'ln'), 'noFill')) chart.border = false;
@@ -801,6 +828,8 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
     if (Math.abs(own - (chart.fontSize ?? 12) * 1.4) > 0.5) chart.titleSize = own;
   }
   if (!bool(ch, 'plotVisOnly', true)) chart.showHidden = true;
+  // (a category axis set to show its labels in one level only, c:noMultiLvlLbl: the outer levels are kept, not drawn)
+  if (noLevels && chart.series.some((x) => x.xLevels && x.xLevels !== x.x)) chart.oneLevel = true;
   seenChartId(id);
   return { chart, partial: (found.length > 1 && kind !== 'combo') || known.length > found.length, ...(lost.size ? { lost: [...lost] } : {}) };
 }
@@ -813,11 +842,15 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
  * `text`, with null for an empty cell, or null when it can't be read). The part is returned as it
  * was when its caches already hold those.
  */
-export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean) => (number | string | null)[] | null): string {
+export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: { cells: number }) => (number | string | null)[] | null, stale?: () => void): string {
   let doc: Document;
   try { doc = parseNoDoctype(text); } catch { return text; }
   if (doc.getElementsByTagName('parsererror').length) return text;
   let changed = false;
+  // (the characters of labels written to the part, over its single-level label caches and its levels' alike: MAX_LEVEL_CHARS;
+  // a cache over it is left as it was, and `stale` says so once)
+  let chars = 0, left = false;
+  const leave = () => { if (!left) { left = true; stale?.(); } };
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
       const f = kid(el, 'f')?.textContent?.trim();
@@ -831,6 +864,13 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
       const same = Number(kid(cache, 'ptCount')?.getAttribute('val') ?? -1) === pts.length && had.size === pts.filter((x) => x !== null).length &&
         pts.every((x, i) => x === null || (had.has(i) && (tag === 'numRef' ? near(Number(had.get(i)), Number(x)) : had.get(i) === x)));
       if (same) continue;
+      // (a cache that already holds these labels is not stale, whatever the budget: only one that would change is counted against it)
+      if (tag === 'strRef') {
+        let n = 0;
+        for (const x of pts) if (x) n += x.length;
+        if (chars + n > MAX_LEVEL_CHARS) { leave(); continue; }
+        chars += n;
+      }
       changed = true;
       const make = (name: string) => doc.createElementNS(C_NS, cache.prefix ? `${cache.prefix}:${name}` : name);
       for (const pt of kids(cache, 'pt')) cache.removeChild(pt);
@@ -857,7 +897,7 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   // innermost first, an outer level's points only where a group starts (a label given)
   // (one budget for the whole chart part, all its series together, as a chart here reads them: a crafted chart
   // of many series sharing long labels doesn't get it again for each)
-  let labels = 0, chars = 0, read = 0;
+  let labels = 0, read = 0;
   // (the cells read in all, kept or not: twice the labels kept, so a cache left as it was after reading part of it
   // still leaves room for the others)
   const MAX_LEVEL_READ = 2 * MAX_LEVEL_LABELS;
@@ -880,17 +920,21 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
     for (let li = 0; li < block.levels; li++) {
       // (a read that gives up part way, at an error cell, is charged the level's cells: it has still gone
       // through the cells before it)
-      if (read >= MAX_LEVEL_READ) break;
-      const v = valuesOf(block.ref(li), true);
-      read += v ? v.length : block.cells;
-      if (!v || labels + bl + v.length > MAX_LEVEL_LABELS) break;
+      if (read >= MAX_LEVEL_READ) { leave(); break; }
+      // (the cells it went through when it gave up at an error cell, not the height the reference declares: a
+      // whole column holds only the cells in use)
+      const work = { cells: -1 };
+      const v = valuesOf(block.ref(li), true, work);
+      read += v ? v.length : work.cells >= 0 ? work.cells : block.cells;
+      // (a level that can't be read, at an error cell or past the sheet, leaves the cache as it was: said too)
+      if (!v || labels + bl + v.length > MAX_LEVEL_LABELS) { leave(); break; }
       bl += v.length;
       const pts = v.map((x) => (x === null || x === '' ? null : String(x)));
       for (const x of pts) if (x) bc += x.length;
-      if (chars + bc > MAX_LEVEL_CHARS) break;
+      if (chars + bc > MAX_LEVEL_CHARS) { leave(); break; }
       now.push(pts);
     }
-    if (now.length !== block.levels) continue;
+    if (now.length !== block.levels) { leave(); continue; }
     labels += bl;
     chars += bc;
     const count = now[0].length;

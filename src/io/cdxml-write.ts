@@ -9,8 +9,8 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
-import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
+import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
+import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
@@ -26,13 +26,14 @@ import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { flagOwners } from '../chem/chiral-flag';
 import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
-import { frameTag } from '../editor/frames';
+import { atomDrawn, frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
@@ -51,6 +52,8 @@ import { newmanForFile } from '../design/newman';
 import { bondWidths, docMapLook, labelBold, type DocStyle } from '../style';
 import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf } from './min-max';
+import { withoutBook } from '../sheet/chart-box';
+import { ROLE_LISTS } from '../chem/gone-atoms';
 
 /**
  * The drawing's map-number look as the page tag's JSON: saved when the drawing has a look of its
@@ -147,8 +150,20 @@ export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const out = opts.cdx || opts.own ? text : withoutCdxOnly(text);
   // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
   // was written, its atoms gone, is not in the file)
-  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !out.includes(` id="${id}"`) ? undefined : id)), kept: doc.kept });
+  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !hasIdAttr(out, id) ? undefined : id)), kept: doc.kept });
   return out;
+}
+
+/**
+ * Does the CDXML text have an element with this id? In either quote style (an unchanged save in
+ * place gives back the file's own text, which may write id='5'), after any white space.
+ */
+function hasIdAttr(text: string, id: string): boolean {
+  for (const q of ['"', "'"]) {
+    const s = `id=${q}${id}${q}`;
+    for (let at = text.indexOf(s); at >= 0; at = text.indexOf(s, at + 1)) if (at > 0 && /\s/.test(text[at - 1])) return true;
+  }
+  return false;
 }
 
 /**
@@ -161,6 +176,15 @@ export function keptWritten(doc: Doc, text: string): (string | null | undefined)
   return l && l.text === text && l.kept === doc.kept ? l.els : undefined;
 }
 const lastKept = new WeakMap<Doc, { text: string; els: (string | null | undefined)[]; kept: Doc['kept'] }>();
+
+/** Whether `e` is where the CDXML reader keeps a ChemDraw object it doesn't show (Doc.kept): on a page (any of the file's), or in a group on one. */
+function keptPlace(e: Element, root: Element): boolean {
+  for (let p = e.parentElement; p; p = p.parentElement) {
+    if (p.nodeName === 'page' && p.parentElement === root) return true;
+    if (p.nodeName !== 'group' && p.nodeName !== 'altgroup') return false;
+  }
+  return false;
+}
 
 class CdxmlWriter {
   private x!: XMLDocument;
@@ -178,6 +202,8 @@ class CdxmlWriter {
   private placerMade: StereoPlacer | null = null;
   /** Fragment element each atom ends up in. */
   private fragOfAtom = new Map<number, Element>();
+  /** The fragment each chiral flag goes in, by the flag's id (flagFragment). */
+  private flagFrags: Map<number, Element> | null = null;
   /** Each table as written this time (its table, or the group holding its parts). */
   private tableEls = new Map<number, Element>();
   /** The ids a table's cell pages gave their structures before it was written again. */
@@ -704,26 +730,64 @@ class CdxmlWriter {
   private untouched(a: Atom): boolean {
     let u = this.untouchedAtoms.get(a.id);
     if (u !== undefined) return u;
-    const loaded = this.doc.source?.loaded;
-    const adj = this.doc.adj.get(a.id) ?? [];
-    u = !!loaded?.has(a) && adj.length === (this.origNeighbors.get(a.id)?.size ?? 0);
-    for (let i = 0; u && i < adj.length; i++) {
-      const b = this.doc.bonds.get(adj[i])!;
-      u = loaded!.has(b) && loaded!.has(this.doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!);
-    }
+    u = this.ownUntouched(a) && !this.centresChanged(a);
     this.untouchedAtoms.set(a.id, u);
     return u;
   }
 
+  /** untouched without the η-bonded centres: the atom, its bonds and their atoms as read. */
+  private ownUntouched(a: Atom): boolean {
+    const loaded = this.doc.source?.loaded;
+    const adj = this.doc.adj.get(a.id) ?? [];
+    let u = !!loaded?.has(a) && adj.length === (this.origNeighbors.get(a.id)?.size ?? 0);
+    for (let i = 0; u && i < adj.length; i++) {
+      const b = this.doc.bonds.get(adj[i])!;
+      u = loaded!.has(b) && loaded!.has(this.doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!);
+    }
+    return u;
+  }
+
+  /** The η-bonded centres (Atom.multi, and the ring of a variable attachment, Atom.ringOf) each atom was one of, as read from the file. */
+  private origCentres: Map<number, Set<number>> | null = null;
+
+  /**
+   * Is the atom one of other η-bonded centres than when read, or is one of them, or another atom
+   * of their chains and rings, changed (a hapto bond added to or taken off a chain or ring, a bond
+   * or charge on the chain's other end)? Its hydrogens can change with them, as an η³
+   * carboxylate's O shows O, not OH (Doc.valenceSum), though its own bonds are the same.
+   * (The centres as Doc.linkCentre lists them, multi and ringOf; each checked by its own atom and
+   * bonds only, so a centre that lists itself in a file can't loop.)
+   */
+  private centresChanged(a: Atom): boolean {
+    if (!this.origCentres) {
+      this.origCentres = new Map();
+      for (const [k, e] of this.doc.source?.orig ?? []) {
+        const c = e as Atom;
+        if (k[0] !== 'a' || !c.multi) continue;
+        for (const m of new Set([...c.multi, ...(c.ringOf ?? [])])) { let s = this.origCentres.get(m); if (!s) this.origCentres.set(m, (s = new Set())); s.add(c.id); }
+      }
+    }
+    const was = this.origCentres.get(a.id), now = this.doc.centresOf.get(a.id) ?? [];
+    if ((was?.size ?? 0) !== now.length) return true;
+    return now.some((c) => {
+      const ca = this.doc.atoms.get(c);
+      if (!was!.has(c) || !ca || !this.ownUntouched(ca)) return true;
+      return (ca.multi ?? []).some((m) => { const ma = this.doc.atoms.get(m); return m !== a.id && m !== c && (!ma || !this.ownUntouched(ma)); });
+    });
+  }
+
   private connectivityChanged(a: Atom): boolean {
+    if (this.centresChanged(a)) return true;
     const was = this.origNeighbors.get(a.id) ?? new Set<number>();
     const now = this.doc.neighbors(a.id);
     if (now.length !== was.size) return true;
     for (const n of now) if (!was.has(n.id)) return true;
     for (const bid of this.doc.adj.get(a.id) ?? []) {
       const ob = this.orig<Bond>('b', bid);
-      // a bond that is new, or of another order, changes the hydrogens the label shows
-      if (!ob || ob.order !== this.doc.bonds.get(bid)?.order) return true;
+      // a bond that is new, or of another order, changes the hydrogens the label shows; so does one
+      // made dative, hydrogen, ionic or partial, or back (it takes none of the atom's valence)
+      const b = this.doc.bonds.get(bid);
+      if (!ob || !b || ob.order !== b.order || outsideValence(ob) !== outsideValence(b)) return true;
     }
     return false;
   }
@@ -1348,6 +1412,8 @@ class CdxmlWriter {
         id, p: pt(p),
         Element: m.dummy || m.z === 6 ? null : m.z,
         Charge: m.charge || null,
+        // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom)
+        Isotope: !m.dummy && m.iso ? m.iso : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,
       }));
@@ -1528,6 +1594,15 @@ class CdxmlWriter {
     const same = (o: Element, m: Element) => attrs(o) === attrs(m) && graphics(o) === graphics(m) && [...crossings(o)].every((c) => crossings(m).has(c));
     const left = [...made];
     if (old.length === made.length && old.every((o) => { const i = left.findIndex((m) => same(o, m)); if (i < 0) return false; left.splice(i, 1); return true; })) return;
+    // (what ChemDraw keeps on a group that isn't edited here, its head-to-tail or head-to-head pattern
+    // and flip type, carried over from the file's group with the same brackets or the same atoms)
+    const objects = (e: Element) => (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ');
+    const sharesGraphic = (o: Element, m: Element) => { const g = new Set(graphics(o).split(' ').filter(Boolean)); return graphics(m).split(' ').some((x) => g.has(x)); };
+    for (const m of made) {
+      const o = old.find((x) => sharesGraphic(x, m)) ?? old.find((x) => objects(x) === objects(m));
+      if (!o || m.getAttribute('BracketUsage') !== 'SRU') continue;
+      for (const k of ['PolymerRepeatPattern', 'PolymerFlipType']) { const v = o.getAttribute(k); if (v !== null) m.setAttribute(k, v); }
+    }
     for (const e of old) e.parentNode?.removeChild(e);
     for (const e of made) {
       e.setAttribute('id', this.id());
@@ -1850,6 +1925,8 @@ class CdxmlWriter {
     if (b.spokes) e.appendChild(this.el('objecttag', { TagType: 'String', Name: SPOKES_TAG, Value: 'yes', Visible: 'no' }));
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === FACE_GUESSED_TAG) e.removeChild(c);
     if (b.faceGuessed) e.appendChild(this.el('objecttag', { TagType: 'String', Name: FACE_GUESSED_TAG, Value: 'yes', Visible: 'no' }));
+    for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === SHAPE_WAVY_TAG) e.removeChild(c);
+    if (b.shapeWavy && b.display === 'wavy') e.appendChild(this.el('objecttag', { TagType: 'String', Name: SHAPE_WAVY_TAG, Value: 'yes', Visible: 'no' }));
     this.bondStereo(e, b, true);
     // an older mark for ring circles (the circle is now written as ChemDraw draws it, see writeRingCircles)
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === CIRCLE_TAG) e.removeChild(c);
@@ -2073,7 +2150,10 @@ class CdxmlWriter {
       })) this.set(el, k, v);
       // (with the CurveType and head written beside it: heads, dashes or head sizes changed in
       // ChemDraw win over the tag)
-      const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth, seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
+      // (and its no-go cross or hash and dipole stroke, which a ChemDraw curve has no attribute for)
+      const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth,
+        ...(r.noGo ? { noGo: true, ...(r.noGoKind === 'hash' ? { noGoKind: 'hash' } : {}) } : {}), ...(r.dipole ? { dipole: true } : {}),
+        seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
       el.appendChild(this.el('objecttag', { TagType: 'String', Name: CURVE_ARROW_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     } else {
       this.fillArrow(el, r);
@@ -2239,9 +2319,13 @@ class CdxmlWriter {
       // a radical's dot names its radical atom, as ChemDraw's does
       const radical = !owner && s.kind === 'symbol' && s.symbol === 'Electron' ? this.radicalOwner(s) : null;
       if (radical) g.appendChild(this.el('represent', { attribute: 'Radical', object: this.nodeId(radical.id) }));
-      // (a chiral flag stuck to its structure goes in that structure's fragment, as ChemDraw keeps it)
-      const flagHome = s.kind === 'symbol' && CHIRAL_FLAGS[s.symbol ?? ''] && s.pin?.on === 'atom' ? this.fragOfAtom.get(s.pin.ref[0]) ?? null : null;
-      const host = owner || radical ? this.fragOfAtom.get((owner ?? radical)!.id) ?? null : flagHome ?? (s.kind === 'symbol' ? this.nearestFragment(s) : null);
+      // (a chiral flag goes in the fragment of the structure it is the flag of, as ChemDraw keeps it: stuck to its
+      // structure, else the one the molfile gives it (flagOwners), never merely the nearest; one that is no structure's
+      // stays on the page)
+      const flag = s.kind === 'symbol' && !!CHIRAL_FLAGS[s.symbol ?? ''];
+      // (a hidden flag is no structure's, as flagOwners has it, so it stays on the page: ChemDraw would show it)
+      const flagHome = flag ? s.hidden || s.ole?.hidden ? null : (s.pin?.on === 'atom' ? this.fragOfAtom.get(s.pin.ref[0]) : undefined) ?? this.flagFragment(s) : null;
+      const host = owner || radical ? this.fragOfAtom.get((owner ?? radical)!.id) ?? null : flag ? flagHome : s.kind === 'symbol' ? this.nearestFragment(s) : null;
       (host ?? this.page).appendChild(g);
     }
     this.changed = true;
@@ -2681,10 +2765,25 @@ class CdxmlWriter {
     return best;
   }
 
+  /** The fragment of the structure a chiral flag is the flag of (flagOwners, worked out once), else null. */
+  private flagFragment(s: Shape): Element | null {
+    if (!this.flagFrags) {
+      this.flagFrags = new Map();
+      for (const [k, f] of flagOwners(this.doc)) { const e = this.fragOfAtom.get(k); if (e) this.flagFrags.set(f.id, e); }
+    }
+    return this.flagFrags.get(s.id) ?? null;
+  }
+
   private nearestFragment(s: Shape): Element | null {
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-    const near = this.doc.atomsNear(c, this.doc.style.bondLength);
-    return near.length ? this.fragOfAtom.get(near[0].id) ?? null : null;
+    // (the nearest atom that is drawn: a hidden figure's is not there, a locked figure's is, and locking changes nothing in what is saved)
+    let near: Atom | null = null, nearD = Infinity;
+    for (const a of this.doc.atomsNear(c, this.doc.style.bondLength)) {
+      if (!atomDrawn(this.doc, a.id)) continue;
+      const d = Math.hypot(a.x - c.x, a.y - c.y);
+      if (d < nearD) { nearD = d; near = a; }
+    }
+    return near ? this.fragOfAtom.get(near.id) ?? null : null;
   }
 
   /**
@@ -2747,7 +2846,7 @@ class CdxmlWriter {
     if (s.plate) e.appendChild(this.el('objecttag', { TagType: 'String', Name: PLATE_TAG, Value: JSON.stringify(s.plate), Visible: 'no' }));
     if (s.alt) e.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: s.alt, Visible: 'no' }));
     if (s.fx) e.appendChild(this.el('objecttag', { TagType: 'String', Name: PICTURE_FX_TAG, Value: JSON.stringify(s.fx), Visible: 'no' }));
-    if (s.chart) e.appendChild(this.el('objecttag', { TagType: 'String', Name: CHART_TAG, Value: JSON.stringify(s.chart), Visible: 'no' }));
+    if (s.chart) e.appendChild(this.el('objecttag', { TagType: 'String', Name: CHART_TAG, Value: JSON.stringify(withoutBook(s.chart)), Visible: 'no' }));
     if (s.math) e.appendChild(this.el('objecttag', { TagType: 'String', Name: MATH_TAG, Value: JSON.stringify(s.math), Visible: 'no' }));
     if (this.opts.own) {
       if (s.src && !exact) this.set(e, OWN_PICTURE, s.src);
@@ -2948,8 +3047,8 @@ class CdxmlWriter {
   private writeSteps(): void {
     const doc = this.doc, src = doc.source;
     const stepOf = new Map<Element, Element>();
+    const byId = new Map<string, Element>();
     if (src && this.all.some((e) => e.nodeName === 'step')) {
-      const byId = new Map<string, Element>();
       // (fonts are numbered on their own: a font's id can be the same as an arrow's, as in readSteps)
       for (const e of this.all) { const id = e.getAttribute('id'); if (id && e.nodeName !== 'font' && !byId.has(id)) byId.set(id, e); }
       for (const st of this.all) {
@@ -2958,7 +3057,8 @@ class CdxmlWriter {
           let e = byId.get(id);
           const newer = e?.nodeName === 'graphic' ? e.getAttribute('SupersededBy') : null;
           if (newer) e = byId.get(newer);
-          if ((e?.nodeName === 'arrow' || e?.nodeName === 'curve') && !stepOf.has(e)) stepOf.set(e, st);
+          // (or an older ChemDraw's arrow kept as a line graphic while unchanged, legacyArrow)
+          if ((e?.nodeName === 'arrow' || e?.nodeName === 'curve' || e?.nodeName === 'graphic') && !stepOf.has(e)) stepOf.set(e, st);
         }
       }
     }
@@ -2968,7 +3068,7 @@ class CdxmlWriter {
     let linked: Map<number, StepRoles> | null = null;
     const worked = (r: Arrow): StepRoles => {
       if (!linked) {
-        items ??= schemeItems(doc, plainMeasure(doc));
+        items ??= schemeItems(doc, plainMeasure(doc), { keepHidden: true });
         const all = [...doc.arrows.values()].filter((a) => isStepArrow(doc, a)).map((a) => ({ arrow: a, roles: rolesOf(a, items!, doc.style.bondLength, doc) }));
         linkRows(all, items, doc.style.bondLength);
         linked = new Map(all.map((x) => [x.arrow.id, x.roles]));
@@ -2976,21 +3076,38 @@ class CdxmlWriter {
       return linked.get(r.id) ?? interpretArrow(r, items!, doc.style.bondLength);
     };
     const steps: { arrow: Element; roles: StepRoles }[] = [];
+    /** Each arrow's element (an older ChemDraw's line graphic too, kept while unchanged), made once for leaveStep. */
+    let arrowOf: Map<Element, Arrow> | null = null;
+    const arrowEls = () => {
+      if (!arrowOf) {
+        arrowOf = new Map();
+        for (const a of doc.arrows.values()) { const el = this.source('r', a.id, ['arrow', 'curve', 'graphic']) ?? this.findArrow(a.id); if (el) arrowOf.set(el, a); }
+      }
+      return arrowOf;
+    };
     for (const r of doc.arrows.values()) {
-      const e = this.source('r', r.id, ['arrow', 'curve']) ?? this.findArrow(r.id);
-      if (!e || !isStepArrow(doc, r)) continue;
+      // (a line graphic only for leaving its step: a step arrow kept as one is left as the file has it)
+      const e = this.source('r', r.id, ['arrow', 'curve']) ?? this.findArrow(r.id) ?? (isStepArrow(doc, r) ? null : this.source('r', r.id, ['graphic']));
+      if (!e) continue;
       const old = stepOf.get(e);
       const o = this.orig<Arrow>('r', r.id);
+      if (!isStepArrow(doc, r)) {
+        // (a reaction arrow made a plain or mechanism one here (Arrow Type), or put in a chart: it
+        // leaves its step, so it doesn't read back as a reaction step; a file's step on an arrow that
+        // was no step arrow when the file was opened, plain or in a chart already, is left)
+        if (old && o && this.wasStepArrow(o)) this.leaveStep(old, e, stepOf, byId, arrowEls());
+        continue;
+      }
       // a step from the file whose roles weren't changed stays exactly as ChemDraw wrote it
       // (and that reads no more now: a starting material or product drawn in line since is saved too)
       // (only for one added to what the file's step names, so a file's step is never rewritten otherwise)
       const grew = (st: StepRoles) => {
-        items ??= schemeItems(doc, plainMeasure(doc));
+        items ??= schemeItems(doc, plainMeasure(doc), { keepHidden: true });
         const now = rolesOf(r, items, doc.style.bondLength, doc);
         const had = new Set([...st.reactants, ...st.products]), has = new Set([...now.reactants, ...now.products]);
         return [...had].every((x) => has.has(x)) && [...has].some((x) => !had.has(x));
       };
-      if (old && o && r.step && deepEqual(r.step, o.step) && !grew(r.step)) { this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
+      if (old && o && r.step && deepEqual(r.step, withoutGoneParts(o.step, doc)) && !grew(r.step)) { this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
       if (!r.step && !rewriting && !old) continue;
       const roles = worked(r);
       if (!isStep(roles) && !r.step) {
@@ -3023,6 +3140,47 @@ class CdxmlWriter {
       this.fillStep(st, roles, arrow);
     });
     this.changed = true;
+  }
+
+  /** Was the arrow, as read from the file, a step arrow (isStepArrow): a reaction arrow in no chart's frame as read? */
+  private wasStepArrow(o: Arrow): boolean {
+    if (!this.origChartArrows) {
+      this.origChartArrows = new Set<number>();
+      for (const [k, e] of this.doc.source?.orig ?? []) if (k[0] === 's' && isChartFrame(e as Shape)) for (const a of (e as Shape).frame!.arrows) this.origChartArrows.add(a);
+    }
+    return isStepArrowAmong(o, this.origChartArrows);
+  }
+
+  /** The arrows in a chart's frame as read from the file (wasStepArrow), made once. */
+  private origChartArrows: Set<number> | null = null;
+
+  /**
+   * An arrow that is a step arrow no more leaves its file step: its id is taken off the step's
+   * arrows, and the step (with its scheme, when that was its only step) goes only when none of the
+   * arrows it names is still a step arrow (ChemDraw's step can name more than one arrow).
+   */
+  private leaveStep(st: Element, arrow: Element, stepOf: Map<Element, Element>, byId: Map<string, Element>, arrowOf: Map<Element, Arrow>): void {
+    const mine = new Set([arrow.getAttribute('id'), ...this.legacyOf(arrow).map((g) => g.getAttribute('id'))]);
+    const ids = (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean);
+    const rest = ids.filter((x) => !mine.has(x));
+    const stillStep = rest.some((x) => {
+      let el = byId.get(x);
+      const newer = el?.getAttribute('SupersededBy');
+      if (el && !arrowOf.has(el) && newer) el = byId.get(newer);
+      const a = el ? arrowOf.get(el) : undefined;
+      return !!a && isStepArrow(this.doc, a);
+    });
+    this.changed = true;
+    if (stillStep) {
+      if (rest.length !== ids.length) this.set(st, 'ReactionStepArrows', rest.join(' '));
+      stepOf.delete(arrow);
+      return;
+    }
+    const sc = st.parentElement;
+    st.parentNode?.removeChild(st);
+    // (an arrow still to come that the step named finds no step of the file's)
+    for (const [k, v] of [...stepOf]) if (v === st) stepOf.delete(k);
+    if (sc?.nodeName === 'scheme' && !kids(sc).length) sc.parentNode?.removeChild(sc);
   }
 
   /** A new arrow's element (written with the arrow's own id; a curved one is a curve). */
@@ -3152,7 +3310,8 @@ class CdxmlWriter {
     return (id, names) => {
       if (!byId) {
         byId = new Map();
-        for (const e of descendants(this.page)) { const k = e.getAttribute('id'); if (k && !byId.has(`${e.nodeName}:${k}`)) byId.set(`${e.nodeName}:${k}`, e); }
+        // (on every page: the reader reads them all, so a kept object can be on the second)
+      for (const e of descendants(this.root)) { const k = e.getAttribute('id'); if (k && !byId.has(`${e.nodeName}:${k}`)) byId.set(`${e.nodeName}:${k}`, e); }
       }
       for (const n of names) { const e = byId.get(`${n}:${id}`); if (e) return e; }
       return null;
@@ -3243,13 +3402,29 @@ class CdxmlWriter {
       if (j === undefined) added.push({ k, i });
       else els[i] = heldEls?.[j] ?? null;
     });
-    // One the file holds that the drawing no longer has (a paste saved, then undone) is taken out,
-    // where its element is known.
-    const gone = new Set([...inFile.values()].flat().map((j) => heldEls?.[j]).filter((id): id is string => !!id));
-    if (gone.size) {
-      for (const e of descendants(this.page)) {
-        if (!gone.has(e.getAttribute('id') ?? '') || !e.parentNode) continue;
-        gone.delete(e.getAttribute('id')!);
+    // One the file holds that the drawing no longer has (a paste saved, then undone; one left out of a picture's drawing
+    // with a hidden thing it names, withoutHidden) is taken out: found by its id, or, an element with no id of its own,
+    // by its XML as it was read (CDXML's chemical properties and bracketed groups need no id), and only where the
+    // reader keeps one, on the page or in its groups: a like element inside a structure or text is not one
+    const left = [...inFile.values()].flat();
+    const gone = new Set(left.map((j) => heldEls?.[j]).filter((id): id is string => !!id));
+    const bare = new Map<string, number>();
+    for (const j of left) if (!heldEls?.[j]) { const xml = held[j].split('\u0000')[0]; bare.set(xml, (bare.get(xml) ?? 0) + 1); }
+    const tags = new Set([...bare.keys()].map((x) => /^<([^\s/>]+)/.exec(x)?.[1]));
+    if (gone.size || bare.size) {
+      const ser = bare.size ? new XMLSerializer() : null;
+      // (on every page: the reader reads them all, so a kept object can be on the second)
+      for (const e of descendants(this.root)) {
+        if (!e.parentNode) continue;
+        const id = e.getAttribute('id');
+        if (id && gone.has(id)) {
+          gone.delete(id);
+        } else if (ser && !id && tags.has(e.nodeName) && keptPlace(e, this.root)) {
+          const xml = ser.serializeToString(e);
+          const n = bare.get(xml);
+          if (!n) continue;
+          if (n > 1) bare.set(xml, n - 1); else bare.delete(xml);
+        } else continue;
         e.parentNode.removeChild(e);
         this.changed = true;
       }
@@ -3550,6 +3725,14 @@ class CdxmlWriter {
         if (kept.length !== list.length) this.set(st, at.name, kept.join(' '));
       }
     }
+    // (a cycle's step names are kept in a tag of the step's own: trimmed the same way, and the tag goes with the last)
+    for (const st of named('step')) {
+      const tag = kids(st).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === INSIDE_TAG);
+      if (!tag) continue;
+      const list = (tag.getAttribute('Value') ?? '').trim().split(/\s+/).filter(Boolean), kept = list.filter((x) => ids.has(x));
+      if (kept.length === list.length) continue;
+      if (kept.length) tag.setAttribute('Value', kept.join(' ')); else st.removeChild(tag);
+    }
     // a step whose arrow is gone, and a scheme with no steps left
     for (const st of named('step')) if (hadArrows.has(st) && !(st.getAttribute('ReactionStepArrows') ?? '').trim()) st.parentNode?.removeChild(st);
     for (const sc of named('scheme')) if (!sc.firstElementChild) sc.parentNode?.removeChild(sc);
@@ -3844,6 +4027,22 @@ function sameExcept(a: object, b: object, skip: string[]): boolean {
   if (ka.length !== kb.length) return false;
   for (const k of ka) if (!deepEqual((a as any)[k], (b as any)[k])) return false;
   return true;
+}
+
+/**
+ * A step as the file had it, less the texts and shapes ('c' and 's' roles) taken out of the drawing
+ * since: deleting one lets go of its role (chem/gone-atoms.ts), which is no change to the rest of the
+ * step, so a step otherwise as the file had it stays as the file wrote it.
+ */
+function withoutGoneParts(st: StepRoles | undefined, doc: Doc): StepRoles | undefined {
+  if (!st) return st;
+  const gone = (x: unknown) => { const m = typeof x === 'string' ? /^([cs])(\d+)$/.exec(x) : null; return !!m && !(m[1] === 'c' ? doc.captions : doc.shapes).has(Number(m[2])); };
+  const out = { ...st } as unknown as Record<string, unknown>;
+  for (const k of ROLE_LISTS) {
+    const l = out[k];
+    if (Array.isArray(l) && l.some(gone)) out[k] = l.filter((x) => !gone(x));
+  }
+  return out as unknown as StepRoles;
 }
 
 function deepEqual(x: unknown, y: unknown): boolean {

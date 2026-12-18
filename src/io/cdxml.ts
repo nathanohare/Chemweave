@@ -42,8 +42,9 @@ import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
-import { freshBox, type ChartBox } from '../sheet/chart-box';
+import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
+import { withLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
@@ -53,6 +54,7 @@ import { stereoAnchor, stereoSense } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { minOf, maxOf } from './min-max';
+import { plainMeasure } from '../chem/reaction';
 
 export interface ReadStats {
   atoms: number;
@@ -123,6 +125,15 @@ const SKIPPED_WORDS: Record<string, [string, string]> = {
 const OTHER_OBJECT: [string, string] = ['other ChemDraw object', 'other ChemDraw objects'];
 
 /**
+ * Adds n to a count kept under a name read from a file: as the object's own key, so a name like
+ * constructor starts at 0 and __proto__ is counted (not set as the object's prototype).
+ */
+export function addCount(counts: Record<string, number>, name: string, n: number): void {
+  const was = Object.hasOwn(counts, name) ? counts[name] : 0;
+  Object.defineProperty(counts, name, { value: was + n, enumerable: true, writable: true, configurable: true });
+}
+
+/**
  * What a ChemDraw file had that is not shown yet (ReadStats.skipped), in plain words with plurals:
  * "2 link nodes, 1 TLC plate". Names the reader counts by ChemDraw's own element names say what
  * they are (every element of ChemDraw's CDXML format this reader can meet and has a name for, in
@@ -167,7 +178,7 @@ export class DamagedCdxml extends Error {
 /** The most an object's id in a CDXML file may be: ids are 32-bit whole numbers (CDX gives each object a UINT32), as MAX_OBJECT_ID. */
 const MAX_FILE_ID = MAX_OBJECT_ID;
 /** Whether a file's id is one that can be kept as it is: a whole number from 1 to MAX_FILE_ID. A larger or non-finite one would stall the numbers new objects take (nextId past 2^53 stops counting). */
-const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
+export const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
 
 /**
  * A damaged file's start that can be read: the text up to a whole tag (the first thing that is not
@@ -326,7 +337,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   let highOrders = 0;
   // (element lists, which a drawing holds as plain text labels: said once on opening)
   let elementLists = 0, unlabelledLists = 0;
-  const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
+  // (counted as own keys: an element named like an object's own key, constructor, starts at 0 too)
+  const skip = (what: string) => addCount(stats.skipped, what, 1);
   /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
   let movedVariable = 0;
   /** What the file's compressed pictures may unpack to in all. */
@@ -848,6 +860,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (lookB && extra.highlight) extra.hl = lookB;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SPOKES_TAG)) extra.spokes = true;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FACE_GUESSED_TAG)) extra.faceGuessed = true;
+      if (display === 'wavy' && kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SHAPE_WAVY_TAG)) extra.shapeWavy = true;
       const bond = doc.addBond(a1, a2, order, display, extra);
       if (chairWedge) chairWedges.set(bond.id, chairWedge);
       from('b', bond.id, b);
@@ -933,6 +946,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px;
         } else measureTurned = true;
       }
+    } else if ((justify === 'center' || justify === 'right') && bb.length !== 4) {
+      // (centered or right-aligned text with no box saved, as in a hand-made file: p is its middle or
+      // right end, so it is laid out from there by its lines measured below, not from p; outside review)
+      measureTurned = true;
     }
     for (const r of runs) if (r.size === undefined) r.size = st.captionSize;
     // ChemDraw stores where each line starts (as UTF-8 byte offsets). Without a wrap width those
@@ -945,7 +962,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (isSymbolFont(r.font)) { r.text = fromSymbolFont(r.text); delete r.font; if (symbolOnlyByChoice(r.text)) r.symbolFont = true; }
       else if (plainByChoice(r.text)) r.symbolFont = false;
     }
-    // (a turned text near 45°: its width is its longest line's, measured in Arial)
+    // (a turned text near 45°, or one with no box saved: its width is its longest line's, measured in Arial)
     if (measureTurned) {
       const lines = [0];
       for (const r of runs) r.text.split('\n').forEach((part, i) => { if (i) lines.push(0); lines[lines.length - 1] += arialWidth(part, r.size ?? st.captionSize, !!r.bold); });
@@ -1256,6 +1273,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     try { look = own ? JSON.parse(own) : {}; } catch { look = {}; }
     // heads, dashes or weight changed in ChemDraw since we wrote it: its own bits win, and only what
     // they can't say (head shape and size) comes from our tag
+    // (the no-go mark and dipole stroke only the tag holds: kept whatever ChemDraw changed)
+    const marks = look as { noGo?: unknown; noGoKind?: unknown; dipole?: unknown };
+    const noGo = marks.noGo === true, noGoHash = marks.noGoKind === 'hash', dipole = marks.dipole === true;
     const seen = (look as { seen?: { curveType?: unknown } }).seen;
     if (seen && typeof seen.curveType === 'number' && seen.curveType !== type) look = { headType: look.headType, headLength: look.headLength, headWidth: look.headWidth };
     // the head's size or shape changed there: the curve's own (read below) win over the tag's
@@ -1265,7 +1285,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       id: idFor(c), tail, head,
       headStyle: type & 8 ? 'full' : type & 32 ? 'halfLeft' : 'none',
       tailStyle: type & 16 ? 'full' : type & 64 ? 'halfLeft' : 'none',
-      headType: 'solid', line: type & 2 ? 'dashed' : type & 4 ? 'bold' : 'solid', noGo: false, equilibrium: false, sweep: 0,
+      headType: 'solid', line: type & 2 ? 'dashed' : type & 4 ? 'bold' : 'solid', noGo, ...(noGo && noGoHash ? { noGoKind: 'hash' as const } : {}), ...(dipole ? { dipole: true } : {}), equilibrium: false, sweep: 0,
       headLength: lw * 10, headWidth: lw * 2.5, color: color(c),
       bez: path.slice(1, -1).map((p) => chordLocal(tail, head, p)),
     };
@@ -1698,7 +1718,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             try {
               const tag = kids(ch).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === CHART_TAG)?.getAttribute('Value');
               const got = tag ? JSON.parse(tag) as ChartBox : undefined;
-              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(got);
+              if (got?.chart && Array.isArray(got.cells)) chart = freshBox(withoutBook(got));
             } catch { chart = undefined; }
             let math: ShapeMath | undefined;
             try {
@@ -1816,6 +1836,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     /** Abbreviations of the person's own that the file's groups of the same name differ from. */
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
+    const lostStereoNicknames = new Set<string>();
     for (const { atom, text, hShown, groupName, innerStereo } of pendingLabels) {
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
@@ -1849,10 +1870,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // (never in place of an abbreviation the person defined: then the file's group stays on its
         // own atoms only, with a note when the two differ)
         if (atom.group) for (const k of addFileNicknames({ [groupName ?? atom.label ?? text]: atom.group }).kept) keptNicknames.add(k);
-        // (a group's stereo marks aren't kept: its label is read as the group without R/S or E/Z)
-        // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment;
-        // its wedges and R/S are lost the same way, as the label is read by its name)
-        if ((atom.group && smilesHasStereo(atom.group)) || (!atom.group && innerStereo)) stereoNicknames.add(groupName ?? atom.label ?? text);
+        // (a group's stereo marks are kept with the label: Expand Label draws them, from the group's
+        // SMILES or the label read with it (coordinators #795); while it stays a label, the molfile
+        // writer, and so saved and exported files other than CDXML (whose group tag keeps the marks)
+        // and the engine's checks, leave them out)
+        // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment
+        // with no group kept: its wedges and R/S are lost, as the label is read by its name)
+        if (atom.group && smilesHasStereo(atom.group)) stereoNicknames.add(groupName ?? atom.label ?? text);
+        else if (!atom.group && innerStereo) lostStereoNicknames.add(groupName ?? atom.label ?? text);
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;
@@ -1877,7 +1902,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (elementLists) (stats.notes ??= []).push(`${elementLists === 1 ? 'An element list' : `${elementLists} element lists`} in this file ${elementLists === 1 ? 'is' : 'are'} kept as ${elementLists === 1 ? 'a plain label' : 'plain labels'} (a drawing has no list of elements for an atom).`);
     if (unlabelledLists) (stats.notes ??= []).push(`${unlabelledLists === 1 ? 'An element list' : `${unlabelledLists} element lists`} in this file ${unlabelledLists === 1 ? 'has no label and is' : 'have no labels and are'} read as ${unlabelledLists === 1 ? 'a plain atom' : 'plain atoms'} (a drawing has no list of elements for an atom).`);
     if (elementLists + unlabelledLists) stats.elementLists = elementLists + unlabelledLists;
-    for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
+    for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`);
+    for (const k of lostStereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
@@ -2010,7 +2036,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const [first, s] of flagOwners(doc)) if (!s.pin) stickFlag(doc, s, doc.fragmentOf(first));
     // lone pairs, radical dots and circled charges go with their atoms
     pinSymbols(doc);
-    fillFrameMembers(doc);
+    // (text measured as laid out: a caption is inside a frame only if all its text is, not just its start)
+    fillFrameMembers(doc, plainMeasure(doc));
     // a frame's drawing whose texts were changed in ChemDraw: its data takes the new texts (G1-13);
     // where they can't be matched to it, both are kept and the frame is marked, with a note
     for (const [id, was] of frameTexts) {
@@ -2020,7 +2047,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     // Newman projections find their bonds and viewing marks again by where they are drawn
     relinkNewman(doc);
-    fillAttachments(doc, undefined, new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), box: h.box }])));
+    // (a caption without a saved box measured as laid out, its whole box nearest its structure: #573)
+    fillAttachments(doc, plainMeasure(doc), new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), box: h.box }])));
     readGroups();
     if ((pg && kids(pg).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STACK_TAG)) || shapeOverStructure()) readStack();
   });
@@ -2450,6 +2478,8 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
     }
     // (a list's items are what its key says: an MO diagram's titles are texts, its levels hold them)
     if (Array.isArray(v)) return v.map((x) => swap(x, key));
+    // (an MO level whose text was erased draws nothing in the file: its name is not one of the texts)
+    if (v && typeof v === 'object' && (v as { noText?: unknown }).noText === true) return v;
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x, k)]));
     return v;
   };
@@ -2458,9 +2488,11 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
   // an MO diagram's molecular orbitals name the atomic orbitals they come from (`from`): renamed with them
   const mo = patch.plate?.mo;
   if (mo && s.plate?.mo) {
-    const renamed = new Map<string, string>();
-    s.plate.mo.levels.forEach((l, i) => { const now = mo.levels[i]?.label; if (now !== undefined && now !== l.label) renamed.set(shown(l.label), shown(now)); });
-    if (renamed.size) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map((l) => (l.from ? { ...l, from: l.from.split(/,\s*/).map((x) => renamed.get(shown(x)) ?? x).join(', ') } : l)) } };
+    // (each renamed level goes through withLevel, which keeps a hidden level of the old name, and what the
+    // molecular orbitals made from it name, as they were)
+    let via = s.plate.mo;
+    mo.levels.forEach((l, i) => { if (via.levels[i] && l.label !== via.levels[i].label) via = withLevel(via, i, { label: l.label }); });
+    if (via !== s.plate.mo) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map((l, i) => (l.from !== undefined && via.levels[i]?.from !== undefined ? { ...l, from: via.levels[i].from!, ...(via.levels[i].fromSide ? { fromSide: via.levels[i].fromSide } : {}) } : l)) } };
   }
   // every changed text must be one the data holds, or none is taken
   if (hits.size !== pairs.length) return false;
@@ -2494,12 +2526,17 @@ export const ORBITAL_TAG = 'Chem Illustrator orbital';
 
 /** An orbital part's tag read back, or undefined when it isn't one. */
 export function orbitalTag(json: string | null | undefined): OrbitalTag | undefined {
-  try {
-    const v = JSON.parse(json ?? '') as Partial<OrbitalTag>;
-    if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
-    const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
-    return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part };
-  } catch { return undefined; }
+  try { return soundOrbitalTag(JSON.parse(json ?? '')); } catch { return undefined; }
+}
+
+/** An orbital part's tag made sound (whatever a file or script put in it): undefined when it isn't one. */
+export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
+  const v = value as Partial<OrbitalTag> | null;
+  if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
+  const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
+  // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
+  const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
+  return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
 }
 /** The tag on a reaction step listing the captions written inside a catalytic cycle (its step names). */
 export const INSIDE_TAG = 'Chem Illustrator inside';
@@ -2527,8 +2564,10 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
 export const HIGHLIGHT_TAG = 'Chem Illustrator highlight';
 /** A hapto bond drawn as a line to each of its atoms rather than to their middle. */
 export const SPOKES_TAG = 'Chem Illustrator spokes';
-/** A ring S=O's =O that a chair or boat placed with no face given (Bond.faceGuessed). */
+/** A bond to a group that a chair or boat placed with no face given: a ring S=O's =O, or a vinyl, acyl or carboxyl group's single bond (Bond.faceGuessed). */
 export const FACE_GUESSED_TAG = 'Chem Illustrator face guessed';
+/** A wavy bond a chair or boat drew for a group of no given face (Bond.shapeWavy). */
+export const SHAPE_WAVY_TAG = 'Chem Illustrator shape wavy';
 /** How a highlight is drawn (its shape, size, shadow…), when not the usual look. */
 export const HIGHLIGHT_LOOK_TAG = 'Chem Illustrator highlight look';
 /** The tag that keeps a contracted label's group (SMILES), so its chemistry comes back with the file. */
@@ -2589,6 +2628,12 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
     if (k === 'smart') {
       const smart = cleanSmart(v);
       if (smart) out.smart = smart;
+      continue;
+    }
+    // (an orbital's lobe: its tag as an orbital part's is read, its number held to a file's ids)
+    if (k === 'orb') {
+      const orb = soundOrbitalTag(v);
+      if (orb) out.orb = orb;
       continue;
     }
     const want = GEO_KINDS[k];

@@ -25,7 +25,8 @@
     "cli": "node dist-cli/chemweave.mjs",
     "tauri": "tauri",
     "desktop": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "smoke:essentials": "node scripts/smoke-essentials.mjs"
   },
   "keywords": [],
   "author": "Nathan O'Hare",
@@ -39,7 +40,7 @@
     "axe-core": "4.14.0",
     "jsdom": "^27.4.0",
     "typescript": "^5.9.3",
-    "vite": "^7.1.12",
+    "vite": "^7.3.8",
     "vitest": "^4.1.12",
     "xmllint-wasm": "^5.3.0"
   },

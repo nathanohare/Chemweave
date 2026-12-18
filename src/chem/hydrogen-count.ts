@@ -7,7 +7,7 @@
 // hydrogens (OH for a hydroxyl radical, CH for a methine), the way ChemDraw does, and writes the
 // count back out from that label. A label can always be typed over by hand.
 
-import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
+import { hasImplicitH, implicitHydrogens, maxValence, statedH, SYMBOLS } from './elements';
 
 /** Electrons a radical keeps from bonding: 1 for a doublet, 2 for a singlet or a triplet. */
 export function radicalElectrons(r: 'singlet' | 'doublet' | 'triplet' | undefined): number {
@@ -34,6 +34,9 @@ export function labelWithoutCharge(label: string, z: number): string {
   return labelHydrogens(sign, z) !== null ? sign : t.replace(/\d*[+\-−]+\d*$/, '');
 }
 
+/** The p-block elements of groups 13 to 16 from boron to polonium (IUPAC periodic table). */
+const P_BLOCK = new Set([5, 6, 7, 8, 13, 14, 15, 16, 31, 32, 33, 34, 49, 50, 51, 52, 81, 82, 83, 84]);
+
 /** The label of an element with n hydrogens: N, OH, CH2. */
 export function hLabel(z: number, n: number): string {
   return `${SYMBOLS[z]}${n > 0 ? 'H' : ''}${n > 1 ? n : ''}`;
@@ -49,6 +52,17 @@ export function ruleHydrogens(z: number, bondOrderSum: number, charge: number, r
  * drawn), or null when the valence rule already gives that many (so the atom needs no label).
  */
 export function statedHLabel(z: number, stated: number, bondOrderSum: number, charge: number, radical?: 'singlet' | 'doublet' | 'triplet'): string | null {
-  if (!hasImplicitH(z) || z === 1 || !Number.isFinite(stated) || stated < 0) return null;
+  if (z === 1 || !Number.isFinite(stated) || stated < 0) return null;
+  // (tin, lead, aluminum and the other p-block elements whose hydrogens a label states (statedH)
+  // keep them written, SnH4, PbH4, AlH3, even when the rule would give as many: a bare Sn or Pb is
+  // read without them; outside review of PR #1203. A metal of the s, d or f block, where a file's
+  // count is more often a guess than a hydride, is left as it was)
+  if (P_BLOCK.has(z) && statedH(z) && stated > 0) return hLabel(z, stated);
+  // (a bonded lead, aluminum, magnesium, gallium or indium the file says has no hydrogen, Me3Pb•,
+  // keeps its bare label, as the molfile writer's shownValence writes one, and as tin already did:
+  // left unlabelled, it would gain the hydrogen the engine gives it; review of the #1300 fix)
+  const max = maxValence(z, charge);
+  if (statedH(z) && !hasImplicitH(z) && stated === 0 && bondOrderSum > 0 && max !== undefined && bondOrderSum <= max) return SYMBOLS[z];
+  if (!hasImplicitH(z)) return null;
   return stated === ruleHydrogens(z, bondOrderSum, charge, radical) ? null : hLabel(z, stated);
 }

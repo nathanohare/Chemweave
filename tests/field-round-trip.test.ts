@@ -233,6 +233,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     ignoreWarnings: { v: true },
     spokes: { v: true },
     faceGuessed: { v: true, with: { order: 2 } },
+    shapeWavy: { v: true, with: { display: 'wavy' } },
     showStereo: { v: true, with: { order: 2 } },
     stereoLabel: { v: { ...STEREO, text: '(E)' }, with: { order: 2 } },
     highlight: { v: '#ffff00' },
@@ -479,7 +480,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     gap: { v: 9, with: { w: 150, align: 'left', wrap: 'square' } },
   },
   PicFill: { px: { v: { w: 1, h: 1 } } },
-  PictureFx: { recolor: { v: { kind: 'sepia' } }, shape: { v: 'ellipse' } },
+  // (the adjust values belong to the preset they were read for: a star's depth is written back only while the picture is still cut to a star)
+  PictureFx: { recolor: { v: { kind: 'sepia' } }, shape: { v: 'ellipse' }, shapeAdj: { v: { prst: 'star5', gd: '<a:gd name="adj" fmla="val 30000"/>' }, with: { shape: 'star5' } } },
   // (a plain mark is kept only to carry a Selection Pane name or Hide: set with a name)
   OleMark: { id: { v: 3, label: true }, prog: { v: 'ChemDraw.Document.6.0' }, plain: { v: true, with: { name: 'Reactant' } } },
   Media: { src: { v: 'data:video/mp4;base64,AAAA' } },
@@ -570,6 +572,7 @@ const NOT_WALKED: Record<string, Record<string, string>> = {
   Cell: {
     structure: 'a structure in a cell: its drawing is walked by the xlsx-drawing column',
     style: 'walked field by field as CellStyle',
+    rich: "points at an in-cell picture's rich value kept from an Excel file, so it needs that file's rich-value parts: round trips in tests/sheet-files-1215.test.ts",
   },
   CellStyle: {
     excel: "Excel's own look as read from a file, written back as read (tests/xlsx-font-kept.test.ts, tests/xlsx.test.ts)",
@@ -580,7 +583,7 @@ const NOT_WALKED: Record<string, Record<string, string>> = {
     anims: "an animation names objects on the slide by id, so it needs a slide with objects (tests/slides-animation.test.ts)",
     canvas: 'a canvas slide is saved as a slide for each keyframe and read back as one (tests/canvas-slides.test.ts)',
     section: "a slide's section is saved as the deck's list of sections (PptxRead.sections, how many slides each) and set again from it when the deck is opened (tests/sections.test.ts)",
-    notesKept: 'the notes page as read from a file, written back as it was while the notes are unchanged (tests/notes.test.ts)',
+    notesKept: "the notes page as read from a file (needs one from a file): its notes written back as they were while unchanged (tests/pptx-lost-edits-b6.test.ts, tests/pptx-fidelity.test.ts), and its pictures, text boxes and shapes (NotesKept.shapes) whatever the notes say, also through Deck.setNotes (tests/pptx-mediums-1223.test.ts)",
   },
   TextRun: {
     text: 'the text itself: checked in every case',

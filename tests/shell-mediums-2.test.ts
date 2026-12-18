@@ -83,7 +83,7 @@ describe('own copies of text: what is kept from the clipboard', () => {
 
   it('a document\'s own clipboard type is checked unless it is the copy made here', async () => {
     const { checkedOwn } = await ownClipModule();
-    expect(docMode).toContain("own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));");
+    expect(docMode).toContain("own = j === this.clipJson ? this.clip ?? JSON.parse(j) : checkedOwn(JSON.parse(j));");
   });
 
   it('a tracked formatting change keeps only a look that checks, and none comes from HTML', async () => {
@@ -468,7 +468,7 @@ describe('high-severity app fixes (set app)', () => {
     // formula, weight, SMILES, name and check of an SI structure
     const host = body('function loadSiMode(');
     expect(host).toContain('chem.analyze([{ molblock: engineMolfileOf(mol, siStyleNow()), map: [] }])');
-    expect(host).toContain('smiles: (mol) => chem.molToSmiles(engineMolfileOf(mol, siStyleNow())),');
+    expect(host).toContain('smiles: async (mol) => (keptNumberedLeft(mol, siStyleNow()) ? null : chem.molToSmiles(engineMolfileOf(mol, siStyleNow()))),');
     expect(host).toContain('const mol = engineMolfileOf(kept, siStyleNow());');
     expect(main.match(/chem\.siFacts\((?!siEngineMols\()/g)).toBeNull();
   });

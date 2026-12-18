@@ -58,7 +58,7 @@ export class SheetChem implements ChemHost {
   private nextQuery = 1;
   /** Questions not sent yet. */
   private wantProps = new Map<string, { input: () => string | null; store: (a: Answer) => void }>();
-  private wantMatch = new Map<number, { qid: number; query: Contents; items: Map<string, { input: () => string | null; key: string }> }>();
+  private wantMatch = new Map<number, { qid: number; query: Contents; items: Map<string, { input: () => { molblock: string | null; problem?: string }; key: string }> }>();
   private scheduled = false;
   /** Questions were answered with the engine's failure (so they are asked again if it comes up after all). */
   private answeredFailure = false;
@@ -109,7 +109,7 @@ export class SheetChem implements ChemHost {
     let q = this.wantMatch.get(qid);
     if (!q) { q = { qid, query, items: new Map() }; this.wantMatch.set(qid, q); }
     if (!q.items.has(key)) {
-      q.items.set(key, { key, input: () => this.molfile(s.contents).molblock });
+      q.items.set(key, { key, input: () => this.molfile(s.contents) });
       this.schedule();
     }
     return null;
@@ -263,8 +263,8 @@ export class SheetChem implements ChemHost {
    * SLICE_MS with the window free between them: thousands of drawn rows would otherwise hold it
    * for most of a second. A short list is read in one go, as before.
    */
-  private async inputs<T>(items: T[], input: (t: T) => string | null): Promise<(string | null)[]> {
-    const out: (string | null)[] = [];
+  private async inputs<T, R = string | null>(items: T[], input: (t: T) => R): Promise<R[]> {
+    const out: R[] = [];
     let t0 = performance.now();
     for (const it of items) {
       out.push(input(it));
@@ -307,22 +307,27 @@ export class SheetChem implements ChemHost {
         }
       }
       for (const q of matches) {
-        const qm = this.molfile(q.query).molblock;
+        const qRes = this.molfile(q.query);
+        const qm = qRes.molblock;
         const items = [...q.items.values()];
         // a part to look for that can't be written as a structure: no row can be told, and why is kept
         if (!qm) {
           for (const it of items) this.keep(this.matches, it.key, null);
-          if (!this.matchErrors.has(q.qid)) this.matchErrors.set(q.qid, this.molfile(q.query).problem ?? 'The part to look for could not be read as a structure.');
+          if (!this.matchErrors.has(q.qid)) this.matchErrors.set(q.qid, qRes.problem ?? 'The part to look for could not be read as a structure.');
           continue;
         }
         const asked: string[] = [];
         const inputs: string[] = [];
         const got = await this.inputs(items, (it) => it.input());
         items.forEach((it, i) => {
-          const input = got[i];
-          if (input === null) { this.keep(this.matches, it.key, false); return; }
+          const m = got[i];
+          if (!m.molblock) {
+            this.keep(this.matches, it.key, null);
+            if (!this.matchErrors.has(q.qid)) this.matchErrors.set(q.qid, m.problem ?? 'A structure could not be read.');
+            return;
+          }
           asked.push(it.key);
-          inputs.push(input);
+          inputs.push(m.molblock);
         });
         if (!inputs.length) continue;
         // a molecule the engine could not check (a query too deep, a failed engine) is neither a

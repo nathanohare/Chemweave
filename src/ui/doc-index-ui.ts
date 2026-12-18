@@ -11,6 +11,7 @@ import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, style
 import { sectionAt, sectionsOf } from '../document/sections';
 import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
 import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
+import { itemsFromText } from '../document/form-items';
 import { ask } from './ask';
 
 export interface DocIndexHost {
@@ -113,8 +114,9 @@ export class DocIndexUI {
     if (o.type === 'text' && got.value) out.value = got.value;
     if (o.type === 'check' && got.checked === 'true') out.checked = true;
     if (o.type === 'drop') {
-      out.items = got.items.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 25);
-      if (o.value && out.items.includes(o.value)) out.value = o.value;
+      // (a blank line is a blank entry, as Word's list can have one; the blank lines at the end are only a typed Enter)
+      out.items = itemsFromText(got.items, o.items);
+      if (o.value !== undefined && out.items.includes(o.value)) out.value = o.value;
     }
     return out;
   }
@@ -146,7 +148,8 @@ export class DocIndexUI {
       ], { ok: 'Apply', ...(o.help ? { note: o.help } : {}) });
       this.host.focus();
       if (!got || this.host.file() !== f) return;
-      next = { ...o, value: got.value || undefined };
+      // (a drop-down's blank choice stays a choice: '' is kept, where a text field's empty entry is none)
+      next = { ...o, value: o.type === 'drop' ? got.value : got.value || undefined };
     }
     const cur = f.t.objects[id];
     if (cur?.kind !== 'form') return;

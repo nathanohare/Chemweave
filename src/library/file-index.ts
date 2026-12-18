@@ -4,6 +4,7 @@
 // when it changed and each structure's SMILES and place; a file that hasn't changed since is not
 // read again. It is kept on this computer only (in the app's data folder), never in a shared one.
 
+import { PASSWORD_NOTE } from '../io/ooxml';
 import type { Found, Spot } from './structures';
 import { addQueryCounts, type QueryCounts } from '../io/chem-formats';
 
@@ -31,10 +32,18 @@ export interface IndexedFile {
 /**
  * The index's version: 2 since a charged structure's grouped counterions are one structure with it,
  * 3 since each file keeps the atom lists, query atoms and query bonds narrowed in it, 4 since a
- * ChemDraw file keeps its element lists too (an index of an earlier version is read again, so its
- * files say so too).
+ * ChemDraw file keeps its element lists too, 5 since a hidden structure is no hit, 6 since numbered
+ * repeat groups are drawn out (CH3-[CH2]4-CH3 is hexane) and one too large to draw out is no hit (an
+ * index of an earlier version is read again, so its files say so too), 7 since an Office file with a
+ * password is told by the password and no longer indexed as empty (one an earlier build indexed as
+ * having no structures is read again).
  */
-export const INDEX_VERSION = 4;
+export const INDEX_VERSION = 7;
+
+/** The files a search couldn't read, for its status line: each name, with "has a password" for a password-protected file. */
+export function failedList(failed: { path: string; why: string }[], name: (path: string) => string, most = 3): string {
+  return failed.slice(0, most).map((f) => (f.why === PASSWORD_NOTE ? `${name(f.path)} (has a password)` : name(f.path))).join(', ') + (failed.length > most ? '…' : '');
+}
 
 export interface FileIndex {
   version: typeof INDEX_VERSION;

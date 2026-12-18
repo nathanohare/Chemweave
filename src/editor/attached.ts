@@ -3,15 +3,17 @@
 // the end of every change, inside the same undo step, as frames are. Moving one by hand keeps
 // the new place (as a gap and a shift from the middle of its side), so it follows from there.
 
+import { minOf } from '../io/min-max';
 import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
-import { POINTS, selectionBox, type Measure } from './arrange';
+import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
 import { alignPoint, focalDefault } from '../chem/focal';
-import { chemText, groupedIonFragments, groupedIons } from '../chem/species';
+import { chemText, groupedIonFragments, groupedIons, saltFragment } from '../chem/species';
 import { repeatGroups, type RepeatGroup } from '../chem/polymer';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 import { flatStandIn } from '../chem/ring-views';
 import { defaultDescriptors } from '../chem/analysis-prefs';
+import { flagsByAtom } from '../chem/chiral-flag';
 
 /** The name of the tag that saves a caption's tie in a CDXML file. */
 export const ATTACH_TAG = 'Chem Illustrator attached';
@@ -29,8 +31,23 @@ export function defaultGap(doc: Doc): number {
 
 /** The structure a caption is tied to, as it is now (empty when it is gone). */
 export function attachedAtoms(doc: Doc, a: Attachment): Set<number> {
-  const id = a.atoms.find((x) => doc.atoms.has(x));
-  return id === undefined ? new Set() : doc.fragmentOf(id);
+  // (descriptors are worked out for the whole salt, its ions grouped together: the text sits by all of it and is not tied to one ion, which may be the counterion)
+  if (a.role === 'descriptors') {
+    const id = a.atoms.find((x) => doc.atoms.has(x));
+    return id === undefined ? new Set() : saltFragment(doc, id);
+  }
+  // (the largest piece the listed atoms are in now, as the Eraser and Delete choose it: a structure cut in two, or
+  // with an atom erased from its middle, keeps its label on the larger piece; the one with the lowest atom id on a tie, as the reaction step names it)
+  let best: Set<number> | undefined, bestLow = Infinity;
+  const seen = new Set<number>();
+  for (const x of a.atoms) {
+    if (!doc.atoms.has(x) || seen.has(x)) continue;
+    const f = doc.fragmentOf(x);
+    for (const y of f) seen.add(y);
+    const low = minOf(f);
+    if (!best || f.size > best.size || (f.size === best.size && low < bestLow)) { best = f; bestLow = low; }
+  }
+  return best ?? new Set();
 }
 
 /** A structure's box, with its atom labels. */
@@ -555,6 +572,23 @@ export function weighInputs(doc: Doc, atoms: Set<number>, m?: Measure, groups: R
   return { atoms: f, ions: groupedIons(doc, f, m), groups };
 }
 
+/**
+ * A structure as Structure to Name names it, so one edited while its name is worked out doesn't
+ * get the old name: its atoms and bonds and its stereochemistry with the counterions drawn and
+ * grouped with it (weighInputs), the text of the ion text boxes grouped with it, each atom's and/or
+ * stereo group and the chiral flag of each of its structures (Rac, Rel, Abs), which the name says
+ * too (rac-, rel-). Where it is isn't part of it.
+ */
+export function nameSig(doc: Doc, atoms: Set<number>, m?: Measure): string {
+  const w = weighInputs(doc, atoms, m);
+  const enh = [...w.atoms].sort((a, b) => a - b).flatMap((id) => {
+    const e = doc.atoms.get(id)?.enhStereo;
+    return e ? [`${id}:${e.type}${e.group ?? ''}`] : [];
+  });
+  const flags = [...new Set([...flagsByAtom(doc, w.atoms).values()].map((x) => `${x.frag}:${x.flag}`))].sort();
+  return [drawnGraphSig(doc, w.atoms), stereoSig(doc, w.atoms), ...w.ions.map((c) => `ion:${chemText(c.runs)}`).sort(), `enh:${enh.join(',')}`, `flags:${flags.join(',')}`].join('/');
+}
+
 /** Does a descriptor caption show the structure's name (its own choice, or Settings ▸ Analysis for new ones)? */
 export function showsName(a: Pick<Attachment, 'show'>): boolean {
   return (a.show ?? defaultDescriptors()).includes('name');
@@ -638,6 +672,16 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
         a.sig = sig;
         return { sig, current: true };
       }
+    }
+  }
+  // (descriptors saved before a salt's were worked out for the whole salt carry the signature of the one ion they were tied to; taken as current
+  // when that ion is as it was, and set in place, as the others are, so the file is not marked changed: the maintainer)
+  if (a.role === 'descriptors' && a.sig !== undefined) {
+    const id = a.atoms.find((x) => doc.atoms.has(x));
+    const one = id === undefined ? null : doc.fragmentOf(id);
+    if (one && one.size !== atoms.size && descriptorSigNow(doc, { ...a }, one, m, groups).current) {
+      a.sig = sig;
+      return { sig, current: true };
     }
   }
   return { sig, current: false };
@@ -768,12 +812,21 @@ export function attachWhereItIs(doc: Doc, c: Caption, atoms: Set<number>, m: Mea
   return { atoms: [...atoms], side, ...readPlace(box, cap, side, extra.align, middleFor(doc, atoms, m)), role, ...extra };
 }
 
-/** The structure nearest a caption (its box closest to the caption's box), for tying one after the fact. */
-export function nearestStructure(doc: Doc, cap: Rect, m: Measure, maxDist = Infinity): Set<number> | null {
-  let best: Set<number> | null = null, bd = maxDist;
+/** Each structure of the drawing with its box (labels included), worked out once for a pass that looks at them all many times. */
+type StructureBoxes = { f: Set<number>; b: Rect }[];
+function structureBoxes(doc: Doc, m: Measure): StructureBoxes {
+  const out: StructureBoxes = [];
   for (const f of doc.fragments()) {
     const b = structureBox(doc, f, m);
-    if (!b) continue;
+    if (b) out.push({ f, b });
+  }
+  return out;
+}
+
+/** The structure nearest a caption (its box closest to the caption's box), for tying one after the fact. */
+export function nearestStructure(doc: Doc, cap: Rect, m: Measure, maxDist = Infinity, boxes: StructureBoxes = structureBoxes(doc, m)): Set<number> | null {
+  let best: Set<number> | null = null, bd = maxDist;
+  for (const { f, b } of boxes) {
     const dx = Math.max(0, b.x1 - cap.x2, cap.x1 - b.x2), dy = Math.max(0, b.y1 - cap.y2, cap.y1 - b.y2);
     const d = Math.hypot(dx, dy);
     if (d < bd) { bd = d; best = f; }
@@ -842,11 +895,10 @@ function boxGap(a: Rect, b: Rect): number {
  * place beside (its side, gap and shift), among those within `reach` of it. Figures packed tight
  * put a label nearer the next row's structure than its own, so the nearest isn't enough.
  */
-function fittingStructure(doc: Doc, cap: Rect, a: Attachment, m: Measure, reach: number): Set<number> | null {
+function fittingStructure(cap: Rect, a: Attachment, boxes: StructureBoxes, reach: number): Set<number> | null {
   let best: Set<number> | null = null, bd = Infinity;
-  for (const f of doc.fragments()) {
-    const b = structureBox(doc, f, m);
-    if (!b || boxGap(b, cap) > reach) continue;
+  for (const { f, b } of boxes) {
+    if (boxGap(b, cap) > reach) continue;
     const d = attachOffset(b, cap, a);
     const miss = Math.hypot(d.x, d.y);
     if (miss < bd) { bd = miss; best = f; }
@@ -862,6 +914,10 @@ function fittingStructure(doc: Doc, cap: Rect, a: Attachment, m: Measure, reach:
  */
 export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyMap<number, AttachHint>): void {
   const reach = doc.style.bondLength * 6;
+  // (each structure's box worked out once, when first needed, not again for each caption: only captions change here)
+  m = rememberingMeasure(m);
+  let boxes: StructureBoxes | null = null;
+  const all = () => (boxes ??= structureBoxes(doc, m));
   for (const c of [...doc.captions.values()]) {
     if (!c.attach || c.attach.atoms.length) continue;
     const hint = hints?.get(c.id);
@@ -873,13 +929,34 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
       const b = structureBox(doc, named, m);
       if (b && boxGap(b, cap) <= reach) f = named;
     }
-    f ??= hint?.box ? fittingStructure(doc, cap, c.attach, m, reach) : nearestStructure(doc, cap, m, reach);
+    f ??= hint?.box ? fittingStructure(cap, c.attach, all(), reach) : nearestStructure(doc, cap, m, reach, all());
     // (a caption moved far from the structure the file names, with no other one near it, stays tied to the one named: a
     // tied caption can be moved anywhere here and still follows its structure)
     f ??= named;
+    // (descriptors are tied to the whole salt, as attachedAtoms has them)
+    if (f && c.attach.role === 'descriptors') f = saltFragment(doc, [...f][0]);
     // descriptors saved with a signature keep it, so they are redone if the structure no longer
     // matches it (changed in ChemDraw); older files had none, so theirs are taken to match
     if (f) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: [...f], ...(c.attach.role === 'descriptors' ? { sig: c.attach.sig ?? descriptorSig(doc, f, m, undefined, showsName(c.attach)) } : {}) } });
     else doc.updateCaption(c.id, { attach: undefined });
   }
+}
+
+/**
+ * `sel` with the text tied to a structure that goes whole with it: Delete takes such text with its
+ * structure (refitAttached), so Cut copies it too, and Paste brings it back with the structure.
+ * Text tied to a structure that keeps some of its atoms stays, as Delete leaves it: also the atoms
+ * `kept`, which Delete keeps though they are selected (a bond Shift+clicked out of the selection).
+ */
+export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number>): Selection {
+  if (!sel.atoms.size) return sel;
+  let out: Selection | null = null;
+  for (const c of doc.captions.values()) {
+    if (!c.attach || sel.captions.has(c.id)) continue;
+    const atoms = attachedAtoms(doc, c.attach);
+    if (!atoms.size || ![...atoms].every((id) => sel.atoms.has(id) && !kept?.has(id))) continue;
+    out ??= { atoms: sel.atoms, bonds: sel.bonds, captions: new Set(sel.captions), arrows: sel.arrows, shapes: sel.shapes };
+    out.captions.add(c.id);
+  }
+  return out ?? sel;
 }

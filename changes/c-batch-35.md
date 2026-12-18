@@ -1,0 +1,2 @@
+Fixed: Canvas: with nothing selected, Clean Up, Show Focal Points, Match Focal Points, Show Terminal Methyls and its question, and the smart guides leave a ChemDraw object hidden in the Selection Pane as it is.
+Fixed: Canvas: with nothing selected, Clean Up of a reaction scheme, Clean Up Reaction, Arrange, Number Compounds, CH₃ or Me, Aromatic Circles and Explicit Hydrogens leave a ChemDraw object hidden in the Selection Pane as it is.

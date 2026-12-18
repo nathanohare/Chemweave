@@ -4,6 +4,7 @@
 
 import type { FileType } from './files';
 import { dirName, joinPath, sepOf, windowsPath } from './path-name';
+import { isDeviceName } from '../si/ids';
 
 export const WORKSPACE: FileType = { description: 'Chemweave workspace', extension: 'ciworkspace', mime: 'application/json' };
 
@@ -107,7 +108,8 @@ export function freeName(name: string, taken: Iterable<string>): string {
   }
 }
 
-/** Characters Windows doesn't allow in file names, swapped for dashes. */
+/** Characters Windows doesn't allow in file names, swapped for dashes; a device's name (CON, aux.cdxml, clock$) gets a _ before it. */
 export function safeFileName(name: string): string {
-  return name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/, '') || 'Untitled';
+  const s = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/, '') || 'Untitled';
+  return isDeviceName(s) ? `_${s}` : s;
 }

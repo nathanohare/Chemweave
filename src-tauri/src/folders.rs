@@ -126,6 +126,9 @@ pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<s
 /// Make a folder (and those it sits in) if it isn't there.
 #[tauri::command]
 pub fn make_folder(path: String) -> Result<(), String> {
+    if cfg!(windows) && crate::windows_device_part(&path) {
+        return Err(format!("Could not make the folder {path}: a name in it is one Windows keeps for a device (such as CON, NUL or AUX)."));
+    }
     not_through_project_link(Path::new(&path))?;
     std::fs::create_dir_all(&path).map_err(|e| format!("Could not make the folder {path}: {e}"))
 }
@@ -294,6 +297,10 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
     let inside = |x: &Path| x.parent().is_some_and(|d| really_inside(project, d));
     if !inside(&f) || !inside(&t) {
         return Err(format!("{from} was not moved: a folder on the way is a link to somewhere outside the SI project's folder."));
+    }
+    // (a name below the project Windows keeps for a device: the move would be refused, or reach the device)
+    if cfg!(windows) && t.strip_prefix(project).is_ok_and(|rest| crate::windows_device_part(&rest.to_string_lossy())) {
+        return Err(format!("{from} was not moved: a name in {to} is one Windows keeps for a device (such as CON, NUL or AUX)."));
     }
     if !f.exists() {
         return Err(format!("{from} is not there (it may have been moved or deleted)."));

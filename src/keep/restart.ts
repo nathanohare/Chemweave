@@ -85,6 +85,8 @@ export interface RestartList {
   asideTries?: number;
   /** Said at the next start: why the update didn't install, when it didn't. */
   note?: string;
+  /** Said at the next start: a damaged list from an earlier restart was set aside, with its copies, in this folder. */
+  damaged?: string;
 }
 
 export interface RestartHooks {
@@ -140,7 +142,24 @@ async function readList(store: KeepStore): Promise<RestartList | null> {
  * Copies left from an earlier restart that couldn't be opened then are kept, at the end.
  */
 export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: RestartHooks, now = Date.now()): Promise<string[]> {
-  const earlier = await readList(store);
+  // Reading for display can treat an unavailable list as absent. Replacing it cannot: tidy would
+  // delete the only copies of tabs that an earlier restart failed to open, so a list that is there
+  // but can't be read (locked, a disk error) stops the update and nothing is written or deleted.
+  // (said after “The update didn’t install: ”, as the other reasons are: lowercase, no full stop)
+  const unread = 'the list of tabs kept from an earlier restart couldn’t be read, so nothing was written over them. Install again later';
+  let previous: Uint8Array | null;
+  try { previous = await getChecked(store, `${FOLDER}/${LIST}`); } catch { throw new Error(unread); }
+  const earlier = previous ? parseRestart(new TextDecoder().decode(previous)) : null;
+  // A list that was read but is damaged (an empty file, broken JSON) can't be read at a later try
+  // either: it and every copy beside it go into a folder of their own, as a list tried too often
+  // does, and this update goes on (said at the next start).
+  const damaged = previous !== null && !earlier ? await setAsideDamaged(store, previous, now).catch(() => {
+    throw new Error(unread);
+  }) : undefined;
+  if (!earlier && !damaged && (await store.list(FOLDER)).some((f) => f.name === LIST)) throw new Error(unread);
+  // (where it went is written down at once, so it is said at the next start even if the app stops
+  // before this restart's own list is written: a list naming no tabs, which reopens nothing)
+  if (damaged) await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ kind: 'restart', made: now, tabs: [], active: -1, damaged } satisfies RestartList)).catch(() => {});
   ws.noteChange(); // (the tab showing: its unsaved mark as it is now)
   const lost: string[] = [];
   const tabs: RestartTab[] = [];
@@ -236,7 +255,7 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   for (const e of earlier?.tabs ?? []) if (e.copy) tabs.push({ ...e, windowOf: undefined, place: undefined });
   // (the starts that already tried the copies kept from earlier go on counting, so an update that keeps failing
   // can't reset the count each time; the note about why an earlier update didn't install is not carried: this one may install)
-  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1, ...(earlier?.tries && !earlier.asideTries && earlier.tabs.some((e) => e.copy) ? { tries: earlier.tries } : {}) };
+  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1, ...(earlier?.tries && !earlier.asideTries && earlier.tabs.some((e) => e.copy) ? { tries: earlier.tries } : {}), ...(damaged ?? earlier?.damaged ? { damaged: damaged ?? earlier?.damaged } : {}) };
   const l = ws.split ? at.get(ws.split.left) : undefined, r = ws.split ? at.get(ws.split.right) : undefined;
   if (l !== undefined && r !== undefined) list.split = [l, r];
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(list));
@@ -297,6 +316,29 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
   return { to, left: true };
 }
 
+/**
+ * A restart list that was read but is damaged: nothing can tell which copies it names, so it and
+ * every copy in the restart folder go into restart/given-up/damaged-<when>/, where nothing reopens
+ * or deletes them. Returns that folder's key. Throws (and moves nothing) when the folder can't be
+ * listed or a copy can't be read, so nothing is lost.
+ */
+async function setAsideDamaged(store: KeepStore, bytes: Uint8Array, now: number): Promise<string> {
+  const to = `${FOLDER}/${GIVEN_UP}/${keyPart(`damaged-${stemOf(now)}`)}`;
+  // (a half-written copy left by a save that stopped, .~saving.<name>, can't be read through the
+  // store, and is no copy: it is left where it is)
+  const files = (await store.list(FOLDER)).filter((f) => !f.folder && f.name !== LIST && !f.name.startsWith('.~saving.'));
+  const got: [string, Uint8Array][] = [];
+  for (const f of files) {
+    const b = await getChecked(store, `${FOLDER}/${f.name}`);
+    if (b) got.push([f.name, b]);
+  }
+  for (const [name, b] of got) await store.put(`${to}/${name}`, b);
+  await store.put(`${to}/${LIST}`, bytes);
+  for (const [name] of got) await store.remove(`${FOLDER}/${name}`).catch(() => {});
+  await store.remove(`${FOLDER}/${LIST}`).catch(() => {});
+  return to;
+}
+
 /** The restart list kept before an update, or null (none, or not readable). */
 export function parseRestart(text: string | null): RestartList | null {
   if (!text) return null;
@@ -346,6 +388,7 @@ export function parseRestart(text: string | null): RestartList | null {
     ...(tries ? { tries: Math.floor(tries) } : {}),
     ...(asideTries ? { asideTries: Math.floor(asideTries) } : {}),
     ...(typeof o.note === 'string' && o.note ? { note: o.note } : {}),
+    ...(typeof o.damaged === 'string' && o.damaged ? { damaged: o.damaged } : {}),
   };
 }
 
@@ -389,7 +432,8 @@ export async function forgetRestart(store: KeepStore, made?: number): Promise<vo
     return;
   }
   const keep = list.tabs.filter((t) => t.copy && !t.copy.startsWith(mine)).map((t) => ({ ...t, windowOf: undefined }));
-  if (!keep.length) { await clear(store); return; }
+  // (a list naming no copies is kept only to say where a damaged earlier list was set aside)
+  if (!keep.length && !list.damaged) { await clear(store); return; }
   // (the tries made so far and the note about why it didn't install stay with the tabs that stay; the tab positions no longer match, so the split goes)
   const back: RestartList = { ...list, tabs: keep, active: -1 };
   delete back.split;
@@ -410,8 +454,13 @@ export interface RestartResult {
   failed: string[];
   /** When the list was made (as the app began closing for the update). */
   made: number;
+  /** The list named no tabs and was kept only to say where a damaged list was set aside: no restart
+   * happened at `made`, so the recovery copies of sessions before it are still offered. */
+  noTabs?: boolean;
   /** Why the update didn't install, when it didn't. */
   note?: string;
+  /** A damaged list from an earlier restart was set aside, with its copies, in this folder of the keep folder. */
+  damaged?: string;
   /** The list was tried too often: it was set aside, with its copies, in the keep folder's `aside`. */
   gaveUp?: boolean;
   aside?: string;
@@ -436,7 +485,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
     // read stays where it is, and is tried again quietly at the next start)
     const aside = await setAside(store, list).catch(() => undefined);
     if (already > 0) return null;
-    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside: aside.to } : {}), ...(aside?.left ? { asideLeft: true } : {}) };
+    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside: aside.to } : {}), ...(aside?.left ? { asideLeft: true } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length || !list.damaged ? {} : { noTabs: true }) };
   }
   // (counted first: should opening one stop the app, the next start knows)
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ ...list, tries })).catch(() => {});
@@ -448,8 +497,24 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   const releases: (() => void)[] = [];
   /** Unsaved tabs reopened from their copies: the copy, to be their recovery copy as it is. */
   const copies: { tab: Tab; file: string; data: Uint8Array; token: number }[] = [];
+  // Each tab opens behind the tab showing, never coming to the front, so none is drawn,
+  // recalculated or analyzed as it opens: only the tab that was showing is, once, at the end. Each
+  // goes after the one opened before it, in the list's order. The new, untouched tab showing as
+  // they open goes at the end, as it would had they opened in front of it.
+  const spare = ws.spareShowing();
+  const spareChanges = spare?.changes ?? 0;
+  let last: Tab | null = null;
   // (each tab opened is held, so opening the next one never takes the place of one still new)
-  const got = (i: number, t: Tab | null) => { if (t) { opened[i] = t; releases.push(ws.hold(t)); } };
+  const got = (i: number, t: Tab | null) => {
+    if (!t) return;
+    opened[i] = t;
+    releases.push(ws.hold(t));
+    if (last && last !== t && ws.tabs.includes(last) && ws.tabs.includes(t) && !t.windowOf) {
+      ws.tabs.splice(ws.tabs.indexOf(t), 1);
+      ws.tabs.splice(ws.tabs.indexOf(last) + 1, 0, t);
+    }
+    if (!t.windowOf) last = t;
+  };
   const isOpen = (path: string) => ws.tabs.find((o) => o.ref.kind === 'path' && samePath(o.ref.path, path)) ?? null;
   /**
    * AutoSave writes a reopened tab's unsaved changes to its file only while the file is as it was
@@ -477,7 +542,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
           // (a file the person opened meanwhile: this copy opens beside it, unsaved, without its file)
           const taken = !!e.path && !!isOpen(e.path);
           const ref: FileRef = e.path && !taken ? { kind: 'path', path: e.path } : { kind: 'none' };
-          const t = bytes ? await ws.openAs(bytes, e.copy, { name: e.name, ref, dirty: !e.clean, stamp: ref.kind === 'path' ? e.stamp : null, stampUnknown: ref.kind === 'path' && !e.stamp }) : null;
+          const t = bytes ? await ws.openAs(bytes, e.copy, { name: e.name, ref, dirty: !e.clean, stamp: ref.kind === 'path' ? e.stamp : null, stampUnknown: ref.kind === 'path' && !e.stamp, background: true }) : null;
           if (!t) { failed.push(i); continue; }
           got(i, t);
           if (taken) separate.push(e.name);
@@ -493,10 +558,10 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
           const stamp = await stampOf({ kind: 'path', path: e.path });
           try { bytes = await readPath(e.path); } catch { missing.push(e.path); }
           if (bytes) {
-            const before = ws.active;
-            const ok = await ws.openBytes(bytes, baseName(e.path), { kind: 'path', path: e.path }, baseName(e.path), stamp);
+            const had = new Set(ws.tabs);
+            const ok = await ws.openBytes(bytes, baseName(e.path), { kind: 'path', path: e.path }, baseName(e.path), stamp, { behind: true });
             // (a damaged file opened anyway is a new drawing beside it, not the file)
-            const t = ok ? isOpen(e.path) ?? (ws.active !== before ? ws.active : null) : null;
+            const t = ok ? isOpen(e.path) ?? ws.tabs.find((x) => !had.has(x)) ?? null : null;
             // (a file that is there but couldn't be opened was said as it was tried, as any file is)
             got(i, t);
           }
@@ -514,8 +579,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
       if (e.windowOf === undefined) continue;
       const main = opened[e.windowOf];
       if (!main || !ws.tabs.includes(main) || (!main.document && !main.book)) continue;
-      ws.activate(main);
-      got(i, ws.newWindow());
+      got(i, ws.newWindow(main));
     }
   });
   for (const r of releases) r();
@@ -555,6 +619,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
     apply((t) => was.includes(t));
     if (ws.pane && was.includes(ws.pane)) ws.reshow();
   }
+  if (spare && show && !opened.includes(spare)) ws.dropUntouched(spare, spareChanges);
   // an unsaved tab's copy is its recovery copy, unless it has changed since it opened
   for (const c of copies) if (ws.tabs.includes(c.tab)) hooks.adopt?.(c.tab, c.file, c.data, c.token);
   // the unsaved tabs have recovery copies of their own before the restart's copies go
@@ -573,5 +638,5 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   } else {
     await clear(store);
   }
-  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}) };
+  return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length || !list.damaged ? {} : { noTabs: true }) };
 }

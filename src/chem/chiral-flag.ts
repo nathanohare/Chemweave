@@ -12,6 +12,7 @@
 
 import { CHIRAL_FLAGS, type Doc, type Pin, type Shape } from '../model';
 import { arialWidth } from '../text-metrics';
+import { atomDrawn } from '../editor/frames';
 import { maxOf, minOf } from '../io/min-max';
 
 export type ChiralFlag = 'Absolute' | 'Relative' | 'Racemic';
@@ -67,12 +68,14 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
 
 /**
  * Which structure each chiral flag belongs to: by the lowest atom id of the structure, its flag.
- * A flag stuck to an atom belongs to that atom's structure; a loose flag to the nearest structure
- * that has none (within a few bond lengths), the nearest flag first.
+ * A flag that is shown and stuck to an atom belongs to that atom's structure; a loose flag that is shown, to the nearest
+ * structure that has none (within a few bond lengths), the nearest flag first. `withHidden`: hidden flags count too (what
+ * showing them again would give), for taking a structure's flags away.
  */
-export function flagOwners(doc: Doc): Map<number, Shape> {
+export function flagOwners(doc: Doc, withHidden = false): Map<number, Shape> {
   const out = new Map<number, Shape>();
-  const flags = [...doc.shapes.values()].filter(isChiralFlag);
+  // (a flag that is hidden, in the Layers panel or as a hidden ChemDraw object, is not drawn, so it is no structure's, stuck to an atom or not)
+  const flags = [...doc.shapes.values()].filter((s) => isChiralFlag(s) && (withHidden || (!s.hidden && !s.ole?.hidden)));
   if (!flags.length) return out;
   const fragKey = new Map<number, number>();
   const keyOf = (id: number) => {
@@ -92,8 +95,9 @@ export function flagOwners(doc: Doc): Map<number, Shape> {
   for (const s of loose) {
     const c = centre(s);
     const best = new Map<number, number>();
+    // (an atom of a hidden figure isn't drawn, so a loose flag beside one is no flag of it; a locked figure's structure keeps its own flag, as locking changes nothing in what is saved)
     for (const a of doc.atomsNear(c, LOOSE_REACH * L)) {
-      if (a.multi) continue;
+      if (a.multi || !atomDrawn(doc, a.id)) continue;
       const d = Math.hypot(a.x - c.x, a.y - c.y), k = keyOf(a.id);
       if (d <= LOOSE_REACH * L && d < (best.get(k) ?? Infinity)) best.set(k, d);
     }
@@ -113,6 +117,32 @@ export function structureFlag(doc: Doc, atomIds: Iterable<number>): Shape | unde
   const first = [...atomIds].find((id) => doc.atoms.has(id));
   if (first === undefined) return undefined;
   return flagOwners(doc).get(minOf(doc.fragmentOf(first)));
+}
+
+/**
+ * Remove every chiral flag of the structure made of these atoms, hidden ones too: the one it owns
+ * (flagOwners) and every flag stuck to one of its atoms. A hidden flag left behind would come back
+ * as the structure's flag when shown again (the maintainer's call: setting a flag replaces them all).
+ */
+export function removeStructureFlags(doc: Doc, atomIds: Iterable<number>): number {
+  const keys = new Set<number>(), frag = new Set<number>();
+  for (const id of atomIds) if (doc.atoms.has(id)) for (const k of doc.fragmentOf(id)) frag.add(k);
+  for (const id of frag) keys.add(minOf(doc.fragmentOf(id)));
+  if (!keys.size) return 0;
+  const gone = new Set<number>();
+  // (every flag stuck to one of its atoms, then each flag it owns, shown or hidden, loose ones within reach included, until none is left)
+  for (const s of [...doc.shapes.values()]) {
+    if (isChiralFlag(s) && s.pin?.on === 'atom' && frag.has(s.pin.ref[0])) { gone.add(s.id); doc.removeShape(s.id); }
+  }
+  // bounded: each pass takes one flag out of the drawing, and there are only so many
+  for (;;) {
+    const owners = flagOwners(doc, true);
+    const own = [...keys].map((k) => owners.get(k)).find((f): f is Shape => !!f);
+    if (!own) break;
+    gone.add(own.id);
+    doc.removeShape(own.id);
+  }
+  return gone.size;
 }
 
 /** Each atom's structure's chiral flag (atoms of a structure without one are left out), with the structure's lowest atom id; `known`: flagOwners already worked out. */

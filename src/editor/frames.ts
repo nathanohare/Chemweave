@@ -4,7 +4,7 @@
 
 import type { Doc, Entity, Frame, Shape } from '../model';
 import type { Rect } from '../geom';
-import { selectionBox, POINTS, units, type Measure, type Selection } from './arrange';
+import { selectionBox, POINTS, rememberingMeasure, units, type Measure, type Selection } from './arrange';
 import { shapeBox } from '../objects';
 
 /** The default gap round a frame's contents: half a bond length, as boxes round schemes are usually drawn. */
@@ -43,6 +43,24 @@ export function frameAround(doc: Doc, sel: Selection, m: Measure, pad = defaultP
   return { kind: 'rect', ...b, frame: f, color: '#000000' };
 }
 
+/**
+ * A frame shape moved to the box it now fits. A plate drawn in it (an MO diagram, a TLC plate) keeps its own
+ * place: its margins, which say where it sits in the box, are worked out again, so the next redraw puts it
+ * where it is and the diagram does not shift when the frame shrinks (an erased text or arrow) or grows; a frame that
+ * only moved, as every member moved by the same vector, takes the plate along.
+ */
+function refitTo(doc: Doc, s: Shape, b: Rect): void {
+  const p = s.plate, g = p?.margins;
+  if (!p || !g || !s.frame) { doc.updateShape(s.id, b); return; }
+  const o = shapeBox(s);
+  // (the box only moved, the same size: the contents were moved together, the plate's drawing with them, so its margins
+  // stay as they are; a box that grew or shrank has the plate stay where it is)
+  if (Math.abs(b.x2 - b.x1 - (o.x2 - o.x1)) < 1e-3 && Math.abs(b.y2 - b.y1 - (o.y2 - o.y1)) < 1e-3) { doc.updateShape(s.id, b); return; }
+  const ox = o.x1 + g.l, oy = o.y1 + g.t;
+  const r = (v: number) => Math.round(v * 100) / 100;
+  doc.updateShape(s.id, { ...b, plate: { ...p, margins: { l: r(ox - b.x1), t: r(oy - b.y1), r: r(b.x2 - ox - p.w), b: r(b.y2 - oy - p.h) } } });
+}
+
 const same = (a: Rect, b: Rect) => Math.abs(a.x1 - b.x1) + Math.abs(a.y1 - b.y1) + Math.abs(a.x2 - b.x2) + Math.abs(a.y2 - b.y2) < 1e-6;
 
 /**
@@ -66,7 +84,21 @@ export function refitFrames(doc: Doc, before: ReadonlyMap<string, Entity | null>
       continue;
     }
     const b = frameBox(doc, f, m);
-    if (b && !same(b, shapeBox(s))) doc.updateShape(s.id, b);
+    if (b && !same(b, shapeBox(s))) refitTo(doc, s, b);
+  }
+}
+
+/**
+ * After what lists atoms and things the change took away has let go of them (forgetGoneAtoms), the
+ * frames it gave other contents to, such as a piece of a Smart Scheme's structure kept in the scheme,
+ * are fitted to what they hold now: refitFrames ran before and did not see it.
+ */
+export function refitChangedFrames(doc: Doc, changed: ReadonlySet<number>, m: Measure): void {
+  for (const id of changed) {
+    const s = doc.shapes.get(id), f = s?.frame;
+    if (!s || !f?.fit) continue;
+    const b = frameBox(doc, f, m);
+    if (b && !same(b, shapeBox(s))) refitTo(doc, s, b);
   }
 }
 
@@ -94,6 +126,10 @@ export function thingsInside(doc: Doc, r: Rect, m: Measure, skip?: number): Pick
 
 /** Frames read from a file know only their gap and whether they follow: they take what lies inside them. */
 export function fillFrameMembers(doc: Doc, m: Measure = POINTS): void {
+  // (each label and text measured once for all the frames, not again for each one: only shapes change here.
+  // What lies inside is still worked out afresh for each frame, as a frame filled first is one object
+  // with what it holds for the next)
+  m = rememberingMeasure(m);
   for (const s of [...doc.shapes.values()]) {
     if (!s.frame || s.frame.atoms.length + s.frame.captions.length + s.frame.arrows.length + s.frame.shapes.length) continue;
     doc.updateShape(s.id, { frame: { ...s.frame, ...thingsInside(doc, shapeBox(s), m, s.id) } });
@@ -131,9 +167,9 @@ export const isFigureFrame = (s: Shape): boolean => !!s.frame && !!(s.energy || 
 export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
   // (worked out once for each change to the drawing: it is asked on every repaint and pointer move)
   const got = heldMemo.get(doc);
-  if (got && got.version === doc.version) return got.held;
+  if (got && got.version === doc.version && got.restores === doc.restores) return got.held;
   const held = figureHeldNow(doc);
-  heldMemo.set(doc, { version: doc.version, held });
+  heldMemo.set(doc, { version: doc.version, restores: doc.restores, held });
   return held;
 }
 /** Every atom of the drawing but a hidden figure's or a hidden PowerPoint object's, which isn't drawn: the structures a command with nothing picked works on (Copy As, Copy SMILES, Export). */
@@ -143,7 +179,27 @@ export function drawnAtomIds(doc: Doc): number[] {
   return [...doc.atoms.values()].filter((a) => !held.has(a.id) && !a.ole?.hidden).map((a) => a.id);
 }
 
-const heldMemo = new WeakMap<Doc, { version: number; held: { hidden: FigureParts; locked: FigureParts } }>();
+/**
+ * Can this atom be picked, hovered, stepped to or given a ring or bond: it is not part of a hidden
+ * PowerPoint object (OleMark.hidden) nor of a hidden or locked figure (figureHeld). The editor's
+ * pick, hover and ring sites ask it (Editor.pickableAtom adds its Lock Structures switch).
+ */
+export function atomPickable(doc: Doc, id: number): boolean {
+  const a = doc.atoms.get(id);
+  return !!a && !a.ole?.hidden && !figureHeld(doc).locked.atoms.has(id);
+}
+
+/**
+ * Is this atom drawn: not part of a hidden figure nor of a ChemDraw object hidden in PowerPoint? (A locked figure's
+ * is, though it can't be picked: atomPickable.) What a new drawing makes room for, or is refused over, is what is drawn.
+ */
+export function atomDrawn(doc: Doc, id: number): boolean {
+  const a = doc.atoms.get(id);
+  return !!a && !a.ole?.hidden && !figureHeld(doc).hidden.atoms.has(id);
+}
+
+// (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)
+const heldMemo = new WeakMap<Doc, { version: number; restores: number; held: { hidden: FigureParts; locked: FigureParts } }>();
 
 function figureHeldNow(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
   const hidden: FigureParts = { captions: new Set(), arrows: new Set(), atoms: new Set() };

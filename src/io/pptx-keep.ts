@@ -201,18 +201,34 @@ export function readParaKept(pPr: Element | null, list: boolean): ParaKept | nul
   if (bu) k.bu = bu;
   const marL = pPr.getAttribute('marL'), indent = pPr.getAttribute('indent');
   // (each kept on its own: a first-line indent may be set with no left margin)
-  // (whole numbers only, ST_Coordinate32 / ST_TextMargin: anything else would go into the attribute as it is)
-  const whole = (v: string | null) => v !== null && /^-?\d{1,11}$/.test(v);
-  if (whole(marL)) k.marL = marL!;
+  // (whole numbers only, ST_Coordinate32 / ST_TextMargin: anything else would go into the attribute as it is; a leading plus, which xsd:int allows, is dropped)
+  const whole = (v: string | null) => v !== null && /^[+-]?\d{1,11}$/.test(v);
+  if (whole(marL)) k.marL = String(Number(marL));
   // (a list item's hanging indent only with its own margin: the writer works out the margin, which
   // must hold the marker)
-  if (whole(indent) && (marL !== null || !list)) k.indent = indent!;
+  if (whole(indent) && (marL !== null || !list)) k.indent = String(Number(indent));
   return Object.keys(k).length ? k : null;
 }
 
-/** The settings of a paragraph its kept margins and level go with. */
+/**
+ * The settings of a paragraph its kept margins and level go with. Whether the line goes on in its item
+ * (`cont`) is not one of them (a line break inside a list item has the item's own kept
+ * settings on every line, so its lines compare as one paragraph when saved). The slot it had stays, always
+ * false, and sameSig leaves it out when comparing, as a signature saved by an earlier build has it true on a
+ * line that goes on.
+ */
 export function paraSig(ps: ParaStyle, justify: string): string {
-  return JSON.stringify([ps.list ?? '', ps.level ?? 0, ps.indent ?? 0, !!ps.cont, ps.bullet ?? '', ps.numType ?? '', ps.align ?? justify]);
+  return JSON.stringify([ps.list ?? '', ps.level ?? 0, ps.indent ?? 0, false, ps.bullet ?? '', ps.numType ?? '', ps.align ?? justify]);
+}
+
+/** Whether two signatures are of the same settings, whatever either holds in the slot cont had. */
+export function sameSig(a: unknown, b: string): boolean {
+  if (typeof a !== 'string') return false;
+  try {
+    const x: unknown = JSON.parse(a), y: unknown = JSON.parse(b);
+    if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
+    return x.every((v, i) => i === 3 || v === y[i]);
+  } catch { return false; }
 }
 
 export function finishParaKept(ps: ParaStyle, justify: string): ParaStyle {
@@ -226,7 +242,7 @@ export function paraKept(ps: ParaStyle, justify: string): { k: ParaKept | null; 
   if (!ps.ppx) return { k: null, same: false };
   try {
     const k = JSON.parse(ps.ppx) as ParaKept;
-    return { k, same: k.sig === paraSig(ps, justify) };
+    return { k, same: sameSig(k.sig, paraSig(ps, justify)) };
   } catch { return { k: null, same: false }; }
 }
 

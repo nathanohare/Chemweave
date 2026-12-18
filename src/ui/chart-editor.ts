@@ -14,7 +14,7 @@ import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
 import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData, nameIsRef, mapChartRefs } from '../sheet/chart';
-import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
+import { ChartBox, boxSheetName, sheetCells, trimmedCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parsePasted } from '../sheet/csv';
 import { parseRange, type Range } from '../sheet/refs';
 import { adjustFormula } from '../sheet/formula';
@@ -102,9 +102,7 @@ function chartsWhole(c: Chart, s: Sheet): boolean {
 export function boxPrint(b: ChartBox): string {
   const { w: _w, h: _h, ...rest } = b.chart;
   // (cells as a sheet keeps them: trailing blanks off; Sheet1 named or not is the same)
-  const cells = b.cells.map((r) => { const x = [...r]; while (x.length && x[x.length - 1] === '') x.pop(); return x; });
-  while (cells.length && !cells[cells.length - 1].length) cells.pop();
-  return JSON.stringify([rest, cells, b.sheet && b.sheet !== 'Sheet1' ? b.sheet : '']);
+  return JSON.stringify([rest, trimmedCells(b.cells), b.sheet && b.sheet !== 'Sheet1' ? b.sheet : '']);
 }
 
 /** The window width the pane goes under the page at (src/app.css, the pane's narrow-window rules). */
@@ -163,6 +161,8 @@ class ChartPane {
   private presetMenu: HTMLElement;
   private bind: ChartBinding | null = null;
   private wb: Workbook | null = null;
+  /** The chart's kept workbook, from the box the pane was given (ChartBox.book). */
+  private book: ChartBox['book'];
   private sheet: Sheet | null = null;
   private view: SheetView | null = null;
   private charts: SheetCharts | null = null;
@@ -374,6 +374,8 @@ class ChartPane {
     if (this.wb) this.wb.onChange = () => {};
     this.bind = null;
     this.wb = null; this.sheet = null; this.charts = null; this.chart = null;
+    // (and the kept workbook, up to 32 MB as text: the pane stays open for the next chart)
+    this.book = undefined;
     this.rough = false;
     this.settings.replaceChildren();
     b?.closed?.(byUser);
@@ -403,6 +405,9 @@ class ChartPane {
     this.wb = wb;
     this.sheet = sheet;
     this.chart = { ...start.chart };
+    // (the workbook a Word or PowerPoint chart came with goes back with it: saved as it was while
+    // the data and references are unchanged, ChartBox.book; a change to the look keeps it)
+    this.book = start.book;
     this.whole = chartsWhole(this.chart, sheet);
     this.lastBlock = usedBlock(sheet);
     const view = this.grid();
@@ -452,7 +457,7 @@ class ChartPane {
   private box(): ChartBox | null {
     if (!this.chart || !this.sheet) return null;
     const cells = sheetCells(this.sheet);
-    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}) };
+    return { chart: this.chart, cells, ...(this.sheet.name !== 'Sheet1' ? { sheet: this.sheet.name } : {}), ...(this.book ? { book: this.book } : {}) };
   }
 
   /** Something changed here: the panel is drawn again, and the page's chart follows a moment later. */

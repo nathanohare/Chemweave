@@ -13,21 +13,48 @@ const put = (k: string, v: string | null): void => { try { if (v === null) local
 export function nmrAutoPredict(): boolean { return get('ci-nmr-auto') === '1'; }
 export function setNmrAutoPredict(v: boolean): void { put('ci-nmr-auto', v ? '1' : '0'); }
 
+/** Whether a typed or stored end of a range is a ppm number: no hexadecimal, octal or binary one ("0x10" is 16 to Number). */
+const asPpm = (t: string | null): number => (t === null || t.trim() === '' || /^\s*[-+]?0[xXoObB]/.test(t) ? NaN : Number(t));
+
 export function nmrRange(nuc: RangeNucleus): { lo: number; hi: number } {
-  const lo = Number(get(`ci-nmr-${nuc}-lo`)), hi = Number(get(`ci-nmr-${nuc}-hi`));
+  const lo = asPpm(get(`ci-nmr-${nuc}-lo`)), hi = asPpm(get(`ci-nmr-${nuc}-hi`));
   const d = DEFAULT_RANGE[nuc];
-  const okLo = get(`ci-nmr-${nuc}-lo`) !== null && Number.isFinite(lo), okHi = get(`ci-nmr-${nuc}-hi`) !== null && Number.isFinite(hi);
+  const okLo = Number.isFinite(lo), okHi = Number.isFinite(hi);
   const r = { lo: okLo ? lo : d.lo, hi: okHi ? hi : d.hi };
   return r.hi > r.lo && Math.abs(r.lo) <= MAX_PPM && Math.abs(r.hi) <= MAX_PPM ? r : { ...d };
 }
 /** The farthest a range's end can be from 0 ppm (no 1H or 13C shift comes near; a typed 1e9 kept every redraw busy). */
 export const MAX_PPM = 1000;
-/** Why a typed range can't be kept ('order': the first number isn't lower than the second; 'far':
- *  an end is more than MAX_PPM from 0), or null when it can. */
-export function nmrRangeProblem(lo: string, hi: string): 'order' | 'far' | null {
-  const a = Number(lo), b = Number(hi);
-  if (lo.trim() === '' || hi.trim() === '' || !Number.isFinite(a) || !Number.isFinite(b) || a >= b) return 'order';
-  return Math.abs(a) > MAX_PPM || Math.abs(b) > MAX_PPM ? 'far' : null;
+/** Everything wrong with a typed range ('number': an end that is empty or not a number; 'order': the
+ *  first number isn't lower than the second; 'far': an end is more than MAX_PPM from 0, Infinity
+ *  ("1e400") included), so a range with two problems says both. Empty when it can be kept. */
+export function nmrRangeProblems(lo: string, hi: string): ('number' | 'order' | 'far')[] {
+  // (an empty box is 0 to Number, so it is read as missing first, and so is "0x10" (16 to Number: a hexadecimal, octal or binary number is no ppm value); only NaN is no number)
+  const ends = [lo, hi].map(asPpm);
+  const out: ('number' | 'order' | 'far')[] = [];
+  if (ends.some(Number.isNaN)) out.push('number');
+  else if (ends[0] >= ends[1]) out.push('order');
+  // (a far end counts even when the other end is missing)
+  if (ends.some((x) => Math.abs(x) > MAX_PPM)) out.push('far');
+  return out;
+}
+/** What NMR Settings says about the ranges it didn't keep (by nucleus, the lists of each kind of
+ *  problem from nmrRangeProblems: `blank` 'number', `bad` 'order', `far`): one sentence for each
+ *  nucleus that joins its reasons, so none hides another; '' for none. */
+export function nmrRangeMessage(bad: readonly string[], far: readonly string[], blank: readonly string[] = []): string {
+  const out: string[] = [];
+  for (const nuc of ['1H', '13C']) {
+    const reasons: string[] = [];
+    if (blank.includes(nuc)) reasons.push('both ends must be numbers');
+    if (bad.includes(nuc)) reasons.push('the first number must be lower than the second');
+    if (far.includes(nuc)) reasons.push(`each end must be within ${MAX_PPM} ppm of 0`);
+    if (reasons.length) out.push(`The ${nuc === '1H' ? '¹H' : '¹³C'} range wasn't changed: ${reasons.join(', and ')}.`);
+  }
+  return out.join(' ');
+}
+/** How long the note on ranges not kept stays up, in ms: longer when it says more than one sentence (one for each nucleus with a problem). */
+export function nmrRangeNoteMs(bad: readonly string[], far: readonly string[], blank: readonly string[] = []): number {
+  return ['1H', '13C'].filter((nuc) => bad.includes(nuc) || far.includes(nuc) || blank.includes(nuc)).length > 1 ? 9000 : 6000;
 }
 export function setNmrRange(nuc: RangeNucleus, lo: number, hi: number): void {
   const d = DEFAULT_RANGE[nuc];

@@ -8,6 +8,7 @@ import { cleanPara, fitParas, paraCount, paraRange, splitParagraphs } from '../t
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, styleOf, type DocObject, type DocText } from './document';
 import type { CellBlock } from './table-styles';
+import { linkedHf, sectionsOf } from './sections';
 
 /** What separates the cells in the text: tabs, commas, semicolons, each paragraph its own cell, or another character. */
 export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string };
@@ -104,6 +105,24 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const tp = cleanPara({ ...paras[first], ...(marks.length ? { marks } : {}), spaceBefore: 0, spaceAfter: 0, firstLine: 0, indent: undefined, list: undefined, level: undefined, style: undefined, align: undefined, pageBreak: undefined });
   const N = paraFromStyle(styleOf(t, {}), {});
   const out = [...paras.slice(0, first), tp, ...(atEnd ? [N] : []), ...paras.slice(last + 1)];
+  // a section break inside the text taken in moves to the paragraph after the table, so the text
+  // after it keeps that section's page setup, and its own headers and footers when it has none
+  const inside = paras.slice(first + 1, last + 1).map((p) => p.section).filter((x) => !!x);
+  if (inside.length) {
+    const at = first + 1;
+    // (what those sections had from the breaks before them goes with it too: the page setup the
+    // last of them had, and the headers and footers it showed with its own Different First Page;
+    // not an earlier break's page numbers starting again, which a section has only of its own: the
+    // last break's own, kept with it, says whether they start again or carry on)
+    const secs = sectionsOf(t);
+    const was = secs.find((x) => x.first <= last && last < x.end) ?? secs[secs.length - 1];
+    const ownHf = [...inside].reverse().find((x) => x.hf)?.hf;
+    const next = out[at]?.section;
+    if (!next) {
+      const br = inside[inside.length - 1];
+      out[at] = { ...(out[at] ?? N), section: { ...br, page: was.page, ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg) } : {}) } };
+    } else out[at] = { ...out[at], section: { ...next, page: next.page ?? was.page, ...(!next.hf && ownHf ? { hf: linkedHf(ownHf, next.titlePg) } : {}) } };
+  }
   return { t: { ...t, runs, paras: out, objects: { ...t.objects, [id]: { kind: 'table', table } } }, id };
 }
 

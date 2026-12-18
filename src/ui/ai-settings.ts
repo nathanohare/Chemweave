@@ -122,8 +122,16 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
         continue;
       }
     }
+    // (with the service set to None, the key taken away is the one of the service just turned off;
+    // with none turned off either, there is no service to take a key from, which is said)
+    const keyOf = provider === 'none' ? saved : next;
+    if (forgetting && keyOf.provider === 'none') {
+      await ask('AI Model', [], { noCancel: true, note: 'Choose the service whose saved key to remove, then check Remove the saved key for this service.' });
+      cur = next;
+      continue;
+    }
     try {
-      if (forgetting) await setAiKey({ ...next, base: '' }, ''); // (for Other, whatever address it was kept for)
+      if (forgetting) await setAiKey({ ...keyOf, base: '' }, ''); // (for Other, whatever address it was kept for)
       else if (key) await setAiKey(next, key, r.remember === 'true');
       else await rememberAiKey(next, r.remember === 'true');
     } catch (e) {
@@ -133,6 +141,10 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     save(next);
     saved = next;
     if (provider === 'none') untested = null;
+    if (forgetting && provider === 'none') {
+      await ask('AI Model', [], { noCancel: true, note: `The saved key for ${aiName(keyOf)} was removed.` });
+      return;
+    }
     if (!testConnection || provider === 'none') return;
     if (forgetting && provider === 'compatible' && !/^https?:\/\//i.test(next.base)) {
       await ask('AI Model', [], { noCancel: true, note: 'The saved key was removed. For Other, type the service\'s address, starting with http:// or https://, to link a model.' });

@@ -12,7 +12,6 @@ import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } fr
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
 import { formatValue, generalFitting } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
-import { unitEntry } from '../sheet/units';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
 import { RichInput } from './rich-input';
@@ -29,7 +28,7 @@ import { Validation, passes, invalidCells } from '../sheet/validation';
 import { followLink, linkTip } from './links-ui';
 import { linkOfFormula } from '../links';
 import { typingPrefs } from '../text/typing';
-import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect } from '../sheet/sheet-objects';
+import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect, pictureShown, NO_PICTURE } from '../sheet/sheet-objects';
 import { traceShape } from '../render/picture-fx';
 import { sheetPages, sheetSizes } from '../sheet/print-range';
 import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/page-setup';
@@ -112,6 +111,8 @@ export interface SheetViewHost {
   invalid?(rule: Validation, text: string): Promise<'retry' | 'keep' | 'cancel'>;
   /** Page Layout view: a header or footer was double-clicked (open the Header and Footer window). */
   headerFooter?(): void;
+  /** Escape or an edit cancelled a pending copy or cut. */
+  cancelCopy?(cutOnly?: boolean): void;
 }
 
 /**
@@ -1149,7 +1150,9 @@ export class SheetView {
     if (!img) {
       img = new Image();
       img.onload = () => this.render();
-      img.src = src;
+      // (an EMF as its SVG; a kind no page shows isn't asked for, and stays a gray box)
+      const shown = pictureShown(src);
+      if (shown) img.src = shown;
       mine.set(src, img);
     }
     return img.complete && img.naturalWidth ? img : null;
@@ -1188,6 +1191,13 @@ export class SheetView {
       const img = o.src ? this.objectImage(o.src) : null;
       const c = pictureCrop(o);
       const clip = pictureClip(o);
+      // (a flipped picture is mirrored whole, its clip shape too: a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6)
+      const flipped = !!(o.flipH || o.flipV);
+      if (flipped) {
+        ctx.save();
+        ctx.translate(o.flipH ? w : 0, o.flipV ? h : 0);
+        ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
+      }
       if (clip) {
         ctx.save();
         ctx.beginPath();
@@ -1199,7 +1209,7 @@ export class SheetView {
         const r = cropDrawRect(c, img.naturalWidth, img.naturalHeight, w, h);
         ctx.drawImage(img, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
       } else if (img) ctx.drawImage(img, 0, 0, w, h);
-      else { ctx.fillStyle = '#f0f1f4'; ctx.fillRect(0, 0, w, h); }
+      else { ctx.fillStyle = NO_PICTURE; ctx.fillRect(0, 0, w, h); }
       if (clip) ctx.restore();
       if (look.line !== 'none') {
         ctx.strokeStyle = look.line;
@@ -1207,6 +1217,7 @@ export class SheetView {
         if (clip) { ctx.beginPath(); traceShape(ctx, clip, 0, 0, w, h); ctx.stroke(); }
         else ctx.strokeRect(0, 0, w, h);
       }
+      if (flipped) ctx.restore();
       return;
     }
     if (isLine(o)) {
@@ -1590,7 +1601,7 @@ export class SheetView {
           ctx.fillRect(x - 1, y - 1, w + 1, h + 1);
         }
         if (look?.bar) this.drawDataBar(look.bar, x, y, w, h);
-        if (look?.icon) this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, Math.min(14 * z, h - 4));
+        if (look?.icon) { const sz = Math.min(14 * z, h - 4); if (sz > 0) this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, sz); }
         if (s.sparklines.length) {
           const sp = sparklineAt(s.sparklines, rr, cc);
           if (sp) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
@@ -1833,6 +1844,7 @@ export class SheetView {
 
   /** An icon of an icon set at the left of a cell: level 0 the lowest, 2 the highest. */
   private drawIcon(set: string, level: number, x: number, cy: number, size: number): void {
+    if (size <= 0) return;
     const ctx = this.ctx;
     const colours = ['#e0453a', '#f2b81b', '#3a9b4a'];
     const col = colours[level];
@@ -2025,11 +2037,11 @@ export class SheetView {
     const s = this.sheet!;
     const ctx = this.ctx;
     const v = s.values.get(keyOf(r, c)) ?? null;
-    style = this.chemLook(style, v);
-    const shown = formatValue(v, style?.numFmt);
-    let text = shown.text;
     // part of the text bold, italic… (typed text only, shown as typed)
     const runs = typeof v === 'string' ? runsOf(s.cell(r, c)) : undefined;
+    style = this.chemLook(style, v, runs);
+    const shown = formatValue(v, style?.numFmt);
+    let text = shown.text;
     let looks = runs && runs.map((x) => x.text).join('') === text ? looksOf(text, runs) : undefined;
     // the whole cell struck through, lowered or raised (the Font group, G5-26): drawn as runs, which
     // take those from the cell's look
@@ -2155,8 +2167,8 @@ export class SheetView {
   }
 
   /** The cell's look with chemistry on where its text has a formula in it (see showsChem). */
-  private chemLook(style: CellStyle | undefined, v: unknown): CellStyle | undefined {
-    return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem) ? { ...style, chem: true } : style;
+  private chemLook(style: CellStyle | undefined, v: unknown, runs?: TextRun[]): CellStyle | undefined {
+    return style?.chem === undefined && showsChem(undefined, v, this.wb?.autoChem, runs) ? { ...style, chem: true } : style;
   }
 
   private piecesWidth(text: string, style: CellStyle | undefined): number {
@@ -2938,6 +2950,7 @@ export class SheetView {
     this.pointRef = null;
     this.input.hidden = true;
     this.copied = null;
+    this.host.cancelCopy?.(true);
     if (changed || fillCells) {
       wb.edit('Typing', () => {
         if (allSelected) {
@@ -3011,7 +3024,7 @@ export class SheetView {
     // something else than the typing reads as: a trial recalculates what depends on the cell twice;
     // outside review of #1078)
     const fmt = s.styleAt(r, c)?.numFmt;
-    if (s.colDefs.has(c) || percentEntry(text, fmt) !== text || unitEntry(text, fmt).input !== text) {
+    if (s.colDefs.has(c) || percentEntry(text, fmt) !== text || s.unitEntryAt(r, c, text, fmt).input !== text) {
       return this.wb!.trial(() => this.typeInto(s, r, c, text), () => passes(rule, s.value(r, c), s.shownText(r, c), s, host, r, c));
     }
     return passes(rule, typed.value, formatValue(typed.value, fmt ?? typed.format).text, s, host, r, c);
@@ -3245,6 +3258,7 @@ export class SheetView {
     if (k === 'F3' && this.host.f3) { e.preventDefault(); this.host.f3(e); return; }
     if (k === 'Escape') {
       if (this.copied) { this.copied = null; this.render(); }
+      this.host.cancelCopy?.(true);
       return;
     }
     if (k === ' ' && ctrl && !e.shiftKey) { e.preventDefault(); this.selectCols(); return; }
@@ -3278,6 +3292,7 @@ export class SheetView {
     const areas = this.areas();
     wb.edit('Clear', () => { for (const r of areas) s.clear(r, 'contents'); }, this.place());
     this.copied = null;
+    this.host.cancelCopy?.(true);
     this.metricsKey = '';
     this.render();
   }
@@ -3770,7 +3785,8 @@ export class SheetView {
       const c = s.cells.get(k)!;
       const style = s.styleAt(r, index);
       if (c.structure) w = Math.max(w, this.host.structureBox(c.structure).w * STRUCTURE_SCALE + 2 * PAD);
-      const look = this.chemLook(style, s.values.get(k) ?? null);
+      const value = s.values.get(k) ?? null;
+      const look = this.chemLook(style, value, typeof value === 'string' ? runsOf(c) : undefined);
       if (c.structure) continue;
       w = Math.max(w, (look?.chem ? this.piecesWidth(s.shownText(r, index), look) / this.zoom : this.textWidth(s.shownText(r, index), this.font(style, 1))) + 10);
     }
@@ -4085,8 +4101,10 @@ export class SheetView {
   /** A tip for a cell: an error's reason, or that a value was typed over a calculated one. */
   /** Where a cell links to: its own link, or the address in its HYPERLINK formula. */
   linkOf(r: number, c: number): string | null {
-    const cell = this.sheet?.cell(r, c);
-    return cell?.link ?? linkOfFormula(cell?.input);
+    const s = this.sheet;
+    if (!s) return null;
+    return s.cell(r, c)?.link ?? linkOfFormula(s.formulas.get(keyOf(r, c)),
+      (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
   }
 
   private tipFor(r: number, c: number): string {

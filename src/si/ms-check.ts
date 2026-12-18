@@ -18,6 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
+import { avoidDeviceName, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
 import { eeWithUnit, partText } from './fields';
@@ -135,14 +136,15 @@ export async function manuscriptFiles(p: SiProject): Promise<string[]> {
 
 const safeName = (name: string): string => {
   const n = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim();
-  return n || 'file';
+  // (a device's name, aux.docx, as the project's other files: aux_.docx)
+  return avoidDeviceName(n || 'file');
 };
 
 /**
  * Copy a file into manuscript/ (a second file of the same name gets " (2)"). `replace`: a file of
  * that name already there is the same document as it was before (an open document added again):
- * it is moved to the project Trash (restorable) and this one takes its place, so the check does
- * not read both. The name it was stored under.
+ * once this one is written, it is moved to the project Trash (restorable) and this one takes its
+ * place, so the check does not read both. The name it was stored under.
  */
 export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8Array, replace = false): Promise<string> {
   if (p.readOnly) throw new Error('This SI project is open read-only.');
@@ -151,11 +153,34 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
   const dot = base.lastIndexOf('.');
   const stem = dot > 0 ? base.slice(0, dot) : base, ext = dot > 0 ? base.slice(dot) : '';
   let pick = base;
+  let trashed: string | null = null;
   if (replace && !OWN_FILES.includes(pick) && (await p.folder.exists(join(MANUSCRIPT_DIR, pick)))) {
-    await p.trashFiles([join(MANUSCRIPT_DIR, pick)], 'manuscript_file', pick, {});
+    // (the new one is written first, under a hidden name the check never reads: when it can't be,
+    // the old one stays where it was; only then does the old one go to the Trash)
+    const passing = join(MANUSCRIPT_DIR, `.incoming-${newId('t').slice(2)}`);
+    await p.folder.writeBytes(passing, bytes);
+    try {
+      trashed = await p.trashFiles([join(MANUSCRIPT_DIR, pick)], 'manuscript_file', pick, {});
+    } catch (e) {
+      await p.setAside(passing).catch(() => {});
+      throw e;
+    }
+    try {
+      await p.folder.move(passing, join(MANUSCRIPT_DIR, pick));
+      return pick;
+    } catch {
+      // (written again below, by name)
+      await p.setAside(passing).catch(() => {});
+    }
   }
   for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = `${stem} (${n})${ext}`;
-  await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
+  try {
+    await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
+  } catch (e) {
+    // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
+    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, base)).catch(() => false);
+    throw e;
+  }
   return pick;
 }
 
@@ -477,8 +502,9 @@ export function sameDr(a: string, b: string): boolean {
   if (!ra || !rb) return P.normalize(a).replace(/ /g, '') === P.normalize(b).replace(/ /g, '');
   if (ra[0] !== rb[0] || ra[2] === 0 || rb[2] === 0) return sameTuple(ra, rb);
   if (ra[1] === rb[1] && ra[2] === rb[2]) return true;
-  if ((ra[2] === 1) === (rb[2] === 1)) return false; // the same format: must be the same numbers
   const x = ra[1] / ra[2], y = rb[1] / rb[2];
+  // the same format: must be the same ratio (90:10 is 18:2, but 91:9 is not 90:10)
+  if ((ra[2] === 1) === (rb[2] === 1)) return Math.abs(x - y) <= 1e-9 * Math.max(x, y);
   if (Math.abs(x - y) <= 0.02 * Math.max(x, y)) return true;
   const [loA, hiA] = drRange(a), [loB, hiB] = drRange(b);
   return loA <= hiB && loB <= hiA;

@@ -151,8 +151,10 @@ export function parseAnswer(text: string): { prose: string; actions: AssistantAc
       const smiles = r.smiles.trim();
       // (a CXSMILES, with its extras between bars after a space, as "C[C@H](N)C(=O)O |&1:1|", is a SMILES too,
       // when its extras are written in the characters CXSMILES uses: never markup or quotes)
-      const cx = SMILES_CHARS.test(smiles) ? null : cxSmiles(smiles);
-      if (!smiles || smiles.length > 2000 || !(SMILES_CHARS.test(smiles) || (cx && CX_EXTRAS.test(cx.extras)))) continue;
+      // (a dative bond, N->[Cu] or [Cu]<-N, is a bond RDKit reads, so its arrow is no markup)
+      const plain = SMILES_CHARS.test(smiles.replace(/->|<-/g, '-'));
+      const cx = plain ? null : cxSmiles(smiles);
+      if (!smiles || smiles.length > 2000 || !(plain || (cx && CX_EXTRAS.test(cx.extras)))) continue;
       actions.push({ type: 'structure', smiles, ...(typeof r.name === 'string' && r.name.trim() ? { name: cutAt(r.name.trim(), 300) } : {}), replace: r.replace === true });
     } else if (r.type === 'check' && Array.isArray(r.findings)) {
       const findings: Finding[] = [];

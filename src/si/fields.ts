@@ -12,6 +12,8 @@
 //
 // Numbers are kept as the text typed ("0.20", not 0.2), so they print as entered.
 
+import { plainDigits } from '../chem/nmr/peak-details';
+
 export type FieldKind = 'parts' | 'richtext' | 'nmr' | 'attachments' | 'structure' | 'notes' | 'private' | 'citations';
 export type PartKind = 'text' | 'number' | 'choice' | 'combo';
 
@@ -24,6 +26,11 @@ export interface Part {
   choices?: readonly string[];
   choiceLabels?: Record<string, string>;
   default?: string;
+  /**
+   * The default is not stored when the field is added: the part is left empty and worked out when
+   * read (the HRMS adduct, by the ionization: hrmsAdduct). A stored default still reads as not typed.
+   */
+  defaultNotStored?: boolean;
   placeholder?: string;
   /** Shown after the box, such as "°C". */
   suffix?: string;
@@ -71,6 +78,12 @@ export const hrmsFormulaStyle = (settings: Record<string, unknown> | null | unde
   const v = settings?.[HRMS_FORMULA_KEY];
   return v === 'charge' || v === 'brackets' ? v : 'plain';
 };
+/** The 1D nucleus a report's nucleus field names: "13C" for "13C", "13C{1H}" and "¹³C" (an isotope, with a decoupling in
+ *  braces or none, and nothing after it); else the field as written ("1H-13C HSQC", "13C DEPT-135", "Other NMR"). */
+export function reportNucleus(nucleus: string): string {
+  const m = /^\s*(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^{}]{0,20}\})?\s*$/.exec(plainDigits(nucleus));
+  return m ? m[1] : nucleus;
+}
 export const NUCLEI = ['1H', '13C', '19F', '31P', '11B', '15N', '29Si', '2H', '77Se', '119Sn', '195Pt'] as const;
 export const SPECTRUM_TYPES = ['1H', '13C', '19F', '31P', '11B', 'Other NMR', '2D NMR', 'HPLC/SFC', 'IR', 'Other'] as const;
 export const SPECTRUM_TYPE_LABELS: Record<string, string> = { '1H': '¹H NMR', '13C': '¹³C NMR', '19F': '¹⁹F NMR', '31P': '³¹P NMR', '11B': '¹¹B NMR' };
@@ -124,7 +137,8 @@ export const CORE_FIELDS: readonly FieldDef[] = [
   { key: 'nmr', label: 'NMR peak reports', kind: 'nmr' },
   { key: 'hrms', label: 'HRMS', kind: 'parts', parts: [
     { key: 'ionization', label: 'Ionization', kind: 'combo', choices: IONIZATION_METHODS, default: 'ESI' },
-    { key: 'adduct', label: 'Adduct', kind: 'combo', choices: ADDUCTS, default: '[M+H]+' },
+    // (left empty on a new item, so it follows the ionization: EI is read as [M]+•; earlier versions stored [M+H]+)
+    { key: 'adduct', label: 'Adduct', kind: 'combo', choices: ADDUCTS, default: '[M+H]+', defaultNotStored: true },
     num('found', 'Found m/z', { htmlLabel: 'Found <i>m</i>/<i>z</i>', placeholder: '188.1073' }),
   ], filledParts: ['found'] },
   { key: 'spectra', label: 'Spectra', kind: 'attachments', subdir: 'spectra', itemParts: [
@@ -221,7 +235,7 @@ export const KNOWN_COMPOUND_SENTENCE = 'Spectral data matched those reported in 
 
 /** What a newly added field holds (null: nothing is stored for it). */
 export function emptyValue(def: FieldDef): unknown {
-  if (def.kind === 'parts') return Object.fromEntries((def.parts ?? []).map((p) => [p.key, p.default ?? '']));
+  if (def.kind === 'parts') return Object.fromEntries((def.parts ?? []).map((p) => [p.key, (!p.defaultNotStored && p.default) || '']));
   if (def.kind === 'citations') return { text: KNOWN_COMPOUND_SENTENCE, refs: [] };
   if (def.kind === 'nmr' || def.kind === 'attachments' || def.kind === 'private') return [];
   return null;
@@ -237,6 +251,34 @@ export function partText(value: unknown): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   return '';
+}
+
+// (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "HREIMS", "70 eV, EI", in small letters
+// too ("ei", "gc-ei"), or spelled out, "electron ionization" or "electron impact"; not ESI or HRESIMS.
+// Import SI reads its ionization so too)
+const EI_WORD = /(?:^|[^A-Za-z]|HR)EI(?![a-z])/;
+const EI_SMALL = /(?:^|[^a-z])(?:hr)?ei(?:ms)?(?![a-z])/i;
+const EI_SPELLED = /\belectron[\s-]+(?:ioni[sz]ation|impact)\b/i;
+/** Whether an HRMS ionization is electron ionization (EI). */
+export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SMALL.test(ion) || EI_SPELLED.test(ion);
+// (a sign right after EI, EIMS or HREIMS that ends the words or is put in brackets: "EI−", "EI-, 70 eV",
+// "HREIMS-", "EI (−)"; a dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI – TOF")
+const EI_MINUS = /(?:^|[^a-z]|hr)ei(?:ms)?\s*(?:\(\s*[-−–⁻]\s*\)|[-−–](?=\s*(?:$|[),;/]))|⁻(?![a-z\d]))/i;
+/** Whether an HRMS ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "negative", "NI". */
+export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+
+/**
+ * The adduct an HRMS item with none typed is read as, by its ionization: electron ionization (EI)
+ * gives the radical ion, [M]+• (or [M]−• for a negative ion said so); anything else [M+H]+.
+ */
+export function defaultAdduct(ionization: string): string {
+  if (!eiIonization(ionization)) return '[M+H]+';
+  return negativeIonization(ionization) ? '[M]−•' : '[M]+•';
+}
+
+/** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct). */
+export function hrmsAdduct(value: Record<string, unknown>): string {
+  return partText(value.adduct).trim() || defaultAdduct(partText(value.ionization).trim());
 }
 
 /**

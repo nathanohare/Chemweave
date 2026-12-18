@@ -5,11 +5,12 @@
 // open with their values only. Files are only read: saving writes .xlsx.
 
 import { cfbStreams } from './cfb';
-import { Workbook, CellStyle } from '../sheet/workbook';
-import { colName, quoteSheets, Range } from '../sheet/refs';
+import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
+import { colName, quoteSheets, keyOf, Range } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
 import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
+import { keepFileValues, type FileValue } from './xlsx-cached';
 import { safeSheetName } from './sheet-files';
 import { DAYS_1900_TO_1904, holdsDate } from '../sheet/numfmt';
 
@@ -244,6 +245,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
   };
   const BIN: Record<number, string> = { 0x03: '+', 0x04: '-', 0x05: '*', 0x06: '/', 0x07: '^', 0x08: '&', 0x09: '<', 0x0a: '<=', 0x0b: '=', 0x0c: '>=', 0x0d: '>', 0x0e: '<>', 0x0f: ' ', 0x10: ',', 0x11: ':' };
   const call = (name: string, n: number) => {
+    // (TRUE() and FALSE(), functions 34 and 35, are the plain values here)
+    if (n === 0 && (name === 'TRUE' || name === 'FALSE')) { st.push(name); return; }
     const args: string[] = [];
     for (let i = 0; i < n; i++) args.unshift(pop());
     st.push(`${name}(${args.join(',')})`);
@@ -439,6 +442,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.autoChem = false;
   book.date1904 = date1904;
   let unreadFormulas = 0;
+  const fileVals = new Map<Sheet, Map<number, FileValue>>();
   const defined: DefinedName[] = [];
   book.build(() => {
     sheets.forEach((sh, si) => {
@@ -447,9 +451,18 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const merges: Range[] = [];
       const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[] }[] = [];
       // formulas made from a shared or array formula are read once the sheet's records are all in
-      const pending: { r: number; c: number; xf: number; anchor: [number, number]; cached: string | undefined }[] = [];
+      const pending: { r: number; c: number; xf: number; anchor: [number, number]; cached: string | undefined; fv: FileValue | undefined }[] = [];
       // the same, by cell, for the STRING record that follows a formula
       const pendingAt = new Map<string, (typeof pending)[number]>();
+      // a formula this program gives an error for (a function it lacks, or a cell or name that reads one) keeps its
+      // text, and the value Excel last calculated is shown by it, as for an .xlsx file (keepFileValues keeps it only
+      // where the formula is an error here)
+      const keepValue = (r: number, c: number, _input: string, fv: FileValue | undefined) => {
+        if (!fv) return;
+        let list = fileVals.get(s);
+        if (!list) fileVals.set(s, (list = new Map()));
+        list.set(keyOf(r, c), fv);
+      };
       const put = (r: number, c: number, xf: number, input: string | undefined) => {
         const style = xfs[xf];
         if (input === undefined && !style) return;
@@ -482,17 +495,25 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             else if (d[6] === 3) cached = '';
             const cce = u16(d, biff8 ? 20 : 20);
             const at = 22;
+            // the same value as the file has it, for a formula this program can't work out (kept, with the formula)
+            let fv: FileValue | undefined;
+            if (isNum) { const n = Number(cached); if (Number.isFinite(n)) fv = { v: n }; }
+            else if (d[6] === 1) fv = { v: d[8] !== 0 };
+            else if (d[6] === 2) fv = { v: ERRORS[d[8]] ?? '#N/A', error: true };
+            else fv = { v: '' }; // (text: filled in by the STRING record that follows; an empty string for 3)
             if (!isNum && d[6] === 0) stringFor = { r, c, xf };
             if (!biff8) { put(r, c, xf, cached); unreadFormulas++; break; }
             if (d[at] === 0x01 && cce === 5) {
-              const p = { r, c, xf, anchor: [u16(d, at + 1), u16(d, at + 3)] as [number, number], cached };
+              const p = { r, c, xf, anchor: [u16(d, at + 1), u16(d, at + 3)] as [number, number], cached, fv };
               pending.push(p);
               pendingAt.set(`${r},${c}`, p);
               put(r, c, xf, cached);
               break;
             }
             try {
-              put(r, c, xf, normalizeFormula('=' + formulaText(d, at, at + cce, r, c, world, rec.breaks)));
+              const input = normalizeFormula('=' + formulaText(d, at, at + cce, r, c, world, rec.breaks));
+              put(r, c, xf, input);
+              keepValue(r, c, input, fv);
             } catch {
               unreadFormulas++;
               put(r, c, xf, cached);
@@ -503,7 +524,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             if (stringFor) {
               const text = xlString(d, 0, biff8, ansi, rec.breaks);
               const p = pendingAt.get(`${stringFor.r},${stringFor.c}`);
-              if (p) p.cached = textInput(text);
+              if (p) { p.cached = textInput(text); p.fv = { v: text }; }
+              if (!p && fileVals.get(s)?.has(keyOf(stringFor.r, stringFor.c))) fileVals.get(s)?.set(keyOf(stringFor.r, stringFor.c), { v: text });
               const cur = s.cell(stringFor.r, stringFor.c);
               // a formula keeps its formula; one kept as its value takes the text
               if (!cur?.input?.startsWith('=')) put(stringFor.r, stringFor.c, stringFor.xf, textInput(text));
@@ -550,6 +572,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (def) {
           try { input = normalizeFormula('=' + formulaText(def.d, def.at, def.end, p.r, p.c, world, def.breaks)); } catch { input = undefined; }
         }
+        if (input !== undefined) keepValue(p.r, p.c, input, p.fv);
         if (input === undefined) unreadFormulas++;
         put(p.r, p.c, p.xf, input ?? p.cached);
       }
@@ -569,6 +592,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     }
     if (defined.length) book.setNames(defined);
   });
+  keepFileValues(book, fileVals);
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unreadFormulas) warnings.push(`${unreadFormulas} formula${unreadFormulas > 1 ? 's' : ''} could not be read and ${unreadFormulas > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
   if (otherSheets) warnings.push(`${otherSheets} chart or macro sheet${otherSheets > 1 ? 's were' : ' was'} left out.`);

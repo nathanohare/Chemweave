@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
+import { namedWithStereoGroups } from '../src/chem/namer';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -63,7 +64,7 @@ describe('F020: a pasted reaction stays selected whole', () => {
   it('its arrow and + signs stay selected with its structures before it is kept on the page', () => {
     const b = body('pasteReaction', 'async function pasteReaction(');
     expect(b).not.toContain('selectNewAtoms(made)');
-    expect(b).toMatch(/selectPastedReaction\(made, caps, arrows\);\s*\n\s*await keepPasteInside\(\)/);
+    expect(b).toMatch(/selectPastedReaction\(made, caps, arrows\);(\s*\/\/[^\n]*)*\s*\n\s*(const room = )?await keepPasteInsideTold\(\)/);
     const sel = body('selectPastedReaction');
     expect(sel).toMatch(/captions: new Set\(captions\.filter/);
     expect(sel).toMatch(/arrows: new Set\(arrows\.filter/);
@@ -206,7 +207,7 @@ describe('F310: two asks for one structure\'s name run the namer once', () => {
     let finish!: () => void;
     const confirmedName = () => { runs++; return new Promise((res) => { finish = () => res({ ok: true, name: 'ethanol' }); }); };
     const nameStates = new Map(), namesRunning = new Map();
-    const nameOf = runnable<(s: string, m: string) => Promise<{ kind: string; name?: string }>>(body('nameOf'), 'nameOf', { nameStates, namesRunning, namer: { ready: true }, confirmedName, nameTools: {} });
+    const nameOf = runnable<(s: string, m: string) => Promise<{ kind: string; name?: string }>>(body('nameOf'), 'nameOf', { nameStates, namesRunning, namer: { ready: true }, confirmedName, nameTools: {}, namedWithStereoGroups });
     const a = nameOf('CCO', 'mol'), b = nameOf('CCO', 'mol');
     await Promise.resolve();
     finish();
@@ -282,7 +283,8 @@ describe('F315: Name to Structure skips a text box deleted during its lookup', (
 describe('F316: Copy as Molfile Text on an empty drawing says why instead of copying an empty molfile', () => {
   it('checks for atoms before copying', () => {
     const b = body('copyMolfile');
-    expect(b.indexOf('if (!atoms.length) { flash(WHY.copy);')).toBeLessThan(b.indexOf('molfileToSave('));
+    expect(b.indexOf('if (!atoms.length && !species.length) { flash(NOTHING_TO_COPY);')).toBeGreaterThan(-1);
+    expect(b.indexOf('if (!atoms.length && !species.length) { flash(NOTHING_TO_COPY);')).toBeLessThan(b.indexOf('molfileToSave('));
   });
 });
 
@@ -347,7 +349,8 @@ describe('F325, F326: narration recorded while rehearsing', () => {
 describe('F327: Print splits each canvas slide once', () => {
   it('the slides\' pages are kept and read again for each keyframe', () => {
     const b = body('printNow', 'async function printNow(');
-    expect(b).toContain('const slide = (i: number, k = 0) => { const p = pagesOf(i)[k];');
+    expect(b).toContain('const pagesOf = (i: number) => { let p = split.get(i); if (!p) { p = slidePages(deck, i); split.set(i, p); } return p; };');
+    expect(b).toContain('list.map(([i, k]) => { const p = pagesOf(i)[k];');
     expect(b).toContain('deck.slides.flatMap((_, i) => pagesOf(i).map(');
   });
 });

@@ -9,7 +9,8 @@ import { itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
 import { compoundLabels } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
-import { toMolfile } from './molfile';
+import { drawnOutMolfile } from './molfile';
+import { flagOwners } from './chiral-flag';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -38,13 +39,20 @@ export interface NumberOptions {
 /** a, b, … z, aa, ab, … for 1, 2, … 26, 27, 28. */
 export function letterId(n: number): string {
   let out = '';
+  // (no letters for an endless number: Infinity / 26 is Infinity, and the loop would never end)
+  if (!Number.isFinite(n)) return out;
   for (let k = Math.max(1, Math.floor(n)); k > 0; k = Math.floor((k - 1) / 26)) out = String.fromCharCode(97 + ((k - 1) % 26)) + out;
   return out;
 }
 
-/** Roman numerals in lower case: 1 is i, 4 is iv, 14 is xiv. */
+/**
+ * Roman numerals in lower case: 1 is i, 4 is iv, 14 is xiv. Past MMMCMXCIX (ROMAN_MOST), which the
+ * usual seven letters can't write, the number in digits: counting out a trillion m's would never end
+ * (a caption numbered 10¹² gives the next number to start from).
+ */
 export function romanId(n: number): string {
   let k = Math.max(1, Math.floor(n)), out = '';
+  if (!(k <= ROMAN_MOST)) return Number.isFinite(k) ? String(k) : '';
   for (const [v, r] of [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']] as [number, string][]) {
     while (k >= v) { out += r; k -= v; }
   }
@@ -82,6 +90,8 @@ export function parseIdStart(text: string, style: IdStyle): number | null {
   // (a number past a billion isn't a start: far past it, counting on is no longer exact, two
   // compounds getting one ID, and at 310 digits it never ends; nor is a roman numeral past MMMCMXCIX)
   if (n === null || !Number.isSafeInteger(n) || n > ID_START_MOST) return null;
+  // (nor is 0 for a, b, c or i, ii, iii, which start at a and i: 0 would give a twice, then b; 1a, 1b may be 0a, 0b)
+  if (n < 1 && style !== 'numbers' && style !== 'letters') return null;
   return (style === 'roman' || style === 'ROMAN') && n > ROMAN_MOST ? null : n;
 }
 /** The largest place Number Compounds starts counting from: start + count stays exact far beyond it. */
@@ -208,8 +218,21 @@ export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promi
  */
 export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols, genericKeys = new Map<string, number>()): Promise<Map<number, string>> {
   const out = new Map<number, string>();
-  const list = [...frags].filter((f) => f.size);
-  const mols = list.map((f) => { const ex = toMolfile(doc, f, '', { genericKeys }); return { molblock: ex.molblock, map: ex.map }; });
+  // (numbered repeat groups drawn out, so CH3–[CH2]4–CH3 is keyed as hexane, never as the propane
+  // drawn; one too large to draw out has no key, as its one unit would be another compound)
+  // (with the drawn and/or stereo groups and the Rac or Rel flag, so a racemate's key is not its
+  // enantiomer's: the engine's SMILES of it is a CXSMILES naming its group, &1)
+  // (whose structure each flag is beside, worked out once for them all, not again for each structure)
+  const owners = flagOwners(doc);
+  const list: Set<number>[] = [];
+  const mols: { molblock: string; map: number[] }[] = [];
+  for (const f of frags) {
+    if (!f.size) continue;
+    const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners });
+    if (ex.repeatLeft) continue;
+    list.push(f);
+    mols.push({ molblock: ex.molblock, map: ex.map });
+  }
   if (!mols.length) return out;
   const res = await analyze(mols).catch(() => null);
   list.forEach((f, i) => {
@@ -222,7 +245,10 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
 /** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */
 export function labelNumber(text: string): number | null {
   const m = /(\d+)[a-z]?\s*$/.exec(text.trim());
-  return m ? Number(m[1]) : null;
+  // (a number past ID_START_MOST is no compound number: counting on from 10⁴⁰ or 310 digits
+  // (Infinity) can't give a new ID, and Number Compounds and Add ID Label would never stop looking)
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isSafeInteger(n) && n <= ID_START_MOST ? n : null;
 }
 
 /** The next free compound number in a drawing: one more than the largest already under a structure. */

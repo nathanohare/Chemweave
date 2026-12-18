@@ -30,6 +30,34 @@ describe('the library file', () => {
     expect(parseLibrary(text).references.map((r) => r.title)).toEqual(['A']);
   });
 
+  it('round-trips tags with commas, semicolons and quotes through the editing box', async () => {
+    const library = await import('../src/library/library');
+    const tags = ['1,2-addition', 'first; second', 'a "quoted" tag', 'review'];
+    const displayed = library.formatTags(tags);
+    expect(parseTags(displayed)).toEqual(tags);
+    expect(parseTags(displayed + ', extra')).toEqual([...tags, 'extra']);
+    expect(parseTags('"1,2-addition", review')).toEqual(['1,2-addition', 'review']);
+  });
+
+  it('keeps a quoted tag whole with Windows line ends and with curly quotes', () => {
+    expect(parseTags('"a,b"\r\n"c,d"\r\nreview')).toEqual(['a,b', 'c,d', 'review']);
+    expect(parseTags('“1,2-addition”, review')).toEqual(['1,2-addition', 'review']);
+    expect(parseTags('“1,2-addition”\r\n“first; second”')).toEqual(['1,2-addition', 'first; second']);
+  });
+
+  it('keeps a tag in curly quotes and a typed backslash as they are through the editing box', async () => {
+    const { formatTags } = await import('../src/library/library');
+    const tags = ['“kinetics”', 'C:\\b\\n', 'say "hi", then \\"go\\"'];
+    expect(parseTags(formatTags(tags))).toEqual(tags);
+    expect(parseTags('"a\\b, c"')).toEqual(['a\\b, c']);
+  });
+
+  it('writes a line break inside a tag as a space, so the one-line Tags box and an SD item keep it whole', async () => {
+    const { formatTags } = await import('../src/library/library');
+    expect(formatTags(['a\nb', 'c\r\nd, e'])).toBe('a b, "c d, e"');
+    expect(parseTags(formatTags(['a\nb', 'c\r\nd, e']))).toEqual(['a b', 'c d, e']);
+  });
+
   it('tidies tags', () => {
     expect(parseTags('ligand, Pd;  ligand ,, review')).toEqual(['ligand', 'Pd', 'review']);
     expect(tagsOf([{ tags: ['a', 'b'] }, { tags: ['b'] }, {}])).toEqual([['b', 2], ['a', 1]]);

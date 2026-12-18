@@ -13,6 +13,7 @@
 
 import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
+import { eiIonization, negativeIonization } from './fields';
 import * as chem from './chem';
 import { parseAdduct as hrmsAdduct } from '../chem/hrms';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
@@ -262,7 +263,7 @@ function paren(text: string, start: number): [string, number] {
   return [text.slice(start + 1), text.length];
 }
 
-export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]\\s*)+|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b)*(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM\\s*[+•·]');
+export const ADDUCT = rx('[\\[(]\\s*\\d*\\s*M\\s*(?:[+\\-−–]\\s*\\d*\\s*[A-Z][A-Za-z0-9]*\\s*)*[\\])]\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]?\\s*[+\\-−–•·⁺⁻]+(?:\\s*[•·]|\\s+[+⁺])?|\\bM\\s*[+\\-−–]\\s*(?:H|Na|K|NH4|Li|Cl|HCOO)\\b(?:\\s*[+\\-−–]\\s*(?:H2O|NH3|CO2)\\b)*(?:\\s*[⁺⁻]|\\+(?![\\dA-Za-z])|[\\-−–](?=$|[,;:)\\]]|\\.(?!\\d)))?|\\bM\\s*[+•·]');
 
 const SUPER_PLAIN: Record<string, string> = { '⁺': '+', '⁻': '−', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
 const superToPlain = (s: string): string => s.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPER_PLAIN[c]!);
@@ -315,9 +316,12 @@ export function parseHrms(text: string): [Values, string, string] {
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
-  const m = match(rx('\\s*\\((?P<ion>[^()]{1,30})\\)'), rest);
-  if (m) value.ionization = strip(m.group('ion')!);
-  else if (head) {
+  const m = match(rx('\\s*\\((?P<ion>[^()]{1,60})\\)'), rest);
+  if (m) {
+    value.ionization = strip(m.group('ion')!);
+    // (a head that says EI, with only the voltage or the like in brackets, "HREIMS (70 eV)": EI kept with it)
+    if (head && eiIonization(head[0]) && !eiIonization(value.ionization)) value.ionization = `EI, ${value.ionization}`;
+  } else if (head) {
     const inline = search(rx('(ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)'), head[0]);
     if (inline) value.ionization = inline.group(1);
   }
@@ -815,15 +819,17 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     let f: string;
     // (electron ionization with no adduct printed gives the radical cation, M⁺•: an empty adduct would be read as
     // [M+H]+, printed so and with a protonated calculated mass beside an EI measurement)
-    // (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "70 eV, EI"; not ESI or negative-ion "EI−")
+    // (EI read as an HRMS item's ionization is: "EI", "GC-EI", "HREIMS", "electron ionization"…; fields.ts eiIonization)
     const ion = value.ionization ?? '';
-    // (nor a negative ion said otherwise: "negative", "NI", or a formula printed with a minus, C6F6−; "EI-70 eV" is no sign)
+    // (a negative ion said so, "EI−", "negative", "NI", or a formula printed with a minus, C6F6−; "EI-70 eV" is no sign)
     const signed = (formula ?? '').replace(/[•·]+$/, '').slice(-1);
-    const negative = /(?:^|[^A-Za-z])EI\s*[-−–⁻](?![A-Za-z\d])/.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion) || (!!signed && '-−'.includes(signed));
-    // (a negative EI ion printed with its charge, C6F6−, is the radical anion, M⁻•, the electron taken on)
-    if (!value.adduct && /(?:^|[^A-Za-z])EI(?![a-z])/.test(ion)) {
+    const negative = negativeIonization(ion) || (!!signed && '-−'.includes(signed));
+    // (a negative EI ion, said so or printed with its charge, C6F6−, is the radical anion, M⁻•, the electron
+    // taken on, as an HRMS item with no adduct is read (fields.ts defaultAdduct); only a formula printed with a
+    // plus, against the ionization, is left to the formula below)
+    if (!value.adduct && eiIonization(ion)) {
       if (!negative) value.adduct = '[M]+•';
-      else if (signed && '-−'.includes(signed)) value.adduct = '[M]−•';
+      else if (signed !== '+') value.adduct = '[M]−•';
     }
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
