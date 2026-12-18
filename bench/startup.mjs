@@ -38,7 +38,7 @@ export const SLOWER_OK_LABEL = 'slower start-up expected';
 /**
  * The most the fastest start may take at all, whatever the base branch takes (standing rule R6), in
  * ms. Set at about 1.8 times the 660 ms a slower Checks machine measured on 2026-11-24 (#708), as
- * scripts/bench-gate.mjs BUDGETS are (the faster machines start it in about 500 ms, so there a
+ * scripts/bench-gate.mjs's budgets first were (the faster machines start it in about 500 ms, so there a
  * start-up has to creep up about 2.4 times before it fails). Raise it only with the reason in the
  * pull request.
  */

@@ -8,11 +8,15 @@ export const REDRAW_STRUCTURES = 2000;
 
 /**
  * The most each redraw may take (the fastest side's middle step, in ms: an edit and the full redraw
- * of the drawing, not counting the screen's own compositing), whatever the base branch takes. About
- * 1.8 times the first run on the Checks machines (2026-11-24, #709: one structure 4.4 ms, 2,000
- * atoms 64 ms), as scripts/bench-gate.mjs BUDGETS. Raise one only with the reason in the pull request.
+ * of the drawing, not counting the screen's own compositing), whatever the base branch takes. First
+ * set at about 1.8 times the first run on the Checks machines (2026-11-24, #709: one structure 4.4 ms,
+ * 2,000 atoms 64 ms). Over 387 speed jobs (2026-12-09 to 2026-12-18) the Checks machines took 2.8 to
+ * 8.8 ms for one structure on the base branch, the slow ones as slow as the pull request, so 8 ms
+ * failed 6 pull requests that changed nothing there: one structure's budget is now 12 ms, still well
+ * inside one frame at 60 Hz (16.7 ms), where a drag stops feeling smooth. 2,000 atoms took 41 to 94 ms.
+ * Raise one only with the reason in the pull request.
  */
-export const REDRAW_BUDGETS = { one: 8, many: 115 };
+export const REDRAW_BUDGETS = { one: 12, many: 115 };
 
 /**
  * The drawing area the drags are timed in, in CSS pixels at a device pixel ratio of 1, whatever
@@ -22,8 +26,12 @@ export const REDRAW_BUDGETS = { one: 8, many: 115 };
  */
 export const REDRAW_CANVAS = { width: 1500, height: 820 };
 
-/** Fails the redraw check: the pull request is more than 40% and REDRAW_FLOOR_MS slower than the base. */
-export const REDRAW_LIMIT = 1.4, REDRAW_FLOOR_MS = 2;
+/**
+ * Fails the redraw check: the pull request is more than 40% and REDRAW_FLOOR_MS slower than the base.
+ * The floor is 3 ms: one structure's redraw differed by up to 2.3 ms between two sides of the same
+ * speed job with no change to drawing (387 jobs, 2026-12-09 to 2026-12-18).
+ */
+export const REDRAW_LIMIT = 1.4, REDRAW_FLOOR_MS = 3;
 
 /** { one, many }: the middle step, in ms, of each drag in one fresh page of the app at `url`. */
 export async function redrawOnce(browser, url) {
