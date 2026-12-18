@@ -220,8 +220,8 @@ describe('slides (100 slides)', () => {
 // ---------------------------------------------------------------------------------------------
 // The sizes that were slow before (standing rule R6): a drawing of 2,000 structures (the desktop
 // self-test's, which froze Clean Up for 9 s), a 600-atom molecule, and a 43 MB Gaussian log. Each
-// also has an absolute budget in scripts/bench-gate.mjs, so these can't creep up a little at a
-// time either.
+// also has a budget in scripts/bench-gate.mjs (its typical time, scaled to the machine), so these
+// can't creep up a little at a time either.
 
 /** n separate structures (toluene-sized: a ring and a methyl), 40 to a row. */
 function structures(n: number): Doc {

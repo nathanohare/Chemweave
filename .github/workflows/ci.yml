@@ -198,7 +198,8 @@ jobs:
         run: npm run smoke:essentials
 
   # the work behind each mode (bench/core.bench.ts), timed for this pull request and for the branch
-  # it merges into on the same machine: fails when a measure gets more than 40% slower. Skipped
+  # it merges into on the same machine: fails when a measure gets more than 40% slower, or more than
+  # 40% over its typical time scaled to the machine (scripts/bench-gate.mjs TYPICAL_MS). Skipped
   # when the pull request changes only the guide, tests or other text that can't change the timings.
   # Start-up and redraw are timed by the speed-startup job below, on a machine of its own, side by
   # side with this one; each compares both versions on its own machine.
