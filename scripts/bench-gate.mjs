@@ -33,13 +33,19 @@ export function slowerThanBase(k, was, now) {
  * column of its pull request's speed job (its time divided by that machine's factor).
  *
  * Why the budgets are set from a typical machine and not in plain milliseconds: the Checks
- * machines are not all alike. Over 378 speed jobs (2026-12-09 to 2026-12-18) the same code ran up
- * to 2.3 times faster on the fastest kind than on the slowest, so a budget in plain ms either failed
- * whenever a pull request landed on a slow machine (14 of the 16 speed failures in that time, the
- * base branch as slow as the pull request) or let a slowdown of 2.5 to 3 times through on a fast
- * one (the budgets of 2026-11-24 were 1.8 times the slower kind's time). Measured against how fast
- * the base branch runs on the same machine, every measure stays within about 20% of its typical time,
- * on every kind of machine.
+ * machines are not all alike. Over the 378 speed jobs of 2026-12-09 to 2026-12-18 the same code ran
+ * up to 2.3 times faster on the fastest kind than on the slowest (one measure; the machine factor
+ * ran 0.64 to 1.26), so a budget in plain ms either failed whenever a pull request landed on a slow
+ * machine (5 of the 8 failures of this job in that time, and the 6 of the start-up and redraw
+ * job's 8 that were budgets, the base branch as slow as the pull request) or let a slowdown of 2.5
+ * to 3 times through on a fast one (the budgets of 2026-11-24 were 1.8 times the slower kind's time).
+ * Measured against how fast the base branch runs on the same machine, most measures stay within
+ * about 20% of their typical time on every kind of machine.
+ *
+ * The times are for the workloads of bench/core.bench.ts as it is: BENCH_FILE_HASH pins that file
+ * (tests/bench-gate.test.ts), so a change to a workload brings a look at its typical time. (Both
+ * sides are timed with the pull request's benchmarks, so a heavier workload would otherwise show
+ * as a slower machine.)
  */
 export const TYPICAL_MS = {
   'drawing (1,000 rings, 6,000 atoms) / save CDXML': 552,
@@ -72,27 +78,33 @@ export const TYPICAL_MS = {
 /** How much slower than its typical time (scaled to the machine) a measure may get: 40%, as the step. */
 export const ALLOWANCE = 1.4;
 /**
- * Measures that need more room: "save .pptx" has two speeds (STEP_LIMITS); reading the 43 MB
- * Gaussian log took 1.7 to 1.9 times its typical time on a few machines, the base branch as slow
- * (3 of 378 jobs, 2026-12-09 to 2026-12-11: it reads 43 MB, so it follows memory more than processor).
+ * Measures that need more room: "save .pptx" has two speeds (STEP_LIMITS; up to 2.1 times its typical
+ * time in the 378 jobs); reading the 43 MB Gaussian log took 1.8 to 1.9 times its typical time on a
+ * few machines, the base branch as slow (3 jobs, all from 2026-12-09 to 2026-12-11: it reads 43 MB,
+ * so it follows memory more than processor).
  */
 export const ALLOWANCES = { 'slides (100 slides) / save .pptx': 2.6, 'Gaussian log (43 MB) / read a 43 MB Gaussian log': 2.2 };
+/** The hash of bench/core.bench.ts (sha-256, line ends as \n) that TYPICAL_MS is for: see TYPICAL_MS. */
+export const BENCH_FILE_HASH = 'fd23f766a85c88c1af3caa9b9d41f33e0c90e876cd8a07a87648e9fd55c5d0ff';
 /** Under this a measure is instant on any machine: its budget is never lower, and it doesn't count towards the machine factor. */
 export const INSTANT_MS = 20;
-/** Over a budget by less than this doesn't fail: measures of a few tens of ms jitter by a few ms. */
+/** Over a budget (above INSTANT_MS) by less than this doesn't fail: measures of a few tens of ms jitter by a few ms. */
 export const BUDGET_FLOOR_MS = 5;
 /**
- * The machine factors the speed jobs of 2026-12-09 to 2026-12-18 saw ran from 0.67 to 1.32. A factor
- * is kept inside this range, so a base branch that got slower everywhere can't stretch every budget
- * without end: past it, the budgets stop following and a slowdown shows.
+ * The machine factors of the 378 speed jobs of 2026-12-09 to 2026-12-18 ran from 0.64 to 1.26. A
+ * factor is kept inside this range, so a base branch that got slower everywhere can't stretch every
+ * budget without end: past it, the budgets stop following and a slowdown shows.
  */
 export const FACTOR_RANGE = [0.6, 1.45];
 
 /**
  * { factor, raw, count }: how much slower than a typical Checks machine this one ran the base
- * branch, the middle of its measures' times over their typical times (the measures of INSTANT_MS or
- * more, so jitter of a few ms doesn't count). The middle one is taken so a measure that crept up on
- * the base branch moves it hardly at all. With fewer than 5 such measures it is 1.
+ * branch, read from its measures' times over their typical times (the measures of INSTANT_MS or
+ * more, so jitter of a few ms doesn't count). The lower quarter is taken, not the middle: a slowdown
+ * that crept in on the base branch moves it only once it is in three measures out of four, so one
+ * shared by half the measures (a slower file reader, say) still fails. On the 378 jobs it fails the
+ * same jobs the middle did (the real slowdowns), and catches a 1.5 times creep in 11 of the 19
+ * measures in 376 of 378 jobs, against 74 for the middle. With fewer than 5 such measures it is 1.
  */
 export function machineFactor(base, typical = TYPICAL_MS) {
   const ratios = Object.keys(typical)
@@ -100,8 +112,8 @@ export function machineFactor(base, typical = TYPICAL_MS) {
     .map((k) => base[k] / typical[k])
     .sort((a, b) => a - b);
   if (ratios.length < 5) return { factor: 1, raw: NaN, count: ratios.length };
-  const n = ratios.length, raw = n % 2 ? ratios[(n - 1) / 2] : (ratios[n / 2 - 1] + ratios[n / 2]) / 2;
-  return { factor: Math.min(FACTOR_RANGE[1], Math.max(FACTOR_RANGE[0], raw)), raw, count: n };
+  const raw = ratios[Math.round((ratios.length - 1) / 4)];
+  return { factor: Math.min(FACTOR_RANGE[1], Math.max(FACTOR_RANGE[0], raw)), raw, count: ratios.length };
 }
 
 /** Each measure's budget in ms on a machine `factor` times slower than a typical one. */
@@ -119,12 +131,12 @@ const read = (list) => {
       }
   return out;
 };
-/** The measures over their budget (by more than BUDGET_FLOOR_MS): [{ k, now, budget }]. A budget whose measure is missing is reported too. */
+/** The measures over their budget (by more than BUDGET_FLOOR_MS, for budgets above INSTANT_MS): [{ k, now, budget }]. A budget whose measure is missing is reported too. */
 export function overBudget(head, budgets) {
   const out = [];
   for (const [k, budget] of Object.entries(budgets)) {
     if (!(k in head)) out.push({ k, now: undefined, budget });
-    else if (!(head[k] <= budget + BUDGET_FLOOR_MS)) out.push({ k, now: head[k], budget });
+    else if (!(head[k] <= budget + (budget > INSTANT_MS ? BUDGET_FLOOR_MS : 0))) out.push({ k, now: head[k], budget });
   }
   return out;
 }
@@ -145,7 +157,10 @@ for (const [k, now] of Object.entries(head)) {
   const pct = ((now - was) / was) * 100;
   console.log(`${k.padEnd(72)} ${was.toFixed(1).padStart(9)} ${now.toFixed(1).padStart(9)}  ${`${pct > 0 ? '+' : ''}${pct.toFixed(0)}%${bad ? '  SLOWER' : ''}`.padEnd(13)} ${bud} ${typ}`);
 }
-console.log(`\nThis machine ran the base branch ${m.factor.toFixed(2)} times as long as a typical Checks machine (the middle of ${m.count} measures; scripts/bench-gate.mjs TYPICAL_MS), so the budgets are scaled by that.${Number.isFinite(m.raw) && m.raw !== m.factor ? ` (It measured ${m.raw.toFixed(2)}, outside the ${FACTOR_RANGE.join(' to ')} it is kept within: a machine unlike the Checks machines, or a base branch that got slower everywhere.)` : ''}${m.count < 5 ? ' (Too few measures of the base branch to tell, so the budgets are not scaled.)' : ''}`);
+console.log(`\nThis machine ran the base branch ${m.factor.toFixed(2)} times as long as a typical Checks machine (the lower quarter of ${m.count} measures; scripts/bench-gate.mjs TYPICAL_MS), so the budgets are scaled by that.${Number.isFinite(m.raw) && m.raw !== m.factor ? ` (It measured ${m.raw.toFixed(2)}, outside the ${FACTOR_RANGE.join(' to ')} it is kept within: a machine unlike the Checks machines, or a base branch that got slower everywhere.)` : ''}${m.count < 5 ? ' (Too few measures of the base branch to tell, so the budgets are not scaled.)' : ''}`);
+// (a GitHub warning on the job, so a factor the budgets didn't follow is seen without reading the log)
+if (m.count < 5) console.log('::warning title=Speed budgets not scaled::Too few measures of the base branch to tell how fast this machine is.');
+else if (m.raw !== m.factor) console.log(`::warning title=Machine factor out of range::The base branch ran ${m.raw.toFixed(2)} times as long as a typical Checks machine, outside ${FACTOR_RANGE.join(' to ')}.`);
 const over = overBudget(head, budgets);
 for (const { k, now, budget } of over)
   console.log(now === undefined

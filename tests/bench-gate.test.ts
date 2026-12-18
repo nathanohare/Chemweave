@@ -3,8 +3,9 @@
 // (TYPICAL_MS) and scaled to how fast the machine ran the base branch.
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 // @ts-expect-error (a plain JavaScript module of the scripts)
-import { ALLOWANCE, ALLOWANCES, BUDGET_FLOOR_MS, FACTOR_RANGE, INSTANT_MS, STEP_LIMITS, TYPICAL_MS, budgetsFor, machineFactor, overBudget, slowerThanBase } from '../scripts/bench-gate.mjs';
+import { ALLOWANCE, ALLOWANCES, BENCH_FILE_HASH, BUDGET_FLOOR_MS, FACTOR_RANGE, INSTANT_MS, STEP_LIMITS, TYPICAL_MS, budgetsFor, machineFactor, overBudget, slowerThanBase } from '../scripts/bench-gate.mjs';
 
 const TYPICAL = TYPICAL_MS as Record<string, number>;
 const scaled = (by: number) => Object.fromEntries(Object.entries(TYPICAL).map(([k, t]) => [k, t * by]));
@@ -43,6 +44,27 @@ describe('speed budgets', () => {
     // (the fastest ran about 0.67 times as long, and there a 50% creep fails)
     const fast = machineFactor(scaled(0.67)).factor, k = 'big drawing (2,000 structures, 14,000 atoms) / Clean Up checks every structure (2,000 structures)';
     expect(overBudget({ ...scaled(0.67), [k]: TYPICAL[k] * 0.67 * 1.5 }, budgetsFor(fast)).map((o: { k: string }) => o.k)).toEqual([k]);
+  });
+
+  it('keeps a slowdown shared by half the measures from passing as a slower machine', () => {
+    const big = Object.keys(TYPICAL).filter((k) => TYPICAL[k] >= INSTANT_MS);
+    const half = big.slice(0, Math.ceil(big.length / 2));
+    const base = { ...scaled(1), ...Object.fromEntries(half.map((k) => [k, TYPICAL[k] * 1.6])) };
+    const m = machineFactor(base);
+    expect(m.factor).toBeCloseTo(1);
+    expect(overBudget(base, budgetsFor(m.factor)).map((o: { k: string }) => o.k).sort()).toEqual([...half].sort());
+  });
+
+  it('has typical times for the benchmarks as they are (a changed workload needs a look at its typical time)', () => {
+    const hash = createHash('sha256').update(readFileSync('bench/core.bench.ts', 'utf8').replace(/\r\n/g, '\n')).digest('hex');
+    expect(hash, 'bench/core.bench.ts changed: check TYPICAL_MS for each measure whose work changed (the "typical" column of the speed job), then set BENCH_FILE_HASH in scripts/bench-gate.mjs to this hash').toBe(BENCH_FILE_HASH);
+  });
+
+  it('gives the instant floor no extra jitter allowance', () => {
+    const k = Object.keys(TYPICAL).find((m) => TYPICAL[m] < 5)!;
+    const b = budgetsFor(1);
+    expect(b[k]).toBe(INSTANT_MS);
+    expect(overBudget({ ...scaled(1), [k]: INSTANT_MS + 1 }, b).map((o: { k: string }) => o.k)).toEqual([k]);
   });
 
   it('keeps a measure that crept up on the base branch from stretching its own budget', () => {

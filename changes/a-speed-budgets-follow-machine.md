@@ -1,2 +1,2 @@
-Under the hood: The speed check's budgets now follow how fast the Checks machine is, so a pull request that lands on a slow machine no longer fails a budget it didn't change, and a slowdown of about 40% is caught on every machine.
-Under the hood: Dragging one structure in a big drawing may take up to 12 ms in the redraw check (within one frame at 60 Hz), and a redraw must be 3 ms slower than the base branch before it counts.
+Under the hood: The speed check's benchmark budgets now follow how fast the Checks machine is, so a pull request that lands on a slow machine no longer fails a benchmark budget it didn't change, and a slowdown of about 40% fails on any machine.
+Under the hood: The redraw check allows one structure 12 ms (it was 8 ms) and times each side 5 times instead of 3, so a few ms of noise no longer fails it.
