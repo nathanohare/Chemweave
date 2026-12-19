@@ -18,7 +18,7 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, reportHeader, withoutFrequencies, withoutHeadingNote, withoutReference } from '../chem/nmr/frequency';
+import { bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences } from '../chem/nmr/frequency';
 import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -76,9 +76,16 @@ export const solventOf = (text: string): string => headerSolvent(text)?.name ?? 
 export function namedSolvent(text: string): { name: string; written: string } | null {
   const t = plainChars(text);
   const head = reportHeader(t);
-  const where = `${head ? `${head.before} ${head.after} ` : ''}${t.slice(0, preambleEnd(t))}`;
+  // (each part of the header and the preamble read only up to where it turns to a reference, as the header's own reader
+  // reads it: "2H NMR (61 MHz, CDCl3 capillary)" names no solvent of the sample; outside review of PR #1282)
+  const where = withoutReferences(`${head ? `${head.before}, ${head.after}, ` : ''}${t.slice(0, preambleEnd(t))}`);
   const lit = t.search(/(?:^|[^A-Za-z])(?:lit|cf|compare|literature)\b/i);
-  const rest = (lit < 0 ? t : t.slice(0, lit)).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ');
+  // (the rest only up to a reference kept outside the sample, "external reference (TMS, CDCl3)", "CDCl3 capillary": after
+  // "TMS as internal standard in CDCl3" or "referenced to TMS in CDCl3" the solvent named is the sample's; cut before a
+  // formula's brackets are read past, "CDCl3 (capillary)")
+  // (each reference taken out only to the end of its own bracket, part or sentence, so the text after it is still read and
+  // a peak's bracket stays closed: withoutOutsideReferences; outside review of PR #1290)
+  const rest = withoutOutsideReferences(lit < 0 ? t : t.slice(0, lit)).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ');
   return preferredSolvent(where) ?? preferredSolvent(rest, false);
 }
 
@@ -103,7 +110,8 @@ export function headerWritten(text: string): string {
   // (a comma between digits is a locant's, "1,2-dichloroethane", not a part's end)
   // (each part read up to where it turns to a reference, "CHCl3 ref. TMS" (withoutReference), with no amount in brackets
   // after it, "CH3OH (0.5 mL)", and as the solvent in its brackets when what is before them names none, "sample (CHCl3)")
-  const firstPart = (inside: string) => inside.replace(/(\d),(?=\d)/g, '$1\u0001').split(/[,;]/).map((x) => x.replace(/\u0001/g, ',')).map((x) => cleanPart(x))
+  // (split at commas outside brackets only, so a reference's bracket stays with its word: "external reference (TMS, CDCl3)")
+  const firstPart = (inside: string) => headerParts(inside.replace(/(\d),(?=\d)/g, '$1\u0001')).map((x) => x.replace(/\u0001/g, ',')).map((x) => cleanPart(x))
     .find((x) => x && !SHIFT_UNIT.test(x) && !NUMBER_UNIT.test(x) && !ISOTOPE.test(plainDigits(x)) && !/NMR/i.test(x) && !/^(?:TMS|r\.?t\.?|room\s+temp)(?![a-z])/i.test(x));
   if (head) return firstPart(`${head.before},${head.after}`) ?? '';
   // (a bracket with no frequency in the preamble, "2H NMR (CHCl3) δ 7.26": its contents, when it names a solvent, by a
@@ -111,8 +119,11 @@ export function headerWritten(text: string): string {
   // whole, "((CH3)2SO)", is read whole, so its formula's own brackets stay)
   const end = preambleEnd(t), label = t.search(/NMR/i);
   let n = 0;
-  for (const b of t.slice(label >= 0 ? label : 0, end).matchAll(/\(((?:[^()]|\([^()]{0,40}\)){1,80})\)/g)) {
+  const pre = t.slice(label >= 0 ? label : 0, end);
+  for (const b of pre.matchAll(/\(((?:[^()]|\([^()]{0,40}\)){1,80})\)/g)) {
     if (++n > 20) break;
+    // (not a reference's bracket, "external reference (TMS, CDCl3)"; outside review of PR #1282)
+    if (bracketOfReference(pre, b.index)) continue;
     const part = firstPart(b[1]);
     if (part && solventLike(part)) return part;
   }
@@ -126,12 +137,20 @@ const PROTIATED_NAME = /^(?:water|ethanol|EtOH|DMF|dimethylformamide|hexanes?|n-
 /** A part of a header as headerWritten reads it: no "in" before it, no reference after it, no amount in brackets after it
  *  ("CH3OH (0.5 mL)"), and the solvent in its brackets when what is before them names none ("sample (CHCl3)"). */
 function cleanPart(part: string): string {
-  let x = withoutReference(part.trim().replace(/^(?:in|using|with)\s+/i, '')).replace(/^[\s:.=]+|[\s:.=]+$/g, '');
+  let x = part.trim().replace(/^(?:in|using|with)\s+/i, '');
+  // (a reference after an amount in the trailing bracket, "CHCl3 (0.5 mL, ref. TMS)", is taken out of the bracket only, so
+  // it stays closed; a bracket that is all reference, "CDCl3 (capillary)", is the reference of what is before it; outside
+  // review of PR #1290)
+  const r = /^(.*?)\s{0,3}\(([^()]{1,60})\)$/.exec(x);
+  const inside = r && r[1] && referenceAt(r[1]) < 0 ? withoutReference(r[2]).trim() : '';
+  x = (inside && inside !== r![2].trim() ? `${r![1]} (${inside})` : withoutReference(x)).replace(/^[\s:.=]+|[\s:.=]+$/g, '');
   const b = /^(.*?)\s{0,3}\(([^()]{1,60})\)$/.exec(x);
   if (b && b[1]) {
-    const inner = b[2].trim();
-    if (NUMBER_UNIT.test(inner)) x = b[1].trim();
-    else if (!solventLike(b[1].trim()) && solventLike(inner)) x = inner;
+    // (the bracket read part by part, "sample (CHCl3, 0.5 mL)": its solvent, never its amount; a locant's comma,
+    // "1,2-dichloroethane", is no part's end; outside review of PR #1290)
+    const inner = headerParts(b[2].replace(/(\d),(?=\d)/g, '$1\u0001')).map((y) => y.replace(/\u0001/g, ',').trim()).filter(Boolean);
+    if (inner.every((y) => NUMBER_UNIT.test(y))) x = b[1].trim();
+    else if (!solventLike(b[1].trim())) x = inner.find((y) => !NUMBER_UNIT.test(y) && solventLike(y)) ?? x;
   }
   return x;
 }
@@ -256,6 +275,9 @@ export function peaks(text: string): Peak[] {
     // (counted from the end of a bracket never closed, whose "(" would otherwise hide every later peak)
     const before = data.slice(base, m.index);
     if (before.split('(').length - 1 > before.split(')').length - 1) continue;
+    // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
+    // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
+    if (!data.startsWith('(', mEnd) && isCondition(data, m.index, m.index + m[0].trimEnd().length)) continue;
     let details = '';
     if (data.startsWith('(', mEnd)) {
       let depth = 0, close = -1;
