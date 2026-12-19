@@ -15,6 +15,15 @@ export async function molfileOrSmiles(text: string, smilesToMol: (smiles: string
 }
 
 /**
+ * Whether the molfile for typed or pasted text is that text itself, a molfile someone has (not one
+ * the engine wrote for a SMILES, or laid out flat from 3-D): its "either" double bonds are drawn
+ * crossed, as a molfile pasted on the Canvas or opened draws them.
+ */
+export function ownMolfile(text: string, mb: string | null): boolean {
+  return !!mb && mb === text && text.includes('M  END');
+}
+
+/**
  * Clipboard text ready to be read as a structure. A molfile keeps its leading lines (its title
  * line may be blank, and the lines after it are found by position), so only its end is trimmed;
  * anything else (a SMILES string) is trimmed all round.

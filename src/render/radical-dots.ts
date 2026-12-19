@@ -6,7 +6,8 @@
 // singlet carbene has its two nonbonding electrons paired in one orbital, the triplet one in each
 // of two: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., on carbenes). A radical dot or
 // radical-ion sign drawn by hand (or read from the file) beside the atom shows it instead, so the
-// dots aren't drawn twice: drawing a dot by hand puts the radical's dot where the person wants it.
+// dots aren't drawn twice: drawing a dot by hand puts the radical's dot where the person wants it
+// (a triplet with one dot drawn by hand still gets its second electron's dot).
 // A lone pair drawn by hand (two dots or a bar) stands in only for a singlet carbene's pair: a doublet radical with
 // its lone pairs drawn (TEMPO's O) still gets its dot.
 
@@ -48,8 +49,17 @@ export function radicalDotSpots(doc: Doc, a: Atom, boxes: readonly Rect[], size:
   if (!a.radical || a.multi || a.attach) return [];
   // (`signs` false: a picture that draws no symbols, such as a reaction animation's frame, wants the
   // dots anyway; `taken`: more ways out it keeps clear, such as its own charge sign beside a bare atom)
-  if (signs && radicalSigns(doc, a).length) return [];
+  const shown = signs ? radicalSigns(doc, a) : [];
+  // a triplet's two unpaired electrons need two dots: one drawn by hand shows only one of them, so
+  // the other is still drawn, on the most open side clear of the hand-drawn one
+  const lone = a.radical === 'triplet' && shown.length === 1 && shown[0].symbol !== undefined && SHOWS_RADICAL.has(shown[0].symbol);
+  if (shown.length && !lone) return [];
   const dirs: Vec[] = [...doc.neighbors(a.id).map((n) => ({ x: n.x - a.x, y: n.y - a.y })), ...taken];
+  if (lone) {
+    const s = shown[0];
+    const v = { x: (s.x1 + s.x2) / 2 - a.x, y: (s.y1 + s.y2) / 2 - a.y };
+    if (Math.hypot(v.x, v.y) > 1e-9) dirs.push(v);
+  }
   // the label's run away from the atom counts as taken too (OH runs right, HO left)
   let x1 = 0, y1 = 0, x2 = 0, y2 = 0;
   for (const b of boxes) { x1 = Math.min(x1, b.x1); y1 = Math.min(y1, b.y1); x2 = Math.max(x2, b.x2); y2 = Math.max(y2, b.y2); }
@@ -65,7 +75,7 @@ export function radicalDotSpots(doc: Doc, a: Atom, boxes: readonly Rect[], size:
   };
   const d = openDirection(dirs);
   const c = spot(d);
-  if (a.radical === 'doublet') return [c];
+  if (a.radical === 'doublet' || lone) return [c];
   if (a.radical === 'triplet') {
     // two unpaired electrons: a dot on each of the two most open sides
     const e = openDirection([...dirs, d]);

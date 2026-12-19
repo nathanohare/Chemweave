@@ -711,6 +711,17 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
   return out.length ? out : [{ text: '' }];
 }
 
+/**
+ * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it,
+ * but for a structure with a group that could be anything (an R), whose masses and the rest can't
+ * be worked out, its formula when nothing that is shown is left: the old masses would be wrong for
+ * it, and the box keeps what it shows (`show`) for when the structure is whole again.
+ */
+export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null): TextRun[] {
+  const runs = descriptorRuns(r, show, adductText, prefs, bench, name);
+  return r.partial && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
+}
+
 /** A repeat group's unit, as the chemistry engine weighed it. */
 export interface RepeatUnit {
   text: string;

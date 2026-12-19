@@ -2094,6 +2094,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (applyBulkPaste(text, activeCol, lastJ, 'g')) {
         e.preventDefault();
         e.stopPropagation();
+        // (the box keeps focus, so the inspector left its old text: it shows the value pasted into it,
+        // or the next read would take the old text for an edit and write it back over the paste)
+        const cell = rows[activeCol]?.[lastJ];
+        selEnergyInput.value = cell?.g ?? '';
+        selEnergyInput.dataset.synced = selEnergyInput.value;
       }
     });
 

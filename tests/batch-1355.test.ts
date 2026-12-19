@@ -1,0 +1,360 @@
+// @vitest-environment jsdom
+//
+// A batch of review findings: a triplet's dots with one drawn by hand, more.
+//
+// Chemistry used:
+// - A triplet carbene has its two nonbonding electrons unpaired, drawn as two separate dots; a
+//   doublet radical has one, drawn as one dot (Clayden, Greeves and Warren, Organic Chemistry,
+//   2nd ed., on carbenes and radicals).
+// - Thermal ring opening of cyclobutene to 1,3-butadiene: cyclobutene 0.0, TS 32.5, butadiene
+//   -11.0 kcal/mol (Carr and Walters, J. Phys. Chem. 1965, 69, 1073; Anslyn and Dougherty, Modern
+//   Physical Organic Chemistry, 2006, ch. 15); the pasted numbers are only numbers to paste.
+// - Oxygen-18 has mass number 18 and nitrogen-15 mass number 15 (IUPAC, Isotopic compositions of
+//   the elements); the methoxyl radical CH3O• has its unpaired electron on oxygen, a doublet (IUPAC
+//   Gold Book, "radical").
+// - 2-Butene, CH3CH=CHCH3, has E and Z isomers about its double bond; a molfile marks a double bond
+//   whose configuration is unknown with bond stereo 3, "either" (BIOVIA CTfile Formats 2020, V2000
+//   bond block).
+// - Ethane, CH3CH3, with one carbon made an R group is CH3R, a methyl on a group that could be
+//   anything: its formula, not a molecular weight (IUPAC Gold Book, "R group" / "substituent").
+
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+// (the All Charts pane's pictures: which cells each is made from, without drawing them)
+const charted = vi.hoisted((): { r1: number; c1: number; r2: number; c2: number }[] => []);
+vi.mock('../src/sheet/chart', async (load) => {
+  const real = await load<typeof import('../src/sheet/chart')>();
+  return {
+    ...real,
+    chartFromRange: (...a: Parameters<typeof real.chartFromRange>) => { charted.push({ ...a[1] }); return real.chartFromRange(...a); },
+    chartData: () => ({ series: [] }),
+  };
+});
+vi.mock('../src/render/chart-draw', async (load) => ({ ...(await load<object>()), chartCanvas: () => document.createElement('canvas') }));
+import { Doc } from '../src/model';
+import { radicalDotSpots } from '../src/render/radical-dots';
+import { askEnergy } from '../src/ui/energy-dialog';
+import { ENERGY_DEFAULTS, type EnergyData } from '../src/design/energy';
+import { Workbook } from '../src/sheet/workbook';
+import { ChartGallery } from '../src/ui/chart-gallery';
+import { askDiagram } from '../src/ui/diagram-dialog';
+import { newDiagram } from '../src/design/diagrams';
+import type { Contents } from '../src/model';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { addMolfile } from '../src/io/chem-formats';
+import { copyExtension } from '../src/workspace';
+import { expandInPlace, expandWithMolblock, inPlaceSmiles, labelSmiles } from '../src/chem/expand';
+
+beforeAll(() => {
+  const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+  dlg.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  dlg.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  dlg.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
+  window.requestAnimationFrame = () => 0;
+});
+
+afterEach(() => {
+  for (const el of document.querySelectorAll('dialog, .popup-menu')) el.remove();
+});
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+function chainEnd(): { doc: Doc; end: number } {
+  const doc = new Doc();
+  let end = 0;
+  doc.edit('Build', () => {
+    const a = doc.addAtom(100, 100);
+    const b = doc.addAtom(114, 100);
+    doc.addBond(a.id, b.id, 1);
+    end = b.id;
+  });
+  return { doc, end };
+}
+
+describe('radical dots', () => {
+  it('a triplet with one dot drawn by hand still shows its second electron', () => {
+    const { doc, end } = chainEnd();
+    doc.edit('Carbene', () => {
+      doc.updateAtom(end, { radical: 'triplet' });
+      doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: 114, y1: 94, x2: 114, y2: 94 });
+    });
+    const spots = radicalDotSpots(doc, doc.atoms.get(end)!, [], 10);
+    expect(spots).toHaveLength(1);
+    // (on another side than the hand-drawn dot above the atom)
+    expect(Math.hypot(spots[0].x - 114, spots[0].y - 94)).toBeGreaterThan(4);
+    // two dots drawn by hand show both electrons: none drawn
+    doc.edit('Dot', () => { doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: 120, y1: 100, x2: 120, y2: 100 }); });
+    expect(radicalDotSpots(doc, doc.atoms.get(end)!, [], 10)).toHaveLength(0);
+  });
+
+  it('a doublet with its dot drawn by hand gets no second dot', () => {
+    const { doc, end } = chainEnd();
+    doc.edit('Radical', () => {
+      doc.updateAtom(end, { radical: 'doublet' });
+      doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: 114, y1: 94, x2: 114, y2: 94 });
+    });
+    expect(radicalDotSpots(doc, doc.atoms.get(end)!, [], 10)).toHaveLength(0);
+  });
+});
+
+describe('Energy Diagram window', () => {
+  it('several energies pasted into the selected species box all stay, the first included', async () => {
+    const data: EnergyData = {
+      ...ENERGY_DEFAULTS, quantity: 'ΔH', unit: 'kcal/mol', w: 240, h: 160,
+      paths: [{ name: 'Conrotatory', color: '#000000', points: [
+        { label: 'cyclobutene', g: 0.0 }, { label: 'TS‡', g: 32.5 }, { label: '1,3-butadiene', g: -11.0 },
+      ] }],
+    };
+    const got = askEnergy(data, { w: 240, h: 160 });
+    await tick();
+    const d = document.querySelector<HTMLDialogElement>('dialog.energy-dialog')!;
+    const selE = d.querySelector<HTMLInputElement>('input[name=sel-energy]')!;
+    selE.focus();
+    expect(document.activeElement).toBe(selE);
+    expect(selE.value).toBe('0');
+    const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(paste, 'clipboardData', { value: { getData: () => '5\n40\n-12' } });
+    selE.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(true);
+    // the box shows the value pasted into it
+    expect(selE.value).toBe('5');
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    const out = (await got)!;
+    expect(out.paths[0].points.map((p) => p.g)).toEqual([5, 40, -12]);
+  });
+});
+
+describe('Insert ▸ All Charts', () => {
+  it('a large sparse selection draws its pictures from a bounded part of it', () => {
+    vi.useFakeTimers();
+    try {
+      const wb = new Workbook(['S']);
+      // A1 and ZZ100000 (row 99999, column 701)
+      wb.edit('fill', () => { wb.sheet.setInput(0, 0, '1'); wb.sheet.setInput(99999, 701, '2'); });
+      const view = { sheet: wb.sheet, wb, sel: { range: { r1: 0, c1: 0, r2: 99999, c2: 701 } } };
+      charted.length = 0;
+      const g = new ChartGallery(() => view as never, () => undefined);
+      g.toggle();
+      vi.runAllTimers();
+      expect(charted.length).toBeGreaterThan(0);
+      for (const r of charted) expect((r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1)).toBeLessThanOrEqual(100_000);
+      // (from the top left of the selection)
+      expect(charted.every((r) => r.r1 === 0 && r.c1 === 0)).toBe(true);
+      // a small selection is drawn whole
+      charted.length = 0;
+      view.sel.range = { r1: 0, c1: 0, r2: 9, c2: 3 };
+      wb.edit('fill', () => { wb.sheet.setInput(9, 3, '3'); });
+      g.refresh();
+      vi.runAllTimers();
+      expect(charted.length).toBeGreaterThan(0);
+      expect(charted.every((r) => r.r2 === 9 && r.c2 === 3)).toBe(true);
+      g.toggle();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('Diagram window: a Matrix shows four items', () => {
+  const chain = (): Contents => {
+    const d = new Doc();
+    d.edit('Chain', () => { d.addBond(d.addAtom(0, 0, 6).id, d.addAtom(14, 8, 6).id, 1); });
+    return d.contents();
+  };
+  function open(text: string, structures: Record<number, Contents>) {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    let saved: Record<string, unknown> | undefined;
+    let done = false;
+    const pending = askDiagram(newDiagram('matrix' as never, text), {
+      preview: () => '', scale: 1, structures,
+      structureHooks: { edit: async () => null, paste: async () => null as never, fromText: async () => ({ error: 'none' }), thumb: () => {} } as never,
+      onSaveStructures: (s) => { saved = s; },
+    });
+    void pending.then(() => { done = true; });
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.diagram-studio')!;
+    const row = (i: number) => dlg.querySelectorAll<HTMLElement>('.dg-row')[i];
+    const caret = (i: number, at: number) => {
+      const el = row(i);
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const t = walker.nextNode() ?? el;
+      const r = document.createRange();
+      r.setStart(t, at); r.collapse(true);
+      document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(r);
+    };
+    const key = (i: number, at: number, k: string) => {
+      caret(i, at);
+      row(i).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    };
+    const paste = (i: number, at: number, text: string) => {
+      caret(i, at);
+      const e = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(e, 'clipboardData', { value: { getData: () => text } });
+      row(i).dispatchEvent(e);
+    };
+    const submit = async () => { dlg.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true })); await tick(); return { done, saved }; };
+    const note = () => dlg.querySelector<HTMLElement>('.dg-struct-note')!;
+    const rows = () => [...dlg.querySelectorAll<HTMLElement>('.dg-row')].map((el) => el.textContent);
+    const drag = (from: number, to: number) => {
+      dlg.querySelectorAll<HTMLElement>('.dg-grip')[from].dispatchEvent(new Event('dragstart', { bubbles: true }));
+      dlg.querySelectorAll<HTMLElement>('.dg-card')[to].dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    };
+    return { key, paste, submit, note, rows, row, drag };
+  }
+  afterEach(() => document.body.replaceChildren());
+
+  it('Enter that would push the item holding a structure out of the four is refused', async () => {
+    const m = open('Alpha\nBeta\nGamma\nDelta', { 4: chain() });
+    m.key(0, 2, 'Enter');
+    expect(m.rows()).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta']);
+    expect(m.note().hidden).toBe(false);
+    const got = await m.submit();
+    expect(got.done).toBe(true);
+    expect(Object.keys(got.saved ?? {})).toEqual(['4']);
+  });
+
+  it('nor are lines pasted that would push it out', async () => {
+    const m = open('Alpha\nBeta\nGamma\nDelta', { 4: chain() });
+    m.paste(0, 5, '\nAlso');
+    expect(m.rows()).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta']);
+    const got = await m.submit();
+    expect(Object.keys(got.saved ?? {})).toEqual(['4']);
+  });
+
+  it('nor is the item holding a structure dragged out of the four', async () => {
+    const m = open('Alpha\nBeta\nGamma\nDelta\nEpsilon', { 4: chain() });
+    m.drag(3, 4);
+    expect(m.rows()).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']);
+    const got = await m.submit();
+    expect(Object.keys(got.saved ?? {})).toEqual(['4']);
+  });
+
+  it('an item pushed out by typing is not applied without its structure', async () => {
+    const m = open('Alpha\nBeta\nGamma\nDelta', { 4: chain() });
+    // (Enter at the start of the first item adds an empty item above it, which shows nothing yet)
+    m.key(0, 0, 'Enter');
+    expect(m.rows()).toEqual(['', 'Alpha', 'Beta', 'Gamma', 'Delta']);
+    // typing into it pushes Delta out of the four
+    const el = m.row(0);
+    el.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'New', bubbles: true, cancelable: true }));
+    expect(m.rows()[0]).toBe('New');
+    const got = await m.submit();
+    expect(got.done).toBe(false);
+    expect(m.note().hidden).toBe(false);
+  });
+});
+
+describe('Expand Label keeps the label\'s own isotope and radical', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let RDKit: any;
+  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+  const layout = (smi: string) => { const m = RDKit.get_mol(smi); m.set_new_coords(true); try { return m.get_molblock(); } finally { m.delete(); } };
+  function labelled(label: string, extra: Record<string, unknown>) {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const x = doc.edit('a', () => {
+      const c = doc.addAtom(0, 0), x = doc.addAtom(L, 0, 8, { label, ...extra });
+      doc.addBond(c.id, x.id);
+      return x.id;
+    });
+    const smi = labelSmiles(doc.atoms.get(x)!, 1)!;
+    const ids = doc.edit('Expand', () => expandWithMolblock(doc, x, layout('*' + smi)));
+    return { doc, ids };
+  }
+
+  it('an ¹⁸O OMe expands with its oxygen-18', () => {
+    const { doc, ids } = labelled('OMe', { isotope: 18 });
+    const atoms = ids.map((id) => doc.atoms.get(id)!);
+    expect(atoms.find((a) => a.z === 8)!.isotope).toBe(18);
+    expect(atoms.filter((a) => a.z === 6).every((a) => !a.isotope)).toBe(true);
+  });
+
+  it('a radical O label (the methoxyl radical) expands with its O a doublet radical', () => {
+    const { doc, ids } = labelled('O', { radical: 'doublet' });
+    expect(ids.map((id) => doc.atoms.get(id)!).find((a) => a.z === 8)!.radical).toBe('doublet');
+  });
+
+  it('a label drawn out in place keeps its own isotope: ¹⁵NMe between two carbons', () => {
+    const doc = new Doc();
+    const x = doc.edit('a', () => {
+      const c1 = doc.addAtom(-30, 0), c2 = doc.addAtom(30, 0), x = doc.addAtom(0, 20, 7, { label: 'NMe', isotope: 15, group: 'NC' });
+      doc.addBond(c1.id, x.id); doc.addBond(c2.id, x.id);
+      return x.id;
+    });
+    const smi = inPlaceSmiles(doc, doc.atoms.get(x)!)!;
+    doc.edit('Expand', () => expandInPlace(doc, x, layout(smi)));
+    expect(doc.atoms.get(x)!.z).toBe(7);
+    expect(doc.atoms.get(x)!.isotope).toBe(15);
+  });
+});
+
+describe('a molfile typed or pasted into a spreadsheet cell or a structure box', () => {
+  // 2-butene with its double bond's configuration unknown (bond stereo 3)
+  const butene = [
+    '', '  Example', '',
+    '  4  3  0  0  0  0  0  0  0  0999 V2000',
+    '   -1.2990   -0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '   -0.4330   -0.2500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    0.4330   -0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    1.2990   -0.2500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '  1  2  1  0', '  2  3  2  3', '  3  4  1  0',
+    'M  END', '',
+  ].join('\n');
+
+  it('is its own molfile, whose "either" double bond is drawn crossed', async () => {
+    const mod = await import('../src/chem/text-molfile') as Record<string, unknown>;
+    const own = mod.ownMolfile as ((t: string, mb: string | null) => boolean) | undefined;
+    expect(own).toBeTypeOf('function');
+    expect(own!(butene, butene)).toBe(true);
+    // (a SMILES's molfile, or one laid out flat from 3-D, is the engine's: not)
+    // (no source needed: the SMILES is only text that isn't a molfile)
+    expect(own!('CC=CC', butene)).toBe(false);
+    expect(own!(butene, butene.replace('Example', 'Flat'))).toBe(false);
+    const d = new Doc();
+    d.bulk(() => { addMolfile(d, butene, 0, 0, { fromFile: own!(butene, butene) }); });
+    expect([...d.bonds.values()].find((b) => b.order === 2)!.display).toBe('wavy');
+  });
+
+  it('is read as a file in every place text becomes a structure', () => {
+    const main = readFileSync('src/main.ts', 'utf8');
+    const body = (start: string) => { const i = main.indexOf(start); expect(i).toBeGreaterThan(0); return main.slice(i, main.indexOf('\n}\n', i)); };
+    // a spreadsheet cell, a diagram or table cell (textToStructure), From Name or SMILES
+    expect(body('async function textToStructure(')).toContain('fromFile: ownMolfile(text, mb)');
+    expect(main).toContain('fromFile: ownMolfile(name, mb)');
+    // and what draws a molfile on its own passes it on
+    expect(body('function molContents(')).toMatch(/addNamed\(\{ mb, attach, fromFile \}/);
+    expect(body('function addNamed(')).toMatch(/fromFile: true/);
+  });
+});
+
+describe('Save Workspace As: a copy of a sheet tab opened from a CSV file', () => {
+  it('is a workbook when it has more than one sheet, so no sheet is left out', () => {
+    const copy = copyExtension as (mode: string, name: string, macros: boolean, sheets?: number) => string;
+    expect(copy('sheet', 'Data.csv', false, 2)).toBe('xlsx');
+    expect(copy('sheet', 'Data.csv', true, 3)).toBe('xlsm');
+    expect(copy('sheet', 'Plates.sdf', false, 2)).toBe('xlsx');
+    // (one sheet stays the file it came from; a drawing's SD file is a drawing's)
+    expect(copy('sheet', 'Data.csv', false, 1)).toBe('csv');
+    expect(copy('drawing', 'Set.sdf', false, 2)).toBe('sdf');
+    const ws = readFileSync('src/workspace.ts', 'utf8');
+    const i = ws.indexOf('private async saveWorkspaceFiles(');
+    expect(ws.slice(i, ws.indexOf('\n  }\n', i))).toContain('copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1)');
+  });
+});
+
+describe('tied descriptors of a structure made generic', () => {
+  it('show its formula rather than keeping a molecular weight that is no longer its own', async () => {
+    const mod = await import('../src/ui/analysis-panel') as Record<string, unknown>;
+    const tied = mod.tiedDescriptorRuns as ((r: unknown, show: string[], adduct: string) => { text: string }[]) | undefined;
+    expect(tied).toBeTypeOf('function');
+    const text = (runs: { text: string }[]) => runs.map((x) => x.text).join('');
+    const generic = { formula: 'CH3R', exact: 0, mw: 0, charge: 0, smiles: '', props: {}, partial: true };
+    expect(text(tied!(generic, ['mw'], '[M+H]+'))).toBe('CH3R');
+    // (a whole structure shows what is asked for, as before: ethane, C2H6, 30.07 g/mol, PubChem CID 6324)
+    const ethane = { formula: 'C2H6', exact: 30.04695, mw: 30.069, charge: 0, smiles: 'CC', props: {} };
+    expect(text(tied!(ethane, ['mw'], '[M+H]+'))).toBe('Mol. Wt.: 30.07');
+    const main = readFileSync('src/main.ts', 'utf8');
+    const i = main.indexOf('async function refreshDescriptors(');
+    expect(main.slice(i, main.indexOf('\n}\n', i))).toContain('tiedDescriptorRuns(r, now.attach.show');
+  });
+});

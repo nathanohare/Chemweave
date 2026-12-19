@@ -530,10 +530,17 @@ const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(us
 
 const isDummy = (sym: string) => sym === '*' || sym === 'R' || sym === 'R#' || sym === 'A';
 
-/** The numbers an atom carries (its atom-atom map number, atom number and how it is shown) go to the atom that replaces it. */
+/**
+ * The numbers an atom carries (its atom-atom map number, atom number and how it is shown) go to the
+ * atom that replaces it, and so do a label's own isotope and radical, which are its first atom's
+ * (a ¹⁸O OMe, as a file reader keeps them beside the label's text), unless that atom has its own.
+ */
 function passNumbers(doc: Doc, from: Atom, to: number): void {
   if (to < 0) return;
+  const target = doc.atoms.get(to);
   const mine: Partial<Atom> = {
+    ...(from.isotope && !target?.isotope ? { isotope: from.isotope } : {}),
+    ...(from.radical && !target?.radical ? { radical: from.radical } : {}),
     ...(from.mapNo ? { mapNo: from.mapNo } : {}),
     ...(from.atomNumber !== undefined ? { atomNumber: from.atomNumber } : {}),
     ...(from.showNumber !== undefined ? { showNumber: from.showNumber } : {}),
@@ -870,7 +877,8 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   // where the molfile writer puts it (review F398)
   const outside = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   const site = labelChargeSite(raw, 0, a.charge ?? 0, -1, outside);
-  doc.updateAtom(a.id, { z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0), ...(o.iso ? { isotope: o.iso } : {}) });
+  // (the label's own isotope, its first atom's, stays when the molfile gives that atom none)
+  doc.updateAtom(a.id, { z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0), ...(o.iso ? { isotope: o.iso } : a.isotope ? { isotope: a.isotope } : {}) });
   // (the label's characters are gone: its bonds keep no attach character at its end; the other end's stays)
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;

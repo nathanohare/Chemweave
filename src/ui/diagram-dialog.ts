@@ -309,10 +309,12 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
      * coordinators #932, from #955).
      */
     const LOSES = 'That would lose a structure on Save. Remove the structure first.';
-    const loses = (rs: DiagramRow[], structs: (Contents | null | undefined)[]): boolean => {
-      // (by which structures are kept, not how many: a change that keeps one in place of another loses one too)
+    const UNSHOWN = 'An item with a structure isn\'t shown in this layout, so its structure would be lost. Move the item up, or remove its structure first.';
+    const loses = (rs: DiagramRow[], structs: (Contents | null | undefined)[], before: DiagramRow[] = rows, beforeStructs: (Contents | null | undefined)[] = rowStructs): boolean => {
+      // (by which structures are kept, not how many: a change that keeps one in place of another loses one too;
+      // `before`: the rows as they were, for a change already made to `rows`)
       const after = keptSet(rs, structs);
-      if ([...keptSet(rows, rowStructs)].every((st) => after.has(st))) return false;
+      if ([...keptSet(before, beforeStructs)].every((st) => after.has(st))) return false;
       setStructError(LOSES);
       return true;
     };
@@ -656,6 +658,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           if (dragFrom === null || dragFrom === i) return;
           const fromIdx = dragFrom;
           dragFrom = null;
+          const was = { rows: rows.slice(), structs: rowStructs.slice(), keys: rowKeys.slice() };
           const topLevel = minOf(rows.map((r) => r.level));
           if (!hier || rows[fromIdx].level <= topLevel) {
             if (!hier) {
@@ -692,6 +695,13 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
               rowStructs.splice(insertAt, 0, ...movedStructs);
               rowKeys.splice(insertAt, 0, ...movedKeys);
             }
+          }
+          // (an item with a structure moved out of the diagram, past a Matrix's four, stays where it
+          // was: its structure would be lost on Save)
+          if (loses(rows, rowStructs, was.rows, was.structs)) {
+            rows = was.rows; rowStructs = was.structs; rowKeys = was.keys;
+            showRows();
+            return;
           }
           edited();
           showRows();
@@ -909,7 +919,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const BOTH = 'Both items hold a structure, so they can\'t be joined. Remove one structure first.';
     const edited = (): void => {
       sample = false;
-      if (structNote.textContent === LOSES || structNote.textContent === BOTH) setStructError(null);
+      if (structNote.textContent === LOSES || structNote.textContent === BOTH || structNote.textContent === UNSHOWN) setStructError(null);
       later();
     };
 
@@ -929,9 +939,14 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           if (ln) rightRow = setRowLane(rightRow, ln);
         }
         const curStruct = rowStructs[i] ?? null;
+        const atStart = a === 0 && b === 0 && len > 0;
+        // (an item that pushes one with a structure out of the diagram, a Matrix's fifth item, isn't
+        // added: that structure would be lost on Save)
+        const nextStructs = [...rowStructs.slice(0, i), ...(atStart ? [null, curStruct] : [curStruct, null]), ...rowStructs.slice(i + 1)];
+        if (loses([...rows.slice(0, i), leftRow, rightRow, ...rows.slice(i + 1)], nextStructs)) return true;
         rows.splice(i, 1, leftRow, rightRow);
         const curKey = rowKeys[i];
-        if (a === 0 && b === 0 && len > 0) { rowStructs.splice(i, 1, null, curStruct); rowKeys.splice(i, 1, newKey(), curKey); }
+        if (atStart) { rowStructs.splice(i, 1, null, curStruct); rowKeys.splice(i, 1, newKey(), curKey); }
         else { rowStructs.splice(i, 1, curStruct, null); rowKeys.splice(i, 1, curKey, newKey()); }
         showRows({ i: i + 1, at: 0 });
         edited();
@@ -998,6 +1013,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (!/\r?\n/.test(t)) return;
       e.preventDefault();
       const [first, ...more] = t.split(/\r?\n/);
+      const was = rows[i];
       fields[i].insert(first);
       rows[i] = applyWordsToRow(rows[i], nameOfParts(fields[i].parts() as LabelPart[]), rows[i].level, layout);
       const hier = usesHierarchy(layout);
@@ -1006,6 +1022,14 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         .filter((l) => l.trim())
         .map((l) => rowsOf({ text: l, layout })[0])
         .map((r) => ({ ...r, level: hier ? base + r.level : 0 }));
+      // (lines that push an item with a structure out of the diagram, past a Matrix's four, aren't
+      // pasted: that structure would be lost on Save)
+      const before = rows.map((r, k) => (k === i ? was : r));
+      if (loses([...rows.slice(0, i + 1), ...added, ...rows.slice(i + 1)], [...rowStructs.slice(0, i + 1), ...added.map(() => null), ...rowStructs.slice(i + 1)], before, rowStructs)) {
+        rows[i] = was;
+        showRows({ i, at: 0 });
+        return;
+      }
       rows.splice(i + 1, 0, ...added);
       rowStructs.splice(i + 1, 0, ...added.map(() => null));
       rowKeys.splice(i + 1, 0, ...added.map(newKey));
@@ -1333,6 +1357,16 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       e.preventDefault();
       const out = data();
       if (!out.text.trim()) { fields[0]?.el.focus(); return; }
+      // (an item that holds a structure but that the diagram doesn't show, past a Matrix's four after
+      // typing or a change of layout, would lose its structure: nothing is applied until it is moved
+      // up or its structure removed)
+      const kept = keptSet(rows, rowStructs);
+      const lost = rowStructs.findIndex((st) => !!st?.atoms.length && !kept.has(st));
+      if (lost >= 0) {
+        setStructError(UNSHOWN);
+        fields[lost]?.el.focus();
+        return;
+      }
       lastLook = { layout: out.layout, colours: out.colours, accent: out.accent, rounded: out.rounded, shadow: out.shadow };
       o.onSaveStructures?.(currentStructures());
       d.close();
