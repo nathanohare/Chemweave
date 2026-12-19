@@ -131,7 +131,11 @@ export function assumedDeuteration(name: string, bracketed = false): { solvent: 
 export interface HeaderSolvent { solvent: string; written: string; plain: boolean; note: string | null }
 /** A part of a header as written: outer spaces, commas, colons and full stops off, and a bracket with no partner. */
 function tidy(part: string): string {
-  let t = part.trim().replace(/\s+/g, ' ').replace(/^[\s,;:.=]+|[\s,;:.=]+$/g, '');
+  let t = part.trim().replace(/\s+/g, ' ').replace(/^[\s,;:.=]+/, '');
+  // (the signs at the end taken off by a walk back, so a long run of them is read in linear time; outside review of PR #1290)
+  let end = t.length;
+  while (end > 0 && /[\s,;:.=]/.test(t[end - 1])) end--;
+  t = t.slice(0, end);
   if (t.startsWith('(') && !t.includes(')')) t = t.slice(1).trim();
   if (t.endsWith(')') && !t.includes('(')) t = t.slice(0, -1).trim();
   // (each pair of brackets around the whole, "((CD3)2SO)", is no part of the name; a formula's own, "(CD3)2SO", stays.

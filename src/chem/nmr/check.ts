@@ -268,7 +268,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")
   // (the δ of the heading, not one written again after a comma before a later shift of the same
   // list: "δH (400 MHz, CDCl3) 7.26 (s, 1H), δH 2.10 (s, 3H)")
-  if (delta >= 0 && !/,\s*$/.test(body.slice(0, delta))) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d{1,3}[a-z']*\s*\(\s*[-−]?\d+\.\d)/, '');
+  // (but a δ after the header's comma, "(101 MHz, CDCl3), δ 171, 60", is the heading: outside review of PR #1290)
+  if (delta >= 0 && (!/,\s*$/.test(body.slice(0, delta)) || /^[\s,]*$/.test(body.slice(0, delta)))) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d{1,3}[a-z']*\s*\(\s*[-−]?\d+\.\d)/, '');
   // ("ppm" between a shift and its brackets, as in "7.26 ppm (s, 1H)")
   body = body.replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
   // (a δC or δH written again later in the list before a label with its shift in brackets, "δC1
@@ -316,7 +317,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
 }
 /** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
  *  outside review of PR #1282), a comma, semicolon or line break, and a short label ("CH"). */
-const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23]?)?(?![A-Za-z\d{=(-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
+const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=(-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
 
 /**
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label

@@ -18,7 +18,7 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, reportHeader, withoutFrequencies, withoutHeadingNote, withoutReference, withoutReferences } from '../chem/nmr/frequency';
+import { bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences } from '../chem/nmr/frequency';
 import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -83,7 +83,9 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // (the rest only up to a reference kept outside the sample, "external reference (TMS, CDCl3)", "CDCl3 capillary": after
   // "TMS as internal standard in CDCl3" or "referenced to TMS in CDCl3" the solvent named is the sample's; cut before a
   // formula's brackets are read past, "CDCl3 (capillary)")
-  const rest = withoutReferences(lit < 0 ? t : t.slice(0, lit), true).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ');
+  // (each reference taken out only to the end of its own bracket, part or sentence, so the text after it is still read and
+  // a peak's bracket stays closed: withoutOutsideReferences; outside review of PR #1290)
+  const rest = withoutOutsideReferences(lit < 0 ? t : t.slice(0, lit)).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ');
   return preferredSolvent(where) ?? preferredSolvent(rest, false);
 }
 
@@ -135,11 +137,18 @@ const PROTIATED_NAME = /^(?:water|ethanol|EtOH|DMF|dimethylformamide|hexanes?|n-
 /** A part of a header as headerWritten reads it: no "in" before it, no reference after it, no amount in brackets after it
  *  ("CH3OH (0.5 mL)"), and the solvent in its brackets when what is before them names none ("sample (CHCl3)"). */
 function cleanPart(part: string): string {
-  let x = withoutReference(part.trim().replace(/^(?:in|using|with)\s+/i, '')).replace(/^[\s:.=]+|[\s:.=]+$/g, '');
+  let x = part.trim().replace(/^(?:in|using|with)\s+/i, '');
+  // (a reference after an amount in the trailing bracket, "CHCl3 (0.5 mL, ref. TMS)", is taken out of the bracket only, so
+  // it stays closed; a bracket that is all reference, "CDCl3 (capillary)", is the reference of what is before it; outside
+  // review of PR #1290)
+  const r = /^(.*?)\s{0,3}\(([^()]{1,60})\)$/.exec(x);
+  const inside = r && r[1] && referenceAt(r[1]) < 0 ? withoutReference(r[2]).trim() : '';
+  x = (inside && inside !== r![2].trim() ? `${r![1]} (${inside})` : withoutReference(x)).replace(/^[\s:.=]+|[\s:.=]+$/g, '');
   const b = /^(.*?)\s{0,3}\(([^()]{1,60})\)$/.exec(x);
   if (b && b[1]) {
-    // (the bracket read part by part, "sample (CHCl3, 0.5 mL)": its solvent, never its amount)
-    const inner = headerParts(b[2]).map((y) => y.trim()).filter(Boolean);
+    // (the bracket read part by part, "sample (CHCl3, 0.5 mL)": its solvent, never its amount; a locant's comma,
+    // "1,2-dichloroethane", is no part's end; outside review of PR #1290)
+    const inner = headerParts(b[2].replace(/(\d),(?=\d)/g, '$1\u0001')).map((y) => y.replace(/\u0001/g, ',').trim()).filter(Boolean);
     if (inner.every((y) => NUMBER_UNIT.test(y))) x = b[1].trim();
     else if (!solventLike(b[1].trim())) x = inner.find((y) => !NUMBER_UNIT.test(y) && solventLike(y)) ?? x;
   }

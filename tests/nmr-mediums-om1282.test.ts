@@ -201,3 +201,71 @@ describe('SI Project: a 2H header bracket with an amount in it captions its solv
     expect(siNmr.headerWritten('2H NMR (61 MHz, sample (CHCl3, 0.5 mL)) δ 7.26 (s)')).toBe('CHCl3');
   });
 });
+
+// The outside review of the fix (PR #1290): its findings, each a repair of the fix above. Residual 1H shifts from Fulmer et
+// al. Table 1: acetone-d6 2.05, DMSO-d6 2.50, CD3OD 3.31, CDCl3 7.26, HDO in D2O 4.79, and 1,2-dichloroethane 3.73 (in
+// CDCl3); 13C as above (ethyl acetate).
+describe('NMR readers: the outside review of the fix (PR #1290)', () => {
+  it('keeps a bracketed deuteration with a hyphen whole in the preamble, "[D6]-acetone" and "[D4]-methanol"', () => {
+    expect(reportSolvent('1H NMR, 400 MHz, [D6]-acetone, δ 2.05 (s)')?.solvent).toBe('acetone-d6');
+    expect(reportSolvent('1H NMR (400 MHz) [D4]-methanol δ 3.31 (s)')).toMatchObject({ solvent: 'CD3OD', written: '[D4]-methanol' });
+  });
+  it('reads "CDCl3 (capillary)" and "CDCl3 [capillary]" after the header as a reference, not the solvent', () => {
+    for (const t of ['1H NMR, 400 MHz, acetone, CDCl3 (capillary), δ 2.05 (s)', '1H NMR, 400 MHz, acetone, CDCl3 [capillary] δ 2.05 (s)']) {
+      expect([t, reportSolvent(t)?.solvent]).toEqual([t, 'acetone-d6']);
+      expect([t, siNmr.solventOf(t)]).toEqual([t, 'acetone-d6']);
+    }
+  });
+  it('stops at TMS when walking back from "capillary", and drops the linking word left before the cut', () => {
+    expect(withoutReference('CDCl3 with TMS capillary')).toBe('CDCl3');
+    expect(withoutReference('DMSO-d6 (TMS capillary)')).toBe('DMSO-d6');
+    expect(withoutReference('CDCl3 (TMS capillary)')).toBe('CDCl3');
+    expect(withoutReference('acetone with CDCl3 capillary')).toBe('acetone');
+    expect(withoutReference('acetone with CDCl3 in capillary')).toBe('acetone');
+    expect(reportSolvent('1H NMR (400 MHz, DMSO-d6 (TMS capillary)) δ 2.50 (s)')?.solvent).toBe('DMSO-d6');
+    expect(reportSolvent('1H NMR (400 MHz, CDCl3 with TMS capillary) δ 7.26 (s)')?.solvent).toBe('CDCl3');
+  });
+  it('takes a reference out of a later bracket only, so the solvent after it is read and a peak note stays closed', () => {
+    expect(siNmr.namedSolvent('1H NMR δ 7.26 (s, 1H, capillary) 2.50 (s, 3H) in DMSO-d6')?.name).toBe('DMSO-d6');
+    expect(siNmr.namedSolvent('1H NMR δ 4.79 (br s, exchanges in D2O, external lock) 7.26 (s)')).toBeNull();
+  });
+  it('reads a whole number with a bare C after a list of whole numbers, or with an assignment, as a shift', () => {
+    // (Fulmer et al. ethyl acetate rounded: 60 CH2, 21 CH3CO, 14 CH3, 171 CO)
+    for (const t of ['13C NMR (101 MHz, CDCl3) δ 60, 21, 14, 171 C', '13C NMR (101 MHz, CDCl3) δ 60, 21, 14, 171 C (C=O)']) {
+      expect([t, siShifts(t)]).toEqual([t, [60, 21, 14, 171]]);
+      expect([t, checkShifts(t)]).toEqual([t, [60, 21, 14, 171]]);
+    }
+  });
+  it('reads carbon labels written with Unicode subscripts, "CH₂", "CH₃", in the SI Project', () => {
+    expect(siShifts('13C NMR (101 MHz, CDCl₃) δ 60 CH₂, 21 CH₃, 14 C')).toEqual([60, 21, 14]);
+    expect(siShifts('13C NMR (CDCl₃, δ 60 CH₂, 171 C)')).toEqual([60, 171]);
+  });
+  it('reads a temperature with a bare C after a list as no shift: "14.19 CH3; 25 C", "…, 25.0 C"', () => {
+    const labelled = '13C NMR (101 MHz, CDCl3) δ 171.36 C, 60.49 CH2, 21.04 CH3, 14.19 CH3; 25 C';
+    expect(checkShifts(labelled)).toEqual(ETHYL_ACETATE);
+    expect(siShifts(labelled)).toEqual(ETHYL_ACETATE);
+    const decimal = '13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19, 25.0 C';
+    expect(checkShifts(decimal)).toEqual(ETHYL_ACETATE);
+    expect(siShifts(decimal)).toEqual(ETHYL_ACETATE);
+    expect(siShifts('13C NMR δ 7 (ArH), 2 (CH3) (400 MHz, CDCl3), 25.0 C')).toEqual([7, 2]);
+  });
+  it('reads a count of signals after a carbon list as no shift', () => {
+    expect(checkShifts('13C NMR (101 MHz, CDCl3) δ 171.36, 60.49, 21.04, 14.19; 4 signals')).toEqual(ETHYL_ACETATE);
+  });
+  it('reads a whole-number carbon list after ", δ", and one that starts "171 C, 60.49", in Check NMR Data', () => {
+    expect(checkShifts('13C NMR (101 MHz, CDCl3), δ 171, 60, 21, 14')).toEqual([171, 60, 21, 14]);
+    expect(checkShifts('13C NMR (101 MHz, CDCl3) δ 171 C, 60.49, 21.04, 14.19')).toEqual([171, 60.49, 21.04, 14.19]);
+  });
+  it('reads a long run of commas inside a bracket within a fixed budget', () => {
+    // (the trailing-sign trim of each part was quadratic: about 1.3 s for 30,000 commas, so over 10 s for 100,000)
+    const run = overBudget(() => {
+      reportSolvent(`1H NMR, (${','.repeat(100000)})X δ 7.26 (s)`);
+      reportSolvent(`1H NMR, (${','.repeat(100000)}X)X δ 7.26 (s)`);
+    }, { ms: 3000 });
+    expect(run.problems).toEqual([]);
+  }, 120_000);
+  it('captions a 2H header with a locant in its bracket, or a reference after an amount, by its solvent alone', () => {
+    expect(siNmr.headerWritten('2H NMR (61 MHz, sample (1,2-dichloroethane, 0.5 mL)) δ 3.73 (s)')).toBe('1,2-dichloroethane');
+    expect(siNmr.headerWritten('2H NMR (61 MHz, CHCl3 (0.5 mL, ref. TMS)) δ 7.26 (s)')).toBe('CHCl3');
+  });
+});
