@@ -372,6 +372,9 @@ describe('live link: the MCP server side', () => {
       expect(r.result.content[0].text).toMatch(/Note: .*1 atom with no place in the file \(no coordinates\) was left out/);
       // (and the open window is told, to say with the change)
       expect(JSON.parse(app.seen[app.seen.length - 1].body).notes.join(' ')).toMatch(/1 atom with no place in the file/);
+      // (each a sentence of its own without the file's path, which would use up the window's
+      // 300 characters before the note itself; outside review of #1285)
+      expect(JSON.parse(app.seen[app.seen.length - 1].body).notes).toEqual(['1 atom with no place in the file (no coordinates) was left out.']);
       const v = await answer({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'view_drawing', arguments: { path: from } } }, 'test') as Result;
       expect(v.result.content[0].text).toMatch(/Note: .*1 atom with no place in the file \(no coordinates\) was left out/);
     } finally {

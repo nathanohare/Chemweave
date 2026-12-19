@@ -136,6 +136,65 @@ describe('reaction SMILES and RXN files with flagged species (review of #1353)',
   });
 });
 
+describe('RXN species\' and groups numbered across the drawing (outside review of #1285)', () => {
+  /** (S)-alanine at (x, y) (as fix-f8a-chem.test.ts draws it), with a chiral flag if given, or its alpha carbon in a drawn and group; its atom ids. */
+  function alanineAt(d: Doc, x: number, y: number, flag?: 'Racemic' | 'Absolute', and?: number): number[] {
+    let ids: number[] = [];
+    d.bulk(() => {
+      const ca = d.addAtom(x, y, 6, and ? { enhStereo: { type: 'and', group: and } } : {}), me = d.addAtom(x - L * 0.87, y + L / 2), n = d.addAtom(x, y - L, 7), c = d.addAtom(x + L * 0.87, y + L / 2), o1 = d.addAtom(x + L * 1.73, y, 8), o2 = d.addAtom(x + L * 0.87, y + L * 1.5, 8);
+      d.addBond(ca.id, me.id, 1, 'hashWedge'); d.addBond(ca.id, n.id); d.addBond(ca.id, c.id); d.addBond(c.id, o1.id, 2); d.addBond(c.id, o2.id);
+      ids = [ca.id, me.id, n.id, c.id, o1.id, o2.id];
+      if (flag) addChiralFlag(d, ids, flag);
+    });
+    return ids;
+  }
+  /** Each and group's number in a species' molfile, as this program reads an RXN V3000 file it wrote back (BIOVIA CTfile Formats, V3000 MDLV30/STERACn). */
+  const andOf = (mb: string) => new Set((readMolfile(mb)?.atoms ?? []).flatMap((a) => (a.enh?.type === 'and' ? [a.enh.group ?? 1] : [])));
+
+  it('numbers a Rac flag\'s group in a species with a repeat group drawn out after the groups drawn on other species', () => {
+    const d = new Doc();
+    d.style = { ...ACS_1996 };
+    // species 1: CH3–[CH2–CH2]3–CH3 (n-octane, PubChem CID 356) beside a Rac-flagged alanine;
+    // species 2: an alanine whose centre is drawn in and group 1
+    const rac = alanineAt(d, 0, 0, 'Racemic');
+    let chain: number[] = [];
+    d.edit('d', () => {
+      const a = [0, 1, 2, 3].map((i) => d.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i < 3; i++) d.addBond(a[i].id, a[i + 1].id, 1);
+      chain = a.map((t) => t.id);
+      const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+      d.addShape(l);
+      d.addShape({ ...r, repeat: '3' });
+    });
+    const drawn = alanineAt(d, 0, 12 * L, undefined, 1);
+    const f1 = speciesMolfiles(d, new Set([...rac, ...chain]), '', { maps: true }).file.molblock;
+    const f2 = speciesMolfiles(d, new Set(drawn), '', { maps: true }).file.molblock;
+    expect(f1).toMatch(/MUL/);
+    const back = parseRxn(rxnBlockV3000({ reactants: [f1], agents: [], products: [f2] }))!;
+    const g1 = andOf(back.reactants[0]), g2 = andOf(back.products[0]);
+    // (no source needed: group numbers, not a chemistry answer) two racemates, two groups
+    expect(g1.size).toBe(1);
+    expect(g2).toEqual(new Set([1]));
+    expect(g1.has(1)).toBe(false);
+  });
+
+  it('gives an unflagged wedged structure beside an Abs one a group no other species writes', () => {
+    const d = new Doc();
+    d.style = { ...ACS_1996 };
+    // species 1 and 2: an Abs-flagged alanine beside an unflagged wedged one; species 3: a Rac-flagged alanine
+    const s1 = [...alanineAt(d, 0, 0, 'Absolute'), ...alanineAt(d, 4 * L, 0)];
+    const s2 = [...alanineAt(d, 0, 8 * L, 'Absolute'), ...alanineAt(d, 4 * L, 8 * L)];
+    const s3 = alanineAt(d, 0, 16 * L, 'Racemic');
+    const files = [s1, s2, s3].map((ids) => speciesMolfiles(d, new Set(ids), '', { maps: true }).file);
+    expect(files[0].v3000Because).toMatch(/with and without an Abs chiral flag/);
+    const back = parseRxn(rxnBlockV3000({ reactants: [files[0].molblock, files[1].molblock], agents: [], products: [files[2].molblock] }))!;
+    const groups = [...back.reactants, ...back.products].map(andOf);
+    // (no source needed: group numbers, not a chemistry answer) three racemic structures, three groups
+    for (const g of groups) expect(g.size).toBe(1);
+    expect(new Set(groups.map((g) => [...g][0])).size).toBe(3);
+  });
+});
+
 describe('Copy Reaction as RXN: each species as Save As MOL writes it', () => {
   it('keeps a dative bond as a coordination bond and R1, R2 as numbered R groups', () => {
     const d = new Doc();

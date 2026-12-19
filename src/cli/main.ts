@@ -179,7 +179,8 @@ async function info(inputs: string[], o: Opts): Promise<number> {
     if (!r.structures.length) process.stdout.write('  No structures.\n');
     r.structures.forEach((s, i) => {
       // (numbered as set_stereo counts structures: a salt grouped with its counterions names theirs too)
-      const head = r.structures.length > 1 ? `  Structure ${s.structure || i + 1}${s.includes ? ` (with ${s.includes.length === 1 ? 'structure' : 'structures'} ${s.includes.join(', ')})` : ''}\n` : '';
+      // (also for one entry that is a grouped salt, or not structure 1: the JSON says it, so the text does; outside review of #1285)
+      const head = r.structures.length > 1 || s.includes?.length || (s.structure && s.structure !== 1) ? `  Structure ${s.structure || i + 1}${s.includes ? ` (with ${s.includes.length === 1 ? 'structure' : 'structures'} ${s.includes.join(', ')})` : ''}\n` : '';
       if (s.error) { process.stdout.write(`${head}    ${s.error}\n`); return; }
       process.stdout.write(head + [
         `Formula: ${s.formula}${s.charge ? ` (charge ${s.charge > 0 ? '+' : ''}${s.charge})` : ''}`,

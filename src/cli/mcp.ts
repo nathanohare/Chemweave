@@ -260,8 +260,8 @@ const TOOLS: Tool[] = [
     async run(args) {
       // (what the reader left out, such as atoms with no coordinates, is said with the answer, and
       // in the open window with the change)
-      const { d, notes } = await recordAt(resolve(str(args, 'path')), args);
-      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true, ...(notes.length ? { notes } : {}) });
+      const { d, notes, windowNotes } = await recordAt(resolve(str(args, 'path')), args);
+      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true, ...(windowNotes.length ? { notes: windowNotes } : {}) });
       return [String(got.done ?? 'Done.'), ...notes.map((n) => `Note: ${n}`)].join('\n');
     },
   },

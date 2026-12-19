@@ -260,7 +260,7 @@ import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
 import { idText, labelClashes, parseIdStart, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
-import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
+import { arrowKind, moveItemShape, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
@@ -2776,8 +2776,8 @@ async function editEquationShape(id: number): Promise<void> {
 editor.onEquation = (id) => void editEquationShape(id);
 
 /** Select a pasted reaction: its structures with their bonds, its + signs and its arrows. */
-function selectPastedReaction(atoms: number[], captions: number[], arrows: number[]): void {
-  editor.sel = { atoms: new Set(atoms.filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(captions.filter((id) => doc.captions.has(id))), arrows: new Set(arrows.filter((id) => doc.arrows.has(id))), shapes: new Set() };
+function selectPastedReaction(atoms: number[], captions: number[], arrows: number[], shapes: number[] = []): void {
+  editor.sel = { atoms: new Set(atoms.filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(captions.filter((id) => doc.captions.has(id))), arrows: new Set(arrows.filter((id) => doc.arrows.has(id))), shapes: new Set(shapes.filter((id) => doc.shapes.has(id))) };
   for (const id of editor.sel.atoms) for (const b of doc.adj.get(id) ?? []) editor.sel.bonds.add(b);
   editor.changed();
 }
@@ -4704,6 +4704,12 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
  * Paste a reaction (reaction SMILES or an RXN file): its starting materials in a row with + signs,
  * an arrow with the agents over it, and its products, tidied by Clean Up Reaction.
  */
+/** Move pasted atoms and the repeat brackets drawn round them by (dx, dy), in the open edit: the brackets stay round the atoms they enclose. */
+function moveWithBrackets(atoms: number[], shapes: number[], dx: number, dy: number): void {
+  doc.moveAtoms(atoms, dx, dy);
+  for (const id of shapes) moveItemShape(doc, id, { x: dx, y: dy });
+}
+
 async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false): Promise<boolean> {
   let mols: { reactants: string[]; agents: string[]; products: string[] } | null = null;
   const rxnFile = isRxn(text);
@@ -4741,7 +4747,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   finishTyping();
   renderer.useStyle(doc);
   const bl = doc.style.bondLength, gap = bl * 1.2, lw = doc.style.lineWidth;
-  const made: number[] = [], arrows: number[] = [], caps: number[] = [];
+  const made: number[] = [], arrows: number[] = [], caps: number[] = [], brackets: number[] = [];
   // (with the atoms' labels, so HO at the end of one structure doesn't run into the next)
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
   const stepBefore = doc.topStep;
@@ -4781,10 +4787,14 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     doc.edit('Paste Reaction', () => {
       let x = 0;
       const place = (mb: string, at: number, y = 0) => {
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext() });
+        // (a species' repeat brackets move with its atoms: a repeat group is the atoms its brackets
+        // enclose, so brackets left where the file had them would make the chain shorter; outside review of #1285)
+        const own: number[] = [];
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext(), shapes: own });
         const b = boxOf(ids);
-        doc.moveAtoms(ids, at - b.x1, y - (b.y1 + b.y2) / 2);
+        moveWithBrackets(ids, own, at - b.x1, y - (b.y1 + b.y2) / 2);
         made.push(...ids);
+        brackets.push(...own);
         return b.x2 - b.x1;
       };
       const plus = (at: number) => {
@@ -4802,10 +4812,12 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       const tail = x;
       let ax = tail + gap * 0.5;
       for (const mb of mols!.agents) {
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext() });
+        const own: number[] = [];
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext(), shapes: own });
         const b = boxOf(ids);
-        doc.moveAtoms(ids, ax - b.x1, -bl * 0.6 - b.y2);
+        moveWithBrackets(ids, own, ax - b.x1, -bl * 0.6 - b.y2);
         made.push(...ids);
+        brackets.push(...own);
         ax += b.x2 - b.x1 + gap * 0.5;
       }
       const head = Math.max(tail + bl * 3, ax + gap * 0.5 - gap * 0.5 + gap * 0.5);
@@ -4817,10 +4829,10 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       });
       // the whole reaction where pasting goes
       const dx = c.x - x / 2, dy = c.y;
-      doc.moveAtoms(made, dx, dy);
+      moveWithBrackets(made, brackets, dx, dy);
       for (const id of arrows) { const a = doc.arrows.get(id)!; doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
       for (const id of caps) { const k = doc.captions.get(id)!; doc.updateCaption(id, { x: k.x + dx, y: k.y + dy }); }
-      editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set() };
+      editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set(brackets) };
       // tidied and moved clear of what is there, in the same undo step
       editor.cleanUpReaction();
       editor.placeClear(placingPage());
@@ -4832,7 +4844,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     if (note) flash(note, told.length ? 8000 : 6000);
     // the whole reaction stays selected, its arrow and + signs too, so keeping it on the page and
     // dragging it move all of it (review F020)
-    selectPastedReaction(made, caps, arrows);
+    selectPastedReaction(made, caps, arrows, brackets);
     // (a notice from the page-edge check joins the note: the later flash would replace it, so one message says both)
     const room = await keepPasteInsideTold();
     if (room) flash(note ? `${note} ${room}` : room, 8000);

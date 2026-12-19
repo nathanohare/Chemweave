@@ -29,3 +29,33 @@ describe('structure numbers with grouped counterions', () => {
     expect([...structureSets(doc)[got[1].structure - 1]].sort()).toEqual([...eth].sort());
   }, 120_000);
 });
+
+describe('chemweave info with one grouped salt (outside review of #1285)', () => {
+  it('heads the one entry with its number and the counterions it holds, as the JSON says', async () => {
+    const { run } = await import('../src/cli/main');
+    const { writeDrawing } = await import('../src/cli/ops');
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { vi } = await import('vitest');
+    // Na+ and Cl- grouped (Format ▸ Group), sodium chloride (PubChem CID 5234), and nothing else
+    const doc = new Doc();
+    doc.bulk(() => {
+      const na = doc.addAtom(0, 0, 11, { charge: 1 }), cl = doc.addAtom(40, 0, 17, { charge: -1 });
+      doc.updateAtom(na.id, { grp: 1 }); doc.updateAtom(cl.id, { grp: 1 });
+    });
+    const got = await structures(doc);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ structure: 1, includes: [2] });
+    const dir = mkdtempSync(join(tmpdir(), 'cw-salt-'));
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const file = join(dir, 'salt.cdxml');
+      const w = await writeDrawing({ name: 'salt', doc }, 'cdxml');
+      writeFileSync(file, w.data as string);
+      expect(await run(['info', file])).toBe(0);
+      expect(out.mock.calls.map((c) => String(c[0])).join('')).toContain('Structure 1 (with structure 2)');
+    } finally { out.mockRestore(); err.mockRestore(); rmSync(dir, { recursive: true, force: true }); }
+  }, 120_000);
+});

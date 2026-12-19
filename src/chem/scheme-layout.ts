@@ -18,6 +18,7 @@ import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../styl
 import type { ArrowTextSide, Caption } from '../model';
 import { isNumberedList } from './step-list';
 import { SINGLE } from '../text/layout';
+import { repeatGroups } from './polymer';
 
 export { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance };
 
@@ -656,11 +657,22 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
     const find = itemFinder(items);
     // (a locked figure's structures, text and arrows stay where they are, whatever the plan makes of the rest)
     const locked = figureHeld(doc).locked;
+    // (a structure's repeat brackets move with it: a repeat group is the atoms its brackets enclose,
+    // so brackets left behind would leave the group with fewer atoms, or none; outside review of #1285)
+    const groups = [...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat) ? repeatGroups(doc) : [];
+    const movedBrackets = new Set<number>();
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
       if (it.atoms.some((id) => locked.atoms.has(id)) || (it.caption !== undefined && locked.captions.has(it.caption)) || (it.shape !== undefined && doc.shapes.get(it.shape)?.locked)) continue;
+      if (it.atoms.length && groups.length) {
+        const mine = new Set(it.atoms);
+        for (const g of groups) {
+          if (!g.inner.length || !g.inner.every((id) => mine.has(id))) continue;
+          for (const sh of new Set([g.label, g.other])) if (!movedBrackets.has(sh.id) && !sh.locked) { movedBrackets.add(sh.id); moveItemShape(doc, sh.id, d, mine); }
+        }
+      }
       if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
