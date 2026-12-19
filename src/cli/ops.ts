@@ -801,6 +801,14 @@ export interface StructureInfo {
   inchi: string | null;
   inchiKey: string | null;
   atoms: number;
+  /**
+   * Its number as set_stereo's "structure" and describe_objects count the drawing's structures
+   * (each connected set of atoms, from 1). A salt listed as one entry, its counterions grouped with
+   * it (Format ▸ Group), has the number of the structure that starts it; `includes` gives the others'.
+   */
+  structure: number;
+  /** The numbers of the other structures counted in this entry (grouped counterions, a record's other parts). */
+  includes?: number[];
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
@@ -861,7 +869,15 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
-  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, structureSets(doc));
+  // (a grouped salt is one entry here but several structures there: each entry says their numbers)
+  const numbered = structureSets(doc);
+  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, numbered);
+  const numberOf = new Map<number, number>();
+  numbered.forEach((f, k) => { for (const id of f) numberOf.set(id, k + 1); });
+  const numbersIn = (ids: Set<number>): Pick<StructureInfo, 'structure' | 'includes'> => {
+    const nums = [...new Set([...ids].map((id) => numberOf.get(id)).filter((n): n is number => n !== undefined))].sort((a, b) => a - b);
+    return { structure: nums[0] ?? 0, ...(nums.length > 1 ? { includes: nums.slice(1) } : {}) };
+  };
   const out: StructureInfo[] = [];
   const groups = repeatGroups(doc);
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
@@ -895,7 +911,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const moved = new Map<number, [number, number]>();
     for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
     const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
-    const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
+    const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: ex.unknownLabels };
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given

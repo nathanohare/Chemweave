@@ -178,7 +178,8 @@ async function info(inputs: string[], o: Opts): Promise<number> {
     process.stdout.write(`${r.input}${r.name !== r.input ? ` (${r.name})` : ''}\n`);
     if (!r.structures.length) process.stdout.write('  No structures.\n');
     r.structures.forEach((s, i) => {
-      const head = r.structures.length > 1 ? `  Structure ${i + 1}\n` : '';
+      // (numbered as set_stereo counts structures: a salt grouped with its counterions names theirs too)
+      const head = r.structures.length > 1 ? `  Structure ${s.structure || i + 1}${s.includes ? ` (with ${s.includes.length === 1 ? 'structure' : 'structures'} ${s.includes.join(', ')})` : ''}\n` : '';
       if (s.error) { process.stdout.write(`${head}    ${s.error}\n`); return; }
       process.stdout.write(head + [
         `Formula: ${s.formula}${s.charge ? ` (charge ${s.charge > 0 ? '+' : ''}${s.charge})` : ''}`,

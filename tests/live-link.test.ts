@@ -351,6 +351,29 @@ describe('live link: the MCP server side', () => {
       delete process.env.CHEMWEAVE_LIVE_FILE;
     }
   }, 120_000);
+  it('says what a file left out when it adds the file to the open window, and when it shows it', async () => {
+    // ethanol's three heavy atoms (PubChem CID 702), the oxygen with no place in the file (CML's x2 and y2 are optional)
+    const dir = mkdtempSync(join(tmpdir(), 'cw-addfile-'));
+    const from = join(dir, 'partial.cml');
+    writeFileSync(from, `<?xml version="1.0"?><cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray>
+      <atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1.5" y2="0"/><atom id="a3" elementType="O"/>
+      </atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/><bond atomRefs2="a2 a3" order="1"/></bondArray></molecule></cml>`);
+    const app = await fakeApp(() => [200, { done: 'Added the drawing in "Canvas 1".' }]);
+    process.env.CHEMWEAVE_LIVE_FILE = app.file;
+    type Result = { result: { content: { type: string; text?: string }[]; isError?: boolean } };
+    try {
+      await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code', version: '2' } } }, 'test');
+      const r = await answer({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'app_add_file', arguments: { path: from, replace: true } } }, 'test') as Result;
+      expect(r.result.isError).toBeUndefined();
+      expect(r.result.content[0].text).toContain('Added the drawing');
+      expect(r.result.content[0].text).toMatch(/1 atom with no place in the file \(no coordinates\) was left out/);
+      const v = await answer({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'view_drawing', arguments: { path: from } } }, 'test') as Result;
+      expect(v.result.content[0].text).toMatch(/1 atom with no place in the file \(no coordinates\) was left out/);
+    } finally {
+      delete process.env.CHEMWEAVE_LIVE_FILE;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
   it('reads the drawing in a tab with the server\'s own reader, with a picture of it', async () => {
     // benzene, C6H6: PubChem CID 241 gives the formula C6H6 and the InChIKey UHOVQNZJYSORNB-UHFFFAOYSA-N
     const w = await writeDrawing(await drawingOfMany([{ text: 'c1ccccc1' }]), 'cdxml');
