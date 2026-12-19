@@ -50,10 +50,11 @@ import { addMolfile } from '../src/io/chem-formats';
 import { copyExtension, valuesFileLoses } from '../src/workspace';
 import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import { INSERT_CHART_CELLS } from '../src/sheet/chart';
+import { chartSvg, PIE_LEGEND_MAX } from '../src/render/chart-draw';
 import { chiralPrefs } from '../src/chem/chiral-flag';
 import { bookFromText, molblockContents, readSdf } from '../src/io/sheet-files';
 import { toMolfile } from '../src/chem/molfile';
-import { expandInPlace, expandWithMolblock, inPlaceSmiles, labelSmiles } from '../src/chem/expand';
+import { expandInPlace, expandWithMolblock, inPlaceSmiles, labelSmiles, oneBondSmiles } from '../src/chem/expand';
 
 beforeAll(() => {
   const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
@@ -116,7 +117,8 @@ describe('Energy Diagram window', () => {
         { label: 'cyclobutene', g: 0.0 }, { label: 'TS‡', g: 32.5 }, { label: '1,3-butadiene', g: -11.0 },
       ] }],
     };
-    const got = askEnergy(data, { w: 240, h: 160 });
+    // (with a layout, as the app opens it: the paste then lays out structures, which reads the boxes at once)
+    const got = askEnergy(data, { w: 240, h: 160 }, undefined, async () => null);
     await tick();
     const d = document.querySelector<HTMLDialogElement>('dialog.energy-dialog')!;
     const selE = d.querySelector<HTMLInputElement>('input[name=sel-energy]')!;
@@ -191,11 +193,65 @@ describe('Insert ▸ a chart of a large sparse selection', () => {
     expect(flashes.some((m) => /too large to chart/.test(m))).toBe(true);
   });
 
+  it('counts a property column as filled (its values come from the column, not its cells)', () => {
+    // A1:A100000 numbers, a property column C (=A2*2) and ZZ empty
+    const { wb, ui, flashes } = charts((s) => {
+      s.setInput(0, 0, 'n'); s.setInput(0, 2, 'twice'); s.setInput(0, 701, 'z');
+      for (const r of [1, 99999]) s.setInput(r, 0, String(r));
+      s.setColDef(2, { formula: '=A2*2', firstRow: 1 });
+    }, { r1: 0, c1: 0, r2: 99999, c2: 701 });
+    ui.insert('column');
+    expect(flashes.filter((m) => /too large/.test(m))).toEqual([]);
+    expect(wb.sheet.charts[0].series.map((x) => x.y)).toEqual(['=S!$A$2:$A$100000', '=S!$C$2:$C$100000']);
+  });
+
+  it('does not count a column with formatting alone as filled', () => {
+    const { wb, ui } = charts((s) => {
+      s.setInput(0, 0, '1'); s.setInput(99999, 701, '2');
+      s.patchStyle({ r1: 5, c1: 3, r2: 5, c2: 3 }, { bold: true });
+    }, { r1: 0, c1: 0, r2: 99999, c2: 701 });
+    ui.insert('column');
+    expect(wb.sheet.charts[0].series.map((x) => x.y)).toEqual(['=S!$A$1:$A$100000', '=S!$ZZ$1:$ZZ$100000']);
+  });
+
+  it('a pie charts the first filled column, not an empty first one', () => {
+    // (column A empty, B filled, and a number in ZZ1 so the selection is still over the cap)
+    const { wb, ui, flashes } = charts((s) => { s.setInput(0, 1, '1'); s.setInput(99999, 1, '2'); s.setInput(0, 701, '3'); }, { r1: 0, c1: 0, r2: 99999, c2: 701 });
+    ui.insert('pie');
+    expect(flashes.filter((m) => /too large/.test(m))).toEqual([]);
+    expect(wb.sheet.charts[0].series.map((x) => x.y)).toEqual(['=S!$B$1:$B$100000']);
+  });
+
+  it('a chart left with one series is titled from its header, as one made with one', () => {
+    // a header row out to ZZ; only column C holds numbers
+    const { wb, ui } = charts((s) => {
+      s.setInput(0, 0, 'a'); s.setInput(0, 2, 'yield'); s.setInput(0, 701, 'z');
+      s.setInput(1, 2, '5'); s.setInput(99999, 2, '7');
+    }, { r1: 0, c1: 0, r2: 99999, c2: 701 });
+    ui.insert('column');
+    const c = wb.sheet.charts[0];
+    expect(c.series.map((x) => x.y)).toEqual(['=S!$C$2:$C$100000']);
+    expect(c.title).toBe('yield');
+    expect(c.legend).toBe('none');
+  });
+
   it('a small selection is charted whole, its empty columns too, as before', () => {
     const { wb, ui } = charts((s) => { s.setInput(0, 0, '1'); s.setInput(9, 2, '3'); }, { r1: 0, c1: 0, r2: 9, c2: 2 });
     ui.insert('column');
     expect(wb.sheet.charts[0].series).toHaveLength(3);
   });
+});
+
+describe('a pie chart of a few hundred thousand rows', () => {
+  it('draws, its legend listing no more entries than could be seen', () => {
+    const n = 300_000;
+    const cats = Array.from({ length: n }, (_, i) => `c${i}`);
+    const ys = Array.from({ length: n }, () => 1);
+    const chart = { id: 1, kind: 'pie', series: [{ y: '=S!$A$1:$A$300000' }], x: { grid: false }, y: { grid: false }, legend: 'right', at: { row: 0, col: 2, dx: 0, dy: 0 }, w: 480, h: 290 } as const;
+    const svg = chartSvg(chart as never, [{ name: 'S', xs: [], cats, ys, color: '#4472c4', index: 0 }]);
+    expect(svg).toContain('<svg');
+    expect(svg).not.toContain(`>c${PIE_LEGEND_MAX}<`);
+  }, 60000);
 });
 
 describe('Diagram window: a Matrix shows four items', () => {
@@ -283,6 +339,11 @@ describe('Diagram window: a Matrix shows four items', () => {
     const got = await m.submit();
     expect(got.done).toBe(false);
     expect(m.note().hidden).toBe(false);
+    // (the note says it may be a sub-item too, and the item pushed out keeps its Structure button,
+    // so its structure can be removed as the note says)
+    expect(m.note().textContent).toMatch(/outdent/);
+    const card = m.row(4).closest('.dg-card')!;
+    expect(card.querySelector('.dg-struct-btn.has-struct')).not.toBeNull();
   });
 });
 
@@ -348,6 +409,23 @@ describe('Expand Label keeps the label\'s own isotope and radical', () => {
     expect(doc.atoms.get(x)!.z).toBe(7);
     expect(doc.atoms.get(x)!.isotope ?? 0).toBe(0);
     expect(doc.atoms.get(x)!.radical).toBeUndefined();
+  });
+
+  it('a ¹³C CH3CH2 joined at its CH2 is left as it is, not drawn with the ¹³C on the CH2', () => {
+    // (the ¹³C is the label's first atom's, the CH3's, as Save writes it: carbon-13, IUPAC, Isotopic
+    // compositions of the elements; the attach character 4 is the second C)
+    const drawn = (extra: Record<string, unknown>, attach: number) => {
+      const doc = new Doc();
+      let x = 0;
+      doc.edit('a', () => { const c = doc.addAtom(0, 0), l = doc.addAtom(30, 0, 6, { label: 'CH3CH2', ...extra }); doc.addBond(c.id, l.id, 1, 'solid', { endAttach: attach }); x = l.id; });
+      return oneBondSmiles(doc, doc.atoms.get(x)!);
+    };
+    // (without a mark it is drawn out from its CH2)
+    expect(drawn({}, 4)).toBe('[CH2][CH3]');
+    expect(drawn({ isotope: 13 }, 4)).toBeNull();
+    expect(drawn({ radical: 'doublet' }, 4)).toBeNull();
+    // (joined at its first atom it is drawn out with its ¹³C there, as before)
+    expect(drawn({ isotope: 13 }, 1)).toBeTruthy();
   });
 
   it('a label drawn out in place keeps its own isotope: ¹⁵NMe between two carbons', () => {
@@ -427,13 +505,46 @@ describe('a molfile typed or pasted into a spreadsheet cell or a structure box',
     expect(flags(d.contents())).toEqual([]);
   });
 
+  it('laid out flat from 3-D is still read as the file it is, its "either" double bond drawn crossed', async () => {
+    // 2-butene with z coordinates and its double bond's configuration unknown (bond stereo 3)
+    const butene3d = [
+      '', '  Example', '',
+      '  4  3  0  0  0  0  0  0  0  0999 V2000',
+      '   -1.2990   -0.7500    0.3000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '   -0.4330   -0.2500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    0.4330   -0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    1.2990   -0.2500   -0.3000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '  1  2  1  0', '  2  3  2  3', '  3  4  1  0',
+      'M  END', '',
+    ].join('\n');
+    // (laid out flat: the same bonds, the z coordinates gone, as the engine gives it back)
+    const flat = butene3d.replace('    0.3000 C', '    0.0000 C').replace('   -0.3000 C', '    0.0000 C').replace('  Example', '  Flat');
+    const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
+    const body = (start: string) => { const i = main.indexOf(start); expect(i).toBeGreaterThan(0); return main.slice(i, main.indexOf('\n}\n', i) + 2); };
+    const ts = (await import('typescript')).default;
+    const src = body('function addNamed(') + body('async function textToStructure(');
+    const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const { molfileOrSmiles, ownMolfile } = await import('../src/chem/text-molfile');
+    const { queryNotes, queryNoteText } = await import('../src/io/chem-formats');
+    const deps: Record<string, unknown> = {
+      doc: new Doc(), Doc, addMolfile, queryNotes, queryNoteText, molfileOrSmiles,
+      chem: { ready: true, smilesToMol: async () => null },
+      is3D: (mb: string) => mb === butene3d, flatten3D: async () => ({ molblock: flat, failed: false }), flattenNote: () => '',
+      cxLeftOutNote: () => null, ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
+    };
+    const textToStructure = new Function(...Object.keys(deps), `${js}; return textToStructure;`)(...Object.values(deps)) as (t: string, st: unknown) => Promise<{ contents: Contents } | { error: string }>;
+    const got = await textToStructure(butene3d, new Doc().style);
+    expect('error' in got).toBe(false);
+    expect((got as { contents: Contents }).contents.bonds.find((b) => b.order === 2)!.display).toBe('wavy');
+  });
+
   // (main.ts, where these places are, can't be loaded in a test: it starts the whole app. What each
   // passes on is checked here; ownMolfile and addMolfile's reading are checked by behaviour above.)
   it('is read as a file in every place text becomes a structure', () => {
     const main = readFileSync('src/main.ts', 'utf8');
     const body = (start: string) => { const i = main.indexOf(start); expect(i).toBeGreaterThan(0); return main.slice(i, main.indexOf('\n}\n', i)); };
     // a spreadsheet cell, a diagram or table cell (textToStructure), From Name or SMILES
-    expect(body('async function textToStructure(')).toContain('fromFile: ownMolfile(text, mb)');
+    expect(body('async function textToStructure(')).toContain('fromFile: own }');
     expect(main).toContain('fromFile: ownMolfile(name, mb)');
     // and what draws a molfile on its own passes it on
     expect(body('function molContents(')).toMatch(/addNamed\(\{ mb, attach, fromFile \}/);
@@ -477,6 +588,10 @@ describe('Save Workspace As: what a one-sheet CSV or SD file leaves out', () => 
     ].join('\n'), 'S').book;
     expect(valuesFileLoses(sd.sheet, 'sdf')).toBe(false);
     expect(valuesFileLoses(sd.sheet, 'csv')).toBe(true);
+    // (but one with structures in a second column, which the SD file would keep only as SMILES, does not)
+    const [k, c] = [...sd.sheet.cells].find(([, x]) => x.structure)!;
+    sd.edit('Draw', () => { sd.sheet.setStructure(Math.floor(k / 16384), (k % 16384) + 3, c.structure!.contents); });
+    expect(valuesFileLoses(sd.sheet, 'sdf')).toBe(true);
   });
 });
 
@@ -488,6 +603,8 @@ describe('tied descriptors of a structure made generic', () => {
     const text = (runs: { text: string }[]) => runs.map((x) => x.text).join('');
     const generic = { formula: 'CH3R', exact: 0, mw: 0, charge: 0, smiles: '', props: {}, partial: true };
     expect(text(tied!(generic, ['mw'], '[M+H]+'))).toBe('CH3R');
+    // (but a box set to show nothing shows nothing, not the formula)
+    expect(text(tied!(generic, [], '[M+H]+')).trim()).toBe('');
     // (a whole structure shows what is asked for, as before: ethane, C2H6, 30.07 g/mol, PubChem CID 6324)
     const ethane = { formula: 'C2H6', exact: 30.04695, mw: 30.069, charge: 0, smiles: 'CC', props: {} };
     expect(text(tied!(ethane, ['mw'], '[M+H]+'))).toBe('Mol. Wt.: 30.07');

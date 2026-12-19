@@ -141,9 +141,10 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return read;
   const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id));
   if (k === null || k === 0) return read;
-  // A contracted label, or one with its own charge (which the writer keeps on its first atom), joined
-  // at a later atom can't be drawn out from there here: left as it is, not drawn joined wrongly
-  if (a.group || a.charge) return null;
+  // A contracted label, or one with its own charge, isotope or radical (which the writer keeps on its
+  // first atom), joined at a later atom can't be drawn out from there here: left as it is, not drawn
+  // joined wrongly or with its mark moved to the joining atom (a ¹³C CH3CH2 joined at its CH2)
+  if (a.group || a.charge || a.isotope || a.radical) return null;
   const lg = labelGraph(a.label, own);
   if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
   // (the label's graph with atom k first, so its SMILES starts there)

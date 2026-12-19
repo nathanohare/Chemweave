@@ -2019,10 +2019,12 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
     if (p.kind === 'text') {
       let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      // (the pasted text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+      const own = ownMolfile(p.text, mb);
       // (as From Name or SMILES: a 3-D molfile laid out flat, and the note said above the window)
       const notes = [];
       if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
-      const c = mb ? molContents(mb, [], style(), ownMolfile(p.text, mb)) : null;
+      const c = mb ? molContents(mb, [], style(), own) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
       if (note) notes.push(note);
       if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
@@ -2043,11 +2045,13 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
       return null;
     })).catch(() => null);
     if (engineError) return { error: engineError };
+    // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+    const own = ownMolfile(text, mb);
     // (a pasted molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
     const notes = [];
     if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
     if (mb) {
-      const c = molContents(mb, [], style(), ownMolfile(text, mb));
+      const c = molContents(mb, [], style(), own);
       const note = cxLeftOutNote(text);
       if (note) notes.push(note);
       // (said above the Energy Diagram or Diagram window, never under its backdrop)
@@ -11035,10 +11039,12 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   if (!chem.ready) return { error: engineDownText() };
   let got: { mb: string; attach: number[]; warnings: string[]; fromFile?: boolean } | null = null;
   let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s));
+  // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+  const own = ownMolfile(text, mb);
   // (a molfile typed or pasted in whose stereo is given only by 3-D coordinates is laid out flat with it kept)
   const flatNotes: string[] = [];
   if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) flatNotes.push(flattenNote(1)); }
-  if (mb) { const note = cxLeftOutNote(text); got = { mb, attach: [], warnings: note ? [...flatNotes, note] : flatNotes, fromFile: ownMolfile(text, mb) }; }
+  if (mb) { const note = cxLeftOutNote(text); got = { mb, attach: [], warnings: note ? [...flatNotes, note] : flatNotes, fromFile: own }; }
   else if (smilesOnly) return { error: `"${t}" isn't SMILES.` };
   else {
     const named = await nameToMolfile(t);

@@ -309,7 +309,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
      * coordinators #932, from #955).
      */
     const LOSES = 'That would lose a structure on Save. Remove the structure first.';
-    const UNSHOWN = 'An item with a structure isn\'t shown in this layout, so its structure would be lost. Move the item up, or remove its structure first.';
+    const UNSHOWN = 'An item with a structure isn\'t shown in this layout, or is a sub-item, which keeps none, so its structure would be lost. Move the item up or outdent it, or remove its structure first.';
     const loses = (rs: DiagramRow[], structs: (Contents | null | undefined)[], before: DiagramRow[] = rows, beforeStructs: (Contents | null | undefined)[] = rowStructs): boolean => {
       // (by which structures are kept, not how many: a change that keeps one in place of another loses one too;
       // `before`: the rows as they were, for a change already made to `rows`)
@@ -881,7 +881,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         });
 
         card.append(f.el);
-        if (withStructs && validStructLines.has(i + 1)) card.append(buildStructButton(i));
+        // (and on an item that holds a structure the layout doesn't show, so it can be removed there)
+        if (withStructs && (validStructLines.has(i + 1) || !!rowStructs[i]?.atoms.length)) card.append(buildStructButton(i));
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';

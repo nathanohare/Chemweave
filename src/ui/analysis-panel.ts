@@ -719,7 +719,8 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
  */
 export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null): TextRun[] {
   const runs = descriptorRuns(r, show, adductText, prefs, bench, name);
-  return r.partial && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
+  // (only when something is chosen to show: a box set to show nothing stays empty)
+  return r.partial && show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
 }
 
 /** A repeat group's unit, as the chemistry engine weighed it. */

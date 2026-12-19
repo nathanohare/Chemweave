@@ -12,6 +12,7 @@ import { Doc, keepOnPage, type PageSetup } from './model';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
 import { Workbook, type Sheet } from './sheet/workbook';
+import { colOf } from './sheet/refs';
 import { DocFile } from './document/doc-file';
 import { newDocument, usedObjects, type DocText } from './document/document';
 import type { DocStyle } from './style';
@@ -245,14 +246,19 @@ export function copyExtension(mode: Mode, name: string, macros: boolean, sheets 
 /**
  * Whether a CSV or SD file (`ext`) of a sheet would leave out something it holds: its formulas (a
  * file of values keeps only what they work out), property columns, charts or sparklines, and for a
- * CSV, which keeps a structure only as its SMILES, its structures. (Not its formatting: opening a CSV
+ * CSV, which keeps a structure only as its SMILES, its structures (for an SD file, those of more than
+ * one column: it keeps the others only as SMILES). (Not its formatting: opening a CSV
  * itself formats its dates and percentages, which the file keeps as they show.)
  */
 export function valuesFileLoses(sheet: Sheet, ext: string): boolean {
   if (sheet.colDefs.size || sheet.charts.length || sheet.sparklines.length) return true;
-  for (const c of sheet.cells.values()) {
+  // (an SD file keeps one column's structures as its records' molfiles: those of any other column
+  // only as their SMILES)
+  const structureCols = new Set<number>();
+  for (const [k, c] of sheet.cells) {
     if (c.input?.startsWith('=') || c.array) return true;
     if (ext === CSV.extension && c.structure) return true;
+    if (c.structure) { structureCols.add(colOf(k)); if (structureCols.size > 1) return true; }
   }
   return false;
 }

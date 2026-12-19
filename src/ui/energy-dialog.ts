@@ -2066,6 +2066,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         }
       });
       markDialogChanged(d);
+      // (the inspector leaves a focused box's text alone, so it shows the pasted value now: else
+      // the next read, which laying out structures runs at once, takes the old text for an edit
+      // and writes it back over the paste)
+      clampSelection();
+      selEnergyInput.value = rows[activeCol]?.[lastJ]?.g ?? '';
+      selEnergyInput.dataset.synced = selEnergyInput.value;
       draw();
       void ensureFlat().then(redraw);
       redraw();
@@ -2094,11 +2100,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (applyBulkPaste(text, activeCol, lastJ, 'g')) {
         e.preventDefault();
         e.stopPropagation();
-        // (the box keeps focus, so the inspector left its old text: it shows the value pasted into it,
-        // or the next read would take the old text for an edit and write it back over the paste)
-        const cell = rows[activeCol]?.[lastJ];
-        selEnergyInput.value = cell?.g ?? '';
-        selEnergyInput.dataset.synced = selEnergyInput.value;
       }
     });
 
