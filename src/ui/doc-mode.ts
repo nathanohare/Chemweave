@@ -64,7 +64,7 @@ import { askReviewName } from './review-name';
 import { askEquation } from './equation-dialog';
 import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
-import { citeSuper, formatOf } from '../document/references';
+import { citeSuper, formatOf, shownTextFor } from '../document/references';
 import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
 import { croppedPixels, dataUrl, fromDataUrl, imageSize, turnedPixels } from '../render/images';
@@ -2656,6 +2656,7 @@ export class DocumentMode {
   private pasteOwnInBox(own: OwnCopy, kind: OwnBox): void {
     const f = this.file!;
     const b = f.box!;
+    own = { ...own, objects: shownTextFor(own.objects, own.references, f.t.references) };
     const { ids, objects: all } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
     // (only the figures and fields placed join the document: none left over that nothing shows)
     const objects = { ...f.t.objects };
@@ -2705,6 +2706,9 @@ export class DocumentMode {
   /** Paste text copied in a document here, with new ids for its figures and fields. */
   private pasteOwn(own: OwnCopy): void {
     const f = this.file!;
+    // (a citation copied before its reference was changed, or from another document whose copy of it
+    // differs, shows this document's reference, not a reference manager's text of the old one)
+    own = { ...own, objects: shownTextFor(own.objects, own.references, f.t.references) };
     const { ids, objects } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
     // a pasted reference keeps pointing at its pasted caption, or at the caption it pointed to here
     const remap = (runs: TextRun[]) => runs.map((r) => (r.obj !== undefined ? { ...r, obj: ids.get(r.obj) } : r)).filter((r) => r.obj !== undefined || !r.text.includes(OBJECT_CHAR));

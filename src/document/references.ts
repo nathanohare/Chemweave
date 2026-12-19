@@ -632,6 +632,16 @@ export function forgetShownText<T extends Citing>(t: T, after: Reference[]): T {
   return objects ? { ...t, objects } : t;
 }
 
+/**
+ * Copied figures and fields (`objects`, copied with the references `copied`) as they go into a
+ * document whose references are `here`: a citation's or bibliography's text that a reference
+ * manager showed is forgotten where the document has other details for the reference it names (the
+ * reference was changed after the copy was made), as forgetShownText does for the document's own.
+ */
+export function shownTextFor<O extends Citing['objects']>(objects: O, copied: Reference[] | undefined, here: Reference[] | undefined): O {
+  return forgetShownText({ runs: [], objects, references: copied ?? [] }, here ?? []).objects as O;
+}
+
 /** Citations (by field id) that cite a reference no longer in the list. */
 export function brokenCitations(t: Citing): number[] {
   const known = new Set((t.references ?? []).map((r) => r.id));

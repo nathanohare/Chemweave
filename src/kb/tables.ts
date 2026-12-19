@@ -400,8 +400,13 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     out.push(cur.trim());
     return out;
   };
-  const heads = split(lines[0]);
-  if (heads.length < 2 || heads.some((h) => !h)) return null;
+  const cellsOf = lines.slice(1).map(split);
+  // (a column with no heading, such as the row names of a table copied from a spreadsheet, is named
+  // by its place, so each heading stays over its own values; one with no heading and nothing in it,
+  // from a separator at the end of the line, is left out)
+  const keep = split(lines[0]).map((h, i) => ({ h, i })).filter(({ h, i }) => h || cellsOf.some((c) => (c[i] ?? '') !== ''));
+  const heads = keep.map(({ h, i }) => h || `Column ${i + 1}`);
+  if (heads.length < 2) return null;
   const used = new Set<string>();
   const columns: KbColumn[] = heads.map((h, i) => {
     let key = h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `c${i}`;
@@ -415,11 +420,10 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     return c;
   });
   if (columns.some((c) => c.key === 'cas')) { /* searched as CAS */ }
-  const rows = lines.slice(1).map((l) => {
-    const cells = split(l);
+  const rows = cellsOf.map((cells) => {
     const r: Record<string, Cell> = {};
     columns.forEach((c, i) => {
-      const v = cells[i] ?? '';
+      const v = cells[keep[i].i] ?? '';
       r[c.key] = v === '' ? null : /^-?\d+(?:\.\d+)?$/.test(v) ? Number(v) : v;
     });
     return r;

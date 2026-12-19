@@ -1274,7 +1274,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // by hand on the diagram and is taken as the species' own, so that is what is drawn again (one copy, not
     // the stored one on top). By place, not the first one found: two species with one structure each keep
     // their own, edited or not, and a copy put on by hand elsewhere stays (coordinators #796).
-    type Pick1 = { q: EnergyPoint; k: number; pi: number; found: typeof frags; parts: Contents['atoms'][]; d: Vec; edited: boolean; far: number; order: number };
+    type Pick1 = { q: EnergyPoint; k: number; pi: number; found: typeof frags; parts: Contents['atoms'][]; d: Vec; edited: boolean; far: number; order: number;
+      /** Found by most of its atoms rather than all (an atom changed, moved, added or deleted by hand): each atom on the diagram to its stored one, or to none for one added. */
+      byAtoms?: Map<number, number | null> };
     const options: Pick1[] = [];
     for (const { q, k, pi } of drew) {
       const parts = drawnPieces(q.drawn!);
@@ -1313,6 +1315,22 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       for (const g of o.found) drawnFor.add(g.first);
       matched.push(o);
     }
+    // A species none of whose structures was found as drawn, with a structure at its place most of whose atoms
+    // are its stored ones where they were drawn: that is its structure with atoms changed by hand (an element
+    // changed, an atom moved, added or deleted, a bond deleted that split it), taken as the species' own, so it is
+    // drawn once as edited, not left beside the stored one drawn again (coordinators #1405)
+    // (each species' best, then the species with the most atoms in place first, nearest first: a structure goes to one species only)
+    const loose = !geo ? [] : drew.filter(({ q }) => !matched.some((x) => x.q === q)).map((o) => ({ ...o, hit: byMostAtoms(doc, o.q.drawn!, frags.filter((g) => !drawnFor.has(g.first)), contentsBox(o.q.drawn!, L),
+      (off, bb) => nearSpot(o.q, o.k, off.x + bb.x1, off.y + bb.y1), (off, bb) => away(o.q, o.k, off.x + bb.x1, off.y + bb.y1)) }));
+    loose.sort((a, b) => (b.hit?.n ?? 0) - (a.hit?.n ?? 0) || (a.hit?.far ?? 0) - (b.hit?.far ?? 0));
+    for (const { q, k, pi, hit } of loose) {
+      // (a structure another species took is that species': this one looks again among those left)
+      const got = !hit ? null : !hit.found.some((g) => drawnFor.has(g.first)) ? hit
+        : byMostAtoms(doc, q.drawn!, frags.filter((g) => !drawnFor.has(g.first)), contentsBox(q.drawn!, L), (off, bb) => nearSpot(q, k, off.x + bb.x1, off.y + bb.y1), (off, bb) => away(q, k, off.x + bb.x1, off.y + bb.y1));
+      if (!got) continue;
+      for (const g of got.found) drawnFor.add(g.first);
+      matched.push({ q, k, pi, found: got.found, parts: [], d: got.off, edited: true, far: 0, order: 0, byAtoms: got.map });
+    }
     // The stored structure of each species found brought up to date with the diagram: bonds changed by hand,
     // each atom's charge, radical and isotope and whether its charge shows on its label (a circled charge or an
     // electron dot put on by hand changes its atom), and the signs stuck to its atoms, where they now are (one put
@@ -1322,11 +1340,14 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const pinned = [...doc.shapes.values()].filter((sh) => sh.pin && !energyDrawn(sh));
     const absorbed: number[] = [];
     const near = (p: number, q: number) => Math.abs(p - q) < 0.01;
-    for (const { q, found, parts, d: off, edited } of matched) {
+    for (const { q, found, parts, d: off, edited, byAtoms } of matched) {
       const c = q.drawn!;
       // (each atom on the diagram to the stored one it is a copy of, by where it sits in its piece)
       const toDrawn = new Map<number, number>();
-      found.forEach((g, i) => {
+      // (one found by most of its atoms: as matched there, an atom added by hand taking a new number)
+      let nextAtom = 1 + maxOf([0, ...c.atoms.map((a) => a.id)]);
+      if (byAtoms) for (const [x, id] of byAtoms) toDrawn.set(x, id ?? nextAtom++);
+      if (!byAtoms) found.forEach((g, i) => {
         const keyAt = new Map(parts[i].map((a) => [drawnKey(a, cornerOf(parts[i])), a.id] as const));
         for (const x of g.atoms) {
           const id = keyAt.get(drawnKey(doc.atoms.get(x)!, g.corner));
@@ -1335,7 +1356,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       });
       const fromDrawn = new Map([...toDrawn].map(([x, id]) => [id, x] as const));
       let changed = false;
-      const atoms = c.atoms.map((a) => {
+      const atoms = byAtoms ? atomsAsEdited(doc, c, toDrawn, off) : c.atoms.map((a) => {
         const live = fromDrawn.has(a.id) ? doc.atoms.get(fromDrawn.get(a.id)!) : undefined;
         if (!live || (live.charge === a.charge && !!live.hideCharge === !!a.hideCharge && live.radical === a.radical && (live.isotope ?? 0) === (a.isotope ?? 0))) return a;
         changed = true;
@@ -1413,7 +1434,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         signs.push(mine && !moved && !restyled ? mine : now);
       }
       // (a stored sign kept only when its atoms weren't found on the diagram; one deleted there goes)
-      const gone = left.filter((sh) => sh.pin!.ref.slice(0, sh.pin!.on === 'atom' ? 1 : 2).every((x) => placedAt.has(x)));
+      // (and, for a structure found by most of its atoms, one stuck to an atom deleted by hand)
+      const now = new Set(atoms.map((a) => a.id));
+      const gone = left.filter((sh) => sh.pin!.ref.slice(0, sh.pin!.on === 'atom' ? 1 : 2).every((x) => placedAt.has(x)) || (!!byAtoms && !sh.pin!.ref.every((x) => now.has(x))));
       if (gone.length) changed = true;
       if (changed) {
         const ownSet = new Set(own);
@@ -1867,6 +1890,103 @@ export function speciesSig(c: Pick<Contents, 'atoms' | 'bonds'>, labels = true):
     return [`${ends}:${b.order}:${b.display}`];
   });
   return [...at.values()].sort().join(',') + '|' + bonds.sort().join(',');
+}
+
+/** How near (points) an atom must sit to where a structure's stored atom was drawn to be that atom. */
+const SAME_PLACE = 0.06;
+
+/**
+ * The structures on the diagram (`frags`, of those not yet taken) that are a species' stored structure `c` with
+ * atoms changed by hand: the shift `off` from the stored atoms to the diagram that puts most of them (at least
+ * half, and one) on an atom of the same element, at a place `near` accepts (`bb`: the stored structure's box);
+ * the structures holding those atoms; and each of their atoms to the stored atom it is (by place and element; by
+ * place, an element changed; or by the atoms it is bonded to, one moved), or to null (one added by hand).
+ * Null when none is.
+ */
+function byMostAtoms<F extends { atoms: number[]; first: number }>(doc: Doc, c: Contents, frags: F[], bb: Rect, near: (off: Vec, bb: Rect) => boolean, far: (off: Vec, bb: Rect) => number)
+  : { off: Vec; found: F[]; map: Map<number, number | null>; n: number; far: number } | null {
+  const stored = c.atoms.filter((a) => !a.multi);
+  if (!stored.length || !frags.length) return null;
+  const live = frags.flatMap((g) => g.atoms.map((x) => ({ x, a: doc.atoms.get(x)!, g }))).filter((l) => l.a && !l.a.multi);
+  // (the atoms on the diagram by where they sit, to a grid of SAME_PLACE, for the count of each shift)
+  const cell = (x: number, y: number) => `${Math.round(x / SAME_PLACE)},${Math.round(y / SAME_PLACE)}`;
+  const grid = new Map<string, typeof live>();
+  for (const l of live) for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) {
+    const key = cell(l.a.x + dx * SAME_PLACE, l.a.y + dy * SAME_PLACE);
+    const list = grid.get(key);
+    if (list) list.push(l); else grid.set(key, [l]);
+  }
+  const at = (x: number, y: number, z?: number) => (grid.get(cell(x, y)) ?? []).find((l) => (z === undefined || l.a.z === z) && Math.abs(l.a.x - x) < SAME_PLACE && Math.abs(l.a.y - y) < SAME_PLACE);
+  const need = Math.max(1, Math.ceil(stored.length / 2));
+  let best: { off: Vec; n: number; far: number } | null = null;
+  const tried = new Set<string>();
+  // (each shift that puts a stored atom on an atom of its element; bounded: stored × live atoms of the frame's
+  // structures, and at most 4000 shifts counted)
+  for (const s0 of stored) for (const l of live) {
+    if (l.a.z !== s0.z || tried.size >= 4000) continue;
+    const off = { x: l.a.x - s0.x, y: l.a.y - s0.y };
+    const key = cell(off.x, off.y);
+    if (tried.has(key)) continue;
+    tried.add(key);
+    if (!near(off, bb)) continue;
+    let n = 0;
+    for (const a of stored) if (at(a.x + off.x, a.y + off.y, a.z)) n++;
+    // (the most atoms in place; of shifts that place as many, the one nearest where the species was drawn)
+    const f = n >= need ? far(off, bb) : Infinity;
+    if (n >= need && (!best || n > best.n || (n === best.n && f < best.far))) best = { off, n, far: f };
+  }
+  if (!best) return null;
+  const { off } = best;
+  // the stored atoms matched: by place and element, then by place (an element changed)
+  const map = new Map<number, number | null>(), taken = new Set<number>();
+  const take = (a: Contents['atoms'][number], l: (typeof live)[number] | undefined) => { if (l && !taken.has(l.x)) { map.set(l.x, a.id); taken.add(l.x); } };
+  for (const a of stored) take(a, at(a.x + off.x, a.y + off.y, a.z));
+  const found = frags.filter((g) => g.atoms.some((x) => taken.has(x)));
+  const inFound = new Set(found.flatMap((g) => g.atoms));
+  for (const a of stored) if (![...map.values()].includes(a.id)) { const l = at(a.x + off.x, a.y + off.y); if (l && inFound.has(l.x)) take(a, l); }
+  // then by its bonds (an atom moved): the one atom not yet matched bonded to every matched atom the stored one is bonded to
+  const toLive = () => new Map([...map].filter(([, id]) => id !== null).map(([x, id]) => [id!, x] as const));
+  for (const a of stored) {
+    const back = toLive();
+    if (back.has(a.id)) continue;
+    const nb = c.bonds.flatMap((b) => (b.a1 === a.id ? [b.a2] : b.a2 === a.id ? [b.a1] : [])).map((id) => back.get(id)).filter((x): x is number => x !== undefined);
+    if (!nb.length) continue;
+    const cands = [...inFound].filter((x) => !taken.has(x) && !doc.atoms.get(x)?.multi && nb.every((y) => [...(doc.adj.get(x) ?? [])].some((b) => { const bd = doc.bonds.get(b); return !!bd && (bd.a1 === y || bd.a2 === y); })));
+    if (cands.length === 1) take(a, live.find((l) => l.x === cands[0]));
+  }
+  // (multicentre points by the atoms they stand for: matched with their stored ones where those name the same atoms)
+  const back = toLive();
+  for (const x of inFound) {
+    const m = doc.atoms.get(x);
+    if (!m?.multi || taken.has(x)) continue;
+    const ids = m.multi.map((y) => map.get(y)).filter((id): id is number => id !== undefined && id !== null).sort((p, q) => p - q).join();
+    const own = c.atoms.find((a) => a.multi && !back.has(a.id) && [...a.multi].sort((p, q) => p - q).join() === ids);
+    if (own) { map.set(x, own.id); taken.add(x); back.set(own.id, x); }
+  }
+  // the rest, added by hand
+  for (const x of inFound) if (!map.has(x)) map.set(x, null);
+  return { off, found, map, n: best.n, far: best.far };
+}
+
+/**
+ * The atoms of stored structure `c` as the diagram now has them (`toDrawn`: each atom there to its stored atom's
+ * number, a new number for one added; `off`: the shift from the stored structure to the diagram): a stored atom
+ * kept as it was where its copy is as drawn, else as its copy now is; an atom added there added; one deleted there gone.
+ */
+function atomsAsEdited(doc: Doc, c: Contents, toDrawn: Map<number, number>, off: Vec): Contents['atoms'] {
+  const was = new Map(c.atoms.map((a) => [a.id, a] as const));
+  const near = (p: number, q: number) => Math.abs(p - q) < 0.01;
+  const ids = (list: number[] | undefined) => list?.map((y) => toDrawn.get(y)).filter((y): y is number => y !== undefined);
+  return [...toDrawn].flatMap(([x, id]) => {
+    const live = doc.atoms.get(x);
+    if (!live) return [];
+    const a = was.get(id);
+    if (a && a.z === live.z && near(a.x + off.x, live.x) && near(a.y + off.y, live.y) && (a.label ?? '') === (live.label ?? '') && (a.charge ?? 0) === (live.charge ?? 0)
+      && !!a.hideCharge === !!live.hideCharge && (a.radical ?? '') === (live.radical ?? '') && (a.isotope ?? 0) === (live.isotope ?? 0)) return [a];
+    const { id: _id, turnMorph: _t, ...rest } = structuredClone(live);
+    const multi = ids(rest.multi), ringOf = ids(rest.ringOf);
+    return [{ ...rest, id, x: live.x - off.x, y: live.y - off.y, ...(multi ? { multi } : {}), ...(ringOf ? { ringOf } : {}), ...(a?.turnMorph ? { turnMorph: a.turnMorph } : {}) } as Contents['atoms'][number]];
+  });
 }
 
 /**

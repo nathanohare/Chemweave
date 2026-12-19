@@ -844,7 +844,9 @@ const orcaComments = (line: string): string => line.replace(/#[^#]*(?:#|$)/g, ' 
  * method (! TightSCF) is at the level of the job before it.
  */
 function readOrca(text: string, name: string): QmResult {
-  const input = [...text.matchAll(/^\|\s*\d+>\s*(.*)$/gm)].map((m) => m[1]);
+  // (spaces only, not \s: an empty echoed line "| 5>" must not reach over its line break and take the
+  // next line, "| 6> $new_job", as its text, which would hide that job's start)
+  const input = [...text.matchAll(/^\|[ \t]*\d+>[ \t]*(.*)$/gm)].map((m) => m[1]);
   const inputs: string[][] = [[]];
   for (const l of input) if (/^\s*\$new_job\b/i.test(l)) inputs.push([]); else inputs[inputs.length - 1].push(l);
   const banners = [...text.matchAll(/^[ \t$]*JOB NUMBER\s+(\d+)[ \t$]*\r?$/gm)].map((m) => ({ at: m.index, n: Number(m[1]) }));

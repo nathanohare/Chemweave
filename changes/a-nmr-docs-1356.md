@@ -1,0 +1,6 @@
+Fixed: Knowledge Base: Import Table reads a pasted table whose first column has no heading (row names copied from a sheet) with each heading over its own values; before, the values moved one column left and the last was lost. Such a column is named by its place, in a pasted table or a chosen file.
+Fixed: Knowledge Base: the Solvents table gives the vapor pressure of water and heavy water in hPa, as its heading says (23.4 and 20.0 hPa at 20 °C); it showed their mmHg values.
+Fixed: Energy diagrams: an ORCA output of several jobs whose input has an empty line before $new_job is read job by job again, rather than as one job that mixed the last job's energy and geometry with the first's.
+Fixed: Energy diagrams: a drawn species with an atom changed by hand (another element, moved, added or deleted, or a bond deleted that splits it) is drawn once as changed when the diagram is drawn again, rather than left beside a fresh copy of the old structure.
+Fixed: Document: Review ▸ Compare and Combine no longer show a reference manager's kept citation text for a reference the other copy has other details of (a year or title corrected); the citation shows the reference as the result has it.
+Fixed: Document: a citation copied before its reference was changed, then pasted, shows the reference as it is now, not a reference manager's kept text of the old details.
