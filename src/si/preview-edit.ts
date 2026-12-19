@@ -78,8 +78,9 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
     if (n) {
       head = head.slice(0, -1);
       tail = tail.slice(0, n) + '\\' + tail.slice(n);
-      // (italics left with nothing in them go: "*tert*-butyl" with "tert" replaced by a backslash is "\-butyl")
-      if (head.endsWith('*') && !head.endsWith('\\*')) { head = head.slice(0, -1); tail = tail.slice(1); dropped = 2; }
+      // (italics left with nothing in them go: "*tert*-butyl" with "tert" replaced by a backslash is "\-butyl"; only
+      // when the asterisk before is an italic one of the name, not the stereo asterisk of (1R*) left just before it)
+      if (head.length <= ra && stars.has(head.length - 1)) { head = head.slice(0, -1); tail = tail.slice(1); dropped = 2; }
     }
   }
   let out = head + tail;

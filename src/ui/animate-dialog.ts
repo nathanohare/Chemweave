@@ -8,12 +8,13 @@
 import type { Doc, MorphStep } from '../model';
 import type { Rect, Vec } from '../geom';
 import { planOf, buildSteps, keepsMorph, savedMorph, setTurnMorph, stepSummary, Clip, DEFAULT_TIMING, gifDelayMs, type Plan, type Step, type Timing } from '../morph/clip';
-import { frame } from '../morph/frame';
+import { frame, type FrameOptions } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
+import type { MScene } from '../morph/scene';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
-import { resolve, MappingError } from '../morph/mapping';
+import { resolve, MappingError, type Mapping } from '../morph/mapping';
 import { TurnError } from '../morph/rotate';
-import { configOf, keptText, solidTurn } from '../morph/clip';
+import { configOf, flatFit, keptText, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
 import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
@@ -542,8 +543,21 @@ export class AnimateDialog {
      * measured again. Throws MappingError (the pairing doesn't fit) or TurnError (the turn can't be
      * measured with it); anything else is a fault, not the pairing's, and is not caught here.
      */
-    const measure = (mm: MorphStep) => {
-      if (base.solid) return solidTurn(A, base.solid, configOf(mm, A, base.solid.Bdrawn));
+    const measure = (mm: MorphStep): { B: MScene; map: Mapping; opt: FrameOptions; flat?: string } => {
+      if (base.solid) {
+        const Bd = base.solid.Bdrawn;
+        try {
+          return solidTurn(A, base.solid, configOf(mm, A, Bd));
+        } catch (e) {
+          // a step that already moves its atoms across the page, its turn not measured in 3-D (buildSteps keeps what it
+          // tried, so other pairs can turn it in 3-D), still does so with pairs that don't: a warning, not a pairing that
+          // can't be saved or cleared. (A step that turns in 3-D keeps refusing pairs it can't turn with; a pairing that
+          // doesn't fit throws either way.)
+          if (!(e instanceof TurnError) || !base.flat) throw e;
+          const flatMap = resolve(configOf(mm, A, Bd), A, Bd, true);
+          return { ...flatFit(A, Bd, flatMap), map: flatMap, flat: e.message };
+        }
+      }
       return { B, map: resolve(configOf(mm, A, B), A, B, base.kind === 'turn'), opt };
     };
     /** What is wrong with the pairing, in words; null for a fault that is not the pairing's. */
@@ -554,6 +568,7 @@ export class AnimateDialog {
       try {
         const got = measure(current());
         B = got.B; map = got.map; opt = got.opt;
+        if (got.flat !== undefined) err.textContent = `This rotation could not be measured in 3-D with these pairs (${got.flat}), so the atoms move across the page instead.`;
       } catch (e) {
         const say = problem(e);
         if (say === null) throw e;

@@ -73,9 +73,16 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
  * showing them again would give), for taking a structure's flags away.
  */
 export function flagOwners(doc: Doc, withHidden = false): Map<number, Shape> {
+  return ownersWith(doc, withHidden, new Map());
+}
+
+/** flagOwners, with the flags of `fixed` already given to their structures (they take no other). */
+function ownersWith(doc: Doc, withHidden: boolean, fixed: Map<number, Shape>): Map<number, Shape> {
   const out = new Map<number, Shape>();
+  const held = new Set<number>();
+  for (const [k, s] of fixed) if (doc.shapes.has(s.id)) { out.set(k, s); held.add(s.id); }
   // (a flag that is hidden, in the Layers panel or as a hidden ChemDraw object, is not drawn, so it is no structure's, stuck to an atom or not)
-  const flags = [...doc.shapes.values()].filter((s) => isChiralFlag(s) && (withHidden || (!s.hidden && !s.ole?.hidden)));
+  const flags = [...doc.shapes.values()].filter((s) => isChiralFlag(s) && !held.has(s.id) && (withHidden || (!s.hidden && !s.ole?.hidden)));
   if (!flags.length) return out;
   const fragKey = new Map<number, number>();
   const keyOf = (id: number) => {
@@ -126,9 +133,17 @@ export function structureFlag(doc: Doc, atomIds: Iterable<number>): Shape | unde
  */
 export function removeStructureFlags(doc: Doc, atomIds: Iterable<number>): number {
   const keys = new Set<number>(), frag = new Set<number>();
-  for (const id of atomIds) if (doc.atoms.has(id)) for (const k of doc.fragmentOf(id)) frag.add(k);
-  for (const id of frag) keys.add(minOf(doc.fragmentOf(id)));
+  // (one walk for each structure, not one for each atom: a structure of a few hundred thousand atoms would take hours)
+  for (const id of atomIds) {
+    if (frag.has(id) || !doc.atoms.has(id)) continue;
+    const f = doc.fragmentOf(id);
+    for (const k of f) frag.add(k);
+    keys.add(minOf(f));
+  }
   if (!keys.size) return 0;
+  // every other structure keeps the flags it has now: a loose flag that was another structure's only because this one
+  // had a flag of its own must not become this one's, and go, once this one's are taken away
+  const others = new Map([...flagOwners(doc, true)].filter(([k]) => !keys.has(k)));
   const gone = new Set<number>();
   // (every flag stuck to one of its atoms, then each flag it owns, shown or hidden, loose ones within reach included, until none is left)
   for (const s of [...doc.shapes.values()]) {
@@ -136,7 +151,7 @@ export function removeStructureFlags(doc: Doc, atomIds: Iterable<number>): numbe
   }
   // bounded: each pass takes one flag out of the drawing, and there are only so many
   for (;;) {
-    const owners = flagOwners(doc, true);
+    const owners = ownersWith(doc, true, others);
     const own = [...keys].map((k) => owners.get(k)).find((f): f is Shape => !!f);
     if (!own) break;
     gone.add(own.id);

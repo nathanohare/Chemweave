@@ -1,0 +1,208 @@
+// @vitest-environment jsdom
+//
+// Outside review mediums on merged pull requests: one describe per "Fixed" line of
+// changes/a-outside-mediums-om1283.md, in that order. Every drawing, name and input line is built here. The
+// chemistry is textbook text to be read or kept (tert-butylbenzene, ethane-1,2-diol, B3LYP/6-31G(d,p) in
+// 1,4-dioxane, an H2-like MO diagram), not values worked out, so no source is needed.
+
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+import { Doc } from '../src/model';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { arialWidth } from '../src/text-metrics';
+import { applyToRaw } from '../src/si/preview-edit';
+import { namePlainWithPlaces, nameRuns } from '../src/si/chem-names';
+import { planOf, savedMorph, setTurnMorph } from '../src/morph/clip';
+import { AnimateDialog } from '../src/ui/animate-dialog';
+import { orcaTheory } from '../src/chem/qm-output';
+import { POINTS } from '../src/editor/arrange';
+import { ACS_1996 } from '../src/style';
+import { newPlate, putPlate } from '../src/design/plates';
+import { withLevel } from '../src/design/mo';
+import { frameTexts, takeFrameTexts } from '../src/io/cdxml';
+import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags } from '../src/chem/chiral-flag';
+
+beforeAll(() => {
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
+  (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+  Element.prototype.scrollIntoView ??= function () {};
+  HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, { get: (t, k: string) => (k in t ? t[k] : () => ({ width: 0 })), set: (t, k: string, v) => { t[k] = v; return true; } })) as never;
+  const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+  dlg.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  dlg.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+  window.requestAnimationFrame = () => 0;
+});
+
+// ---------------------------------------------------------------- 1. SI compound name: (1R*) kept
+
+describe('SI Project ▸ replacing text just after a (1R*) stereo asterisk with a backslash keeps the asterisk and the italics', () => {
+  it('leaves (1R*) printed and only tert in italics', () => {
+    const raw = '(1R*)-*tert*-butylbenzene';
+    const plain = namePlainWithPlaces(raw).plain;
+    expect(plain).toBe('(1R*)-tert-butylbenzene');
+    // the printed ")-" replaced by a backslash
+    const out = applyToRaw(raw, plain, 4, 6, '\\', 'name')!;
+    expect(namePlainWithPlaces(out).plain).toBe('(1R*\\tert-butylbenzene');
+    const italic = nameRuns(out).filter((r) => r.italic).map((r) => r.text).join('');
+    expect(italic.replace('\\', '')).toBe('tert');
+  });
+});
+
+// ---------------------------------------------------------------- 2. Edit Pairing on a turn already moved flat
+
+const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+const renderer = () => new Renderer(noCanvas, noCanvas);
+const arial = <T>(f: () => T) => withMeasure((t, z) => arialWidth(t, z), f);
+const buttonNamed = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!;
+
+/** One chain drawn twice with an equivalency sign between, each atom with a 3-D place, the copy's atoms made in another order. */
+function turnScheme(els: number[]) {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  const left: number[] = [], right: number[] = [];
+  doc.edit('Draw', () => {
+    const at = (x0: number, dir: number, i: number) => ({ x: x0 + dir * i * L * 0.87, y: i % 2 ? -L / 2 : 0, z: i === 1 ? L / 3 : 0 });
+    const chain = (x0: number, dir: number, out: number[], order: number[]) => {
+      const ids = new Map<number, number>();
+      for (const i of order) {
+        const p = at(x0, dir, i);
+        const a = doc.addAtom(p.x, p.y, els[i]);
+        doc.updateAtom(a.id, { xyz: [p.x, p.y, p.z] });
+        ids.set(i, a.id);
+      }
+      els.forEach((_, i) => out.push(ids.get(i)!));
+      for (let i = 0; i + 1 < els.length; i++) doc.addBond(out[i], out[i + 1]);
+    };
+    const all = els.map((_, i) => i);
+    chain(0, 1, left, all);
+    chain(240, -1, right, [...all.slice(1), 0]);
+    doc.addShape({ kind: 'line', x1: 110, y1: -6, x2: 130, y2: -6 } as never);
+    doc.addShape({ kind: 'line', x1: 110, y1: 0, x2: 130, y2: 0 } as never);
+  });
+  return { doc, left, right };
+}
+
+describe('Animate Reaction ▸ Edit Pairing saves or clears a pairing of a step whose 3-D turn could not be measured, as the animation moves it across the page', () => {
+  it('clears a saved pairing that leaves the turn unmeasured in 3-D', () => arial(() => {
+    // ethane-1,2-diol drawn twice: one pair with "only my pairs" is too few to measure the turn in 3-D
+    const { doc, left, right } = turnScheme([8, 6, 6, 8]);
+    const mine = { pairs: [[left[0], right[0]]] as [number, number][], exact: true };
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], mine));
+    const dlg = new AnimateDialog({
+      doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+    });
+    dlg.open();
+    const step = (dlg as unknown as { steps: { turn?: unknown; flat?: boolean }[] }).steps[0];
+    expect(step.turn).toBeFalsy();
+    expect(step.flat).toBe(true);
+    buttonNamed('Edit Pairing…').click();
+    buttonNamed('Clear My Pairs').click();
+    const err = document.querySelector('.animate-pair-canvases')!.parentElement!.querySelector('.animate-error')!;
+    expect(err.textContent).toContain('move across the page');
+    buttonNamed('Save Pairing').click();
+    expect(savedMorph(doc, planOf(doc), 0)).toBeUndefined();
+    dlg.close();
+  }));
+});
+
+// ---------------------------------------------------------------- 3. ORCA keyword line: commas in brackets
+
+describe('Energy Diagram ▸ an ORCA keyword line keeps a basis set or solvent with commas in brackets whole', () => {
+  it('reads B3LYP/6-31G(d,p) in CPCM(1,4-dioxane)', () => {
+    const t = orcaTheory(['! B3LYP 6-31G(d,p) CPCM(1,4-dioxane) Opt Freq']);
+    // (1,4-dioxane is named dioxane, as the reader names that solvent wherever it is written)
+    expect(t).toBe('B3LYP/6-31G(d,p), CPCM(dioxane)');
+  });
+  it('still splits keywords at commas outside brackets', () => {
+    expect(orcaTheory(['! B3LYP,6-31G(d,p),Opt'])).toBe('B3LYP/6-31G(d,p)');
+  });
+});
+
+// ---------------------------------------------------------------- 4. MO rename in a file: no stale "each"
+
+describe('Files ▸ renaming an MO level in an opened file so both sides share one name leaves no one-of-each-side mark', () => {
+  it('names the orbital made from both by the one name, with no side', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const d = newPlate('mo', doc.style.bondLength);
+    // a diagram of two unlike atoms: the right atom's level is called 2s, so the middle orbitals are made from one of each side
+    const right = d.mo!.levels.findIndex((l) => l.column === 'right');
+    d.mo = withLevel(d.mo!, right, { label: '2s' });
+    const made = d.mo.levels.filter((l) => l.column === 'middle' && l.from);
+    expect(made.length).toBeGreaterThan(0);
+    for (const l of made) { expect(l.fromSide).toBe('each'); expect(l.from).toBe('1s, 2s'); }
+    let id = 0;
+    doc.edit('MO', () => { id = putPlate(doc, POINTS, d, { x: 100, y: 100 }); });
+    const sh = doc.shapes.get(id)!;
+    const was = frameTexts(doc, sh);
+    const cap = sh.frame!.captions.find((c) => doc.captions.get(c)!.runs.map((r) => r.text).join('') === '2s')!;
+    expect(cap).toBeDefined();
+    // (as ChemDraw would show it after the person typed 1s over 2s)
+    doc.edit('Rename', () => { doc.updateCaption(cap, { runs: [{ text: '1s' }] }); });
+    doc.edit('Take', () => { expect(takeFrameTexts(doc, doc.shapes.get(id)!, was)).toBe(true); });
+    const now = doc.shapes.get(id)!.plate!.mo!.levels.filter((l) => l.column === 'middle' && l.from);
+    expect(now.length).toBe(made.length);
+    for (const l of now) { expect(l.from).toBe('1s'); expect(l.fromSide).toBeUndefined(); }
+  });
+});
+
+// ---------------------------------------------------------------- 5. Chiral Flag: another structure's loose flag kept
+
+describe('Canvas ▸ setting one structure\'s chiral flag keeps a hidden loose flag that is another structure\'s', () => {
+  it('takes away only the first structure\'s own flags', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const A: number[] = [], B: number[] = [];
+    let loose = 0;
+    doc.edit('Draw', () => {
+      // two short chains a little apart, one bond length between their facing ends
+      for (let i = 0; i < 3; i++) A.push(doc.addAtom(i * L, 0, 6).id);
+      for (let i = 0; i < 3; i++) B.push(doc.addAtom(3 * L + i * L, 0, 6).id);
+      for (let i = 0; i < 2; i++) { doc.addBond(A[i], A[i + 1], 1); doc.addBond(B[i], B[i + 1], 1); }
+      // A's flag, stuck to A
+      addChiralFlag(doc, A, 'Absolute');
+      // a flag nearer A's end than B's but within reach of both: B's, as A has one of its own
+      const box = { x1: 2.2 * L - 6, y1: L - 4, x2: 2.2 * L + 6, y2: L + 4 };
+      loose = doc.addShape({ kind: 'symbol', symbol: 'Relative', ...box }).id;
+    });
+    // hidden and stuck to nothing, as one read from a file can be: still B's, for when it is shown again
+    doc.edit('Hide', () => { doc.updateShape(loose, { hidden: true, pin: undefined }); });
+    const keyB = Math.min(...B);
+    expect(doc.shapes.get(loose)!.pin).toBeUndefined();
+    expect(flagOwners(doc, true).get(keyB)?.id).toBe(loose);
+    doc.edit('Chiral Flag', () => {
+      removeStructureFlags(doc, A);
+      addChiralFlag(doc, A, 'Racemic');
+    });
+    expect(doc.shapes.has(loose)).toBe(true);
+    expect([...doc.shapes.values()].filter(isChiralFlag).map((s) => s.symbol).sort()).toEqual(['Racemic', 'Relative']);
+  });
+});
+
+// ---------------------------------------------------------------- 6. Chiral Flag on a large structure
+
+describe('Canvas ▸ setting the chiral flag of a very large structure takes time in step with its size', () => {
+  /** A chain of `n` carbons with an Abs flag stuck to it; the time to take its flags away, every atom passed in as Chemistry ▸ Chiral Flag does. */
+  const time = (n: number): number => {
+    const doc = new Doc();
+    const ids: number[] = [];
+    doc.edit('Draw', () => {
+      for (let i = 0; i < n; i++) { ids.push(doc.addAtom(i * 20, (i % 2) * 10, 6).id); if (i) doc.addBond(ids[i - 1], ids[i], 1); }
+      addChiralFlag(doc, ids, 'Absolute', () => 20);
+    });
+    let gone = 0;
+    const t = performance.now();
+    doc.edit('Chiral Flag', () => { gone = removeStructureFlags(doc, ids); });
+    const took = performance.now() - t;
+    expect(gone).toBe(1);
+    return took;
+  };
+  it('walks the structure once, not once for each atom', () => {
+    // (eight times the atoms: about eight times the time when the work is linear, sixty-four when it is quadratic; a floor for noise)
+    time(100);
+    const small = time(250), big = time(2000);
+    expect(big).toBeLessThan(20 * small + 150);
+  }, 60000);
+});

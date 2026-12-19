@@ -44,7 +44,7 @@ import { cleanScheme } from '../drawing-styles';
 import { cleanTiedLook } from '../editor/tied-look';
 import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
-import { withLevel } from '../design/mo';
+import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
@@ -2492,7 +2492,15 @@ export function takeFrameTexts(doc: Doc, s: Shape, was: string[]): boolean {
     // molecular orbitals made from it name, as they were)
     let via = s.plate.mo;
     mo.levels.forEach((l, i) => { if (via.levels[i] && l.label !== via.levels[i].label) via = withLevel(via, i, { label: l.label }); });
-    if (via !== s.plate.mo) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map((l, i) => (l.from !== undefined && via.levels[i]?.from !== undefined ? { ...l, from: via.levels[i].from!, ...(via.levels[i].fromSide ? { fromSide: via.levels[i].fromSide } : {}) } : l)) } };
+    // (what an orbital is made from is via's, its side too: an orbital of one of each side whose two sides now share one
+    // name is made from that name alone, with no side, so its fromSide 'each' goes as well)
+    const made = (l: MoLevel, i: number): MoLevel => {
+      const v = via.levels[i];
+      if (l.from === undefined || v?.from === undefined) return l;
+      const { fromSide: _side, ...rest } = l;
+      return { ...rest, from: v.from, ...(v.fromSide ? { fromSide: v.fromSide } : {}) };
+    };
+    if (via !== s.plate.mo) patch.plate = { ...patch.plate!, mo: { ...mo, levels: mo.levels.map(made) } };
   }
   // every changed text must be one the data holds, or none is taken
   if (hits.size !== pairs.length) return false;
