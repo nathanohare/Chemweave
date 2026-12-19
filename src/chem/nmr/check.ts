@@ -290,10 +290,10 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     }
   } else {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*(\\())?`, 'g');
-    // (a whole number is a shift in the run of numbers that starts the list straight after an early header, "(101 MHz,
-    // CDCl3) 170, 128, 21" or "C=O 170, CH 128.4", as the SI Project reads it (listStartsAt); elsewhere bare whole
-    // numbers are no shifts: years, counts)
-    let run = !!head && !head.late && delta < 0 && listStartsAt(body, 0), runEnd = 0;
+    // (a whole number is a shift in the run of numbers that starts the list straight after an early header or a δ, "(101
+    // MHz, CDCl3) 170, 128, 21", "C=O 170, CH 128.4", "δ 171 C, 60 CH2, 21 CH3", as the SI Project reads it (listStartsAt;
+    // after a δ: outside review of PR #1282); elsewhere bare whole numbers are no shifts: years, counts)
+    let run = (delta >= 0 || (!!head && !head.late)) && listStartsAt(body, 0), runEnd = 0;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
@@ -314,8 +314,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   }
   return out;
 }
-/** What may stand between two shifts of a list's first run: a comma, semicolon or line break, and a short label ("CH"). */
-const RUN_GAP = /^[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
+/** What may stand between two shifts of a list's first run: a carbon's label after the shift before ("171 C, 60 CH2";
+ *  outside review of PR #1282), a comma, semicolon or line break, and a short label ("CH"). */
+const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23]?)?(?![A-Za-z\d{=(-]))?[\s,;]{0,8}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?$/;
 
 /**
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label

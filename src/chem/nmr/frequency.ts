@@ -128,76 +128,166 @@ const ABBREVIATION = /(?:^|[^A-Za-z])(?:refs|cf|lit|ca|approx|vs|e\.g|i\.e|fig|f
  *  solvent: "ref. TMS", "external reference CDCl3", "int. std. C6D6", "locked on CDCl3", "CDCl3 capillary". One list for
  *  the preamble's full stops (ABBREVIATION), the solvent readers (known-peaks.ts) and the SI Project's written solvent. */
 const REFERENCE_WORDS: ReadonlySet<string> = new Set(['ref', 'reference', 'references', 'referenced', 'referencing', 'internal', 'external', 'int', 'ext', 'std', 'standard', 'lock', 'locked', 'capillary']);
-/** The short words that may stand between a reference's solvent and "capillary": "CDCl3 in capillary", "CDCl3 in a sealed
- *  capillary", "C6D6 in coaxial insert capillary". */
-const CAPILLARY_FILLER: ReadonlySet<string> = new Set(['in', 'a', 'an', 'the', 'sealed', 'coaxial', 'inner', 'insert', 'glass']);
-/** Where a part of a header turns to a reference (REFERENCE_WORDS): the place of the first such word, or, for
- *  "capillary", of the word before it with its digits ("CDCl3 capillary"), past the short words between ("CDCl3 in
- *  capillary", CAPILLARY_FILLER); -1 when none. One pass: the text before "capillary" is walked back only once, so a long
- *  run of letters and digits is read in linear time (outside review of PR #1282). */
-export function referenceAt(part: string): number {
+/** The words that name a reference kept outside the sample, in a capillary, by its lock or as an external reference: what
+ *  follows them is never the sample's solvent, even in a report's later text ("external reference (TMS, CDCl3)", "CDCl3
+ *  capillary", "locked on CDCl3"); after "internal standard" or "referenced to" it may be ("TMS as internal standard in
+ *  CDCl3", "referenced to TMS in CDCl3"). */
+const OUTSIDE_REFERENCE_WORDS: ReadonlySet<string> = new Set(['external', 'ext', 'lock', 'locked', 'capillary']);
+/** The words that link a reference's solvent to "capillary" a few words after it: "CDCl3 in capillary", "CDCl3 in a
+ *  flame-sealed capillary", "CDCl3 inside an NMR capillary", "C6D6 as capillary". */
+const CAPILLARY_LINK: ReadonlySet<string> = new Set(['in', 'as', 'inside', 'within']);
+/** Where a part of a header turns to a reference (REFERENCE_WORDS, or only OUTSIDE_REFERENCE_WORDS with `outside`): the
+ *  place of the first such word, or, for "capillary", of the solvent before it ("CDCl3 capillary", "CDCl3 (capillary)",
+ *  "CDCl3 / capillary"): the word before it, or, when a linking word stands in the few words before it, the word before
+ *  that ("CDCl3 in a sealed capillary", CAPILLARY_LINK), but never past a formula with digits ("acetone with CDCl3
+ *  capillary" is cut at CDCl3); -1 when none. Spaces, brackets and signs between the words are passed over, so the cut is
+ *  never after the solvent. The text before "capillary" is walked back at most six words, so a long run of letters and
+ *  digits is read in linear time (outside review of PR #1282). */
+export function referenceAt(part: string, outside = false): number {
+  const words = outside ? OUTSIDE_REFERENCE_WORDS : REFERENCE_WORDS;
   for (const w of part.matchAll(/[A-Za-z]+/g)) {
     const word = w[0].toLowerCase();
-    if (!REFERENCE_WORDS.has(word)) continue;
+    if (!words.has(word)) continue;
     if (word !== 'capillary') return w.index;
+    // (the words before it, nearest first, up to six)
+    const before: { start: number; word: string }[] = [];
     let at = w.index;
-    // bounded: each turn moves `at` back by a word, so at most the part's length turns
-    for (let n = 0; n <= part.length; n++) {
+    // bounded: at most six words, each a step back that is never empty (else the walk stops)
+    while (before.length < 6) {
       let end = at;
-      while (end > 0 && /\s/.test(part[end - 1])) end--;
+      while (end > 0 && /[\s(\[/:=]/.test(part[end - 1])) end--;
       let start = end;
       while (start > 0 && /[\w\[\]()-]/.test(part[start - 1])) start--;
-      if (start === end) return at;
+      if (start === end) break;
+      before.push({ start, word: part.slice(start, end) });
       at = start;
-      if (!CAPILLARY_FILLER.has(part.slice(start, end).toLowerCase())) return at;
     }
-    return at;
+    if (!before.length) return w.index;
+    for (let k = 0; k < before.length; k++) {
+      // (a formula with digits is the reference's solvent itself: "CDCl3 sealed capillary")
+      if (/\d/.test(before[k].word)) return before[k].start;
+      if (CAPILLARY_LINK.has(before[k].word.toLowerCase())) return (before[k + 1] ?? before[k]).start;
+    }
+    return before[0].start;
   }
   return -1;
 }
-/** A part of a header up to where it turns to a reference: "CHCl3 + D2O ref. TMS" → "CHCl3 + D2O", "external reference CDCl3" → "". */
-export function withoutReference(part: string): string {
-  const at = referenceAt(part);
-  return at < 0 ? part : part.slice(0, at).replace(/[\s(\[,;:]+$/, '');
+/** A part of a header up to where it turns to a reference: "CHCl3 + D2O ref. TMS" → "CHCl3 + D2O", "external reference
+ *  CDCl3" → "" (`outside`: only at a reference kept outside the sample, referenceAt). The spaces, brackets and signs left
+ *  before the cut are trimmed by a walk back, so a long run of them is read in linear time (outside review of PR #1282). */
+export function withoutReference(part: string, outside = false): string {
+  const at = referenceAt(part, outside);
+  if (at < 0) return part;
+  let end = at;
+  while (end > 0 && /[\s(\[,;:]/.test(part[end - 1])) end--;
+  return part.slice(0, end);
 }
-/** The parts of a header, split at its commas and semicolons outside brackets: "acetone, external reference (TMS, CDCl3)"
- *  is two parts, not three, so a reference's bracket stays with its reference word. A "(" that no ")" closes is no
- *  bracket. In one pass (outside review of PR #1282). */
+const OPENS = (ch: string) => ch === '(' || ch === '[';
+const CLOSES = (ch: string) => ch === ')' || ch === ']';
+/** The parts of a header, split at its commas and semicolons outside round or square brackets: "acetone, external
+ *  reference (TMS, CDCl3)" is two parts, not three, so a reference's bracket stays with its reference word. A bracket that
+ *  is never closed is no bracket. In one pass (outside review of PR #1282). */
 export function headerParts(text: string): string[] {
   const open: number[] = [];
-  for (let i = 0; i < text.length; i++) { if (text[i] === '(') open.push(i); else if (text[i] === ')') open.pop(); }
+  for (let i = 0; i < text.length; i++) { if (OPENS(text[i])) open.push(i); else if (CLOSES(text[i])) open.pop(); }
   const unclosed = new Set(open);
   const out: string[] = [];
   let depth = 0, from = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === '(' && !unclosed.has(i)) depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (OPENS(ch) && !unclosed.has(i)) depth++;
+    else if (CLOSES(ch)) depth = Math.max(0, depth - 1);
     else if ((ch === ',' || ch === ';') && depth === 0) { out.push(text.slice(from, i)); from = i + 1; }
   }
   out.push(text.slice(from));
   return out;
 }
-/** A header's text with each part (headerParts) read only up to where it turns to a reference (withoutReference), the
- *  parts joined by commas: "CDCl3 capillary" and "external reference (TMS, CDCl3)" name no solvent of the sample. */
-export const withoutReferences = (text: string): string => headerParts(text).map(withoutReference).join(', ');
+/** A header's text with each part (headerParts) read only up to where it turns to a reference (withoutReference;
+ *  `outside`: only a reference kept outside the sample), the parts joined by commas: "CDCl3 capillary" and "external
+ *  reference (TMS, CDCl3)" name no solvent of the sample. */
+export const withoutReferences = (text: string, outside = false): string => headerParts(text).map((x) => withoutReference(x, outside)).join(', ');
+/** Whether one of the reference words (REFERENCE_WORDS) stands in the text. */
+const holdsReferenceWord = (text: string): boolean => {
+  for (const w of text.matchAll(/[A-Za-z]+/g)) if (REFERENCE_WORDS.has(w[0].toLowerCase())) return true;
+  return false;
+};
+/** Whether the bracket that opens at `at` belongs to a reference: a reference word stands before it in its part, after
+ *  the last comma, semicolon or bracket ("external reference (TMS, CDCl3)", "ref. [TMS, CDCl3]"); at most 80 characters back. */
+export function bracketOfReference(text: string, at: number): boolean {
+  const lead = text.slice(Math.max(0, at - 80), at);
+  let from = lead.length;
+  while (from > 0 && !/[,;()[\]]/.test(lead[from - 1])) from--;
+  return holdsReferenceWord(lead.slice(from));
+}
+/** The parts of a report's preamble, its brackets opened: split at commas and semicolons, and each bracket's contents
+ *  parts of their own, at any depth ("((CD3)2CO, 25 °C)" is "(CD3)2CO" and "25 °C"; "(CDCl3 (0.03% TMS), 298 K)" is
+ *  "CDCl3", "0.03% TMS" and "298 K"). A bracket stays whole in its part when a letter or digit follows it, a formula's
+ *  "(CD3)2SO", or when a reference word stands before it in its part, "external reference (TMS, CDCl3)", so its solvent
+ *  stays the reference's. A bracket that is never closed is no bracket. In one pass, at any depth (outside review of PR
+ *  #1282). */
+export function preambleParts(text: string): string[] {
+  const partner = new Map<number, number>();
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (OPENS(text[i])) open.push(i);
+    else if (CLOSES(text[i]) && open.length) partner.set(open.pop()!, i);
+  }
+  const out: string[] = [];
+  let from = 0, checked = 0, reference = false;
+  const cut = (at: number) => { out.push(text.slice(from, at)); from = at + 1; checked = from; reference = false; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === ',' || ch === ';' || CLOSES(ch)) { cut(i); continue; }
+    const close = OPENS(ch) ? partner.get(i) : undefined;
+    if (close === undefined) continue;
+    // (each stretch of the part is looked at for a reference word once)
+    if (!reference && holdsReferenceWord(text.slice(checked, i))) reference = true;
+    checked = i;
+    if (reference || /[A-Za-z0-9]/.test(text[close + 1] ?? '')) { i = close; continue; }
+    cut(i);
+  }
+  out.push(text.slice(from));
+  return out;
+}
 /** A word before a number that makes it a compound's number, not a shift: "compound 1.2", "entry 3.1". */
 const NAMES_COMPOUND = /(?:^|[^A-Za-z])(?:compound|cmpd|product|entry|sample|isomer|no\.?)\s{1,3}$/i;
 /** A unit after a number that makes it no shift: a temperature, concentration, amount, time, percentage, pressure,
  *  count of scans, length or coupling ("25 °C", "25 ºC", "25 ℃", "25 C", "25 deg C", "0.1 M", "2 mmol", "1 atm", "5 wt%",
- *  "16 scans", "5 mm", "8 Hz"; a bare C, "25 C", is BARE_CELSIUS). */
+ *  "16 scans", "5 mm", "8 Hz"; a bare C, "25 C", is bareCelsius). */
 const UNIT_AFTER = /^(?:\s{0,3}-?\s{0,3}(?:[°º˚℃]|deg(?:rees?)?\s{0,3}C(?![A-Za-z])|K(?![A-Za-z])|m?M(?![A-Za-z])|m?mol(?![A-Za-z])|m?g(?![A-Za-z])|m?L(?![A-Za-z])|µL|mm(?![A-Za-z])|atm(?![A-Za-z])|wt\s{0,3}%|%|h(?![A-Za-z])|min(?![A-Za-z])|scans?(?![A-Za-z])|equiv|[Hh][Zz]))/;
-/** Whether the number that ends at `end` (and starts at `start`) is a condition, not a shift: a unit after it (UNIT_AFTER)
- *  or a year ("2019"). */
-/** A bare C after a whole number, "25 C", as a temperature: after a space and before no letter, digit, brace, "=", "(" or
- *  "-" ("13C", "170 C=O", "128 C-2" are none), and not a carbon's label in a ¹³C list, with another shift after it ("170
- *  C, 128 CH", "170 C, 128.4"). A decimal with a bare C, "170.5 C", is a shift with its label (outside review of PR #1282). */
-const BARE_CELSIUS = /^\s{1,3}C(?![A-Za-z\d{=(-])(?!\s{0,3}[,;]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6}(?!\s{0,3}[Mm][Hh][Zz])|\s{1,3}C[HD]?[23]?(?![A-Za-z])))/;
+/** A bare C after a number, "25 C" (after a space, before no letter, digit, brace, "=", "(" or "-": "13C", "170 C=O" and
+ *  "128 C-2" are none). */
+const BARE_C = /^\s{1,3}C(?![A-Za-z\d{=(-])/;
+/** A carbon's label after its shift: "C", "Cq", "CH", "CH2", "CH3", "CD3". */
+const CARBON_LABEL = /^\s{1,3}C(?:q|[HD][23]?)?(?![A-Za-z\d{=(-])/;
+/** A shift with a carbon's label just before, and the separator after it: "128 CH, ", "170.5 C;", "60 CH2\n". */
+const LABELLED_BEFORE = /(?:^|[^\w.])[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23]?)?\s{0,3}[,;\n]\s{0,3}$/;
+/** The next item of a list: a separator and a number, read whole ("100.61", never "100.6" of it). */
+const NEXT_NUMBER = /^\s{0,3}[,;\n]\s{0,3}[-−]?(\d{1,5}(?:[.,]\d{1,6})?)(?!\d|[.,]\d)/;
+/** A frequency's unit: "MHz" after a number. */
+const MHZ_AFTER = /^\s{0,3}-?\s{0,3}[Mm][Hh][Zz]/;
+/** Whether the whole number from `start` to `end` with a bare C after it is a temperature, "25 C", not a carbon's shift
+ *  with its label: it is a shift in a ¹³C list that has a carbon's label, a shift with one just before it ("128 CH, 60 C")
+ *  or one of the list after it ("170 C, 128 CH", "170 C, 128.4"; a decimal with a unit after it, "25 C, 3.5 h", "25 C,
+ *  0.1 M", or a frequency, "25 C, 100.61 MHz", is none). A decimal with a bare C, "170.5 C", is always a shift with its
+ *  label (outside review of PR #1282). */
+function bareCelsius(text: string, start: number, end: number): boolean {
+  const c = BARE_C.exec(text.slice(end, end + 8));
+  if (!c) return false;
+  if (LABELLED_BEFORE.test(text.slice(Math.max(0, start - 40), start))) return false;
+  const rest = text.slice(end + c[0].length, end + c[0].length + 40);
+  const next = NEXT_NUMBER.exec(rest);
+  if (!next) return true;
+  const tail = rest.slice(next[0].length);
+  if (/[.,]/.test(next[1])) return UNIT_AFTER.test(tail) || MHZ_AFTER.test(tail);
+  return !CARBON_LABEL.test(tail);
+}
+/** Whether the number that ends at `end` (and starts at `start`) is a condition, not a shift: a unit after it (UNIT_AFTER),
+ *  a year ("2019"), or a whole number with a bare C that is a temperature (bareCelsius). */
 export const isCondition = (text: string, start: number, end: number): boolean => {
-  const after = text.slice(end, end + 40);
-  if (UNIT_AFTER.test(after)) return true;
+  if (UNIT_AFTER.test(text.slice(end, end + 40))) return true;
   const n = text.slice(start, end).replace(/[.,]+$/, '');
-  return /^(?:19|20)\d\d$/.test(text.slice(start, end)) || (/^[-−]?\d+$/.test(n) && BARE_CELSIUS.test(text.slice(start + n.length, start + n.length + 40)));
+  return /^(?:19|20)\d\d$/.test(text.slice(start, end)) || (/^[-−]?\d+$/.test(n) && bareCelsius(text, start, start + n.length));
 };
 /** A bracket that is no header: a literature comparison ("(cf. lit. 300 MHz, acetone)"), or one with a coupling in it. */
 const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
@@ -334,9 +424,10 @@ export const lastNumberEnd = (text: string): number => scan(text).lastNumber;
 
 /** A peak list with no δ that starts at `at` (after spaces and commas): a whole or decimal number, after a short label or
  *  none ("170", "C=O 170"), with ",", ";" or a line break and another number after it ("170, 128.4", "C=O 170, CH 128.4");
- *  or a label with its shift in brackets ("C1 (170.5)"). Not a year, "2019, 2020", nor a number with a unit
+ *  or two shifts each with a carbon's label after it ("171 C, 60 CH2"; outside review of PR #1282); or a label with its
+ *  shift in brackets ("C1 (170.5)"). Not a year, "2019, 2020", nor a number with a unit
  *  ("25 °C, 170.5": the separator follows the number at once). (sticky, every gap bounded) */
-const LIST_START = /[\s,]{0,6}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
+const LIST_START = /[\s,]{0,6}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?([-−]?\d{1,5}(?:[.,]\d{1,6})?)\s{0,3}(?:[,;]|\n)\s{0,3}(?:[A-Z][A-Za-z0-9=]{0,5}\s{1,3})?[-−]?\d|[\s,]{0,6}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23]?)?\s{0,3}[,;\n]\s{0,3}[-−]?\d{1,5}(?:[.,]\d{1,6})?\s{1,3}C(?:q|[HD][23]?)?(?![A-Za-z\d{=(-])|[\s,]{0,6}[A-Z][a-z]?-?\d{1,3}[a-z']{0,3}\s{0,3}\(\s{0,3}[-−]?\d{1,5}[.,]\d{1,6}\s{0,3}\)/y;
 export function listStartsAt(text: string, at: number): boolean {
   LIST_START.lastIndex = at;
   const m = LIST_START.exec(text);

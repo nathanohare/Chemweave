@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { headerParts, preambleEnd, reportHeaders, withoutReference } from './frequency';
+import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -219,15 +219,20 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   if (early && early.index < pre.length) pre = pre.slice(0, early.index) + ',' + pre.slice(early.index + early.length);
   let start = 0;
   for (let m = /NMR/gi.exec(pre); m; m = /NMR/gi.exec(pre.slice(start))) start += m.index + 3;
-  // (the brackets' contents as parts of their own, "(acetone)", but not a formula's, "(CD3)2SO"; a frequency in a part of its own is no solvent)
-  const parts = pre.slice(start).replace(/\(([^()]*)\)(?![A-Za-z0-9])/g, ',$1,');
+  // (the brackets' contents as parts of their own at any depth, "(acetone)", "((CD3)2CO, 25 °C)", "(CDCl3 (0.03% TMS))",
+  // but not a formula's, "(CD3)2SO", nor a reference's, "external reference (TMS, CDCl3)" (preambleParts; outside review
+  // of PR #1282); a frequency in a part of its own is no solvent)
+  const parts = preambleParts(pre.slice(start)).join(',');
   const fromParts = headerSolventOf(parts, '', false, protiated);
   if (fromParts) return fromParts;
   // (CHCl3 in a bracket of its own that holds no frequency, "2H NMR (CHCl3) δ …": a bracketed header too; not one before the label)
   if (!protiated) {
     let n = 0;
-    for (const m of pre.slice(start).matchAll(/\(([^()]{1,80})\)/g)) {
+    const after = pre.slice(start);
+    for (const m of after.matchAll(/\(([^()]{1,80})\)/g)) {
       if (++n > 20) break;
+      // (not a reference's bracket, "external reference (TMS, CHCl3)")
+      if (bracketOfReference(after, m.index)) continue;
       const strip = (x: string) => withoutReference(x.replace(/^\s*(?:in|using|with)\s+/i, ''));
       const part = m[1].split(/[,;]/).map(strip).find((x) => assumedDeuteration(x, true)?.solvent === 'CDCl3' && !/[+/:&]/.test(x));
       if (part) return { solvent: 'CDCl3', written: tidy(part), plain: true, note: assumedDeuteration(part, true)!.note };
@@ -235,7 +240,7 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   }
   // (else a solvent's usual name anywhere in the early header, "(400 MHz, DMSO/acetone)": a later bracket never overrides it)
   // (not a reference's, "acetone, locked on CDCl3", "acetone (external reference CDCl3)")
-  const named = early ? preferredSolvent(headerParts(`${early.before},${early.after}`).map(withoutReference).join(' ')) : null;
+  const named = early ? preferredSolvent(headerParts(`${early.before},${early.after}`).map((x) => withoutReference(x)).join(' ')) : null;
   if (named) return { solvent: named.name, written: named.written, plain: !looksDeuterated(named.written), note: null };
   const late = heads.find((h) => h.late);
   return late ? headerSolventOf(late.before, late.after, true, protiated) : null;

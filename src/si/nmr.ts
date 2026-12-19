@@ -18,7 +18,7 @@ import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, reportHeader, withoutFrequencies, withoutHeadingNote, withoutReference, withoutReferences } from '../chem/nmr/frequency';
+import { bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, reportHeader, withoutFrequencies, withoutHeadingNote, withoutReference, withoutReferences } from '../chem/nmr/frequency';
 import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -80,7 +80,10 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // reads it: "2H NMR (61 MHz, CDCl3 capillary)" names no solvent of the sample; outside review of PR #1282)
   const where = withoutReferences(`${head ? `${head.before}, ${head.after}, ` : ''}${t.slice(0, preambleEnd(t))}`);
   const lit = t.search(/(?:^|[^A-Za-z])(?:lit|cf|compare|literature)\b/i);
-  const rest = withoutReferences((lit < 0 ? t : t.slice(0, lit)).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 '));
+  // (the rest only up to a reference kept outside the sample, "external reference (TMS, CDCl3)", "CDCl3 capillary": after
+  // "TMS as internal standard in CDCl3" or "referenced to TMS in CDCl3" the solvent named is the sample's; cut before a
+  // formula's brackets are read past, "CDCl3 (capillary)")
+  const rest = withoutReferences(lit < 0 ? t : t.slice(0, lit), true).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ');
   return preferredSolvent(where) ?? preferredSolvent(rest, false);
 }
 
@@ -114,8 +117,11 @@ export function headerWritten(text: string): string {
   // whole, "((CH3)2SO)", is read whole, so its formula's own brackets stay)
   const end = preambleEnd(t), label = t.search(/NMR/i);
   let n = 0;
-  for (const b of t.slice(label >= 0 ? label : 0, end).matchAll(/\(((?:[^()]|\([^()]{0,40}\)){1,80})\)/g)) {
+  const pre = t.slice(label >= 0 ? label : 0, end);
+  for (const b of pre.matchAll(/\(((?:[^()]|\([^()]{0,40}\)){1,80})\)/g)) {
     if (++n > 20) break;
+    // (not a reference's bracket, "external reference (TMS, CDCl3)"; outside review of PR #1282)
+    if (bracketOfReference(pre, b.index)) continue;
     const part = firstPart(b[1]);
     if (part && solventLike(part)) return part;
   }
