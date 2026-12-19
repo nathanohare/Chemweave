@@ -2,6 +2,7 @@
 // molfiles back (for pasted SMILES). Abbreviation labels are expanded into real atoms so
 // formula, mass and stereo come out right; "R"-type labels become dummy atoms.
 
+import { labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, joinValence, otherIsMetal, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
@@ -1231,7 +1232,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
-    const isOwn = g.atoms[0]?.z === labelZ(g, a.z) && !(a.z === 1 && labelZ(g, a.z) !== a.z);
+    // (labelZ(g, a.z) differs from a.z only for a hydrogen atom, which the rule then turns down)
+    const isOwn = labelMarksGoTo(a.z, g.atoms[0]?.z);
     const ownIso = isOwn && a.isotope && !g.atoms[0].iso ? a.isotope : 0;
     const ownRad = isOwn ? (a.radical === 'singlet' ? 1 : a.radical === 'doublet' ? 2 : a.radical === 'triplet' ? 3 : 0) : 0;
     // A group written as SMILES (a nickname, or a contracted label's own group) fixes the hydrogens

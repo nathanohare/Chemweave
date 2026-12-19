@@ -11,7 +11,7 @@
 
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
-import { Range, colName, quoteSheet, keyOf, parseCellRef } from './refs';
+import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef } from './refs';
 import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
@@ -633,6 +633,34 @@ export function chartFromRange(sheet: Sheet, r: Range, kind: ChartKind): Chart {
     w: 480,
     h: 290,
   };
+}
+
+/** The most cells a chart made from a selection is drawn from (series times rows); more would take seconds and gigabytes. */
+export const INSERT_CHART_CELLS = 1_000_000;
+
+/**
+ * A new chart of a block of cells for Insert, as `chartFromRange` makes it, but bounded: a block
+ * larger than the cap (A1 and ZZ100000 selected, say) leaves out the series of its columns with
+ * nothing in them, and null when what is left is still larger than the cap.
+ */
+export function boundedChartFromRange(sheet: Sheet, r: Range, kind: ChartKind, cap = INSERT_CHART_CELLS): Chart | null {
+  const area = (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+  if (area <= cap) return chartFromRange(sheet, r, kind);
+  // (a chart of levels takes every column as a level: nothing to leave out)
+  if (hasLevels(kind)) return null;
+  const chart = chartFromRange(sheet, r, kind);
+  const filled = new Set<number>();
+  const first = chart.series[0]?.name !== undefined ? r.r1 + 1 : r.r1;
+  for (const k of sheet.keysIn({ ...r, r1: first })) filled.add(colOf(k));
+  for (const sp of sheet.spills.values()) {
+    if (sp.r1 > r.r2 || sp.r2 < first || sp.c1 > r.c2 || sp.c2 < r.c1) continue;
+    for (let c = Math.max(sp.c1, r.c1); c <= Math.min(sp.c2, r.c2); c++) filled.add(c);
+  }
+  // (a series' cells are one column of the block's data rows, as chartFromRange writes them)
+  const held = new Set([...filled].map((c) => refText(sheet.name, { r1: first, c1: c, r2: r.r2, c2: c })));
+  const series = chart.series.filter((s) => held.has(s.y) || (!!s.size && held.has(s.size)));
+  if (!series.length || series.length * (r.r2 - first + 1) > cap) return null;
+  return { ...chart, series, legend: series.length > 1 || kind === 'pie' ? chart.legend : 'none' };
 }
 
 /**

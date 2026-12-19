@@ -11,7 +11,10 @@
 //   Physical Organic Chemistry, 2006, ch. 15); the pasted numbers are only numbers to paste.
 // - Oxygen-18 has mass number 18 and nitrogen-15 mass number 15 (IUPAC, Isotopic compositions of
 //   the elements); the methoxyl radical CH3O• has its unpaired electron on oxygen, a doublet (IUPAC
-//   Gold Book, "radical").
+//   Gold Book, "radical"); deuterium, ²H, has mass number 2 (IUPAC, same).
+// - Lactic acid, CH3CH(OH)CO2H, has one stereocentre (Clayden, Greeves and Warren, Organic
+//   Chemistry, 2nd ed., ch. 14); a molfile's chiral flag 0 says its wedges show the relative
+//   configuration (BIOVIA CTfile Formats 2020, counts line).
 // - 2-Butene, CH3CH=CHCH3, has E and Z isomers about its double bond; a molfile marks a double bond
 //   whose configuration is unknown with bond stereo 3, "either" (BIOVIA CTfile Formats 2020, V2000
 //   bond block).
@@ -44,7 +47,12 @@ import type { Contents } from '../src/model';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { addMolfile } from '../src/io/chem-formats';
-import { copyExtension } from '../src/workspace';
+import { copyExtension, valuesFileLoses } from '../src/workspace';
+import { SheetCharts } from '../src/ui/sheet-chart-ui';
+import { INSERT_CHART_CELLS } from '../src/sheet/chart';
+import { chiralPrefs } from '../src/chem/chiral-flag';
+import { bookFromText, molblockContents, readSdf } from '../src/io/sheet-files';
+import { toMolfile } from '../src/chem/molfile';
 import { expandInPlace, expandWithMolblock, inPlaceSmiles, labelSmiles } from '../src/chem/expand';
 
 beforeAll(() => {
@@ -153,6 +161,40 @@ describe('Insert ▸ All Charts', () => {
       expect(charted.every((r) => r.r2 === 9 && r.c2 === 3)).toBe(true);
       g.toggle();
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('Insert ▸ a chart of a large sparse selection', () => {
+  function charts(fill: (s: Workbook['sheet']) => void, range: { r1: number; c1: number; r2: number; c2: number }) {
+    const wb = new Workbook(['S']);
+    wb.edit('fill', () => fill(wb.sheet));
+    const flashes: string[] = [];
+    const view = { sheet: wb.sheet, wb, sel: { range }, clearOfCharts: (c: unknown) => c, pickChart() {}, focus() {} };
+    const ui = new SheetCharts({ view: view as never, edit: (_l, fn) => { fn(wb.sheet); }, flash: (m) => { flashes.push(m); } });
+    return { wb, ui, flashes };
+  }
+
+  it('charts only the columns with something in them (A1 and ZZ100000)', () => {
+    const { wb, ui, flashes } = charts((s) => { s.setInput(0, 0, '1'); s.setInput(99999, 701, '2'); }, { r1: 0, c1: 0, r2: 99999, c2: 701 });
+    ui.insert('column');
+    expect(flashes.filter((m) => /too large/.test(m))).toEqual([]);
+    expect(wb.sheet.charts).toHaveLength(1);
+    // (two series, column A's and column ZZ's, not one for each of the 702 columns)
+    expect(wb.sheet.charts[0].series.map((x) => x.y)).toEqual(['=S!$A$1:$A$100000', '=S!$ZZ$1:$ZZ$100000']);
+    expect(wb.sheet.charts[0].series.length * 100000).toBeLessThanOrEqual(INSERT_CHART_CELLS);
+  });
+
+  it('is refused with a note when even its filled columns are too many cells to draw', () => {
+    const { wb, ui, flashes } = charts((s) => { for (let c = 0; c < 702; c++) s.setInput(c === 0 ? 0 : 99999, c, String(c)); }, { r1: 0, c1: 0, r2: 99999, c2: 701 });
+    ui.insert('line');
+    expect(wb.sheet.charts).toHaveLength(0);
+    expect(flashes.some((m) => /too large to chart/.test(m))).toBe(true);
+  });
+
+  it('a small selection is charted whole, its empty columns too, as before', () => {
+    const { wb, ui } = charts((s) => { s.setInput(0, 0, '1'); s.setInput(9, 2, '3'); }, { r1: 0, c1: 0, r2: 9, c2: 2 });
+    ui.insert('column');
+    expect(wb.sheet.charts[0].series).toHaveLength(3);
   });
 });
 
@@ -274,6 +316,40 @@ describe('Expand Label keeps the label\'s own isotope and radical', () => {
     expect(ids.map((id) => doc.atoms.get(id)!).find((a) => a.z === 8)!.radical).toBe('doublet');
   });
 
+  it('an H-first label on a deuterium gives its N no mass, as Save writes it', () => {
+    // (the drawn atom is a hydrogen, ²H, labelled HN)
+    const d2 = new Doc();
+    const L = d2.style.bondLength;
+    const x = d2.edit('a', () => {
+      const c = d2.addAtom(0, 0), h = d2.addAtom(L, 0, 1, { label: 'HN', isotope: 2 });
+      d2.addBond(c.id, h.id);
+      return h.id;
+    });
+    const smi = labelSmiles(d2.atoms.get(x)!, 1)!;
+    // (the molfile writer puts no M  ISO on the N: tests/molfile-export-review.test.ts, an H-first label)
+    expect(toMolfile(d2, d2.atoms.keys()).molblock).not.toMatch(/^M {2}ISO/m);
+    const got = d2.edit('Expand', () => expandWithMolblock(d2, x, layout('*' + smi)));
+    const n = got.map((id) => d2.atoms.get(id)!).find((a) => a.z === 7)!;
+    expect(n.isotope ?? 0).toBe(0);
+  });
+
+  it('nor does a label drawn out in place from a deuterium (NMe typed over a ²H between two carbons)', () => {
+    const doc = new Doc();
+    const x = doc.edit('a', () => {
+      const c1 = doc.addAtom(-30, 0), c2 = doc.addAtom(30, 0), h = doc.addAtom(0, 20, 1, { label: 'NMe', group: 'NC', isotope: 2, radical: 'doublet' });
+      doc.addBond(c1.id, h.id); doc.addBond(c2.id, h.id);
+      return h.id;
+    });
+    // (Save writes no M  ISO on its N either)
+    expect(toMolfile(doc, doc.atoms.keys()).molblock).not.toMatch(/^M {2}ISO/m);
+    const smi = inPlaceSmiles(doc, doc.atoms.get(x)!)!;
+    expect(smi).toBeTruthy();
+    doc.edit('Expand', () => expandInPlace(doc, x, layout(smi)));
+    expect(doc.atoms.get(x)!.z).toBe(7);
+    expect(doc.atoms.get(x)!.isotope ?? 0).toBe(0);
+    expect(doc.atoms.get(x)!.radical).toBeUndefined();
+  });
+
   it('a label drawn out in place keeps its own isotope: ¹⁵NMe between two carbons', () => {
     const doc = new Doc();
     const x = doc.edit('a', () => {
@@ -315,6 +391,44 @@ describe('a molfile typed or pasted into a spreadsheet cell or a structure box',
     expect([...d.bonds.values()].find((b) => b.order === 2)!.display).toBe('wavy');
   });
 
+  // lactic acid with its stereocentre drawn with a wedge, its chiral flag 0
+  const lactic = [
+    '', '  Example', '',
+    '  6  5  0  0  0  0  0  0  0  0999 V2000',
+    '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '   -0.8660    0.5000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    0.0000   -1.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    0.8660    0.5000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    1.7321    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    0.8660    1.5000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+    '  1  2  1  0', '  1  3  1  1', '  1  4  1  0', '  4  5  1  0', '  4  6  2  0',
+    'M  END', '',
+  ].join('\n');
+  const flags = (c: Contents | null) => (c?.shapes ?? []).filter((x) => x.kind === 'symbol').map((x) => (x as { symbol: string }).symbol);
+
+  it('with flag 0 gets the Rac flag an SD file opened into the sheet gives, while Preferences reads wedges alone as one enantiomer', () => {
+    const was = chiralPrefs.unflagged;
+    chiralPrefs.unflagged = 'absolute';
+    try {
+      const d = new Doc();
+      d.bulk(() => { addMolfile(d, lactic, 0, 0, { fromFile: true }); });
+      const pasted = flags(d.contents());
+      // (the same record opened as an SD file: tests that the cell gets what File ▸ Open gives)
+      const opened = flags(molblockContents(lactic, d.style, { fromFile: true }));
+      expect(pasted).toEqual(['Racemic']);
+      expect(pasted).toEqual(opened);
+      const sd = readSdf(lactic + '$$$$\n', 'S').book.sheet;
+      const cell = [...sd.cells.values()].find((c) => c.structure)!;
+      expect(cell.structure!.contents.shapes.filter((x) => x.kind === 'symbol').map((x) => (x as { symbol: string }).symbol)).toEqual(['Racemic']);
+    } finally { chiralPrefs.unflagged = was; }
+    // (and none while wedges alone mean racemic, the default)
+    const d = new Doc();
+    d.bulk(() => { addMolfile(d, lactic, 0, 0, { fromFile: true }); });
+    expect(flags(d.contents())).toEqual([]);
+  });
+
+  // (main.ts, where these places are, can't be loaded in a test: it starts the whole app. What each
+  // passes on is checked here; ownMolfile and addMolfile's reading are checked by behaviour above.)
   it('is read as a file in every place text becomes a structure', () => {
     const main = readFileSync('src/main.ts', 'utf8');
     const body = (start: string) => { const i = main.indexOf(start); expect(i).toBeGreaterThan(0); return main.slice(i, main.indexOf('\n}\n', i)); };
@@ -329,16 +443,40 @@ describe('a molfile typed or pasted into a spreadsheet cell or a structure box',
 
 describe('Save Workspace As: a copy of a sheet tab opened from a CSV file', () => {
   it('is a workbook when it has more than one sheet, so no sheet is left out', () => {
-    const copy = copyExtension as (mode: string, name: string, macros: boolean, sheets?: number) => string;
+    const copy = copyExtension as (mode: string, name: string, macros: boolean, sheets?: number, loses?: boolean) => string;
     expect(copy('sheet', 'Data.csv', false, 2)).toBe('xlsx');
     expect(copy('sheet', 'Data.csv', true, 3)).toBe('xlsm');
     expect(copy('sheet', 'Plates.sdf', false, 2)).toBe('xlsx');
     // (one sheet stays the file it came from; a drawing's SD file is a drawing's)
     expect(copy('sheet', 'Data.csv', false, 1)).toBe('csv');
     expect(copy('drawing', 'Set.sdf', false, 2)).toBe('sdf');
+    // (a one-sheet copy that holds what a CSV or SD file leaves out is a workbook too)
+    expect(copy('sheet', 'Data.csv', false, 1, true)).toBe('xlsx');
     const ws = readFileSync('src/workspace.ts', 'utf8');
     const i = ws.indexOf('private async saveWorkspaceFiles(');
-    expect(ws.slice(i, ws.indexOf('\n  }\n', i))).toContain('copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1)');
+    expect(ws.slice(i, ws.indexOf('\n  }\n', i))).toContain('copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && valuesFileLoses(t.book.sheet, extensionOf(t.name)))');
+  });
+});
+
+describe('Save Workspace As: what a one-sheet CSV or SD file leaves out', () => {
+  it('its formulas, property columns and charts, and in a CSV its structures', () => {
+    // (a CSV as it opens: dates and percentages formatted, plain values; nothing left out)
+    const plain = bookFromText('Name,Yield\naspirin,50%\n', 'S');
+    expect(valuesFileLoses(plain.sheet, 'csv')).toBe(false);
+    const withFormula = bookFromText('a,b\n1,2\n', 'S');
+    withFormula.edit('Type', () => { withFormula.sheet.setInput(1, 2, '=A2+B2'); });
+    expect(valuesFileLoses(withFormula.sheet, 'csv')).toBe(true);
+    expect(copyExtension('sheet', 'Data.csv', false, 1, valuesFileLoses(withFormula.sheet, 'csv'))).toBe('xlsx');
+    const withChart = bookFromText('x,y\n1,2\n2,4\n', 'S');
+    withChart.edit('Chart', () => { withChart.sheet.setCharts([{ id: 1, kind: 'scatter', series: [{ y: '=S!$B$2:$B$3' }], x: { grid: false }, y: { grid: true }, legend: 'none', at: { row: 0, col: 3, dx: 0, dy: 0 }, w: 100, h: 100 }]); });
+    expect(valuesFileLoses(withChart.sheet, 'csv')).toBe(true);
+    // (an SD file keeps its structures: one opened stays an SD file)
+    const sd = readSdf([
+      '', '  Example', '', '  1  0  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0', 'M  END', '$$$$', '',
+    ].join('\n'), 'S').book;
+    expect(valuesFileLoses(sd.sheet, 'sdf')).toBe(false);
+    expect(valuesFileLoses(sd.sheet, 'csv')).toBe(true);
   });
 });
 

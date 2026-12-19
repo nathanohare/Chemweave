@@ -11,7 +11,7 @@ import { applyDesign, newDocDesign } from './document/themes';
 import { Doc, keepOnPage, type PageSetup } from './model';
 import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
-import { Workbook } from './sheet/workbook';
+import { Workbook, type Sheet } from './sheet/workbook';
 import { DocFile } from './document/doc-file';
 import { newDocument, usedObjects, type DocText } from './document/document';
 import type { DocStyle } from './style';
@@ -231,14 +231,30 @@ const SAVE_TYPES: Record<Mode, FileType[]> = { drawing: [CDXML, CDX, ...CHEM_EXC
 /**
  * The extension a copy of a tab is written with: its own when the file type can be saved, else the mode's
  * first type; a workbook with macros (a macro-enabled template, .xltm) falls to .xlsm, which keeps them.
- * A workbook of more than one sheet (`sheets`) opened from a CSV or SD file, which hold one sheet's
- * values, is copied as a workbook: the copy is the tab's file from then on, so nothing may be left out.
+ * A workbook opened from a CSV or SD file, which hold one sheet's values, is copied as a workbook
+ * when it has more than one sheet (`sheets`) or its sheet holds what that file leaves out (`loses`,
+ * valuesFileLoses): the copy is the tab's file from then on, so nothing may be left out.
  */
-export function copyExtension(mode: Mode, name: string, macros: boolean, sheets = 1): string {
+export function copyExtension(mode: Mode, name: string, macros: boolean, sheets = 1, loses = false): string {
   const own = extensionOf(name);
   const oneSheetOnly = own === CSV.extension || own === SDF.extension;
-  if (SAVE_TYPES[mode].some((x) => x.extension === own) && !(mode === 'sheet' && oneSheetOnly && sheets > 1)) return own;
+  if (SAVE_TYPES[mode].some((x) => x.extension === own) && !(mode === 'sheet' && oneSheetOnly && (sheets > 1 || loses))) return own;
   return mode === 'sheet' && macros ? XLSM.extension : SAVE_TYPES[mode][0].extension;
+}
+
+/**
+ * Whether a CSV or SD file (`ext`) of a sheet would leave out something it holds: its formulas (a
+ * file of values keeps only what they work out), property columns, charts or sparklines, and for a
+ * CSV, which keeps a structure only as its SMILES, its structures. (Not its formatting: opening a CSV
+ * itself formats its dates and percentages, which the file keeps as they show.)
+ */
+export function valuesFileLoses(sheet: Sheet, ext: string): boolean {
+  if (sheet.colDefs.size || sheet.charts.length || sheet.sparklines.length) return true;
+  for (const c of sheet.cells.values()) {
+    if (c.input?.startsWith('=') || c.array) return true;
+    if (ext === CSV.extension && c.structure) return true;
+  }
+  return false;
 }
 
 /** What each chemistry format is called in messages. */
@@ -1693,7 +1709,7 @@ export class Workspace {
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
-        const ext = copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1);
+        const ext = copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && valuesFileLoses(t.book.sheet, extensionOf(t.name)));
         let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
         while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
         taken.add(name);
