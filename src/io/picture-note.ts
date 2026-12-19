@@ -12,6 +12,9 @@ export const PICTURE_STANDIN_FLAT_NOTE = 'A picture that could not be drawn was 
 /** Said when an embedded object's picture can't be made: a light gray box stands in for it, and the object's own data is kept, to open in its program (Word, PowerPoint). */
 export const PICTURE_STANDIN_OBJECT_NOTE = "An embedded object's picture could not be drawn, so it was saved as a gray box; the object itself is kept.";
 
+/** Said when an embedded object's own data can't be read (damaged): only the picture it shows is saved, as a plain picture (Word, PowerPoint). */
+export const OBJECT_LOST_NOTE = "An embedded object's own data could not be read, so only its picture was saved; the object itself was not kept.";
+
 /** Whether a note a writer gave is one of these (the save is then told to the person once, as a picture that was not drawn). */
 export function isPictureNote(note: string): boolean {
   return note === PICTURE_LOST_NOTE || note === PICTURE_STANDIN_NOTE || note === PICTURE_STANDIN_FLAT_NOTE || note === PICTURE_STANDIN_OBJECT_NOTE;

@@ -853,7 +853,22 @@ function texOf(els: Element[]): string {
   return out;
 }
 
+/**
+ * The most levels an equation is read as LaTeX through: structures (fractions, brackets, scripts)
+ * and runs inside one another (a real one nests a few dozen). Deeper, what is in one is read as its
+ * text, plain: reading goes through the levels by calling itself, so a hostile file thousands deep
+ * would overflow the stack.
+ */
+export const MAX_MATH_NESTING = 120;
+let texDepth = 0;
+
 function texEl(e: Element): string {
+  if (texDepth >= MAX_MATH_NESTING) return texChars(Array.from(e.getElementsByTagNameNS('*', 't')).map((t) => t.textContent ?? '').join(''));
+  texDepth++;
+  try { return texElAt(e); } finally { texDepth--; }
+}
+
+function texElAt(e: Element): string {
   const part = (name: string) => texOf(kidsOf(childOf(e, name)));
   switch (local(e)) {
     case 'oMath': case 'e': case 'num': case 'den': case 'sub': case 'sup': case 'deg': case 'lim': case 'fName': return texOf(kidsOf(e));

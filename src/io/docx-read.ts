@@ -202,17 +202,21 @@ const WARN = {
 
 type Pos = 'base' | 'sub' | 'sup';
 
-/** The paragraphs inside `els` (a table nested too deep, or blocks), in document order, those of their tables and controls among them; found without calling itself. */
-function flatParas(els: Element[]): Element[] {
-  const out: Element[] = [];
-  const stack = [...els].reverse();
-  while (stack.length) {
-    const e = stack.pop()!;
-    if (e.localName === 'p') { out.push(e); continue; }
-    for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
-  }
-  return out;
+/**
+ * `els` pushed onto a stack last first, so the first is taken off first; one at a time, as a list
+ * spread into push (`stack.push(...els)`) overflows the stack past about 100,000 (a hostile file's
+ * content control can hold more).
+ */
+function pushReversed(stack: Element[], els: Element[]): void {
+  for (let i = els.length - 1; i >= 0; i--) stack.push(els[i]);
 }
+
+/** The choice of contents (mc:AlternateContent) that is all a branch of one holds, or null. */
+function soleChoice(branch: Element | null): Element | null {
+  const only = branch?.firstElementChild;
+  return only && only === branch.lastElementChild && only.localName === 'AlternateContent' ? only : null;
+}
+
 /** Text formatting as a file gives it (only what it gives). `color` null is "automatic". */
 /**
  * Run properties not read here, by their place in w:rPr (CT_RPr, ECMA-376 part 1, 17.3.2.28): a
@@ -1622,13 +1626,33 @@ class DocxReader {
 
   // ---------------------------------------------------------------- the text
 
-  /** Block content: paragraphs, tables and the containers round them. */
   /** How many levels of blocks and text are being read inside one another (MAX_READ_NESTING). */
   private readDepth = 0;
 
+  /**
+   * The paragraphs inside `els` (a table nested too deep, or blocks), in document order, those of
+   * their tables and controls among them; found without calling itself. Of a choice of contents
+   * (mc:AlternateContent) only the branch read anyway (alternate) is gone into, and a table row
+   * deleted with tracked changes on is left out, as when the change is accepted.
+   */
+  private flatParas(els: Element[]): Element[] {
+    const out: Element[] = [];
+    const stack: Element[] = [];
+    pushReversed(stack, els);
+    while (stack.length) {
+      const e = stack.pop()!;
+      if (e.localName === 'p') { out.push(e); continue; }
+      if (e.localName === 'AlternateContent') { pushReversed(stack, kids(this.alternate(e))); continue; }
+      if (e.localName === 'tr' && kid(kid(e, 'trPr'), 'del')) continue;
+      for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
+    }
+    return out;
+  }
+
+  /** Block content: paragraphs, tables and the containers round them. */
   private blocks(els: Element[]): void {
     // (nested too deep: the paragraphs, one after another, their text plain: inline)
-    if (this.readDepth >= MAX_READ_NESTING) { this.warn('deepText'); for (const p of flatParas(els)) this.paragraph(p); return; }
+    if (this.readDepth >= MAX_READ_NESTING) { this.warn('deepText'); for (const p of this.flatParas(els)) this.paragraph(p); return; }
     this.readDepth++;
     try { this.blocksAt(els); } finally { this.readDepth--; }
   }
@@ -1898,7 +1922,7 @@ class DocxReader {
     const runs: TextRun[] = [];
     got.forEach((p, i) => {
       if (i > 0) runs.push({ ...got[i - 1].mark, text: '\n' });
-      runs.push(...p.runs);
+      for (const q of p.runs) runs.push(q);
     });
     if (!runs.length) runs.push({ ...(got[0]?.mark ?? {}), text: '' });
     // a table cell's list items, in order with those of tables in it, which Word counts with the
@@ -2055,7 +2079,7 @@ class DocxReader {
         const nl = this.notesLinks;
         if (nl) {
           if (nl.lines++) nl.got.push({ text: '\n' });
-          nl.got.push(...ctx.pieces.flatMap((pc) => pc.runs.filter((q) => q.obj === undefined)));
+          for (const pc of ctx.pieces) for (const q of pc.runs) if (q.obj === undefined) nl.got.push(q);
           if (notes.length === 1) {
             this.notesLinks = null;
             const relink = nl.table.notes ? relinked(nl.table.notes, nl.got) : null;
@@ -2624,20 +2648,27 @@ class DocxReader {
   }
 
   /**
-   * Text nested past MAX_READ_NESTING: the text of each run in it, in its look, found without calling
-   * itself (deleted text left out; pictures, text boxes and fields in it are not read).
+   * Text nested past MAX_READ_NESTING, found without calling itself: the text, tabs and line breaks
+   * of each run in it, in the run's own look (`look` for run content outside a run, a run's choice
+   * of contents). Deleted text (w:del, w:moveFrom, w:delText) is left out; of a choice of contents
+   * only the branch read anyway (alternate) is read. Pictures, text boxes, symbols, footnote marks
+   * and fields' codes are not read (a field's shown text is, as plain text).
    */
-  private plainRuns(els: Element[], ctx: Ctx): void {
-    const stack = [...els].reverse();
+  private plainRuns(els: Element[], ctx: Ctx, look?: RProps): void {
+    const stack: [Element, RProps | undefined][] = [];
+    const push = (list: Element[], r: RProps | undefined) => { for (let i = list.length - 1; i >= 0; i--) stack.push([list[i], r]); };
+    push(els, look);
     while (stack.length) {
-      const e = stack.pop()!;
-      if (e.localName === 'del' || e.localName === 'moveFrom') continue;
-      if (e.localName !== 'r') { for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c); continue; }
-      const r = mergeR(ctx.base, this.readRPr(kid(e, 'rPr')));
-      for (const c of kids(e)) {
-        if (c.localName === 't') this.emitText(ctx, c.textContent ?? '', r);
-        else if (c.localName === 'tab') this.emitText(ctx, '\t', r);
-        else if (c.localName === 'br' || c.localName === 'cr') this.lineBreak(ctx);
+      const [e, r] = stack.pop()!;
+      switch (e.localName) {
+        case 'del': case 'moveFrom': break;
+        case 'AlternateContent': push(kids(this.alternate(e)), r); break;
+        case 'r': push(kids(e), mergeR(ctx.base, this.readRPr(kid(e, 'rPr')))); break;
+        case 't': if (r) this.emitText(ctx, e.textContent ?? '', r); break;
+        case 'tab': if (r) this.emitText(ctx, '\t', r); break;
+        case 'br': case 'cr': if (r) this.lineBreak(ctx); break;
+        // (inside a run only its text is read; outside one, whatever holds runs is gone into)
+        default: if (!r) push(kids(e), r);
       }
     }
   }
@@ -2829,13 +2860,19 @@ class DocxReader {
         case 'commentReference': this.cmtPoint(c, ctx); break;
         case 'AlternateContent': {
           if (!this.swallowing() && this.c4wInstead(c, r, ctx)) break;
-          const alt = this.alternate(c);
-          // a run's choice holds run content (a picture, a shape)
-          const wrap = c.ownerDocument.createElementNS(this.W, 'w:r');
-          for (const k of kids(alt)) wrap.appendChild(k.cloneNode(true));
-          const rPr = kid(el, 'rPr');
-          if (rPr) wrap.insertBefore(rPr.cloneNode(true), wrap.firstChild);
-          this.run(wrap, ctx);
+          let alt = this.alternate(c);
+          // (a choice holding nothing but another choice, as a hostile file nests thousands: gone
+          // through in a loop, not by calling itself or copying each level)
+          for (let only = soleChoice(alt); only; only = soleChoice(alt)) alt = this.alternate(only);
+          // (nested past MAX_READ_NESTING otherwise: its text, plain)
+          if (this.readDepth >= MAX_READ_NESTING) { this.warn('deepText'); this.plainRuns(kids(alt), ctx, r); break; }
+          // a run's choice holds run content (a picture, a shape), read as the run's own, in its look
+          // (read where it is, not from a copy: copying each level of a hostile file nested thousands
+          // deep took time growing with the square of the depth)
+          if (alt) {
+            this.readDepth++;
+            try { this.runKids(alt, ctx, r); } finally { this.readDepth--; }
+          }
           break;
         }
       }
@@ -4002,7 +4039,7 @@ class DocxReader {
     while (stack.length) {
       const k = stack.pop()!;
       if (k.localName === 'p') firstParas.push(k);
-      else if (k.localName === 'sdt') stack.push(...kids(kid(k, 'sdtContent')).reverse());
+      else if (k.localName === 'sdt') pushReversed(stack, kids(kid(k, 'sdtContent')));
     }
     for (const p of firstParas) {
       for (const b of kids(p, 'bookmarkStart')) {
@@ -4018,7 +4055,7 @@ class DocxReader {
   private tableDepth = 0;
 
   private table(tbl: Element): void {
-    if (this.tableDepth >= MAX_TABLE_NESTING) { this.warn('deepTables'); this.blocks(flatParas(kids(tbl))); return; }
+    if (this.tableDepth >= MAX_TABLE_NESTING) { this.warn('deepTables'); this.blocks(this.flatParas(kids(tbl))); return; }
     this.tableDepth++;
     try { this.tableAt(tbl); } finally { this.tableDepth--; }
   }
@@ -4547,8 +4584,8 @@ class DocxReader {
       const c = stack.pop()!;
       if (c.localName === 'tr') out.push(c);
       // (a content control round rows: its rows are read, the control itself isn't kept)
-      else if (c.localName === 'sdt') { this.warn('rowControls'); stack.push(...kids(kid(c, 'sdtContent')).reverse()); }
-      else if (c.localName === 'customXml') stack.push(...kids(c).reverse());
+      else if (c.localName === 'sdt') { this.warn('rowControls'); pushReversed(stack, kids(kid(c, 'sdtContent'))); }
+      else if (c.localName === 'customXml') pushReversed(stack, kids(c));
     }
     return out;
   }
@@ -4559,8 +4596,8 @@ class DocxReader {
     for (const c of kids(tr)) {
       if (c.localName === 'tc') out.push(c);
       // (a content control round cells: its cells are read, the control itself isn't kept)
-      else if (c.localName === 'sdt') { this.warn('rowControls'); out.push(...kids(kid(c, 'sdtContent'), 'tc')); }
-      else if (c.localName === 'customXml') out.push(...kids(c, 'tc'));
+      else if (c.localName === 'sdt') { this.warn('rowControls'); for (const tc of kids(kid(c, 'sdtContent'), 'tc')) out.push(tc); }
+      else if (c.localName === 'customXml') for (const tc of kids(c, 'tc')) out.push(tc);
     }
     return out;
   }
@@ -4584,7 +4621,7 @@ class DocxReader {
           const ctx: Ctx = { base, pieces: [{ runs: [], pageBreak: false, soft: false }], cell: true };
           this.inline(kids(el), ctx);
           if (paras.length) runs.push({ ...this.runStyle(base), text: '\n' });
-          runs.push(...ctx.pieces[0].runs);
+          for (const q of ctx.pieces[0].runs) runs.push(q);
           const a = p.align ?? 'left';
           if (!paras.length) align = a;
           const ps = cleanPara({ align: a === align ? undefined : a, ...(this.ccBlock ? { cc: this.ccBlock } : {}) });
@@ -4594,13 +4631,13 @@ class DocxReader {
         } else if (el.localName === 'tbl') {
           this.warn('nested');
           // (tables nested past MAX_TABLE_NESTING: their paragraphs, one after another)
-          if (tables >= MAX_TABLE_NESTING) { this.warn('deepTables'); walk(flatParas(kids(el)), tables, depth); }
+          if (tables >= MAX_TABLE_NESTING) { this.warn('deepTables'); walk(this.flatParas(kids(el)), tables, depth); }
           else for (const tr of this.rowsOf(el)) walk(this.cellsOf(tr).flatMap((c) => kids(c)), tables + 1, depth + 1);
         } else if (el.localName === 'sdt') {
           const before = this.ccBlock;
           this.ccBlock = this.control(el);
           // (controls nested past MAX_READ_NESTING: their paragraphs, one after another)
-          if (depth >= MAX_READ_NESTING) { this.warn('deepText'); walk(flatParas(kids(el)), tables, depth); }
+          if (depth >= MAX_READ_NESTING) { this.warn('deepText'); walk(this.flatParas(kids(el)), tables, depth); }
           else walk(kids(kid(el, 'sdtContent')), tables, depth + 1);
           this.ccBlock = before;
         }
@@ -5063,7 +5100,7 @@ class DocxReader {
     const runs: TextRun[] = [];
     out.forEach((p, i) => {
       if (i > 0) runs.push({ ...out[i - 1].mark, ...(out[i - 1].markRev ? { rev: out[i - 1].markRev } : {}), text: '\n' });
-      runs.push(...p.runs);
+      for (const q of p.runs) runs.push(q);
     });
     // (with the structures in tables' cells)
     this.restack();
@@ -5576,8 +5613,13 @@ const STRUCTURES = new Set(MATH_STRUCTURES);
 /** The elements inside one, in document order (a walk: jsdom's lists of every element are slow to read whole). */
 function elementsIn(root: Element): Element[] {
   const out: Element[] = [];
-  const walk = (e: Element) => { for (let c = e.firstElementChild; c; c = c.nextElementSibling) { out.push(c); walk(c); } };
-  walk(root);
+  // (without calling itself: an equation may nest thousands deep)
+  for (let e: Element | null = root.firstElementChild; e;) {
+    out.push(e);
+    if (e.firstElementChild) { e = e.firstElementChild; continue; }
+    while (e && e !== root && !e.nextElementSibling) e = e.parentElement;
+    e = e && e !== root ? e.nextElementSibling : null;
+  }
   return out;
 }
 

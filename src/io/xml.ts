@@ -121,11 +121,14 @@ function cutDoctypes(text: string, subsets?: string[]): string {
 /**
  * Text parsed as XML with its DOCTYPE cut out, so entities it declares are never expanded (a use of
  * one is then a parser error); a DOCTYPE left unclosed or a stray ENTITY gives a parser error too,
- * so callers that check for one need no other check.
+ * as does text nested more than MAX_PART_NESTING deep (found before it is parsed, as for a part of
+ * an Office or OpenDocument file: Node's parser takes minutes over one nested tens of thousands
+ * deep), so callers that check for one need no other check.
  */
 export function parseNoDoctype(text: string, type: DOMParserSupportedType = 'application/xml'): Document {
   let cut: string;
   try { cut = withoutDoctype(text); } catch { cut = '<parsererror/>'; }
+  if (nestedDeeperThan(cut, MAX_PART_NESTING)) cut = '<parsererror/>';
   return new DOMParser().parseFromString(cut, type);
 }
 
@@ -225,11 +228,13 @@ export function xmlPart(bytes: Uint8Array | undefined, name = 'A part of this fi
 
 /**
  * The most levels of elements inside elements an Office or OpenDocument part (a Word document, a
- * slide, a sheet, content.xml) is read with: as many as the browser's own XML parser (Chromium's,
- * in the web version and the desktop app on Windows) takes, so whatever opened before still opens.
- * Real files nest a few dozen. Checked on the text before it is parsed (nestedDeeperThan): Node's
- * parser (jsdom, on the command line) takes time growing with the square of the depth, about 40 s
- * for a part 12,000 deep, and the readers cap their own nesting well inside this.
+ * slide, a sheet, content.xml), and any XML text read through parseNoDoctype: as many as the
+ * browser's own XML parser (Chromium's, in the web version and the desktop app on Windows) takes,
+ * so whatever opened before still opens (an assumption for WebKit's and Firefox's parsers, which
+ * were not checked). Real files nest a few dozen. Checked on the text before it is parsed
+ * (nestedDeeperThan): Node's parser (jsdom, on the command line) takes time growing with the square
+ * of the depth, about 40 s for a part 12,000 deep. Inside it, each reader walks its nesting without
+ * calling itself or caps the levels it reads as structure (tests/hostile-office-nesting.test.ts).
  */
 export const MAX_PART_NESTING = 5000;
 

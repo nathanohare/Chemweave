@@ -33,6 +33,19 @@ describe('a part nested too deep is found before it is parsed', () => {
     expect(() => readOdt(odtOf(nest(5_001, (i) => `<text:section>${i}</text:section>`, '<text:p/>')))).toThrow('content.xml cannot be read: it has parts nested more than 5,000 levels deep.');
     expect(() => readPptx(slideOf(nest(5_001, (i) => `<p:grpSp>${i}</p:grpSp>`, '')))).toThrow('ppt/slides/slide1.xml cannot be read: it has parts nested more than 5,000 levels deep.');
   });
+
+  it('every reader of XML text without its DOCTYPE shares the check: a parser error, before it is parsed (Supporting Information import, kept rich values)', async () => {
+    const { parseNoDoctype } = await import('../src/io/xml');
+    const deep = (n: number) => nest(n, (i) => `<a>${i}</a>`, 'x');
+    expect(parseNoDoctype(deep(2_000)).getElementsByTagName('parsererror')).toHaveLength(0);
+    expect(parseNoDoctype(deep(5_001)).getElementsByTagName('parsererror')).toHaveLength(1);
+    // the Supporting Information readers say why
+    const { readDocx: readSourceDocx } = await import('../src/si/ms-read');
+    const { readSiDocx } = await import('../src/si/si-import-read');
+    const word = wordOf(nest(5_001, (i) => `<w:customXml>${i}</w:customXml>`, '<w:p/>'));
+    expect(readSourceDocx('example.docx', word).error).toBe('“example.docx” cannot be read: it has parts nested more than 5,000 levels deep.');
+    expect(readSiDocx('example.docx', word).error).toBe('“example.docx” cannot be read: it has parts nested more than 5,000 levels deep.');
+   }, 60_000);
 });
 
 describe('nested past the most levels kept, the text is read', () => {
@@ -58,6 +71,41 @@ describe('nested past the most levels kept, the text is read', () => {
     for (const t of ['c1', 'i2', 'l3', 'l201', 'c298', 'deepest']) expect(got).toContain(t);
     expect(warnings).toContain('Text nested more than 200 levels deep (in content controls, links, tracked changes or text boxes) was read as plain text.');
   });
+
+  it('Word: past the most levels, a choice of contents is read once (its fallback), and a deleted table row is left out', async () => {
+    const P = (t: string) => `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`;
+    const alt = (choice: string, fallback: string) => `<mc:AlternateContent><mc:Choice Requires="w14">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
+    // tables 70 deep, the deepest holding a choice between paragraphs and a row deleted with tracked changes on
+    const deleted = `<w:tr><w:trPr><w:del w:id="9" w:author="Researcher" w:date="2026-01-01T00:00:00Z"/></w:trPr><w:tc>${P('gone row')}</w:tc></w:tr>`;
+    let body = `<w:tbl><w:tr><w:tc>${alt(P('choice para'), P('fallback para'))}</w:tc></w:tr>${deleted}</w:tbl>`;
+    for (let i = 70; i >= 1; i--) body = `<w:tbl><w:tr><w:tc>${P(`level ${i}`)}${body}</w:tc></w:tr></w:tbl>`;
+    const tables = text((await readDocx(wordOf(body))).doc);
+    expect(tables.split('fallback para')).toHaveLength(2);
+    expect(tables).not.toContain('choice para');
+    expect(tables).not.toContain('gone row');
+    // runs in content controls 210 deep: past 200 they are plain text, and a choice in them is read once
+    const run = (t: string) => `<w:r><w:t>${t}</w:t></w:r>`;
+    const runs = text((await readDocx(wordOf(`<w:p>${nest(210, (i) => `<w:sdt><w:sdtContent>${i}</w:sdtContent></w:sdt>`, alt(run('choice run'), run('fallback run')))}</w:p>`))).doc);
+    expect(runs.split('fallback run')).toHaveLength(2);
+    expect(runs).not.toContain('choice run');
+    // a run's choices nested 300 deep, text beside each: every level's text, once, past 200 as plain text
+    const chain = nest(300, (i) => `<mc:AlternateContent><mc:Fallback><w:t>a</w:t>${i}</mc:Fallback></mc:AlternateContent>`, '<w:t>end</w:t>');
+    const { doc, warnings } = await readDocx(wordOf(`<w:p><w:r>${chain}</w:r></w:p>`));
+    expect(text(doc).replace(/\s/g, '')).toBe(`${'a'.repeat(300)}end`);
+    expect(warnings).toContain('Text nested more than 200 levels deep (in content controls, links, tracked changes or text boxes) was read as plain text.');
+  });
+
+  it('Word and PowerPoint: an equation nested past the most levels is read, the deepest part as its text', async () => {
+    const { ommlToTex, MAX_MATH_NESTING } = await import('../src/document/math');
+    const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+    const omath = (n: number) => new DOMParser().parseFromString(`<m:oMath xmlns:m="${M}">${nest(n, (i) => `<m:d><m:e>${i}</m:e></m:d>`, '<m:r><m:t>x</m:t></m:r>')}</m:oMath>`, 'application/xml').documentElement;
+    // a few brackets deep: all of them
+    expect(ommlToTex(omath(3))).toBe('\\left(\\left(\\left(x\\right)\\right)\\right)');
+    // 1,000 deep: brackets for the first levels, then the text inside
+    const deep = ommlToTex(omath(1_000));
+    expect(deep.split('\\left(')).toHaveLength(MAX_MATH_NESTING + 1);
+    expect(deep).toContain('x');
+  }, 30_000);
 
   it('PowerPoint: what is in groups more than 32 deep is kept, in the group round them', () => {
     const SP = '<p:sp><p:nvSpPr><p:cNvPr id="3" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="127000" cy="127000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>deepest</a:t></a:r></a:p></p:txBody></p:sp>';
@@ -135,5 +183,54 @@ describe("Word and PowerPoint ▸ an embedded object whose picture can't be made
     const parts = Object.keys(unzipSync(bytes));
     expect(parts.filter((k) => k.startsWith('ppt/embeddings/'))).toHaveLength(1);
     expect(notes).toContain("An embedded object's picture could not be drawn, so it was saved as a gray box; the object itself is kept.");
+  });
+
+  it('PowerPoint: an SVG picture is drawn as a PNG for it, not replaced by the gray stand-in', async () => {
+    const { writePptx } = await import('../src/io/pptx-write');
+    const { Deck } = await import('../src/deck/deck');
+    const { Doc } = await import('../src/model');
+    const { unzipSync } = await import('fflate');
+    const deck = Deck.design(new Doc(), { w: 720, h: 405 });
+    const slide = new Doc();
+    slide.bulk(() => { slide.addShape({ kind: 'picture', x1: 10, y1: 10, x2: 130, y2: 90, src: SVG, embed }); });
+    const notes: string[] = [];
+    // (the converter's PNG: these bytes stand in for it, as the writer copies them as they are)
+    const drawn = new TextEncoder().encode('drawn png bytes');
+    const sizes: number[][] = [];
+    const bytes = await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc: slide, notes: '' }] }, { async picture() { return null; }, async svgToPng(_s: string, w: number, h: number) { sizes.push([w, h]); return drawn; }, notes } as never);
+    const files = unzipSync(bytes);
+    const media = Object.keys(files).filter((k) => k.startsWith('ppt/media/'));
+    expect(media).toHaveLength(1);
+    expect(new TextDecoder().decode(files[media[0]])).toBe('drawn png bytes');
+    // (300 dots per inch: 120 × 80 points)
+    expect(sizes).toEqual([[500, 333]]);
+    expect(notes).toEqual([]);
+  });
+
+  it("Word and PowerPoint: an object whose own data can't be read goes in as its picture, and it is said so", async () => {
+    const { writeDocx } = await import('../src/io/docx-write');
+    const { writePptx } = await import('../src/io/pptx-write');
+    const { newDocument, objectRun, paraFromStyle, runStyleOf } = await import('../src/document/document');
+    const { Deck } = await import('../src/deck/deck');
+    const { Doc } = await import('../src/model');
+    const { unzipSync } = await import('fflate');
+    const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBApH3oiYAAAAASUVORK5CYII=';
+    const damaged = { ...embed, data: 'not data' };
+    const said = "An embedded object's own data could not be read, so only its picture was saved; the object itself was not kept.";
+    const base = newDocument();
+    const notes: string[] = [];
+    const t = { ...base, runs: [objectRun(1, runStyleOf(base.styles.Normal))], paras: [paraFromStyle(base.styles.Normal, {})], objects: { 1: { kind: 'picture' as const, src: PNG1, w: 120, h: 80, embed: damaged } } };
+    const word = Object.keys(unzipSync(await writeDocx(t, { async picture() { return null; }, warn: (w: string) => notes.push(w) })));
+    expect(word.filter((k) => k.startsWith('word/embeddings/'))).toEqual([]);
+    expect(word.filter((k) => k.startsWith('word/media/'))).toHaveLength(1);
+    expect(notes).toContain(said);
+    const deck = Deck.design(new Doc(), { w: 720, h: 405 });
+    const slide = new Doc();
+    slide.bulk(() => { slide.addShape({ kind: 'picture', x1: 10, y1: 10, x2: 130, y2: 90, src: PNG1, embed: damaged }); });
+    const pNotes: string[] = [];
+    const ppt = Object.keys(unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc: slide, notes: '' }] }, { async picture() { return null; }, async svgToPng() { return null; }, notes: pNotes } as never)));
+    expect(ppt.filter((k) => k.startsWith('ppt/embeddings/'))).toEqual([]);
+    expect(ppt.filter((k) => k.startsWith('ppt/media/'))).toHaveLength(1);
+    expect(pNotes).toContain(said);
   });
 });

@@ -67,7 +67,7 @@ import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
@@ -1801,7 +1801,8 @@ class DocxWriter {
     try {
       part = embeddedPart(e);
     } catch {
-      // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows)
+      // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows, said so)
+      this.deps.warn?.(OBJECT_LOST_NOTE);
       const { embed: _e, ...plain } = o;
       return this.picture(main, id, plain, rPr);
     }
@@ -1813,9 +1814,9 @@ class DocxWriter {
       const ext = MIME_EXT[mime];
       if (ext && ext !== 'svg') shown = { bytes, ext };
       else if (mime === 'image/svg+xml' && this.deps.svgToPng) {
-        const k = 300 / 72;
-        const png = await this.deps.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
-        if (png) shown = { bytes: png, ext: 'png' };
+        // (one that can't be drawn is said so below, as the gray stand-in)
+        const png = await this.svgPng(bytes, size, 300 / 72, false);
+        if (png?.length) shown = { bytes: png, ext: 'png' };
       }
     } catch { shown = null; }
     if (!shown) { this.deps.warn?.(PICTURE_STANDIN_OBJECT_NOTE); shown = { bytes: placeholderPng(), ext: 'png' }; }
@@ -1856,12 +1857,12 @@ class DocxWriter {
     try { return await this.deps.smiles?.(contents, style) ?? null; } catch { return null; }
   }
 
-  /** An SVG picture as a PNG `size` big at `k` pixels a point; null (said so) where it can't be drawn, so that one picture is left out and the file is saved without it. */
-  private async svgPng(svg: Uint8Array, size: { w: number; h: number }, k: number): Promise<Uint8Array | null> {
+  /** An SVG picture as a PNG `size` big at `k` pixels a point; null where it can't be drawn (said so, unless `say` is false: the caller says what it does instead), so that one picture is left out and the file is saved without it. */
+  private async svgPng(svg: Uint8Array, size: { w: number; h: number }, k: number, say = true): Promise<Uint8Array | null> {
     try {
       return await this.deps.svgToPng!(new TextDecoder().decode(svg), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
     } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
+      if (say) this.deps.warn?.(PICTURE_LOST_NOTE);
       return null;
     }
   }

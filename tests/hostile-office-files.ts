@@ -10,9 +10,11 @@ import { readPptx } from '../src/io/pptx-read';
 import { readDoc } from '../src/io/doc-binary';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { makeDoc } from './doc-binary-maker';
+import { readDocx as readSourceDocx } from '../src/si/ms-read';
+import { readSiDocx } from '../src/si/si-import-read';
 
 const u8 = (s: string) => new Uint8Array(strToU8(s));
-const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 
 /** A Word file whose body is `body`. */
@@ -24,6 +26,9 @@ export function wordOf(body: string): Uint8Array {
   });
 }
 export const docxBody = (body: string) => readDocx(wordOf(body));
+/** The Supporting Information readers of a Word file (a source to check, and one to import): its error, when it has one, as a refusal. */
+export const siSourceDocxBody = (body: string) => { const s = readSourceDocx('example.docx', wordOf(body)); if (s.error) throw new Error(s.error); return s; };
+export const siImportDocxBody = (body: string) => { const s = readSiDocx('example.docx', wordOf(body)); if (s.error) throw new Error(s.error); return s; };
 
 const ODF = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"';
 /** An OpenDocument text whose office:text holds `body`. */
@@ -38,7 +43,7 @@ export const rtfText = (text: string) => readRtf(u8(text));
 /** A .doc of one paragraph of `text` (field characters 0x13, 0x14 and 0x15 in it are fields). */
 export const docText = (text: string) => readDoc(makeDoc([{ text: text.endsWith('\r') ? text : `${text}\r` }]));
 
-const X = `xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"`;
+const X = `xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"`;
 const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const GRP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
 /** A PowerPoint file of one slide whose shape tree holds `shapes`. */
