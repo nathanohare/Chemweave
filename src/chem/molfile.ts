@@ -1522,8 +1522,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // (chiralPrefs): such a structure is written as if it had an Abs flag.
   // (the engine's molfile reads the flags too: a Rac or Rel structure's wedged centres go in its
   // and/or group, so its SMILES says racemic or relative rather than one enantiomer)
-  const owners = files || opts.enhanced ? opts.flagOwners ?? flagOwners(doc) : undefined;
-  const flagOf = owners ? flagsByAtom(doc, ids, owners) : new Map<number, { flag: ChiralFlag; frag: number }>();
+  const flagOf = files || opts.enhanced ? flagsByAtom(doc, ids, opts.flagOwners) : new Map<number, { flag: ChiralFlag; frag: number }>();
   if (files && chiralPrefs.unflagged === 'absolute') {
     for (const b of bonds) {
       if ((b.stereo !== 1 && b.stereo !== 6) || map[b.a] < 0 || atoms[b.a].enh || flagOf.has(map[b.a])) continue;
@@ -1561,7 +1560,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // RXN file written here read back numbered across the reaction), so two species with a Rac flag
   // each must not both be &1, nor one's flag group take the number another structure's flag or
   // drawn group has. A file of its own keeps its numbering from 1.)
-  const across = (!files || opts.groupsAcross) && owners && racRel ? (() => {
+  // (the owners worked out again only for a Rac or Rel structure, which needs every flagged structure's order)
+  const across = (!files || opts.groupsAcross) && (files || opts.enhanced) && racRel ? (() => {
+    const owners = opts.flagOwners ?? flagOwners(doc);
     const used = usedStereoGroups(doc);
     // (no spread into Math.max: a drawing of very many groups would overflow the stack)
     const base = { and: 0, or: 0 };
