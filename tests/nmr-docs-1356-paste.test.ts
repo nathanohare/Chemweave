@@ -65,3 +65,22 @@ describe('a bibliography copied alone, pasted after its reference was changed', 
     expect((f.t.references ?? []).length).toBe(1);
   }, 60000);
 });
+
+describe('a bibliography copied alone, pasted where a citation cites a reference deleted from the list (outside review of #1287)', () => {
+  const keepOwnCopy = (dm: unknown, f: unknown, sel: unknown) => (dm as { keepOwnCopy(f: unknown, sel: unknown, plain: string, data: unknown): void }).keepOwnCopy(f, sel, '', { setData: () => undefined });
+  const clip = (dm: unknown) => (dm as { clip: unknown }).clip;
+
+  it('doesn\'t bring the deleted reference back', async () => {
+    const b = ref({ id: 'r-b', title: 'Another example article', doi: '10.1000/example2', live: undefined });
+    const bib = { kind: 'bib', live: { code: 'BIBL {}', for: 'r-a r-b', entries: [{ label: '1', pieces: [{ text: 'Researcher, A. An example article.' }] }, { label: '2', pieces: [{ text: 'Researcher, A. Another example article.' }] }] } };
+    const { dm, f } = await docMode({
+      runs: [{ text: 'Body ' }, objectRun(1, {}), { text: ' ' }, objectRun(2, {})], paras: [{}],
+      objects: { 1: { kind: 'cite', refs: ['r-b'] }, 2: bib } as DocText['objects'], references: [ref(), b],
+    });
+    keepOwnCopy(dm, f, { runs: [objectRun(2, {})], paras: [{}] });
+    // r-b deleted from the list; its citation stays, broken
+    f.ed.update({ ...f.t, references: [ref()] } as DocText, 'edit');
+    pasteOwn(dm, clip(dm));
+    expect((f.t.references ?? []).map((r) => r.id)).toEqual(['r-a']);
+  }, 60000);
+});

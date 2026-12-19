@@ -18,7 +18,7 @@ import { Doc, type Contents } from '../src/model';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { plainMeasure } from '../src/chem/reaction';
 import { compareDocuments, combineDocuments } from '../src/document/compare';
-import { blankRef, citationTexts, type Reference } from '../src/document/references';
+import { blankRef, citationTexts, forgetShownText, type Reference } from '../src/document/references';
 import { newDocument, objectRun, type DocObject, type DocText } from '../src/document/document';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
@@ -372,5 +372,175 @@ describe('Compare and Combine: a reference manager\'s kept text of a reference t
     const revised = { ...doc('', ref()), objects: {}, runs: [{ text: 'A new sentence.' }] } as DocText;
     const { doc: out } = compareDocuments(original, revised, { author: 'Researcher' });
     expect(shown(out)).toContain('(Researcher 2020)');
+  });
+});
+
+// ---- Outside review of #1287: fixes to the above ----------------------------------------------
+// Chemistry used: propylamine C-C-C-N and 1-butanol C-C-C-C-O (IUPAC Blue Book P-62.2.1, P-63.1.2);
+// ethane C-C and propane C-C-C (P-21); sodium chloride and sodium bromide, Na+ beside Cl- or Br- (IUPAC Red
+// Book IR-5.2); an alkene bonded side-on to platinum through a multicentre point at the C=C bond's middle, as
+// in Zeise's salt's ethene ligand (IUPAC Red Book IR-10.2.5.1, eta-2).
+
+describe('an energy diagram species changed by hand: outside review of #1287', () => {
+  const L = 14.4;
+  const energy = (paths: EnergyData['paths']): EnergyData => ({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths });
+  const mol = (atoms: [number, number, number][], bonds: [number, number][], grp?: number): Contents => {
+    const t = new Doc();
+    t.edit('d', () => { const ids = atoms.map(([x, y, z]) => t.addAtom(x, y, z, grp === undefined ? {} : { grp }).id); for (const [i, j] of bonds) t.addBond(ids[i], ids[j], 1); });
+    return t.contents();
+  };
+  const setUp = (drawn: Contents) => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const frame = doc.edit('e', () => putEnergy(doc, m, energy([{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn }, { label: 'P', g: -5 }] }]), { x: 100, y: 100 }));
+    const redraw = () => doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+    const stored = () => doc.shapes.get(frame)!.energy!.paths[0].points[0].drawn!;
+    const atoms = () => [...doc.atoms.values()].sort((p, q) => p.x - q.x);
+    const byHand = (x: number, y: number, list: [number, number, number][], bonds: [number, number][]) => {
+      const ids = doc.edit('hand', () => { const ids = list.map(([dx, dy, z]) => doc.addAtom(x + dx, y + dy, z).id); for (const [i, j] of bonds) doc.addBond(ids[i], ids[j], 1); return ids; });
+      doc.edit('in', () => { const f = doc.shapes.get(frame)!.frame!; doc.updateShape(frame, { frame: { ...f, atoms: [...f.atoms, ids[0]] } }); });
+      return ids;
+    };
+    return { doc, redraw, stored, atoms, byHand };
+  };
+  const propylamine = () => mol([[0, 0, 6], [26, 0, 6], [52, 0, 6], [78, 0, 7]], [[0, 1], [1, 2], [2, 3]]);
+  /** 1-butanol put on by hand 2.7 bond lengths over the species, its carbons on the species' atoms' columns. */
+  const butanolOver = (s: ReturnType<typeof setUp>) => {
+    const c = s.atoms()[0];
+    return s.byHand(c.x, c.y - 2.7 * L, [[0, 0, 6], [26, 0, 6], [52, 0, 6], [78, 0, 6], [104, 0, 8]], [[0, 1], [1, 2], [2, 3], [3, 4]]);
+  };
+
+  it('a species of four atoms edited by hand doesn\'t take a structure put on above it with more of its atoms (propylamine edited, butanol above)', () => {
+    const s = setUp(propylamine());
+    const [, , c3, n] = s.atoms();
+    const but = butanolOver(s);
+    s.doc.edit('edit', () => { s.doc.updateAtom(c3.id, { z: 7 }); s.doc.updateAtom(n.id, { z: 8 }); });
+    s.redraw();
+    expect(but.every((x) => s.doc.atoms.has(x))).toBe(true);
+    expect(but.map((x) => s.doc.atoms.get(x)!.z)).toEqual([6, 6, 6, 6, 8]);
+    expect(s.doc.atoms.size).toBe(9);
+    expect(s.stored().atoms.map((a) => a.z).sort()).toEqual([6, 6, 7, 8]);
+  });
+
+  it('a species of four atoms deleted by hand leaves a structure put on above it as it is (propylamine deleted, butanol above)', () => {
+    const s = setUp(propylamine());
+    const drawnIds = [...s.doc.atoms.keys()];
+    const but = butanolOver(s);
+    s.doc.edit('del', () => { for (const x of drawnIds) s.doc.removeAtom(x); });
+    s.redraw();
+    expect(but.every((x) => s.doc.atoms.has(x))).toBe(true);
+    expect(s.stored().atoms.map((a) => a.z).sort()).toEqual([6, 6, 6, 7]);
+  });
+
+  it('a species of two atoms with one moved a little: drawn once, where it was moved (ethane)', () => {
+    const s = setUp(mol([[0, 0, 6], [26, 0, 6]], [[0, 1]]));
+    const [c1, c2] = s.atoms();
+    s.doc.edit('nudge', () => s.doc.updateAtom(c2.id, { x: c2.x + 0.5, y: c2.y + 0.25 }));
+    for (let i = 0; i < 2; i++) {
+      s.redraw();
+      expect(s.doc.atoms.size, `redraw ${i + 1}`).toBe(2);
+      expect(s.doc.bonds.size, `redraw ${i + 1}`).toBe(1);
+      const [a, b] = s.atoms();
+      expect(b.x - a.x, `redraw ${i + 1}`).toBeCloseTo(c2.x + 0.5 - c1.x, 6);
+    }
+    expect(s.stored().atoms.length).toBe(2);
+  });
+
+  it('a species of two atoms with one deleted: drawn once, without it (ethane made methane)', () => {
+    const s = setUp(mol([[0, 0, 6], [26, 0, 6]], [[0, 1]]));
+    s.doc.edit('del', () => s.doc.removeAtom(s.atoms()[1].id));
+    for (let i = 0; i < 2; i++) {
+      s.redraw();
+      expect(s.doc.atoms.size, `redraw ${i + 1}`).toBe(1);
+    }
+    expect(s.stored().atoms.length).toBe(1);
+  });
+
+  it('a separate ion with its element changed stays the species\' own (sodium chloride made sodium bromide)', () => {
+    const s = setUp(mol([[0, 0, 11], [40, 0, 17]], []));
+    const cl = s.atoms().find((a) => a.z === 17)!;
+    s.doc.edit('Br', () => s.doc.updateAtom(cl.id, { z: 35 }));
+    for (let i = 0; i < 2; i++) {
+      s.redraw();
+      expect(s.doc.atoms.size, `redraw ${i + 1}`).toBe(2);
+      expect(s.stored().atoms.map((a) => a.z).sort((p, q) => p - q), `redraw ${i + 1}`).toEqual([11, 35]);
+    }
+  });
+
+  it('a separate piece holding a multicentre point, moved by hand, stays the species\' own (propane beside an eta-2 alkene on platinum)', () => {
+    const t = new Doc();
+    t.edit('d', () => {
+      const c = [0, 26, 52].map((x) => t.addAtom(x, 0, 6).id);
+      t.addBond(c[0], c[1], 1); t.addBond(c[1], c[2], 1);
+      const e1 = t.addAtom(90, 0, 6).id, e2 = t.addAtom(116, 0, 6).id;
+      t.addBond(e1, e2, 2);
+      const mid = t.addAtom(103, 0, 6, { multi: [e1, e2] }).id, pt = t.addAtom(103, 26, 78).id;
+      t.addBond(mid, pt, 1);
+    });
+    const s = setUp(t.contents());
+    const pt = [...s.doc.atoms.values()].find((a) => a.z === 78)!;
+    const moved = [...s.doc.fragmentOf(pt.id)].map((x) => s.doc.atoms.get(x)!);
+    expect(moved.length).toBe(4);
+    s.doc.edit('move', () => { for (const a of moved) s.doc.updateAtom(a.id, { x: a.x + 10, y: a.y + 12 }); });
+    for (let i = 0; i < 2; i++) {
+      s.redraw();
+      expect(s.doc.atoms.size, `redraw ${i + 1}`).toBe(7);
+      expect(s.stored().atoms.length, `redraw ${i + 1}`).toBe(7);
+    }
+  });
+
+  it('an edited atom stays in its structure\'s group (propane made ethylamine, all of it grouped)', () => {
+    const s = setUp(mol([[0, 0, 6], [26, 0, 6], [52, 0, 6]], [[0, 1], [1, 2]], 7));
+    // (a group on the page already, so the canvas numbers the drawn structure's group anew)
+    s.doc.edit('other', () => { s.doc.addAtom(600, 600, 6, { grp: 1 }); s.doc.addAtom(600, 640, 6, { grp: 2 }); });
+    s.doc.edit('N', () => s.doc.updateAtom(s.atoms()[2].id, { z: 7 }));
+    s.redraw();
+    expect(new Set(s.stored().atoms.map((a) => a.grp)).size).toBe(1);
+    const drawnNow = [...s.doc.atoms.values()].filter((a) => a.x < 600);
+    expect(drawnNow.length).toBe(3);
+    expect(new Set(drawnNow.map((a) => a.grp)).size).toBe(1);
+  });
+
+  it('a structure of 3000 atoms with one changed by hand is drawn again in good time, not tried atom pair by atom pair', () => {
+    // (an irregular lattice of carbons, rows of 60 with each row set off a little, bonded along each row)
+    const t = new Doc();
+    t.edit('d', () => {
+      for (let r = 0; r < 50; r++) {
+        let prev = -1;
+        for (let i = 0; i < 60; i++) { const a = t.addAtom(26 * i + (r * 7.3) % 13, 23 * r + (i * 3.1) % 5, 6).id; if (prev >= 0) t.addBond(prev, a, 1); prev = a; }
+      }
+    });
+    const s = setUp(t.contents());
+    // (a redraw with nothing changed, found as drawn, as the measure of this machine's speed)
+    let t0 = performance.now();
+    s.redraw();
+    const plain = performance.now() - t0;
+    s.doc.edit('N', () => s.doc.updateAtom(s.atoms()[5].id, { z: 7 }));
+    t0 = performance.now();
+    s.redraw();
+    const took = performance.now() - t0;
+    expect(s.doc.atoms.size).toBe(3000);
+    expect(s.stored().atoms.filter((a) => a.z === 7).length).toBe(1);
+    expect(took, `${Math.round(took)} ms against ${Math.round(plain)} ms`).toBeLessThan(3 * plain + 500);
+  }, 120000);
+});
+
+describe('Knowledge Base ▸ Import Table: a file of very many empty headings (outside review of #1287)', () => {
+  it('is read in good time, not looked over row by row for each empty column', () => {
+    const n = 40000;
+    const text = 'Name,1H' + ','.repeat(n) + '\n' + Array.from({ length: n }, (_, i) => `x${i},1`).join('\n') + '\n';
+    const t0 = performance.now();
+    const t = parseUserTable(text, 'Mine', 'user-3')!;
+    expect(performance.now() - t0).toBeLessThan(3000);
+    expect(t.columns.map((c) => c.label)).toEqual(['Name', '1H']);
+  });
+});
+
+describe('a reference manager\'s kept text and the reference\'s type (outside review of #1287)', () => {
+  it('is forgotten when the reference\'s type is changed (a book made a journal article)', () => {
+    const book: Reference = { ...blankRef('book'), id: 'r-a', authors: ['Researcher, A.'], title: 'An example book', year: '2020', publisher: 'Example Press' };
+    const t: DocText = { ...newDocument(), runs: [{ text: 'See ' }, objectRun(1)], paras: [{}], objects: { 1: { kind: 'cite', refs: ['r-a'], live: { app: 'zotero', code: 'ITEM CSL_CITATION {}', text: '(Researcher 2020, book)', for: 'r-a' } } } as Record<number, DocObject>, references: [book] } as DocText;
+    const out = forgetShownText(t, [{ ...book, type: 'article' }]);
+    expect((out.objects[1] as { live?: { text?: string } }).live?.text).toBeUndefined();
   });
 });

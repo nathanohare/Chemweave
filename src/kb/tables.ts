@@ -404,7 +404,11 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
   // (a column with no heading, such as the row names of a table copied from a spreadsheet, is named
   // by its place, so each heading stays over its own values; one with no heading and nothing in it,
   // from a separator at the end of the line, is left out)
-  const keep = split(lines[0]).map((h, i) => ({ h, i })).filter(({ h, i }) => h || cellsOf.some((c) => (c[i] ?? '') !== ''));
+  // (which columns have anything in them, found in one look over the rows: not a look over every row for each
+  // column with no heading, which a file of thousands of empty headings would take minutes over; outside review of #1287)
+  const filled = new Set<number>();
+  for (const c of cellsOf) c.forEach((v, i) => { if (v !== '') filled.add(i); });
+  const keep = split(lines[0]).map((h, i) => ({ h, i })).filter(({ h, i }) => h || filled.has(i));
   const heads = keep.map(({ h, i }) => h || `Column ${i + 1}`);
   if (heads.length < 2) return null;
   const used = new Set<string>();

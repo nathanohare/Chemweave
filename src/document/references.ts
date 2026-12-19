@@ -607,7 +607,8 @@ export function citationTexts(t: Citing): Map<number, string> {
 }
 
 /** A reference's details as a manager's kept text shows them, and the library item it is linked to. */
-const shownKey = (r: Reference): string => JSON.stringify([...TEXT_FIELDS.map((k) => (r[k] ?? '').trim()), r.authors.map((a) => a.trim()), r.typed ?? null, r.live ? [r.live.app, r.live.id] : null]);
+// (with its type: a book and an article are written differently; outside review of #1287)
+const shownKey = (r: Reference): string => JSON.stringify([r.type, ...TEXT_FIELDS.map((k) => (r[k] ?? '').trim()), r.authors.map((a) => a.trim()), r.typed ?? null, r.live ? [r.live.app, r.live.id] : null]);
 
 /**
  * The text with what a reference manager last showed (a citation's text, a bibliography's
