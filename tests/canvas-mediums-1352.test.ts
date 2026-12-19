@@ -281,6 +281,7 @@ describe('attached descriptors turned all off, then one on again', () => {
       descriptorSigNow: () => ({ sig: 'S', current: false }),
       weighed: async () => ({ r: { formula: 'C6H6O' }, refused: false, ex: {} }), descriptorName: async () => null,
       descriptorRuns: (_r: unknown, show: string[]) => (show.length ? [{ text: 'C6H6O' }] : []),
+      tiedDescriptorRuns: (_r: unknown, show: string[]) => (show.length ? [{ text: 'C6H6O' }] : []),
       newDescriptors: () => ['formula'], adductSel: { value: '[M+H]+' }, analysisPrefs: () => ({}), benchOf: () => undefined,
     });
     await refresh();
