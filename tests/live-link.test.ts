@@ -245,7 +245,10 @@ describe('live link: the app side', () => {
     expect((await handleCall({ client: 'A', op: 'read', tab: 2 }, t.h, s)).name).toBe('2');
     expect((await handleCall({ client: 'A', op: 'read', tab: ' Notes ' }, t.h, s)).name).toBe('Notes');
     expect(await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>', replace: true }, t.h, s)).toEqual({ done: 'Added the drawing.' });
-    expect(t.made[0]).toEqual({ op: 'insert', args: ['<CDXML/>', true, 'A'] });
+    expect(t.made[0]).toEqual({ op: 'insert', args: ['<CDXML/>', true, 'A', []] });
+    // (what the file left out goes to the window to say too: text only, a few short lines)
+    await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>', notes: ['1 atom with no place in the file (no coordinates) was left out', 7, ''] }, t.h, s);
+    expect(t.made[1]).toEqual({ op: 'insert', args: ['<CDXML/>', false, 'A', ['1 atom with no place in the file (no coordinates) was left out']] });
     expect(await handleCall({ client: 'A', op: 'text', text: 'Scheme 1' }, t.h, s)).toEqual({ done: 'Added the text.' });
     expect((await handleCall({ client: 'A', op: 'insert', cdxml: ' ' }, t.h, s)).error).toMatch(/no drawing/);
     expect((await handleCall({ client: 'A', op: 'erase' }, t.h, s)).error).toMatch(/Update Chemweave/);
@@ -366,9 +369,11 @@ describe('live link: the MCP server side', () => {
       const r = await answer({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'app_add_file', arguments: { path: from, replace: true } } }, 'test') as Result;
       expect(r.result.isError).toBeUndefined();
       expect(r.result.content[0].text).toContain('Added the drawing');
-      expect(r.result.content[0].text).toMatch(/1 atom with no place in the file \(no coordinates\) was left out/);
+      expect(r.result.content[0].text).toMatch(/Note: .*1 atom with no place in the file \(no coordinates\) was left out/);
+      // (and the open window is told, to say with the change)
+      expect(JSON.parse(app.seen[app.seen.length - 1].body).notes.join(' ')).toMatch(/1 atom with no place in the file/);
       const v = await answer({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'view_drawing', arguments: { path: from } } }, 'test') as Result;
-      expect(v.result.content[0].text).toMatch(/1 atom with no place in the file \(no coordinates\) was left out/);
+      expect(v.result.content[0].text).toMatch(/Note: .*1 atom with no place in the file \(no coordinates\) was left out/);
     } finally {
       delete process.env.CHEMWEAVE_LIVE_FILE;
       rmSync(dir, { recursive: true, force: true });

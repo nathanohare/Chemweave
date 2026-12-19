@@ -4232,19 +4232,24 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
     // (`enhanced`: the engine is shown the and/or stereo groups too, so the SMILES keeps them as
-    // CXSMILES; the molfile kept for RXN is the one Save As MOL writes, V2000 unless it can't be)
-    const { file: ex, engine } = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
+    // CXSMILES; the molfile kept for RXN, `file`, is the one Save As MOL writes, V2000 unless it
+    // can't be, made only when read below)
+    const sm = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
+    const engine = sm.engine;
     // (a numbered repeat group too large to draw out: one unit's SMILES or formula would be another
     // compound's, so it is not read, and said so)
     if (engine.repeatLeft) { rows.push({ role: w.role, name, atoms: w.atoms, repeatLeft: true }); continue; }
     at.push(rows.length);
     mols.push({ molblock: engine.molblock, map: engine.map });
-    // (for an RXN file: why this species needs V3000, and its V3000 molfile, made only if the file is to be V3000)
-    const andOr = v3000 && w.atoms.some((id) => { const e = doc.atoms.get(id)?.enhStereo; return !!e && e.type !== 'abs'; });
-    const because = andOr ? 'AND and OR stereo groups' : ex.v3000Because;
+    // (for an RXN file only (`v3000`): the species' molfile as Save As MOL writes it, why it needs
+    // V3000 as that writer says (and/or stereo groups, a Rac or Rel chiral flag, Abs and unflagged
+    // structures together, coordination bonds, more than 999 atoms...), and its V3000 molfile,
+    // made only if the file is to be V3000)
+    if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms }); continue; }
+    const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, ...(v3000 && because ? { v3000Because: because } : {}) });
-    if (v3000) v3Of.push([rows[rows.length - 1], () => savedMolfile(doc, [...group], title, { species: w.species, maps, v3000: true }).molblock]);
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, ...(because ? { v3000Because: because } : {}) });
+    v3Of.push([rows[rows.length - 1], () => savedMolfile(doc, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
   }
   // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
   // molecules in a part), written now, before the engine is waited on: by then the drawing may have been edited, or
@@ -4486,7 +4491,7 @@ const liveHost: LiveHost = {
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
   },
-  insert: async (cdxml, replace, who) => {
+  insert: async (cdxml, replace, who, notes = []) => {
     const t = liveFront();
     let src: Doc;
     try { src = readCdxml(cdxml).doc; } catch (e) { throw new Error(`The drawing couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
@@ -4523,7 +4528,9 @@ const liveHost: LiveHost = {
     editor.changed();
     // (kept inside fixed page edges as a paste is; added to the same Undo step)
     await keepPasteInside(true);
-    flash(`${who} changed the drawing. Ctrl+Z undoes it.`, 6000);
+    // (what the file it came from left out, said here too, not only to the assistant)
+    const left = notes.map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}${/[.!?]$/.test(n) ? '' : '.'}`).join('');
+    flash(`${who} changed the drawing.${left} Ctrl+Z undoes it.`, left ? 10000 : 6000);
     return `${old.length ? (frags.length > 1 ? `Replaced the ${frags.length} selected structures` : 'Replaced the selected structure') : 'Added the drawing'} in "${t.name}" (selected there; one Undo step).`;
   },
   text: async (text, who) => {

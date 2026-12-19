@@ -555,7 +555,8 @@ describe('reaction SMILES and enhanced stereo', () => {
     doc.edit('Rac', () => doc.updateAtom([...atoms][1], { enhStereo: { type: 'and', group: 1 } }));
     const { file, engine } = speciesMolfiles(doc, atoms, '', { maps: true, smiles: true });
     // the RXN file's molfile is the one Save As MOL writes: V3000, which holds the and group
-    // (BIOVIA CTfile Formats, V3000 MDLV30/STERAC collections), so the copied RXN is V3000 too, as before
+    // (BIOVIA CTfile Formats, V3000 MDLV30/STERAC collections), with the reason the copied RXN
+    // V3000 file's message gives (Copy Reaction as RXN makes a step with it RXN V3000)
     expect(file.molblock).toContain('V3000');
     expect(file.molblock).toContain('MDLV30/STERAC1');
     expect(file.v3000Because).toBeTruthy();

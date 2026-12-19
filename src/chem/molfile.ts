@@ -81,6 +81,13 @@ export interface MolfileOptions {
   /** Write a V3000 molfile (otherwise V2000). */
   v3000?: boolean;
   /**
+   * With `files`: number the and/or group made from a Rac or Rel chiral flag across the whole
+   * drawing, as the engine's molfile always does, rather than from 1 in this molfile: for each
+   * species of an RXN file, which this program reads back as numbered across the reaction, so two
+   * species with a Rac flag each stay two racemates.
+   */
+  groupsAcross?: boolean;
+  /**
    * With `files`: write hapto and variable attachment bonds as V3000 multicentre bonds (the
    * default). False for a format that has none: they are left out, counted in `multicentreLeft`,
    * and a hapto complex is written in the engine's ionic form (Cp⁻ Fe²⁺ Cp⁻), whole without them.
@@ -529,8 +536,8 @@ export function shownValence(doc: Doc, id: number, label: string, z: number, cha
 }
 
 /**
- * A reaction step's species as molfiles: `file`, the V2000 one an RXN file holds (its drawn
- * atoms), and `engine`, the one the chemistry engine reads for its formula and SMILES (numbered
+ * A reaction step's species as molfiles: `file`, the one an RXN file holds (as Save As MOL writes
+ * it, V2000 unless it can't be; made when first asked for), and `engine`, the one the chemistry engine reads for its formula and SMILES (numbered
  * repeat groups drawn out). With `smiles` (Copy As ▸ Reaction
  * SMILES) the engine's has the drawn and/or stereo groups too, so the SMILES keeps them as
  * CXSMILES and a racemate isn't copied as one enantiomer.
@@ -539,11 +546,16 @@ export function speciesMolfiles(doc: Doc, atomIds: Set<number>, title: string, o
   // (the file's as drawn, as Save As MOL writes it: coordination and hydrogen bonds, numbered R
   // groups, and each numbered repeat group drawn out with its brackets, so an RXN file's species is
   // the compound drawn, hexane for CH3-[CH2]4-CH3, never the propane its drawn atoms alone are)
-  const file = savedMolfile(doc, [...atomIds], title, { ...(opts.species ? { species: opts.species } : {}), ...(opts.maps ? { maps: true } : {}) });
+  // (`groupsAcross`: the and/or group of a Rac or Rel flag numbered across the drawing, as this
+  // program reads an RXN file it wrote back, so two flagged species stay two groups.) Made only
+  // when asked for (Copy Reaction as RXN): Check Balance, the Assistant and Copy Reaction as SMILES
+  // need only the engine's, and drawing out a repeat group for a file is work they needn't do.
+  let file: MolExport | undefined;
+  const made = () => (file ??= savedMolfile(doc, [...atomIds], title, { ...(opts.species ? { species: opts.species } : {}), ...(opts.maps ? { maps: true } : {}), groupsAcross: true }));
   // (the engine's with each numbered repeat group drawn out, as every SMILES and weight is made:
   // CH3-[CH2]4-CH3 is hexane; `repeatLeft` says one could not be, and a caller gives none of its)
   const engine = drawnOutMolfile(doc, atomIds, { ...(opts.species ? { species: opts.species } : {}), ...(opts.maps ? { maps: true } : {}), ...(opts.smiles ? { enhanced: true } : {}) });
-  return { file, engine };
+  return { get file() { return made(); }, engine };
 }
 
 /**
@@ -596,14 +608,16 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
  * for a molfile of this program's read and written again (Batch Convert), its unit alone. V3000
  * past 999 atoms or bonds, which V2000 can't count.
  */
-export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder'> = {}): MolExport {
+export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<MolfileOptions, 'species' | 'maps' | 'v3000' | 'keepOrder' | 'groupsAcross'> = {}): MolExport {
   const groups = ids.length ? repeatGroups(doc) : [];
   const x = groups.length ? expandNumbered(doc, ids, groups) : null;
   const reps = groups.length ? repeatsToWrite(doc, ids, x) : [];
   const md = x?.doc ?? doc, mids = x?.ids ?? ids;
-  const v3000 = o.v3000 || mids.length > 999 || md.bonds.size > 999;
+  // (past 999 of the structure's own atoms or bonds toMolfile writes V3000 and says why: never for
+  // the bonds of the rest of the drawing, which would make a V3000 molfile with no reason given,
+  // and so an RXN V2000 file holding it; review of #1353)
   // (the chiral flags from the drawing, which the drawn-out copy has no shapes for)
-  const ex = toMolfile(md, mids, name, { ...o, v3000, files: true, ...(x ? { flagOwners: flagOwners(doc) } : {}), ...(reps.length ? { repeats: reps } : {}) });
+  const ex = toMolfile(md, mids, name, { ...o, files: true, ...(x ? { flagOwners: flagOwners(doc) } : {}), ...(reps.length ? { repeats: reps } : {}) });
   return x ? { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : ex;
 }
 
@@ -1540,6 +1554,27 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // which is what an and group says, and Ketcher, for one, reads such centres otherwise (Ketcher
   // issue #56). The maintainer's decision, 2026-11-23. This program's reader turns the group back into an
   // unflagged structure.)
+  // (for the engine, and for an RXN file's species (groupsAcross), a Rac or Rel structure's group is
+  // numbered across the whole drawing: after every group drawn anywhere in it, then by the flagged
+  // structures' order in it, each its own number whatever else this molfile holds. A reaction's
+  // species are written one at a time and their groups kept as named here (groupsAsInMolblock, an
+  // RXN file written here read back numbered across the reaction), so two species with a Rac flag
+  // each must not both be &1, nor one's flag group take the number another structure's flag or
+  // drawn group has. A file of its own keeps its numbering from 1.)
+  const across = (!files || opts.groupsAcross) && owners && racRel ? (() => {
+    const used = usedStereoGroups(doc);
+    // (no spread into Math.max: a drawing of very many groups would overflow the stack)
+    const base = { and: 0, or: 0 };
+    for (const g of used.and) if (g > base.and) base.and = g;
+    for (const g of used.or) if (g > base.or) base.or = g;
+    const rank = { and: new Map<number, number>(), or: new Map<number, number>() };
+    for (const k of [...owners.keys()].sort((a, b) => a - b)) {
+      const sym = owners.get(k)!.symbol;
+      const type = sym === 'Racemic' ? 'and' : sym === 'Relative' ? 'or' : null;
+      if (type) rank[type].set(k, base[type] + rank[type].size + 1);
+    }
+    return { rank, top: { and: base.and + rank.and.size, or: base.or + rank.or.size } };
+  })() : null;
   const unflagged = (k: number) => map[k] >= 0 && !flagOf.has(map[k]) && !atoms[k].enh;
   const mixedAbs = files && hasAbs && bonds.some((b) => (b.stereo === 1 || b.stereo === 6) && unflagged(b.a)) ? 'structures with and without an Abs chiral flag' : null;
   // (and/or groups asked for the engine, for a SMILES that keeps them: V3000 collections)
@@ -1555,7 +1590,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // cell with a Rac flag beside its wavy bond)
   if (opts.attachKinds && v3) for (let i = 0; i < atoms.length; i++) if (atoms[i].sym === '*' && atoms[i].iso) atoms[i] = { ...atoms[i], sym: 'R' };
   if (files && v3 && mixedAbs) {
-    let nextAnd = 0;
+    // (after every flag's group numbered across the drawing, so an unflagged structure's group is never one of those)
+    let nextAnd = across ? across.top.and : 0;
     for (const t of atoms) if (t.enh?.type === 'and') nextAnd = Math.max(nextAnd, t.enh.group ?? 1);
     const andOf = new Map<number, EnhancedStereo>();
     // (each structure's first atom, worked out once for all its atoms: not again for each wedge in it)
@@ -1584,22 +1620,6 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   if ((files || opts.enhanced) && v3 && racRel) {
     const next = { and: 0, or: 0 };
     for (const t of atoms) if (t.enh && t.enh.type !== 'abs') next[t.enh.type] = Math.max(next[t.enh.type], t.enh.group ?? 1);
-    // (for the engine, the structure's group is numbered across the whole drawing: after every
-    // group drawn anywhere in it, then by the flagged structures' order in it. A reaction's species
-    // are written one at a time and their groups kept as named here (groupsAsInMolblock), so two
-    // species with a Rac flag each must not both be &1, which the reaction SMILES would make one
-    // group of. A file keeps its own numbering from 1: each RXN species has its own collections.)
-    const across = !files && owners ? (() => {
-      const used = usedStereoGroups(doc);
-      const base = { and: Math.max(0, ...used.and), or: Math.max(0, ...used.or) };
-      const rank = { and: new Map<number, number>(), or: new Map<number, number>() };
-      for (const k of [...owners.keys()].sort((a, b) => a - b)) {
-        const sym = owners.get(k)!.symbol;
-        const type = sym === 'Racemic' ? 'and' : sym === 'Relative' ? 'or' : null;
-        if (type) rank[type].set(k, base[type] + rank[type].size + 1);
-      }
-      return rank;
-    })() : null;
     const groupOf = new Map<number, EnhancedStereo>();
     for (const b of bonds) {
       if (b.stereo !== 1 && b.stereo !== 6) continue;
@@ -1607,8 +1627,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (!f || f.flag === 'Absolute' || atoms[b.a].enh) continue;
       const type = f.flag === 'Racemic' ? 'and' : 'or';
       if (!groupOf.has(f.frag)) {
-        const at = across?.[type].get(f.frag);
-        const group = at !== undefined && at > next[type] ? at : next[type] + 1;
+        // (the rank is above every group drawn in the drawing, so it is used as it is: never
+        // dropped for the next free number here, which could be another structure's rank)
+        const at = across?.rank[type].get(f.frag);
+        const group = at ?? Math.max(next[type], across?.top[type] ?? 0) + 1;
         next[type] = Math.max(next[type], group);
         groupOf.set(f.frag, { type, group });
       }

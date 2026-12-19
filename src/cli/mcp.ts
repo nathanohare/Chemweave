@@ -193,7 +193,7 @@ const TOOLS: Tool[] = [
       const { d, i, total, notes } = await recordAt(resolve(str(args, 'path')), args);
       const picture = await view(d, true);
       if (!picture.length) throw new Error(`${d.name}: the drawing is empty.`);
-      return [{ type: 'text', text: [`${d.name}${total > 1 ? ` (${i + 1} of ${total})` : ''}`, ...notes].join('\n') }, ...picture];
+      return [{ type: 'text', text: [`${d.name}${total > 1 ? ` (${i + 1} of ${total})` : ''}`, ...notes.map((n) => `Note: ${n}`)].join('\n') }, ...picture];
     },
   },
   {
@@ -258,10 +258,11 @@ const TOOLS: Tool[] = [
       required: ['path'],
     },
     async run(args) {
-      // (what the reader left out, such as atoms with no coordinates, is said with the answer)
+      // (what the reader left out, such as atoms with no coordinates, is said with the answer, and
+      // in the open window with the change)
       const { d, notes } = await recordAt(resolve(str(args, 'path')), args);
-      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true });
-      return [String(got.done ?? 'Done.'), ...notes].join('\n');
+      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true, ...(notes.length ? { notes } : {}) });
+      return [String(got.done ?? 'Done.'), ...notes.map((n) => `Note: ${n}`)].join('\n');
     },
   },
   {

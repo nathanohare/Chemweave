@@ -7,8 +7,10 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, type Arrow } from '../src/model';
 import { ACS_1996 } from '../src/style';
-import { writeMrvFile, writeSdfFile, writeRxnFile, readMrv, readScene, sceneToDoc } from '../src/io/chem-formats';
+import { writeMrvFile, writeSdfFile, writeRxnFile, writeKetFile, writeCmlFile, readMrv, readScene, sceneToDoc } from '../src/io/chem-formats';
 import { speciesMolfiles, toMolfile } from '../src/chem/molfile';
+import { rxnBlockV3000, parseRxn } from '../src/chem/reaction-io';
+import { readMolfile } from '../src/io/chem-formats';
 import { bracketsAround } from '../src/objects';
 import { groupsAsInMolblock, reactionSmiles } from '../src/chem/reaction-io';
 import { addChiralFlag } from '../src/chem/chiral-flag';
@@ -68,6 +70,69 @@ describe('reaction SMILES with two racemates', () => {
     // alpha carbon is its second atom in C[C@H](N)C(=O)O, so atoms 1 and 7 (from 0) across the reaction
     // (no source needed: atom positions in the SMILES, not a chemistry answer)
     expect(rxn).toMatch(/\|&1:1,&2:7\|$/);
+  });
+});
+
+describe('reaction SMILES and RXN files with flagged species (review of #1353)', () => {
+  /** (S)-alanine at (x, y) with a Rac flag (as fix-f8a-chem.test.ts draws it); its atom ids. */
+  function racAlanineAt(d: Doc, x: number, y: number): number[] {
+    let ids: number[] = [];
+    d.bulk(() => {
+      const ca = d.addAtom(x, y), me = d.addAtom(x - L * 0.87, y + L / 2), n = d.addAtom(x, y - L, 7), c = d.addAtom(x + L * 0.87, y + L / 2), o1 = d.addAtom(x + L * 1.73, y, 8), o2 = d.addAtom(x + L * 0.87, y + L * 1.5, 8);
+      d.addBond(ca.id, me.id, 1, 'hashWedge'); d.addBond(ca.id, n.id); d.addBond(ca.id, c.id); d.addBond(c.id, o1.id, 2); d.addBond(c.id, o2.id);
+      ids = [ca.id, me.id, n.id, c.id, o1.id, o2.id];
+      addChiralFlag(d, ids, 'Racemic');
+    });
+    return ids;
+  }
+  /** Each and group's atoms in a molfile, by the group's number (BIOVIA CTfile Formats, V3000 MDLV30/STERACn collections). */
+  const andGroups = (mb: string) => new Set((readMolfile(mb)?.atoms ?? []).flatMap((a) => (a.enh?.type === 'and' ? [a.enh.group ?? 1] : [])));
+
+  it('gives every Rac structure its own group across the species, whatever order a species writes its structures in', () => {
+    const d = new Doc();
+    d.style = { ...ACS_1996 };
+    const a = racAlanineAt(d, 0, 0), b = racAlanineAt(d, 6 * L, 0), c = racAlanineAt(d, 12 * L, 0);
+    // the starting materials' species holds the second structure drawn before the first; the
+    // product is the third. Three racemates: three and groups, none shared by two species
+    // (no source needed: group numbers, not a chemistry answer)
+    const sm = andGroups(toMolfile(d, [...b, ...a], '', { enhanced: true }).molblock), pr = andGroups(toMolfile(d, c, '', { enhanced: true }).molblock);
+    expect(sm.size).toBe(2);
+    expect(pr.size).toBe(1);
+    for (const g of pr) expect(sm.has(g)).toBe(false);
+  });
+
+  it('copies two species with a Rac flag each as RXN V3000 with two separate and groups', () => {
+    const d = new Doc();
+    d.style = { ...ACS_1996 };
+    const a = racAlanineAt(d, 0, 0), b = racAlanineAt(d, 6 * L, 0);
+    const fa = speciesMolfiles(d, new Set(a), '', { maps: true }).file, fb = speciesMolfiles(d, new Set(b), '', { maps: true }).file;
+    expect(fa.v3000Because).toMatch(/Rac or Rel chiral flag/);
+    // this program reads an RXN V3000 file it wrote back with its groups numbered across the
+    // reaction (rxnWrittenHere), so the two racemates must not both be STERAC1
+    const rxn = rxnBlockV3000({ reactants: [fa.molblock], agents: [], products: [fb.molblock] });
+    const back = parseRxn(rxn)!;
+    const ga = andGroups(back.reactants[0]), gb = andGroups(back.products[0]);
+    expect(ga.size).toBe(1);
+    expect(gb.size).toBe(1);
+    expect([...ga][0]).not.toBe([...gb][0]);
+  });
+
+  it('copies a small species as RXN V2000 although the rest of the drawing has more than 999 bonds', () => {
+    const d = new Doc();
+    d.style = { ...ACS_1996 };
+    let ethanol: number[] = [];
+    // ethanol, CCO (PubChem CID 702), beside a chain of 1,002 carbons (1,001 bonds) elsewhere
+    d.bulk(() => {
+      const c1 = d.addAtom(0, 0), c2 = d.addAtom(L, 0), o = d.addAtom(2 * L, 0, 8);
+      d.addBond(c1.id, c2.id); d.addBond(c2.id, o.id);
+      ethanol = [c1.id, c2.id, o.id];
+      let prev = d.addAtom(0, 10 * L).id;
+      for (let i = 1; i < 1002; i++) { const n = d.addAtom(i * L, 10 * L).id; d.addBond(prev, n); prev = n; }
+    });
+    const f = speciesMolfiles(d, new Set(ethanol), '', { maps: true }).file;
+    // (BIOVIA CTfile Formats: V2000 counts three atoms and two bonds in its three columns each)
+    expect(f.molblock).toMatch(/V2000/);
+    expect(f.v3000Because).toBeUndefined();
   });
 });
 
@@ -142,5 +207,20 @@ describe('other programs\' files (SD, RXN, Marvin, Ketcher, CML) with a numbered
     const p = RDKit.get_mol(product);
     // n-octane, CCCCCCCC (PubChem CID 356)
     try { expect(p.get_smiles()).toBe('CCCCCCCC'); } finally { p.delete(); }
+  });
+  it('say when a numbered repeat group too big to draw out is written as its unit alone', () => {
+    // CH3–[CH2–CH2]5000–CH3: more atoms than are drawn out, so these files hold the drawn butane
+    // (no source needed: whether a note is given, not a chemistry answer)
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const a = [0, 1, 2, 3].map((i) => doc.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
+      for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+      const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+      doc.addShape(l);
+      doc.addShape({ ...r, repeat: '5000' });
+    });
+    for (const w of [writeSdfFile(doc), writeMrvFile(doc), writeKetFile(doc), writeCmlFile(doc)]) {
+      expect((w.notes ?? []).join(' ')).toMatch(/1 numbered repeat group written as one unit/);
+    }
   });
 });
