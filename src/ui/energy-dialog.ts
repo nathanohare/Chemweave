@@ -2066,6 +2066,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         }
       });
       markDialogChanged(d);
+      // (the inspector leaves a focused box's text alone, so it shows the pasted value now: else
+      // the next read, which laying out structures runs at once, takes the old text for an edit
+      // and writes it back over the paste)
+      clampSelection();
+      selEnergyInput.value = rows[activeCol]?.[lastJ]?.g ?? '';
+      selEnergyInput.dataset.synced = selEnergyInput.value;
       draw();
       void ensureFlat().then(redraw);
       redraw();

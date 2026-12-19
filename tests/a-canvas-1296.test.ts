@@ -30,7 +30,7 @@ import { READER_VERSION } from '../src/si/ms-read';
 import { setStereoShown } from '../src/chem/stereo';
 import { shownFragments, shownProblems } from '../src/live/visible';
 import { addMolfile, queryNotes, queryNoteText } from '../src/io/chem-formats';
-import { molfileOrSmiles } from '../src/chem/text-molfile';
+import { molfileOrSmiles, ownMolfile } from '../src/chem/text-molfile';
 import { clipboardDrawing, extractDrawing, insertDrawing, notCopied, OWN_FORMAT, pastedElementListNote, pastedElementLists } from '../src/io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from '../src/editor/cut-guard';
 import { SiMode } from '../src/ui/si-mode';
@@ -190,7 +190,7 @@ describe('atom lists are said or refused', () => {
       doc: new Doc(), Doc, addMolfile, queryNotes, queryNoteText, molfileOrSmiles,
       chem: { ready: true, smilesToMol: async () => null },
       is3D: () => false, flatten3D: async () => ({ molblock: '', failed: false }), flattenNote: () => '',
-      cxLeftOutNote: () => null, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
+      cxLeftOutNote: () => null, ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
     });
   };
 
@@ -731,7 +731,7 @@ describe('outside review: what a reading says', () => {
     const src = `${mainBody('function addNamed(')}\nconst nameCallback = ${cb};`;
     const run = runnable<(name: string, closed: () => boolean) => Promise<unknown>>(src, 'nameCallback', {
       doc: d, Doc, addMolfile, queryNoteText, molfileOrSmiles, sameDrawing: () => ({ left: () => false }),
-      chem: { ready: true, smilesToMol: async () => null }, cxLeftOutNote: () => '', nameToMolfile: async () => ({ error: 'no' }),
+      chem: { ready: true, smilesToMol: async () => null }, cxLeftOutNote: () => '', ownMolfile, nameToMolfile: async () => ({ error: 'no' }),
       pasteCentre: () => ({ x: 0, y: 0 }), editor: { sel: null, placeClear: () => {} }, placingPage: () => null, selectNewAtoms: () => {},
       flash: (m: string) => flashes.push(m),
     });

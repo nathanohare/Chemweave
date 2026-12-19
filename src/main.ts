@@ -85,7 +85,7 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
-import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
+import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { repeatGroups, expandNumbered, lipDirection, REPEAT_LEFT_NAME, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
@@ -100,7 +100,7 @@ import { mapNotes } from './morph/atom-map-note';
 import { drawnOutMolfile, savedMolfile, smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
-import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
+import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text-molfile';
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
@@ -1654,7 +1654,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
       return null;
     })).catch(() => null) : null;
     if (here.left() || told) return;
-    const c = mb ? molContents(mb) : null;
+    const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb)) : null;
     if (c) drawing = structureDoc(c, doc.style);
     if (c) leftOutNote = cxLeftOutNote(got.text);
   }
@@ -2002,10 +2002,10 @@ async function energyDiagram(id: number | null): Promise<void> {
 }
 
 /** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
-function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style): Contents | null {
+function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style, fromFile = false): Contents | null {
   const tmp = new Doc();
   tmp.style = { ...style };
-  try { tmp.bulk(() => { addNamed({ mb, attach }, 0, 0, tmp); }); } catch { return null; }
+  try { tmp.bulk(() => { addNamed({ mb, attach, fromFile }, 0, 0, tmp); }); } catch { return null; }
   return tmp.atoms.size ? tmp.contents() : null;
 }
 
@@ -2019,10 +2019,12 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
     if (p.kind === 'text') {
       let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      // (the pasted text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+      const own = ownMolfile(p.text, mb);
       // (as From Name or SMILES: a 3-D molfile laid out flat, and the note said above the window)
       const notes = [];
       if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
-      const c = mb ? molContents(mb, [], style()) : null;
+      const c = mb ? molContents(mb, [], style(), own) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
       if (note) notes.push(note);
       if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
@@ -2043,11 +2045,13 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
       return null;
     })).catch(() => null);
     if (engineError) return { error: engineError };
+    // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+    const own = ownMolfile(text, mb);
     // (a pasted molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
     const notes = [];
     if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
     if (mb) {
-      const c = molContents(mb, [], style());
+      const c = molContents(mb, [], style(), own);
       const note = cxLeftOutNote(text);
       if (note) notes.push(note);
       // (said above the Energy Diagram or Diagram window, never under its backdrop)
@@ -4045,8 +4049,9 @@ async function casToMolfile(got: { smiles: string; note: string } | { error: str
 }
 
 /** Adds a named structure centred at (x, y), its attachment points drawn as wavy lines. Use inside doc.edit (or `to`'s bulk). */
-function addNamed(got: { mb: string; attach: number[] }, x: number, y: number, to: Doc = doc, query?: QueryCounts): number[] {
-  const ids = addMolfile(to, got.mb, x, y, query ? { query } : {});
+function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts): number[] {
+  // (`fromFile`: a molfile typed or pasted in, whose "either" double bonds are drawn crossed)
+  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(got.fromFile ? { fromFile: true } : {}) });
   for (const i of got.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -5640,7 +5645,7 @@ const nameDialog = new NameDialog(async (name, closed) => {
   const here = sameDrawing('The structure');
   const mb = chem.ready ? await molfileOrSmiles(name, (s) => chem.smilesToMol(s)).catch(() => null) : null;
   const note = mb ? cxLeftOutNote(name) : '';
-  const got = mb ? { mb, attach: [], warnings: note ? [note] : [] } : await nameToMolfile(name);
+  const got = mb ? { mb, attach: [], warnings: note ? [note] : [], fromFile: ownMolfile(name, mb) } : await nameToMolfile(name);
   // (and not when the window was cancelled while the name was being read)
   if (here.left() || closed()) return null;
   if ('error' in got) return got;
@@ -11051,12 +11056,14 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   const t = text.trim();
   if (!t) return { error: 'Type a name or SMILES.' };
   if (!chem.ready) return { error: engineDownText() };
-  let got: { mb: string; attach: number[]; warnings: string[] } | null = null;
+  let got: { mb: string; attach: number[]; warnings: string[]; fromFile?: boolean } | null = null;
   let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s));
+  // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+  const own = ownMolfile(text, mb);
   // (a molfile typed or pasted in whose stereo is given only by 3-D coordinates is laid out flat with it kept)
   const flatNotes: string[] = [];
   if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) flatNotes.push(flattenNote(1)); }
-  if (mb) { const note = cxLeftOutNote(text); got = { mb, attach: [], warnings: note ? [...flatNotes, note] : flatNotes }; }
+  if (mb) { const note = cxLeftOutNote(text); got = { mb, attach: [], warnings: note ? [...flatNotes, note] : flatNotes, fromFile: own }; }
   else if (smilesOnly) return { error: `"${t}" isn't SMILES.` };
   else {
     const named = await nameToMolfile(t);
@@ -18333,9 +18340,11 @@ async function refreshDescriptors(): Promise<void> {
           continue;
         }
         if (!now?.attach) continue;
-        const runs = descriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name);
-        // (nothing left to show, as for a structure made undefined with Formula off: the caption keeps its
-        // last text rather than going blank, and isn't asked again until the structure changes)
+        // (a structure made undefined with Formula off, whose masses can't be worked out, shows its formula
+        // rather than keeping masses that are no longer its own)
+        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name);
+        // (nothing left to show even so: the caption keeps its last text rather than going blank, and
+        // isn't asked again until the structure changes)
         if (!runs.some((x) => x.text.trim())) {
           const tried = descriptorFailed.get(drawing) ?? new Map<number, string>();
           tried.set(c.id, failKey);

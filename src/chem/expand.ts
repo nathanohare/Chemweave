@@ -3,6 +3,7 @@
 // template (so a chelate's donors both bond to the metal); anything else is laid out by the
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
+import { labelMarksGoTo } from './label-own-marks';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
@@ -140,9 +141,10 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return read;
   const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id));
   if (k === null || k === 0) return read;
-  // A contracted label, or one with its own charge (which the writer keeps on its first atom), joined
-  // at a later atom can't be drawn out from there here: left as it is, not drawn joined wrongly
-  if (a.group || a.charge) return null;
+  // A contracted label, or one with its own charge, isotope or radical (which the writer keeps on its
+  // first atom), joined at a later atom can't be drawn out from there here: left as it is, not drawn
+  // joined wrongly or with its mark moved to the joining atom (a ¹³C CH3CH2 joined at its CH2)
+  if (a.group || a.charge || a.isotope || a.radical) return null;
   const lg = labelGraph(a.label, own);
   if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
   // (the label's graph with atom k first, so its SMILES starts there)
@@ -530,10 +532,19 @@ const implicitH = (z: number, used: number) => implicitHydrogens(z, Math.ceil(us
 
 const isDummy = (sym: string) => sym === '*' || sym === 'R' || sym === 'R#' || sym === 'A';
 
-/** The numbers an atom carries (its atom-atom map number, atom number and how it is shown) go to the atom that replaces it. */
+/**
+ * The numbers an atom carries (its atom-atom map number, atom number and how it is shown) go to the
+ * atom that replaces it, and so do a label's own isotope and radical, which are its first atom's
+ * (a ¹⁸O OMe, as a file reader keeps them beside the label's text), unless that atom has its own.
+ */
 function passNumbers(doc: Doc, from: Atom, to: number): void {
   if (to < 0) return;
+  const target = doc.atoms.get(to);
   const mine: Partial<Atom> = {
+    // (only when that atom is the label's own element, as the molfile writer puts them: HN on a
+    // deuterium doesn't give its N mass 2)
+    ...(from.isotope && target && !target.isotope && labelMarksGoTo(from.z, target.z) ? { isotope: from.isotope } : {}),
+    ...(from.radical && target && !target.radical && labelMarksGoTo(from.z, target.z) ? { radical: from.radical } : {}),
     ...(from.mapNo ? { mapNo: from.mapNo } : {}),
     ...(from.atomNumber !== undefined ? { atomNumber: from.atomNumber } : {}),
     ...(from.showNumber !== undefined ? { showNumber: from.showNumber } : {}),
@@ -870,7 +881,16 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   // where the molfile writer puts it (review F398)
   const outside = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   const site = labelChargeSite(raw, 0, a.charge ?? 0, -1, outside);
-  doc.updateAtom(a.id, { z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0), ...(o.iso ? { isotope: o.iso } : {}) });
+  // (the label's own isotope and radical, its first atom's, stay when the molfile gives that atom
+  // none and it is the drawn atom's element, as the molfile writer puts them; otherwise they go: HN
+  // drawn out from a deuterium is no ²H-nitrogen. A contracted group's atom drops its isotope on any
+  // change that doesn't name one, so it is always named here.)
+  const own = labelMarksGoTo(a.z, head);
+  doc.updateAtom(a.id, {
+    z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0),
+    isotope: o.iso ? o.iso : own && a.isotope ? a.isotope : 0,
+    ...(!own && a.radical ? { radical: undefined } : {}),
+  });
   // (the label's characters are gone: its bonds keep no attach character at its end; the other end's stays)
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;

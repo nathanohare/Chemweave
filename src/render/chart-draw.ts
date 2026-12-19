@@ -16,6 +16,9 @@ import { itemsToSvg } from './svg';
 const least = (xs: number[]) => xs.reduce((a, b) => (b < a ? b : a), Infinity);
 const most = (xs: number[]) => xs.reduce((a, b) => (b > a ? b : a), -Infinity);
 
+/** The most entries a pie chart's legend lists (one for each slice, up to this). */
+export const PIE_LEGEND_MAX = 1000;
+
 type Ctx = CanvasRenderingContext2D | VectorContext;
 export interface Box { x: number; y: number; w: number; h: number }
 
@@ -472,7 +475,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const legend: LegendItem[] = [];
   if (kind === 'pie') {
     const pal = chartPalette(chart);
-    (data[0]?.cats ?? []).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
+    // (no more entries than could be seen: a pie of a few hundred thousand rows has as many categories)
+    (data[0]?.cats ?? []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
   } else if (!hasLevels(kind)) {
     data.forEach((d, i) => {
       const s = chart.series[i];
@@ -490,7 +494,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const widths = legend.map((l) => measure(ctx, l.name, opt(fs, { plain: true })) + sw + 6);
     const rowH = fs * 1.5;
     if (chart.legend === 'right') {
-      const lw = Math.min(Math.max(...widths), w * 0.4);
+      const lw = Math.min(most(widths), w * 0.4);
       const lh = rowH * legend.length;
       const lx = right - lw;
       let ly = Math.max(top, top + (bottom - top - lh) / 2);
@@ -976,7 +980,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const lines = [...(s.fit.showEq ? [fitEquation(f), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
     if (!lines.length) return;
     const lfs = fs * 0.95;
-    const bw = Math.max(...lines.map((l) => measure(ctx, l, opt(lfs)))), bh = lines.length * lfs * 1.3;
+    const bw = most(lines.map((l) => measure(ctx, l, opt(lfs)))), bh = lines.length * lfs * 1.3;
     let bx: number, by: number;
     if (s.fit.labelAt) { bx = plot.x + s.fit.labelAt.x * plot.w; by = plot.y + s.fit.labelAt.y * plot.h; }
     else {

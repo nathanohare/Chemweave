@@ -23,6 +23,18 @@ const GROUPS: [string, ChartKind[]][] = [
 
 const W = 300, H = 186;
 
+/**
+ * The most rows and columns a picture in the pane is drawn from: a picture this small shows no
+ * more, and a large sparse selection (A1 and ZZ100000, say) would otherwise build every point of
+ * it at once. Insert still charts the whole selection.
+ */
+export const PREVIEW_ROWS = 2000, PREVIEW_COLS = 40;
+
+/** The part of a range a picture in the pane is drawn from: its first rows and columns. */
+export function previewRange(r: Range): Range {
+  return { r1: r.r1, c1: r.c1, r2: Math.min(r.r2, r.r1 + PREVIEW_ROWS - 1), c2: Math.min(r.c2, r.c1 + PREVIEW_COLS - 1) };
+}
+
 /** A chart button's tooltip: no article to get wrong (an area chart), and the name keeps its capitals. */
 export function chartTip(k: ChartKind): string {
   return `Insert Chart: ${CHART_NAMES[k]}`;
@@ -129,7 +141,7 @@ export class ChartGallery {
           let pic: HTMLCanvasElement | null = null;
           try {
             if (src && v.wb) {
-              const c = { ...chartFromRange(src.sheet, src.range, k), w: W, h: H };
+              const c = { ...chartFromRange(src.sheet, previewRange(src.range), k), w: W, h: H };
               pic = chartCanvas(c, chartData(v.wb, src.sheet, c), 1);
             }
           } catch { pic = null; }
