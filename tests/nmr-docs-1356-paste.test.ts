@@ -36,3 +36,32 @@ describe('pasting a citation copied before its reference was changed', () => {
     expect(citationTexts(f.t).get(id)).toBe('(Researcher 2020)');
   }, 60000);
 });
+
+describe('a bibliography copied alone, pasted after its reference was changed', () => {
+  const keepOwnCopy = (dm: unknown, f: unknown, sel: unknown) => (dm as { keepOwnCopy(f: unknown, sel: unknown, plain: string, data: unknown): void }).keepOwnCopy(f, sel, '', { setData: () => undefined });
+  const clip = (dm: unknown) => (dm as { clip: unknown }).clip;
+  const bib = { kind: 'bib', live: { code: 'BIBL {}', for: 'r-a', entries: [{ label: '1', pieces: [{ text: 'Researcher, A. An example article. J. Example 2020.' }] }] } };
+  const bibs = (t: DocText) => Object.values(t.objects).filter((o) => o.kind === 'bib') as { live?: { code?: string; entries?: unknown[] } }[];
+
+  it('lists the reference as it is now, not Zotero\'s entries of the old', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Body ' }, objectRun(1, {})], paras: [{}], objects: { 1: bib } as DocText['objects'], references: [ref()] });
+    keepOwnCopy(dm, f, { runs: [objectRun(1, {})], paras: [{}] });
+    // the reference's year corrected after the copy was made
+    f.ed.update({ ...f.t, references: [ref({ year: '2021', live: undefined })] } as DocText, 'edit');
+    pasteOwn(dm, clip(dm));
+    const all = bibs(f.t);
+    expect(all.length).toBe(2);
+    // (the pasted one forgets Zotero's entries; its field's code is kept)
+    expect(all.filter((b) => b.live?.entries).length).toBe(1);
+    expect(all.every((b) => b.live?.code === 'BIBL {}')).toBe(true);
+  }, 60000);
+
+  it('keeps Zotero\'s entries when the reference is as it was copied', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Body ' }, objectRun(1, {})], paras: [{}], objects: { 1: bib } as DocText['objects'], references: [ref()] });
+    keepOwnCopy(dm, f, { runs: [objectRun(1, {})], paras: [{}] });
+    pasteOwn(dm, clip(dm));
+    expect(bibs(f.t).every((b) => b.live?.entries?.length === 1)).toBe(true);
+    // (a bibliography brings no reference into the list: it cites none)
+    expect((f.t.references ?? []).length).toBe(1);
+  }, 60000);
+});

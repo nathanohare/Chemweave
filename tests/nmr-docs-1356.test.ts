@@ -83,9 +83,9 @@ describe('the Solvents table\'s vapor pressure of water', () => {
   const vp = (name: string) => SOLVENTS_TABLE.rows.find((r) => String(r.name).toLowerCase() === name)!.vp as number;
   it('is in hPa as its heading says, not the mmHg number', () => {
     // water at 20 °C: 2.339 kPa = 23.39 hPa (CRC Handbook of Chemistry and Physics)
-    expect(vp('water')).toBeCloseTo(23.39, 0);
+    expect(vp('water')).toBeCloseTo(23.39, 1);
     // heavy water at 20 °C: 0.001999 MPa = 19.99 hPa (J. Phys. Chem. Ref. Data 1982, 11, 1, Table 4)
-    expect(vp('deuterium oxide')).toBeCloseTo(19.99, 0);
+    expect(vp('deuterium oxide')).toBeCloseTo(19.99, 1);
   });
 });
 
@@ -225,6 +225,115 @@ describe('an energy diagram species changed by hand beyond its bonds', () => {
     redraw();
     expect(copy.every((c) => doc.atoms.has(c))).toBe(true);
     expect(doc.atoms.size).toBe(4);
+  });
+});
+
+describe('an energy diagram species changed by hand: what is not its own stays, and harder shapes', () => {
+  const L = 14.4;
+  const energy = (paths: EnergyData['paths']): EnergyData => ({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths });
+  /** A structure of atoms [x, y, Z] and bonds [i, j] between them, as drawn for a species. */
+  const mol = (atoms: [number, number, number][], bonds: [number, number][]): Contents => {
+    const t = new Doc();
+    t.edit('d', () => { const ids = atoms.map(([x, y, z]) => t.addAtom(x, y, z).id); for (const [i, j] of bonds) t.addBond(ids[i], ids[j], 1); });
+    return t.contents();
+  };
+  const setUp = (points: EnergyData['paths'][number]['points']) => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const frame = doc.edit('e', () => putEnergy(doc, m, energy([{ name: '', color: '#000000', points }]), { x: 100, y: 100 }));
+    const redraw = () => doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+    const stored = (k = 0) => doc.shapes.get(frame)!.energy!.paths[0].points[k].drawn!;
+    /** The atoms drawn now for the structure whose atoms include `id`. */
+    const piece = (id: number) => [...doc.fragmentOf(id)].map((x) => doc.atoms.get(x)!);
+    /** A structure put on the diagram by hand: atoms [dx, dy, Z] from (x, y) and bonds. */
+    const byHand = (x: number, y: number, atoms: [number, number, number][], bonds: [number, number][]) => {
+      const ids = doc.edit('hand', () => { const ids = atoms.map(([dx, dy, z]) => doc.addAtom(x + dx, y + dy, z).id); for (const [i, j] of bonds) doc.addBond(ids[i], ids[j], 1); return ids; });
+      doc.edit('in', () => { const f = doc.shapes.get(frame)!.frame!; doc.updateShape(frame, { frame: { ...f, atoms: [...f.atoms, ids[0]] } }); });
+      return ids;
+    };
+    return { doc, frame, redraw, stored, piece, byHand };
+  };
+  // methanol C-O (IUPAC Blue Book P-63.1.2), water H2O drawn as O alone, ethanol C-C-O, propylamine C-C-C-N
+  // (P-62.2.1), cyclohexane and piperidine (P-22.2.1, P-31.1.4.2.4), ethane C-C and methylamine C-N (P-21, P-62)
+
+  it('a species deleted by hand leaves a structure put on above it as it is (methanol under a C-C-C-N chain)', () => {
+    const { doc, redraw, stored, byHand } = setUp([{ label: 'SM', g: 0, drawn: mol([[0, 0, 6], [26, 0, 8]], [[0, 1]]) }, { label: 'P', g: -5 }]);
+    const drawnIds = [...doc.atoms.keys()];
+    const c = doc.atoms.get(drawnIds.find((x) => doc.atoms.get(x)!.z === 6)!)!;
+    // the chain 2.7 bond lengths above, its first carbons in line with the species' carbon
+    const chain = byHand(c.x - 52, c.y - 2.7 * L, [[0, 0, 6], [26, 0, 6], [52, 0, 6], [78, 0, 7]], [[0, 1], [1, 2], [2, 3]]);
+    doc.edit('del', () => { for (const x of drawnIds) doc.removeAtom(x); });
+    redraw();
+    expect(chain.every((x) => doc.atoms.has(x))).toBe(true);
+    expect(chain.map((x) => doc.atoms.get(x)!.z)).toEqual([6, 6, 6, 7]);
+    expect(stored().atoms.map((a) => a.z).sort()).toEqual([6, 8]);
+  });
+
+  it('a one-atom species changed by hand doesn\'t take a structure put on above it (water made S, ethanol above)', () => {
+    const { doc, redraw, stored, byHand } = setUp([{ label: 'SM', g: 0, drawn: mol([[0, 0, 8]], []) }, { label: 'P', g: -5 }]);
+    const o = [...doc.atoms.values()][0];
+    const eth = byHand(o.x - 52, o.y - 2.7 * L, [[0, 0, 6], [26, 0, 6], [52, 0, 8]], [[0, 1], [1, 2]]);
+    doc.edit('S', () => doc.updateAtom(o.id, { z: 16 }));
+    redraw();
+    expect(eth.every((x) => doc.atoms.has(x))).toBe(true);
+    expect(eth.map((x) => doc.atoms.get(x)!.z)).toEqual([6, 6, 8]);
+    expect(stored().atoms.map((a) => a.z)).toEqual([8]);
+  });
+
+  it('a ring with an element changed: drawn once, as changed (cyclohexane made piperidine)', () => {
+    const ring = mol([0, 1, 2, 3, 4, 5].map((i) => [26 * Math.cos((i * Math.PI) / 3), 26 * Math.sin((i * Math.PI) / 3), 6] as [number, number, number]), [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0]]);
+    const { doc, redraw, stored } = setUp([{ label: 'SM', g: 0, drawn: ring }, { label: 'P', g: -5 }]);
+    doc.edit('N', () => doc.updateAtom([...doc.atoms.keys()][2], { z: 7 }));
+    for (let i = 0; i < 2; i++) {
+      redraw();
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(6);
+      expect(doc.bonds.size, `redraw ${i + 1}`).toBe(6);
+    }
+    expect(stored().atoms.map((a) => a.z).sort()).toEqual([6, 6, 6, 6, 6, 7]);
+    expect(stored().bonds.length).toBe(6);
+  });
+
+  it('a branched structure with a branch deleted: drawn once, without it (isobutane made propane)', () => {
+    const iso = mol([[0, 0, 6], [26, 0, 6], [52, 0, 6], [26, -26, 6]], [[0, 1], [1, 2], [1, 3]]);
+    const { doc, redraw, stored } = setUp([{ label: 'SM', g: 0, drawn: iso }, { label: 'P', g: -5 }]);
+    const top = [...doc.atoms.values()].reduce((p, q) => (q.y < p.y ? q : p));
+    doc.edit('del', () => doc.removeAtom(top.id));
+    redraw();
+    expect(doc.atoms.size).toBe(3);
+    expect(doc.bonds.size).toBe(2);
+    expect(stored().atoms.length).toBe(3);
+  });
+
+  it('two species with the same structure, one changed by hand: each drawn once, only that one changed', () => {
+    const { doc, redraw, stored } = setUp([{ label: 'SM', g: 0, drawn: mol([[0, 0, 6], [26, 0, 6]], [[0, 1]]) }, { label: 'P', g: -5, drawn: mol([[0, 0, 6], [26, 0, 6]], [[0, 1]]) }]);
+    // the right-hand carbon of the second (rightmost) copy made nitrogen
+    const right = [...doc.atoms.values()].reduce((p, q) => (q.x > p.x ? q : p));
+    doc.edit('N', () => doc.updateAtom(right.id, { z: 7 }));
+    for (let i = 0; i < 2; i++) {
+      redraw();
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(4);
+      expect([...doc.atoms.values()].filter((a) => a.z === 7).length, `redraw ${i + 1}`).toBe(1);
+    }
+    expect(stored(0).atoms.map((a) => a.z)).toEqual([6, 6]);
+    expect(stored(1).atoms.map((a) => a.z).sort()).toEqual([6, 7]);
+  });
+
+  it('a species of two molecules, one moved by hand: drawn once, the moved one where it was moved (ethane and methanol)', () => {
+    const two = mol([[0, 0, 6], [26, 0, 6], [80, 0, 6], [106, 0, 8]], [[0, 1], [2, 3]]);
+    const { doc, redraw, stored, piece } = setUp([{ label: 'SM', g: 0, drawn: two }, { label: 'P', g: -5 }]);
+    const o = [...doc.atoms.values()].find((a) => a.z === 8)!;
+    const cc = [...doc.atoms.values()].reduce((p, q) => (q.x < p.x ? q : p));
+    const moved = piece(o.id);
+    doc.edit('move', () => { for (const a of moved) doc.updateAtom(a.id, { x: a.x + 10, y: a.y + 12 }); });
+    const gap = () => { const now = [...doc.atoms.values()]; const o2 = now.find((a) => a.z === 8)!, c2 = now.reduce((p, q) => (q.x < p.x ? q : p)); return { x: o2.x - c2.x, y: o2.y - c2.y }; };
+    const was = { x: o.x + 10 - cc.x, y: o.y + 12 - cc.y };
+    for (let i = 0; i < 2; i++) {
+      redraw();
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(4);
+      expect(gap().x, `redraw ${i + 1}`).toBeCloseTo(was.x, 6);
+      expect(gap().y, `redraw ${i + 1}`).toBeCloseTo(was.y, 6);
+    }
+    expect(stored().atoms.length).toBe(4);
   });
 });
 

@@ -2330,8 +2330,10 @@ export class DocumentMode {
       for (const x of innerObjects(o)) add(x);
     };
     for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
-    // citations bring the references they cite, so they work when pasted into another document
-    const cited = new Set(Object.values(objects).flatMap((o) => (o.kind === 'cite' ? o.refs : [])));
+    // citations bring the references they cite, so they work when pasted into another document; a
+    // bibliography a reference manager filled, those it lists, so its entries are forgotten when pasted
+    // where a reference has other details (review of #1405; only cited ones join the list there)
+    const cited = new Set(Object.values(objects).flatMap((o) => (o.kind === 'cite' ? o.refs : o.kind === 'bib' && o.live?.for ? o.live.for.split(' ').filter(Boolean) : [])));
     const references = (f.t.references ?? []).filter((r) => cited.has(r.id));
     // (comments stay with the words they are on: a copy doesn't bring them)
     const runs = sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; });
@@ -2725,9 +2727,11 @@ export class DocumentMode {
     const b = f.box?.cell ? f.box : null;
     // into a table cell: no text boxes, bibliographies or notes inside it (a table goes in as a table in the cell)
     const runs = remap(own.runs).filter((r) => !b || r.obj === undefined || !['textbox', 'bib', 'toc', 'tof', 'index', 'toa', 'note'].includes(objects[r.obj]?.kind));
-    // references cited by pasted citations join the list (unless it has them)
+    // references cited by pasted citations join the list (unless it has them; not those copied only for a
+    // bibliography's entries)
+    const cited = new Set(Object.values(objects).flatMap((o) => (o.kind === 'cite' ? o.refs : [])));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
-    const adding = (own.references ?? []).filter((r) => !have.has(r.id));
+    const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
     f.ed.update({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, 'paste');
     if (b) {
       b.recorded = true;
