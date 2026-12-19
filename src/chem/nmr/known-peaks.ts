@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { preambleEnd, reportHeaders, withoutReference } from './frequency';
+import { headerParts, preambleEnd, reportHeaders, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -156,8 +156,9 @@ function tidy(part: string): string {
  *  `assumedDeuteration` where it applies; null when it names none. */
 export function headerSolventOf(before: string, after: string, bracketed = false, protiated = false): HeaderSolvent | null {
   // (a part is read only up to where it turns to a reference, a lock or a standard: "CHCl3 + D2O ref. TMS" is "CHCl3 +
-  // D2O", "external reference CDCl3" and "CDCl3 capillary" name no solvent of the sample; withoutReference)
-  const parts = `${before},${after}`.split(/[,;]/).map((part) => withoutReference(part.replace(/^\s*(?:in|using|with)\s+/i, '')));
+  // D2O", "external reference CDCl3", "CDCl3 capillary" and "CDCl3 in capillary" name no solvent of the sample;
+  // withoutReference. Split at commas outside brackets, so "external reference (TMS, CDCl3)" is one part: headerParts)
+  const parts = headerParts(`${before},${after}`).map((part) => withoutReference(part.replace(/^\s*(?:in|using|with)\s+/i, '')));
   // (a deuterated name first; then, in a bracketed header only, a part that holds a solvent among other words or several
   // solvents, "CDCl3 + D2O", "10% CD3OD in CDCl3", "CDCl3 with 0.03% TMS": only the solvent is written unless the part
   // is nothing but solvents and their ratios, so a plain name in another part never beats it; then a plain name.
@@ -234,7 +235,7 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   }
   // (else a solvent's usual name anywhere in the early header, "(400 MHz, DMSO/acetone)": a later bracket never overrides it)
   // (not a reference's, "acetone, locked on CDCl3", "acetone (external reference CDCl3)")
-  const named = early ? preferredSolvent(`${early.before},${early.after}`.split(/[,;]/).map(withoutReference).join(' ')) : null;
+  const named = early ? preferredSolvent(headerParts(`${early.before},${early.after}`).map(withoutReference).join(' ')) : null;
   if (named) return { solvent: named.name, written: named.written, plain: !looksDeuterated(named.written), note: null };
   const late = heads.find((h) => h.late);
   return late ? headerSolventOf(late.before, late.after, true, protiated) : null;

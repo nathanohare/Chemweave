@@ -8,7 +8,7 @@ import { bracketStop, multParts, plainDigits, plainSpaces, peakCount, peakMultip
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { PEAK_DETAILS_START, SHIFT_DECIMAL, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote } from './frequency';
+import { PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutReferences } from './frequency';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -251,8 +251,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   const named = reportSolvent(text);
   if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
   else if (head) {
-    // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents)
-    const sol = preferredSolvent(head.before + ' ' + head.after);
+    // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents; not a
+    // reference's, "CDCl3 capillary", "external reference (TMS, CDCl3)": withoutReferences, outside review of PR #1282)
+    const sol = preferredSolvent(withoutReferences(head.before + ', ' + head.after));
     if (sol) out.solvent = sol.name;
   }
   // (a header after the shifts, "δ 7.26 (s, 1H) (400 MHz, CDCl3)", is taken out of the text; the shifts stay)
@@ -297,6 +298,10 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
+      // (a number with a unit after it, or a year, is a condition and no shift, and ends the list's first run: "170.5,
+      // 128.4; 16 scans", "…, 25 °C", "(101 MHz, CDCl3), 25.0 °C" after the shifts; isCondition, as the SI Project reads
+      // them; outside review of PR #1282)
+      if (!m[3] && isCondition(body, m.index, m.index + m[0].length)) { run = false; continue; }
       if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
