@@ -607,7 +607,8 @@ export function citationTexts(t: Citing): Map<number, string> {
 }
 
 /** A reference's details as a manager's kept text shows them, and the library item it is linked to. */
-const shownKey = (r: Reference): string => JSON.stringify([...TEXT_FIELDS.map((k) => (r[k] ?? '').trim()), r.authors.map((a) => a.trim()), r.typed ?? null, r.live ? [r.live.app, r.live.id] : null]);
+// (with its type: a book and an article are written differently; outside review of #1287)
+const shownKey = (r: Reference): string => JSON.stringify([r.type, ...TEXT_FIELDS.map((k) => (r[k] ?? '').trim()), r.authors.map((a) => a.trim()), r.typed ?? null, r.live ? [r.live.app, r.live.id] : null]);
 
 /**
  * The text with what a reference manager last showed (a citation's text, a bibliography's
@@ -630,6 +631,16 @@ export function forgetShownText<T extends Citing>(t: T, after: Reference[]): T {
     objects[Number(k)] = { ...o, live: rest };
   }
   return objects ? { ...t, objects } : t;
+}
+
+/**
+ * Copied figures and fields (`objects`, copied with the references `copied`) as they go into a
+ * document whose references are `here`: a citation's or bibliography's text that a reference
+ * manager showed is forgotten where the document has other details for the reference it names (the
+ * reference was changed after the copy was made), as forgetShownText does for the document's own.
+ */
+export function shownTextFor<O extends Citing['objects']>(objects: O, copied: Reference[] | undefined, here: Reference[] | undefined): O {
+  return forgetShownText({ runs: [], objects, references: copied ?? [] }, here ?? []).objects as O;
 }
 
 /** Citations (by field id) that cite a reference no longer in the list. */
