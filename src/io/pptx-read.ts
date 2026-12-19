@@ -190,6 +190,47 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
 const BOX_WARNING = 'Some slide items had a position or size that could not be read, so a default was used.';
+
+/**
+ * The most levels of groups inside groups read with their own place and size (a real slide has a
+ * few). What is in a group deeper is read into the group round it, placed as that group places it:
+ * reading a group goes through the levels by calling itself, so a hostile file of hundreds of them
+ * overflowed the stack.
+ */
+const MAX_GROUP_NESTING = 32;
+const DEEP_GROUPS_WARNING = `Groups nested more than ${MAX_GROUP_NESTING} levels deep were read as one group: what is in them is kept, the deeper groups' own place, size, turn and flip are not.`;
+const DEEP_FLIP_CHIRAL_WARNING = `A structure in groups nested more than ${MAX_GROUP_NESTING} levels deep came in unflipped, though a group round it there is flipped: if it is chiral, the slide shows the other enantiomer.`;
+
+/** A shape inside a group nested too deep (deepGroupShapes): whether the deeper groups round it mirror it, hide it, and the choice of contents (mc:AlternateContent) nearest round it there. */
+interface DeepShape { el: Element; mirror: boolean; hidden: boolean; alt: Element | null }
+
+/** Whether a group's cNvPr hides it (xsd:boolean). */
+function hiddenGroup(g: Element): boolean {
+  return isOn(kid(g, 'nvGrpSpPr', 'cNvPr')?.getAttribute('hidden') ?? null);
+}
+
+/**
+ * The shapes inside a group nested too deep, its groups' shapes among them, in order, each
+ * AlternateContent as the shape it chooses (shapeBranch, as a group not nested too deep chooses),
+ * with what the deeper groups round each do to it (a flip one way, hidden); found without calling itself.
+ */
+function deepGroupShapes(group: Element): DeepShape[] {
+  const out: DeepShape[] = [];
+  const stack: DeepShape[] = [];
+  const push = (e: Element, at: Omit<DeepShape, 'el'>) => { for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push({ ...at, el: c }); };
+  push(group, { mirror: false, hidden: false, alt: null });
+  while (stack.length) {
+    const d = stack.pop()!;
+    const e = d.el;
+    if (e.localName === 'grpSp') {
+      const x = kid(e, 'grpSpPr', 'xfrm');
+      const flip = isOn(x?.getAttribute('flipH') ?? null) !== isOn(x?.getAttribute('flipV') ?? null);
+      push(e, { mirror: d.mirror !== flip, hidden: d.hidden || hiddenGroup(e), alt: d.alt });
+    } else if (e.localName === 'AlternateContent') { const b = shapeBranch(e); if (b) push(b, { mirror: d.mirror, hidden: d.hidden, alt: e }); }
+    else if (e.localName !== 'nvGrpSpPr' && e.localName !== 'grpSpPr' && e.localName !== 'extLst') out.push(d);
+  }
+  return out;
+}
 const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
@@ -257,6 +298,18 @@ function unwrapAlt(list: Element[], depth = 0): Element[] {
 function runSizePt(sz: string | null | undefined): number {
   const n = Number(sz) / 100;
   return Number.isFinite(n) && n > 0 ? Math.min(4000, Math.max(1, n)) : 18;
+}
+
+/**
+ * The branch of an mc:AlternateContent of shapes that is read: the version for programs that don't
+ * know the newer form, else the newer one; but an equation (a14:m) and PowerPoint 2016's newer charts
+ * (histograms, box charts) are read from their choice: their fallback is only a picture.
+ */
+function shapeBranch(k: Element): Element | undefined {
+  const fb = kids(k, 'Fallback')[0];
+  const choices = kids(k, 'Choice');
+  const choice = choices.find((c) => c.getElementsByTagNameNS(NS_A14, 'm').length || Array.from(c.getElementsByTagNameNS('*', 'graphicData')).some((g) => /chartex/.test(g.getAttribute('uri') ?? '')));
+  return choice ?? (fb && kids(fb).length ? fb : choices[0]);
 }
 
 /** The branch of an mc:AlternateContent that is read: the choice that holds an equation (a14:m), else the fallback, else the first choice. */
@@ -1537,6 +1590,8 @@ class Reader {
 
   /** Whether the groups being read mirror what is in them (an odd number of them flipped one way). */
   private mirrored = false;
+  /** How many groups are being read inside one another (MAX_GROUP_NESTING). */
+  private groupDepth = 0;
 
   /**
    * A structure read from a picture, mirrored on the slide (its own flip and its groups' flips,
@@ -1606,7 +1661,11 @@ class Reader {
         // pictures in it say whether their structure ends up mirrored, noteMirror)
         const wasMirrored = this.mirrored;
         if (gb && gb.flipH !== gb.flipV) this.mirrored = !this.mirrored;
-        try { this.tree(s, layout, el, inner, doc); } finally { this.mirrored = wasMirrored; }
+        this.groupDepth++;
+        try {
+          if (this.groupDepth > MAX_GROUP_NESTING) this.deepShapes(s, layout, el, inner, doc);
+          else this.tree(s, layout, el, inner, doc);
+        } finally { this.mirrored = wasMirrored; this.groupDepth--; }
         // structures' pictures in a turned or flipped group show them unturned: they are drawn again
         // on save, not kept (coordinators #713)
         // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
@@ -1640,26 +1699,72 @@ class Reader {
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
       case 'AlternateContent': {
-        // the version for programs that don't know the newer form, else the newer one; but an
-        // equation (Office Math in a text box) comes in from the newer form, to edit here
-        const fb = kids(el, 'Fallback')[0];
-        const choices = kids(el, 'Choice');
-        // an equation (a14:m) and PowerPoint 2016's newer charts (histograms, box charts) are read from their choice: their fallback is only a picture
-        const choice = choices.find((c) => c.getElementsByTagNameNS(NS_A14, 'm').length || Array.from(c.getElementsByTagNameNS('*', 'graphicData')).some((g) => /chartex/.test(g.getAttribute('uri') ?? '')));
-        const branch = choice ?? (fb && kids(fb).length ? fb : choices[0]);
-        // a zoom PowerPoint made: its picture (the fallback) is read as a zoom, coming back or not
-        const zm = choices.map((c) => c.getElementsByTagNameNS('*', 'zmPr')[0]).find((z) => z);
-        this.zoomBack = zm ? /^(1|true)$/.test(zm.getAttribute('returnToParent') ?? '') : null;
-        // a Summary Zoom's pictures are its parts (each playing its section); a section zoom is read as a slide zoom
-        this.zoomSummary = choices.some((c) => c.getElementsByTagNameNS('*', 'summaryZm').length);
-        if (choices.some((c) => c.getElementsByTagNameNS('*', 'sectionZm').length)) this.warnings.add('Section zooms came in as zooms to their sections\' first slides.');
-        for (const k of kids(branch)) this.element(s, layout, k, t, doc);
+        // the version for programs that don't know the newer form, else the newer one (shapeBranch)
+        const branch = shapeBranch(el);
+        this.altFlags(el);
+        // (one nested past MAX_GROUP_NESTING in groups and choices: the shapes it chooses, as a group's too deep)
+        this.groupDepth++;
+        try {
+          if (this.groupDepth > MAX_GROUP_NESTING) { if (branch) this.deepShapes(s, layout, branch, t, doc); }
+          else if (branch) for (const k of kids(branch)) this.element(s, layout, k, t, doc);
+        } finally { this.groupDepth--; }
         this.zoomBack = null;
         this.zoomSummary = false;
         break;
       }
       default: break;
     }
+  }
+
+  /**
+   * What a choice of contents (mc:AlternateContent) says of the shapes it chooses: a zoom PowerPoint
+   * made has its picture (the fallback) read as a zoom, coming back or not; a Summary Zoom's pictures
+   * are its parts (each playing its section); a section zoom is read as a slide zoom.
+   */
+  private altFlags(el: Element): void {
+    const choices = kids(el, 'Choice');
+    const zm = choices.map((c) => c.getElementsByTagNameNS('*', 'zmPr')[0]).find((z) => z);
+    this.zoomBack = zm ? /^(1|true)$/.test(zm.getAttribute('returnToParent') ?? '') : null;
+    this.zoomSummary = choices.some((c) => c.getElementsByTagNameNS('*', 'summaryZm').length);
+    if (choices.some((c) => c.getElementsByTagNameNS('*', 'sectionZm').length)) this.warnings.add('Section zooms came in as zooms to their sections\' first slides.');
+  }
+
+  /**
+   * What is in a group (or a choice of contents) nested past MAX_GROUP_NESTING: read into the group
+   * round it (deepGroupShapes), each shape as the choices round it say (altFlags), hidden where a
+   * deeper group is, and said so; a chiral structure that a deeper group's flip mirrors on the slide
+   * came in unmirrored (that flip is not applied) and is said so too.
+   */
+  private deepShapes(s: Part, layout: Part | null, group: Element, t: Xf, doc: Doc): void {
+    this.warnings.add(DEEP_GROUPS_WARNING);
+    const back = this.zoomBack, summary = this.zoomSummary;
+    for (const d of deepGroupShapes(group)) {
+      if (d.alt) this.altFlags(d.alt);
+      else { this.zoomBack = back; this.zoomSummary = summary; }
+      const mark = doc.idMark;
+      this.element(s, layout, d.el, t, doc);
+      if (d.hidden) this.hideNew(doc, mark);
+      if (d.mirror && !this.warnings.has(DEEP_FLIP_CHIRAL_WARNING) && chiralShown(doc, mark)) this.warnings.add(DEEP_FLIP_CHIRAL_WARNING);
+    }
+    this.zoomBack = back;
+    this.zoomSummary = summary;
+  }
+
+  /**
+   * What was made from `mark` on, hidden (a ChemDraw object's parts, or a structure picture's, hide
+   * with their mark, OleMark.hidden, not by a Hide of their own as well: Show on the object would
+   * leave them hidden, and an object only of text would draw nothing and be left out of the file when saved).
+   */
+  private hideNew(doc: Doc, mark: number): void {
+    const end = doc.idMark;
+    const made = <T extends { id: number }>(m: Map<number, T>): T[] => {
+      if (end - mark > m.size) return [...m.values()].filter((x) => x.id >= mark);
+      const out: T[] = [];
+      for (let id = mark; id < end; id++) { const x = m.get(id); if (x) out.push(x); }
+      return out;
+    };
+    for (const x of made(doc.shapes)) if (!x.ole?.hidden) doc.updateShape(x.id, { hidden: true });
+    for (const x of made(doc.captions)) if (!x.ole?.hidden) doc.updateCaption(x.id, { hidden: true });
   }
 
   /**
@@ -1684,13 +1789,7 @@ class Reader {
     const shapes = made(doc.shapes);
     const caps = made(doc.captions);
     const arrows = made(doc.arrows);
-    // (a ChemDraw object's parts, or a structure picture's, hide with their mark, OleMark.hidden, not
-    // by a Hide of their own as well: Show on the object would leave them hidden, and an object only
-    // of text would draw nothing and be left out of the file when saved)
-    if (hidden) {
-      for (const x of shapes) if (!x.ole?.hidden) doc.updateShape(x.id, { hidden: true });
-      for (const x of caps) if (!x.ole?.hidden) doc.updateCaption(x.id, { hidden: true });
-    }
+    if (hidden) this.hideNew(doc, mark);
     if (!name || el.localName === 'grpSp' || PPT_NAME.test(name)) return;
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
     else if (!shapes.length && caps.length === 1) doc.updateCaption(caps[0].id, { name });

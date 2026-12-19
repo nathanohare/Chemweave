@@ -431,7 +431,7 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
@@ -1308,10 +1308,14 @@ class Writer {
       const still = p.video ? await this.rasterPoster(p.src!, box) : null;
       const v = p.video && still ? this.video(path, p.video, still.poster, box, id, p, still.svg) : '';
       if (v) { videos.push({ spid: id, media: p.video! }); out.push(v); id++; return; }
-      if (p.embed) { const o = this.embeddedObject(path, p, box, id); if (o) { out.push(o); id++; return; } }
+      // (an object whose own data can't be read goes in as the picture it shows, said so once that is written;
+      // one whose picture can't be written either is left out, said so)
+      let objectLost = false;
+      if (p.embed) { const o = await this.embeddedObject(path, p, box, id); if (o === null) objectLost = true; else if (o) { out.push(o); id++; return; } }
       const sid = id;
       const made = await this.picture(path, p.src!, box, p.name?.trim() || `Picture ${id - 1}`, id++, p.crop ?? null, p.look, p);
-      if (made) { out.push(made); return; }
+      if (made) { if (objectLost) this.pictureLost(OBJECT_LOST_NOTE); out.push(made); return; }
+      if (objectLost) this.pictureLost();
       // (a picture that could not be written: no shape is there, so no animation aims at it, no empty slot is left in its
       // group, and its number is free for the next shape)
       id = sid;
@@ -1591,18 +1595,25 @@ class Writer {
   /**
    * Another program's object from the file read (Shape.embed: an Excel worksheet, a Word document,
    * a PDF…), as PowerPoint writes one: its part, and the picture PowerPoint shows until it is
-   * opened (ECMA-376 Part 1, 19.3.2, oleObj). Empty when its picture can't be written.
+   * opened (ECMA-376 Part 1, 19.3.2, oleObj); an SVG picture is drawn as a PNG (300 dots per inch),
+   * and one that can't be made is a light gray stand-in, the object still kept. Null when the
+   * object's own data can't be read (it goes in as its picture, said so by the caller).
    */
-  private embeddedObject(path: string, p: Shape, box: Rect, id: number): string {
-    let pic: { mime: string; bytes: Uint8Array; ext?: string };
-    try {
-      pic = fromDataUrl(p.src ?? '');
-    } catch {
-      return '';
+  private async embeddedObject(path: string, p: Shape, box: Rect, id: number): Promise<string | null> {
+    if (!p.embed) return '';
+    let e: ReturnType<typeof embeddedPart>;
+    try { e = embeddedPart(p.embed); } catch { return null; }
+    let pic: { mime: string; bytes: Uint8Array; ext?: string } | null = null;
+    let ext: string | undefined;
+    try { pic = fromDataUrl(p.src ?? ''); ext = mediaExt(pic); } catch { pic = null; }
+    // (an object's picture is a plain one, which every program shows: an SVG one is drawn as a PNG)
+    if (pic && (ext === 'svg' || (!ext && /svg/i.test(pic.mime)))) {
+      const k = 300 / 72;
+      let png: Uint8Array | null = null;
+      try { png = await this.opts.svgToPng(new TextDecoder().decode(pic.bytes), Math.max(1, Math.round((box.x2 - box.x1) * k)), Math.max(1, Math.round((box.y2 - box.y1) * k))); } catch { png = null; }
+      if (png?.length) { pic = { mime: 'image/png', bytes: png }; ext = 'png'; } else pic = null;
     }
-    const ext = mediaExt(pic);
-    if (!ext || !p.embed) return '';
-    const e = embeddedPart(p.embed);
+    if (!pic || !ext) { this.pictureLost(PICTURE_STANDIN_OBJECT_NOTE); pic = { mime: 'image/png', bytes: placeholderPng() }; ext = 'png'; }
     let part: string;
     do part = `ppt/embeddings/${e.base}${++this.embedParts}.${e.ext}`; while (this.pkg.has(part) || this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
     // (noted with the ChemDraw objects' parts, so a ChemDraw object written after it takes another name)

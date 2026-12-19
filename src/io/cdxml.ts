@@ -31,7 +31,7 @@ import { DEG, boundArcDegrees } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype, nestingDepth, MAX_NESTING, MAX_OBJECT_ID } from './xml';
+import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, MAX_PART_NESTING } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
@@ -253,6 +253,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
   const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
+  // (nested far deeper than is read, MAX_NESTING below: refused before it is parsed, which took the command line minutes)
+  if (nestedDeeperThan(text, MAX_PART_NESTING)) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
   let xml = parse(text);
   /** The text that was read: the source a save starts from (not the bytes after the drawing, nor a damaged file's unreadable end). */
   let readText = text;

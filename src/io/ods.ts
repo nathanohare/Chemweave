@@ -292,7 +292,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   }
   // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
   // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
-  const parse = (name: string) => xmlPart(files[name]);
+  const parse = (name: string) => xmlPart(files[name], name);
   const content = parse('content.xml');
   const sheet = content?.getElementsByTagNameNS(OFFICE, 'spreadsheet')[0];
   if (!content || !sheet) throw new Error('This is not an OpenDocument spreadsheet.');

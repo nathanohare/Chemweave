@@ -502,8 +502,13 @@ describe('review 2: a canvas keyframe slide\'s animations as PowerPoint sets the
     const sld = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
     expect(sld.localName).toBe('sld');
     expect(() => slideSettingsPrint(sld, () => undefined, () => '')).not.toThrow();
-    // (and the slide still opens as the canvas's keyframe: nothing PowerPoint's Animations tab sets was added)
-    expect(readPptx(zipSync({ ...files, [P3]: strToU8(xml) })).canvasEdited).toBeUndefined();
+    // (a slide nested more than 5,000 levels deep, as this one is, is one the browser's own XML parser refuses, and is
+    // refused with a message saying so; one 1,600 levels deep, 4,800 elements, still opens as the canvas's keyframe:
+    // nothing PowerPoint's Animations tab sets was added)
+    expect(() => readPptx(zipSync({ ...files, [P3]: strToU8(xml) }))).toThrow('ppt/slides/slide3.xml cannot be read: it has parts nested more than 5,000 levels deep.');
+    const within = 1600;
+    const xml2 = strFromU8(files[P3]).replace('</p:tnLst>', `${'<p:par><p:cTn><p:childTnLst>'.repeat(within)}${'</p:childTnLst></p:cTn></p:par>'.repeat(within)}</p:tnLst>`);
+    expect(readPptx(zipSync({ ...files, [P3]: strToU8(xml2) })).canvasEdited).toBeUndefined();
   }, 120000);
 });
 

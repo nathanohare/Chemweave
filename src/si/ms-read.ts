@@ -16,7 +16,7 @@
 
 import { unzipSync } from 'fflate';
 import { zipEntryBytes } from '../io/ooxml';
-import { parseNoDoctype, withoutDoctype } from '../io/xml';
+import { MAX_PART_NESTING, nestedDeeperThan, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
@@ -358,9 +358,12 @@ const cellText = (tc: Element): string => iter(tc).filter((e) => is(e, W, 'p')).
 /** Direct children with this tag, also those inside content controls. */
 function children(parent: Element, local: string): Element[] {
   const out: Element[] = [];
-  for (const child of kids(parent)) {
+  // (without calling itself: a hostile file nests thousands of content controls)
+  const stack = kids(parent).reverse();
+  while (stack.length) {
+    const child = stack.pop()!;
     if (is(child, W, local)) out.push(child);
-    else if (is(child, W, 'sdt') || is(child, W, 'sdtContent') || is(child, W, 'customXml')) out.push(...children(child, local));
+    else if (is(child, W, 'sdt') || is(child, W, 'sdtContent') || is(child, W, 'customXml')) for (let c = child.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
   }
   return out;
 }
@@ -451,9 +454,15 @@ export function partName(targetIn: string): string {
 
 type WBlock = { kind: 'p'; text: string; bold: string[]; images: string[] } | { kind: 'tbl'; el: Element };
 
+/** XML text parsed (DOCTYPE cut out); an Error named ParseError when it isn't well-formed, TooDeep when it nests more than MAX_PART_NESTING deep (parseNoDoctype refuses it). */
 export function parseXml(text: string): Document {
   const doc = parseNoDoctype(text);
-  if (doc.getElementsByTagName('parsererror').length) { const e = new Error('not well-formed'); e.name = 'ParseError'; throw e; }
+  if (doc.getElementsByTagName('parsererror').length) {
+    const deep = nestedDeeperThan(text, MAX_PART_NESTING);
+    const e = new Error(deep ? 'nested too deep' : 'not well-formed');
+    e.name = deep ? 'TooDeep' : 'ParseError';
+    throw e;
+  }
   return doc;
 }
 
@@ -472,6 +481,7 @@ export function unzipDocx(bytes: Uint8Array, max = DOCX_MAX_UNPACKED): Record<st
 /** Why a Word file could not be read, for the person: too large to unpack, or else (`why`) damaged. */
 export function docxProblem(name: string, e: unknown, why: string): string {
   if (errName(e) === 'TooLarge') return `“${name}” is too large to read (it unpacks to more than ${DOCX_MAX_UNPACKED / 1024 / 1024} MB).`;
+  if (errName(e) === 'TooDeep') return partTooDeep(`“${name}”`).message;
   return `“${name}” could not be opened as a Word document (${errName(e)}). ${why}`;
 }
 
@@ -497,13 +507,13 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
   if (!body) { src.error = `“${name}” has no text.`; return src; }
   // The document in order: paragraphs and tables.
   const blocks: WBlock[] = [];
-  const walk = (parent: Element): void => {
-    for (const child of kids(parent)) {
-      if (is(child, W, 'p')) { const [text, bold, images] = paragraph(child); blocks.push({ kind: 'p', text, bold, images }); } else if (is(child, W, 'tbl')) blocks.push({ kind: 'tbl', el: child });
-      else if (is(child, W, 'sdt') || is(child, W, 'sdtContent') || is(child, W, 'customXml')) walk(child);
-    }
-  };
-  walk(body);
+  // (without calling itself: a hostile file nests thousands of content controls)
+  const stack = kids(body).reverse();
+  while (stack.length) {
+    const child = stack.pop()!;
+    if (is(child, W, 'p')) { const [text, bold, images] = paragraph(child); blocks.push({ kind: 'p', text, bold, images }); } else if (is(child, W, 'tbl')) blocks.push({ kind: 'tbl', el: child });
+    else if (is(child, W, 'sdt') || is(child, W, 'sdtContent') || is(child, W, 'customXml')) for (let c = child.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
+  }
   // Footnotes (paragraphs starting with a marker, and a table's own last rows), in document order.
   // A plain letter ("a Isolated yield.") only counts right after a table, a figure, a caption or
   // another footnote: body text can start "a Lewis acid…".
