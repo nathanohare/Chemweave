@@ -142,8 +142,10 @@ export function removeStructureFlags(doc: Doc, atomIds: Iterable<number>): numbe
   }
   if (!keys.size) return 0;
   // every other structure keeps the flags it has now: a loose flag that was another structure's only because this one
-  // had a flag of its own must not become this one's, and go, once this one's are taken away
-  const others = new Map([...flagOwners(doc, true)].filter(([k]) => !keys.has(k)));
+  // had a flag of its own must not become this one's, and go, once this one's are taken away. The flags shown go first,
+  // to the structures they are drawn as (as the window and the files see them); a hidden flag then goes only to a
+  // structure that shows none, so a hidden flag of this one can't hand its shown flag to the structure beside it
+  const others = new Map([...ownersWith(doc, true, flagOwners(doc))].filter(([k]) => !keys.has(k)));
   const gone = new Set<number>();
   // (every flag stuck to one of its atoms, then each flag it owns, shown or hidden, loose ones within reach included, until none is left)
   for (const s of [...doc.shapes.values()]) {

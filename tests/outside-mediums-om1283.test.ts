@@ -14,7 +14,7 @@ import { arialWidth } from '../src/text-metrics';
 import { applyToRaw } from '../src/si/preview-edit';
 import { namePlainWithPlaces, nameRuns } from '../src/si/chem-names';
 import { planOf, savedMorph, setTurnMorph } from '../src/morph/clip';
-import { AnimateDialog } from '../src/ui/animate-dialog';
+import { AnimateDialog, unmeasured } from '../src/ui/animate-dialog';
 import { orcaTheory } from '../src/chem/qm-output';
 import { POINTS } from '../src/editor/arrange';
 import { ACS_1996 } from '../src/style';
@@ -46,6 +46,20 @@ describe('SI Project ▸ replacing text just after a (1R*) stereo asterisk with 
     expect(namePlainWithPlaces(out).plain).toBe('(1R*\\tert-butylbenzene');
     const italic = nameRuns(out).filter((r) => r.italic).map((r) => r.text).join('');
     expect(italic.replace('\\', '')).toBe('tert');
+  });
+  it('drops the emptied *…*, so the name keeps its automatic italics', () => {
+    const raw = '(1R*)-*tert*-butylbenzene';
+    const plain = namePlainWithPlaces(raw).plain;
+    // the printed ")-tert" replaced by a backslash, or by a letter
+    for (const typed of ['\\', 'x']) {
+      const out = applyToRaw(raw, plain, 4, 10, typed, 'name')!;
+      expect(out).not.toContain('**');
+      expect(namePlainWithPlaces(out).plain).toBe(`(1R*${typed}-butylbenzene`);
+    }
+    // only ")" left and "-tert" replaced: (1R*) keeps its automatic italic R, which an empty ** would turn off
+    const out = applyToRaw(raw, plain, 5, 10, '\\', 'name')!;
+    expect(out).not.toContain('**');
+    expect(nameRuns(out).filter((r) => r.italic).map((r) => r.text).join('')).toBe('R');
   });
 });
 
@@ -98,9 +112,12 @@ describe('Animate Reaction ▸ Edit Pairing saves or clears a pairing of a step 
     expect(step.turn).toBeFalsy();
     expect(step.flat).toBe(true);
     buttonNamed('Edit Pairing…').click();
-    buttonNamed('Clear My Pairs').click();
     const err = document.querySelector('.animate-pair-canvases')!.parentElement!.querySelector('.animate-error')!;
+    // (one pair typed: the warning names the pairs; none left: it doesn't)
+    expect(err.textContent).toContain('with these pairs');
+    buttonNamed('Clear My Pairs').click();
     expect(err.textContent).toContain('move across the page');
+    expect(err.textContent).not.toContain('with these pairs');
     buttonNamed('Save Pairing').click();
     expect(savedMorph(doc, planOf(doc), 0)).toBeUndefined();
     dlg.close();
@@ -151,6 +168,13 @@ describe('Animate Reaction ▸ Edit Pairing saves or clears a pairing of a step 
     expect(rows.some((t) => t.includes('move across the page instead'))).toBe(true);
     dlg.close();
   }));
+  it('words the reason as a phrase in brackets, or as a sentence after', () => {
+    expect(unmeasured('fewer than three of the paired atoms have 3-D positions in both poses', true))
+      .toBe('This rotation could not be measured in 3-D with these pairs (fewer than three of the paired atoms have 3-D positions in both poses).');
+    const say = unmeasured('The two 3-D poses can\'t be paired: they carry no atom numbers and list their atoms in a different order. Pair them by hand.', false, ', so the atoms move across the page instead');
+    expect(say).toBe('This rotation could not be measured in 3-D, so the atoms move across the page instead. The two 3-D poses can\'t be paired: they carry no atom numbers and list their atoms in a different order. Pair them by hand.');
+    expect(say).not.toContain('(');
+  });
 });
 
 // ---------------------------------------------------------------- 3. ORCA keyword line: commas in brackets
@@ -229,6 +253,61 @@ describe('Canvas ▸ setting one structure\'s chiral flag keeps a hidden loose f
     });
     expect(doc.shapes.has(loose)).toBe(true);
     expect([...doc.shapes.values()].filter(isChiralFlag).map((s) => s.symbol).sort()).toEqual(['Racemic', 'Relative']);
+  });
+  /** Two short chains, A at 0 to 2 bond lengths and B at 3 to 5, one bond length between their facing ends. */
+  const pair = () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const A: number[] = [], B: number[] = [];
+    doc.edit('Draw', () => {
+      for (let i = 0; i < 3; i++) A.push(doc.addAtom(i * L, 0, 6).id);
+      for (let i = 0; i < 3; i++) B.push(doc.addAtom(3 * L + i * L, 0, 6).id);
+      for (let i = 0; i < 2; i++) { doc.addBond(A[i], A[i + 1], 1); doc.addBond(B[i], B[i + 1], 1); }
+    });
+    return { doc, L, A, keyB: Math.min(...B) };
+  };
+  const setRacemic = (doc: Doc, A: number[]) => doc.edit('Chiral Flag', () => { removeStructureFlags(doc, A); addChiralFlag(doc, A, 'Racemic'); });
+
+  it('takes away the shown loose flag A owns, even when A also has a hidden flag stuck to it', () => {
+    const { doc, L, A, keyB } = pair();
+    let shown = 0;
+    doc.edit('Draw', () => {
+      // A's flag, stuck to A, then hidden
+      const pinned = addChiralFlag(doc, A, 'Absolute')!;
+      doc.updateShape(pinned, { hidden: true });
+      // a shown loose flag nearer A's end (about 1.02 bond lengths) than B's (about 1.28): A's flag, as drawn
+      shown = doc.addShape({ kind: 'symbol', symbol: 'Relative', x1: 2.2 * L - 6, y1: L - 4, x2: 2.2 * L + 6, y2: L + 4 } as never).id;
+    });
+    // stuck to nothing, as a flag read from a file can be
+    doc.edit('Detach', () => { doc.updateShape(shown, { pin: undefined }); });
+    expect(doc.shapes.get(shown)!.pin).toBeUndefined();
+    expect(flagOwners(doc).get(Math.min(...A))?.id).toBe(shown);
+    expect(flagOwners(doc).has(keyB)).toBe(false);
+    setRacemic(doc, A);
+    expect(doc.shapes.has(shown)).toBe(false);
+    expect([...doc.shapes.values()].filter(isChiralFlag).map((s) => s.symbol)).toEqual(['Racemic']);
+    expect(flagOwners(doc).has(keyB)).toBe(false);
+  });
+
+  it('keeps the shown loose flag of the structure beside it, when A has a hidden loose flag nearer that structure', () => {
+    const { doc, L, A, keyB } = pair();
+    let bFlag = 0, loose: number[] = [];
+    doc.edit('Draw', () => {
+      addChiralFlag(doc, A, 'Absolute');
+      // hidden and loose, about 1.02 bond lengths from B's end and 1.56 from A's
+      const hid = doc.addShape({ kind: 'symbol', symbol: 'Absolute', x1: 3.2 * L - 6, y1: L - 4, x2: 3.2 * L + 6, y2: L + 4 } as never).id;
+      doc.updateShape(hid, { hidden: true });
+      // shown and loose, 1.5 bond lengths below B's middle atom and 2.5 from A's end: B's flag, as drawn
+      bFlag = doc.addShape({ kind: 'symbol', symbol: 'Relative', x1: 4 * L - 6, y1: -1.5 * L - 4, x2: 4 * L + 6, y2: -1.5 * L + 4 } as never).id;
+      loose = [hid, bFlag];
+    });
+    // both stuck to nothing, as flags read from a file can be
+    doc.edit('Detach', () => { for (const id of loose) doc.updateShape(id, { pin: undefined }); });
+    expect(loose.map((id) => doc.shapes.get(id)!.pin)).toEqual([undefined, undefined]);
+    expect(flagOwners(doc).get(keyB)?.id).toBe(bFlag);
+    setRacemic(doc, A);
+    expect(doc.shapes.has(bFlag)).toBe(true);
+    expect(flagOwners(doc).get(keyB)?.id).toBe(bFlag);
   });
 });
 

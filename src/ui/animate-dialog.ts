@@ -103,6 +103,16 @@ const button = (text: string, title?: string): HTMLButtonElement => {
 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+/**
+ * "This rotation could not be measured in 3-D", "with these pairs" only when there are pairs typed, with why (`reason`, a
+ * TurnError's message) and what happens instead (`then`). A reason that is a sentence of its own ("… Pair them by hand.")
+ * follows as its own sentence, not in brackets.
+ */
+export function unmeasured(reason: string, byPairs: boolean, then = ''): string {
+  const head = `This rotation could not be measured in 3-D${byPairs ? ' with these pairs' : ''}`;
+  return /^[A-Z].*\.$/.test(reason) ? `${head}${then}. ${reason}` : `${head} (${reason})${then}.`;
+}
+
 /** " π bonds lost: 1=2. Gained: 4=5." for bonds that only change order (their σ bond stays); empty when none. */
 function piText(sm: { piLost: [string, string][]; piGained: [string, string][] }, n: (k: string) => string): string {
   const list = (l: [string, string][]) => l.map(([a, b]) => `${n(a)}=${n(b)}`).join(', ');
@@ -445,7 +455,7 @@ export class AnimateDialog {
         if (t?.reflected) row.append(el('div', 'animate-error', 'The two 3-D structures are mirror images, so no rotation maps one to the other; this rotation is the closest match.'));
       }
       row.append(head, facts);
-      if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? `This rotation could not be measured in 3-D (${s.error}), so the atoms move across the page instead.` : s.kept ? keptText(s) : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
+      if (s.error) row.append(el('div', 'animate-error', s.flat && !s.turn ? unmeasured(s.error, false, ', so the atoms move across the page instead') : s.kept ? keptText(s) : `The saved pairing no longer fits (${s.error}), so this step is paired automatically.`));
       this.stepsList.append(row);
     });
   }
@@ -563,13 +573,13 @@ export class AnimateDialog {
     };
     /** What is wrong with the pairing, in words; null for a fault that is not the pairing's. */
     const problem = (e: unknown): string | null =>
-      e instanceof MappingError ? e.message : e instanceof TurnError ? `This rotation could not be measured in 3-D with these pairs (${e.message}).` : null;
+      e instanceof MappingError ? e.message : e instanceof TurnError ? unmeasured(e.message, !!m.pairs?.length) : null;
     const refresh = () => {
       err.textContent = '';
       try {
         const got = measure(current());
         B = got.B; map = got.map; opt = got.opt;
-        if (got.flat !== undefined) err.textContent = `This rotation could not be measured in 3-D with these pairs (${got.flat}), so the atoms move across the page instead.`;
+        if (got.flat !== undefined) err.textContent = unmeasured(got.flat, !!m.pairs?.length, ', so the atoms move across the page instead');
       } catch (e) {
         const say = problem(e);
         if (say === null) throw e;
