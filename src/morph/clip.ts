@@ -487,6 +487,18 @@ export function savedMorph(doc: Doc, plan: Plan, i: number): MorphStep | undefin
   return undefined;
 }
 
+/**
+ * A step whose atoms move across the page (not turned in 3-D): the product laid over the start by this pairing, and
+ * how its frames turn, change Kekulé structure and flip. As buildSteps makes such a step, and Edit Pairing for a turn
+ * that could not be measured in 3-D with the pairs typed.
+ */
+export function flatFit(A: MScene, Bdrawn: MScene, map: Mapping): { B: MScene; opt: FrameOptions } {
+  const B = align(A, Bdrawn, map);
+  const turn = turnPlan(A, B, map.nmap);
+  const kek = kekuleShift(A, B, map.nmap, map.bmap);
+  return { B, opt: { turn, kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null, flip: reflectionAxis(A, B, map.nmap) } };
+}
+
 /** Pairings for the structures of a plan, with the settings saved on each step's arrow (or those given). */
 export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphStep | undefined)[], probe = 25): Step[] {
   const anums = plan.poses.some((p) => p) || plan.kinds.includes('turn') ? sourceAttr(doc, 'AtomNumber') : undefined;
@@ -552,14 +564,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
       flat = false;
       map = resolve({}, A, Bdrawn, kind === 'turn');
     }
-    const B = align(A, Bdrawn, map);
-    const turn = turnPlan(A, B, map.nmap);
-    const kek = kekuleShift(A, B, map.nmap, map.bmap);
-    const opt: FrameOptions = {
-      turn,
-      kekule: kek.size ? [kek, kekuleTime(A, kek, turn)] : null,
-      flip: reflectionAxis(A, B, map.nmap),
-    };
+    const { B, opt } = flatFit(A, Bdrawn, map);
     out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, error, ...keptNote(error), ...(flat ? { flat: true } : {}), ...(tried ? { solid: tried } : {}) });
     prev = B;
   }

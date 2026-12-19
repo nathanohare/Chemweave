@@ -837,6 +837,24 @@ const ORCA_AUX_WORD = /(?:\/(?:j|jk|c|cabs)|-(?:cabs|optri|mp2fit))$/i;
 const orcaComments = (line: string): string => line.replace(/#[^#]*(?:#|$)/g, ' ');
 
 /**
+ * An ORCA keyword line's words: split at spaces, and at commas outside brackets ("!Opt,Freq"), so a basis set
+ * "6-31G(d,p)" or a solvent "CPCM(1,4-dioxane)" stays one word. A bracket never spans a space (ORCA's keywords
+ * have none inside brackets), so one left open ("CPCM(1,4-dioxane Opt,Freq") ends at the next space.
+ */
+function orcaWords(line: string): string[] {
+  const out: string[] = [];
+  let depth = 0, cur = '';
+  for (const ch of line) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (/\s/.test(ch)) depth = 0;
+    if (/\s/.test(ch) || (ch === ',' && depth === 0)) { if (cur) out.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
  * An ORCA output: each $new_job job read on its own (ORCA prints a "JOB NUMBER n" banner before
  * each job after the first, and perhaps before the first too), then made into one result as for Gaussian (combineJobs). A later job
  * keeps the earlier job's settings it doesn't change (ORCA manual, "General Structure of the Input
@@ -890,7 +908,7 @@ function readOrca(text: string, name: string): QmResult {
  *  States, MECPs, Conical Intersections", https://www.faccts.de/docs/orca/6.1/manual/), or a Scan in a %geom block. */
 function orcaMoves(input: string[]): boolean {
   // (the keyword line without its "!" and any "#" comment, split at spaces and commas: "!Opt", "! SP # on the opt geometry")
-  return input.some((l) => (/^\s*!/.test(l) && orcaComments(l.replace(/^\s*!/, '')).split(/[\s,]+/).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
+  return input.some((l) => (/^\s*!/.test(l) && orcaWords(orcaComments(l.replace(/^\s*!/, ''))).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
 }
 
 /** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1), if it has one. */
@@ -955,7 +973,7 @@ const SOLVATION_MODELS: Record<string, string> = { pcm: 'CPCM', cpcm: 'CPCM', cp
 const ORCA_BASIS = /^(?:(?:ma-)?(?:zora-|dkh-)?(?:ma-)?def2|(?:[a-z]+-){0,2}cc-p|3-21|4-31|6-21|6-31|6-311|sto-|(?:aug-)?pcseg|x2c-|sarc|lanl(?:2|08)|(?:aug-)?pc[js]?-\d|(?:s?aug-)?ano-|cep-|epr-|iglo-|sdd$|crenb[ls]$|d95|(?:def-)?(?:sv|svp|sv\(p\)|tzv|tzvp|tzvpp|tzv\(p\)|qzvp|qzvpp|dzp)$)/;
 
 function orcaLevel(input: string[]): OrcaLevel {
-  const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => orcaComments(l.replace(/^\s*!/, '')).trim().split(/[\s,]+/)).filter(Boolean);
+  const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => orcaWords(orcaComments(l.replace(/^\s*!/, '')))).filter(Boolean);
   let method = '', basis = '', disp = '', solv = '';
   for (const w of words) {
     const l = w.toLowerCase();
