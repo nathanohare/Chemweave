@@ -69,7 +69,7 @@ const TOOLS: Tool[] = [
   {
     name: 'read_drawing',
     title: 'Read a chemistry file',
-    description: `Read a drawing or structure file (${IN_EXTENSIONS.join(', ')}) and report what is in it: for each drawing (each record of an SD or SMILES file), the objects it holds, its text, and each structure's SMILES, formula, molecular weight, exact mass, charge, InChI and InChIKey. Records that can't be read are listed (those on the page asked for). Each drawing's index is its place in the file, counting from 0; view_drawing and app_add_file take it.`,
+    description: `Read a drawing or structure file (${IN_EXTENSIONS.join(', ')}) and report what is in it: for each drawing (each record of an SD or SMILES file), the objects it holds, its text, and each structure's SMILES, formula, molecular weight, exact mass, charge, InChI and InChIKey, with its number as set_stereo counts structures (a salt grouped with its counterions is one entry; "includes" gives their numbers). Records that can't be read are listed (those on the page asked for). Each drawing's index is its place in the file, counting from 0; view_drawing and app_add_file take it.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -190,10 +190,10 @@ const TOOLS: Tool[] = [
       required: ['path'],
     },
     async run(args) {
-      const { d, i, total } = await recordAt(resolve(str(args, 'path')), args);
+      const { d, i, total, notes } = await recordAt(resolve(str(args, 'path')), args);
       const picture = await view(d, true);
       if (!picture.length) throw new Error(`${d.name}: the drawing is empty.`);
-      return [{ type: 'text', text: `${d.name}${total > 1 ? ` (${i + 1} of ${total})` : ''}` }, ...picture];
+      return [{ type: 'text', text: [`${d.name}${total > 1 ? ` (${i + 1} of ${total})` : ''}`, ...notes.map((n) => `Note: ${n}`)].join('\n') }, ...picture];
     },
   },
   {
@@ -258,9 +258,11 @@ const TOOLS: Tool[] = [
       required: ['path'],
     },
     async run(args) {
-      const { d } = await recordAt(resolve(str(args, 'path')), args);
-      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true });
-      return String(got.done ?? 'Done.');
+      // (what the reader left out, such as atoms with no coordinates, is said with the answer, and
+      // in the open window with the change)
+      const { d, notes, windowNotes } = await recordAt(resolve(str(args, 'path')), args);
+      const got = await app({ op: 'insert', cdxml: await cdxmlOf(d), replace: args.replace === true, ...(windowNotes.length ? { notes: windowNotes } : {}) });
+      return [String(got.done ?? 'Done.'), ...notes.map((n) => `Note: ${n}`)].join('\n');
     },
   },
   {

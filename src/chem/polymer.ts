@@ -6,6 +6,7 @@
 import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
+import { labelGraph } from './labels';
 
 /**
  * A ligand's donor atom, an end of a chelate on a metal: N, O, P, S, As or Se, drawn as the
@@ -183,6 +184,9 @@ export const REPEAT_COUNT_MAX = 1_000_000;
 /** The most atoms a structure with numbered repeat groups is drawn out to (a bracket labeled 5000 is weighed by counting instead). */
 export const REPEAT_ATOM_CAP = 2000;
 
+/** The most atoms a whole file's numbered repeat groups add when drawn out, over all its structures (docToScene). */
+export const REPEAT_FILE_CAP = 20_000;
+
 export interface RepeatExpansion {
   /** The structure with its numbered repeat groups drawn out: a group labeled 3 is three units. */
   doc: Doc;
@@ -239,8 +243,19 @@ export function numberedLeft(doc: Doc, atoms: number[]): boolean {
  * the rest of the structure beyond it moves along with them (farSideAlong), so the stereo there
  * reads as drawn.
  */
-export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[]): RepeatExpansion | null {
+export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[], budget?: { left: number }): RepeatExpansion | null {
   const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
+  // (each atom by the atoms it is written as: a label such as (CH2)19CH3 is twenty atoms in the
+  // file, so the cap counts what is written, never the drawn atoms alone; outside review of #1285)
+  const labelAtoms = new Map<string, number>();
+  const weight = (id: number) => {
+    const label = doc.atoms.get(id)?.label;
+    if (!label) return 1;
+    let n = labelAtoms.get(label);
+    if (n === undefined) labelAtoms.set(label, (n = Math.max(1, labelGraph(label)?.atoms.length ?? 1)));
+    return n;
+  };
+  const weigh = (list: Iterable<number>) => { let t = 0; for (const id of list) t += weight(id); return t; };
   const mine = groups.filter((g) => g.inner.some((id) => ids.has(id)));
   const todo: RepeatGroup[] = [];
   const left: RepeatGroup[] = mine.filter((g) => g.count === null);
@@ -249,7 +264,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   // are drawn out: its own and the copies made of theirs)
   const takenBy = new Map<number, RepeatGroup>();
   const unitSize = new Map<RepeatGroup, number>();
-  let size = ids.size;
+  let size = weigh(ids);
   // Innermost first (fewest atoms), so a group inside another is drawn out before the outer one
   // copies it: outer ×3 round inner ×2 gives six inner units, not four
   // (each group's atoms as a set, made once: a test of every atom against a list would be quadratic)
@@ -261,13 +276,17 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     if (g.count === 1) continue;
     const n = g.count!;
     const nested = todo.filter((h) => within(h, g));
-    const unit = g.inner.length + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (unitSize.get(h)! - h.inner.length), 0);
+    const unit = weigh(g.inner) + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (unitSize.get(h)! - weigh(h.inner)), 0);
     const ok = (g.crossing.length === 1 || g.crossing.length === 2)
       && g.inner.every((id) => ids.has(id) && !doc.atoms.get(id)!.multi && (!takenBy.has(id) || within(takenBy.get(id)!, g)))
       && g.crossing.every((c) => !used.has(c.bond) && ids.has(doc.bonds.get(c.bond)!.a1) && ids.has(doc.bonds.get(c.bond)!.a2))
-      && size + (n - 1) * unit <= REPEAT_ATOM_CAP;
+      && size + (n - 1) * unit <= REPEAT_ATOM_CAP
+      // (and what a whole file draws out, over all its structures, given a budget: many structures
+      // each just under the cap would still make millions of atoms)
+      && (!budget || (n - 1) * unit <= budget.left);
     if (!ok) { left.push(g); continue; }
     size += (n - 1) * unit;
+    if (budget) budget.left -= (n - 1) * unit;
     unitSize.set(g, unit * n);
     g.inner.forEach((id) => takenBy.set(id, g));
     g.crossing.forEach((c) => used.add(c.bond));
@@ -309,7 +328,9 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       // the units are laid out one period apart (the way between the brackets), so none sit on another
       const mid = (s: [Vec, Vec]) => ({ x: (s[0].x + s[1].x) / 2, y: (s[0].y + s[1].y) / 2 });
       const m0 = mid(g.spines[0]), m1 = mid(g.spines[1]);
-      const step = g.other === g.label ? { x: 0, y: 0 } : { x: m1.x - m0.x, y: m1.y - m0.y };
+      // (a pair drawn as one shape has two spines too, its own and its other half's: never no step,
+      // which would put every copy on the first unit; outside review of #1285)
+      const step = { x: m1.x - m0.x, y: m1.y - m0.y };
       const chain = g.crossing.length === 2;
       // the end that joins the one before (on the first bracket's side) and the end that joins the next
       const [left0, right0] = chain ? (g.crossing[0].spine <= g.crossing[1].spine ? [g.crossing[0], g.crossing[1]] : [g.crossing[1], g.crossing[0]]) : [g.crossing[0], g.crossing[0]];

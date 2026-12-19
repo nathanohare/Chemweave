@@ -26,16 +26,18 @@
 
 import { sdTitle } from './sd-text';
 import { C4W_NS } from './cml';
-import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type Shape, type StepRoles, type UsedStereoGroups } from '../model';
+import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
-import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
+import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
+// (first written here: the readers that import it from here still can)
+export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
 import { givenPairs } from '../chem/given-pairs';
-import { expandNumbered, numberedLeft, repeatGroups, type RepeatExpansion } from '../chem/polymer';
+import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { withoutDoctype } from './xml';
 import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
@@ -2119,46 +2121,6 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
 }
 
 /**
- * A structure's repeat groups to write with their brackets (MolfileOptions.repeats), so its kept
- * molfile reads back here as drawn: each one drawn out in `x` (expandNumbered of `doc`) as a
- * multiple group (the file holds the whole molecule), a group labelled 1 as one of one unit, and
- * one not drawn out (a polymer's n, a count too large to draw out) as a structural repeat unit with
- * its label, which reads back so that no formula or weight is given for a count left (numberedLeft).
- * A numbered group held in or holding another drawn out is written drawn out, without its
- * brackets; one not drawn out round a group drawn out is written with every atom it holds.
- */
-export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansion | null): RepeatToWrite[] {
-  const mine = new Set(ids);
-  // (by the labelled bracket: repeatGroups makes new objects each time it is asked)
-  const drawn = new Map((x?.drawn ?? []).map((d) => [d.group.label.id, d]));
-  const spine = (s: Shape) => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }] as [{ x: number; y: number }, { x: number; y: number }];
-  const out: RepeatToWrite[] = [];
-  for (const g of repeatGroups(doc)) {
-    if (!g.inner.length || !g.inner.every((id) => mine.has(id))) continue;
-    const brackets = g.other === g.label ? [spine(g.label)] : [spine(g.other), spine(g.label)];
-    const round = g.label.bracket === 'round' ? { round: true } : {};
-    const d = drawn.get(g.label.id);
-    if (d) {
-      if (d.nested) continue;
-      const order = [...d.units[0].keys()];
-      out.push({ kind: 'MUL', units: d.units.map((u) => order.map((id) => u.get(id)!)), mult: d.units.length, label: g.text, brackets, ...round });
-    } else if (g.count === 1) out.push({ kind: 'MUL', units: [g.inner], mult: 1, label: g.text, brackets, ...round });
-    else {
-      // (inside a group drawn out, its copies made: not written as one unit. One round groups drawn
-      // out (a polymer's n, or a count too large, round a numbered group) is written with every atom
-      // it holds, the inner groups' copies too, so it keeps its brackets and its count, and no
-      // formula or weight of one unit is given for it: keptNumberedLeft)
-      const own = new Set(g.inner);
-      const held = [...drawn.values()].filter((o) => o.group.inner.every((id) => own.has(id)));
-      if ([...drawn.values()].some((o) => !held.includes(o) && g.inner.some((id) => o.group.inner.includes(id)))) continue;
-      const all = [...new Set([...g.inner, ...held.flatMap((o) => o.units.flatMap((u) => [...u.values()]))])];
-      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, ...round });
-    }
-  }
-  return out;
-}
-
-/**
  * A whole drawing as the molfile kept for files (an SI compound's structure.mol): its structures
  * and the counterions typed as text beside them, so a counterion (BF4−) is kept with the cation and
  * counted in the formula and analysis worked out from it. Only ions that balance the drawn
@@ -2367,6 +2329,12 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   /** The drawing's AND and OR numbers, read once by a caller adding many molfiles (usedStereoGroups) and kept up to date here. */ usedGroups?: UsedStereoGroups;
   /** Counts the molfile's atom lists and query bonds into this, for the caller's note (queryNotes), from this one reading. */ query?: QueryCounts;
   /** One numbering shared by several species pasted together (a reaction CXSMILES group spanning species). */ groups?: (type: 'and' | 'or', group: number) => number;
+  /**
+   * Given, the repeat brackets drawn round the structure (a molfile's multiple and repeat-unit
+   * groups) are added to it by id: a caller that moves the atoms moves these with them, as a
+   * repeat group is the atoms its brackets enclose (Paste Reaction; outside review of #1285).
+   */
+  shapes?: number[];
 } = {}): number[] {
   const read = readMolfile(molblock);
   if (!read) throw new Error('This molfile could not be read.');
@@ -2405,21 +2373,24 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
     doc.addBond(ids[b.a], ids[b.b], bondOrderOf(b, centres), centres.has(b.a) || centres.has(b.b) ? 'solid' : bondDisplay(m, b, !!opts.fromFile, byAtom), circles.has(b) ? { circle: true } : {});
   }
   drawMulticentres(doc, centres, ids);
-  addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
+  const brackets = addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
+  opts.shapes?.push(...brackets);
   // a chiral flag of 1 comes in as an Abs flag beside each structure it applies to, so saving it again keeps it
   addAbsFlags(doc, m, ids, !!opts.fromFile);
   return ids;
 }
 
 /** A molecule's numbered repeat groups (FMol.repeats) drawn as their brackets, the labelled one last, `at` placing a file's point. */
-function addRepeatBrackets(doc: Doc, m: FMol, at: (x: number, y: number) => { x: number; y: number }): void {
+function addRepeatBrackets(doc: Doc, m: FMol, at: (x: number, y: number) => { x: number; y: number }): number[] {
+  const ids: number[] = [];
   for (const r of m.repeats ?? []) {
     r.brackets.forEach(([x1, y1, x2, y2], k) => {
       const p = at(x1, y1), q = at(x2, y2);
       const last = k === r.brackets.length - 1;
-      doc.addShape({ kind: 'bracket', bracket: r.round ? 'round' : 'square', x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...(r.brackets.length === 1 ? { pair: true } : {}), ...(last ? { repeat: r.label } : {}) });
+      ids.push(doc.addShape({ kind: 'bracket', bracket: r.round ? 'round' : 'square', x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...(r.brackets.length === 1 ? { pair: true } : {}), ...(last ? { repeat: r.label } : {}) }).id);
     });
   }
+  return ids;
 }
 
 /**
@@ -2520,6 +2491,12 @@ const ionicPartialNote = (got: { ionicLeft?: number; partialLeft?: number }) => 
   const what = kinds.join(' and ');
   return [`${what} bonds left out (the file has no ${kinds.join(' or ')} bond)`];
 };
+/**
+ * A note for numbered repeat groups docToScene could not draw out (a count too large, a group with
+ * no one way to repeat): these formats have no brackets, so each is written as its drawn unit
+ * alone, not the molecule the label says (CH3-[CH2]2500-CH3 as propane).
+ */
+const numberedLeftNote = (n: number) => (n ? [`${n} numbered repeat group${n === 1 ? '' : 's'} written as one unit, without ${n === 1 ? 'its' : 'their'} brackets and number: ${n === 1 ? 'it is' : 'they are'} too large to draw out, or ${n === 1 ? 'has' : 'have'} no one way to repeat, and this file keeps no brackets (a MOL or CDXML file keeps ${n === 1 ? 'it' : 'them'})`] : []);
 const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment bonds left out, a hapto complex written as ions (Cp⁻, Fe²⁺) instead (the format has no multicenter bond)'] : []);
 
 /**
@@ -2527,8 +2504,12 @@ const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment
  * Hapto and variable attachment bonds are kept (as molfile multicentre bonds) only with
  * `multicentres`; otherwise left out (a hapto complex then in the engine's ionic form) and counted in `multicentreLeft`.
  */
-export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number } {
+export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; numberedLeft: number; numberedLeftInStep: number } {
   let multicentreLeft = 0, quadrupleLeft = 0, ionicLeft = 0, partialLeft = 0;
+  // (each group left undrawn once, by its labelled bracket, however many structures it is round;
+  // and those of the first step's structures apart, for an RXN file, which holds only them;
+  // outside review of #1285)
+  const numberedSeen = new Set<number>(), numberedInStep = new Set<number>();
   const multicentres = !!o.multicentres;
   const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1 };
   const unknown = new Set<string>();
@@ -2569,12 +2550,34 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
   }
   // (each structure's chiral flag, worked out once for the whole file; review F1c-R12)
   const owners = flagOwners(doc);
+  const repeats = repeatGroups(doc);
+  // (one budget of atoms drawn out for the whole file, over every structure; outside review of #1285)
+  const budget = { left: REPEAT_FILE_CAP };
+  const grown: { was: { x1: number; y1: number; x2: number; y2: number }; by: { right: number; left: number; up: number; down: number }; mol: FMol }[] = [];
   for (const it of items) {
     if (!it.atoms.length) continue;
     // (atom-atom map numbers go too, so a mapped reaction stays mapped in RXN, Marvin and Ketcher
     // files; written as V3000, which holds everything a file can, and read back with the
     // abbreviations' atoms kept, for the writers to mark)
-    const ex = toMolfile(doc, it.atoms, '', { maps: true, files: true, v3000: true, flagOwners: owners, multicentres });
+    // (each numbered repeat group drawn out, as Save As MOL and the Analysis panel have it: a scene
+    // has no brackets to keep, so CH3-[CH2]4-CH3 is written as the hexane it is, never the propane
+    // its drawn atoms alone are)
+    const x = repeats.length ? expandNumbered(doc, it.atoms, repeats, budget) : null;
+    // (one that can't be drawn out is written as its drawn unit alone, with nothing to say what it
+    // stands for: counted, and said with the save; review of #1353)
+    if (repeats.length) {
+      const mine = new Set(it.atoms);
+      for (const g of (x ? x.left : repeats.filter((g) => g.inner.some((id) => mine.has(id))))) {
+        if (g.count === null || g.count === 1 || !g.inner.length) continue;
+        numberedSeen.add(g.label.id);
+        if (roleOf.has(it.ref)) numberedInStep.add(g.label.id);
+      }
+    }
+    // (`groupsAcross`: a Rac or Rel flag's and/or group numbered across the drawing, each flagged
+    // structure its own, as Marvin, Ketcher and CML documents keep one numbering for the whole
+    // document: two racemates never both and1, which reads back as one; outside review of #1285)
+    const ex = x ? toMolfile(x.doc, x.ids, '', { maps: true, files: true, v3000: true, flagOwners: owners, multicentres, groupsAcross: true, drawing: doc })
+      : toMolfile(doc, it.atoms, '', { maps: true, files: true, v3000: true, flagOwners: owners, multicentres, groupsAcross: true });
     for (const u of ex.unknownLabels) unknown.add(u);
     multicentreLeft += ex.multicentreLeft ?? 0;
     quadrupleLeft += ex.quadrupleAsSingle ?? 0;
@@ -2583,7 +2586,14 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
     const mol = readMolfile(ex.molblock, { keepSup: true });
     if (!mol || !mol.atoms.length) continue;
     const role = roleOf.get(it.ref);
-    scene.mols.push(role ? { ...mol, role } : mol);
+    const placed = role ? { ...mol, role } : mol;
+    scene.mols.push(placed);
+    // (a structure drawn out longer than drawn: how far it grew past its drawn atoms, for what is beside it to move clear)
+    if (x) {
+      const was = fileBox(it.atoms.map((id) => doc.atoms.get(id)!).map((a) => ({ x: a.x / L, y: -a.y / L })));
+      const now = fileBox(mol.atoms);
+      if (was && now) grown.push({ was, by: { right: Math.max(0, now.x2 - was.x2), left: Math.max(0, was.x1 - now.x1), up: Math.max(0, now.y2 - was.y2), down: Math.max(0, was.y1 - now.y1) }, mol: placed });
+    }
   }
   // (the first step's own arrow, by its place among the straight arrows: none when it is curved or
   // glued, which aren't written; review F107)
@@ -2601,7 +2611,51 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
     if (it.plus) scene.pluses.push({ x: cx, y: cy });
     else scene.texts.push({ x: cx, y: cy, text: plainText(c.runs).trim() });
   }
-  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft };
+  if (grown.length) moveClearOfGrown(scene, grown);
+  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size };
+}
+
+/** The box round these points (file units), or null for none. */
+function fileBox(ps: readonly { x: number; y: number }[]): { x1: number; y1: number; x2: number; y2: number } | null {
+  if (!ps.length) return null;
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of ps) { if (p.x < x1) x1 = p.x; if (p.x > x2) x2 = p.x; if (p.y < y1) y1 = p.y; if (p.y > y2) y2 = p.y; }
+  return { x1, y1, x2, y2 };
+}
+
+/**
+ * A scene's structures drawn out longer than drawn (numbered repeat groups) push what lies past
+ * them on that side along by as much as they grew, so the saved file's chain never runs into the
+ * arrow, a + or the next structure beside it (CH3-[CH2]n-CH3 before an arrow; outside review of #1285).
+ * Everything else is measured by where it was drawn; each grown structure is moved by the others.
+ */
+function moveClearOfGrown(scene: FScene, grown: { was: { x1: number; y1: number; x2: number; y2: number }; by: { right: number; left: number; up: number; down: number }; mol: FMol }[]): void {
+  const shift = (x: number, y: number, own?: FMol) => {
+    let dx = 0, dy = 0;
+    for (const g of grown) {
+      if (g.mol === own) continue;
+      if (x > g.was.x2) dx += g.by.right; else if (x < g.was.x1) dx -= g.by.left;
+      if (y > g.was.y2) dy += g.by.up; else if (y < g.was.y1) dy -= g.by.down;
+    }
+    return { dx, dy };
+  };
+  // (each molecule by its centre as drawn: a grown one by its drawn atoms' box, the others by their own)
+  const moves = scene.mols.map((m) => {
+    const g = grown.find((t) => t.mol === m);
+    const b = g ? g.was : fileBox(m.atoms);
+    return b ? shift((b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2, m) : { dx: 0, dy: 0 };
+  });
+  scene.mols.forEach((m, i) => {
+    const { dx, dy } = moves[i];
+    if (!dx && !dy) return;
+    for (const a of m.atoms) { a.x += dx; a.y += dy; }
+    for (const r of m.repeats ?? []) r.brackets = r.brackets.map(([x1, y1, x2, y2]) => [x1 + dx, y1 + dy, x2 + dx, y2 + dy]);
+  });
+  for (const r of scene.arrows) {
+    const t = shift(r.x1, r.y1), h = shift(r.x2, r.y2);
+    r.x1 += t.dx; r.y1 += t.dy; r.x2 += h.dx; r.y2 += h.dy;
+  }
+  for (const p of [...scene.pluses, ...scene.texts]) { const d = shift(p.x, p.y); p.x += d.dx; p.y += d.dy; }
 }
 
 /** What a CML or Marvin file can't hold of these molecules, said as notes (review F547). */
@@ -2693,19 +2747,7 @@ export interface WrittenChem { text: string; unknown: string[]; notes?: string[]
  */
 export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions & { species?: MolfileOptions['species'] } = {}): MolExport {
   const species = o.species ?? (ids.length === doc.atoms.size ? placeSpecies(doc, doc.captions.values(), plainMeasure(doc)) : []);
-  // (each numbered repeat group drawn out and written with its brackets as a multiple group, a
-  // polymer's n as a structural repeat unit, as the molfile kept for an SI compound or the library
-  // is (BIOVIA CTfile Formats 2020): every program reads the whole molecule, CH3-[CH2]4-CH3 as
-  // hexane, and this program reads it back as drawn; never the propane the drawn atoms alone are,
-  // nor, for a molfile of this program's read and written again (Batch Convert), its unit alone)
-  const groups = ids.length ? repeatGroups(doc) : [];
-  const x = groups.length ? expandNumbered(doc, ids, groups) : null;
-  const reps = groups.length ? repeatsToWrite(doc, ids, x) : [];
-  const md = x?.doc ?? doc, mids = x?.ids ?? ids;
-  // V2000 can't count past 999 atoms or bonds
-  const v3000 = o.v3000 || mids.length > 999 || md.bonds.size > 999;
-  const ex = toMolfile(md, mids, name, { species, v3000, maps: true, files: true, ...(o.keepOrder ? { keepOrder: true } : {}), ...(x ? { flagOwners: flagOwners(doc) } : {}), ...(reps.length ? { repeats: reps } : {}) });
-  return x ? { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : ex;
+  return savedMolfile(doc, ids, name, { species, maps: true, ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
 }
 
 /**
@@ -2713,12 +2755,15 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
  * ionic and partial bonds left out), in words: every path that gives molfile text (Save As, Copy as Molfile Text, Export
  * Molfile, Batch Convert, the command line, a sheet's SD file) says these the same way.
  */
-export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft'>): string[] {
-  return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex)];
+export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'repeatsDropped'>): string[] {
+  return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex), ...droppedNote(ex.repeatsDropped ?? 0)];
 }
 
+/** A molfile's numbered repeat groups held in one drawn out, too large to draw out themselves (MolExport.repeatsDropped), in words. */
+const droppedNote = (n: number) => (n ? [`${n} numbered repeat group${n === 1 ? '' : 's'} inside a group drawn out written as one unit, without ${n === 1 ? 'its' : 'their'} brackets and number: ${n === 1 ? 'it is' : 'they are'} too large to draw out (a CDXML file keeps ${n === 1 ? 'it' : 'them'})`] : []);
+
 /** What molNoteSentences reads from each molfile written. */
-export type MolNoteSource = Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft'> & { unknownLabels?: string[] };
+export type MolNoteSource = Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'repeatsDropped'> & { unknownLabels?: string[] };
 
 /**
  * The same as molExportNotes, with the labels kept as text, as whole sentences for the message after molfile text is
@@ -2745,6 +2790,8 @@ export function molNoteSentences(exs: readonly MolNoteSource[], opts: { v3000?: 
     const what = kinds.join(' and ');
     out.push(`${what[0].toUpperCase()}${what.slice(1)} bonds were left out${of(left)}, since molfiles have no ${kinds.join(' or ')} bond.`);
   }
+  const dropped = exs.reduce((t, e) => t + (e.repeatsDropped ?? 0), 0);
+  if (dropped) out.push(`${dropped} numbered repeat group${dropped === 1 ? '' : 's'} inside a group drawn out ${dropped === 1 ? 'was' : 'were'} written as one unit, without ${dropped === 1 ? 'its' : 'their'} brackets and number, since ${dropped === 1 ? 'it is' : 'they are'} too large to draw out.`);
   return out;
 }
 
@@ -2768,7 +2815,7 @@ export function writeSdfFile(doc: Doc, o: CtabOptions = {}): WrittenChem {
   const { scene, unknown, quadrupleLeft, ...left } = docToScene(doc, { multicentres: true });
   const recs = scene.mols.map((m, i) => molblockOf([m], m.name ?? `Structure ${i + 1}`, o.v3000));
   const because = [...new Set(recs.map((r) => r.because).filter((b): b is string => !!b))].join('; ');
-  return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)] };
+  return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...numberedLeftNote(left.numberedLeft)] };
 }
 
 /**
@@ -2791,10 +2838,10 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
     const block = (tag: string, ms: FMol[]) => ms.length ? [`M  V30 BEGIN ${tag}`, ...ms.flatMap((m) => v3000Ctab(...ctabOf([m]))), `M  V30 END ${tag}`] : [];
     const text = [`$RXN V3000`, name, RXN_PROGRAM_LINE, '', `M  V30 COUNTS ${r.length} ${p.length}${a.length ? ` ${a.length}` : ''}`,
       ...block('REACTANT', r), ...block('PRODUCT', p), ...block('AGENT', a), 'M  END', ''].join('\n');
-    return { text, unknown, notes: [...v3000Note(because ?? (r.length > 999 || p.length > 999 || a.length > 999 ? 'more than 999 molecules in one part of a reaction' : null)), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)] };
+    return { text, unknown, notes: [...v3000Note(because ?? (r.length > 999 || p.length > 999 || a.length > 999 ? 'more than 999 molecules in one part of a reaction' : null)), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...numberedLeftNote(left.numberedLeftInStep)] };
   }
   const text = `$RXN\n${name}\n${RXN_PROGRAM_LINE}\n\n${i3(r.length)}${i3(p.length)}${a.length ? i3(a.length) : ''}\n` + [...r, ...p, ...a].map((m) => '$MOL\n' + molblockOf([m], m.name ?? '').text).join('');
-  const notes = [...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)];
+  const notes = [...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...numberedLeftNote(left.numberedLeftInStep)];
   return { text, unknown, ...(notes.length ? { notes } : {}) };
 }
 
@@ -2939,6 +2986,9 @@ export function writeMrvFile(doc: Doc): WrittenChem {
   } else rest.unshift(...inStep);
   for (const m of rest) out.push('  <MChemicalStruct>', molXml(m, '    '), '  </MChemicalStruct>');
   let oid = 1;
+  // (an arrow outside the reaction is a plain graphic line with a head in MRV, which has no kind:
+  // a retrosynthetic, equilibrium or resonance arrow there opens again as a reaction arrow, so it is said)
+  const plainKinds = scene.arrows.filter((r) => r !== stepArrow && r.kind !== 'synthesis').length;
   for (const r of scene.arrows) {
     if (r === stepArrow) continue;
     out.push(`  <MPolyline id="o${oid++}" headLength="0.8" headWidth="0.5"><MPoint x="${fx(r.x1)}" y="${fx(r.y1)}"/><MPoint x="${fx(r.x2)}" y="${fx(r.y2)}"/></MPolyline>`);
@@ -2950,7 +3000,8 @@ export function writeMrvFile(doc: Doc): WrittenChem {
     out.push(`  <MTextBox id="o${oid++}" fontScale="10.0" halign="CENTER" valign="TOP" autoSize="true"><Field name="text"><![CDATA[${t.text.replace(/]]>/g, ']]]]><![CDATA[>')}]]></Field><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y - h / 2)}"/><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y - h / 2)}"/></MTextBox>`);
   }
   out.push('</MDocument>', '</cml>');
-  const notes = [...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got)];
+  const notes = [...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft),
+    ...(plainKinds ? [`${plainKinds} retrosynthetic, equilibrium or resonance arrow${plainKinds === 1 ? ' is' : 's are'} saved as ${plainKinds === 1 ? 'a plain arrow' : 'plain arrows'}: a Marvin document keeps the kind only for the reaction's own arrow`] : [])];
   return { text: out.join('\n') + '\n', unknown: got.unknown, ...(notes.length ? { notes } : {}) };
 }
 
@@ -2991,7 +3042,7 @@ export function writeCmlFile(doc: Doc): WrittenChem {
   for (const m of scene.mols.filter((q) => !q.role || !got.step)) out.push(molXml(m, '  '));
   out.push('</cml>');
   const maps = scene.mols.reduce((t, m) => t + m.atoms.filter((a) => a.map).length, 0);
-  return { text: out.join('\n') + '\n', unknown: got.unknown, notes: [...(maps > linked ? ['atom-atom map numbers outside the reaction, or with no partner on the other side, left out (CML keeps a map only as a link from a starting material atom to a product atom)'] : []), ...bondNotes(scene.mols, false), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got)] };
+  return { text: out.join('\n') + '\n', unknown: got.unknown, notes: [...(maps > linked ? ['atom-atom map numbers outside the reaction, or with no partner on the other side, left out (CML keeps a map only as a link from a starting material atom to a product atom)'] : []), ...bondNotes(scene.mols, false), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft)] };
 }
 
 /**
@@ -3045,7 +3096,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
     const x1 = +fx(t.x - w / 2), y1 = +fx(t.y + h / 2), x2 = +fx(t.x + w / 2), y2 = +fx(t.y - h / 2);
     nodes.push({ type: 'text', data: { content, position: { x: x1, y: y1, z: 0 }, pos: [{ x: x1, y: y1, z: 0 }, { x: x1, y: y2, z: 0 }, { x: x2, y: y2, z: 0 }, { x: x2, y: y1, z: 0 }] } });
   }
-  const notes = [...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got)];
+  const notes = [...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft)];
   if (rLabels) notes.push(`${rLabels === 1 ? 'A numbered R group (R1) with a charge, isotope, radical, map number or stereo group was' : `${rLabels} numbered R groups (R1) with a charge, isotope, radical, map number or stereo group were`} saved as ${rLabels === 1 ? 'a label' : 'labels'}, since a Ketcher R group has no place for these: Ketcher shows ${rLabels === 1 ? 'it' : 'them'} as ${rLabels === 1 ? 'an abbreviation' : 'abbreviations'}.`);
   return { text: JSON.stringify({ root: { nodes }, ...out }, null, 2) + '\n', unknown: got.unknown, ...(notes.length ? { notes } : {}) };
 }
@@ -3075,5 +3126,5 @@ export function writeChemDoodleJson(doc: Doc): WrittenChem & { leftOut: number }
   return { text: JSON.stringify(j) + '\n', unknown: got.unknown, leftOut: scene.texts.length + scene.pluses.length, notes: [...(maps ? ['atom-atom map numbers left out (ChemDoodle JSON has no place for them)'] : []),
     ...(enh ? ['enhanced stereo groups (abs, and, or) left out (ChemDoodle JSON has no place for them; the wedges are kept)'] : []),
     ...(singlet ? ['singlet radicals written as two radical electrons (ChemDoodle JSON has no singlet; they open again as triplets)'] : []), ...(scene.mols.some((m) => m.bonds.some((b) => b.hbond)) ? ['hydrogen bonds written as single bonds (ChemDoodle JSON has no hydrogen bond)'] : []),
-    ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got)] };
+    ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft)] };
 }

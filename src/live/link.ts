@@ -148,8 +148,12 @@ export interface LiveHost {
   tabs(): LiveTab[];
   /** `tab`: a tab's name or its place (from 1); null for the front tab. */
   read(tab: string | number | null): Promise<LiveDrawing>;
-  /** Add a drawing (CDXML) to the front tab, in place of the selected structures when `replace`. What happened. */
-  insert(cdxml: string, replace: boolean, who: string): Promise<string>;
+  /**
+   * Add a drawing (CDXML) to the front tab, in place of the selected structures when `replace`.
+   * `notes`: what the file it was read from left out (atoms with no coordinates), said with the
+   * change in the window too. What happened.
+   */
+  insert(cdxml: string, replace: boolean, who: string, notes?: string[]): Promise<string>;
   /** Add text to the front tab (a text box on a drawing, or after the selection in a document). */
   text(text: string, who: string): Promise<string>;
   /** An open SI Project (`tab` as for read; null: the one in front, or the only one open), or one compound or section of it (src/si/live-si.ts). */
@@ -284,7 +288,9 @@ export async function carryOut(a: Admitted, host: LiveHost, s: LiveSession, arri
       }
       case 'insert': {
         if (typeof call.cdxml !== 'string' || !call.cdxml.trim()) return { error: 'There is no drawing to add.' };
-        return { done: await host.insert(call.cdxml, call.replace === true, who) };
+        // (the reader's notes on the file, a few short lines of text: shown as text, never as markup)
+        const notes = Array.isArray(call.notes) ? call.notes.filter((n): n is string => typeof n === 'string' && !!n.trim()).slice(0, 5).map((n) => n.slice(0, 300)) : [];
+        return { done: await host.insert(call.cdxml, call.replace === true, who, notes) };
       }
       case 'text': {
         if (typeof call.text !== 'string' || !call.text.trim()) return { error: 'There is no text to add.' };

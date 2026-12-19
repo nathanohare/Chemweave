@@ -17,7 +17,7 @@ import { captionReading, placeSpecies } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { patternIds } from '../src/si/compound-ids';
 import { INDEX_VERSION, indexText, parseIndex } from '../src/library/file-index';
-import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
+import { moveItemShape, plainMeasure, setRoleLimits } from '../src/chem/reaction';
 import { StepCache } from '../src/chem/step-cache';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
@@ -509,6 +509,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      moveWithBrackets: runnable(body('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape }),
     });
     // (handled: Paste doesn't go on to put the file's lines in a text box)
     expect(await pasteReaction(rxn, { x: 0, y: 0 })).toBe(true);
@@ -527,6 +528,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => { throw new Error('Clean Up Reaction failed'); }, placeClear: () => {}, changed: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      moveWithBrackets: runnable(body('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape }),
     });
     await pasteReaction(rxn, { x: 0, y: 0 });
     expect(doc.atoms.size).toBe(0);

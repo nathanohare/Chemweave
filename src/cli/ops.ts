@@ -676,27 +676,15 @@ export interface WriteOptions {
 /** The formats that hold structures (and some arrows and text) only. */
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
-/**
- * A note for a MOL, SD, RXN, MRV, CML or KET file of drawings with a numbered repeat group (×3):
- * these writers keep neither the brackets nor the number, so the file holds one unit, not the
- * molecule `info` describes (drawing the groups out in these files is chemweavecoordinators #688).
- */
-function numberedNote(docs: Doc[], format: OutFormat): string[] {
-  if (format === 'smi' || !CHEMISTRY_ONLY.has(format)) return [];
-  // (a group with no atoms inside, as the CDXML writer leaves it out, is no unit)
-  const n = docs.reduce((k, doc) => k + repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.length).length, 0);
-  return n ? [`${n} numbered repeat group${n === 1 ? '' : 's'} written as one unit, without ${n === 1 ? 'its' : 'their'} brackets and number: a ${format} file from here doesn't draw ${n === 1 ? 'it' : 'them'} out; save as cdxml or cdx to keep ${n === 1 ? 'it' : 'them'}`] : [];
-}
-
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
   const out = figs ? withoutFigureAtoms(d) : d;
   const w = await writeDrawingAs(out, format, png, o);
-  // (of the drawings the file holds: an SD file of several structures holds each one's own record)
-  const held = format === 'sdf' && out.each ? out.each.map((e) => e.doc) : [out.doc];
-  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : []), ...numberedNote(held, format)];
+  // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
+  // one the writer couldn't draw out is in its own notes)
+  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
@@ -777,7 +765,6 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
     });
     const w = format === 'smi' ? await smilesLines(records) : await sdFile(records, !!o.v3000);
     const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
-    note.push(...numberedNote(records.map((r) => r.doc), format));
     // (nothing to write is said, not written as an empty file)
     if (w.data === '') throw new Error([...w.notes, ...note].join('; ') || 'no structure to write.');
     return { ...w, notes: [...w.notes, ...note] };
@@ -801,6 +788,14 @@ export interface StructureInfo {
   inchi: string | null;
   inchiKey: string | null;
   atoms: number;
+  /**
+   * Its number as set_stereo's "structure" and describe_objects count the drawing's structures
+   * (each connected set of atoms, from 1). A salt listed as one entry, its counterions grouped with
+   * it (Format ▸ Group), has the number of the structure that starts it; `includes` gives the others'.
+   */
+  structure: number;
+  /** The numbers of the other structures counted in this entry (grouped counterions, a record's other parts). */
+  includes?: number[];
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
@@ -861,7 +856,15 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
-  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, structureSets(doc));
+  // (a grouped salt is one entry here but several structures there: each entry says their numbers)
+  const numbered = structureSets(doc);
+  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, numbered);
+  const numberOf = new Map<number, number>();
+  numbered.forEach((f, k) => { for (const id of f) numberOf.set(id, k + 1); });
+  const numbersIn = (ids: Set<number>): Pick<StructureInfo, 'structure' | 'includes'> => {
+    const nums = [...new Set([...ids].map((id) => numberOf.get(id)).filter((n): n is number => n !== undefined))].sort((a, b) => a - b);
+    return { structure: nums[0] ?? 0, ...(nums.length > 1 ? { includes: nums.slice(1) } : {}) };
+  };
   const out: StructureInfo[] = [];
   const groups = repeatGroups(doc);
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
@@ -895,7 +898,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const moved = new Map<number, [number, number]>();
     for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
     const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
-    const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
+    const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: ex.unknownLabels };
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given

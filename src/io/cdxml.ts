@@ -633,7 +633,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (n.getAttribute('ShowAtomStereo') === 'yes') extra.showStereo = true;
       const enh = n.getAttribute('EnhancedStereoType');
       if (enh === 'Absolute') extra.enhStereo = { type: 'abs' };
-      else if (enh === 'And' || enh === 'Or') extra.enhStereo = { type: enh === 'And' ? 'and' : 'or', group: num(n, 'EnhancedStereoGroupNum', 1) };
+      else if (enh === 'And' || enh === 'Or') {
+        // (a group number is a whole number from 1: one such as 2.5 or -1 would make a molfile's
+        // STERAC2.5 collection, which no reader takes; read as group 1; outside review of #1285)
+        const g = num(n, 'EnhancedStereoGroupNum', 1);
+        extra.enhStereo = { type: enh === 'And' ? 'and' : 'or', group: Number.isInteger(g) && g >= 1 ? g : 1 };
+      }
       const groupTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === GROUP_TAG)?.getAttribute('Value');
       // (a group saved with its label text counts only while ChemDraw shows that text: a label
       // retyped there, OMe to OEt, means a different group)
