@@ -551,9 +551,10 @@ export class AnimateDialog {
         } catch (e) {
           // a step that already moves its atoms across the page, its turn not measured in 3-D (buildSteps keeps what it
           // tried, so other pairs can turn it in 3-D), still does so with pairs that don't: a warning, not a pairing that
-          // can't be saved or cleared. (A step that turns in 3-D keeps refusing pairs it can't turn with; a pairing that
-          // doesn't fit throws either way.)
-          if (!(e instanceof TurnError) || !base.flat) throw e;
+          // can't be saved or cleared. That is so whether the saved pairing then fitted on the page or not (buildSteps
+          // marks the step flat only when it did): what counts is that it is not turned in 3-D now. (A step that turns in
+          // 3-D keeps refusing pairs it can't turn with; a pairing that doesn't fit throws either way.)
+          if (!(e instanceof TurnError) || base.turn) throw e;
           const flatMap = resolve(configOf(mm, A, Bd), A, Bd, true);
           return { ...flatFit(A, Bd, flatMap), map: flatMap, flat: e.message };
         }

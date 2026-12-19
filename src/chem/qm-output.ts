@@ -838,7 +838,8 @@ const orcaComments = (line: string): string => line.replace(/#[^#]*(?:#|$)/g, ' 
 
 /**
  * An ORCA keyword line's words: split at spaces, and at commas outside brackets ("!Opt,Freq"), so a basis set
- * "6-31G(d,p)" or a solvent "CPCM(1,4-dioxane)" stays one word.
+ * "6-31G(d,p)" or a solvent "CPCM(1,4-dioxane)" stays one word. A bracket never spans a space (ORCA's keywords
+ * have none inside brackets), so one left open ("CPCM(1,4-dioxane Opt,Freq") ends at the next space.
  */
 function orcaWords(line: string): string[] {
   const out: string[] = [];
@@ -846,6 +847,7 @@ function orcaWords(line: string): string[] {
   for (const ch of line) {
     if (ch === '(') depth++;
     else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (/\s/.test(ch)) depth = 0;
     if (/\s/.test(ch) || (ch === ',' && depth === 0)) { if (cur) out.push(cur); cur = ''; } else cur += ch;
   }
   if (cur) out.push(cur);

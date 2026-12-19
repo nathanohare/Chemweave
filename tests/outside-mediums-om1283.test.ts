@@ -105,6 +105,52 @@ describe('Animate Reaction ▸ Edit Pairing saves or clears a pairing of a step 
     expect(savedMorph(doc, planOf(doc), 0)).toBeUndefined();
     dlg.close();
   }));
+  it('saves a pairing of a step whose saved pairing fitted neither in 3-D nor on the page', () => arial(() => {
+    // 5-aminopentan-1-ol drawn twice. Saved: one pair with "only my pairs" (too few to turn in 3-D) and a shift of a
+    // group that is not a bond (so the pairing does not fit on the page either): the step moves on the automatic pairing.
+    document.body.replaceChildren(); // (the dialogs of the tests before)
+    const { doc, left, right } = turnScheme([7, 6, 6, 6, 6, 8]);
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], { pairs: [[left[0], right[0]]], exact: true, shifts: [[left[0], left[2], left[3]]] }));
+    const dlg = new AnimateDialog({
+      doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+    });
+    dlg.open();
+    const step = (dlg as unknown as { steps: { turn?: unknown; error?: string }[] }).steps[0];
+    expect(step.turn).toBeFalsy();
+    expect(step.error).toBeTruthy();
+    buttonNamed('Edit Pairing…').click();
+    // the shift taken out; the one pair kept, which moves the atoms across the page
+    const shift = document.querySelector<HTMLInputElement>('input[aria-label="Group shifts"]')!;
+    shift.value = '';
+    shift.dispatchEvent(new Event('change'));
+    buttonNamed('Save Pairing').click();
+    expect(savedMorph(doc, planOf(doc), 0)).toEqual({ pairs: [[left[0], right[0]]], exact: true });
+    // and then cleared
+    buttonNamed('Edit Pairing…').click();
+    buttonNamed('Clear My Pairs').click();
+    buttonNamed('Save Pairing').click();
+    expect(savedMorph(doc, planOf(doc), 0)).toBeUndefined();
+    dlg.close();
+  }));
+  it('keeps a pairing saved on the page, and the step says it moves across the page', () => arial(() => {
+    document.body.replaceChildren();
+    const { doc, left, right } = turnScheme([8, 6, 6, 8]);
+    const dlg = new AnimateDialog({
+      doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+    });
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], { pairs: [[left[0], right[0]], [left[1], right[1]]], exact: true }));
+    dlg.open();
+    expect((dlg as unknown as { steps: { flat?: boolean }[] }).steps[0].flat).toBe(true);
+    buttonNamed('Edit Pairing…').click();
+    // (saved as it stands: two pairs, "only my pairs", too few to turn in 3-D)
+    buttonNamed('Save Pairing').click();
+    expect(savedMorph(doc, planOf(doc), 0)?.pairs).toEqual([[left[0], right[0]], [left[1], right[1]]]);
+    const rows = [...document.querySelectorAll('.animate-error')].map((e) => e.textContent ?? '');
+    expect(rows.some((t) => t.includes('move across the page instead'))).toBe(true);
+    dlg.close();
+  }));
 });
 
 // ---------------------------------------------------------------- 3. ORCA keyword line: commas in brackets
@@ -117,6 +163,11 @@ describe('Energy Diagram ▸ an ORCA keyword line keeps a basis set or solvent w
   });
   it('still splits keywords at commas outside brackets', () => {
     expect(orcaTheory(['! B3LYP,6-31G(d,p),Opt'])).toBe('B3LYP/6-31G(d,p)');
+  });
+  it('ends a bracket left open at the next space, so the keywords after it are still split at commas', () => {
+    // (a typing slip: the solvent's bracket not closed; the dispersion and basis set after it are still read)
+    expect(orcaTheory(['! B3LYP CPCM(1,4-dioxane D3BJ,def2-SVP'])).toBe('B3LYP-D3(BJ)/def2-SVP');
+    expect(orcaTheory(['! B3LYP CPCM(1,4-dioxane def2-SVP,Opt'])).toBe('B3LYP/def2-SVP');
   });
 });
 
@@ -184,8 +235,8 @@ describe('Canvas ▸ setting one structure\'s chiral flag keeps a hidden loose f
 // ---------------------------------------------------------------- 6. Chiral Flag on a large structure
 
 describe('Canvas ▸ setting the chiral flag of a very large structure takes time in step with its size', () => {
-  /** A chain of `n` carbons with an Abs flag stuck to it; the time to take its flags away, every atom passed in as Chemistry ▸ Chiral Flag does. */
-  const time = (n: number): number => {
+  /** A chain of `n` carbons with an Abs flag stuck to it; how many times its flags' removal walks a structure, every atom passed in as Chemistry ▸ Chiral Flag does. */
+  const walks = (n: number): number => {
     const doc = new Doc();
     const ids: number[] = [];
     doc.edit('Draw', () => {
@@ -193,16 +244,18 @@ describe('Canvas ▸ setting the chiral flag of a very large structure takes tim
       addChiralFlag(doc, ids, 'Absolute', () => 20);
     });
     let gone = 0;
-    const t = performance.now();
+    // (each walk of a structure is one call; counted, not timed, so the test does not hang on how fast the machine is)
+    const spy = vi.spyOn(doc, 'fragmentOf');
     doc.edit('Chiral Flag', () => { gone = removeStructureFlags(doc, ids); });
-    const took = performance.now() - t;
+    const count = spy.mock.calls.length;
+    spy.mockRestore();
     expect(gone).toBe(1);
-    return took;
+    return count;
   };
   it('walks the structure once, not once for each atom', () => {
-    // (eight times the atoms: about eight times the time when the work is linear, sixty-four when it is quadratic; a floor for noise)
-    time(100);
-    const small = time(250), big = time(2000);
-    expect(big).toBeLessThan(20 * small + 150);
-  }, 60000);
+    const small = walks(10), big = walks(400);
+    // (a walk for each atom would be 400 or more; the walks do not grow with the atoms)
+    expect(big).toBe(small);
+    expect(big).toBeLessThan(10);
+  });
 });
