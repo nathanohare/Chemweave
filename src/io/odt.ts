@@ -199,7 +199,7 @@ class OdtReader {
   read(): { doc: DocText; warnings: string[] } {
     // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
     // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
-    const parse = (name: string) => xmlPart(this.part(name));
+    const parse = (name: string) => xmlPart(this.part(name), name);
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');

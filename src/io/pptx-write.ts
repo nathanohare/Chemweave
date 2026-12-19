@@ -431,7 +431,7 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
+import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
@@ -1591,18 +1591,17 @@ class Writer {
   /**
    * Another program's object from the file read (Shape.embed: an Excel worksheet, a Word document,
    * a PDF…), as PowerPoint writes one: its part, and the picture PowerPoint shows until it is
-   * opened (ECMA-376 Part 1, 19.3.2, oleObj). Empty when its picture can't be written.
+   * opened (ECMA-376 Part 1, 19.3.2, oleObj); a picture that can't be written is a light gray
+   * stand-in, the object still kept. Empty when the object's own data can't be read (it goes in as its picture).
    */
   private embeddedObject(path: string, p: Shape, box: Rect, id: number): string {
-    let pic: { mime: string; bytes: Uint8Array; ext?: string };
-    try {
-      pic = fromDataUrl(p.src ?? '');
-    } catch {
-      return '';
-    }
-    const ext = mediaExt(pic);
-    if (!ext || !p.embed) return '';
-    const e = embeddedPart(p.embed);
+    if (!p.embed) return '';
+    let e: ReturnType<typeof embeddedPart>;
+    try { e = embeddedPart(p.embed); } catch { return ''; }
+    let pic: { mime: string; bytes: Uint8Array; ext?: string } | null = null;
+    let ext: string | undefined;
+    try { pic = fromDataUrl(p.src ?? ''); ext = mediaExt(pic); } catch { pic = null; }
+    if (!pic || !ext) { this.pictureLost(PICTURE_STANDIN_OBJECT_NOTE); pic = { mime: 'image/png', bytes: placeholderPng() }; ext = 'png'; }
     let part: string;
     do part = `ppt/embeddings/${e.base}${++this.embedParts}.${e.ext}`; while (this.pkg.has(part) || this.oleParts.has(part.toLowerCase()) || [...(this.deck.oleKept?.values() ?? [])].some((k) => k.part?.toLowerCase() === part.toLowerCase()));
     // (noted with the ChemDraw objects' parts, so a ChemDraw object written after it takes another name)

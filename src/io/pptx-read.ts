@@ -190,6 +190,30 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
 const BOX_WARNING = 'Some slide items had a position or size that could not be read, so a default was used.';
+
+/**
+ * The most levels of groups inside groups read with their own place and size (a real slide has a
+ * few). What is in a group deeper is read into the group round it, placed as that group places it:
+ * reading a group goes through the levels by calling itself, so a hostile file of hundreds of them
+ * overflowed the stack.
+ */
+const MAX_GROUP_NESTING = 32;
+const DEEP_GROUPS_WARNING = `Groups nested more than ${MAX_GROUP_NESTING} levels deep were read as one group: what is in them is kept, the deeper groups' own place and size are not.`;
+
+/** The shapes inside a group nested too deep, its groups' shapes among them, in order, each AlternateContent as the shape it chooses (altBranch); found without calling itself. */
+function deepGroupShapes(group: Element): Element[] {
+  const out: Element[] = [];
+  const stack: Element[] = [];
+  const push = (e: Element) => { for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c); };
+  push(group);
+  while (stack.length) {
+    const e = stack.pop()!;
+    if (e.localName === 'grpSp') push(e);
+    else if (e.localName === 'AlternateContent') { const b = altBranch(e); if (b) push(b); }
+    else if (e.localName !== 'nvGrpSpPr' && e.localName !== 'grpSpPr' && e.localName !== 'extLst') out.push(e);
+  }
+  return out;
+}
 const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
@@ -1537,6 +1561,8 @@ class Reader {
 
   /** Whether the groups being read mirror what is in them (an odd number of them flipped one way). */
   private mirrored = false;
+  /** How many groups are being read inside one another (MAX_GROUP_NESTING). */
+  private groupDepth = 0;
 
   /**
    * A structure read from a picture, mirrored on the slide (its own flip and its groups' flips,
@@ -1606,7 +1632,11 @@ class Reader {
         // pictures in it say whether their structure ends up mirrored, noteMirror)
         const wasMirrored = this.mirrored;
         if (gb && gb.flipH !== gb.flipV) this.mirrored = !this.mirrored;
-        try { this.tree(s, layout, el, inner, doc); } finally { this.mirrored = wasMirrored; }
+        this.groupDepth++;
+        try {
+          if (this.groupDepth > MAX_GROUP_NESTING) { this.warnings.add(DEEP_GROUPS_WARNING); for (const k of deepGroupShapes(el)) this.element(s, layout, k, inner, doc); }
+          else this.tree(s, layout, el, inner, doc);
+        } finally { this.mirrored = wasMirrored; this.groupDepth--; }
         // structures' pictures in a turned or flipped group show them unturned: they are drawn again
         // on save, not kept (coordinators #713)
         // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
@@ -1653,7 +1683,12 @@ class Reader {
         // a Summary Zoom's pictures are its parts (each playing its section); a section zoom is read as a slide zoom
         this.zoomSummary = choices.some((c) => c.getElementsByTagNameNS('*', 'summaryZm').length);
         if (choices.some((c) => c.getElementsByTagNameNS('*', 'sectionZm').length)) this.warnings.add('Section zooms came in as zooms to their sections\' first slides.');
-        for (const k of kids(branch)) this.element(s, layout, k, t, doc);
+        // (one nested past MAX_GROUP_NESTING in groups and choices: the shapes it chooses, as a group's too deep)
+        this.groupDepth++;
+        try {
+          if (this.groupDepth > MAX_GROUP_NESTING) { this.warnings.add(DEEP_GROUPS_WARNING); if (branch) for (const k of deepGroupShapes(branch)) this.element(s, layout, k, t, doc); }
+          else for (const k of kids(branch)) this.element(s, layout, k, t, doc);
+        } finally { this.groupDepth--; }
         this.zoomBack = null;
         this.zoomSummary = false;
         break;

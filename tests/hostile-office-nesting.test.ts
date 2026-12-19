@@ -1,0 +1,89 @@
+// Word, OpenDocument, RTF, PowerPoint and old Word files nested very deep: tables in table cells,
+// content controls in content controls, sections in table cells, groups in groups, fields in
+// fields. Each reader must return or refuse with a plain Error, within its budget, on a 1 MB stack
+// (tests/hostile-input.ts runs it in a worker). The files are built round one string
+// (tests/hostile-office-files.ts); nothing here was made by another program.
+import { describe, expect, it } from 'vitest';
+import { hostileProblems, runHostile, type Variant } from './hostile-input';
+
+const ENTRY = 'tests/hostile-office-files.ts';
+const P = '<w:p><w:r><w:t>x</w:t></w:r></w:p>';
+const wTbl = (inner: string) => `<w:tbl><w:tr><w:tc>${inner}${P}</w:tc></w:tr></w:tbl>`;
+const wSdt = (inner: string) => `<w:sdt><w:sdtContent>${inner}</w:sdtContent></w:sdt>`;
+const nest = (n: number, wrap: (inner: string) => string, core: string) => { let s = core; for (let i = 0; i < n; i++) s = wrap(s); return s; };
+
+const oCell = (inner: string) => `<table:table><table:table-row><table:table-cell>${inner}<text:p>x</text:p></table:table-cell></table:table-row></table:table>`;
+const oSection = (inner: string) => `<text:section text:name="s">${inner}</text:section>`;
+const oList = (inner: string) => `<text:list><text:list-item>${inner}<text:p>x</text:p></text:list-item></text:list>`;
+const oSpan = (inner: string) => `<text:span>${inner}</text:span>`;
+
+const grp = (inner: string) => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="2" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${inner}</p:grpSp>`;
+const SP = '<p:sp><p:nvSpPr><p:cNvPr id="3" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12700" cy="12700"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>';
+
+/** A reader of tests/hostile-office-files.ts, its good sample, its deep files by name, and the part its file's text is (named when one is refused). */
+interface Case { fn: string; sample: string; deep: Record<string, string>; part?: string }
+// (each at most about 1,000 levels deep, past where the readers' own caps start, so jsdom's XML parser, which
+// takes time growing with the square of the depth, parses it in a fraction of a second; and one past the most
+// levels a part is read with, MAX_PART_NESTING, 5,000, which is refused before it is parsed)
+const CASES: Case[] = [
+  {
+    fn: 'docxBody', sample: wTbl(P), part: 'word/document.xml',
+    deep: {
+      'tables in table cells, 300 deep': nest(300, wTbl, P),
+      'content controls in a table cell, 490 deep': wTbl(nest(490, wSdt, P)),
+      'content controls in the body, 495 deep': nest(495, wSdt, P),
+      'content controls round a run, 495 deep': `<w:p>${nest(495, wSdt, '<w:r><w:t>x</w:t></w:r>')}</w:p>`,
+      'content controls round rows, 495 deep': `<w:tbl>${nest(495, wSdt, `<w:tr><w:tc>${P}</w:tc></w:tr>`)}</w:tbl>`,
+      'hyperlinks in hyperlinks, 990 deep': `<w:p>${nest(990, (i) => `<w:hyperlink w:anchor="a">${i}</w:hyperlink>`, '<w:r><w:t>x</w:t></w:r>')}</w:p>`,
+      'insertions in insertions, 990 deep': `<w:p>${nest(990, (i) => `<w:ins w:id="1" w:author="Researcher">${i}</w:ins>`, '<w:r><w:t>x</w:t></w:r>')}</w:p>`,
+      'custom XML in custom XML, 990 deep': nest(990, (i) => `<w:customXml>${i}</w:customXml>`, P),
+      'text boxes in text boxes, 160 deep': nest(160, (i) => `<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent>${i}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>`, P),
+      'tables in table cells, 1,700 deep (refused)': nest(1_700, wTbl, P),
+    },
+  },
+  {
+    fn: 'odtBody', sample: oCell('<text:p>x</text:p>'), part: 'content.xml',
+    deep: {
+      'sections in table cells, 245 deep': nest(245, (i) => oCell(oSection(i)), '<text:p>x</text:p>'),
+      'tables in table cells, 330 deep': nest(330, oCell, '<text:p>x</text:p>'),
+      'sections in sections, 990 deep': nest(990, oSection, '<text:p>x</text:p>'),
+      'lists in lists, 495 deep': nest(495, oList, '<text:p>x</text:p>'),
+      'spans in spans, 990 deep': `<text:p>${nest(990, oSpan, 'x')}</text:p>`,
+      'frames in frames, 330 deep': `<text:p>${nest(330, (i) => `<draw:frame><draw:text-box><text:p>${i}</text:p></draw:text-box></draw:frame>`, 'x')}</text:p>`,
+      'notes in notes, 245 deep': `<text:p>${nest(245, (i) => `<text:note text:note-class="footnote"><text:note-body><text:p>${i}</text:p></text:note-body></text:note>`, 'x')}</text:p>`,
+      'sections in table cells, 3,000 deep (refused)': nest(3_000, (i) => oCell(oSection(i)), '<text:p>x</text:p>'),
+    },
+  },
+  {
+    fn: 'rtfText', sample: '{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\f0 x\\par}',
+    deep: {
+      'groups in groups, 50,000 deep': `{\\rtf1\\ansi ${'{'.repeat(50_000)}x${'}'.repeat(50_000)}\\par}`,
+      'fields in fields, 10,000 deep': `{\\rtf1\\ansi ${'{\\field{\\*\\fldinst HYPERLINK "#a"}{\\fldrslt '.repeat(10_000)}x${'}}'.repeat(10_000)}\\par}`,
+      'shapes in shapes, 10,000 deep': `{\\rtf1\\ansi ${'{\\shp{\\*\\shpinst{\\shptxt '.repeat(10_000)}x${'}}}'.repeat(10_000)}\\par}`,
+      'footnotes in footnotes, 10,000 deep': `{\\rtf1\\ansi ${'{\\footnote '.repeat(10_000)}x${'}'.repeat(10_000)}\\par}`,
+      'tables in table cells, 10,000 deep': `{\\rtf1\\ansi ${Array.from({ length: 10_000 }, (_, i) => `\\pard\\intbl\\itap${i + 1} x\\nestcell`).join('')}\\row\\par}`,
+    },
+  },
+  {
+    fn: 'pptxShapes', sample: grp(SP), part: 'ppt/slides/slide1.xml',
+    deep: { 'groups in groups, 990 deep': nest(990, (i) => `<p:grpSp>${i}</p:grpSp>`, SP), 'groups in groups, 5,100 deep (refused)': nest(5_100, grp, SP) },
+  },
+  {
+    fn: 'docText', sample: '\x13 HYPERLINK "#a" \x14x\x15',
+    deep: { 'fields in fields, 10,000 deep': '\x13 HYPERLINK "#a" \x14'.repeat(10_000) + 'x' + '\x15'.repeat(10_000) },
+  },
+];
+
+describe('Office files nested very deep', () => {
+  for (const c of CASES) {
+    it(`${c.fn} reads the sample and survives deep nesting`, async () => {
+      const variants: Variant[] = [{ name: 'the sample', text: c.sample }, ...Object.entries(c.deep).map(([name, text]) => ({ name, text }))];
+      // (each takes well under a second here, most of it in jsdom's XML parser)
+      const outcomes = await runHostile(ENTRY, c.fn, variants, 1_500);
+      expect(hostileProblems(outcomes)).toEqual([]);
+      // read within the most levels; refused, with its own message, past them
+      const want = (name: string) => (name.endsWith('(refused)') ? `refused: ${c.part} cannot be read: it has parts nested more than 5,000 levels deep.` : 'ok');
+      expect(outcomes.map((o) => `${o.name}: ${o.result.replace(/^ok: nothing read$/, 'ok')}`)).toEqual(variants.map((v) => `${v.name}: ${want(v.name)}`));
+    }, 60_000);
+  }
+});

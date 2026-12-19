@@ -134,6 +134,21 @@ const GLOSSARY_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/rela
 const PEOPLE_REL = 'http://schemas.microsoft.com/office/2011/relationships/people';
 const EXT_MIME: Record<string, string> = lookup({ wmf: 'image/x-wmf', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff' });
 
+/**
+ * The most levels of tables inside table cells read as tables (a real file has a few). A table
+ * deeper is read as its paragraphs, one after another: reading a table in a cell goes through the
+ * levels by calling itself, so a hostile file of hundreds of them overflowed the stack.
+ */
+const MAX_TABLE_NESTING = 64;
+
+/**
+ * The most levels of blocks and text read inside one another (content controls, custom XML, tracked
+ * changes, links, smart tags, text boxes: each calls the reading of what is in it; a real file has a
+ * few dozen). Deeper, the paragraphs are read one after another and their text as plain text, found
+ * without calling itself, so a hostile file nested thousands deep never overflows the stack.
+ */
+const MAX_READ_NESTING = 200;
+
 const WARN = {
   links: 'Links were kept as plain text.',
   damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
@@ -155,6 +170,8 @@ const WARN = {
   chartBook: 'Some charts have a data workbook over 32 MB, which is not kept, so saving writes a new one made from the chart\'s numbers.',
   vmerge: 'Table cells merged down a column were split (merging across a row is kept).',
   nested: 'A table inside a table cell was kept as text.',
+  deepTables: `Tables nested more than ${MAX_TABLE_NESTING} levels deep were read as paragraphs: their text is kept, their cells are not.`,
+  deepText: `Text nested more than ${MAX_READ_NESTING} levels deep (in content controls, links, tracked changes or text boxes) was read as plain text.`,
   cellObjects: 'Pictures and structures inside table cells were left out.',
   siLinks: 'Compound numbers were added or removed since this file was saved, so their links to the SI were dropped. References ▸ Linked SI links them again.',
   cellBoxes: 'Text boxes inside table cells were left out.',
@@ -184,6 +201,18 @@ const WARN = {
 };
 
 type Pos = 'base' | 'sub' | 'sup';
+
+/** The paragraphs inside `els` (a table nested too deep, or blocks), in document order, those of their tables and controls among them; found without calling itself. */
+function flatParas(els: Element[]): Element[] {
+  const out: Element[] = [];
+  const stack = [...els].reverse();
+  while (stack.length) {
+    const e = stack.pop()!;
+    if (e.localName === 'p') { out.push(e); continue; }
+    for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
+  }
+  return out;
+}
 /** Text formatting as a file gives it (only what it gives). `color` null is "automatic". */
 /**
  * Run properties not read here, by their place in w:rPr (CT_RPr, ECMA-376 part 1, 17.3.2.28): a
@@ -1594,7 +1623,17 @@ class DocxReader {
   // ---------------------------------------------------------------- the text
 
   /** Block content: paragraphs, tables and the containers round them. */
+  /** How many levels of blocks and text are being read inside one another (MAX_READ_NESTING). */
+  private readDepth = 0;
+
   private blocks(els: Element[]): void {
+    // (nested too deep: the paragraphs, one after another, their text plain: inline)
+    if (this.readDepth >= MAX_READ_NESTING) { this.warn('deepText'); for (const p of flatParas(els)) this.paragraph(p); return; }
+    this.readDepth++;
+    try { this.blocksAt(els); } finally { this.readDepth--; }
+  }
+
+  private blocksAt(els: Element[]): void {
     for (const el of els) {
       switch (el.localName) {
         // (a bookmark ending between paragraphs does not end the caption number of the one before)
@@ -2579,6 +2618,31 @@ class DocxReader {
 
   /** What sits in a paragraph: runs and the things round them. */
   private inline(els: Element[], ctx: Ctx): void {
+    if (this.readDepth >= MAX_READ_NESTING) { this.warn('deepText'); this.plainRuns(els, ctx); return; }
+    this.readDepth++;
+    try { this.inlineAt(els, ctx); } finally { this.readDepth--; }
+  }
+
+  /**
+   * Text nested past MAX_READ_NESTING: the text of each run in it, in its look, found without calling
+   * itself (deleted text left out; pictures, text boxes and fields in it are not read).
+   */
+  private plainRuns(els: Element[], ctx: Ctx): void {
+    const stack = [...els].reverse();
+    while (stack.length) {
+      const e = stack.pop()!;
+      if (e.localName === 'del' || e.localName === 'moveFrom') continue;
+      if (e.localName !== 'r') { for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c); continue; }
+      const r = mergeR(ctx.base, this.readRPr(kid(e, 'rPr')));
+      for (const c of kids(e)) {
+        if (c.localName === 't') this.emitText(ctx, c.textContent ?? '', r);
+        else if (c.localName === 'tab') this.emitText(ctx, '\t', r);
+        else if (c.localName === 'br' || c.localName === 'cr') this.lineBreak(ctx);
+      }
+    }
+  }
+
+  private inlineAt(els: Element[], ctx: Ctx): void {
     for (const el of els) {
       switch (el.localName) {
         case 'r': this.run(el, ctx); break;
@@ -3932,8 +3996,15 @@ class DocxReader {
   private ourTableId(tbl: Element): number | null {
     const first = this.rowsOf(tbl)[0];
     // (its first paragraph may be inside a content control added in Word, round the cell or the paragraph)
-    const firstParas = (els: Element[]): Element[] => els.flatMap((k) => (k.localName === 'p' ? [k] : k.localName === 'sdt' ? firstParas(kids(kid(k, 'sdtContent'))) : []));
-    for (const p of firstParas(kids(first ? this.cellsOf(first)[0] ?? null : null))) {
+    // (found without calling itself: a hostile file nests hundreds)
+    const firstParas: Element[] = [];
+    const stack = kids(first ? this.cellsOf(first)[0] ?? null : null).reverse();
+    while (stack.length) {
+      const k = stack.pop()!;
+      if (k.localName === 'p') firstParas.push(k);
+      else if (k.localName === 'sdt') stack.push(...kids(kid(k, 'sdtContent')).reverse());
+    }
+    for (const p of firstParas) {
       for (const b of kids(p, 'bookmarkStart')) {
         const m = new RegExp(`^${TABLE_MARK}(\\d+)$`).exec(b.getAttributeNS(W_NS, 'name') ?? '');
         if (m) return Number(m[1]);
@@ -3943,7 +4014,16 @@ class DocxReader {
     return cap ? Number(cap[1]) : null;
   }
 
+  /** How many tables are being read inside one another (MAX_TABLE_NESTING). */
+  private tableDepth = 0;
+
   private table(tbl: Element): void {
+    if (this.tableDepth >= MAX_TABLE_NESTING) { this.warn('deepTables'); this.blocks(flatParas(kids(tbl))); return; }
+    this.tableDepth++;
+    try { this.tableAt(tbl); } finally { this.tableDepth--; }
+  }
+
+  private tableAt(tbl: Element): void {
     this.pendingNotes = null;
     this.notesLinks = null;
     const tblPr = kid(tbl, 'tblPr');
@@ -4461,15 +4541,15 @@ class DocxReader {
   /** A table's rows (some sit inside content controls or custom XML, ECMA-376 17.5.2.30 and 17.5.1.5). */
   private rowsOf(tbl: Element): Element[] {
     const out: Element[] = [];
-    const walk = (el: Element | null) => {
-      for (const c of kids(el)) {
-        if (c.localName === 'tr') out.push(c);
-        // (a content control round rows: its rows are read, the control itself isn't kept)
-        else if (c.localName === 'sdt') { this.warn('rowControls'); walk(kid(c, 'sdtContent')); }
-        else if (c.localName === 'customXml') walk(c);
-      }
-    };
-    walk(tbl);
+    // (found without calling itself: a hostile file nests thousands of controls)
+    const stack = kids(tbl).reverse();
+    while (stack.length) {
+      const c = stack.pop()!;
+      if (c.localName === 'tr') out.push(c);
+      // (a content control round rows: its rows are read, the control itself isn't kept)
+      else if (c.localName === 'sdt') { this.warn('rowControls'); stack.push(...kids(kid(c, 'sdtContent')).reverse()); }
+      else if (c.localName === 'customXml') stack.push(...kids(c).reverse());
+    }
     return out;
   }
 
@@ -4497,7 +4577,7 @@ class DocxReader {
     const outer = { block: this.ccBlock, run: this.ccRun };
     this.ccBlock = undefined;
     this.ccRun = undefined;
-    const walk = (els: Element[]) => {
+    const walk = (els: Element[], tables = 0, depth = 0) => {
       for (const el of els) {
         if (el.localName === 'p') {
           const { p, base } = this.paraProps(kid(el, 'pPr'));
@@ -4513,11 +4593,15 @@ class DocxReader {
           for (let i = 0; i < lines; i++) paras.push(ps);
         } else if (el.localName === 'tbl') {
           this.warn('nested');
-          for (const tr of this.rowsOf(el)) walk(this.cellsOf(tr).flatMap((c) => kids(c)));
+          // (tables nested past MAX_TABLE_NESTING: their paragraphs, one after another)
+          if (tables >= MAX_TABLE_NESTING) { this.warn('deepTables'); walk(flatParas(kids(el)), tables, depth); }
+          else for (const tr of this.rowsOf(el)) walk(this.cellsOf(tr).flatMap((c) => kids(c)), tables + 1, depth + 1);
         } else if (el.localName === 'sdt') {
           const before = this.ccBlock;
           this.ccBlock = this.control(el);
-          walk(kids(kid(el, 'sdtContent')));
+          // (controls nested past MAX_READ_NESTING: their paragraphs, one after another)
+          if (depth >= MAX_READ_NESTING) { this.warn('deepText'); walk(flatParas(kids(el)), tables, depth); }
+          else walk(kids(kid(el, 'sdtContent')), tables, depth + 1);
           this.ccBlock = before;
         }
       }

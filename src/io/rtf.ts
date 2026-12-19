@@ -122,6 +122,13 @@ export function fromCodePage(bytes: number[], cp: number): string {
 
 /** Said when a table in a text box or a note is read as text: such a table is not kept as one. */
 const NESTED_TABLE_NOTE = 'A table inside a text box or a note was read as its text, with a tab after each cell.';
+/**
+ * The most notes and text boxes read inside one another (Word puts neither in a footnote or a text box
+ * of its own; RTF can write any number). One deeper is read as text of the one round it: a document
+ * of thousands of them, one in the next, overflowed the stack when it was read.
+ */
+const MAX_NOTE_NESTING = 8;
+const DEEP_NOTES_NOTE = `Notes and text boxes nested more than ${MAX_NOTE_NESTING} levels deep were read as the text of the one round them.`;
 
 const SYMBOLS: Record<string, string> = {
   emdash: '—', endash: '–', bullet: '•', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', '~': '\u00a0', '-': '', _: '‑', zwj: '\u200d', zwnj: '\u200c',
@@ -1073,6 +1080,8 @@ class RtfReader {
         return;
       case 'tb': this.ps.tabKind = undefined; this.ps.tabLeader = undefined; return;
       case 'footnote': {
+        // (one deep inside others: its text is theirs)
+        if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); st.dest = 'text'; return; }
         // the note's text, kept apart; its mark (\chftn) is already in the text
         this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], body: this.leaveBody() });
         st.dest = 'text';
@@ -1390,6 +1399,7 @@ class RtfReader {
       case 'shprslt': this.st.dest = sh.hadText ? 'skip' : 'text'; return;
       case 'shptxt':
         sh.hadText = true;
+        if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); this.st.dest = 'text'; return; }
         this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, box: true, paras: [], body: this.leaveBody() });
         // (the box's own paragraphs: nothing carried in from the one the shape is in)
         this.ps = {};

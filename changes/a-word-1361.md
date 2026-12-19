@@ -1,0 +1,7 @@
+Fixed: Files: a Word, PowerPoint, Excel or OpenDocument file with something nested more than 5,000 levels deep (more than the browser itself reads) is refused at once with a message saying so, instead of taking minutes to open on the command line.
+Fixed: Files: a Word file with tables nested hundreds deep in table cells, or content controls, links or tracked changes nested thousands deep, opens instead of failing to open: tables past 64 levels come in as their paragraphs, and text past 200 levels as plain text.
+Fixed: Files: a PowerPoint slide with groups nested hundreds deep opens, what is in the groups past 32 levels kept in the group round them, instead of failing to open.
+Fixed: Files: an RTF file with footnotes or text boxes nested thousands deep opens, those past 8 levels read as the text of the one round them, instead of failing to open.
+Fixed: Command line: a cropped or recolored picture in a Word file keeps its crop and picture corrections when converted, so it is no longer squeezed whole into its cropped frame.
+Fixed: Files: an embedded object (such as an Excel worksheet) in a Word document whose picture can't be drawn is saved with a gray box in its place, still opening in its program, instead of being left out.
+Fixed: Files: an embedded object on a PowerPoint slide whose picture can't be read is saved with a gray box in its place, still opening in its program, instead of becoming a missing picture.

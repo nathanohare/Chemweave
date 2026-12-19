@@ -215,8 +215,59 @@ export function parseSvgText(text: string): Document {
  * declares are never expanded, a use of one making it unreadable; an unclosed DOCTYPE throws), or
  * null when the part is missing or isn't XML.
  */
-export function xmlPart(bytes: Uint8Array | undefined): Document | null {
+export function xmlPart(bytes: Uint8Array | undefined, name = 'A part of this file'): Document | null {
   if (!bytes) return null;
-  const doc = new DOMParser().parseFromString(withoutDoctype(new TextDecoder().decode(bytes)), 'application/xml');
+  const text = withoutDoctype(new TextDecoder().decode(bytes));
+  if (nestedDeeperThan(text, MAX_PART_NESTING)) throw partTooDeep(name);
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
   return doc.getElementsByTagName('parsererror').length ? null : doc;
+}
+
+/**
+ * The most levels of elements inside elements an Office or OpenDocument part (a Word document, a
+ * slide, a sheet, content.xml) is read with: as many as the browser's own XML parser (Chromium's,
+ * in the web version and the desktop app on Windows) takes, so whatever opened before still opens.
+ * Real files nest a few dozen. Checked on the text before it is parsed (nestedDeeperThan): Node's
+ * parser (jsdom, on the command line) takes time growing with the square of the depth, about 40 s
+ * for a part 12,000 deep, and the readers cap their own nesting well inside this.
+ */
+export const MAX_PART_NESTING = 5000;
+
+/** The error for a part nested deeper than MAX_PART_NESTING. */
+export const partTooDeep = (name: string) => new Error(`${name} cannot be read: it has parts nested more than ${MAX_PART_NESTING.toLocaleString('en-US')} levels deep.`);
+
+/**
+ * Whether XML text has elements nested more than `max` levels deep, found in one pass over the text
+ * without parsing it (comments, CDATA, processing instructions and quoted attribute values skipped).
+ * Text that isn't well-formed may give either answer: the parser refuses it after.
+ */
+export function nestedDeeperThan(text: string, max: number): boolean {
+  let depth = 0;
+  const n = text.length;
+  let i = text.indexOf('<');
+  while (i >= 0) {
+    const c = text.charCodeAt(i + 1);
+    let end: number;
+    if (c === 47) { depth--; end = text.indexOf('>', i); } // </...>
+    else if (c === 33) { // <!-- -->, <![CDATA[ ]]> or a declaration
+      if (text.startsWith('<!--', i)) { end = text.indexOf('-->', i + 4); if (end >= 0) end += 2; }
+      else if (text.startsWith('<![CDATA[', i)) { end = text.indexOf(']]>', i + 9); if (end >= 0) end += 2; }
+      else end = text.indexOf('>', i);
+    } else if (c === 63) { end = text.indexOf('?>', i + 2); if (end >= 0) end += 1; } // <? ?>
+    else {
+      // a start tag, to its '>' outside quoted values
+      let j = i + 1;
+      for (; j < n; j++) {
+        const ch = text.charCodeAt(j);
+        if (ch === 62) break;
+        if (ch === 34 || ch === 39) { j = text.indexOf(ch === 34 ? '"' : "'", j + 1); if (j < 0) return false; }
+      }
+      if (j >= n) return false;
+      if (text.charCodeAt(j - 1) !== 47 && ++depth > max) return true;
+      end = j;
+    }
+    if (end < 0) return false;
+    i = text.indexOf('<', end + 1);
+  }
+  return false;
 }

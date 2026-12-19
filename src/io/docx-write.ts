@@ -67,8 +67,8 @@ import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE } from './picture-note';
-import { placeholderPicture } from './picture-placeholder';
+import { PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
 
@@ -1796,32 +1796,30 @@ class DocxWriter {
    * (an OLE compound file, or an Office file of its own) named by its program, so Word opens it
    * in that program on a double-click. Always in line with the text.
    */
-  private async embedded(main: string, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
-    let mime: string, bytes: Uint8Array;
-    try {
-      ({ mime, bytes } = await this.wordPicture(fromDataUrl(o.src)));
-    } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
-      return '';
-    }
-    const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
-    let ext = MIME_EXT[mime];
-    if (!ext || ext === 'svg') {
-      if (mime !== 'image/svg+xml' || !this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
-      const k = 300 / 72;
-      const png = await this.svgPng(bytes, size, k);
-      if (!png) return '';
-      bytes = png;
-      ext = 'png';
-    }
+  private async embedded(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
     let part: ReturnType<typeof embeddedPart>;
     try {
       part = embeddedPart(e);
     } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
-      return '';
+      // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows)
+      const { embed: _e, ...plain } = o;
+      return this.picture(main, id, plain, rPr);
     }
-    const img = this.media(main, bytes, ext);
+    const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
+    // its picture, or (one that can't be made) a light gray stand-in at its size: the object itself is still saved, to open in its program
+    let shown: { bytes: Uint8Array; ext: string } | null = null;
+    try {
+      const { mime, bytes } = await this.wordPicture(fromDataUrl(o.src));
+      const ext = MIME_EXT[mime];
+      if (ext && ext !== 'svg') shown = { bytes, ext };
+      else if (mime === 'image/svg+xml' && this.deps.svgToPng) {
+        const k = 300 / 72;
+        const png = await this.deps.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
+        if (png) shown = { bytes: png, ext: 'png' };
+      }
+    } catch { shown = null; }
+    if (!shown) { this.deps.warn?.(PICTURE_STANDIN_OBJECT_NOTE); shown = { bytes: placeholderPng(), ext: 'png' }; }
+    const img = this.media(main, shown.bytes, shown.ext);
     return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
@@ -1952,7 +1950,7 @@ class DocxWriter {
 
   private async picture(main: string, id: number, o: DocObject, rPr: string): Promise<string> {
     if (o.kind === 'picture' && o.chart) return this.chart(main, id, o, o.chart, rPr);
-    if (o.kind === 'picture' && o.embed) return this.embedded(main, o, o.embed, rPr);
+    if (o.kind === 'picture' && o.embed) return this.embedded(main, id, o, o.embed, rPr);
     // a structure saved as a ChemDraw object: one that came from a ChemDraw object, or any when
     // structures are saved as ChemDraw objects (in the line only, and not turned: as Word keeps objects)
     if (o.kind === 'drawing' && !floatOf(o) && !o.rot && !o.flipH && !o.flipV && !o.frame && !lookOf(o)) {
