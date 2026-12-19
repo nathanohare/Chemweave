@@ -75,6 +75,8 @@ interface CharState {
   deleted?: boolean; revised?: boolean; authDel?: number; auth?: number; dttmDel?: number; dttm?: number;
   /** \ucN: how many characters after a \uN stand in for it. */
   uc: number;
+  /** A footnote nested too deep (MAX_NOTE_NESTING), read as the text of the one round it: its \\ftnalt is not that one's. */
+  flatNote?: boolean;
   /** What the group's text goes to. */
   dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv';
 }
@@ -1081,14 +1083,14 @@ class RtfReader {
       case 'tb': this.ps.tabKind = undefined; this.ps.tabLeader = undefined; return;
       case 'footnote': {
         // (one deep inside others: its text is theirs)
-        if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); st.dest = 'text'; return; }
+        if (this.notes.length >= MAX_NOTE_NESTING) { this.warnings.add(DEEP_NOTES_NOTE); st.dest = 'text'; st.flatNote = true; return; }
         // the note's text, kept apart; its mark (\chftn) is already in the text
         this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], body: this.leaveBody() });
         st.dest = 'text';
         return;
       }
       // an endnote, which RTF writes as a footnote marked \ftnalt
-      case 'ftnalt': if (this.note) this.note.end = true; return;
+      case 'ftnalt': if (this.note && !st.flatNote) this.note.end = true; return;
       case 'deff': this.defaultFont = n ?? 0; return;
       case 'ansicpg': this.cp = n ?? 1252; return;
       // the Macintosh character set (RTF 1.9.1, Character Sets: \\mac), Mac Roman for \'hh

@@ -10,6 +10,7 @@ import { readPptx } from '../src/io/pptx-read';
 import { readOdt } from '../src/io/odt';
 import { flatRuns } from '../src/document/document';
 import * as rt from '../src/richtext';
+import type { TextRun } from '../src/model';
 import { nestedDeeperThan } from '../src/io/xml';
 import { odtOf, slideOf, wordOf } from './hostile-office-files';
 
@@ -233,4 +234,199 @@ describe("Word and PowerPoint ▸ an embedded object whose picture can't be made
     expect(ppt.filter((k) => k.startsWith('ppt/media/'))).toHaveLength(1);
     expect(pNotes).toContain(said);
   });
+});
+
+describe('outside review: nesting past the most levels kept', () => {
+  const P = (t: string) => `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`;
+  const run = (t: string) => `<w:r><w:t>${t}</w:t></w:r>`;
+  const fld = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  const sdt = (i: string) => `<w:sdt><w:sdtContent>${i}</w:sdtContent></w:sdt>`;
+
+  it('Word: a footnote referring to itself twice opens at once, its text read once and the references in it left out', async () => {
+    const { zipSync, strToU8 } = await import('fflate');
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+    const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+    const ref = '<w:r><w:footnoteReference w:id="1"/></w:r>';
+    const u8 = (s: string) => new Uint8Array(strToU8(s));
+    const bytes = zipSync({
+      '[Content_Types].xml': u8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'),
+      '_rels/.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`),
+      'word/_rels/document.xml.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}footnotes" Target="footnotes.xml"/></Relationships>`),
+      'word/document.xml': u8(`<?xml version="1.0"?><w:document ${W}><w:body><w:p>${run('body')}${ref}</w:p><w:sectPr/></w:body></w:document>`),
+      // (the note refers to itself twice: read each time, that doubled at each level, about 100 levels before the depth limit)
+      'word/footnotes.xml': u8(`<?xml version="1.0"?><w:footnotes ${W}><w:footnote w:id="1"><w:p>${run('note text')}${ref}${ref}</w:p></w:footnote></w:footnotes>`),
+    });
+    const start = Date.now();
+    const { doc, warnings } = await readDocx(bytes);
+    expect(Date.now() - start).toBeLessThan(5_000);
+    const note = Object.values(doc.objects).filter((o) => o.kind === 'note');
+    expect(note).toHaveLength(1);
+    expect(rt.plainText((note[0] as { runs: TextRun[] }).runs)).toBe('note text');
+    expect(warnings).toContain('Some pictures, structures, equations, fields (such as page numbers and caption numbers) and other objects inside footnotes and endnotes were left out.');
+  }, 20_000);
+
+  it('Word: a field begun outside text nested past 200 levels and ended inside it ends there, the text after it kept', async () => {
+    // (its result and end 210 content controls deep: read as plain text, which went past the field's separator and end)
+    const body = `<w:p>${run('before')}${fld('begin')}<w:r><w:instrText> AUTHOR </w:instrText></w:r>${nest(210, sdt, `${fld('separate')}${run('shown')}${fld('end')}`)}${run('after')}</w:p>${P('next paragraph')}`;
+    const got = text((await readDocx(wordOf(body))).doc);
+    expect(got).toContain('after');
+    expect(got).toContain('next paragraph');
+  });
+
+  it('Word: a line break in a field code nested past 200 levels does not break the paragraph', async () => {
+    const plain = text((await readDocx(wordOf(`<w:p>${run('before')}${fld('begin')}<w:r><w:instrText> AUTHOR </w:instrText></w:r>${fld('end')}${run('after')}</w:p>`))).doc);
+    const body = `<w:p>${run('before')}${fld('begin')}${nest(210, sdt, '<w:r><w:instrText> AUTHOR </w:instrText><w:br/></w:r>')}${fld('end')}${run('after')}</w:p>`;
+    expect(text((await readDocx(wordOf(body))).doc)).toBe(plain);
+  });
+
+  it('Word: tables more than 64 deep leave out text deleted or moved away with tracked changes', async () => {
+    const gone = `<w:moveFrom w:id="7" w:author="Researcher"><w:p><w:r><w:t>moved away</w:t></w:r></w:p></w:moveFrom><w:del w:id="8" w:author="Researcher"><w:p><w:r><w:t>deleted para</w:t></w:r></w:p></w:del>`;
+    let body = `${P('deepest')}${gone}`;
+    for (let i = 70; i >= 1; i--) body = `<w:tbl><w:tr><w:tc>${P(`level ${i}`)}${body}</w:tc></w:tr></w:tbl>`;
+    const got = text((await readDocx(wordOf(body))).doc);
+    expect(got).toContain('deepest');
+    expect(got).not.toContain('moved away');
+    expect(got).not.toContain('deleted para');
+  });
+
+  it('Word: a table cell inside two controls round it is read, as a row inside them is', async () => {
+    const cell = `<w:tc>${P('wrapped cell')}</w:tc>`;
+    const body = `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc>${P('plain cell')}</w:tc><w:sdt><w:sdtContent><w:customXml>${cell}</w:customXml></w:sdtContent></w:sdt></w:tr></w:tbl>`;
+    const { doc } = await readDocx(wordOf(body));
+    expect(JSON.stringify(doc.objects)).toContain('wrapped cell');
+  });
+
+  it('Word: a table row of 60,000 cells is cut at the most columns at once, the cells past it not read', async () => {
+    const tc = '<w:tc><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc>';
+    const start = Date.now();
+    const { warnings } = await readDocx(wordOf(`<w:tbl><w:tr>${tc.repeat(60_000)}</w:tr></w:tbl>`));
+    // (each cell's column summed again from the row's start took time growing with the square of the cells)
+    expect(Date.now() - start).toBeLessThan(8_000);
+    expect(warnings.join(' ')).toMatch(/column/i);
+  }, 60_000);
+
+  it('Word: a table cell of 130,000 list items opens', async () => {
+    const { zipSync, strToU8 } = await import('fflate');
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+    const u8 = (s: string) => new Uint8Array(strToU8(s));
+    const item = '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>i</w:t></w:r></w:p>';
+    const bytes = zipSync({
+      '[Content_Types].xml': u8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'),
+      '_rels/.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`),
+      'word/_rels/document.xml.rels': u8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}numbering" Target="numbering.xml"/></Relationships>`),
+      'word/numbering.xml': u8(`<?xml version="1.0"?><w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`),
+      'word/document.xml': u8(`<?xml version="1.0"?><w:document ${W}><w:body><w:tbl><w:tr><w:tc>${item.repeat(130_000)}</w:tc></w:tr></w:tbl><w:sectPr/></w:body></w:document>`),
+    });
+    await expect(readDocx(bytes)).resolves.toBeTruthy();
+  }, 120_000);
+
+  const SP = (t: string) => `<p:sp><p:nvSpPr><p:cNvPr id="3" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="127000" cy="127000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>${t}</a:t></a:r></a:p></p:txBody></p:sp>`;
+  const group = (inner: string, hidden = false) => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="2" name="g"${hidden ? ' hidden="1"' : ''}/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${inner}</p:grpSp>`;
+
+  it('PowerPoint: a hidden group more than 32 deep hides what is in it', () => {
+    const tree = nest(35, (i) => group(i), group(nest(4, (i) => group(i), SP('deepest')), true) + SP('shown'));
+    const caps = [...readPptx(slideOf(tree)).slides[0].contents.captions];
+    const deepest = caps.find((c) => JSON.stringify(c).includes('deepest'));
+    const shown = caps.find((c) => JSON.stringify(c).includes('shown'));
+    expect(deepest?.hidden).toBe(true);
+    expect(shown?.hidden).toBeFalsy();
+  });
+
+  it('PowerPoint: a choice of contents more than 32 deep is chosen as one less deep is (a newer chart from its choice)', () => {
+    const chartex = '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="c"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="127000" cy="127000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"/></a:graphic></p:graphicFrame>';
+    const alt = `<mc:AlternateContent><mc:Choice Requires="cx1">${chartex}</mc:Choice><mc:Fallback>${SP('fallback picture')}</mc:Fallback></mc:AlternateContent>`;
+    const shallow = JSON.stringify(readPptx(slideOf(nest(3, (i) => group(i), alt))).slides[0].contents);
+    const deep = JSON.stringify(readPptx(slideOf(nest(40, (i) => group(i), alt))).slides[0].contents);
+    expect(shallow).not.toContain('fallback picture');
+    expect(deep).not.toContain('fallback picture');
+  });
+
+  it('Equations: digits read as the text of an equation nested too deep are joined in one pass, and nested m:t text is read once', async () => {
+    const { ommlToTex, parseMath } = await import('../src/document/math');
+    const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+    // 200,000 digits, one number: joined digit by digit, that took time growing with the square of its length
+    const start = Date.now();
+    const tree = parseMath('1'.repeat(200_000));
+    expect(Date.now() - start).toBeLessThan(5_000);
+    expect(tree).toMatchObject({ t: 'sym', s: '1'.repeat(200_000) });
+    expect(parseMath('12.5+3')).toMatchObject({ t: 'row', kids: [{ s: '12.5' }, { s: '+' }, { s: '3' }] });
+    // a malformed m:t inside m:t, past the most levels: each text once
+    const deep = new DOMParser().parseFromString(`<m:oMath xmlns:m="${M}">${nest(130, (i) => `<m:d><m:e>${i}</m:e></m:d>`, `<m:r><m:t>a${nest(50, (i) => `<m:t>${i}</m:t>`, 'b')}</m:t></m:r>`)}</m:oMath>`, 'application/xml').documentElement;
+    expect(ommlToTex(deep).replace(/\\left\(|\\right\)/g, '')).toBe('ab');
+  }, 30_000);
+
+  it('RTF: \\ftnalt in a footnote nested too deep does not make the one round it an endnote', () => {
+    const notes = Array.from({ length: 8 }, (_, i) => `{\\footnote note${i + 1} `).join('') + '{\\footnote\\ftnalt deep }' + '}'.repeat(8);
+    const { doc } = readRtf(new TextEncoder().encode(`{\\rtf1\\ansi body${notes}\\par}`));
+    const ends = JSON.stringify(doc).match(/"end":true/g) ?? [];
+    expect(ends).toHaveLength(0);
+  });
+
+  it('SVG text and CDXML nested more than 5,000 deep are refused before they are parsed', async () => {
+    const { checkedSvgText, parseSvgText } = await import('../src/io/xml');
+    const { readCdxml } = await import('../src/io/cdxml');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg">${nest(5_001, (i) => `<g>${i}</g>`, '')}</svg>`;
+    expect(checkedSvgText(svg)).toBeNull();
+    expect(parseSvgText(svg).getElementsByTagName('parsererror').length).toBeGreaterThan(0);
+    expect(checkedSvgText(`<svg xmlns="http://www.w3.org/2000/svg">${nest(10, (i) => `<g>${i}</g>`, '')}</svg>`)).not.toBeNull();
+    const start = Date.now();
+    expect(() => readCdxml(`<CDXML>${nest(20_000, (i) => `<group>${i}</group>`, '')}</CDXML>`)).toThrow('nested too deeply');
+    expect(Date.now() - start).toBeLessThan(2_000);
+  }, 60_000);
+});
+
+describe('outside review: embedded objects and pictures', () => {
+  it('an embedded object not kept is told on AutoSave too, and only once its picture is saved', async () => {
+    const { isPictureNote, OBJECT_LOST_NOTE, PICTURE_LOST_NOTE } = await import('../src/io/picture-note');
+    expect(isPictureNote(OBJECT_LOST_NOTE)).toBe(true);
+    const { writeDocx } = await import('../src/io/docx-write');
+    const { newDocument, objectRun, paraFromStyle, runStyleOf } = await import('../src/document/document');
+    // (data that is no embedded object's: it can't be read)
+    const embed = { prog: 'Excel.Sheet.12', part: 'package' as const, ext: 'xlsx', data: 'not data' };
+    const base = newDocument();
+    const notes: string[] = [];
+    const t = { ...base, runs: [objectRun(1, runStyleOf(base.styles.Normal))], paras: [paraFromStyle(base.styles.Normal, {})], objects: { 1: { kind: 'picture' as const, src: 'not a picture', w: 120, h: 80, embed } } };
+    await writeDocx(t, { async picture() { return null; }, warn: (w: string) => notes.push(w) });
+    expect(notes).toContain(PICTURE_LOST_NOTE);
+    expect(notes).not.toContain(OBJECT_LOST_NOTE);
+    const { writePptx } = await import('../src/io/pptx-write');
+    const { Deck } = await import('../src/deck/deck');
+    const { Doc } = await import('../src/model');
+    const deck = Deck.design(new Doc(), { w: 720, h: 405 });
+    const slide = new Doc();
+    slide.bulk(() => { slide.addShape({ kind: 'picture', x1: 10, y1: 10, x2: 130, y2: 90, src: 'not a picture', embed }); });
+    const told: string[] = [];
+    await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc: slide, notes: '' }] }, { async picture() { return null; }, async svgToPng() { return null; }, notes: told } as never);
+    expect(told).toContain(PICTURE_LOST_NOTE);
+    expect(told).not.toContain(OBJECT_LOST_NOTE);
+    // its picture written: said the object was not kept
+    // (a 1 × 1 PNG, written by hand to the PNG specification)
+    const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBApH3oiYAAAAASUVORK5CYII=';
+    const kept: string[] = [];
+    await writeDocx({ ...t, objects: { 1: { ...t.objects[1], src: PNG1 } } }, { async picture() { return null; }, warn: (w: string) => kept.push(w) });
+    expect(kept).toContain(OBJECT_LOST_NOTE);
+    expect(kept).not.toContain(PICTURE_LOST_NOTE);
+    const slide2 = new Doc();
+    slide2.bulk(() => { slide2.addShape({ kind: 'picture', x1: 10, y1: 10, x2: 130, y2: 90, src: PNG1, embed }); });
+    const told2: string[] = [];
+    await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', doc: slide2, notes: '' }] }, { async picture() { return null; }, async svgToPng() { return null; }, notes: told2 } as never);
+    expect(told2).toContain(OBJECT_LOST_NOTE);
+    expect(told2).not.toContain(PICTURE_LOST_NOTE);
+  });
+
+  it('command line: a Word picture cut to a shape is left out with its reason, and one with corrections says they are not drawn', async () => {
+    const { readOffice } = await import('../src/cli/office');
+    const { writeDrawing } = await import('../src/cli/ops');
+    const { writeDocx } = await import('../src/io/docx-write');
+    const { newDocument, objectRun, paraFromStyle, runStyleOf } = await import('../src/document/document');
+    // (a 1 × 1 PNG, written by hand to the PNG specification)
+    const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBApH3oiYAAAAASUVORK5CYII=';
+    const base = newDocument();
+    const fileOf = (fx: object) => writeDocx({ ...base, runs: [objectRun(1, runStyleOf(base.styles.Normal))], paras: [paraFromStyle(base.styles.Normal, {})], objects: { 1: { kind: 'picture' as const, src: PNG1, w: 120, h: 80, fx } } }, { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } });
+    const [cut] = await readOffice('example.docx', await fileOf({ shape: 'ellipse' }), 'Example');
+    await expect(writeDrawing(cut!, 'png')).rejects.toThrow('1 picture cut to a shape, with a color made see-through or its background removed was left out');
+    const [bright] = await readOffice('example.docx', await fileOf({ bright: 0.2 }), 'Example');
+    expect((await writeDrawing(bright!, 'png')).notes.join(' ')).toContain('1 picture was drawn without its picture corrections');
+  }, 30_000);
 });

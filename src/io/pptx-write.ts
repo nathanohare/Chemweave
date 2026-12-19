@@ -1308,10 +1308,14 @@ class Writer {
       const still = p.video ? await this.rasterPoster(p.src!, box) : null;
       const v = p.video && still ? this.video(path, p.video, still.poster, box, id, p, still.svg) : '';
       if (v) { videos.push({ spid: id, media: p.video! }); out.push(v); id++; return; }
-      if (p.embed) { const o = await this.embeddedObject(path, p, box, id); if (o) { out.push(o); id++; return; } }
+      // (an object whose own data can't be read goes in as the picture it shows, said so once that is written;
+      // one whose picture can't be written either is left out, said so)
+      let objectLost = false;
+      if (p.embed) { const o = await this.embeddedObject(path, p, box, id); if (o === null) objectLost = true; else if (o) { out.push(o); id++; return; } }
       const sid = id;
       const made = await this.picture(path, p.src!, box, p.name?.trim() || `Picture ${id - 1}`, id++, p.crop ?? null, p.look, p);
-      if (made) { out.push(made); return; }
+      if (made) { if (objectLost) this.pictureLost(OBJECT_LOST_NOTE); out.push(made); return; }
+      if (objectLost) this.pictureLost();
       // (a picture that could not be written: no shape is there, so no animation aims at it, no empty slot is left in its
       // group, and its number is free for the next shape)
       id = sid;
@@ -1592,13 +1596,13 @@ class Writer {
    * Another program's object from the file read (Shape.embed: an Excel worksheet, a Word document,
    * a PDF…), as PowerPoint writes one: its part, and the picture PowerPoint shows until it is
    * opened (ECMA-376 Part 1, 19.3.2, oleObj); an SVG picture is drawn as a PNG (300 dots per inch),
-   * and one that can't be made is a light gray stand-in, the object still kept. Empty when the
-   * object's own data can't be read (it goes in as its picture, said so).
+   * and one that can't be made is a light gray stand-in, the object still kept. Null when the
+   * object's own data can't be read (it goes in as its picture, said so by the caller).
    */
-  private async embeddedObject(path: string, p: Shape, box: Rect, id: number): Promise<string> {
+  private async embeddedObject(path: string, p: Shape, box: Rect, id: number): Promise<string | null> {
     if (!p.embed) return '';
     let e: ReturnType<typeof embeddedPart>;
-    try { e = embeddedPart(p.embed); } catch { this.pictureLost(OBJECT_LOST_NOTE); return ''; }
+    try { e = embeddedPart(p.embed); } catch { return null; }
     let pic: { mime: string; bytes: Uint8Array; ext?: string } | null = null;
     let ext: string | undefined;
     try { pic = fromDataUrl(p.src ?? ''); ext = mediaExt(pic); } catch { pic = null; }

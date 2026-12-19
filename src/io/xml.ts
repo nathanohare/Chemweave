@@ -202,6 +202,8 @@ export function withSvgEntities(text: string): string {
 export function checkedSvgText(text: string): string | null {
   let got: string;
   try { got = withSvgEntities(text); } catch { return null; }
+  // (nested deeper than any part is read: refused before it is parsed, as xmlPart refuses one)
+  if (nestedDeeperThan(got, MAX_PART_NESTING)) return null;
   if (typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
   return got;
 }
@@ -210,6 +212,8 @@ export function checkedSvgText(text: string): string | null {
 export function parseSvgText(text: string): Document {
   let got: string;
   try { got = withSvgEntities(text); } catch { got = '<parsererror/>'; }
+  // (nested deeper than any part is read: refused before it is parsed, which took the command line minutes)
+  if (nestedDeeperThan(got, MAX_PART_NESTING)) got = '<parsererror/>';
   return new DOMParser().parseFromString(got, 'image/svg+xml');
 }
 

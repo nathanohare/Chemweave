@@ -15,7 +15,7 @@ export const PICTURE_STANDIN_OBJECT_NOTE = "An embedded object's picture could n
 /** Said when an embedded object's own data can't be read (damaged): only the picture it shows is saved, as a plain picture (Word, PowerPoint). */
 export const OBJECT_LOST_NOTE = "An embedded object's own data could not be read, so only its picture was saved; the object itself was not kept.";
 
-/** Whether a note a writer gave is one of these (the save is then told to the person once, as a picture that was not drawn). */
+/** Whether a note a writer gave is one of these (the save is then told to the person once, AutoSave too, as a picture or object that was not kept). */
 export function isPictureNote(note: string): boolean {
-  return note === PICTURE_LOST_NOTE || note === PICTURE_STANDIN_NOTE || note === PICTURE_STANDIN_FLAT_NOTE || note === PICTURE_STANDIN_OBJECT_NOTE;
+  return note === PICTURE_LOST_NOTE || note === PICTURE_STANDIN_NOTE || note === PICTURE_STANDIN_FLAT_NOTE || note === PICTURE_STANDIN_OBJECT_NOTE || note === OBJECT_LOST_NOTE;
 }

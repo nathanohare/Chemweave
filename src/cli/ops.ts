@@ -22,6 +22,7 @@ import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
 import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
+import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
@@ -719,9 +720,20 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const v3000 = !!o.v3000;
   const chem = (w: { text: string; unknown: string[]; notes?: string[] }): Written => ({ data: w.text, notes: [...unknownNote(w.unknown), ...(w.notes ?? [])] });
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
+  // (pictures with picture corrections, which the command line can't work in, having no browser to
+  // draw them with: one whose settings hide part of it is left out, as picture-fx.ts fxSrcToShare
+  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections)
+  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
+  const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
+  const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
+  const fxNotes = (): string[] => [
+    ...(fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []),
+    ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),
+  ];
   const picture = () => {
     const p = recordPicture(doc, 4, undefined, cliMeasure);
-    if (!p) throw new Error(`${d.name}: the drawing is empty.`);
+    if (!p) throw new Error(fxHidden ? `${d.name}: ${fxNotes()[0]}.` : `${d.name}: the drawing is empty.`);
     return p;
   };
   /** A note for pictures in the drawing that a format here can't hold. */
@@ -750,13 +762,13 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
       // svg.ts cropPicturesForSvg says; the command line can't read a picture's pixels to cut it down, so it is left out)
       const p = picture();
       const cut = await cropPicturesForSvg(p.items, async () => null);
-      return { data: itemsToSvg(cut.items, p.box), notes: cut.missed ? [`${cut.missed} cropped picture${cut.missed === 1 ? ' was' : 's were'} left out of the SVG file, which would keep the cropped-away part: export it from the app, or as png (the command line's pdf shows pictures as gray boxes)`] : [] };
+      return { data: itemsToSvg(cut.items, p.box), notes: [...fxNotes(), ...(cut.missed ? [`${cut.missed} cropped picture${cut.missed === 1 ? ' was' : 's were'} left out of the SVG file, which would keep the cropped-away part: export it from the app, or as png (the command line's pdf shows pictures as gray boxes)`] : [])] };
     }
     case 'png': {
       const want = png.dpi ?? 300;
       const r = await picturePng(picture(), png);
       // (a dpi with decimals is made to the nearest whole one: that is not "too big")
-      return { data: r.png, notes: [...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
+      return { data: r.png, notes: [...fxNotes(), ...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }
     case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
     case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }

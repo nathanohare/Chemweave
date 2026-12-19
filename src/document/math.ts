@@ -310,11 +310,22 @@ function upright(n: MathNode): MathNode {
 /** Digits next to each other are one number (so 1.25 keeps together). */
 function joinNumbers(kids: MathNode[]): MathNode {
   const out: MathNode[] = [];
-  for (const k of kids) {
+  // (the number being made, its pieces joined once it ends: joined at each digit, and tested again
+  // each time, a run of 100,000 digits took time growing with the square of its length)
+  let digits: string[] = [];
+  const end = () => {
     const last = out[out.length - 1];
-    if (k.t === 'sym' && /^[0-9.]+$/.test(k.s) && last?.t === 'sym' && /^[0-9.]+$/.test(last.s) && last.style === 'up') out[out.length - 1] = { ...last, s: last.s + k.s };
-    else out.push(k);
+    if (digits.length > 1 && last?.t === 'sym') out[out.length - 1] = { ...last, s: digits.join('') };
+    digits = [];
+  };
+  for (const k of kids) {
+    const num = k.t === 'sym' && /^[0-9.]+$/.test(k.s);
+    if (num && digits.length) { digits.push(k.s); continue; }
+    end();
+    out.push(k);
+    if (num && k.style === 'up') digits.push(k.s);
   }
+  end();
   return out.length === 1 ? out[0] : { t: 'row', kids: out };
 }
 
@@ -862,8 +873,20 @@ function texOf(els: Element[]): string {
 export const MAX_MATH_NESTING = 120;
 let texDepth = 0;
 
+/**
+ * The text of the m:t elements in an equation nested too deep, each once: a t's own text, not that of
+ * a t inside it (which a malformed file nests, so that each one round it repeated the same text).
+ */
+function deepText(e: Element): string {
+  let out = '';
+  for (const t of Array.from(e.getElementsByTagNameNS('*', 't'))) {
+    for (let n = t.firstChild; n; n = n.nextSibling) if (n.nodeType === 3 || n.nodeType === 4) out += n.nodeValue ?? '';
+  }
+  return out;
+}
+
 function texEl(e: Element): string {
-  if (texDepth >= MAX_MATH_NESTING) return texChars(Array.from(e.getElementsByTagNameNS('*', 't')).map((t) => t.textContent ?? '').join(''));
+  if (texDepth >= MAX_MATH_NESTING) return texChars(deepText(e));
   texDepth++;
   try { return texElAt(e); } finally { texDepth--; }
 }

@@ -1801,10 +1801,12 @@ class DocxWriter {
     try {
       part = embeddedPart(e);
     } catch {
-      // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows, said so)
-      this.deps.warn?.(OBJECT_LOST_NOTE);
+      // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows, said so
+      // once that picture is written; one that can't be either is left out, which picture says)
       const { embed: _e, ...plain } = o;
-      return this.picture(main, id, plain, rPr);
+      const got = await this.picture(main, id, plain, rPr);
+      if (got) this.deps.warn?.(OBJECT_LOST_NOTE);
+      return got;
     }
     const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
     // its picture, or (one that can't be made) a light gray stand-in at its size: the object itself is still saved, to open in its program
