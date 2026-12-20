@@ -1188,7 +1188,11 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
   const structItems = l[part].filter((it) => it.atoms.length > 0);
   const oldRefs = new Set(structItems.map((it) => it.ref));
   const goneAtoms = new Set<number>();
-  for (const it of structItems) if (it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) goneAtoms.add(a);
+  // (a structure another step still names, by any of its atoms, stays for that step: only this step's
+  // reference to it goes)
+  const except = new Set([l.arrow.id]);
+  const named = (it: (typeof structItems)[number]) => refUsedElsewhere(doc, it.ref, except) || it.atoms.some((a) => refUsedElsewhere(doc, 'a' + a, except));
+  for (const it of structItems) if (it.atoms.every((a) => mem.atoms.has(a)) && !named(it)) for (const a of it.atoms) goneAtoms.add(a);
   for (const a of goneAtoms) doc.removeAtom(a);
   const step = { ...(l.arrow.step ?? roles(read.slots[l.from], read.slots[l.to], l)) };
   step[part] = (step[part] ?? []).filter((r) => !oldRefs.has(r));
@@ -1214,7 +1218,9 @@ export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: numbe
   const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>();
   for (const it of l[part]) {
     if (it.atoms.length && it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) if (!keepAtoms.has(a)) goneAtoms.add(a);
-    if (it.caption !== undefined && mem.captions.has(it.caption) && !captions.includes(it.caption)) goneCaps.add(it.caption);
+    // (a text another step still names stays, for that step, as stepToHolder keeps it: only this step's
+    // reference to it goes; a box or structure taken away is the new structure in every step that named it)
+    if (it.caption !== undefined && mem.captions.has(it.caption) && !captions.includes(it.caption) && !refUsedElsewhere(doc, 'c' + it.caption, new Set([l.arrow.id]))) goneCaps.add(it.caption);
     if (it.shape !== undefined && mem.shapes.has(it.shape)) goneShapes.add(it.shape);
   }
   for (const c of doc.captions.values()) if (!captions.includes(c.id) && c.attach?.atoms.some((a) => goneAtoms.has(a))) goneCaps.add(c.id);

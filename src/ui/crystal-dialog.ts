@@ -686,7 +686,11 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
     const kinds = [...new Set(sites.map((site) => list([...new Set(site.map((a) => a.el))])))];
     // ("Cl and Br" for one kind of site; "Cl and Br, and by F and I," for two; "Cl and Br, by F and I, and by S and C," for more)
     const els = kinds.length > 1 ? `${kinds.slice(0, -1).join(', by ')}, and by ${kinds[kinds.length - 1]},` : kinds[0];
-    notes?.push(`${sites.length > 1 ? `Sites shared by ${els} count as one atom each` : `A site shared by ${els} counts as one atom`} in the formula: the element with the largest share there, or the first listed on an even split.`);
+    // (as the rounding above gives the atoms: by each element's shares added up over the shared sites, two sites
+    // half Cl and half Br being one Cl and one Br; on an even split, to the element the figure draws there)
+    notes?.push(sites.length > 1
+      ? `Sites shared by ${els} count as one atom each in the formula: the atoms go to the elements by their shares added up over those sites, and on an even split to the element drawn there (the first listed).`
+      : `A site shared by ${els} counts as one atom in the formula: the element with the largest share there, or on an even split the first listed.`);
   }
   // (a hydrogen site shared by H and D, half each, is one atom, not one of each: the D is counted
   // only where most of an atom's share is D, and the hydrogens added up stay as many as before)

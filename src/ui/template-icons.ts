@@ -3,7 +3,7 @@
 // the bonds), at the drawing's own label size for the bond length, so a picture looks like the
 // structure you get.
 
-import type { Template } from '../chem/templates';
+import { placedHDot, templateEnhStereo, type Template } from '../chem/templates';
 import { Doc, enhancedText, outsideValence } from '../model';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
@@ -93,8 +93,10 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
 
   // Labels in bond-length units, relative to their atom.
   const stub = new Set(t.stubs ?? []);
+  // (an atom the picture shows no label or mark on: a sugar's substituent end in a small picture, an attachment point)
+  const unmarked = (i: number) => (ringOnly && nbrs[i].length < 2) || stub.has(i);
   const layouts: (LabelLayout | null)[] = t.atoms.map(([x, y, el, charge, text, more], i) => {
-    if ((ringOnly && nbrs[i].length < 2) || stub.has(i)) return null;
+    if (unmarked(i)) return null;
     const z = elementNumber(el) ?? 6;
     // (its own mass number and radical, as placing the template gives the atom: a ¹³C, a CH radical; an aromatic atom's
     // valence, asked of the drawing, holds its radical already)
@@ -113,8 +115,9 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   // keeps one shows it
   const ES_SIZE = FONT * 0.8;
   const esMarks = t.atoms.map(([x, y, , , , more], i) => {
-    const es = more?.es;
-    if (!es || (es.type !== 'abs' && es.type !== 'and' && es.type !== 'or')) return null;
+    // (only one Chemweave reads, as placing the template gives the atom: not an "&0" or "&x" from a settings file edited by hand)
+    const es = templateEnhStereo(more);
+    if (!es || unmarked(i)) return null;
     let ux = 0, uy = 0;
     for (const j of nbrs[i]) { const dx = t.atoms[j][0] - x, dy = t.atoms[j][1] - y, d = Math.hypot(dx, dy) || 1; ux -= dx / d; uy -= dy / d; }
     const l = Math.hypot(ux, uy);
@@ -329,8 +332,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   // atom, or two short bars under it (over it when a bond runs straight down), so cis- and trans-decalin tell apart
   const lw = (ACS_1996.lineWidth / ACS_1996.bondLength) * k;
   t.atoms.forEach(([, , , , , more], i) => {
-    const hd = more?.hd;
-    if ((hd !== 'dot' && hd !== 'dash') || layouts[i]) return;
+    const hd = placedHDot(more, false);
+    if (!hd || layouts[i] || unmarked(i)) return;
     const p = P(i);
     if (hd === 'dot') { parts.push(`<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${f(Math.max(1, 2.5 * lw))}" fill="currentColor" stroke="none"/>`); return; }
     const down = nbrs[i].some((j) => { const q = P(j); return q.y > p.y && Math.abs(q.x - p.x) < 0.02 * (q.y - p.y); });

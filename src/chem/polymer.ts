@@ -421,10 +421,11 @@ function farSideAlong(tmp: Doc, from: number, units: ReadonlySet<number>, by: Ve
 
 /**
  * Why a repeat group's unit wasn't weighed: no bond crosses its brackets (round the whole molecule), its brackets
- * cross what holds a hapto complex together, the chemistry engine gave no answer, or the engine's pieces held none
- * with the group's first atom.
+ * cross what holds a hapto complex together, the chemistry engine gave no answer (it stopped or failed: asking
+ * again may do), the engine answered that it couldn't cut the unit out (the same each time), or the engine's
+ * pieces held none with the group's first atom.
  */
-export type UnitMiss = 'noCrossing' | 'hapto' | 'engine' | 'noPiece';
+export type UnitMiss = 'noCrossing' | 'hapto' | 'engine' | 'engineError' | 'noPiece';
 
 /** The sentence the Analysis panel and the command line give for a repeat group whose unit wasn't weighed (`numbered`: a count, not a polymer's n). */
 export function unitMissText(miss: UnitMiss, numbered: boolean): string {
@@ -433,6 +434,8 @@ export function unitMissText(miss: UnitMiss, numbered: boolean): string {
   if (miss === 'noCrossing') return `This structure has ${group} with no bond crossing its brackets: its unit can't be cut out and weighed on its own, ${tail}`;
   if (miss === 'hapto') return `This structure has ${group} whose brackets cross a hapto bond (a metal bonded to a ring or π bond): its unit can't be cut out and weighed on its own, ${tail}`;
   if (miss === 'engine') return `The chemistry engine didn't weigh the unit of this structure's ${numbered ? 'numbered ' : ''}repeat group, ${tail} Try again.`;
+  // (an answer the engine gives again each time: asking again won't help)
+  if (miss === 'engineError') return `The chemistry engine couldn't cut out the unit of this structure's ${numbered ? 'numbered ' : ''}repeat group, ${tail}`;
   return `This structure has ${group} whose unit can't be cut out at its brackets, ${tail}`;
 }
 
@@ -476,7 +479,7 @@ export async function weighLeftUnits(
     const at = index.get(g.inner[0]);
     const unit = pieces && !('error' in pieces) ? pieces.find((p) => at !== undefined && p.atoms.includes(at)) : null;
     units.push(unit ? { text: g.text, count: g.count, counts: unit.counts, exact: unit.exact, mw: unit.mw, partial: unit.partial, ...(unit.charge ? { charge: unit.charge } : {}) } : null);
-    misses.push(unit ? null : !cuts.length ? 'noCrossing' : !pieces || 'error' in pieces ? 'engine' : 'noPiece');
+    misses.push(unit ? null : !cuts.length ? 'noCrossing' : !pieces ? 'engine' : 'error' in pieces ? 'engineError' : 'noPiece');
   }
   return units;
 }

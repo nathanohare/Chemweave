@@ -218,8 +218,18 @@ export function ringBondIds(doc: Doc, skip?: (b: Bond) => boolean): Set<number> 
   return out;
 }
 
-/** A hydrogen, ionic or partial bond: none holds a molecule together, so none closes a ring (Clean Up's covalentIndexes has the same). */
-const notHolding = (b: Bond) => b.display === 'hydrogen' || b.display === 'ionic' || b.order === PARTIAL;
+/**
+ * A hydrogen or ionic bond: a contact between atoms, not a bond of the molecule's skeleton, so a "ring" it
+ * closes is no ring for a mirror image (mirrorRule). A partial bond is not one: a transition state's ring
+ * closed by partial bonds (a Zimmerman-Traxler or Cope chair) is drawn as a ring, its bold front edge kept.
+ */
+export const contactBond = (b: Bond): boolean => b.display === 'hydrogen' || b.display === 'ionic';
+
+/**
+ * A bond the chemistry engine gets no bond for: a contact (contactBond) or a partial bond. None closes a
+ * ring across a double bond or is one of its groups for E and Z (Clean Up's covalentIndexes).
+ */
+export const notCovalent = (b: Bond): boolean => contactBond(b) || b.order === PARTIAL;
 
 /** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
 export function turnedDisplay(d: BondDisplay): BondDisplay {
@@ -255,8 +265,9 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     const at = stereoAnchor(doc, b);
     if (at === null) return b.display;
     if (isWedge(b.display)) return turnedDisplay(b.display);
-    // (a ring closed only by a hydrogen, ionic or partial bond is no ring: the chemistry engine gets none of those bonds)
-    rings ??= ringBondIds(doc, notHolding);
+    // (a ring closed only by a hydrogen or ionic bond is no ring; one closed by a partial bond, as a
+    // transition state's chair, is: see contactBond)
+    rings ??= ringBondIds(doc, contactBond);
     if (!rings.has(b.id)) return turnedDisplay(b.display);
     return stereoSense(b) !== 'either' && isCentre(at) ? turnedDisplay(b.display) : b.display;
   };

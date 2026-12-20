@@ -208,6 +208,14 @@ export function columnXs(n: number, w: number, xs?: (number | null)[]): number[]
   return (pos as number[]).map((v) => colW / 2 + ((v - lo) / (hi - lo)) * (w - colW));
 }
 
+/**
+ * A table's mark for a cell with no value: a dash alone ("-", "–", "—", or the minus sign "−"), "n/a", "na",
+ * "n.d." or "nd", any case. The Energy Diagram window and the command line leave such a cell out as an empty one.
+ */
+export function noValueMark(s: string): boolean {
+  return /^(?:[-–—−]+|n\.?\s?\/?\s?a\.?|n\.?\s?d\.?)$/i.test(s.trim());
+}
+
 /** The colours pathways take in turn. */
 export const PATH_COLOURS = ['#000000', '#c00000', '#2f5597', '#548235'];
 
