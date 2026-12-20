@@ -101,7 +101,8 @@ export function imageFor(src: string): HTMLImageElement | null {
  * ChemDraw a PNG of each (rasterPng) has them: a picture added just before saving isn't left out.
  */
 export function picturesDecoded(srcs: string[], ms = 5000): Promise<void> {
-  const waiting = () => srcs.some((s) => imageLoading(s));
+  // (every picture asked for at once, each starting to load: not one at a time as each before it finishes)
+  const waiting = () => srcs.map((s) => imageLoading(s)).some(Boolean);
   if (!waiting()) return Promise.resolve();
   return new Promise((resolve) => {
     let stop = () => {};
@@ -306,7 +307,7 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
       const w = dv.getInt32(16, true) - dv.getInt32(8, true), h = dv.getInt32(20, true) - dv.getInt32(12, true);
       if (w > 0 && h > 0) return { w, h };
     }
-    if (mime === 'image/svg+xml') return svgSize(new TextDecoder().decode(b.subarray(0, 2000)));
+    if (mime === 'image/svg+xml') return svgSize(new TextDecoder().decode(b.subarray(0, 65536)));
   } catch {
     return null;
   }

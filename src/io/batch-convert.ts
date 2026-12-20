@@ -110,12 +110,29 @@ export function uniqueName(stem: string, ext: string, used: Set<string>): string
  * whether one is), so converting into a folder never writes over a file there: the new file
  * gets a " (2)" name instead. A folder that can't be checked (`taken` fails) stops it, with why.
  */
-export async function freeBatchName(stem: string, ext: string, used: Set<string>, taken: (name: string) => Promise<boolean>): Promise<string> {
+export async function freeBatchName(stem: string, ext: string, used: Set<string>, taken: (name: string) => Promise<boolean>, folder = ''): Promise<string> {
   for (let tries = 0; tries < 10000; tries++) {
     const name = uniqueName(stem, ext, used);
-    if (!(await taken(name))) return name;
+    // (a name another conversion running now into the same folder has chosen and not yet written is
+    // taken too: each run's own `used` doesn't know the other's, and the folder doesn't show it yet)
+    const key = claimKey(folder, name);
+    if (claimed.has(key)) continue;
+    claimed.add(key);
+    let free: boolean;
+    try { free = !(await taken(name)); } catch (e) { claimed.delete(key); throw e; }
+    if (free) return name;
+    claimed.delete(key);
   }
   throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
+}
+
+/** Names freeBatchName has handed out whose files aren't written yet, by folder. */
+const claimed = new Set<string>();
+const claimKey = (folder: string, name: string) => `${folder}\u0000${name.toLowerCase()}`;
+
+/** Say that the file freeBatchName named in `folder` is written (or won't be): the folder itself now says whether it is taken. */
+export function releaseBatchName(folder: string, name: string): void {
+  claimed.delete(claimKey(folder, name));
 }
 
 const stemOf = (file: string) => file.replace(/\.[^.\\/]+$/, '');
@@ -219,8 +236,10 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
     // (as Save As MOL writes it)
     case 'mol': {
-      if (!d.atoms.size) return null;
-      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) });
+      // (a drawing whose chemistry is only in its captions, as Export Molfile writes it)
+      const species = allSpecies(d);
+      if (!d.atoms.size && !species.length) return null;
+      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species });
       mols?.push(ex);
       return ex.molblock;
     }
@@ -250,8 +269,10 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 /** A line of a SMILES list for one drawing (null when it has no structure, or one SMILES can't show). */
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
-  if (!d.atoms.size) return null;
-  const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
+  // (a drawing whose chemistry is only in its captions too)
+  const species = allSpecies(d);
+  if (!d.atoms.size && !species.length) return null;
+  const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), species);
   if (unknownLabels.length || repeatLeft) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;

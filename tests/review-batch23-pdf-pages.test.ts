@@ -25,6 +25,8 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
 }));
 
 const made: HTMLCanvasElement[] = [];
+/** Whether the stand-in canvas refuses to make a picture (toDataURL gives "data:,"). */
+const refuse = { on: false };
 beforeEach(() => {
   pdf.pages = []; pdf.broken = new Set(); pdf.cleaned = []; pdf.loadFails = false;
   scales.length = 0; made.length = 0;
@@ -36,7 +38,7 @@ beforeEach(() => {
       const c = el as HTMLCanvasElement;
       made.push(c);
       c.getContext = (() => ({ fillRect: () => undefined, fillStyle: '' })) as never;
-      c.toDataURL = () => 'data:image/png;base64,AAAA';
+      c.toDataURL = () => (refuse.on ? 'data:,' : 'data:image/png;base64,AAAA');
       c.toBlob = (ok: BlobCallback) => ok(new Blob(['png']));
     }
     return el;
@@ -142,5 +144,20 @@ describe('a picture\'s pixels read once (F896)', () => {
     await Promise.resolve();
     await expect(pixelsOnceFor('data:image/png;base64,BBBB', read)).resolves.toMatchObject({ w: 1 });
     expect(reads).toBe(2);
+  });
+});
+
+describe('a canvas the browser refuses to make a picture of (batch 828)', () => {
+  it('gives a page marked as not drawn, and no first page, rather than an empty picture', async () => {
+    const { pdfPages, pdfFirstPage } = await import('../src/render/pdf-page');
+    pdf.pages = [A4, A4];
+    // (toDataURL gives "data:," for a canvas it can't make a picture of, HTML Standard, canvas toDataURL)
+    refuse.on = true;
+    try {
+      expect(await pdfPages(new Uint8Array([7, 8, 9]))).toBeNull();
+      expect(await pdfFirstPage(new Uint8Array([7, 8, 9]))).toBeNull();
+    } finally {
+      refuse.on = false;
+    }
   });
 });

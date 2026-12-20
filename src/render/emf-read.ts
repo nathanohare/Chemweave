@@ -516,8 +516,22 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const dib = decodeDib(bmi, bits, !!blend?.perPixel);
     if (!dib) return;
     let href: string;
-    if (dib.kind === 'file') href = `data:${dib.mime};base64,${base64(dib.bytes)}`;
-    else {
+    if (dib.kind === 'file') {
+      href = `data:${dib.mime};base64,${base64(dib.bytes)}`;
+      // (a JPEG or PNG of which only a part is drawn: the whole picture placed so that part fills the
+      // destination, cut to it; rows counted from its top, as the picture file has them)
+      const whole = rasterSize(dib.bytes, dib.mime);
+      const [sx, sy, sw, sh] = src;
+      if (whole && sw > 0 && sh > 0 && (sx || sy || sw !== whole.w || sh !== whole.h)) {
+        const m = mul([dw, 0, 0, dh, dx, dy], T);
+        const id = `emfclip${++clipIds}`;
+        defs.push(`<clipPath id="${id}"><rect width="1" height="1"/></clipPath>`);
+        const opacity = blend && blend.constant < 255 ? ` opacity="${num(blend.constant / 255)}"` : '';
+        put(`<g transform="matrix(${m.map(num).join(' ')})"${opacity}><g clip-path="url(#${id})"><image x="${num(-sx / sw)}" y="${num(-sy / sh)}" width="${num(whole.w / sw)}" height="${num(whole.h / sh)}" preserveAspectRatio="none" href="${href}"/></g></g>`);
+        images++;
+        return;
+      }
+    } else {
       // the part of the bitmap that is drawn (rows counted from the bottom, as Windows does, unless
       // the bitmap is stored top row first); nothing when it lies wholly outside the bitmap
       const [sx, sy, sw, sh] = src;
@@ -607,12 +621,15 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const v = s.textAlign & 24;
     const base = v === 24 ? 0 : v === 8 ? -0.212 * size : 0.905 * size;
     const tf = `translate(${num(px)} ${num(py)})${Math.abs(angle) > 0.01 ? ` rotate(${num(angle)})` : ''}`;
+    const r = [i32(o + 56), i32(o + 60), i32(o + 64), i32(o + 68)];
+    const rectOk = r[2] > r[0] && r[3] > r[1];
+    // ETO_CLIPPED (0x4): the text, and the background behind it, cut to the record's rectangle as well as the clip
+    const clip = options & 0x4 && rectOk ? addClip(rectPath(r[0], r[1], r[2], r[3])) : s.clip;
     if (options & 0x2) {
       // opaque: the given rectangle filled with the background colour first
-      const r = [i32(o + 56), i32(o + 60), i32(o + 64), i32(o + 68)];
-      if (r[2] > r[0] && r[3] > r[1]) fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 });
+      if (rectOk) fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 });
     } else if (s.bkOpaque) {
-      put(`<rect transform="${tf}" x="${num(start)}" y="${num(base - 0.905 * size)}" width="${num(total)}" height="${num(1.117 * size)}" fill="${s.bkColor}"/>`);
+      put(`<rect transform="${tf}" x="${num(start)}" y="${num(base - 0.905 * size)}" width="${num(total)}" height="${num(1.117 * size)}" fill="${s.bkColor}"/>`, clip);
     }
     let xs = '';
     if (hasDx) {
@@ -632,7 +649,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const putText = (el: string, clip: string | null, held: boolean) => { if (held) pathTexts.push({ el, clip, color: s.textColor }); else put(el, clip); };
     putText(`<text transform="${tf}" x="${hasDx ? xs : anchor ? '0' : num(start)}" y="${num(base)}" font-family="${esc(family)}"` +
       ` font-size="${num(size)}"${f.weight >= 600 ? ' font-weight="bold"' : ''}${f.italic ? ' font-style="italic"' : ''}` +
-      `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, s.clip, inPath);
+      `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, clip, inPath);
     if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1]];
   };
 
@@ -708,10 +725,12 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         let d = '';
         for (let i = 0; i < pts.length; i++) {
           const k = kinds + i < recEnd ? bytes[kinds + i] : 2;
+          let close = k & 1;
+          // (a Bézier's three points: whether it closes the figure is said on its end point, the third)
           if ((k & 6) === 6) d += `M${P(...pts[i])}`;
-          else if ((k & 6) === 4 && i + 2 < pts.length) { d += `${d ? '' : `M${P(...cp)}`}C${P(...pts[i])} ${P(...pts[i + 1])} ${P(...pts[i + 2])}`; i += 2; }
+          else if ((k & 6) === 4 && i + 2 < pts.length) { d += `${d ? '' : `M${P(...cp)}`}C${P(...pts[i])} ${P(...pts[i + 1])} ${P(...pts[i + 2])}`; i += 2; close = (kinds + i < recEnd ? bytes[kinds + i] : 2) & 1; }
           else d += (d ? 'L' : `M${P(...cp)}L`) + P(...pts[i]);
-          if (k & 1) d += 'Z';
+          if (close) d += 'Z';
           cp = pts[i];
         }
         if (d) openFigure(d);

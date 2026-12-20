@@ -4,6 +4,7 @@
 // in the file's own program when the object is double-clicked). Written from Microsoft's
 // published descriptions ([MS-CFB], [MS-OLEDS]) and the Office Open XML standard.
 
+import { unzipSync } from 'fflate';
 import { cfbAllStreams, cfbClass, cfbStreams, isCfb, writeCfb } from './cfb';
 import { isCdx } from './cdx';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -152,7 +153,7 @@ export function withFile(e: Embedded, file: { name: string; bytes: Uint8Array })
   if (e.part === 'package') return { ...e, data: dataUrl(file.bytes, OFFICE[e.ext]?.type ?? OCTET) };
   const ext = extOf(file.name);
   if (e.prog === 'Package') return { ...e, data: dataUrl(packageObject(e.name ?? file.name, file.bytes), OCTET) };
-  if (OFFICE[ext]) return { ...embedFile(e.name ?? file.name, file.bytes), name: e.name, ...keep };
+  if (OFFICE[ext]) return { ...embedFile(file.name, file.bytes), name: e.name, ...keep };
   if (BINARY[e.prog] === ext && isCfb(file.bytes)) return { ...e, data: dataUrl(file.bytes, OCTET) };
   return null;
 }
@@ -414,6 +415,15 @@ function isZip(b: Uint8Array): boolean {
 
 /** Which Office file a zip is, from the names of its parts (read straight from the zip's headers). */
 function zipKind(b: Uint8Array): string | null {
+  // (the zip's own list of contents, at its end, names every part wherever its data is: a file whose
+  // pictures come first has its workbook or document part far past the start)
+  const names: string[] = [];
+  try { unzipSync(b, { filter: (f) => { names.push(f.name); return false; } }); } catch { names.length = 0; /* damaged: its first part read below */ }
+  if (names.length) {
+    if (names.includes('xl/workbook.xml')) return 'xlsx';
+    if (names.includes('word/document.xml')) return 'docx';
+    if (names.includes('ppt/presentation.xml')) return 'pptx';
+  }
   const text = new TextDecoder('latin1').decode(b.subarray(0, Math.min(b.length, 1 << 20)));
   if (text.includes('xl/workbook.xml')) return 'xlsx';
   if (text.includes('word/document.xml')) return 'docx';

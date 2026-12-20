@@ -20,7 +20,9 @@ function extOf(name: string): string {
 /** Whether a file shows its contents (otherwise it shows as an icon). */
 export function showsContents(name: string): boolean {
   const ext = extOf(name);
-  return ext === 'xlsx' || ext === 'xlsm' || ext === 'pdf' || !!pictureMime(name, new Uint8Array(0));
+  // (a TIFF picture can't be read here: it is shown as an icon, objectPicture)
+  const mime = pictureMime(name, new Uint8Array(0));
+  return ext === 'xlsx' || ext === 'xlsm' || ext === 'pdf' || (!!mime && mime !== 'image/tiff');
 }
 
 /**

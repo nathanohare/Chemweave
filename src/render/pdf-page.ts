@@ -32,6 +32,8 @@ export async function pdfFirstPage(bytes: Uint8Array): Promise<ObjectPicture | n
     const px = { w: canvas.width, h: canvas.height };
     const src = canvas.toDataURL('image/png');
     canvas.width = canvas.height = 0;   // (its memory freed now)
+    // (a canvas the browser refused to make a picture of gives "data:,": no page drawn)
+    if (!src.startsWith('data:image/png')) return null;
     return { src, w: own.width, h: own.height, px };
   } catch {
     return null;
@@ -99,8 +101,9 @@ async function drawPages(bytes: Uint8Array, most?: number): Promise<{ pages: Pdf
         ctx.fillStyle = '#fff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvas, canvasContext: ctx, viewport: view }).promise;
-        out.push({ src: canvas.toDataURL('image/png'), w: own.width, h: own.height, px, of: doc.numPages });
-        drawn = true;
+        const src = canvas.toDataURL('image/png');
+        // (a canvas the browser refused to make a picture of gives "data:,": marked as a page not drawn, and not kept)
+        if (src.startsWith('data:image/png')) { out.push({ src, w: own.width, h: own.height, px, of: doc.numPages }); drawn = true; }
       } catch {
         // (this page only)
       } finally {
