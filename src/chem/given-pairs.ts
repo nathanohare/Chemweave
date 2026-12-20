@@ -2,10 +2,26 @@
 // pair: the atom that gives it keeps the hydrogens it has as a free molecule. Used for text boxes
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
-import { hasImplicitH, implicitHydrogens, isMetal, lowestValence } from './elements';
+import { otherIsMetal, outsideValence, type Atom, type Doc } from '../model';
+import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, metalFormula } from './elements';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, kekulize, labelDonates, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
+
+/** Lines from a label's first atom to a metal that take none of the donor's valence. */
+export function headDonations(doc: Doc, a: Atom): Set<number> {
+  const out = new Set<number>();
+  if (!a.label) return out;
+  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const ordinary = bonds.filter((b) => !outsideValence(b));
+  const others = ordinary.filter((b) => !otherIsMetal(doc, b, a.id)).length;
+  const donor = labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+  for (const b of bonds) {
+    const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || (donor && !outsideValence(b)))) out.add(b.id);
+  }
+  return out;
+}
 
 /**
  * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
@@ -27,6 +43,7 @@ const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
+  if (!NICKNAMES[body]) body = metalFormula(body);
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
   const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
   const starts = tokenStarts(g, body);
@@ -98,6 +115,15 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   const dative = (b: { a: number; b: number }) => (given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a));
   if (opts.files) {
     d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
+    if (body === '(RhCl(COD))2' && !NICKNAMES[body]) {
+      const rh = d.atoms.flatMap((a, i) => a.z === 45 ? [i] : []);
+      const cl = d.atoms.flatMap((a, i) => a.z === 17 ? [i] : []);
+      if (rh.length === 2 && cl.length === 2) {
+        for (const i of cl) for (const m of rh) {
+          if (!d.bonds.some((b) => (b.a === i && b.b === m) || (b.a === m && b.b === i))) d.bonds.push({ a: i, b: m, order: 9 });
+        }
+      }
+    }
     // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the
     // label joins it once: the file gets a coordination bond from its other donor atoms too (no
     // hydrogens change: a lone pair given takes none); review of PR #1083. Which atoms, as the

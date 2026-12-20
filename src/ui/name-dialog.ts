@@ -1,4 +1,5 @@
 import { foldIntoInfo } from './info-tip';
+import { clipboardChemistryText } from '../chem/text-molfile';
 // The Name to Structure window: type a name, press Insert. If the name can't be read the window
 // stays open with a short message, the part that couldn't be read underlined, and the name
 // reader's own words under Details, so the name can be corrected.
@@ -24,14 +25,14 @@ export class NameDialog {
     h.textContent = 'Structure from Name or SMILES';
     const note = document.createElement('p');
     note.className = 'muted';
-    note.textContent = 'Enter a name, SMILES, or CAS Registry Number, e.g. (2S)-2-aminopropanoic acid, caffeine, or 50-78-2. Names are converted locally; CAS Registry Numbers, trade names, and abbreviations are looked up on PubChem (turn off in Edit ▸ Settings).';
-    const input = document.createElement('input');
-    input.type = 'text';
+    note.textContent = 'Enter a name, SMILES, or CAS Registry Number, or paste a molfile. Use Shift+Enter to start a new line. Names are converted locally. CAS Registry Numbers, trade names, and abbreviations are looked up on PubChem (turn off in Edit ▸ Settings).';
+    const input = document.createElement('textarea');
+    input.rows = 3;
     input.className = 'name-input';
     input.spellcheck = false;
     input.autocomplete = 'off';
     input.setAttribute('autocapitalize', 'off');
-    input.setAttribute('aria-label', 'Chemical name, SMILES, or CAS RN');
+    input.setAttribute('aria-label', 'Chemical name, SMILES, CAS RN, or molfile');
     input.value = initial ?? this.last;
     const status = document.createElement('p');
     status.className = 'name-status';
@@ -47,7 +48,13 @@ export class NameDialog {
     ok.textContent = 'Insert';
     buttons.append(cancel, ok);
     foldIntoInfo(note, h);
-    if (!input.placeholder) input.placeholder = 'Name, SMILES, or CAS RN';
+    if (!input.placeholder) input.placeholder = 'Name, SMILES, CAS RN, or molfile';
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && input.value.trim() && !input.value.includes('\n')) {
+        e.preventDefault();
+        ok.click();
+      }
+    });
     form.append(h, note, input, status, buttons);
     d.append(form);
 
@@ -57,8 +64,8 @@ export class NameDialog {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
-      const name = input.value.trim();
-      if (!name) { status.textContent = 'Type a chemical name, SMILES, or CAS Registry Number.'; status.classList.add('error'); return; }
+      const name = clipboardChemistryText(input.value);
+      if (!name) { status.textContent = 'Enter a chemical name, SMILES, or CAS Registry Number, or paste a molfile.'; status.classList.add('error'); return; }
       busy = true;
       ok.disabled = true;
       status.classList.remove('error');

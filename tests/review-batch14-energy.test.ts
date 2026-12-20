@@ -124,7 +124,7 @@ describe('F696: From Name or SMILES… asks in a window of the program\'s own', 
     expect(ask).toBeTruthy();
     // it says which species it is for
     expect(ask.textContent).toContain('Name, SMILES or CAS number for ');
-    ask.querySelector<HTMLInputElement>('input')!.value = 'CCO';
+    ask.querySelector<HTMLTextAreaElement>('textarea')!.value = 'CCO';
     ask.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
     await tick(5);
     expect(structure.fromText).toHaveBeenCalledWith('CCO');

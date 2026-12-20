@@ -16,6 +16,7 @@ import {
 import type { Library } from '../library/library-store';
 import type { Contents } from '../model';
 import { ask } from './ask';
+import { clipboardChemistryText } from '../chem/text-molfile';
 import { molfileToSave, molNoteSentences, type MolNoteSource } from '../io/chem-formats';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996 } from '../style';
@@ -499,11 +500,12 @@ export class CompoundLibraryWindow {
 
   private async addByText(): Promise<void> {
     const got = await ask('Add by Name or SMILES', [
-      { name: 'text', label: 'Name, SMILES, or CAS RN', value: '' },
+      { name: 'text', label: 'Name, SMILES, CAS RN, or molfile', value: '', type: 'textarea', growRows: true },
       { name: 'label', label: 'Number', value: '', placeholder: 'its compound number, if it has one' },
     ], { ok: 'Add', note: 'A systematic or common name (4-bromoanisole, caffeine), a SMILES string or a CAS RN (50-78-2). Names are read on this computer; CAS RNs are looked up on PubChem.' });
-    if (!got?.text.trim()) return;
-    const s = await this.host.fromText(got.text);
+    const text = clipboardChemistryText(got?.text ?? '');
+    if (!got || !text) return;
+    const s = await this.host.fromText(text);
     if ('error' in s) { this.host.flash(s.error, 8000); return; }
     const { notes = [], ...structure } = s;
     this.keep([{ ...structure, label: got.label.trim() || undefined }], '', notes);

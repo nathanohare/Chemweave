@@ -13,6 +13,16 @@ const contents = { atoms: [], bonds: [], arrows: [], captions: [], shapes: [] } 
 const style = {} as never;
 
 describe('askStructureFromName', () => {
+  it('keeps an empty molfile title and its following lines, #1425', async () => {
+    // BIOVIA CTfile Formats, V2000 header and empty connection table.
+    const mb = '\nExample\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END';
+    answers.push({ text: mb + '\n' });
+    const toStructure = vi.fn(async () => ({ contents, notes: [] }));
+    await askStructureFromName({ toStructure, style, flash: vi.fn(), ok: 'Insert', where: '' });
+    expect(toStructure).toHaveBeenCalledWith(mb, style);
+    expect(vi.mocked(ask).mock.calls[0][1][0]).toMatchObject({ type: 'textarea' });
+  });
+
   it('asks in the one window, and gives the structure the reader made', async () => {
     answers.push({ text: '  caffeine ' });
     const toStructure = vi.fn(async () => ({ contents, notes: [] }));

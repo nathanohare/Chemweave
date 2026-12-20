@@ -4,7 +4,7 @@
 import { passParam, type Rect } from '../geom';
 import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -360,6 +360,7 @@ export interface Token {
 /** May a name such as COD (DT_FORMULA) be read as a formula here: right after C, H, O, N, S or B, or after another nonmetal in a label with no metal? */
 function splitsAsFormula(out: readonly Token[], label: string): boolean {
   const last = out[out.length - 1];
+  if (last?.kind === 'nick' && ['Ph', 'Me', 'Et', 'Bn', 'Bu', 'iPr', 'tBu'].includes(last.text)) return true;
   if (!last || last.kind !== 'el' || isMetal(elementNumber(last.text) ?? 0)) return false;
   if (['C', 'H', 'O', 'N', 'S', 'B'].includes(last.text)) return true;
   return !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
@@ -404,7 +405,8 @@ export function tokenize(label: string): Token[] {
       }
       const chainIn = open >= 0 && out[open + 1]?.kind === 'el' && ['C', 'Si'].includes(out[open + 1].text);
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
-      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest));
+      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+        || (before?.text === '(' && /^Pt-?Bu3\)/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
       // atom: CONiPr2 or SO2NiPr2, an amide or sulfonamide; review of PR #1074)
@@ -1307,6 +1309,7 @@ export function kekulize(g: MiniGraph): MiniBond[] {
   const degree = g.atoms.map(() => 0);
   const used = g.atoms.map(() => 0);
   for (const b of g.bonds) {
+    if (b.order === 9) continue;
     degree[b.a]++; degree[b.b]++;
     const order = b.order === 1.5 ? 1 : b.order;
     used[b.a] += order;
@@ -2670,6 +2673,20 @@ function buildLabel(label: string, ext: number, charge = 0, mass = 0): LabelRead
 
 function readLabel(label: string, ext: number, charge: number, mass = 0): LabelRead {
   const r: LabelRead = { g: null, over: [] };
+  if (!NICKNAMES[label]) label = metalFormula(label);
+  if (label === '(RhCl(COD))2' && !NICKNAMES[label]) {
+    // The two RhCl(COD) units share chlorides. The extra coordination bonds
+    // are added by givenPairs for drawing and files, without consuming valence.
+    const unit = buildLabel('RhCl(COD)', 0);
+    if (!unit.g) return r;
+    const n = unit.g.atoms.length;
+    r.g = {
+      atoms: [...unit.g.atoms, ...unit.g.atoms].map((a) => ({ ...a })),
+      bonds: [...unit.g.bonds, ...unit.g.bonds.map((b) => ({ ...b, a: b.a + n, b: b.b + n }))],
+    };
+    r.over = [...unit.over, ...unit.over.map((o) => ({ ...o, atom: o.atom + n }))];
+    return r;
+  }
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
   if (!nick && (isGenericLabel(label) || isElementList(label))) r.g = { atoms: [{ z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [] };

@@ -12,6 +12,7 @@ import { guidesText } from '../editor/guides';
 import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
+import { givenPairs, headDonations } from '../chem/given-pairs';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
@@ -1281,8 +1282,9 @@ class CdxmlWriter {
       n.setAttribute('GenericNickname', label);
       return;
     }
+    const donations = headDonations(this.doc, a);
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
-      .filter((b) => !outsideValence(b)).map((b) => b.order));
+      .filter((b) => !outsideValence(b) && !donations.has(b.id)).map((b) => b.order));
     const g = labelGraph(label, ext);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     const heavy = g.atoms.length === 1 && !g.atoms[0].dummy && toks.every((t) => t.kind === 'el');
@@ -1297,7 +1299,8 @@ class CdxmlWriter {
     }
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
-    n.insertBefore(this.innerFragment(a, g), n.firstChild);
+    const inner = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
+    n.insertBefore(this.innerFragment(a, inner, donations), n.firstChild);
   }
 
   /**
@@ -1393,8 +1396,9 @@ class CdxmlWriter {
   }
 
   /** The atoms an abbreviation stands for, joined to the outside through connection points. */
-  private innerFragment(a: Atom, g: MiniGraph): Element {
+  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>): Element {
     const doc = this.doc;
+    const donors = new Set(g.bonds.filter((b) => b.order === 9).map((b) => b.a));
     const f = this.el('fragment', { id: this.id() });
     const neighbors = doc.neighbors(a.id);
     let away = { x: 0, y: 0 };
@@ -1414,6 +1418,7 @@ class CdxmlWriter {
         Charge: m.charge || null,
         // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom)
         Isotope: !m.dummy && m.iso ? m.iso : null,
+        NumHydrogens: donors.has(i) ? m.hCount ?? null : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,
       }));
@@ -1425,8 +1430,12 @@ class CdxmlWriter {
       ext.push(id);
       f.appendChild(this.el('n', { id, p: pt(neighbors[k] ?? a), NodeType: 'ExternalConnectionPoint', ExternalConnectionNum: count > 1 ? k + 1 : null }));
     }
-    for (const b of kekulize(g)) f.appendChild(this.el('b', { id: this.id(), B: ids[b.a], E: ids[b.b], Order: orderAttr(b.order) }));
-    for (const x of ext) f.appendChild(this.el('b', { id: this.id(), B: x, E: ids[0] }));
+    for (const b of kekulize(g)) f.appendChild(this.el('b', { id: this.id(), B: ids[b.a], E: ids[b.b], Order: b.order === 9 ? 'dative' : orderAttr(b.order) }));
+    ext.forEach((x, i) => {
+      const bond = neighbors[i] && doc.bondBetween(a.id, neighbors[i].id);
+      if (bond && donations.has(bond.id)) f.appendChild(this.el('b', { id: this.id(), B: ids[0], E: x, Order: 'dative' }));
+      else f.appendChild(this.el('b', { id: this.id(), B: x, E: ids[0] }));
+    });
     return f;
   }
 
