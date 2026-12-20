@@ -801,13 +801,16 @@ export class SheetAnalysis {
       goal: goal.get(), value: Number(val.value) || 0,
       vars: vars.value.trim() ? `=${vars.value.trim().replace(/^=/, '')}` : '',
       constraints: constraints.slice(), nonNegative: nonNeg.checked, engine: engine.value as SolverEngine,
-      precision: numberOr(precision.value, 1e-6), intTolerance: numberOr(intTol.value, 1) / 100, maxTime: Number(maxTime.value) || 30,
+      precision: numberOr(precision.value, 1e-6), intTolerance: numberOr(intTol.value, 1) / 100, maxTime: numberOr(maxTime.value, 30),
       seed: Number(seed.value) || 0, ignoreInt: ignoreInt.checked,
     });
     // Excel takes a Constraint Precision above 0 and below 1 (0 would ask for exact answers and run to Max Time)
+    // and a Max Time above 0 (0 would stop before the first try): refused, not quietly made 30 seconds
     const precisionProblem = (): string | null => {
       const p = numberOr(precision.value, 1e-6);
-      return p > 0 && p < 1 ? null : 'Constraint Precision: enter a number above 0 and below 1 (such as 0.000001).';
+      if (!(p > 0 && p < 1)) return 'Constraint Precision: enter a number above 0 and below 1 (such as 0.000001).';
+      const t = numberOr(maxTime.value, 30);
+      return t > 0 ? null : 'Max Time: enter a number of seconds above 0 (such as 30).';
     };
     let solving = false;
     w.actions('Solve', async () => {

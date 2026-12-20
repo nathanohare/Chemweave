@@ -9,9 +9,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// (the pictures of slides painted in the show's All Slides grid, counted)
+const gridPaints = vi.hoisted(() => ({ n: 0 }));
 vi.mock('../src/deck/slide-view', async (orig) => ({
   ...(await orig<typeof import('../src/deck/slide-view')>()),
-  paintSlide: () => ({ x: 0, y: 0, k: 1 }),
+  paintSlide: (c: HTMLCanvasElement) => { if (c?.closest?.('.show-grid-slide')) gridPaints.n++; return { x: 0, y: 0, k: 1 }; },
   drawDrawing: () => undefined,
 }));
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => null }));
@@ -487,4 +489,98 @@ describe('Slides ▸ Map Atoms on many small structures', () => {
     expect(m.size).toBe(300);
     expect(reads).toBeLessThan(30);
   }));
+});
+
+describe('Slides ▸ the slide show\'s All Slides grid, Up and Down on the first or last row', () => {
+  it('stay where they are rather than moving sideways, as the Slide Sorter does', async () => {
+    const show = await showWith(deckOf(5));
+    keyIn('g');
+    const tiles = [...document.querySelectorAll<HTMLButtonElement>('.show-grid-slide')];
+    // (three a row: 0 1 2 / 3 4)
+    tiles.forEach((t, i) => Object.defineProperty(t, 'offsetTop', { value: 20 + Math.floor(i / 3) * 120, configurable: true }));
+    const focused = () => tiles.indexOf(document.activeElement as HTMLButtonElement);
+    tiles[1].focus();
+    keyIn('ArrowUp');
+    expect(focused()).toBe(1);
+    tiles[3].focus();
+    keyIn('ArrowDown');
+    expect(focused()).toBe(3);
+    // (a row below that is shorter: its last slide)
+    tiles[2].focus();
+    keyIn('ArrowDown');
+    expect(focused()).toBe(4);
+    keyIn('ArrowUp');
+    expect(focused()).toBe(1);
+    show.stop();
+  });
+});
+
+describe('Slides ▸ Morph: radical dots and radical-ion signs (batch 1311)', () => {
+  it('a radical-ion sign after a label has its dot after the label, not in its last letter', arial(() => {
+    const doc = new Doc();
+    const ids = doc.edit('b', () => {
+      // a nitrogen radical cation (an aminium radical, R–NH2•+), drawn with its sign
+      const n = doc.addAtom(100, 0, 7, { radical: 'doublet', charge: 1, hideCharge: true });
+      const c = doc.addAtom(85.6, 0, 6);
+      doc.addBond(n.id, c.id, 1);
+      return [n.id, c.id];
+    });
+    const sc = sceneOf(doc, ids, new Renderer(noCanvas, noCanvas));
+    const cation = sc.nodes.get(String(ids[0]))!;
+    const g = cation.charge!.glyph;
+    expect(g.text.startsWith('•')).toBe(true);
+    // (where the label's last letter ends: the 2 of NH2)
+    const end = Math.max(...cation.label!.glyphs.map((x) => x.dx + arialWidth(x.text, x.size)));
+    expect(g.dx).toBeGreaterThanOrEqual(end - 0.01);
+  }));
+
+  it('a dot whose spot moves to the other side of its atom fades across, never passing over the atom', arial(() => {
+    const doc = new Doc();
+    const ids = doc.edit('b', () => {
+      // a methyl-type radical carbon with its partner on the left (dot to the right), and the same with its partner on the right
+      const a = doc.addAtom(0, 0, 6, { radical: 'doublet' }), l = doc.addAtom(-14.4, 0, 6);
+      const b = doc.addAtom(1000, 0, 6, { radical: 'doublet' }), r = doc.addAtom(1014.4, 0, 6);
+      doc.addBond(a.id, l.id, 1);
+      doc.addBond(b.id, r.id, 1);
+      return [a.id, l.id, b.id, r.id];
+    });
+    const rr = new Renderer(noCanvas, noCanvas);
+    const A = sceneOf(doc, ids.slice(0, 2), rr), B = sceneOf(doc, ids.slice(2), rr);
+    const da = A.nodes.get(String(ids[0]))!.dots!, db = B.nodes.get(String(ids[2]))!.dots!;
+    // (the two spots are on opposite sides of the carbon)
+    expect(da[0].dx * db[0].dx).toBeLessThan(0);
+    const nmap = new Map([[String(ids[0]), String(ids[2])], [String(ids[1]), String(ids[3])]]);
+    const f = frame(A, B, { nmap, bmap: new Map(), shifts: new Map(), slides: [] }, 0.5);
+    const dots = f.texts.filter((t) => t.text === '•');
+    expect(dots.length).toBeGreaterThan(0);
+    expect(dots.every((t) => t.alpha < 1)).toBe(true);
+  }));
+
+  it('pairs each dot with the nearest spot, not the one in the same place in the list', async () => {
+    const { nearestDots } = await import('../src/morph/frame');
+    // (no source needed: offsets in points, a triplet's two dots listed the other way round)
+    expect(nearestDots([{ dx: -5, dy: 0 }, { dx: 5, dy: 0 }], [{ dx: 5, dy: 1 }, { dx: -5, dy: 1 }])).toEqual([1, 0]);
+    expect(nearestDots([{ dx: -5, dy: 0 }, { dx: 5, dy: 0 }], [{ dx: -5, dy: 1 }, { dx: 5, dy: 1 }])).toEqual([0, 1]);
+  });
+});
+
+describe('Slides ▸ the slide show\'s All Slides grid and pictures still loading', () => {
+  it('paints its slides again once a picture has loaded', async () => {
+    const { imageFor } = await import('../src/render/images');
+    const show = await showWith(deckOf(2));
+    const opened = gridPaints.n;
+    keyIn('g');
+    await new Promise((r) => setTimeout(r, 20));
+    const before = gridPaints.n;
+    expect(before).toBe(opened + 2);
+    // a picture finishes loading (no source needed: a placeholder picture's data)
+    const made: HTMLImageElement[] = [];
+    const Was = globalThis.Image;
+    globalThis.Image = class extends Was { constructor() { super(); made.push(this); } } as typeof Image;
+    try { imageFor('data:image/png;base64,iVBORw0KGgo='); } finally { globalThis.Image = Was; }
+    (made[0].onload as () => void)();
+    await new Promise((r) => setTimeout(r, 250));
+    expect(gridPaints.n).toBe(before + 2);
+    show.stop();
+  });
 });

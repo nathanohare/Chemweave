@@ -47,6 +47,23 @@ export function onImageReady(fn: () => void): () => void {
   return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
 }
 
+/**
+ * Paint a picture of a page again a moment after pictures stop arriving (one drawn before its
+ * pictures had loaded shows them as grey boxes), while `el` is on the page; once it has left the
+ * page this stops by itself. Returns what stops it sooner.
+ */
+export function repaintWhenPictures(el: Element, paint: () => void, wait = 150): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = onImageReady(() => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!el.isConnected) { stop(); return; }
+      try { paint(); } catch { /* left as it was */ }
+    }, wait);
+  });
+  return stop;
+}
+
 const shown = new Map<string, string | null>();
 
 /** What a browser can show for a picture: EMF pictures become SVG (null when that can't be done). */

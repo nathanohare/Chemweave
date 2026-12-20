@@ -459,6 +459,27 @@ describe('F1015: an option of 0 stays 0', () => {
   });
 });
 
+describe('Solver: a Max Time of 0 seconds', () => {
+  it('is refused with a message, not quietly made 30 seconds', async () => {
+    const { wb, ui } = setup(['Sheet1'], 0);
+    wb.edit('fill', () => { wb.sheets[0].setInput(0, 0, '1'); wb.sheets[0].setInput(0, 1, '=10-(A1-3)^2'); });
+    ui.solverWindow();
+    const d = open();
+    const [objective, vars] = refBoxes(d);
+    objective.value = '$B$1';
+    vars.value = '$A$1';
+    const box = (label: string) => [...d.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.querySelector('input')!;
+    box('Max Time').value = '0';
+    button(d, 'Close (Keep Model)').click();
+    expect(d.querySelector('.tool-error')!.textContent).toContain('Max Time');
+    expect(wb.names.length).toBe(0);
+    box('Max Time').value = '12';
+    button(d, 'Close (Keep Model)').click();
+    const { modelFromNames } = await import('../src/sheet/solver');
+    expect(modelFromNames(wb.names, wb.sheets[0])!.maxTime).toBe(12);
+  });
+});
+
 describe('F1012: Number of Samples and Random Numbers typed as words', () => {
   it('sample() and randomNumbers() refuse a count that is not a number', () => {
     expect(typeof sample([1, 2, 3], { random: NaN }, () => 0.5)).toBe('string');

@@ -403,6 +403,18 @@ describe('Compare Presentations', () => {
     pane.close();
   });
 
+  it('Accept keeps a link to a slide matched by title, when the other version (read from a file) put a slide in before it', () => {
+    const a = deckOf(['Intro', 'Methods', 'Results', 'Thanks'], {}, true);
+    // (numbered by place, as a file read is: their Methods is number 3, which here is Results)
+    const b = deckOf(['Intro', 'New', 'Methods', 'Results', 'Thanks'], { Results: 'Methods' });
+    expect(b.slides[2].id).toBe(a.slides[2].id);
+    const pane = new SlideComparePane({ deck: () => a, flash: () => {}, changed: () => {} });
+    expect(pane.start(a, b, 'Reviewer.pptx')).toBe(2);
+    (document.querySelector('.sc-pane:not([hidden]) .sc-bar button') as HTMLButtonElement).click();
+    expect(linksOf(a)).toEqual({ Results: 'Methods' });
+    pane.close();
+  });
+
   // Fulmer, G. R. et al., Organometallics 2010, 29, 2176-2179 (doi 10.1021/om100106e): a reference with a DOI, as one
   // deck has it typed with a wrong year and the other corrected.
   const fulmer = { type: 'article', authors: ['Fulmer, Gregory R.'], title: 'NMR Chemical Shifts of Trace Impurities', journal: 'Organometallics', year: '2010', volume: '29', issue: '9', pages: '2176–2179', doi: '10.1021/om100106e', url: '', publisher: '', note: '' } as const;

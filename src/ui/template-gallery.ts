@@ -7,6 +7,7 @@
 import { Doc } from '../model';
 import { Deck, DESIGN_SIZES, type SlideSize } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
+import { repaintWhenPictures } from '../render/images';
 import { DESIGN_TEMPLATES, TEMPLATE_CATEGORIES, type DesignTemplate, fillTemplate, readyTemplate, templateSize } from '../design/templates';
 import { sizeLabel } from './design-panel';
 import { type TemplateCard, showTemplateWindow } from './template-window';
@@ -101,17 +102,22 @@ function thumb(t: DesignTemplate): HTMLCanvasElement {
     const size = templateSize(t);
     const deck = Deck.design(new Doc(), size, (d) => fillTemplate(d, t));
     const doc = deck.docOf(0);
-    try {
-      paintSlide(c, THUMB_W, THUMB_H, devicePixelRatio, { size, master: deck.master, layout: 'blank', index: 0 }, doc, 'rgba(0,0,0,0)');
-      const keep = document.createElement('canvas');
-      keep.width = c.width; keep.height = c.height;
-      keep.getContext('2d')?.drawImage(c, 0, 0);
-      // (only the pictures for one pixel size are kept: those for the screen left behind go)
-      for (const k of [...drawn.keys()]) if (!k.endsWith(`|${devicePixelRatio}`)) drawn.delete(k);
-      drawn.set(at, keep);
-    } catch {
-      // a picture that can't be drawn here (no canvas) leaves the card plain
-    }
+    const paint = () => {
+      try {
+        paintSlide(c, THUMB_W, THUMB_H, devicePixelRatio, { size, master: deck.master, layout: 'blank', index: 0 }, doc, 'rgba(0,0,0,0)');
+        const keep = document.createElement('canvas');
+        keep.width = c.width; keep.height = c.height;
+        keep.getContext('2d')?.drawImage(c, 0, 0);
+        // (only the pictures for one pixel size are kept: those for the screen left behind go)
+        for (const k of [...drawn.keys()]) if (!k.endsWith(`|${devicePixelRatio}`)) drawn.delete(k);
+        drawn.set(at, keep);
+      } catch {
+        // a picture that can't be drawn here (no canvas) leaves the card plain
+      }
+    };
+    paint();
+    // (its pictures still loading draw grey at first: drawn and kept again once they are in)
+    repaintWhenPictures(c, paint);
   });
   return c;
 }

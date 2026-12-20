@@ -6,7 +6,7 @@
 // show as on the slide, and Ctrl+B, Ctrl+I and Ctrl+U set them, as in PowerPoint's outline.
 
 import type { Deck } from '../deck/deck';
-import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLook } from '../deck/outline';
+import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLook, type TitleKept } from '../deck/outline';
 import { RichInput } from './rich-input';
 import type { RunLook, ToggleLook } from '../sheet/rich-text';
 
@@ -32,14 +32,39 @@ class OutlineBox extends RichInput {
     if (off) { this.el.contentEditable = 'false'; this.el.setAttribute('aria-disabled', 'true'); }
     if (title) this.el.setAttribute('aria-multiline', 'false');
     // (Ctrl+Z and Ctrl+Y in the box are the box's own Undo, as every rich text box has)
-    this.el.addEventListener('input', () => this.marks());
+    this.el.addEventListener('input', () => { this.marks(); this.note(); });
   }
 
   /** Show text with its looks. */
   show(text: string, looks: (OutlineLook | undefined)[]): void {
     this.setText(text, Array.from({ length: text.length }, (_, i) => boxLook(looks[i])));
     this.marks();
+    this.settle();
   }
+
+  /** The text as it was at the last settle(), and how much of its start and end every edit since has left alone. */
+  private before = '';
+  private kept: TitleKept = { head: Infinity, tail: Infinity };
+
+  /** Where the text changed, from the caret after the change: what follows the caret is as it was, so a space typed next to another goes where it was typed. */
+  private note(): void {
+    const now = this.value, was = this.before;
+    const max = Math.min(was.length, now.length);
+    const end = this.selectionEnd;
+    const after = end >= 0 && end <= now.length ? now.length - end : now.length;
+    let tail = 0;
+    while (tail < max && tail < after && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+    let head = 0;
+    while (head < max - tail && was[head] === now[head]) head++;
+    this.kept = { head: Math.min(this.kept.head, head), tail: Math.min(this.kept.tail, tail) };
+    this.before = now;
+  }
+
+  /** How much of the text at its start and end the edits since the last settle() left alone. */
+  edits(): TitleKept { return { ...this.kept }; }
+
+  /** The text now is the slide's: edits are counted from here. */
+  settle(): void { this.before = this.value; this.kept = { head: Infinity, tail: Infinity }; }
 
   /** Each character's look. */
   lookList(): OutlineLook[] { return this.charLooks.map(lookOf); }
@@ -203,8 +228,10 @@ export class OutlineView {
     const b = o.body === null ? null : parseOutline(body.value);
     const looks = { title: title.lookList(), body: bodyLooks(body.value, body.lookList()) };
     const now = outlineLooks(d.docOf(i));
+    const kept = title.edits();
+    title.settle();
     if (t === o.title && outlineText(b ?? []) === outlineText(o.body ?? []) && JSON.stringify(looks.title) === JSON.stringify(now.title ?? []) && JSON.stringify(looks.body) === JSON.stringify(now.body ?? [])) return;
-    d.editSlides('Edit Outline', [i], (doc) => { applyOutline(doc, t, b, looks); });
+    d.editSlides('Edit Outline', [i], (doc) => { applyOutline(doc, t, b, looks, kept); });
   }
 
   private addAfter(i: number): void {

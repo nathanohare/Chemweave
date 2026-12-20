@@ -6,7 +6,7 @@
 import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
-import { compareDecks, stable, type SlideChange, type SlideView } from '../deck/compare';
+import { compareDecks, matchSlides, stable, type SlideChange, type SlideView } from '../deck/compare';
 import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
 
 export interface SlideCompareHost {
@@ -62,6 +62,8 @@ export class SlideComparePane {
   private original: Slide[] = [];
   /** Slides put in by Accept in place of others (old → new). */
   private replaced = new Map<Slide, Slide>();
+  /** The other version's slides matched with this deck's (as they were when the comparison began): where links to them go. */
+  private pairs = new Map<Slide, Slide>();
 
   constructor(private host: SlideCompareHost) {
     // pinned, it stands down the right side of the window, as PowerPoint's Revisions pane
@@ -159,6 +161,7 @@ export class SlideComparePane {
     this.replaced.clear();
     this.rows.clear();
     const changes = compareDecks(viewsOf(mine), viewsOf(theirs));
+    this.pairs = new Map(matchSlides(viewsOf(mine), viewsOf(theirs)).pairs.map(([i, j]) => [theirs.slides[j], mine.slides[i]]));
     this.items = changes.map((c) => ({
       change: c,
       state: 'open',
@@ -227,7 +230,10 @@ export class SlideComparePane {
   private accept(it: Item, ids?: Map<number, number>): boolean {
     const mine = this.mine!, theirs = this.theirs!;
     const c = it.change;
-    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}) });
+    // (a link to one of the other version's slides goes to the slide here matched with it, where that is now)
+    const links = new Map<number, number>();
+    for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
+    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), links, theirs: theirs.slides.map((x) => x.id) });
     if (c.kind === 'inserted') {
       const after = this.after(it);
       mine.pasteSlides(from(c.theirs), false, after);

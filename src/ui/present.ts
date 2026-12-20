@@ -19,7 +19,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import type { Deck } from '../deck/deck';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 import { Player } from '../deck/playback';
-import { onImageReady } from '../render/images';
+import { onImageReady, repaintWhenPictures } from '../render/images';
 import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
@@ -505,8 +505,9 @@ export class Presenter {
     this.corner = null;
     this.grid = null;
     this.drag = null;
-    const ink = this.ink?.any ? this.ink.all() : null;
+    // (taken off first: a stroke still being drawn as the show ends is kept with the rest)
     this.ink?.remove();
+    const ink = this.ink?.any ? this.ink.all() : null;
     this.ink = null;
     this.actions = null;
     window.removeEventListener('keydown', this.keyHandler, true);
@@ -724,6 +725,9 @@ export class Presenter {
       }
       if (todo.length) setTimeout(paintSome, 0);
     };
+    // (pictures still loading draw grey at first: the slides again once they are in)
+    const all = [...todo];
+    repaintWhenPictures(grid, () => { for (const [c, i] of all) if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); });
     paintSome();
   }
 
@@ -826,8 +830,9 @@ export class Presenter {
     else if (k === 'Enter' || k === ' ') items[at]?.click();
     else if (k === 'ArrowRight') to(at + 1);
     else if (k === 'ArrowLeft') to(at - 1);
-    else if (k === 'ArrowDown') to(at + cols);
-    else if (k === 'ArrowUp') to(at - cols);
+    // (up or down a row, to the slide below or above, the last of a shorter row; nothing past the first or last row, as in the Slide Sorter)
+    else if (k === 'ArrowDown') { if (Math.floor(at / cols) < Math.floor((items.length - 1) / cols)) to(at + cols); }
+    else if (k === 'ArrowUp') { if (at >= cols) to(at - cols); }
     else if (k === 'Home') to(0);
     else if (k === 'End') to(items.length - 1);
   }

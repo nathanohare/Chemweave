@@ -71,6 +71,8 @@ export class ShowInk {
   private erasing = false;
   /** The slide the stroke being drawn began on (a slide that comes by itself meanwhile doesn't take it). */
   private drawingOn = -1;
+  /** The pointer drawing or erasing (a second finger meanwhile neither starts a stroke nor ends this one). */
+  private pressedBy: number | null = null;
   /** Ends the listeners put on the show's own elements. */
   private listening = new AbortController();
   private laserAt: Vec | null = null;
@@ -222,7 +224,9 @@ export class ShowInk {
     }
   }
 
+  /** Take the ink off the show (a stroke still being drawn is kept, as on letting go: the show asks about it as it ends). */
   remove(): void {
+    this.commit();
     this.listening.abort();
     this.overlay.remove();
     this.bar?.remove();
@@ -251,6 +255,9 @@ export class ShowInk {
     if (this.covered) return;
     e.preventDefault();
     e.stopPropagation();
+    // (another finger while one draws or erases: left alone, so it doesn't take the stroke over)
+    if ((this.drawing || this.erasing) && this.pressedBy !== null && e.pointerId !== this.pressedBy) return;
+    this.pressedBy = e.pointerId ?? null;
     this.overlay.setPointerCapture?.(e.pointerId);
     const p = this.toSlide(e);
     if (this.tool === 'eraser') { this.erasing = true; this.erase(p); return; }
@@ -264,6 +271,7 @@ export class ShowInk {
   private move(e: PointerEvent): void {
     // (the pointer can stay captured after the screen is covered: its hidden ink isn't erased or drawn on)
     if (this.covered) return;
+    if (this.pressedBy !== null && e.pointerId !== this.pressedBy) return;
     if (this.tool === 'eraser' && this.erasing && e.buttons & 1) { this.erase(this.toSlide(e)); return; }
     const d = this.drawing;
     if (!d) return;
@@ -275,12 +283,14 @@ export class ShowInk {
 
   private up(e: PointerEvent): void {
     e.stopPropagation();
+    if (this.pressedBy !== null && e.pointerId !== this.pressedBy) return;
     this.commit();
   }
 
   /** Keep the stroke being drawn on its slide, and stop drawing or erasing. */
   private commit(): void {
     this.erasing = false;
+    this.pressedBy = null;
     const d = this.drawing;
     this.drawing = null;
     if (!d) return;

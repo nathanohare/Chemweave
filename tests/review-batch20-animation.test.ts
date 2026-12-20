@@ -84,6 +84,36 @@ describe('F665: the After box', () => {
     after.dispatchEvent(new Event('change'));
     expect(deck.current!.transition?.advanceAfter).toBe(7);
   });
+
+  it('keeps a time of 0 seconds (go on as soon as the animations have played), as PowerPoint does, and saves it', async () => {
+    const page = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
+    const parsed = new DOMParser().parseFromString(page, 'text/html');
+    parsed.querySelectorAll('script').forEach((s) => s.remove());
+    document.body.replaceChildren(...[...parsed.body.childNodes].map((n) => document.importNode(n, true)));
+    const host = new Doc();
+    const deck = Deck.blank(host);
+    deck.attach();
+    const noop = () => undefined;
+    void new AnimationUI(document.querySelector('#ribbon')!, document.querySelector('#anim-section')!, {
+      deck: () => deck, doc: () => host, selection: noSel, select: noop, finishTyping: noop, flash: noop, repaint: noop, host: () => document.body, view: () => ({}) as never,
+    } as never);
+    const on = document.querySelector<HTMLInputElement>('#tr-after-on')!, after = document.querySelector<HTMLInputElement>('#tr-after')!;
+    after.value = '0';
+    on.checked = true;
+    on.dispatchEvent(new Event('change'));
+    expect(deck.current!.transition?.advanceAfter).toBe(0);
+    after.value = '3';
+    after.dispatchEvent(new Event('change'));
+    after.value = '0';
+    after.dispatchEvent(new Event('change'));
+    expect(deck.current!.transition?.advanceAfter).toBe(0);
+    // PowerPoint writes After 00:00.00 as advTm="0" (ECMA-376 Part 1, 19.3.1.50 transition, advTm)
+    const { transitionXml, readTransition } = await import('../src/deck/animation');
+    const xml = transitionXml({ kind: 'none', dur: 0.7, advanceAfter: 0 });
+    expect(xml).toContain('advTm="0"');
+    const sld = new DOMParser().parseFromString(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">${xml}</p:sld>`, 'application/xml').documentElement;
+    expect(readTransition(sld, noop)?.advanceAfter).toBe(0);
+  });
 });
 
 describe('F666: the Animation Painter', () => {

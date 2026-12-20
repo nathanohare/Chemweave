@@ -285,18 +285,19 @@ const idx = (spec: MoSpec, name: string) => spec.levels.findIndex((l) => moPlain
 
 describe('a new metal ion keeps what was changed by hand', () => {
   it('keeps dragged, renamed and added levels and edited titles; sets d, the shell name and an automatic title', () => {
-    // (the drag, the names and the titles are invented; the d counts are MFT Table 10.6, p. 374, Fe²⁺ d⁶,
+    // (the drag, the names and the titles are invented; the typed title is no sample complex's own, which
+    // a new ion would put back to the geometry's name; the d counts are MFT Table 10.6, p. 374, Fe²⁺ d⁶,
     // and group less charge, section 2.2.4, for Rh³⁺: group 9 − 3 = d⁶)
     let spec = newDSplit();
     spec = withLevel(spec, idx(spec, 'eg'), { e: 0.9 });
     spec = withLevel(spec, idx(spec, 't2g'), { label: 'T' });
-    spec = { ...spec, levels: [...spec.levels, { column: 'right', label: 'extra', e: 0.5, n: 1, electrons: 0 }], titles: [spec.titles[0], '[Co(NH_{3})_{6}]^{3+}', ''] };
+    spec = { ...spec, levels: [...spec.levels, { column: 'right', label: 'extra', e: 0.5, n: 1, electrons: 0 }], titles: [spec.titles[0], '[Co(en)_{3}]^{3+}', ''] };
     const fe = setDSplit(spec, { ion: 'Fe2+' });
     expect(fe.dsplit!.d).toBe(6);
     expect(fe.levels.find((l) => moPlain(l.label) === 'eg')!.e).toBe(0.9);
     expect(fe.levels.some((l) => l.label === 'T')).toBe(true);
     expect(fe.levels.some((l) => l.label === 'extra')).toBe(true);
-    expect(fe.titles).toEqual(['Fe^{2+} free ion', '[Co(NH_{3})_{6}]^{3+}', '']);
+    expect(fe.titles).toEqual(['Fe^{2+} free ion', '[Co(en)_{3}]^{3+}', '']);
     // a title typed over stays; the free ion's level becomes 4d, and the split levels made from it follow
     const rh = setDSplit({ ...fe, titles: ['Mine', fe.titles[1], ''] }, { ion: 'Rh3+' });
     expect(rh.titles[0]).toBe('Mine');
@@ -634,5 +635,21 @@ describe('post-transition d¹⁰ cations, gas-phase free atoms and chemistry war
       kind: 'free-atom',
       message: 'Fe has d⁸ in a coordination complex (or 3d⁶ in the isolated gas-phase atom).',
     });
+  });
+});
+
+describe('a sample complex given another metal ion', () => {
+  it('stops naming the old metal in its middle title, and keeps a title typed by hand', () => {
+    // [Co(NH3)6]3+ is a cobalt complex (MFT p. 374): with Fe3+ it is no longer that complex, so the
+    // automatic title goes back to the geometry's own name (Octahedral)
+    const preset = fromDSplitPreset('co-nh3-6')!;
+    const fe = setDSplit(preset, { ion: 'Fe3+' });
+    expect(fe.titles[0]).toBe('Fe^{3+} free ion');
+    expect(fe.titles[1]).toBe('Octahedral');
+    // a formula typed by the person is theirs to keep
+    const typed = setDSplit({ ...preset, titles: [preset.titles[0], '[Co(en)_{3}]^{3+}', preset.titles[2]] }, { ion: 'Fe3+' });
+    expect(typed.titles[1]).toBe('[Co(en)_{3}]^{3+}');
+    // the same metal written again keeps the formula
+    expect(setDSplit(preset, { ion: 'Co3+' }).titles[1]).toBe('[Co(NH_{3})_{6}]^{3+}');
   });
 });

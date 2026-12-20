@@ -169,3 +169,36 @@ describe('Outline View with looks', () => {
     parent.remove();
   });
 });
+
+describe('Outline View: a title with a line break', () => {
+  it('keeps the break where it was when words are typed next to it', () => {
+    const { d, doc } = deck();
+    doc.edit('two lines', () => doc.updateCaption(capOf(doc, 'title').id, { runs: [{ text: 'Alpha\nBeta' }] }));
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const view = new OutlineView(parent, { deck: () => d, go: () => undefined, focusSlide: () => undefined });
+    view.show(true);
+    const title = parent.querySelector<HTMLElement>('.ol-title')!;
+    // (the outline shows the break as a space)
+    expect(title.textContent).toBe('Alpha Beta');
+    title.tabIndex = 0;
+    title.focus();
+    // " new" typed straight after "Alpha", on the first line: the caret ends after "new"
+    const node = [...title.querySelectorAll('span')][0].firstChild as Text;
+    node.data = 'Alpha new Beta';
+    getSelection()!.setBaseAndExtent(node, 9, node, 9);
+    title.dispatchEvent(new Event('input'));
+    title.dispatchEvent(new Event('change'));
+    expect(capOf(doc, 'title').runs.map((r) => r.text).join('')).toBe('Alpha new\nBeta');
+  });
+
+  it('without knowing where the edit was, keeps the break as before', () => {
+    const { doc } = deck();
+    doc.edit('two lines', () => doc.updateCaption(capOf(doc, 'title').id, { runs: [{ text: 'Alpha\nBeta' }] }));
+    doc.edit('Outline', () => applyOutline(doc, 'Alpha Beta two', null));
+    expect(capOf(doc, 'title').runs.map((r) => r.text).join('')).toBe('Alpha\nBeta two');
+    // and with it: " one" typed at the end of the first line
+    doc.edit('Outline', () => applyOutline(doc, 'Alpha one Beta two', null, undefined, { head: 5, tail: 9 }));
+    expect(capOf(doc, 'title').runs.map((r) => r.text).join('')).toBe('Alpha one\nBeta two');
+  });
+});
