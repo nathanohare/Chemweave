@@ -824,11 +824,15 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     // (the valence counted with a dative join as a single bond, as written here, or without it, CO2 on
     // a metal: whichever reads the group as the label, with or without the head's isotope or radical;
     // coordinators #1078)
-    let ext = labelValence(crossing, false);
-    let reading = labelAsWritten(g.label, ext, outside);
-    let carried = reading ? matched(reading, ext) : null;
+    // (another program's file is read only as the writer here writes the label back, the dative join
+    // counting nothing: a C(=O)[O-] group labelled CO2 on a metal is not a CO2 label with a charge,
+    // which would be written back as O=C=O with the charge on its carbon; coordinators #1289)
     const ownExt = labelValence(crossing);
-    if (ownExt !== ext && !carried) {
+    const singleToo = ours || ownExt === labelValence(crossing, false);
+    let ext = singleToo ? labelValence(crossing, false) : ownExt;
+    let reading = singleToo ? labelAsWritten(g.label, ext, outside) : null;
+    let carried = reading ? matched(reading, ext) : null;
+    if (ownExt !== ext && !carried || !singleToo) {
       const own = labelAsWritten(g.label, ownExt, outside, true);
       const c = own ? matched(own, ownExt) : null;
       if (own && c) { ext = ownExt; reading = own; carried = c; }
@@ -1071,9 +1075,13 @@ export function readRxnFile(text: string): FScene | null {
   const mols: FMol[] = [];
   if (lines[head].includes('V3000')) {
     let role: FRole | null = null;
+    // (the COUNTS line: reactants, products and, optionally, agents; BIOVIA CTfile Formats, V3000 RXN)
+    let want: number[] | null = null;
     for (let i = head + 1; i < lines.length; i++) {
       const w = v30Words(lines[i]);
       if (w === null) continue;
+      const c = /^COUNTS\s+(\d+)\s+(\d+)(?:\s+(\d+))?/.exec(w);
+      if (c && !want && !role) { want = [+c[1], +c[2], +(c[3] ?? 0)]; continue; }
       const m = /^BEGIN (REACTANT|PRODUCT|AGENT)$/.exec(w);
       if (m) { role = m[1] === 'REACTANT' ? 'reactant' : m[1] === 'PRODUCT' ? 'product' : 'agent'; continue; }
       if (/^END (REACTANT|PRODUCT|AGENT)$/.test(w)) { role = null; continue; }
@@ -1083,6 +1091,12 @@ export function readRxnFile(text: string): FScene | null {
         mols.push({ ...got.mol, role });
         i = got.end - 1;
       }
+    }
+    // (a file cut short, at a molecule's end, holds fewer molecules than its COUNTS line names:
+    // not read, as the V2000 branch does, rather than opened with products missing)
+    if (want) {
+      const has = (r: FRole) => mols.filter((x) => x.role === r).length;
+      if (has('reactant') < want[0] || has('product') < want[1] || has('agent') < want[2]) return null;
     }
   } else {
     const counts = rxnV2000Counts(lines[head + 4] ?? '');
@@ -1251,12 +1265,16 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         if (mrv && queryType) { f.order = 1; f.query = true; }
         if (convention === 'cxn:coord') f.dative = true;
         const st = b ? kids(b, 'bondStereo')[0] : undefined;
-        const sv = (st?.textContent ?? '').trim() || st?.getAttribute('convention') || '';
-        if (f.order === 1 && sv === 'W') f.stereo = 'wedge';
-        else if (f.order === 1 && sv === 'H') f.stereo = 'hash';
-        else if (f.order === 1 && (sv === 'S' || st?.getAttribute('convention') === 'MDL' && st.getAttribute('conventionValue') === '4')) f.stereo = 'wavy';
+        // (the mark as text, W or H, or as a dictRef, cml:W or cml:H, as the CML schema has it; or as
+        // MDL convention values, BIOVIA CTfile Formats' bond stereo: 1 wedge, 6 hash, 4 either, as
+        // RDKit's Marvin reader reads them)
+        const sv = (st?.textContent ?? '').trim() || (st?.getAttribute('dictRef') ?? '').replace(/^cml:/, '') || st?.getAttribute('convention') || '';
+        const mdl = st?.getAttribute('convention') === 'MDL' ? st.getAttribute('conventionValue')?.trim() : undefined;
+        if (f.order === 1 && (sv === 'W' || mdl === '1')) f.stereo = 'wedge';
+        else if (f.order === 1 && (sv === 'H' || mdl === '6')) f.stereo = 'hash';
+        else if (f.order === 1 && (sv === 'S' || mdl === '4')) f.stereo = 'wavy';
         // (a crossed (either) double bond: MDL conventionValue 3, as Marvin writes it; coordinators #1078)
-        else if (f.order === 2 && st?.getAttribute('convention') === 'MDL' && st.getAttribute('conventionValue') === '3') f.stereo = 'wavy';
+        else if (f.order === 2 && mdl === '3') f.stereo = 'wavy';
         bonds.push(f);
       }
     }
@@ -1321,11 +1339,31 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const fits = child.atoms.length <= MAX_LABEL_ATOMS * 4;
     const childIds0 = fits ? (read.indices ??= child.atoms.map((_, k) => k)) : [];
     const ownExt = labelValence(crossing);
-    if (fits && ownExt !== ext && !(reading && sameAsLabel(placeholder.sym, reading, child, childIds0, ext, crossing.length ? head : undefined, child.bonds))) {
+    // (whether the group is the label read as `rd`, each reading compared once; null: not this label.
+    // A group whose head atom has an isotope or radical the label's text doesn't say, a 13CO2, is
+    // matched without them and the label given them, as contract does for a molfile's group)
+    const hd = crossing.length ? head : undefined;
+    const matched = (rd: MiniGraph, e: number): Pick<FAtom, 'iso' | 'rad'> | null => {
+      if (sameAsLabel(placeholder.sym, rd, child, childIds0, e, hd, child.bonds)) return {};
+      const k = hd ?? 0, was = child.atoms[k];
+      if (!was || !(was.iso || was.rad) || rd.atoms[0]?.iso) return null;
+      const bare: FAtom = { ...was };
+      delete bare.iso;
+      delete bare.rad;
+      child.atoms[k] = bare;
+      let same = false;
+      try { same = sameAsLabel(placeholder.sym, rd, child, childIds0, e, hd, child.bonds); } finally { child.atoms[k] = was; }
+      return same ? { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) } : null;
+    };
+    let carried = fits && reading ? matched(reading, ext) : null;
+    if (fits && ownExt !== ext && !carried) {
       const own = labelAsWritten(placeholder.sym, ownExt, outside, true);
-      if (own && sameAsLabel(placeholder.sym, own, child, childIds0, ownExt, crossing.length ? head : undefined, child.bonds)) { ext = ownExt; reading = own; }
+      const c = own ? matched(own, ownExt) : null;
+      if (own && c) { ext = ownExt; reading = own; carried = c; }
     }
-    if (fits && reading && !child.leftOut && sameAsLabel(placeholder.sym, reading, child, childIds0, ext, crossing.length ? head : undefined, child.bonds)) {
+    if (reading && carried && !child.leftOut) {
+      if (carried.iso && !placeholder.iso) placeholder.iso = carried.iso;
+      if (carried.rad && !placeholder.rad) placeholder.rad = carried.rad;
       // The label keeps the group's charge, less the charge already in its text.
       const net = child.atoms.reduce((t, a) => t + (a.charge ?? 0), 0);
       const own = reading.atoms.reduce((t, a) => t + a.charge, 0);
@@ -1423,8 +1461,12 @@ function arrayRows(arr: Element): Record<string, string>[] {
   return rows;
 }
 
-/** MRV text with its formatting codes ({fg=#000000,font=Helvetica}) taken out. */
-const mrvText = (s: string) => s.replace(/\{[^}]*\}/g, '').replace(/\r\n?/g, '\n').trim();
+/**
+ * MRV text with its formatting codes ({fg=#000000,font=Helvetica}, {D font=SansSerif,size=18})
+ * taken out: braces holding a setting (a = sign) or starting with Marvin's D, so braces that are
+ * the text's own (13C{1H} NMR, written as it is by writeMrvFile) are kept.
+ */
+const mrvText = (s: string) => s.replace(/\{(?:D\b[^}]*|[^}]*=[^}]*)?\}/g, '').replace(/\r\n?/g, '\n').trim();
 
 /** A Marvin document (MRV) as a scene. */
 export function readMrv(text: string): FScene | null {
@@ -2504,8 +2546,10 @@ const multicentreNote = (n: number) => (n ? ['hapto (η) and variable attachment
  * Hapto and variable attachment bonds are kept (as molfile multicentre bonds) only with
  * `multicentres`; otherwise left out (a hapto complex then in the engine's ionic form) and counted in `multicentreLeft`.
  */
-export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; numberedLeft: number; numberedLeftInStep: number } {
+export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: boolean } = {}): { scene: FScene; unknown: string[]; step: boolean; stepArrow?: number; multicentreLeft: number; quadrupleLeft: number; ionicLeft: number; partialLeft: number; ionicLeftInStep: number; partialLeftInStep: number; numberedLeft: number; numberedLeftInStep: number } {
   let multicentreLeft = 0, quadrupleLeft = 0, ionicLeft = 0, partialLeft = 0;
+  // (those of the first step's structures apart, for an RXN file, which holds only them)
+  let ionicLeftInStep = 0, partialLeftInStep = 0;
   // (each group left undrawn once, by its labelled bracket, however many structures it is round;
   // and those of the first step's structures apart, for an RXN file, which holds only them;
   // outside review of #1285)
@@ -2583,6 +2627,7 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
     quadrupleLeft += ex.quadrupleAsSingle ?? 0;
     ionicLeft += ex.ionicLeft ?? 0;
     partialLeft += ex.partialLeft ?? 0;
+    if (roleOf.has(it.ref)) { ionicLeftInStep += ex.ionicLeft ?? 0; partialLeftInStep += ex.partialLeft ?? 0; }
     const mol = readMolfile(ex.molblock, { keepSup: true });
     if (!mol || !mol.atoms.length) continue;
     const role = roleOf.get(it.ref);
@@ -2604,6 +2649,15 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
     scene.arrows.push({ x1: r.tail.x / L, y1: -r.tail.y / L, x2: r.head.x / L, y2: -r.head.y / L,
       kind: r.shaftSpacing ? 'retro' : r.equilibrium ? 'equilibrium' : r.tailStyle === 'full' ? 'resonance' : 'synthesis' });
   }
+  // (with `textSpecies`, for an SD file, which holds structures only: text read as chemistry
+  // outside the first step a structure too, as it is in the step and as Save As MOL has it)
+  if (o.textSpecies) {
+    for (const it of items) {
+      if (it.caption === undefined || it.plus || used.has(it.caption)) continue;
+      const mol = textMol(it.caption);
+      if (mol) { scene.mols.push(mol); used.add(it.caption); }
+    }
+  }
   for (const it of items) {
     if (it.caption === undefined || used.has(it.caption)) continue;
     const c = doc.captions.get(it.caption)!;
@@ -2612,7 +2666,7 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean } = {}): { scen
     else scene.texts.push({ x: cx, y: cy, text: plainText(c.runs).trim() });
   }
   if (grown.length) moveClearOfGrown(scene, grown);
-  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size };
+  return { scene, unknown: [...unknown], step: !!step, ...(stepArrow !== undefined ? { stepArrow } : {}), multicentreLeft, quadrupleLeft, ionicLeft, partialLeft, ionicLeftInStep, partialLeftInStep, numberedLeft: numberedSeen.size, numberedLeftInStep: numberedInStep.size };
 }
 
 /** The box round these points (file units), or null for none. */
@@ -2812,7 +2866,7 @@ export function writeMolFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
 
 /** A drawing as an SD file: each structure a record of its own (a record V2000 can't hold written as V3000). */
 export function writeSdfFile(doc: Doc, o: CtabOptions = {}): WrittenChem {
-  const { scene, unknown, quadrupleLeft, ...left } = docToScene(doc, { multicentres: true });
+  const { scene, unknown, quadrupleLeft, ...left } = docToScene(doc, { multicentres: true, textSpecies: true });
   const recs = scene.mols.map((m, i) => molblockOf([m], m.name ?? `Structure ${i + 1}`, o.v3000));
   const because = [...new Set(recs.map((r) => r.because).filter((b): b is string => !!b))].join('; ');
   return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...numberedLeftNote(left.numberedLeft)] };
@@ -2838,10 +2892,10 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
     const block = (tag: string, ms: FMol[]) => ms.length ? [`M  V30 BEGIN ${tag}`, ...ms.flatMap((m) => v3000Ctab(...ctabOf([m]))), `M  V30 END ${tag}`] : [];
     const text = [`$RXN V3000`, name, RXN_PROGRAM_LINE, '', `M  V30 COUNTS ${r.length} ${p.length}${a.length ? ` ${a.length}` : ''}`,
       ...block('REACTANT', r), ...block('PRODUCT', p), ...block('AGENT', a), 'M  END', ''].join('\n');
-    return { text, unknown, notes: [...v3000Note(because ?? (r.length > 999 || p.length > 999 || a.length > 999 ? 'more than 999 molecules in one part of a reaction' : null)), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...numberedLeftNote(left.numberedLeftInStep)] };
+    return { text, unknown, notes: [...v3000Note(because ?? (r.length > 999 || p.length > 999 || a.length > 999 ? 'more than 999 molecules in one part of a reaction' : null)), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote({ ionicLeft: left.ionicLeftInStep, partialLeft: left.partialLeftInStep }), ...numberedLeftNote(left.numberedLeftInStep)] };
   }
   const text = `$RXN\n${name}\n${RXN_PROGRAM_LINE}\n\n${i3(r.length)}${i3(p.length)}${a.length ? i3(a.length) : ''}\n` + [...r, ...p, ...a].map((m) => '$MOL\n' + molblockOf([m], m.name ?? '').text).join('');
-  const notes = [...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...numberedLeftNote(left.numberedLeftInStep)];
+  const notes = [...quadrupleNote(quadrupleLeft), ...ionicPartialNote({ ionicLeft: left.ionicLeftInStep, partialLeft: left.partialLeftInStep }), ...numberedLeftNote(left.numberedLeftInStep)];
   return { text, unknown, ...(notes.length ? { notes } : {}) };
 }
 
@@ -3109,12 +3163,17 @@ export function writeChemDoodleJson(doc: Doc): WrittenChem & { leftOut: number }
   const got = docToScene(doc);
   const scene = scaled(got.scene, 20, true);
   const j = {
-    m: scene.mols.map((m) => ({
+    m: scene.mols.map((m) => {
+      // (the bonds by atom, worked out once for the structure and only when a crossed double bond asks)
+      let byAtom: Map<number, number[]> | null = null;
+      const ringIndex = (x: FMol) => (byAtom ??= bondsByAtom(x.bonds));
+      return {
       // (h: hydrogens the drawing states, ChemDoodle's implicit hydrogen count override)
       a: m.atoms.map((a) => ({ x: +fx(a.x, 3), y: +fx(a.y, 3), ...(a.sym !== 'C' ? { l: a.sym } : {}), ...(a.charge ? { c: a.charge } : {}), ...(a.iso ? { m: a.iso } : {}), ...(a.rad === 2 ? { r: 1 } : a.rad ? { r: 2 } : {}), ...(a.hCount !== undefined ? { h: a.hCount } : {}) })),
       // (a crossed double bond in a ring of up to seven atoms is cis: written plain, as in ctabOf)
-      b: m.bonds.map((b, k) => ({ b: b.a, e: b.b, ...(b.dative ? { o: 0 } : b.order !== 1 ? { o: b.order } : {}), ...(b.stereo && !(b.stereo === 'wavy' && b.order === 2 && inSmallRing(m, k, bondsByAtom(m.bonds))) ? { s: b.stereo === 'wedge' ? 'protruding' : b.stereo === 'hash' ? 'recessed' : 'ambiguous' } : {}) })),
-    })),
+      b: m.bonds.map((b, k) => ({ b: b.a, e: b.b, ...(b.dative ? { o: 0 } : b.order !== 1 ? { o: b.order } : {}), ...(b.stereo && !(b.stereo === 'wavy' && b.order === 2 && inSmallRing(m, k, ringIndex(m))) ? { s: b.stereo === 'wedge' ? 'protruding' : b.stereo === 'hash' ? 'recessed' : 'ambiguous' } : {}) })),
+      };
+    }),
     ...(scene.arrows.length ? { s: scene.arrows.map((r) => ({ t: 'Line', x1: +fx(r.x1, 3), y1: +fx(r.y1, 3), x2: +fx(r.x2, 3), y2: +fx(r.y2, 3), a: r.kind === 'retro' ? 'retrosynthetic' : r.kind === 'equilibrium' ? 'equilibrium' : r.kind === 'resonance' ? 'resonance' : 'synthetic' })) } : {}),
   };
   const maps = scene.mols.some((m) => m.atoms.some((a) => a.map));

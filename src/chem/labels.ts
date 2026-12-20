@@ -2712,9 +2712,18 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     b.seq(items);
     r.g = b.finish();
     if (r.g) { joinStereoRefs(r.g); r.over = b.overValent(charge); r.pos = b.pos; r.written = b.written(); }
+    // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a
+    // dative bond: N≡N and O=O, as the species are, not the N–N or O–O chain a count is read as,
+    // which the valence rule fills with hydrogens to hydrazine or hydrogen peroxide)
+    const lone = items.length === 1 && 'tok' in items[0] ? items[0].tok : null;
+    const order = lone && ext === 0 && lone.kind === 'el' && lone.count === 2 && !lone.charge ? DIATOMIC_ORDER[lone.text] : undefined;
+    if (order && r.g?.atoms.length === 2 && r.g.bonds.length === 1) r.g = { ...r.g, bonds: [{ ...r.g.bonds[0], order }] };
   }
   return r;
 }
+
+/** The bond of a homonuclear diatomic molecule a label of two atoms of the element is (N2, O2). */
+const DIATOMIC_ORDER: Record<string, number> = { N: 3, O: 2 };
 
 /**
  * A group with stereo marks inside a label names the bond it joins by 'ext' (MiniAtom.chiral and

@@ -695,8 +695,17 @@ export function haptoJoins(doc: Doc, ex: Pick<MolExport, 'map'>): [number, numbe
 
 /** Group 13 elements (B, Al, Ga, In, Tl), which the chemistry engine gives no fourth bond as a dative one. */
 const ATE = new Set([5, 13, 31, 49, 81]);
-/** An atom's element, a labelled metal's (LnTi, Me2Al) by the metal its label starts with. */
-const metalZ = (a: { z: number; label?: string | null }): number => (a.label ? leadingMetal(a.label) ?? a.z : a.z);
+/**
+ * An atom's element, a labelled metal's by the metal its label starts with (LnTi, AlMe2) or, for a
+ * label written with the metal last (Me2Al), by the metal it is bonded by, as isMetalAtom reads it.
+ */
+const metalZ = (a: { z: number; label?: string | null }): number => {
+  if (!a.label) return a.z;
+  const lead = leadingMetal(a.label);
+  if (lead !== null) return lead;
+  const head = NICKNAMES[a.label] ? undefined : labelGraph(a.label, 1)?.atoms[0];
+  return head && !head.dummy && isMetal(head.z) ? head.z : a.z;
+};
 
 /**
  * Which double bonds of a label's or text box's atoms are written "cis or trans" (3): a chain
@@ -1142,8 +1151,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const other = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
     // (a labelled acceptor that starts with its metal, AlMe2 or GaCl2, by that metal, whatever its
     // atom's own element (a label read from a file sits on a carbon): an ate complex the same as the
-    // metal drawn unlabelled; coordinators #1184, from #1173. A label with the metal last, Me2Al, is
-    // not read as a metal at all here (isMetalAtom), a separate follow-up)
+    // metal drawn unlabelled; coordinators #1184, from #1173; and one with the metal last, Me2Al, by
+    // the metal it is bonded by, coordinators #1289)
     const ate = (b: Bond) => ATE.has(metalZ(other(b)));
     const given = (b: Bond) => took.get(other(b).id) ?? 0;
     const order = [...mb].sort((x, y) => Number(ate(x)) - Number(ate(y)) || y.order - x.order || given(y) - given(x) || metalZ(other(x)) - metalZ(other(y)));
@@ -1584,8 +1593,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // structure's beside an Abs one. `drawing`: the whole drawing when `doc` is a copy of one
   // structure, so the groups drawn on other structures are counted; review of #1285)
   const drawing = opts.drawing ?? doc;
-  let acrossMemo: { rank: { and: Map<number, number>; or: Map<number, number> }; top: { and: number; or: number } } | undefined;
-  const across = (!files || opts.groupsAcross) && (files || opts.enhanced) ? () => (acrossMemo ??= (() => {
+  let acrossMemo: AcrossRanks | undefined;
+  // (kept for the drawing as it stands and the flag owners given, so a file of many species written
+  // one at a time, an SD or RXN file's, works them out once, not again for each species)
+  const across = (!files || opts.groupsAcross) && (files || opts.enhanced) ? () => (acrossMemo ??= acrossOf(drawing, opts.flagOwners) ?? keepAcross(drawing, opts.flagOwners, (() => {
     const owners = opts.flagOwners ?? flagOwners(drawing);
     const used = usedStereoGroups(drawing);
     // (no spread into Math.max: a drawing of very many groups would overflow the stack)
@@ -1599,7 +1610,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (type) rank[type].set(k, base[type] + rank[type].size + 1);
     }
     return { rank, top: { and: base.and + rank.and.size, or: base.or + rank.or.size } };
-  })()) : null;
+  })())) : null;
   const unflagged = (k: number) => map[k] >= 0 && !flagOf.has(map[k]) && !atoms[k].enh;
   const mixedAbs = files && hasAbs && bonds.some((b) => (b.stereo === 1 || b.stereo === 6) && unflagged(b.a)) ? 'structures with and without an Abs chiral flag' : null;
   // (and/or groups asked for the engine, for a SMILES that keeps them: V3000 collections)
@@ -1784,6 +1795,20 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
   const turn = Math.atan2(away.y, away.x) - Math.atan2(pos[0].y - pos[n].y, pos[0].x - pos[n].x);
   const c = Math.cos(turn), s = Math.sin(turn);
   return pos.slice(0, n).map((p) => { const dx = p.x - pos[0].x, dy = p.y - pos[0].y; return { x: x0 + dx * c - dy * s, y: y0 + dx * s + dy * c }; });
+}
+
+/** The and/or group numbers of a drawing's Rac and Rel flagged structures, numbered across it (toMolfile). */
+type AcrossRanks = { rank: { and: Map<number, number>; or: Map<number, number> }; top: { and: number; or: number } };
+// (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)
+const acrossKept = new WeakMap<Doc, { version: number; restores: number; owners: unknown; ranks: AcrossRanks }>();
+/** The ranks kept for this drawing, unchanged since, and these flag owners (the same object), if any. */
+function acrossOf(drawing: Doc, owners: unknown): AcrossRanks | undefined {
+  const k = acrossKept.get(drawing);
+  return k && owners !== undefined && k.version === drawing.version && k.restores === drawing.restores && k.owners === owners ? k.ranks : undefined;
+}
+function keepAcross(drawing: Doc, owners: unknown, ranks: AcrossRanks): AcrossRanks {
+  if (owners !== undefined) acrossKept.set(drawing, { version: drawing.version, restores: drawing.restores, owners, ranks });
+  return ranks;
 }
 
 /** A fiftieth of a bond: a stereocentre's bond shorter in the page, or its bonds nearer a line, can't be read at all. */
