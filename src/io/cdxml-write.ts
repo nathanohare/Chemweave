@@ -54,6 +54,7 @@ import { isMapNumber } from '../render/atom-marks';
 import { minOf, maxOf } from './min-max';
 import { withoutBook } from '../sheet/chart-box';
 import { ROLE_LISTS } from '../chem/gone-atoms';
+import { fragAtoms } from './kept-refs';
 
 /**
  * The drawing's map-number look as the page tag's JSON: saved when the drawing has a look of its
@@ -3432,11 +3433,15 @@ class CdxmlWriter {
     if (!added.length) return;
     const ided = this.idedFinder();
     const idOf = (key: string): string | null => {
-      const frag = key.startsWith('frag:');
-      const k = frag ? key.slice(5) : key;
+      // (a structure: the fragment written for any of its atoms still here)
+      const atoms = fragAtoms(key);
+      if (atoms) {
+        for (const a of atoms) { const f = this.fragOfAtom.get(a); if (f) return f.getAttribute('id'); }
+        return null;
+      }
+      const k = key;
       const kind = k[0] as Kind, id = Number(k.slice(1));
       if (!Number.isInteger(id)) return null;
-      if (frag) return kind === 'a' ? this.fragOfAtom.get(id)?.getAttribute('id') ?? null : null;
       if (kind === 'a') return this.doc.atoms.has(id) ? this.nodeId(id) : null;
       if (kind === 'b') return this.bondEls.get(id)?.getAttribute('id') ?? null;
       if (kind !== 'c' && kind !== 'r' && kind !== 's') return null;

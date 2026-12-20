@@ -197,16 +197,26 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
 /// that makes a rename fail (access denied, or a sharing or lock violation). Such a failure is
 /// tried again for about a second, as Chem SI Assistant does; any other failure is given at once.
 pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_retrying_unless(from, to, || false).unwrap_or(Ok(()))
+}
+
+/// `rename_retrying`, asking `stopped` before each try: None, with nothing renamed, once it says
+/// so. A save stopped (Don't Save) while another program held the file is then never put in place
+/// by a later try, up to a second after the stop.
+pub(crate) fn rename_retrying_unless(from: &Path, to: &Path, stopped: impl Fn() -> bool) -> Option<std::io::Result<()>> {
     const ATTEMPTS: u32 = 10;
     let mut attempt = 1;
     loop {
+        if stopped() {
+            return None;
+        }
         match std::fs::rename(from, to) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Some(Ok(())),
             Err(e) if attempt < ATTEMPTS && held_for_a_moment(&e) => {
                 attempt += 1;
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
-            Err(e) => return Err(e),
+            Err(e) => return Some(Err(e)),
         }
     }
 }
@@ -481,6 +491,24 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_retrying_unless_stops_before_renaming() {
+        let root = std::env::temp_dir().join(format!("ci-rename-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (from, to) = (root.join("a.tmp"), root.join("a.chemsi"));
+        std::fs::write(&from, "new").unwrap();
+        std::fs::write(&to, "old").unwrap();
+        // stopped: nothing is put in place
+        assert!(rename_retrying_unless(&from, &to, || true).is_none());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "old");
+        assert!(from.exists());
+        // not stopped: renamed as rename_retrying does
+        assert!(matches!(rename_retrying_unless(&from, &to, || false), Some(Ok(()))));
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        assert!(!from.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn lists_wanted_files_and_skips_owner_files() {

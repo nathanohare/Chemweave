@@ -95,6 +95,9 @@ export class UpdateUI {
   }
 
   private offer(r: Release, channel: UpdateChannel = this.host.channel()): void {
+    // (an update being downloaded or installed keeps its card: another check meanwhile only shows it again,
+    // as a new card would leave the download's progress and any failure writing into one no longer shown)
+    if (this.busy && this.box?.isConnected) { this.box.hidden = !!this.news?.isConnected; return; }
     this.box?.remove();
     const box = document.createElement('div');
     box.className = 'update-box';

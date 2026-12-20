@@ -23,16 +23,21 @@ import { bondHapto } from './hapto';
  */
 export type TemplateAtom = [number, number, string, number?, string?, TemplateAtomMore?];
 /** An atom's isotope, radical, ring-fusion H mark (H-Dot or H-Dash) and enhanced stereo, kept in a template. */
-export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo }
+export interface TemplateAtomMore {
+  iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo;
+  /** A contracted label's group (Atom.group, SMILES), so the label means what it meant when saved, whatever the nickname table says then. */
+  grp?: string;
+}
 const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
 /** A template atom's extras as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
-function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo } {
+function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo; group?: string } {
   if (!m || typeof m !== 'object') return {};
-  const { iso, rad, hd, es } = m as TemplateAtomMore;
+  const { iso, rad, hd, es, grp } = m as TemplateAtomMore;
   const esOk = !!es && typeof es === 'object' && (es.type === 'abs' || ((es.type === 'and' || es.type === 'or') && (es.group === undefined || (Number.isInteger(es.group) && es.group > 0))));
   return {
     ...(Number.isInteger(iso) && iso! > 0 ? { isotope: iso } : {}), ...(RADICALS.includes(rad as never) ? { radical: rad } : {}),
     ...(hd === 'dot' || hd === 'dash' ? { hDot: hd } : {}),
+    ...(typeof grp === 'string' && grp ? { group: grp } : {}),
     ...(esOk ? { enhStereo: es!.type === 'abs' ? { type: 'abs' as const } : { type: es!.type, ...(es!.group !== undefined ? { group: es!.group } : {}) } } : {}),
   };
 }
@@ -191,6 +196,8 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
     const more: TemplateAtomMore = {
       ...(a.isotope ? { iso: a.isotope } : {}), ...(a.radical ? { rad: a.radical } : {}),
       ...(a.hDot ? { hd: a.hDot } : {}), ...(a.enhStereo ? { es: { ...a.enhStereo } } : {}),
+      // (a contracted label's own group: placed, the label is read as it was, not through the nickname table of the day)
+      ...(a.label && a.group ? { grp: a.group } : {}),
     };
     const has = Object.keys(more).length > 0;
     if (a.charge || a.label || has) t.push(a.charge);

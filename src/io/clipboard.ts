@@ -45,6 +45,7 @@ import { drawingInPng, drawingInSvg } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
+import { fragAtoms, fragRef } from './kept-refs';
 export { extractDrawing };
 import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
@@ -239,10 +240,15 @@ function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's',
   for (const k of src.kept) {
     const refs: Record<string, string> = {};
     for (const [tok, key] of Object.entries(k.refs)) {
-      const frag = key.startsWith('frag:');
-      const bare = frag ? key.slice(5) : key;
-      const to = ids[bare[0] as keyof typeof ids]?.get(Number(bare.slice(1)));
-      if (to !== undefined) refs[tok] = `${frag ? 'frag:' : ''}${bare[0]}${to}`;
+      // (a structure: by those of its atoms that were pasted)
+      const atoms = fragAtoms(key);
+      if (atoms) {
+        const to = atoms.map((a) => ids.a.get(a)).filter((a): a is number => a !== undefined);
+        if (to.length) refs[tok] = fragRef(to);
+        continue;
+      }
+      const to = ids[key[0] as keyof typeof ids]?.get(Number(key.slice(1)));
+      if (to !== undefined) refs[tok] = `${key[0]}${to}`;
     }
     if (Object.keys(k.refs).length && !Object.keys(refs).length) continue;
     add.push({ xml: k.xml, refs });

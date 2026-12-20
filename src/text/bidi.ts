@@ -83,7 +83,7 @@ export function dirChunks(text: string): [number, number, Exclude<Dir, 'N'> | nu
  * paragraph) are left to right; spaces and punctuation between two of one side take that side,
  * else the paragraph's.
  */
-function levelsOf(dirs: readonly (Dir | 'B' | null)[], rtl: boolean): number[] {
+function levelsOf(dirs: readonly (Dir | 'B' | null)[], rtl: boolean, chars?: readonly string[]): number[] {
   const n = dirs.length;
   const d: (Dir | 'B')[] = dirs.map((x) => x ?? 'N');
   // W7: digits after left-to-right letters (or the paragraph's start when it runs left to right) are L
@@ -93,6 +93,8 @@ function levelsOf(dirs: readonly (Dir | 'B' | null)[], rtl: boolean): number[] {
     else if (d[i] === 'B') strong = rtl ? 'R' : 'L';
     else if (d[i] === 'EN' && strong === 'L') d[i] = 'L';
   }
+  // N0: a pair of brackets takes one direction for both (given the characters: a line's pieces have none)
+  if (chars) pairedBrackets(d, chars, rtl);
   // N1 and N2: neutrals take their sides' direction where both agree (digits counting as right to left), else the paragraph's
   const side = (x: Dir | 'B'): 'L' | 'R' | null => (x === 'L' ? 'L' : x === 'R' || x === 'EN' ? 'R' : x === 'B' ? (rtl ? 'R' : 'L') : null);
   // (each neutral's nearest side before and after it, found in one pass each way: a long run of spaces or punctuation is
@@ -108,6 +110,62 @@ function levelsOf(dirs: readonly (Dir | 'B' | null)[], rtl: boolean): number[] {
   });
   // I1 and I2
   return res.map((x) => (rtl ? (x === 'R' ? 1 : 2) : (x === 'R' ? 1 : x === 'EN' ? 2 : 0)));
+}
+
+/** Bracket pairs (Bidi_Paired_Bracket in the Unicode Character Database's BidiBrackets.txt): opening, closing. */
+const BRACKETS: Record<string, string> = Object.fromEntries(['()', '[]', '{}', '⁅⁆', '⁽⁾', '₍₎', '〈〉', '⟨⟩', '〈〉', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝'].map((p) => [...p]));
+const CLOSING = new Map(Object.entries(BRACKETS).map(([a, b]) => [b, a]));
+
+/**
+ * Rule N0 of the Unicode Bidirectional Algorithm (UAX #9, 3.3.5, with the pairs found as BD16 finds
+ * them: at most 63 open at once), for one paragraph level: each pair of brackets is given one
+ * direction, the paragraph's when there is a letter of the paragraph's direction inside it, else the
+ * other one's when there is one inside it and the text before the pair runs that way too, else the
+ * paragraph's; a pair with no letter inside is left to the rules for spaces and punctuation. So
+ * "(abc)" among Hebrew comes out as one pair of brackets, not two closing ones.
+ */
+function pairedBrackets(d: (Dir | 'B')[], chars: readonly string[], rtl: boolean): void {
+  const pairs: [number, number][] = [], open: { ch: string; at: number }[] = [];
+  for (let i = 0; i < d.length; i++) {
+    if (d[i] === 'B') { open.length = 0; continue; }
+    if (d[i] !== 'N') continue;
+    const ch = chars[i];
+    if (BRACKETS[ch]) {
+      if (open.length === 63) break;
+      open.push({ ch, at: i });
+    } else {
+      const opener = CLOSING.get(ch);
+      if (!opener) continue;
+      for (let k = open.length - 1; k >= 0; k--) {
+        if (open[k].ch !== opener) continue;
+        pairs.push([open[k].at, i]);
+        open.length = k;
+        break;
+      }
+    }
+  }
+  pairs.sort((a, b) => a[0] - b[0]);
+  const e: 'L' | 'R' = rtl ? 'R' : 'L';
+  const strongOf = (x: Dir | 'B'): 'L' | 'R' | null => (x === 'L' ? 'L' : x === 'R' || x === 'EN' ? 'R' : null);
+  for (const [a, b] of pairs) {
+    let hasE = false, hasOther = false;
+    for (let k = a + 1; k < b && !hasE; k++) {
+      const s = strongOf(d[k]);
+      if (s === e) hasE = true; else if (s) hasOther = true;
+    }
+    let to: 'L' | 'R' | null = null;
+    if (hasE) to = e;
+    else if (hasOther) {
+      let before: 'L' | 'R' = e;
+      for (let k = a - 1; k >= 0; k--) {
+        if (d[k] === 'B') break;
+        const s = strongOf(d[k]);
+        if (s) { before = s; break; }
+      }
+      to = before;
+    }
+    if (to) d[a] = d[b] = to;
+  }
 }
 
 /**
@@ -268,7 +326,7 @@ export function visualText(text: string, widths: number[], rtl = false): { text:
   if (!rtl && !hasRtl(text)) return { text, widths };
   const shaped = shapeArabic([...text], widths);
   const chars = shaped.chars, ws = shaped.widths;
-  const levels = levelsOf(classes(chars), rtl);
+  const levels = levelsOf(classes(chars), rtl, chars);
   const order = marksAfterBase(byLevels(levels), chars, levels);
   return {
     text: order.map((i) => (levels[i] % 2 === 1 ? MIRROR[chars[i]] ?? chars[i] : chars[i])).join(''),

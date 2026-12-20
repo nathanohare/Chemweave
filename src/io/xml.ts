@@ -58,6 +58,14 @@ export function wellFormed(text: string): string {
 }
 
 /**
+ * An SVG picture as a data: address for an <img>. encodeURIComponent throws on a lone surrogate half
+ * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first.
+ */
+export function svgDataUrl(svg: string): string {
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wellFormed(svg));
+}
+
+/**
  * XML text without its DOCTYPE, internal subset included, so a file can neither fetch a DTD
  * nor declare entities that swell into a huge text. A DOCTYPE that can't be cut out cleanly
  * (so might still declare something) is refused. Each internal subset cut out is added to

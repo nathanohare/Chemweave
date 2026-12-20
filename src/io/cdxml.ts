@@ -1539,10 +1539,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           if (!/^\d+$/.test(tok) || refs[tok]) continue;
           const target = byId.get(tok);
           let key = target ? refOf().get(target) : undefined;
-          // a structure is named by its first atom ("frag:a10")
+          // a structure is named by its atoms ("frag:a10,a11,a12"): it is there while any of them is (holdsRef)
           if (!key && target?.nodeName === 'fragment') {
-            const n = kids(target).find((c) => c.nodeName === 'n' && refOf().has(c));
-            if (n) key = `frag:${refOf().get(n)}`;
+            const ns = kids(target).filter((c) => c.nodeName === 'n' && refOf().has(c)).map((c) => refOf().get(c)!).filter((k) => k[0] === 'a');
+            if (ns.length) key = `frag:${ns.join(',')}`;
           }
           if (key) refs[tok] = key;
         }

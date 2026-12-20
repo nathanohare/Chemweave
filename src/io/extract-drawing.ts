@@ -7,6 +7,7 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
+import { fragAtoms } from './kept-refs';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
@@ -99,10 +100,13 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
 
 /**
  * Whether a drawing has the thing a kept ChemDraw object's reference names (Doc.kept): "a12" an atom,
- * "b3" a bond, "c3" a caption, "r2" an arrow, "s4" a shape, "frag:a12" the structure named by its atom.
+ * "b3" a bond, "c3" a caption, "r2" an arrow, "s4" a shape, "frag:a12,a13" the structure named by its
+ * atoms, there while any of them is (one ion of a salt hidden or deleted leaves the structure).
  */
 export function holdsRef(d: Doc, ref: string): boolean {
-  const bare = ref.startsWith('frag:') ? ref.slice(5) : ref;
+  const atoms = fragAtoms(ref);
+  if (atoms) return atoms.some((a) => d.atoms.has(a));
+  const bare = ref;
   const id = Number(bare.slice(1));
   const m = ({ a: d.atoms, b: d.bonds, c: d.captions, r: d.arrows, s: d.shapes } as Record<string, Map<number, unknown>>)[bare[0]];
   return !!m?.has(id);

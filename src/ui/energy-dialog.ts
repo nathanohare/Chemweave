@@ -51,7 +51,8 @@ let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'yLabel'
 
 /** A cell of the table: what is typed, and what came from a Gaussian or ORCA file. */
 /** `key`: the species' own number while the window is open, so a structure looked up for it finds it again after the table changes. */
-interface Cell { key?: number; label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView }
+/** (`theory`: the level of theory of the file the energy was read from, while the window is open: for the caption and the mixed-theory note) */
+interface Cell { key?: number; label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView; theory?: string }
 
 /** Drawing a species' structure from the window: in the drawing area, from the clipboard, from a name or SMILES, and a small picture of one. */
 export interface EnergyStructureHooks {
@@ -800,6 +801,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           const cell: Cell = { label: n.label, ...(n.rich ? { rich: n.rich } : {}), g: gi?.value ?? '' };
           if (was?.geom) cell.geom = was.geom;
           if (was?.ehs) cell.ehs = was.ehs;
+          if (was?.theory) cell.theory = was.theory;
           if (was?.flat) cell.flat = was.flat;
           if (was?.drawn) cell.drawn = was.drawn;
           if (was?.view) cell.view = was.view;
@@ -2302,6 +2304,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     });
 
     const files = $<HTMLInputElement>('input[name=qm]');
+    /** What the last import put in the Level of theory field (null when none has); compared with the field, so one typed in since is kept. */
+    let autoTheory: string | null = null;
     form.querySelector('[data-act=import]')!.addEventListener('click', () => files.click());
     files.addEventListener('change', async () => {
       const list = reactionOrder([...(files.files ?? [])]);
@@ -2328,6 +2332,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         label: speciesName(r), g: '', eh: pick.kind === 'free' ? r.free! : r.scf!,
         ehs: { ...(r.free !== null ? { G: r.free } : {}), ...(r.enthalpy !== null ? { H: r.enthalpy } : {}), ...(r.scf !== null ? { E: r.scf } : {}) },
         ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })) } : {}),
+        ...(r.theory ? { theory: r.theory } : {}),
       });
       const fresh = !editing && paths.length === 1;
       // (as they were, to go back to when the files can't be put beside what is there)
@@ -2361,9 +2366,18 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       relative();
       draw();
       const missing = got.filter((r) => r.missing);
-      const theory = missing.some((r) => !r.theory) ? '' : (got.find((r) => r.theory)?.theory ?? '');
+      // (of every energy now read from a file, on every pathway: not only this batch's, and not a pathway's
+      // files that these replaced)
+      const theories = new Set([...got.map((r) => r.theory), ...rows.flatMap((r) => r.map((c) => (c?.ehs && c.eh !== undefined ? c.theory : undefined)))].filter(Boolean));
+      const theory = missing.some((r) => !r.theory) ? '' : theories.size > 1 ? (got.find((r) => r.theory)?.theory ?? '') : ([...theories][0] ?? '');
       const t = $<HTMLInputElement>('input[name=theory]');
-      if (!t.value.trim() && theory) t.value = theory + (kind === 'E' ? ' (electronic energies)' : '');
+      // (filled when empty, or when it still holds what an earlier import put there, so a pathway replaced by other
+      // files doesn't keep the old level of theory in the caption; one typed by hand is kept. Files with
+      // different levels of theory leave an earlier import's alone: the note below says they differ)
+      const auto = theory ? theory + (kind === 'E' ? ' (electronic energies)' : '') : '';
+      const ownWas = autoTheory !== null && t.value === autoTheory;
+      if (!t.value.trim() && auto) { t.value = auto; autoTheory = auto; }
+      else if (ownWas && theories.size <= 1) { t.value = auto; autoTheory = auto || null; }
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;
@@ -2374,7 +2388,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const noFreqJob = noFree.length > 0 || !got.some((r) => r.free === null);
       const ts = got.filter((r) => r.imaginary === 1).length;
       const odd = got.filter((r) => (r.imaginary ?? 0) > 1).map((r) => r.name);
-      const theories = new Set(got.map((r) => r.theory).filter(Boolean));
       note.textContent = [
         `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies${!noFreqJob ? '' : ` (no frequency job${noFree.length && noFree.every(isExcitedEnergy) ? ' on the excited state' : ''} in every file${fresh ? '' : ' of every pathway'})`}`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
         ts ? `${ts} transition state${ts > 1 ? 's' : ''} (one imaginary frequency) marked ‡.` : '',
