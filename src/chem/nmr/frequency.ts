@@ -137,8 +137,10 @@ const OUTSIDE_REFERENCE_WORDS: ReadonlySet<string> = new Set(['external', 'ext',
  *  flame-sealed capillary", "CDCl3 inside an NMR capillary", "C6D6 as capillary". */
 const CAPILLARY_LINK: ReadonlySet<string> = new Set(['in', 'as', 'inside', 'within']);
 /** A reference compound named without digits, as a word before "capillary" (with its opening bracket): "TMS", "(TMS",
- *  "DSS", "TSP", "tetramethylsilane". */
-const REFERENCE_COMPOUND = /^[([]?(?:TMS|DSS|TSP|TMSP|tetramethylsilane)$/i;
+ *  "tetramethylsilane", "hexamethyldisiloxane", "ferrocene", or any abbreviation in capitals but "NMR" ("TMS", "DSS",
+ *  "TSP", "HMDSO", "DMSO"),
+ *  so the walk back stops at the capillary's own compound (outside review of PR #1290). */
+const REFERENCE_COMPOUND = /^[([]?(?:[Tt]etramethylsilane|[Hh]examethyldisiloxane|[Ff]errocene|tms|dss|tsp|tmsp|(?!NMR$)[A-Z]{2,6})$/;
 /** Where a part of a header turns to a reference (REFERENCE_WORDS, or only OUTSIDE_REFERENCE_WORDS with `outside`): the
  *  place of the first such word, or, for "capillary", of the solvent before it ("CDCl3 capillary", "CDCl3 (capillary)",
  *  "CDCl3 / capillary"): the word before it, or, when a linking word stands in the few words before it, the word before
@@ -181,8 +183,18 @@ export function referenceAt(part: string, outside = false): number {
  *  CDCl3" → "" (`outside`: only at a reference kept outside the sample, referenceAt). The spaces, brackets and signs left
  *  before the cut are trimmed by a walk back, so a long run of them is read in linear time (outside review of PR #1282). */
 export function withoutReference(part: string, outside = false): string {
-  const at = referenceAt(part, outside);
+  let at = referenceAt(part, outside);
   if (at < 0) return part;
+  // (a cut inside a bracket the part opens is a cut at that bracket, when text stands before it: "acetone-d6 (TMS ref.)"
+  // is "acetone-d6", never "acetone-d6 (TMS"; a bracket around the whole part, "(CDCl3 ref. TMS)", loses only its "(")
+  const open: number[] = [];
+  for (let i = 0; i < at; i++) { if (OPENS(part[i])) open.push(i); else if (CLOSES(part[i])) open.pop(); }
+  let from = 0;
+  if (open.length) {
+    const o = open[0];
+    if (part.slice(0, o).trim()) at = o;
+    else from = o + 1;
+  }
   let end = at;
   // (and a linking word left before the cut, "acetone with CDCl3 capillary" is "acetone": each step takes off one word
   // or a run of signs, so the walk is linear; outside review of PR #1290)
@@ -193,17 +205,27 @@ export function withoutReference(part: string, outside = false): string {
     if (!link) break;
     end -= link[1].length;
   }
-  return part.slice(0, end);
+  return part.slice(from, Math.max(from, end));
 }
 const OPENS = (ch: string) => ch === '(' || ch === '[';
 const CLOSES = (ch: string) => ch === ')' || ch === ']';
+const NO_UNCLOSED: ReadonlySet<number> = new Set<number>();
+/** The places of the brackets that no close matches, "(" only, or "(" and "[" too (`square`): no brackets. The shared
+ *  empty set when there are none, so a cached reading holds no set of its own. In one pass. */
+function unclosedOpens(text: string, square: boolean): ReadonlySet<number> {
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(' || (square && ch === '[')) open.push(i);
+    else if (ch === ')' || (square && ch === ']')) open.pop();
+  }
+  return open.length ? new Set(open) : NO_UNCLOSED;
+}
 /** The parts of a header, split at its commas and semicolons outside round or square brackets: "acetone, external
  *  reference (TMS, CDCl3)" is two parts, not three, so a reference's bracket stays with its reference word. A bracket that
  *  is never closed is no bracket. In one pass (outside review of PR #1282). */
 export function headerParts(text: string): string[] {
-  const open: number[] = [];
-  for (let i = 0; i < text.length; i++) { if (OPENS(text[i])) open.push(i); else if (CLOSES(text[i])) open.pop(); }
-  const unclosed = new Set(open);
+  const unclosed = unclosedOpens(text, true);
   const out: string[] = [];
   let depth = 0, from = 0;
   for (let i = 0; i < text.length; i++) {
@@ -388,14 +410,9 @@ function scanOnce(text: string): Scanned {
     while (j < text.length && j - from < 4 && /\s/.test(text[j])) j++;
     if (text[j] === ':') from = j + 1;
   }
-  // (the "(" that no ")" closes: not a bracket)
-  const unclosed = new Set<number>();
-  const open: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '(') open.push(i);
-    else if (text[i] === ')') open.pop();
-  }
-  for (const i of open) unclosed.add(i);
+  // (the "(" that no ")" closes: not a bracket; one shared empty set when every bracket is closed, as nearly always, so
+  // the cached scans hold no set of their own; outside review of PR #1282)
+  const unclosed = unclosedOpens(text, false);
   let depth = 0;
   for (let i = 0; i < from; i++) { if (text[i] === '(' && !unclosed.has(i)) depth++; else if (text[i] === ')') depth = Math.max(0, depth - 1); }
   const out: Scanned = { end: -1, shift: -1, delta: -1, afterDelta: -1, weak: -1, lastNumber: -1, unclosed };

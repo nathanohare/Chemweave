@@ -318,7 +318,8 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   if (named) return named;
   // (then the compound's one NMR report of another nucleus, before a name read as any NMR spectrum's: "2h.pdf" of compound 2h is its own)
   if (c) {
-    const found = [...new Set((fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();
+    // (a decoupled nucleus, "29Si{1H}" or "13C{1H}", is its own isotope, "29Si", "13C"; outside review of PR #1282)
+    const found = [...new Set((fieldKeys(c).includes('nmr') ? listValue(c, 'nmr') : []).map((r) => (r && typeof r === 'object' ? String((r as Json).nucleus ?? '').trim().replace(/\s{0,3}\{[^}]{0,20}\}$/, '') : '')))].filter((n) => n && !own.has(n) && isNucleus(n)).sort();
     if (found.length === 1) return found[0];
   }
   return nucleiInFileName(file, { lenient: true }).find((n) => !own.has(n)) ?? null;
