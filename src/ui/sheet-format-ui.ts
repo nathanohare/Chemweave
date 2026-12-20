@@ -8,7 +8,7 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Cell, Sheet } from '../sheet/workbook';
-import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
+import { cellHoldsContent } from '../sheet/cell-holds';
 import { tableNames } from '../sheet/query-sheet';
 import { Range, parseRange, rangeName, rangesOverlap, keyOf, rowOf, colOf, inRange, MAX_ROWS, MAX_COLS, SHIFT_OFF_SHEET } from '../sheet/refs';
 import {

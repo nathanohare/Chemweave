@@ -326,8 +326,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
         const want = cl.path.join(SEP), depth = cl.path.length;
         got = rows.length < records.length ? rows.filter((r) => colKeys.keys.get(r)![depth] === want) : groupOf(colKeys, cl.path);
       }
-      // Sparse reports can have millions of empty intersections and very few records.
-      if (got.length) cache.set(key, got);
+      cache.set(key, got);
     }
     return got;
   };

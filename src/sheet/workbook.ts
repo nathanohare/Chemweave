@@ -275,7 +275,9 @@ export interface SortOptions {
 
 /** What the sheet needs from the chemistry engine. Answers that aren't ready are #BUSY!; `ready` is called when they are. */
 export interface ChemHost {
+  /** Waits until every question asked so far has its answer (for a workbook read only to take its values, as a query's source). */
   settled?(): Promise<void>;
+  /** Whether questions are still waiting for their answers. */
   readonly busy?: boolean;
   structure(s: Structure): MolProps | CellError;
   smiles(text: string): MolProps | CellError;
@@ -2356,11 +2358,23 @@ export class Sheet {
 
   // ---------------------------------------------------------------- sorting and filtering
 
-  /** Sorting keeps a line per record, its keys, and a copy of the cells and notes. */
-  sortProblem(r: Range, keys = 1, across = false): string | null {
-    const h = r.r2 - r.r1 + 1, w = r.c2 - r.c1 + 1;
-    const lines = across ? w : h;
-    return lines > 100000 || h * w > 1000000 || lines * keys > 1000000 ? 'This range is too large to sort. Select fewer rows or columns.' : null;
+  /**
+   * The lines (rows, or columns `across`) of a block that hold anything a sort reads or moves: a
+   * cell, a value (a spilled one, a property column's), a note, or a hidden line, in order. Null
+   * unless the block is far longer than what the sheet holds (a table formatted to the foot of the
+   * sheet with a few records in it): then each of its lines is read.
+   */
+  private sortLines(r: Range, across: boolean): number[] | null {
+    const first = across ? r.c1 : r.r1, last = across ? r.c2 : r.r2;
+    const hidden = across ? this.hiddenCols : this.hiddenRows;
+    if (last - first + 1 <= 4 * (this.cells.size + this.values.size + this.notes.size + hidden.size) + 1000) return null;
+    const held = new Set<number>();
+    const add = (k: number) => { const row = rowOf(k), col = colOf(k); if (inRange(r, row, col)) held.add(across ? col : row); };
+    for (const k of this.cells.keys()) add(k);
+    for (const k of this.values.keys()) add(k);
+    for (const k of this.notes.keys()) add(k);
+    for (const line of hidden.keys()) if (line >= first && line <= last) held.add(line);
+    return [...held].sort((a, b) => a - b);
   }
 
   /**
@@ -2370,9 +2384,12 @@ export class Sheet {
    */
   sort(r: Range, keys: SortKey[], opts: SortOptions = {}): void {
     const across = !!opts.byColumns;
-    if (this.sortProblem(r, keys.length, across)) return;
-    const lines: number[] = [];
-    for (let i = across ? r.c1 : r.r1; i <= (across ? r.c2 : r.r2); i++) lines.push(i);
+    const first = across ? r.c1 : r.r1;
+    // (a block far longer than what it holds sorts only the lines holding something: the empty
+    // ones would come last, in their order, and are left out of the work, not out of the result)
+    const sparse = this.sortLines(r, across);
+    const lines: number[] = sparse ?? [];
+    if (!sparse) for (let i = first; i <= (across ? r.c2 : r.r2); i++) lines.push(i);
     const keyValue = (line: number, at: number): Value => {
       const [row, col] = across ? [at, line] : [line, at];
       const c = this.cell(row, col);
@@ -2405,7 +2422,14 @@ export class Sheet {
       }
       return a.line - b.line;
     });
-    if (keyed.every((x, i) => x.line === lines[i])) return;
+    // where each line goes: in order from the top, except that with only the lines holding
+    // something, those whose keys are all empty go where they would among every empty line (after
+    // the lines with a key, in their order)
+    const isEmpty = (x: Value) => x === null || x === '';
+    const keyedLines = sparse ? keyed.filter((x) => !x.k.every(isEmpty)).map((x) => x.line).sort((a, b) => a - b) : [];
+    const before = (line: number) => { let lo = 0, hi = keyedLines.length; while (lo < hi) { const m = (lo + hi) >> 1; if (keyedLines[m] < line) lo = m + 1; else hi = m; } return lo; };
+    const dest = keyed.map((x, i) => (!sparse || i < keyedLines.length ? first + i : first + keyedLines.length + (x.line - first) - before(x.line)));
+    if (keyed.every((x, i) => x.line === dest[i])) return;
     const width = across ? r.r2 - r.r1 + 1 : r.c2 - r.c1 + 1;
     const at = (line: number, j: number): [number, number] => (across ? [r.r1 + j, line] : [line, r.c1 + j]);
     const blocks = keyed.map(({ line }) => {
@@ -2417,8 +2441,15 @@ export class Sheet {
     // rows (or columns) hidden by a filter or by hand stay hidden as they move
     const isHidden = (line: number) => (across ? this.hiddenCols.has(line) : this.hiddenRows.has(line));
     const hidden = keyed.map(({ line }) => isHidden(line));
+    // (with only the lines holding something, each is emptied first: one whose place no other line takes stays empty)
+    if (sparse) {
+      for (const { line } of blocks) {
+        if (isHidden(line)) { if (across) this.setColHidden(line, false); else this.setRowHidden(line, false); }
+        for (let j = 0; j < width; j++) { const [row, col] = at(line, j); if (this.cell(row, col)) this.setCell(row, col, undefined); if (this.noteAt(row, col)) this.setNote(row, col, undefined); }
+      }
+    }
     blocks.forEach(({ line: from, cells, notes }, i) => {
-      const to = lines[0] + i;
+      const to = dest[i];
       if (hidden[i] !== isHidden(to)) { if (across) this.setColHidden(to, hidden[i]); else this.setRowHidden(to, hidden[i]); }
       cells.forEach((c, j) => {
         const [row, col] = at(to, j);
@@ -2626,8 +2657,13 @@ const VOLATILE = new RegExp(`\\b(?:${VOLATILE_FUNCTIONS.join('|')})\\s*\\(`, 'i'
 const DYNAMIC_REF = /\b(?:INDIRECT|OFFSET)\s*\(/i;
 /** How many times formulas using INDIRECT or OFFSET are worked out again, to catch up with the cells they turned out to read. */
 const VOLATILE_PASSES = 4;
-/** Each pass can discover another spill dependency. Leave a final pass to read the last one. */
-const spillPasses = (nodes: number): number => Math.max(3, nodes + 1);
+/**
+ * How many times every cell is worked out at most while arrays spill into more or fewer cells:
+ * each time can find one more formula reading cells an array spills into (a chain of arrays, each
+ * spilling only when the one before it does), so one more than there are arrays, at least 3, and
+ * never more than 64 (where a chain that long goes on, a later edit works it out further).
+ */
+const spillPasses = (arrays: number): number => Math.min(64, Math.max(3, arrays + 2));
 
 const GONE = Symbol('gone');
 
@@ -3252,16 +3288,22 @@ export class Workbook {
    * out after it, using the previous pass's spills until the dependencies settle.
    */
   recalc(): void {
-    let previous: string | undefined;
-    let before = this.spillSignature();
-    for (let pass = 0; pass < spillPasses(this.graph?.nodes.length ?? 0); pass++) {
+    // (arrays that spill one way, then the other, and back again stop once a layout comes round again)
+    const seen = new Set([this.spillSignature()]);
+    for (let pass = 0; pass < spillPasses(this.arrayCount()); pass++) {
       this.recalcOnce();
       this.workOutDataTables();
       const after = this.spillSignature();
-      if (after === before || after === previous) break;
-      previous = before;
-      before = after;
+      if (seen.has(after)) break;
+      seen.add(after);
     }
+  }
+
+  /** How many arrays the sheets hold: those that spill and those that can't. */
+  private arrayCount(): number {
+    let n = 0;
+    for (const s of this.sheets) n += s.spills.size + s.spillWanted.size;
+    return n;
   }
 
   /** Where every array spills (and where those that can't would), to tell when that changed. */
@@ -3728,8 +3770,8 @@ export class Workbook {
       // (the plan holds them and every formula that reads them, so nothing outside it changes),
       // before the spills are looked at, since one can grow when they are
       const held = new Set(inputs.map((i) => `${i.s.uid}|${i.key}`));
-      let previous: string | undefined, earlier: string | undefined;
-      const passes = spillPasses(g.nodes.length);
+      const seen = new Set<string>();
+      const passes = spillPasses(this.arrayCount());
       for (let pass = 0; pass < passes; pass++) {
         this.spillMoves = [];
         for (const i of plan) this.evaluateNode(g.nodes[i]);
@@ -3742,9 +3784,8 @@ export class Workbook {
         const moves = this.spillMoves;
         if (!moves.length || pass === passes - 1) break;
         const shape = this.spillSignature();
-        if (shape === previous || shape === earlier) break;
-        earlier = previous;
-        previous = shape;
+        if (seen.has(shape)) break;
+        seen.add(shape);
         plan = this.widenTrialPlan(g, plan, moves, inputs);
         for (const i of plan) keep(g.nodes[i].s);
       }

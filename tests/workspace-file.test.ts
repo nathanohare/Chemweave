@@ -43,47 +43,79 @@ function workspace() {
   return { host, ws: new Workspace(host, hooks), flashes };
 }
 
-it.each(['csv', 'sdf'])('uses Save As when a %s tab gains another sheet', async (ext) => {
+// Batch 1377: CSV and SD tabs that would leave something out when saved. The workspace's hooks
+// stand in for the app's questions (valuesFile, excelLimit) and its sheet reader and writer.
+function sheetWorkspace(answer: 'keep' | 'save-as' | 'cancel' = 'cancel', long = true) {
+  const w = workspace();
+  const asked: { name: string; kind: string; lost: string }[] = [];
+  const told: string[] = [];
+  Object.assign((w.ws as unknown as { hooks: WorkspaceHooks }).hooks, {
+    sheets: { read: async (bytes: Uint8Array, name: string) => ({ book: bookFromText(new TextDecoder().decode(bytes), name.replace(/\..*$/, '')), warnings: [] }), write: async () => 'text' },
+    valuesFile: async (name: string, kind: string, lost: string) => { asked.push({ name, kind, lost }); return answer; },
+    excelLimit: async (name: string) => { told.push(name); return long; },
+  });
+  return { ...w, asked, told };
+}
+
+async function openedSheet(ws: Workspace, name: string, text: string) {
+  disk.set(`/data/${name}`, new TextEncoder().encode(text));
+  expect(await ws.openPath(`/data/${name}`)).toBe(true);
+  return ws.active;
+}
+
+it('asks before saving a CSV tab that gained another sheet in place, and goes to Save As', async () => {
   disk.clear();
-  const { ws } = workspace();
-  const tab = ws.newSheet();
-  tab.name = `Data.${ext}`;
-  tab.ref = { kind: 'path', path: `/data/Data.${ext}` };
+  const { ws, asked } = sheetWorkspace('save-as');
+  const tab = await openedSheet(ws, 'Data.csv', 'Value\n1\n');
+  disk.delete('/data/Data.csv');
   tab.book!.edit('Another sheet', () => tab.book!.addSheet().setInput(0, 0, 'Keep'));
   const saveAs = vi.spyOn(ws, 'saveAs').mockResolvedValue(false);
   expect(await ws.save(tab)).toBe(false);
+  expect(asked).toEqual([{ name: 'Data.csv', kind: 'csv', lost: 'the other sheet' }]);
   expect(saveAs).toHaveBeenCalledWith(tab);
-  expect(disk.has(`/data/Data.${ext}`)).toBe(false);
+  expect(disk.has('/data/Data.csv')).toBe(false);
 });
 
-it('copies a CSV with manual cell formatting as a workbook', async () => {
+it('copies a CSV with formatting added by hand into a workspace as a workbook', async () => {
   disk.clear();
-  const { ws } = workspace();
-  const book = bookFromText('Value\n1\n', 'Data');
-  const tab = ws.newSheet(book);
-  tab.name = 'Data.csv';
-  tab.ref = { kind: 'path', path: '/data/Data.csv' };
-  book.edit('Format', () => book.sheet.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { bold: true, numFmt: '0.00' }));
+  const { ws } = sheetWorkspace();
+  const tab = await openedSheet(ws, 'Data.csv', 'Value\n1\n');
+  tab.book!.edit('Format', () => tab.book!.sheet.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { bold: true, numFmt: '0.00' }));
   expect(await ws.saveWorkspace('/project/Work.ciworkspace', { copyIn: true, saveChanges: true })).toBe(true);
   expect(tab.name).toBe('Data.xlsx');
   expect(disk.has('/project/Data.xlsx')).toBe(true);
 });
 
-it('allows cancellation before a workspace copy shortens a long CSV cell', async () => {
+it('asks before a CSV copied into a workspace as a workbook shortens long text', async () => {
   disk.clear();
-  const { ws } = workspace();
-  const book = bookFromText('x'.repeat(32768), 'Data');
-  const tab = ws.newSheet(book);
-  tab.name = 'Data.csv';
-  tab.ref = { kind: 'path', path: '/data/Data.csv' };
-  book.edit('Formula', () => book.sheet.setInput(1, 0, '=1+1'));
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  try {
-    expect(await ws.saveWorkspace('/project/Work.ciworkspace', { copyIn: true, saveChanges: true })).toBe(false);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('32,767'));
-    expect(tab.name).toBe('Data.csv');
-    expect(disk.has('/project/Data.xlsx')).toBe(false);
-  } finally { confirm.mockRestore(); }
+  const { ws, told } = sheetWorkspace('cancel', false);
+  const tab = await openedSheet(ws, 'Data.csv', `${'x'.repeat(32768)}\n`);
+  tab.book!.edit('Formula', () => tab.book!.sheet.setInput(1, 0, '=1+1'));
+  expect(await ws.saveWorkspace('/project/Work.ciworkspace', { copyIn: true, saveChanges: true })).toBe(false);
+  expect(told).toEqual(['Data.xlsx']);
+  expect(tab.name).toBe('Data.csv');
+  expect(disk.has('/project/Data.xlsx')).toBe(false);
+});
+
+it('asks before saving an SD tab in place with a structure outside its structure column', async () => {
+  disk.clear();
+  const { ws, asked } = sheetWorkspace('cancel');
+  const tab = await openedSheet(ws, 'Data.sdf', 'Name\nbenzene\n');
+  const drawing = { atoms: [], bonds: [], arrows: [], shapes: [], captions: [{ id: 1, x: 0, y: 0, justify: 'left' as const, runs: [{ text: 'C' }] }] };
+  tab.book!.edit('Structures', () => { tab.book!.sheet.setStructure(1, 1, drawing); tab.book!.sheet.setStructure(1, 2, drawing); });
+  disk.delete('/data/Data.sdf');
+  expect(await ws.save(tab)).toBe(false);
+  expect(asked).toEqual([{ name: 'Data.sdf', kind: 'sd', lost: 'the structures outside the structure column' }]);
+  expect(disk.has('/data/Data.sdf')).toBe(false);
+});
+
+it('says an SD file keeps structures and values, not values only', async () => {
+  disk.clear();
+  const { ws, flashes } = sheetWorkspace('keep');
+  const tab = await openedSheet(ws, 'Data.sdf', 'Name\nbenzene\n');
+  tab.book!.edit('Name', () => tab.book!.sheet.setInput(2, 0, 'ethanol'));
+  expect(await ws.save(tab)).toBe(true);
+  expect(flashes.at(-1)).toContain('structures and values only');
 });
 
 function drawingBytes(): Uint8Array {

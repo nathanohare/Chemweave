@@ -9,7 +9,7 @@ import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChart
 import type { Value } from './values';
 import type { Chart } from './chart';
 import { DEFAULT_COL_W } from './layout';
-import { calculatedIn, cellHoldsContent } from './cell-holds';
+import { cellHoldsContent } from './cell-holds';
 import { maxOf } from './values';
 
 /** The sheet and block a PivotTable's source names (a reference, a table's name or a defined name). */
@@ -86,7 +86,6 @@ export function placeProblem(s: Sheet, pt: PivotTable, R: Range): string | null 
 
 /** Do cells the report would fill (beyond its last report) have something in them? */
 export function wouldCover(s: Sheet, pt: PivotTable, R: Range): boolean {
-  if (calculatedIn(s, R, pt.last)) return true;
   for (const k of s.keysIn(R)) {
     if (!cellHoldsContent(s.cells.get(k))) continue;
     if (pt.last && inRange(pt.last, rowOf(k), colOf(k))) continue;

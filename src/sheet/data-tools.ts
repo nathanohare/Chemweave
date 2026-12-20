@@ -903,7 +903,7 @@ export function textToColumnsOverwrites(s: Sheet, R: Range, o: SplitOptions, des
       if ((o.formats?.[i] ?? 'general') === 'skip') return;
       if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS) return;
       const c = s.cell(row, col);
-      if (!(row === r && col === R.c1) && (c?.input || c?.structure || s.defAt(row, col) || s.spillOwner.has(keyOf(row, col)))) n++;
+      if (!(row === r && col === R.c1) && (c?.input || c?.structure)) n++;
       col++;
     });
   }

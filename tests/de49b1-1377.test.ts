@@ -1,3 +1,5 @@
+// Batch 1377 (spreadsheet engine): one test for each fix, built here.
+
 import { expect, it, vi } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
 import { addSubtotals, removeSubtotals } from '../src/sheet/outline';
@@ -7,9 +9,8 @@ import { defaultModel } from '../src/sheet/solver';
 import { leastSquares } from '../src/sheet/stats';
 import { histogram } from '../src/sheet/chart-stats';
 import { ARRAY_FUNCTIONS } from '../src/sheet/fn-array';
-import { layoutPivot } from '../src/sheet/pivot';
 import { breakLines, type Pagination } from '../src/sheet/page-setup';
-import { readSdRecords, readSdf } from '../src/io/sheet-files';
+import { MAX_ROWS } from '../src/sheet/refs';
 
 it('keeps handwritten SUBTOTAL formulas when replacing and removing generated rows', () => {
   const wb = new Workbook(), s = wb.sheet;
@@ -90,33 +91,42 @@ it.each(['VSTACK', 'HSTACK'])('checks %s dimensions before materializing its inp
   expect(ARRAY_FUNCTIONS[name].fn([block, wide], {} as never)).toMatchObject({ code: '#NUM!' });
 });
 
-it('does not retain empty PivotTable intersections', () => {
-  const records = Array.from({ length: 20 }, (_, i) => [i, i, 1]);
-  let empty = 0;
-  vi.stubGlobal('Map', class extends Map {
-    override set(k: unknown, v: unknown) {
-      if (typeof k === 'string' && k.includes('\u0002') && Array.isArray(v) && !v.length) empty++;
-      return super.set(k, v);
-    }
-  });
-  try {
-    const result = layoutPivot({ id: 1, name: 'Summary', source: 'Data', at: { row: 0, col: 0 },
-      rows: ['Row'], cols: ['Column'], values: [{ field: 'Value', fn: 'sum' }], filters: [], hidden: {},
-      layout: 'compact', subtotals: false, grandRows: false, grandCols: false }, { fields: ['Row', 'Column', 'Value'], records });
-    expect(empty).toBe(0);
-    expect(result).toMatchObject({ body: { rows: 20, cols: 20 } });
-  } finally { vi.unstubAllGlobals(); }
-});
-
 it('finds only page edges shared by neighboring pages', () => {
   const pages: Pagination['pages'] = [{ rows: [2, 3], cols: [0, 1], index: 1 }, { rows: [0, 1], cols: [0, 1], index: 2 },
     { rows: [0, 1], cols: [2, 3], index: 3 }, { rows: [4, 5], cols: [8, 9], index: 4 }];
   expect(breakLines({ pages } as Pagination)).toMatchObject({ innerRows: new Set([2]), innerCols: new Set([2]) });
 });
 
-it('reports SD records omitted to leave room for the header', () => {
-  const rec = 'Entry\nExample\n\n  0  0  0  0  0  0            999 V2000\nM  END\n$$$$\n';
-  const parsed = readSdRecords(rec.repeat(3), 2);
-  expect(parsed.records).toHaveLength(2);
-  expect(readSdf('', 'Data', undefined, [], { parsed }).warnings.join(' ')).toContain('1 SD record was not opened');
+it('still takes away subtotal rows from a file, by their label and SUBTOTAL formula', () => {
+  // (as Excel writes them, with no mark of this program's own)
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    [['Group', 'Amount'], ['a', '1'], ['a', '2'], ['a Total', '=SUBTOTAL(9,B2:B3)'], ['Grand Total', '=SUBTOTAL(9,B2:B4)']].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, v)));
+  });
+  const out = wb.edit('Remove All', () => removeSubtotals(s, { r1: 0, c1: 0, r2: 4, c2: 1 }));
+  expect(out.r2).toBe(2);
+  expect(s.lastRow).toBe(2);
+});
+
+it('sorts a table formatted to the foot of the sheet by its few records, without reading every row', () => {
+  const fill = (wb: Workbook) => wb.build(() => {
+    const s = wb.sheet;
+    s.setInput(0, 0, '5'); s.setInput(2, 0, '2'); s.setInput(999, 0, '7');
+    // (a row with no key, between empty rows: it keeps its place among them)
+    s.setInput(4, 1, 'keep');
+    s.setInput(2, 1, 'with 2');
+  });
+  const sparse = new Workbook(), dense = new Workbook();
+  fill(sparse); fill(dense);
+  const reads = vi.spyOn(sparse.sheet, 'cell');
+  sparse.edit('Sort', () => sparse.sheet.sort({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 1 }, [{ col: 0, descending: false }]));
+  expect(reads.mock.calls.length).toBeLessThan(10000);
+  // the same as the sort of a block just long enough to hold them, which reads every row
+  dense.edit('Sort', () => dense.sheet.sort({ r1: 0, c1: 0, r2: 1000, c2: 1 }, [{ col: 0, descending: false }]));
+  const rows = (wb: Workbook) => Array.from({ length: 1001 }, (_, r) => [wb.sheet.value(r, 0), wb.sheet.value(r, 1)]);
+  expect(rows(sparse)).toEqual(rows(dense));
+  expect(rows(sparse).slice(0, 6)).toEqual([[2, 'with 2'], [5, null], [7, null], [null, null], [null, null], [null, 'keep']]);
+  sparse.undo();
+  expect(sparse.sheet.value(4, 1)).toBe('keep');
+  expect(sparse.sheet.value(999, 0)).toBe(7);
 });

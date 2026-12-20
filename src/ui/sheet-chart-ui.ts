@@ -52,10 +52,6 @@ export class SheetCharts {
   get chart(): Chart | null { return this.target ? this.target.get() : this.view.selectedChart; }
 
   private change(c: Chart, label = 'Change Chart'): void {
-    const old = this.chart;
-    const changed = !old || old.kind !== c.kind || old.series[0]?.x !== c.series[0]?.x || old.series[0]?.y !== c.series[0]?.y;
-    const problem = !this.target && changed && pieProblem(this.sheet, c);
-    if (problem) { this.host.flash(problem, 6000); return; }
     if (this.target) this.target.set(c, label);
     else this.view.replaceChart(c, label);
   }

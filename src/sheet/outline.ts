@@ -249,12 +249,27 @@ export interface SubtotalOptions {
   above?: boolean;
 }
 
+/** A label Subtotal writes in its rows ("Water Total", "Grand Average"), in Excel's words too. */
+const SUBTOTAL_LABEL = new RegExp(`(?:^Grand | )(?:Total|${SUBTOTAL_FUNCTIONS.map(([n]) => n).join('|')})$`);
+
+/**
+ * A row Subtotal put in: one with a SUBTOTAL formula it wrote (marked so), or, in a file from
+ * elsewhere (Excel's subtotals, or saved before rows were marked), one with a SUBTOTAL formula and
+ * a subtotal's label. A SUBTOTAL formula typed into a row of data doesn't make it one.
+ */
 const isSubtotalRow = (s: Sheet, r: number, R: Range) => {
+  let formula = false, label = false;
   for (let c = R.c1; c <= R.c2; c++) {
     const cell = s.cell(r, c);
-    if (cell?.subtotal && /^=SUBTOTAL\(/i.test(cell.input ?? '')) return true;
+    if (!/^=\s*SUBTOTAL\s*\(/i.test(cell?.input ?? '')) {
+      const v = s.values.get(keyOf(r, c));
+      if (typeof v === 'string' && SUBTOTAL_LABEL.test(v.trim())) label = true;
+      continue;
+    }
+    if (cell!.subtotal) return true;
+    formula = true;
   }
-  return false;
+  return formula && label;
 };
 
 /** Remove All: the subtotal rows go, and the outline with them. Returns the table's block afterwards. */

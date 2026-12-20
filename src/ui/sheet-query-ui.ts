@@ -114,28 +114,24 @@ async function readFile(file: string, types: FileType[], wb: Workbook, queryId: 
   return got.bytes;
 }
 
-/** Read structure cells as SMILES and calculate properties with the requesting workbook's engine. */
+/**
+ * A workbook from its bytes. Its formulas and structures are worked out by the chemistry engine of
+ * the workbook asking (`owner`), waiting for its answers, so a structure comes as its SMILES and a
+ * property worked out from one (=MW(A2)) as its value; one still not worked out comes blank.
+ */
 async function readBook(bytes: Uint8Array, name: string, owner: Workbook): Promise<Workbook> {
   const ext = name.replace(/^.*\./, '').toLowerCase();
   const book = ext === 'ods' || isOds(bytes) ? readOds(bytes).book
     : ext === 'xls' || isXls(bytes) ? readXls(bytes).book : (await readXlsx(bytes)).book;
   const chem = owner.chem;
-  if (!chem) {
-    for (const s of book.sheets) for (const cell of s.cells.values()) {
-      if (cell.structure) throw new Error('The chemistry engine is needed to read structures.');
-    }
-  }
+  if (!chem) return book;
   book.chem = chem;
   book.recalc();
-  // A calculated SMILES can ask a second question after the first answers arrive.
-  for (let pass = 0; pass < 20 && chem?.settled && chem.busy !== false; pass++) {
+  // (a property of a structure worked out from another can ask the engine again once the first
+  // answers come: a few rounds, as far as the engine has answers)
+  for (let pass = 0; pass < 8 && chem.settled && chem.busy !== false; pass++) {
     await chem.settled();
     book.recalc();
-    if (!chem.busy) break;
-  }
-  for (const s of book.sheets) {
-    if (s.chemistryFailures.size) throw new Error('Some chemistry results could not be calculated.');
-    for (const v of s.values.values()) if (isError(v) && v.code === '#BUSY!') throw new Error('Some chemistry results are still calculating. Try again.');
   }
   return book;
 }
@@ -157,7 +153,8 @@ export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?
     for (let r = r1; r <= r2; r++) {
       const line: Value[] = [];
       for (let c = c1; c <= c2; c++) {
-        line.push(s.value(r, c));
+        const v = s.value(r, c);
+        line.push(isError(v) && v.code === '#BUSY!' ? null : v);
       }
       rows.push(line);
     }
@@ -820,13 +817,21 @@ export class SheetQueries {
 
   // ---------------------------------------------------------------- refreshing
 
-  private readonly refreshing = new WeakMap<Query, symbol>();
+  /** Each workbook's latest refresh of each query (by its number): an earlier one still reading gives way to it. */
+  private readonly refreshing = new WeakMap<Workbook, Map<number, symbol>>();
 
-  /** Starting a new refresh supersedes any outstanding read of the same definition. */
-  private beginRefresh(q: Query): symbol {
-    const token = Symbol();
-    this.refreshing.set(q, token);
+  private beginRefresh(wb: Workbook, q: Query): symbol {
+    const token = Symbol(q.name);
+    let mine = this.refreshing.get(wb);
+    if (!mine) this.refreshing.set(wb, (mine = new Map()));
+    mine.set(q.id, token);
     return token;
+  }
+
+  /** Whether results read for `q` with `token` may still be written: no later refresh of it began, and its source and steps are the same. */
+  private stillCurrent(wb: Workbook, q: Query, token: symbol): boolean {
+    const cur = wb.queries.find((x) => x.id === q.id);
+    return !!cur && this.refreshing.get(wb)?.get(q.id) === token && JSON.stringify([cur.source, cur.steps]) === JSON.stringify([q.source, q.steps]);
   }
 
   /**
@@ -835,9 +840,11 @@ export class SheetQueries {
    * when the query has gone. It is worked out for `wb`, the workbook the results were read for,
    * which may not be the one showing now.
    */
-  private refreshPlan(wb: Workbook, q: Query, t: QTable): { problem: string } | { label: string; cover: boolean; trim: boolean; write: () => string | null } | null {
+  private refreshPlan(wb: Workbook, q: Query, t: QTable, token: symbol): { problem: string } | { label: string; cover: boolean; trim: boolean; write: () => string | null } | null {
     const cur = wb.queries.find((x) => x.id === q.id);
     if (!cur) return null;
+    // (results read for steps since changed, or overtaken by a later refresh, would put back what that one wrote)
+    if (!this.stillCurrent(wb, q, token)) return { problem: `${q.name} was not refreshed: it was changed or refreshed again while its source was read.` };
     const place = queryTable(wb, cur);
     if (!place) {
       return { label: 'Refresh', cover: false, trim: false, write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
@@ -864,7 +871,7 @@ export class SheetQueries {
     // (the source takes time to read, and another workbook may be showing when it is back: query
     // numbers repeat from file to file, so its results must not go into that one)
     const wb = this.wb;
-    const token = this.beginRefresh(q);
+    const token = this.beginRefresh(wb, q);
     const moved = `${q.name} was not refreshed: another workbook is showing now.`;
     let t: QTable;
     try {
@@ -877,7 +884,7 @@ export class SheetQueries {
     // cover or remove is judged with it
     const v = this.host.view;
     v.commitEdit();
-    const plan = this.refreshPlan(wb, q, t);
+    const plan = this.refreshPlan(wb, q, t, token);
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
     if (plan.cover || plan.trim) {
@@ -893,8 +900,9 @@ export class SheetQueries {
           : `${q.name} returned fewer rows and would remove data in columns added by hand. Refresh anyway?`;
       const ok = await ask(plan.cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: plan.cover ? 'Replace' : 'Refresh', note });
       if (!ok) return `${q.name} was not refreshed.`;
-      // (the question may have been open while the person went to another workbook)
+      // (the question may have been open while the person went to another workbook, or refreshed or changed the query)
       if (this.wb !== wb) return moved;
+      if (!this.stillCurrent(wb, q, token)) return `${q.name} was not refreshed: it was changed or refreshed again while this question was open.`;
     }
     let said: string | null = null;
     wb.edit(plan.label, () => { said = plan.write(); }, v.place());
@@ -919,7 +927,7 @@ export class SheetQueries {
     const read: { q: Query; t: QTable; token: symbol }[] = [];
     // (the workbook the sources were read for: the writing goes into it, whichever one is showing later)
     const wb = this.wb;
-    const requests = wb.queries.map((q) => ({ q, token: this.beginRefresh(q) }));
+    const requests = wb.queries.map((q) => ({ q, token: this.beginRefresh(wb, q) }));
     for (const { q, token } of requests) {
       try {
         read.push({ q, token, t: await runQuery(q, wb) });

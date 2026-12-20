@@ -40,7 +40,7 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   const MAX_BINS = 1000;
   const widened = (hi - lo) / width - 1e-9 > MAX_BINS;
   if (widened) width = (hi - lo) / MAX_BINS;
-  const n = hi < lo ? 0 : Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
+  const n = Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
   const counts = new Array<number>(n).fill(0);
   let below = 0, above = 0;
   for (const v of xs) {
@@ -49,6 +49,7 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
     const k = Math.min(n - 1, Math.max(0, Math.ceil((v - lo) / width - 1e-9) - 1));
     counts[k]++;
   }
+  // (the last bin before an overflow bin ends at the overflow value: what is past it is in that bin)
   const labels = counts.map((_, k) => {
     const end = over !== undefined && k === n - 1 ? over : lo + (k + 1) * width;
     return `${k === 0 && under === undefined ? '[' : '('}${short(lo + k * width)}, ${short(end)}]`;

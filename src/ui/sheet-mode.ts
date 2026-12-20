@@ -883,8 +883,9 @@ export class SheetMode {
       case 'clear-contents': v.clearSelection(); break;
       // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
       // (as in Excel, an edit ends a pending Cut)
-      case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); this.endCut(); break;
-      case 'clear-formats': this.edit('Clear Formats', (s) => s.clear(v.sel.range, 'formats')); this.endCut(); break;
+      // (every area of the selection, in one step, as the formatting commands go over them)
+      case 'clear-all': this.edit('Clear', (s) => { for (const a of v.areas()) s.clear(a, 'all'); }); this.endCut(); break;
+      case 'clear-formats': this.edit('Clear Formats', (s) => { for (const a of v.areas()) s.clear(a, 'formats'); }); this.endCut(); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
       case 'edit-note': this.notes.edit(); break;
@@ -1574,24 +1575,41 @@ export class SheetMode {
     const R = (at ?? v.sel).range;
     if (s.filter && inRange({ ...s.filter.range, r2: s.filterRows()!.r2 }, r, c)) {
       const rows = s.filterRows()!;
-      return { data: { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 }, header: s.filter.range.r1 };
+      // (as far as its last record with something in it, as for a table below)
+      const data = { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 };
+      const used = rows.r2 >= rows.r1 ? s.clipToValues(data) : null;
+      return { data: { ...data, r2: used ? used.r2 : rows.r1 - 1 }, header: s.filter.range.r1 };
     }
+    // the records of a formatted table in the rows asked about: under its header row, above its
+    // Total Row (which is not sorted into them), and only as far as its last record with something
+    // in it (a table formatted far past its records, even to the foot of the sheet, has only blank
+    // rows below them, which stay where they are). A table with no records yet gives no rows of
+    // data, but still its header row (for Freeze Header Row)
+    const records = (t: TableDef, rows: { r1: number; r2: number }) => {
+      const r1 = Math.max(rows.r1, t.header ? t.range.r1 + 1 : t.range.r1);
+      const r2 = Math.min(rows.r2, t.totals ? t.range.r2 - 1 : t.range.r2);
+      const data = { r1, c1: t.range.c1, r2, c2: t.range.c2 };
+      const used = r2 >= r1 ? s.clipToValues(data) : null;
+      return { data: { ...data, r2: used ? used.r2 : r1 - 1 }, header: t.header && rows.r1 <= t.range.r1 ? t.range.r1 : null };
+    };
     const own = s.tableAt(r, c);
-    if (own && R.r1 === R.r2 && R.c1 === R.c2) {
-      const r1 = own.header ? own.range.r1 + 1 : own.range.r1;
-      // (only as far as its last record with something in it: a table formatted far past its records,
-      // even to the foot of the sheet, has only blank rows below them, which stay where they are)
-      const used = s.clipToValues({ r1, c1: own.range.c1, r2: own.totals ? own.range.r2 - 1 : own.range.r2, c2: own.range.c2 });
-      if (!used) return null;
-      return { data: { r1, c1: own.range.c1, r2: used.r2, c2: own.range.c2 }, header: own.header ? own.range.r1 : null };
-    }
+    if (own && R.r1 === R.r2 && R.c1 === R.c2) return records(own, own.range);
     // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
     let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
     if (!region || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
-    if (own && own.totals && region.r2 === own.range.r2 && region.r1 < own.range.r2 && region.c1 >= own.range.c1 && region.c2 <= own.range.c2) {
-      region = { ...region, r2: region.r2 - 1 };
+    // the table the block reaches into, wherever the selection started (a drag from below it)
+    const tables = s.tables.filter((t) => rangesOverlap(t.range, region!));
+    if (tables.length > 1) return null;
+    const t = tables[0];
+    if (t && region.c1 >= t.range.c1 && region.c2 <= t.range.c2) return records(t, region);
+    if (t?.totals && region.r1 <= t.range.r2 && region.r2 >= t.range.r2) {
+      // a block wider than the table, as far as its Total Row: its rows above the Total Row, every
+      // column of them, so each row keeps its cells beside the table; one reaching past the Total
+      // Row would sort rows into the table and out of it (Excel refuses that too)
+      if (region.r2 > t.range.r2 || region.r1 === t.range.r2) return null;
+      region = { ...region, r2: t.range.r2 - 1 };
     }
-    const head = own && region.r1 === own.range.r1 && region.c1 >= own.range.c1 && region.c2 <= own.range.c2 ? !!own.header : this.hasHeader(s, region);
+    const head = this.hasHeader(s, region);
     return { data: { ...region, r1: head ? region.r1 + 1 : region.r1 }, header: head ? region.r1 : null };
   }
 
@@ -1601,8 +1619,6 @@ export class SheetMode {
     const t = this.tableAt();
     if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
-    const problem = s.sortProblem(t.data);
-    if (problem) { this.host.flash(problem, 6000); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
     // structures sort by their weight, which may still be being worked out
     if (this.columnHasStructures(s, col, t.data)) {
@@ -1888,7 +1904,6 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet!;
     const wb = this.book!;
-    const edits = wb.edits;
     const style = wb.drawingStyle;
     const R = s.clip(v.sel.range) ?? v.sel.range;
     const texts: { r: number; c: number; text: string }[] = [];
@@ -1916,17 +1931,13 @@ export class SheetMode {
       const notes = notesOf(said, query);
       if (!got.length) { this.host.flash(`None of these could be read as names or SMILES: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`, 9000); return; }
       const col = R.c1 + 1;
-      if (this.book === wb && v.sheet === s && v.editing) {
-        this.host.flash('Finish editing the cell and select the names again.'); return;
-      }
-      const changed = texts.some((t) => {
-        const value = s.value(t.r, t.c);
+      // (the names may have moved meanwhile, by a sort or a row put in above them, or been typed
+      // over: the structures are put beside them only while each row still holds its name)
+      const moved = texts.some((t) => {
+        const value = s.values.get(keyOf(t.r, t.c));
         return !!s.cell(t.r, t.c)?.structure || typeof value !== 'string' || clipboardChemistryText(value) !== t.text;
       });
-      if (changed || wb.edits !== edits) {
-        this.host.flash('The workbook changed while the names were being read. Select the names and try again.', 8000);
-        return;
-      }
+      if (moved) { this.host.flash('The names changed while they were being read, so no structures were drawn. Select the names and try again.', 8000); return; }
       // into the sheet the names were read from, even when another tab or sheet shows by now
       const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
@@ -1946,8 +1957,6 @@ export class SheetMode {
       ok: 'Draw', where: `Draws the structure in ${cellName(r, c)}. Names are read on this computer (OPSIN): systematic names and many common ones such as caffeine. CAS RNs are looked up on PubChem.`,
     });
     if (!got) return;
-    if (this.book === wb && v.sheet === s) v.commitEdit();
-    if (wb.edits !== edits) { this.host.flash('The workbook changed. Select the destination and try again.', 6000); return; }
     if (!this.editSheet(s, 'Structure from Name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
     if (got.notes.length) this.host.flash('Note: ' + got.notes.join(' '), 9000);
   }
@@ -2018,13 +2027,9 @@ export class SheetMode {
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
-    const edits = wb.edits;
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
-    if (this.book === wb && v.sheet === s && v.editing) {
-      this.host.flash('Finish editing the cell and paste again.'); return;
-    }
-    if (wb.edits !== edits) { this.host.flash('The workbook changed. Select the destination and paste again.', 6000); return; }
+    // (the sheet may have changed during the look-up: the structure goes where it was asked for)
     if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
     if (res.notes.length) this.host.flash('Note: ' + res.notes.join(' '), 9000);
   }
