@@ -66,7 +66,7 @@ describe('the fixes above, as the reviews of them tried them', () => {
     mode.view.commitEdit();
     await Promise.resolve();
     expect(got).toEqual([sdf]);
-  });
+  }, 30_000); // (up to 2.5 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('a newer function this program doesn\'t know keeps Excel\'s prefix in a conditional-format formula', async () => {
     const { Workbook } = await import('../src/sheet/workbook');
