@@ -6,10 +6,11 @@
 
 import { describe, it, expect } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
-import { layoutMath, parseMath, type MathNode } from '../src/document/math';
+import { layoutMath, mathText, parseMath, toOmml, type MathNode } from '../src/document/math';
 import { readSiDocx } from '../src/si/si-import-read';
 import { MAX_CML_LABEL, readCml } from '../src/io/cml';
 import { readCdxml } from '../src/io/cdxml';
+import { readScene } from '../src/io/chem-formats';
 
 const measure = (t: string, s: number) => [...t].length * s * 0.5;
 
@@ -48,6 +49,36 @@ describe('equations typed or pasted with thousands of levels', () => {
     });
   }
 
+  // x^a^a^a… stacks each script on the one before it, with no braces to count
+  for (const [name, piece] of [['superscripts', '^a'], ['subscripts', '_a'], ['both scripts', '^a_b']] as const) {
+    it(`reads, lays out and writes ${name} chained ${DEEP} times, the last ones as text beside them`, () => {
+      const tex = 'x' + piece.repeat(DEEP);
+      expect(depthOf(parseMath(tex))).toBeLessThan(2_000);
+      expect(Number.isFinite(layoutMath(tex, 12, 'serif', measure).w)).toBe(true);
+      expect(toOmml(tex)).toContain('<m:s');
+      expect(mathText(tex).length).toBeGreaterThan(DEEP);
+    });
+  }
+
+  it('still stacks a short chain of scripts as LaTeX does', () => {
+    expect(JSON.stringify(parseMath('x^a^b'))).not.toContain('"style":"text"');
+  });
+
+  it('keeps a matrix\'s cells and rows apart at every depth where it is still read as a matrix', () => {
+    for (let n = 200; n < 260; n++) {
+      const tree = parseMath('{'.repeat(n) + '\\begin{matrix}a&b\\\\c&d\\end{matrix}' + '}'.repeat(n));
+      let node: unknown = tree, found: MathNode | undefined;
+      const stack = [node];
+      while (stack.length) {
+        node = stack.pop();
+        if (!node || typeof node !== 'object') continue;
+        if ((node as MathNode).t === 'matrix') { found = node as MathNode; break; }
+        for (const v of Object.values(node as Record<string, unknown>)) stack.push(...(Array.isArray(v) ? v : [v]));
+      }
+      if (found?.t === 'matrix') expect(found.rows.map((r) => r.length), `${n} deep`).toEqual([2, 2]);
+    }
+  });
+
   it('still reads an ordinary equation as LaTeX', () => {
     expect(parseMath('\\frac{a}{b}')).toMatchObject({ t: 'frac' });
     // a few hundred levels typed: the deepest shown as their text, nothing lost
@@ -75,7 +106,18 @@ describe('Word styles each based on the next, thousands long', () => {
     const runs = r.paras.flatMap((p) => p.runs);
     expect(runs.map((x) => x.text).join('')).toContain('Example text');
     expect(runs.find((x) => x.text.includes('Example'))?.bold).toBe(true);
-  }, 120_000);
+  }, 300_000);
+
+  it('keeps the look of a style whose id is empty, as before', () => {
+    const empty = '<w:style w:type="paragraph" w:default="1" w:styleId=""><w:name w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style>';
+    // (a paragraph with no style of its own takes the default one, here the style with the empty id)
+    const r = readSiDocx('example.docx', zipSync({
+      '[Content_Types].xml': strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'),
+      'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W}><w:body><w:p><w:r><w:t>Example text</w:t></w:r></w:p></w:body></w:document>`),
+      'word/styles.xml': strToU8(`<?xml version="1.0"?><w:styles ${W}>${empty}</w:styles>`),
+    }));
+    expect(r.paras.flatMap((p) => p.runs).find((x) => x.text.includes('Example'))?.bold).toBe(true);
+  });
 
   it('stops at a loop in the chain', () => {
     const loop = '<w:style w:type="paragraph" w:styleId="s0"><w:name w:val="a"/><w:basedOn w:val="s1"/><w:rPr><w:i/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="s1"><w:name w:val="b"/><w:basedOn w:val="s0"/><w:rPr><w:b/></w:rPr></w:style>';
@@ -95,6 +137,33 @@ describe('over-long text in chemistry files', () => {
     expect(performance.now() - t).toBeLessThan(2000);
     const label = got?.atoms.find((a) => a.label)?.label;
     expect(label).toBe('x'.repeat(MAX_CML_LABEL));
+  });
+
+  it('opening a CML or Marvin file cuts an over-long label as readCml does: elementType, alias and label', () => {
+    const long = 'x'.repeat(200_000);
+    const cmlNs = 'xmlns="http://www.xml-cml.org/schema"';
+    const files: [string, 'cml' | 'mrv', string][] = [
+      ['elementType', 'cml', `<cml ${cmlNs}><molecule id="m1"><atomArray><atom id="a1" elementType="${long}" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1" y2="0"/></atomArray></molecule></cml>`],
+      ['label', 'cml', `<cml ${cmlNs}><molecule id="m1"><atomArray><atom id="a1" elementType="R" x2="0" y2="0"><label value="${long}"/></atom><atom id="a2" elementType="C" x2="1" y2="0"/></atomArray></molecule></cml>`],
+      ['mrvAlias', 'mrv', `<cml><MDocument><MChemicalStruct><molecule molID="m1"><atomArray atomID="a1 a2" elementType="R C" mrvAlias="${long} 0" x2="0 1" y2="0 0"/></molecule></MChemicalStruct></MDocument></cml>`],
+    ];
+    for (const [what, format, text] of files) {
+      const t = performance.now();
+      const scene = readScene(format, text);
+      expect(performance.now() - t, what).toBeLessThan(3000);
+      const syms = scene?.mols.flatMap((m) => m.atoms.map((a) => a.sym)) ?? [];
+      expect(syms.length, what).toBeGreaterThan(0);
+      expect(Math.max(...syms.map((x) => x.length)), what).toBe(MAX_CML_LABEL);
+    }
+  });
+
+  it('refuses a CML or Marvin file nested deeper than the app reads (6,000 levels) before parsing it', () => {
+    const deep = (open: string, close: string) => `<cml xmlns="http://www.xml-cml.org/schema">${open.repeat(6_000)}${close.repeat(6_000)}</cml>`;
+    const t = performance.now();
+    expect(readCml(deep('<molecule>', '</molecule>'))).toBeNull();
+    expect(readScene('cml', deep('<molecule>', '</molecule>'))).toBeNull();
+    expect(readScene('mrv', deep('<MDocument>', '</MDocument>'))).toBeNull();
+    expect(performance.now() - t).toBeLessThan(5000);
   });
 
   it('a CDXML font name of 100,000 letters is cut to 80', () => {

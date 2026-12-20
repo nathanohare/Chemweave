@@ -247,14 +247,15 @@ function styleInfo(z: Record<string, Uint8Array>): Styles {
     const seen = new Set<string>();
     let under: Look = {};
     // bounded: each turn adds a new style to `seen`, so at most as many turns as there are styles
-    for (let at: string = id; at;) {
+    // (a style's own id may be '': read like any other, as before; an empty basedOn is no base)
+    for (let at: string | null = id; at !== null;) {
       const hit = out.look.get(at);
       if (hit) { under = hit; break; }
       const s = own.get(at);
       if (!s || seen.has(at)) break;
       seen.add(at);
       chain.push(at);
-      at = s.base;
+      at = s.base || null;
     }
     for (let k = chain.length - 1; k >= 0; k--) {
       under = over(under, own.get(chain[k])!.look);

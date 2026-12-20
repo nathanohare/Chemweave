@@ -41,8 +41,9 @@ export function vpMmHg(text: string): number | null {
 function vpRead(text: string): { mmHg: number; at: number; text: string } | null {
   // (runs of spaces read as one: TOLERANCE and the pattern below would retry from each space of a long run)
   const t = oneSpace(text).replace(TOLERANCE, '');
-  // (an exponent's minus may be the true minus, "1.2e−3 mm Hg")
-  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(t);
+  // (an exponent's minus may be the true minus, "1.2e−3 mm Hg"; a number's digits and commas at most
+  // 40, as a run of "1,1,1…" with no unit after it was read again from each digit: seconds at 20,000)
+  const m = /(\d[\d,]{0,39}(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(t);
   if (!m) return null;
   const s = m[1].replace(/,/g, '').replace(/\s/g, '').replace('−', '-');
   const sci = /^([\d.]+)[xX×]10\^?([-+−]?\d+)$/.exec(s);

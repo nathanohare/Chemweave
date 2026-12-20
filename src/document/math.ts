@@ -130,12 +130,12 @@ class Reader {
   constructor(private toks: Tok[]) {}
   peek(): Tok | undefined { return this.toks[this.i]; }
 
-  /** The rest of a group as its text, up to (not taking) the brace that closes it. */
-  private restAsText(): MathNode {
+  /** The rest of a group as its text, up to (not taking) the brace that closes it, or `stop`. */
+  private restAsText(stop?: (t: Tok) => boolean): MathNode {
     let depth = 0, s = '';
     while (this.i < this.toks.length) {
       const t = this.toks[this.i];
-      if (t.k === 'close' && depth === 0) break;
+      if (depth === 0 && (t.k === 'close' || stop?.(t))) break;
       this.i++;
       if (t.k === 'open') { depth++; s += '{'; continue; }
       if (t.k === 'close') { depth--; s += '}'; continue; }
@@ -146,13 +146,15 @@ class Reader {
 
   /** Read until a closing brace (or `stop`), or the end. */
   row(stop?: (t: Tok) => boolean): MathNode {
-    if (this.level >= MAX_TEX_LEVELS) return this.restAsText();
+    if (this.level >= MAX_TEX_LEVELS) return this.restAsText(stop);
     this.level++;
     try { return this.rowAt(stop); } finally { this.level--; }
   }
 
   private rowAt(stop?: (t: Tok) => boolean): MathNode {
     const kids: MathNode[] = [];
+    /** How many scripts each script node here stands on (x^a^b is two). */
+    const chains = new Map<MathNode, number>();
     while (this.i < this.toks.length) {
       const t = this.toks[this.i];
       if (t.k === 'close' || stop?.(t)) break;
@@ -161,8 +163,17 @@ class Reader {
         const arg = this.arg();
         const last = kids.pop();
         if (last?.t === 'big') { kids.push({ ...last, [t.k === '^' ? 'sup' : 'sub']: arg }); continue; }
-        const s: Extract<MathNode, { t: 'scr' }> = last?.t === 'scr' && !(t.k === '^' ? last.sup : last.sub) ? last : { t: 'scr', base: last ?? { t: 'row', kids: [] } };
-        kids.push({ ...s, [t.k === '^' ? 'sup' : 'sub']: arg });
+        const fills = last?.t === 'scr' && !(t.k === '^' ? last.sup : last.sub);
+        // (x^a^a^a… puts each script on the one before it: past the levels left, the rest are text beside it)
+        const stacked = fills ? (chains.get(last) ?? 0) : last?.t === 'scr' ? (chains.get(last) ?? 0) + 1 : 0;
+        if (!fills && stacked && this.level + stacked >= MAX_TEX_LEVELS) {
+          kids.push(last as MathNode, { t: 'sym', s: t.k, style: 'text' }, arg);
+          continue;
+        }
+        const s: Extract<MathNode, { t: 'scr' }> = fills ? (last as Extract<MathNode, { t: 'scr' }>) : { t: 'scr', base: last ?? { t: 'row', kids: [] } };
+        const made: MathNode = { ...s, [t.k === '^' ? 'sup' : 'sub']: arg };
+        chains.set(made, stacked);
+        kids.push(made);
         continue;
       }
       const a = this.atom();

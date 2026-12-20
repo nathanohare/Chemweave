@@ -5,7 +5,8 @@
 // spaces to look for the end, took seconds to minutes at tens of thousands of spaces.
 
 import { describe, it, expect } from 'vitest';
-import { parseIr, parseEe, parseHrms, citations } from '../src/si/si-import';
+import { parseIr, parseEe, parseHrms, citations, parseRotation, parseEa, parseDr, parseRf } from '../src/si/si-import';
+import { isReactionSmiles } from '../src/chem/reaction-io';
 import { reagentPieces, isCondition } from '../src/chem/stoichiometry';
 import { eeValue, sameDr, sameYield } from '../src/si/ms-check';
 import { annotateText, parseValues } from '../src/si/ms-parse';
@@ -58,8 +59,38 @@ describe('values read out of SI and manuscript text', () => {
   });
   it('a vapor pressure from a source', () => {
     expect(timed(() => vpMmHg(`1${run(2 * N)}x`))).toBeLessThan(BUDGET);
-    // (no source needed: a unit conversion, 1 kPa = 7.50062 mmHg by the program's own factor, not a value read from a source)
+    // 1 mmHg = 1.333 224 × 10² Pa (NIST Special Publication 811, 2008 edition, Appendix B.8), so
+    // 1 kPa = 1000 / 133.3224 = 7.50062 mmHg
     expect(vpMmHg('1   kPa')).toBeCloseTo(7.50062, 4);
+  });
+});
+
+describe('more values read out of SI text, citation numbers, reaction SMILES and vapor pressures', () => {
+  const N = 30_000;
+  it('optical rotation, Rf, elemental analysis and dr', () => {
+    for (const s of [`[α]D${run(N)}x`, `[α]D20${run(N)}=${run(N)}`, `Rf${run(N)}x`, `calcd${run(N)}C${run(N)}`, `found${run(N)}C${run(N)}1.0${run(N)}`, `dr${run(N)}2${run(N)}:${run(N)}`, 'calcd C\n'.repeat(5000)]) {
+      for (const f of [parseRotation, parseRf, parseEa, parseDr]) expect(timed(() => f(s))).toBeLessThan(BUDGET);
+    }
+    expect(parseRotation('[α]D20   +12.3 (c 1.0,   CHCl3)')).toMatchObject({ value: '+12.3', temperature: '20', c: '1.0', solvent: 'CHCl3' });
+    expect(parseDr('dr   >20  :  1')).toMatchObject({ value: '>20:1' });
+  });
+  it('citation numbers after a long run of numbers, and the text kept as it was given', () => {
+    expect(timed(() => citations('Text ' + '1,'.repeat(20_000)))).toBeLessThan(BUDGET);
+    expect(timed(() => citations('x' + '1,'.repeat(20_000) + '1'))).toBeLessThan(BUDGET);
+    expect(citations('First line.\r\nSecond  line.3,4')).toEqual(['First line.\r\nSecond  line.', ['3', '4']]);
+    expect(citations('as reported [3-5, 12].')).toEqual(['as reported.', ['3', '4', '5', '12']]);
+  });
+  it('a reaction SMILES with many bars after it', () => {
+    expect(timed(() => isReactionSmiles('CC>>CC' + ' |'.repeat(60_000) + 'x'))).toBeLessThan(BUDGET);
+    expect(isReactionSmiles('CC>>CC |r|')).toBe(true);
+    expect(isReactionSmiles('CC>>CC')).toBe(true);
+    expect(isReactionSmiles('CC>>CC x')).toBe(false);
+    expect(isReactionSmiles('CC>>CC |r\n|')).toBe(false);
+  });
+  it('a vapor pressure after a long run of digits and commas', () => {
+    expect(timed(() => vpMmHg('1,'.repeat(20_000)))).toBeLessThan(BUDGET);
+    // 1 mmHg = 133.3224 Pa (NIST SP 811, Appendix B.8): 1,000 Pa = 7.50062 mmHg
+    expect(vpMmHg('1,000 Pa at 25 °C')).toBeCloseTo(7.50062, 4);
   });
 });
 

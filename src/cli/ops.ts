@@ -9,6 +9,7 @@ import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type Chi
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
+import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
@@ -398,6 +399,9 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     const t = text();
     const fmt = chemFormatOf(file, t);
     if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
+    // (a CML or Marvin file nested deeper than the limit is refused saying why, as an Office file is;
+    // the readers refuse it too, but only as a structure they could not read)
+    if ((fmt === 'cml' || fmt === 'mrv') && nestedDeeperThan(t, partNestingLimit())) throw partTooDeep(file);
     const f = fmt === 'mol' ? await flatten3D(t) : null;
     const placeless = { atoms: 0 };
     const d = sceneDoc(fmt, f ? f.molblock : t, placeless);

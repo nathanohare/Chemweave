@@ -261,7 +261,7 @@ export function setPartNesting(levels: number): void {
 }
 
 /** The error for a part nested deeper than partNestingLimit(). */
-export const partTooDeep = (name: string) => new Error(`${name} cannot be read: it has parts nested more than ${partNesting.toLocaleString('en-US')} levels deep.`);
+export const partTooDeep = (name: string) => new Error(`${name} cannot be read: it has parts nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
 
 /**
  * Whether XML text has elements nested more than `max` levels deep, found in one pass over the text

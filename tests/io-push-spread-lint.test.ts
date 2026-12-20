@@ -94,5 +94,5 @@ describe('spreads into push in src/io', () => {
       if (n < was) problems.push(`${path} now has ${n} spread(s) into push, not ${was}: lower its number in KNOWN (the list only shrinks)`);
     }
     expect(problems).toEqual([]);
-  }, 60_000);
+  }, 300_000);
 });

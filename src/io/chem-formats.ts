@@ -25,7 +25,7 @@
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
 import { sdTitle } from './sd-text';
-import { C4W_NS } from './cml';
+import { C4W_NS, cmlLabel } from './cml';
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
@@ -39,7 +39,7 @@ import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
-import { withoutDoctype } from './xml';
+import { parseNoDoctype } from './xml';
 import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
@@ -1110,8 +1110,9 @@ export function readRxnFile(text: string): FScene | null {
 function parseXml(text: string): Document | null {
   try {
     // (its DOCTYPE cut out, and one declaring entities refused, as the other XML readers do: an
-    // entity swelling into a huge text would hang the app)
-    const doc = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
+    // entity swelling into a huge text would hang the app; nested deeper than the parts of an Office
+    // file may be, refused before it is parsed, as the parser's time grows with the square of the depth)
+    const doc = parseNoDoctype(text);
     if (doc.getElementsByTagName('parsererror').length) return null;
     return doc;
   } catch {
@@ -1176,17 +1177,18 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         const xs = r.x2 ?? r.x3, ys = r.y2 ?? r.y3;
         if (xs === undefined || ys === undefined || !Number.isFinite(parseFloat(xs)) || !Number.isFinite(parseFloat(ys))) { placeless++; continue; }
         const id = r.id ?? r.atomID ?? `a${atoms.length + 1}`;
-        let sym = r.elementType ?? 'C';
+        // (a label is cut to MAX_CML_LABEL characters, as readCml cuts it: cmlLabel)
+        let sym = cmlLabel(r.elementType ?? 'C');
         let label = false;
         if (mrv && sym === 'R' && r.sgroupRef && r.sgroupRef !== '0' && groupTitle.has(r.sgroupRef)) {
-          sym = groupTitle.get(r.sgroupRef)!.title || 'R';
+          sym = cmlLabel(groupTitle.get(r.sgroupRef)!.title) || 'R';
           label = sym !== 'R';
           contracted.add(r.sgroupRef);
           groupOf.set(atoms.length, r.sgroupRef);
         } else if (sym === 'R' && r.rgroupRef && r.rgroupRef !== '0') sym = 'R' + r.rgroupRef;
         else if (sym === 'Du' || sym === 'R') sym = sym === 'Du' ? '*' : 'R';
         // a label kept as an alias: Marvin's mrvAlias, or a CML atom's label
-        const alias = r.mrvAlias || (list.length ? kids(list[row], 'label')[0]?.getAttribute('value') : '');
+        const alias = cmlLabel(r.mrvAlias || (list.length ? kids(list[row], 'label')[0]?.getAttribute('value') ?? '' : ''));
         if (alias && (sym === '*' || sym === 'R')) { sym = alias; label = true; }
         // D and T are hydrogen with its mass, not a label (review F1c-R02)
         if (label && (sym === 'D' || sym === 'T')) label = false;

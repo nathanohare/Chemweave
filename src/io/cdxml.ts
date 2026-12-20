@@ -54,6 +54,7 @@ import { stereoAnchor, stereoSense } from '../chem/stereo';
 export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { maxOf, minOf, pushAll } from './min-max';
+import { cutTo } from '../text/space-runs';
 import { plainMeasure } from '../chem/reaction';
 
 export interface ReadStats {
@@ -446,7 +447,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const fonts = new Map<string, string>();
   const ft = all.find((e) => e.nodeName === 'fonttable');
   // (a font's name is cut to 80 characters, as the style's fonts are: a damaged file can make it any length)
-  if (ft) for (const f of kids(ft)) if (f.nodeName === 'font') fonts.set(f.getAttribute('id') ?? '', (f.getAttribute('name') ?? 'Arial').slice(0, 80));
+  if (ft) for (const f of kids(ft)) if (f.nodeName === 'font') fonts.set(f.getAttribute('id') ?? '', cutTo(f.getAttribute('name') ?? 'Arial', 80));
   // the drawing's label and caption fonts (a Symbol font is only for single characters)
   for (const [attr, key] of [['LabelFont', 'labelFont'], ['CaptionFont', 'captionFont']] as const) {
     const name = fonts.get(root.getAttribute(attr) ?? '');

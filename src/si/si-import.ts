@@ -487,7 +487,9 @@ export function parseIr(textIn: string): Values {
 
 const STAINS = rx('^(?:UV.*|KMnO.*|CAM|PMA|p-?anisaldehyde|anisaldehyde|vanillin|ninhydrin|I2|iodine|phosphomolybdic.*|ceric.*|Dragendorff.*|.*\\bstain)$', 'i');
 
-export function parseRf(text: string): Values {
+export function parseRf(textIn: string): Values {
+  // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
+  const text = oneSpace(textIn);
   const m = search(rx('R\\s?f\\s*(?:value)?\\s*[=:]?\\s*(?P<v>\\d?\\.\\d+|\\d(?:\\.\\d+)?)'), text);
   if (!m) return {};
   const value: Values = { value: m.group('v') };
@@ -582,7 +584,9 @@ export function parseMp(textIn: string): Values {
   return value;
 }
 
-export function parseRotation(text: string): Values {
+export function parseRotation(textIn: string): Values {
+  // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
+  const text = oneSpace(textIn);
   // (the temperature and line, "D20", "20D", "^{20}_{D}" or "D 20", then "=", ":", a space or the
   // sign before the value: "[α]D20 +12.3" is +12.3, not a temperature "D20 +12." and a value "3";
   // a temperature with decimals only before "=" or ":", "[α]D 22.5 = +10.2")
@@ -602,19 +606,25 @@ export function parseRotation(text: string): Values {
   return value;
 }
 
-export function parseEa(text: string): Values {
+export function parseEa(textIn: string): Values {
+  // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
+  const text = oneSpace(textIn);
   const value: Values = {};
   const f = search(rx('calc(?:ulate)?d\\.?\\s*(?:for\\s*)?(?P<f>[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*)\\s*[:;,]?', 'i'), text);
   const typed = f ? labelsFromSuperscripts(f.group('f')!) : '';
   if (f && /\d/.test(typed)) value.formula = rstrip(typed, ':;,.');
-  const calcd = search(rx('calc(?:ulate)?d[^:]*?:?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
+  // (what stands between "calcd" and the values, "for C9H8O4:", read to 200 characters: unbounded,
+  // it was read to the text's end from each "calcd", seconds for a few thousand lines of them)
+  const calcd = search(rx('calc(?:ulate)?d[^:]{0,200}?:?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
   const found = search(rx('found\\s*[:]?\\s*(?P<v>(?:[A-Z][a-z]?\\s*,?\\s*\\d+\\.\\d+\\s*[;,]?\\s*)+)', 'i'), text);
   if (calcd) value.calcd = strip(calcd.group('v')!, ' ;,.');
   if (found) value.found = strip(found.group('v')!, ' ;,.');
   return 'calcd' in value || 'found' in value ? value : {};
 }
 
-export function parseDr(text: string): Values {
+export function parseDr(textIn: string): Values {
+  // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
+  const text = oneSpace(textIn);
   const m = search(rx('(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)'), text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replace(/\s+/g, '') };
@@ -665,10 +675,14 @@ export function parseCcdc(text: string): Values {
   return m ? { ccdc: m.group('v') } : {};
 }
 
+/** The most characters at a sentence's end read as its citation numbers ("[3-5, 12]", "3,4"). */
+const CITE_REACH = 400;
+
 /** [the sentence without its citation numbers, the numbers]: "…literature.3,4" → ["…literature.", ["3", "4"]]. */
 export function citations(textIn: string): [string, string[]] {
-  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  let text = oneSpace(textIn);
+  // (the text as it was given, its spaces and line breaks kept: the pattern below is only tried in its
+  // last CITE_REACH characters, so a long run of spaces costs little)
+  let text = textIn;
   let cites: string[] = [];
   const numbers = (spec: string): string[] => {
     const out: string[] = [];
@@ -679,8 +693,10 @@ export function citations(textIn: string): [string, string[]] {
     }
     return out;
   };
+  // (looked for in the last CITE_REACH characters: tried from each place before, a long run of
+  // "1,1,1…" took seconds, and the numbers at a sentence's end are never that long)
   const m = search(rx('(?:\\s*(?:\\[|\\()\\s*(?P<a>\\d+(?:\\s*[-–,]\\s*\\d+)*)\\s*(?:\\]|\\))|\\s?(?P<b>\\d+(?:\\s*[-–,]\\s*\\d+)*))\\s*\\.?\\s*$', '',
-    (m, t) => m.groups!.b === undefined || /[a-z.)]$/.test(t.slice(0, m.index)), false), text);
+    (m, t) => m.groups!.b === undefined || /[a-z.)]$/.test(t.slice(0, m.index)), false), text, Math.max(0, text.length - CITE_REACH));
   if (m) {
     cites = numbers(m.group('a') ?? m.group('b')!);
     text = rstrip(text.slice(0, m.index));

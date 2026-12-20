@@ -37,7 +37,8 @@ const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.
 
 function roman(n: number): string {
   // (past what Roman numerals reach, the count is written in digits, as formatNumber does for lists)
-  if (!Number.isFinite(n) || n > 3999) return String(n);
+  if (!Number.isFinite(n)) return '';
+  if (n > 3999) return String(n);
   const table: [number, string][] = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
   let out = '';
   for (const [v, s] of table) while (n >= v) { out += s; n -= v; } // bounded: n ≤ 3,999 (checked above)
@@ -50,7 +51,8 @@ function alpha(n: number): string {
   return out;
 }
 export function countText(n: number, style: CountStyle): string {
-  if (!Number.isFinite(n)) return String(n);
+  // (no count for a number that is none, NaN or Infinity, as romanId and letterId give none)
+  if (!Number.isFinite(n)) return '';
   return style === 'A' ? alpha(n).toUpperCase() : style === 'a' ? alpha(n) : style === 'I' ? roman(n) : style === 'i' ? roman(n).toLowerCase() : String(n);
 }
 

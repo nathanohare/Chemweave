@@ -2,8 +2,6 @@
 // species joined by dots) and MDL RXN files (V2000: a $RXN header, the counts of reactants and
 // products, then each species as a $MOL molfile). Agents are what is written over the arrow.
 
-import { oneSpace } from '../text/space-runs';
-
 export interface ReactionParts<T> {
   reactants: T[];
   agents: T[];
@@ -12,9 +10,16 @@ export interface ReactionParts<T> {
 
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
-  // (runs of white space read as one: the extras' pattern would retry from each space of a long run)
-  const t = oneSpace(text.trim()).replace(/\s+\|.*\|$/, '');
-  if (!t || /\s/.test(t)) return false;
+  // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
+  // ending in \|$, which is tried again from each space before a bar, " | | | …")
+  let t = text.trim();
+  const sp = t.search(/\s/);
+  if (sp >= 0) {
+    const extras = t.slice(sp).trimStart();
+    if (!(extras.length >= 2 && extras.startsWith('|') && extras.endsWith('|') && !/[\n\r\u2028\u2029]/.test(extras))) return false;
+    t = t.slice(0, sp);
+  }
+  if (!t) return false;
   const parts = t.split('>');
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
 }

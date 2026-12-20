@@ -686,10 +686,11 @@ const CHICAGO = ['*', '†', '‡', '§'];
 
 /** The `n`th note's mark (from 1) in a numbering format: 3, iii, c, ‡ (then **, ††… as Word goes on). */
 export function noteLabel(n: number, fmt: NoteFormat): string {
+  // (no mark for a number that is none, NaN or Infinity, as romanId and letterId give none)
+  if (!Number.isFinite(n)) return '';
   n = Math.max(1, Math.floor(n));
   // (a number read from a file, such as a section's first page number, can be any size: past what Roman numerals
   // reach, or where letters or symbols would repeat more than 100 times, it is written in digits, as formatNumber does)
-  if (!Number.isFinite(n)) return String(n);
   if (n > 3999 && (fmt === 'lowerRoman' || fmt === 'upperRoman')) return String(n);
   if (n > 26 * 100 && (fmt === 'lowerLetter' || fmt === 'upperLetter')) return String(n);
   if (n > 4 * 100 && fmt === 'chicago') return String(n);

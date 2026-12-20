@@ -374,7 +374,8 @@ async function resolve(project: SiProject, owner: SiSection | 'general', s: Impo
       out.push(fig.label ? `**${fig.label}.** ${caption}`.trim() : caption);
     }
   }
-  return out.join('\n').replace(/^\n+|\n+$/g, '');
+  // (line breaks at its ends taken off: a pattern ending in \n+$ is tried again from each break of a long run)
+  return trimEndNewlines(out.join('\n')).replace(/^\n+/, '');
 }
 
 /** The picture to store for a figure, or null. */

@@ -16,11 +16,12 @@ describe('heading formats', () => {
     expect(headingFormat({ journal_style: 'Wiley' })!.text).toBe(false);
   });
 
-  it('writes a count past what Roman numerals reach, or not a number, in digits', () => {
+  it('writes a count past what Roman numerals reach in digits, and none for one that is not a number', () => {
     // (Roman numerals stop at 3,999, MMMCMXCIX)
     expect(countText(3999, 'I')).toBe('MMMCMXCIX');
     expect(countText(1e7, 'i')).toBe('10000000');
-    expect(countText(Infinity, 'A')).toBe('Infinity');
+    expect(countText(Infinity, 'A')).toBe('');
+    for (const style of ['1', 'I', 'a'] as const) expect(countText(NaN, style)).toBe('');
     expect(countText(28, 'a')).toBe('ab');
   });
 

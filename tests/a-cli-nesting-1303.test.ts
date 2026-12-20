@@ -36,6 +36,25 @@ describe('the command line limit on nesting', () => {
     expect(err2).not.toMatch(/parts nested more than/);
   }, 60_000);
 
+  it('names --max-nesting when it refuses a file', async () => {
+    const file = join(dir, 'deep-word.docx');
+    writeFileSync(file, deepWord(3000));
+    expect((await said(['info', file]))[1]).toMatch(/--max-nesting sets a deeper limit, up to 5,000/);
+  }, 60_000);
+
+  // (CML and Marvin files are XML too: 3,000 levels took the command line 5 s and 10 s to read)
+  for (const [ext, open, close] of [['cml', '<molecule>', '</molecule>'], ['mrv', '<MDocument>', '</MDocument>']]) {
+    it(`refuses a .${ext} file 3,000 levels deep at once, saying why`, async () => {
+      const file = join(dir, `deep.${ext}`);
+      writeFileSync(file, `<cml xmlns="http://www.xml-cml.org/schema">${open.repeat(3000)}${close.repeat(3000)}</cml>`);
+      const t = performance.now();
+      const [code, err] = await said(['info', file]);
+      expect(performance.now() - t).toBeLessThan(2000);
+      expect(code).toBe(1);
+      expect(err).toMatch(/parts nested more than 2,000 levels deep/);
+    }, 60_000);
+  }
+
   it('takes a whole number from 1 to 5,000', async () => {
     for (const bad of ['0', '5001', 'x', '2.5']) expect((await said(['info', 'a.mol', '--max-nesting', bad]))[0]).toBe(2);
   });

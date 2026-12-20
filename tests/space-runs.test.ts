@@ -2,7 +2,7 @@
 // of white space made one, which the readers use where a pattern would retry from each space.
 
 import { describe, it, expect } from 'vitest';
-import { oneSpace, trimEndNewlines, trimEndSpaces, trimEndWhere } from '../src/text/space-runs';
+import { cutTo, oneSpace, trimEndNewlines, trimEndSpaces, trimEndWhere } from '../src/text/space-runs';
 
 const timed = (f: () => unknown): number => { const t = performance.now(); f(); return performance.now() - t; };
 const run = (n: number) => ' '.repeat(n);
@@ -26,5 +26,11 @@ describe('the helpers', () => {
   it('read a run of 200,000 spaces at once', () => {
     const s = 'a' + run(200_000) + 'b' + run(200_000);
     expect(timed(() => { expect(trimEndSpaces(s)).toHaveLength(200_002); expect(oneSpace(s)).toBe('a b '); })).toBeLessThan(BUDGET);
+  });
+
+  it('cuts a label without splitting a character in two', () => {
+    expect(cutTo('ab\u{1F600}', 3)).toBe('ab');
+    expect(cutTo('ab\u{1F600}', 4)).toBe('ab\u{1F600}');
+    expect(cutTo('abc', 5)).toBe('abc');
   });
 });
