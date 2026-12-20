@@ -26,6 +26,29 @@ describe('Knowledge base: a CSV table the user imports', () => {
   });
 });
 
+describe('Knowledge base: a stray quote in an imported CSV table', () => {
+  it('keeps a quote inside a cell (an inch mark) as typed, and every row after it', () => {
+    const t = parseUserTable('Name,Note,1H\nTube,5" wide,1.22\nBenzene,aromatic,7.36\nToluene,x,2.3\n', 'Mine', 'mine')!;
+    expect(t.rows).toHaveLength(3);
+    expect(t.rows[0].note).toBe('5" wide');
+    expect(t.rows[1].name).toBe('Benzene');
+    expect(t.rows[2].name).toBe('Toluene');
+  });
+  it('lets a quote that is never closed take only the rest of its own line', () => {
+    const t = parseUserTable('Name,Note,1H\nTube,"5 wide,1.22\nBenzene,aromatic,7.36\nToluene,x,2.3\n', 'Mine', 'mine')!;
+    expect(t.rows).toHaveLength(3);
+    expect(t.rows[0].note).toBe('5 wide,1.22');
+    expect(t.rows[1].name).toBe('Benzene');
+    expect(t.rows[2].name).toBe('Toluene');
+  });
+  it('still opens a quoted cell after a space, and keeps a line of only separators as a row', () => {
+    const t = parseUserTable('Name,Note,1H\nEthanol, "a, b",1.22\n,,\nBenzene,aromatic,7.36\n', 'Mine', 'mine')!;
+    expect(t.rows).toHaveLength(3);
+    expect(t.rows[0].note).toBe('a, b');
+    expect(t.rows[2].name).toBe('Benzene');
+  });
+});
+
 describe('PivotTable cache in an Excel file', () => {
   it('keeps the number 1 and the text "1" as two items', () => {
     const wb = new Workbook();
@@ -109,11 +132,14 @@ describe('Function messages and help', () => {
 describe('t-Test and z-Test', () => {
   const a = { label: 'A', values: [1, 2, 3] }, b = { label: 'B', values: [2, 3, 4] };
   it('turn away a hypothesized difference that is not a number', () => {
-    expect(tTest('equal', a, b, NaN, 0.05)).toMatch(/Hypothesized Mean Difference/);
-    expect(zTest(a, b, 1, 1, NaN, 0.05)).toMatch(/Hypothesized Mean Difference/);
+    for (const kind of ['equal', 'unequal', 'paired'] as const) {
+      for (const d of [NaN, Infinity, -Infinity]) expect(tTest(kind, a, b, d, 0.05), `${kind} ${d}`).toMatch(/Hypothesized Mean Difference/);
+    }
+    for (const d of [NaN, Infinity]) expect(zTest(a, b, 1, 1, d, 0.05)).toMatch(/Hypothesized Mean Difference/);
   });
   it('z-Test turns away an infinite variance', () => {
     expect(zTest(a, b, Infinity, 1, 0, 0.05)).toMatch(/variances/);
+    expect(zTest(a, b, 1, Infinity, 0, 0.05)).toMatch(/variances/);
   });
 });
 
@@ -163,6 +189,8 @@ describe('EMF pictures', () => {
     // [MS-EMF] 2.3.5.32 EMR_ROUNDRECT: the box, then the corner's width and height
     const path = (recs: number[][]) => /<path[^>]* d="([^"]+)"/.exec(emfToSvg(emf(recs))!.svg)![1];
     expect(path([[44, 300, 200, 100, 100, 40, 40]])).toBe(path([[44, 100, 100, 300, 200, 40, 40]]));
+    // corner sizes given as negative numbers are taken as their size
+    expect(path([[44, 100, 100, 300, 200, -40, -40]])).toBe(path([[44, 100, 100, 300, 200, 40, 40]]));
   });
 });
 
@@ -188,5 +216,17 @@ describe('Compound files', () => {
     dv.setUint32(entry(2) + 68, FREE, true); dv.setUint32(entry(2) + 72, FREE, true);
     expect([...cfbAllStreams(b).keys()]).toEqual(['Box/Inner']);
     expect([...cfbStreams(b).keys()]).toEqual([]);
+  });
+  it('still finds the streams by name when the tree that reaches a folder is damaged (review of #1302)', () => {
+    const b = writeCfb([['Box', new Uint8Array([1, 2, 3])], ['CONTENTS', new Uint8Array([4, 5, 6])]]);
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const dir = (dv.getUint32(0x30, true) + 1) * 512;
+    const entry = (i: number) => dir + 128 * i;
+    const FREE = 0xffffffff;
+    // root → Box (a storage), whose sibling link points past the directory: CONTENTS can't be reached
+    dv.setUint32(entry(0) + 76, 1, true);
+    b[entry(1) + 66] = 1;
+    dv.setUint32(entry(1) + 68, 999, true); dv.setUint32(entry(1) + 72, FREE, true); dv.setUint32(entry(1) + 76, FREE, true);
+    expect([...cfbStreams(b).keys()]).toEqual(['CONTENTS']);
   });
 });

@@ -383,26 +383,37 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
   const plain = text.replace(/\r\n?/g, '\n');
   const sep = (plain.split('\n').find((l) => l.trim()) ?? '').includes('\t') ? '\t' : ',';
   // the rows, read over the whole text rather than line by line: a quoted cell may hold a line
-  // break, as a spreadsheet's CSV writes one (tab-separated text keeps its quotes as typed)
-  const lines: string[][] = [];
-  let row: string[] = [], cur = '', quoted = false;
-  const endRow = () => {
-    row.push(cur.trim());
-    if (row.some((v) => v !== '')) lines.push(row);
-    row = []; cur = '';
-  };
-  for (let i = 0; i < plain.length; i++) {
-    const ch = plain[i];
-    if (quoted) {
-      if (ch === '"' && plain[i + 1] === '"') { cur += '"'; i++; }
-      else if (ch === '"') quoted = false;
+  // break, as a spreadsheet's CSV writes one (tab-separated text keeps its quotes as typed). A quote
+  // opens a quoted cell only at the cell's start (as the sheet's own CSV reader does); one inside a
+  // cell, such as an inch mark, is just a character. A quote that is never closed is read again line
+  // by line, so it takes the rest of its own line, not every row after it (review of #1302).
+  const read = (spanLines: boolean): string[][] | null => {
+    const out: string[][] = [];
+    let row: string[] = [], cur = '', quoted = false, seen = false;
+    const endRow = () => {
+      row.push(cur.trim());
+      // (a line with only separators on it is still a row, as when lines were read one by one)
+      if (seen) out.push(row);
+      row = []; cur = ''; seen = false;
+    };
+    for (let i = 0; i < plain.length; i++) {
+      const ch = plain[i];
+      if (!/\s/.test(ch)) seen = true;
+      if (quoted) {
+        if (ch === '"' && plain[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else if (ch === '\n' && !spanLines) { quoted = false; endRow(); }
+        else cur += ch;
+      } else if (ch === '"' && sep === ',' && cur.trim() === '') { quoted = true; cur = ''; }
+      else if (ch === sep) { row.push(cur.trim()); cur = ''; }
+      else if (ch === '\n') endRow();
       else cur += ch;
-    } else if (ch === '"' && sep === ',') quoted = true;
-    else if (ch === sep) { row.push(cur.trim()); cur = ''; }
-    else if (ch === '\n') endRow();
-    else cur += ch;
-  }
-  endRow();
+    }
+    if (quoted && spanLines) return null;
+    endRow();
+    return out;
+  };
+  const lines = read(true) ?? read(false)!;
   if (lines.length < 2) return null;
   const cellsOf = lines.slice(1);
   // (a column with no heading, such as the row names of a table copied from a spreadsheet, is named

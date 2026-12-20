@@ -6,7 +6,7 @@ import { SIGMA } from '../chem/pka';
 import { FnDef, omitted, textArg } from './args';
 import { ERR, isError } from './values';
 
-/** Common ways of writing a group, to the table's names (as HAMMETT(…,"group") writes them too: CH=CH2, C≡CH). */
+/** Common ways of writing a group, to the table's names (vinyl and ethynyl also as HAMMETT(…,"group") writes them, CH=CH2 and C≡CH; most of HAMMETT's other groups aren't in SIGMA's table). */
 const ALIASES: Record<string, string> = {
   H: 'H', ME: 'Me', CH3: 'Me', ET: 'alkyl', C2H5: 'alkyl', IPR: 'alkyl', TBU: 'tBu', ALKYL: 'alkyl', R: 'alkyl',
   PH: 'aryl', C6H5: 'aryl', AR: 'aryl', ARYL: 'aryl', VINYL: 'vinyl', ETHENYL: 'vinyl', 'CH=CH2': 'vinyl', CHCH2: 'vinyl', C2H3: 'vinyl',
@@ -24,7 +24,9 @@ const ALIASES: Record<string, string> = {
 /** σ of a group: position "para" (or "p", the default), "meta" ("m") or "para-" ("p-", σp⁻). Null when unknown. */
 export function hammettSigma(group: string, position = 'para'): number | null {
   // (hyphens too: t-Bu is TBU; t-butyl has its own values, -0.10 and -0.20)
-  const key = ALIASES[group.trim().replace(/[\s−–-]/g, '').toUpperCase()] ?? ALIASES[group.trim()];
+  // (own names only: toString or constructor isn't a group)
+  const own = (k: string) => (Object.hasOwn(ALIASES, k) ? ALIASES[k] : undefined);
+  const key = own(group.trim().replace(/[\s−–-]/g, '').toUpperCase()) ?? own(group.trim());
   if (!key) return null;
   const p = position.trim().toLowerCase().replace(/[−–]/g, '-');
   const i = p === 'm' || p === 'meta' ? 0 : p === 'p-' || p === 'para-' || p === 'p minus' || p === 'para minus' ? 2 : p === 'p' || p === 'para' ? 1 : -1;

@@ -187,8 +187,10 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
   const fieldsXml = (tag: string, list: number[]) => (list.length ? `<${tag} count="${list.length}">${list.map((x) => `<field x="${x}"/>`).join('')}</${tag}>` : '');
   const pageXml = nf ? `<pageFields count="${nf}">${pt.filters.map((f) => {
     // one item shown: the filter names it
+    // (counted by label: the number 1 and the text "1" are two cache items but one item of the filter)
     const shown = items[fx(f)].map((it, k) => ({ it, k })).filter(({ it }) => !hiddenItems(pt, f).includes(it.text));
-    return `<pageField fld="${fx(f)}"${shown.length === 1 && hiddenItems(pt, f).length > 0 ? ` item="${shown[0].k}"` : ''} hier="-1"/>`;
+    const one = shown.length > 0 && shown.every(({ it }) => it.text === shown[0].it.text);
+    return `<pageField fld="${fx(f)}"${one && hiddenItems(pt, f).length > 0 ? ` item="${shown[0].k}"` : ''} hier="-1"/>`;
   }).join('')}</pageFields>` : '';
   // (each value's name its own: Excel won't take two the same, or one a source column has)
   const dataNames = valueNames(pt.values, src.fields);
@@ -258,7 +260,8 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     const name = names[i];
     if (!name || !f.getAttribute('axis')) return;
     const hid = kids(kid(f, 'items'), 'item').filter((it) => on(it.getAttribute('h'), false) && it.getAttribute('x') !== null).map((it) => shared[i]?.[Number(it.getAttribute('x'))]).filter((x): x is string => x !== undefined);
-    if (hid.length) hidden[name] = hid;
+    // (each label once: a label can have two cache items, the number 1 and the text "1")
+    if (hid.length) hidden[name] = [...new Set(hid)];
     if (f.getAttribute('sortType') === 'descending') descending.push(name);
     if (!on(f.getAttribute('defaultSubtotal'), true)) subtotals = false;
     if (!on(f.getAttribute('compact'), true)) compact = false;
@@ -278,7 +281,7 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
       if (!it || (kind !== null && kind !== 'data') || !/^\d+$/.test(it.getAttribute('x') ?? '')) continue;
       x = Number(it.getAttribute('x'));
     }
-    if (Number.isInteger(x) && x >= 0 && x < shared[fi].length) hidden[names[fi]] = shared[fi].filter((_, k) => k !== x);
+    if (Number.isInteger(x) && x >= 0 && x < shared[fi].length) hidden[names[fi]] = [...new Set(shared[fi].filter((t) => t !== shared[fi][x]))];
   }
   // (a value of a field past the cache's fields, in a damaged file, is left out)
   const dataEls = kids(kid(t, 'dataFields'), 'dataField').filter((d) => typeof names[Number(d.getAttribute('fld'))] === 'string');

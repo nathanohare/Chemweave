@@ -21,4 +21,10 @@ describe('An SD file read into a sheet', () => {
     expect(s.value(3, 1)).toBe('m3');
     expect(warnings.some((w) => /2 records were not opened/.test(w))).toBe(true);
   });
+  it('says "1 record was" for one record left out, and nothing when every record fits', () => {
+    expect(readSdf(['m1', 'm2', 'm3', 'm4'].map(record).join(''), 'Sheet1').warnings.some((w) => /1 record was not opened/.test(w))).toBe(true);
+    const fits = readSdf(['m1', 'm2', 'm3'].map(record).join(''), 'Sheet1');
+    expect(fits.book.sheets[0].value(3, 1)).toBe('m3');
+    expect(fits.warnings.some((w) => /not opened/.test(w))).toBe(false);
+  });
 });
