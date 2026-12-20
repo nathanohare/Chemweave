@@ -26,7 +26,7 @@
 
 import { sdTitle } from './sd-text';
 import { C4W_NS } from './cml';
-import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
+import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { statedHLabel } from '../chem/hydrogen-count';
@@ -35,7 +35,8 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
+import { allSpecies, captionSpecies, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
+import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
@@ -2123,10 +2124,11 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
 /**
  * A whole drawing as the molfile kept for files (an SI compound's structure.mol): its structures
  * and the counterions typed as text beside them, so a counterion (BF4−) is kept with the cation and
- * counted in the formula and analysis worked out from it. Only ions that balance the drawn
- * structures' charge, nearest first, and none for a neutral drawing: other text that reads as
- * chemistry (a compound number "IV", the compound's own name "EtOH", a solvent "CDCl3", a note
- * such as "Na+" beside a neutral compound) is a note, not part of the compound.
+ * counted in the formula and analysis worked out from it: the text boxes every whole-drawing path
+ * counts (drawingSpecies), so ions that balance the drawn structures' charge, and what is grouped
+ * with a structure or set to Chemical by hand; other text that reads as chemistry (a compound
+ * number "IV", the compound's own name "EtOH", a solvent "CDCl3", a note such as "Na+" beside a
+ * neutral compound) is a note, not part of the compound.
  */
 export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   const ids = [...doc.atoms.keys()];
@@ -2142,7 +2144,7 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   const md = x?.doc ?? doc, mids = x?.ids ?? ids, owners = x ? flagOwners(doc) : undefined;
   const reps = groups.length ? repeatsToWrite(doc, ids, x) : undefined;
   const plain = molfileToKeep(md, mids, [], owners, notes ? plainMols : undefined, reps);
-  const ions = balancingIons(doc, plain);
+  const ions = drawingSpecies(doc, plainMeasure(doc), plain);
   if (ions.length) {
     const ionMols: MolNoteSource[] = [];
     const out = molfileToKeep(md, mids, ions, owners, notes ? ionMols : undefined, reps);
@@ -2154,18 +2156,52 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
 }
 
 /**
- * The counterions typed as text that are part of a whole drawing taken as one compound (an SI
- * compound's structure, a spreadsheet cell's structure): only ions that balance the drawn
- * structures' charge, nearest first, and none for a neutral drawing (drawingMolfileToKeep says
- * why). `plain`: the drawing's kept molfile without them, when it is already written.
+ * The text boxes read as chemistry that count with a whole drawing taken as one, the one rule of
+ * every whole-drawing path (Copy as SMILES and Copy as Molfile Text with nothing selected, Save As
+ * MOL, Export Molfile, Batch Convert, a picture's alt text in PowerPoint and Word, an SI compound's
+ * structure, a spreadsheet cell's structure; the maintainer's choice): a text box set to Chemical
+ * by hand always counts; one grouped with a structure (Format ▸ Group) counts, neutral or charged
+ * (DMAP grouped with its salt); and the typed ions that balance the drawn charge, nearest first
+ * (balancingCaptions), a salt drawn with one of each ion (a monocation beside SO4²⁻) too. Any
+ * other text that reads as chemistry (a compound number "IV", the compound's own name "EtOH", a
+ * solvent "CDCl3" or a reagent "DMAP" beside it, a note "Na+" beside a neutral compound) is a note,
+ * not part of the compound. A drawing with no structure is its typed species, every one.
+ * A selection keeps counting what was selected (chemistryInSelection in main.ts).
+ * `plain`: the drawing's kept molfile without any of them, when it is already written.
  */
-export function balancingIons(doc: Doc, plain?: string): ReturnType<typeof allSpecies> {
+export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?: string): PlacedSpecies[] {
+  if (!doc.captions.size) return [];
+  if (!doc.atoms.size) return allSpecies(doc, m);
+  const groups = new Set<number>();
+  for (const a of doc.atoms.values()) if (a.grp !== undefined) groups.add(a.grp);
+  const kept = new Set<Caption>(), rest: Caption[] = [];
+  for (const c of doc.captions.values()) {
+    if (!captionSpecies(doc, c, m)) continue;
+    if (c.chem === true || (c.grp !== undefined && groups.has(c.grp))) kept.add(c);
+    else rest.push(c);
+  }
+  // (the charge each reads as, Species.charge, as groupedIons counts it)
+  let keptCharge = 0;
+  for (const c of kept) keptCharge += captionSpecies(doc, c, m)?.charge ?? 0;
+  for (const c of balancingCaptions(doc, rest, keptCharge, m, plain)) kept.add(c);
+  // (in the drawing's own order of text boxes, as every text box was taken before)
+  return placeSpecies(doc, [...doc.captions.values()].filter((c) => kept.has(c)), m);
+}
+
+/**
+ * Of these text boxes, the typed ions that balance a whole drawing's charge (its structures' as the
+ * kept molfile writes it, plus `extra`, the charge of the species already counted): the set that
+ * balances it exactly with its farthest ion nearest, then least in all; or, when no set does, the
+ * nearest single ion whose charge is a whole multiple of what is left or goes into it a whole
+ * number of times, a salt drawn with one of each ion (one monocation and SO4²⁻; Mg²⁺ and one Cl⁻).
+ * None for a neutral drawing.
+ */
+function balancingCaptions(doc: Doc, caps: readonly Caption[], extra: number, m: Measure, plain?: string): Caption[] {
+  if (!caps.length) return [];
   const ids = [...doc.atoms.keys()];
-  // (no text box, so no typed ion: the molfile isn't written and read back for nothing, review)
-  if (!ids.length || !doc.captions.size) return [];
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
   // ions taken balance what is written, not a count of our own that could differ from it)
-  const left = (readMolfile(plain ?? molfileToKeep(doc, ids), { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
+  const left = (readMolfile(plain ?? molfileToKeep(doc, ids), { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0) + extra;
   if (!left) return [];
   // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
   // large structure; any atom of a drawing whose charge is in a contracted group only)
@@ -2173,11 +2209,14 @@ export function balancingIons(doc: Doc, plain?: string): ReturnType<typeof allSp
   const signed = own.filter((a) => Math.sign(atomCharge(a)) === Math.sign(left) || (a.group && !a.charge));
   const charged = signed.length ? signed : own;
   const dist = (x: number, y: number) => minOf(charged.map((a) => Math.hypot(x - a.x, y - a.y)));
-  const near = allSpecies(doc)
-    .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: dist(sp.x, sp.y) }))
-    .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left) && Math.abs(x.q) <= Math.abs(left) && Number.isFinite(x.d))
+  const opposite = caps
+    .map((c) => ({ c, sp: placeSpecies(doc, [c], m)[0], q: captionSpecies(doc, c, m)?.charge ?? 0 }))
+    .filter((x) => x.sp)
+    .map(({ c, sp, q }) => ({ c, q, d: dist(sp.x, sp.y) }))
+    .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left) && Number.isFinite(x.d))
     .sort((a, b) => a.d - b.d);
-  const ions: ReturnType<typeof allSpecies> = [];
+  const near = opposite.filter((x) => Math.abs(x.q) <= Math.abs(left));
+  const ions: Caption[] = [];
   if (near.length <= 12) {
     // (the set that balances the charge exactly with its farthest ion nearest, then least in all; none when no set
     // does: a nearer Cl− beside Mg²⁺ with SO4²− typed further off is not taken alone to leave MgCl⁺)
@@ -2187,15 +2226,18 @@ export function balancingIons(doc: Doc, plain?: string): ReturnType<typeof allSp
       for (let i = 0; i < near.length; i++) if (mask & (1 << i)) { q += near[i].q; far = Math.max(far, near[i].d); sum += near[i].d; }
       if (!q && (far < bestMax || (far === bestMax && sum < bestSum))) { best = mask; bestMax = far; bestSum = sum; }
     }
-    near.forEach((x, i) => { if (best & (1 << i)) ions.push(x.sp); });
+    near.forEach((x, i) => { if (best & (1 << i)) ions.push(x.c); });
   } else {
     // (many: nearest first, each that still fits, kept only if they balance it in the end)
     let q = left;
-    const took: typeof ions = [];
-    for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.sp); q += x.q; } if (!q) break; }
+    const took: Caption[] = [];
+    for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.c); q += x.q; } if (!q) break; }
     if (!q) ions.push(...took);
   }
-  return ions;
+  if (ions.length) return ions;
+  // (a salt drawn with one of each ion: 2:1 or 1:2, the drawn structure or the typed ion standing for two or more)
+  const whole = opposite.find((x) => Math.abs(x.q) % Math.abs(left) === 0 || Math.abs(left) % Math.abs(x.q) === 0);
+  return whole ? [whole.c] : [];
 }
 
 /** What sceneToDoc says about the file it drew. */
@@ -2746,7 +2788,7 @@ export interface WrittenChem { text: string; unknown: string[]; notes?: string[]
  * defaults to every text box read as chemistry when all the drawing's atoms are written.
  */
 export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions & { species?: MolfileOptions['species'] } = {}): MolExport {
-  const species = o.species ?? (ids.length === doc.atoms.size ? placeSpecies(doc, doc.captions.values(), plainMeasure(doc)) : []);
+  const species = o.species ?? (ids.length === doc.atoms.size ? drawingSpecies(doc) : []);
   return savedMolfile(doc, ids, name, { species, maps: true, ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
 }
 

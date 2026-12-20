@@ -31,6 +31,7 @@ import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
 import { mirrorRule, turnedHDot } from '../chem/stereo';
+import { haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
@@ -6817,8 +6818,10 @@ export class Editor {
   /**
    * Mirror the selection left-to-right ('h') or top-to-bottom ('v'). A plain flip turns
    * stereocentres over (the mirror image, as in ChemDraw); with `keep`, wedges and hashes swap
-   * too, so each centre keeps its configuration (the same molecule, turned over).
-   * Returns false with nothing selected, 'stereo' when a plain flip changed wedged bonds.
+   * too, so each centre keeps its configuration (the same molecule, turned over); a Haworth ring
+   * keeps its bold front edge and is turned round instead (haworth.ts, the maintainer's choice).
+   * Returns false with nothing selected, 'stereo' when a plain flip changed wedged bonds (main.ts
+   * then asks the chemistry engine whether that made another molecule: a meso one stays itself).
    */
   flip(axis: 'h' | 'v', keep = false): boolean | 'stereo' {
     const b = this.selBox();
@@ -6833,9 +6836,13 @@ export class Editor {
     // ring's bold edge where it is read for a stereocentre)
     const moved = new Set(snap.bonds.map((x) => x.id));
     const rule = mirrorRule(doc);
+    // (a Haworth ring keeps its bold front edge: it is turned round instead, haworth.ts)
+    const haworths = keep ? haworthRings(doc, new Set(snap.atoms.map((x) => x.id))) : [];
+    const ownTurn = haworthOwnBonds(haworths);
     const wedged: (readonly [number, BondDisplay])[] = [];
     for (const x of doc.bonds.values()) {
       if (!this.sel.bonds.has(x.id) && !moved.has(x.id)) continue;
+      if (ownTurn.has(x.id)) continue;
       const to = rule(x);
       if (to !== x.display) wedged.push([x.id, to]);
     }
@@ -6848,6 +6855,7 @@ export class Editor {
       if (keep) {
         for (const [id, display] of wedged) doc.updateBond(id, { display });
         turnDepthsOver(doc, ids);
+        turnHaworthRings(doc, haworths);
       }
     });
     this.changed();
