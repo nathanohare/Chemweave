@@ -169,7 +169,7 @@ describe('the lock is lost while the project is open', () => {
     const onScreen = [...document.querySelectorAll<HTMLElement>('.si-page .si-rich')].some((b) => (b.textContent ?? '').includes('A LONG SENTENCE TYPED'));
     const onDisk = [...f.files.keys()].filter((k) => k.startsWith(c.folder)).some((k) => text(f, k).includes('A LONG SENTENCE TYPED'));
     expect({ onDisk, onScreen }).toEqual({ onDisk: false, onScreen: true });
-  });
+  }, 30_000); // (up to 2.8 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 });
 
 describe('typing while Undo is putting files back', () => {

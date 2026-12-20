@@ -1,0 +1,54 @@
+name: Schemas cache
+
+# Keeps the ECMA-376 schemas (scripts/fetch-ooxml-schemas.mjs) in the Actions cache of staging and
+# main. A pull request's run can read the caches of its own branch and of the branch it goes into,
+# but Checks (ci.yml) runs only on pull requests, so without this every new pull request downloaded
+# the schemas again in each of its four test parts, and a part failed whenever its machine was one
+# Ecma's site doesn't answer. Runs on each merge into staging or main (a few seconds when the cache
+# is already there), each Monday so main's copy isn't dropped after a quiet week (a schedule runs
+# only on main; pull requests into staging can read main's copy too), by hand, and on a
+# pull request that changes this workflow or the script, to try the change before the merge.
+on:
+  push:
+    branches: [staging, main]
+  pull_request:
+    paths: ['.github/workflows/ooxml-schemas.yml', 'scripts/fetch-ooxml-schemas.mjs']
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ooxml-schemas-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  schemas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # the same path and key as the tests job in ci.yml (tests/ci-workflows.test.ts checks they agree);
+      # a full restore rather than a lookup, so the Monday run reads the copy and keeps it from expiring
+      - id: schemas
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/ooxml-schemas
+          key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
+      - if: steps.schemas.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # (the script unpacks the download with fflate; --ignore-scripts skips the postinstall's icon and RDKit work it doesn't need)
+      - if: steps.schemas.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.schemas.outputs.cache-hit != 'true'
+        run: node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs
+      - if: steps.schemas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/ooxml-schemas
+          key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
