@@ -43,7 +43,8 @@ function pieces(html: string, cells: boolean): Piece[] {
       return;
     }
     if (!(node instanceof Element)) return;
-    const tag = node.tagName;
+    // (upper case: an SVG's <style> and <title> keep their tag names in lower case)
+    const tag = node.tagName.toUpperCase();
     if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'HEAD' || tag === 'TITLE') return;
     if (tag === 'BR') { out.push({ k: 'br' }); return; }
     // (with `cells`, a tab as Word writes one: the spaces inside it are only for programs that don't know it, as in Document's paste)

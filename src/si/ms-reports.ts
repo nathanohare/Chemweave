@@ -229,7 +229,11 @@ export function notOpened(name: string, why = 'Error'): ReportData {
 export const notOpenedMessage = (name: string, why = 'Error'): string =>
   `${name} could not be opened just now (${why}): it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again next time.`;
 
-const isPdf = (b: Uint8Array): boolean => b.length > 5 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d;
+/** A PDF: "%PDF-" in its first 1024 bytes (readers allow bytes before it, such as a byte order mark or a mail header). */
+const isPdf = (b: Uint8Array): boolean => {
+  for (let i = 0; i + 5 <= Math.min(b.length, 1024); i++) if (b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46 && b[i + 4] === 0x2d) return true;
+  return false;
+};
 const isZip = (b: Uint8Array): boolean => b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
 
 /** A report from its bytes, by its name's extension (and its first bytes). Throws ReportReadError (or anything, for a damaged file). */
@@ -1071,6 +1075,8 @@ export function splitRows(text: string): [string[][], boolean, boolean] {
 /** m/z values from a table: its header says which columns are m/z (measured or calculated) and intensity; without one, the shape of the numbers. Null when it is no table of m/z values. */
 export function tableValues(rows: string[][], comma = false, kind = 'peak list'): ReportData | null {
   let headerAt: number | null = null, massCols: [number, string][] = [], intenCol: number | null = null;
+  /** The columns whose header says they are measured ("Measured m/z", "Found"), not only "m/z". */
+  let namedMeasured = new Set<number>();
   for (let r = 0; r < Math.min(50, rows.length); r++) {
     const row = rows[r];
     const kinds = row.map((cell) => {
@@ -1080,6 +1086,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
     });
     if (kinds.some(Boolean)) {
       const hasMeas = kinds.includes('meas');
+      namedMeasured = new Set(kinds.map((k, c) => (k === 'meas' ? c : -1)).filter((c) => c >= 0));
       massCols = kinds.map((k, c) => [c, k] as [number, string | null]).filter((x): x is [number, string] => !!x[1]).map(([c, k]) => [c, k === 'plain' ? (hasMeas ? 'calc' : 'meas') : k]);
       const ic = row.findIndex((cell, c) => kinds[c] === null && INTENSITY_HEADER.test(String(cell)));
       intenCol = ic >= 0 ? ic : null;
@@ -1098,7 +1105,7 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
         const v = cellNumber(row[c], comma);
         if (v === null || v <= 0) continue;
         if (k === 'calc') calculated.push(v);
-        else { (paired ? measured : plain).push(v); if (inten !== null) intensity.set(v, inten); }
+        else { (paired || namedMeasured.has(c) ? measured : plain).push(v); if (inten !== null) intensity.set(v, inten); }
       }
     }
     return measured.length || calculated.length || plain.length ? tableResult(kind, measured, calculated, plain, intensity) : null;
@@ -1276,16 +1283,22 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
 export function readXlsx(content: Uint8Array): ReportData {
   let sheets: string[][][];
   try { sheets = xlsxRows(content); } catch (e) { if (e instanceof ReportReadError) throw e; throw new ReportReadError('This Excel file could not be read (it may be damaged).'); }
-  let best: ReportData | null = null;
+  const tables: ReportData[] = [];
   const calcSheets: ReportData[] = [];
   for (const rows of sheets) {
     const d = tableValues(rows, false, 'Excel file');
-    if (d && d.mz.length && (!best || d.mz.length > best.mz.length)) best = d;
+    if (d && d.mz.length) tables.push(d);
     // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
     else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
-  if (best) return best;
+  // (the m/z of every sheet with a table of them, each sheet's found values kept as found)
+  if (tables.length === 1) return tables[0];
+  if (tables.length) {
+    const merged = mergedText(tables, 'Excel file');
+    if (tables.some((d) => d.profile)) { merged.profile = true; merged.scans = tables.reduce((n, d) => n + d.scans, 0); }
+    return merged;
+  }
   // (each sheet read on its own: a header on one sheet says nothing of the values on the next)
   const each = sheets.map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
   const prose = each.length === 1 ? each[0] : mergedText(each, 'Excel file');
@@ -1328,7 +1341,9 @@ export function foundIsFromReport(value: Record<string, unknown>): boolean {
   const found = String(value.found ?? '').trim();
   if (!source || typeof source !== 'object' || Array.isArray(source) || !found) return false;
   const mz = Number((source as Record<string, unknown>).mz);
-  return Number.isFinite(mz) && found === formatMz(mz);
+  // (the m/z is kept to 6 decimals and the box shows 4 from the unrounded value: 100.0937499 is kept as
+  // 100.09375 and shown as 100.0937, so either side of the kept value's rounding counts)
+  return Number.isFinite(mz) && [mz, mz - 5e-7, mz + 5e-7].some((m) => found === formatMz(m));
 }
 
 /**

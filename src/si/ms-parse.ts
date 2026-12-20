@@ -346,6 +346,8 @@ const HEADER_KW = /^(entry|run|yield|ee|er|dr|d\.r\.|e\.r\.|conv|time|t\s*\(|tem
 const FIELD: [string, RegExp][] = [
   ['entry', /^(entry|run)/i], ['product_id', /^product/i],
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
+  // (an NMR, GC or HPLC yield is not the isolated yield: its column would write over that one)
+  ['yield_nmr', /\b(?:nmr|gc|hplc)\b.*yield|yield.*\b(?:nmr|gc|hplc)\b/i],
   ['yield', /yield/i], ['ee', /^ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\./i],
   ['er', /^er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\./i],
   ['dr', /^dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.r\./i],

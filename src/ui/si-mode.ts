@@ -3429,16 +3429,17 @@ export class SiMode {
       const seen = new Set<string>();
       const editors = parseMarkup(text).flatMap((x): (SiTableEditor | SiFigureEditor)[] => {
         const id = x.table ?? x.figure;
-        if (!id || seen.has(id)) return [];
-        seen.add(id);
+        const kind = x.table ? 'table' : 'figure';
+        // (by kind and id: a figure and a table of an older project can share an id, and each has its editor)
+        if (!id || seen.has(key(kind, id))) return [];
+        seen.add(key(kind, id));
         // (its caption typed: kept by the figure or table, and its tag in the text says it; one
         // placed twice with different captions on its lines keeps them there, typed in the text)
-        const kind = x.table ? 'table' : 'figure';
         const captioned = old.inline.has(key(kind, id)) ? {} : {
           caption: (cid: string) => caps.get(key(kind, cid)) ?? '',
           captionChanged: (cid: string, v: string) => { caps.set(key(kind, cid), v); box.refreshObjects(); },
           captionStep,
-          goToText: (cid: string) => this.goToTag(box, cid),
+          goToText: (cid: string) => this.goToTag(box, kind, cid),
           captionSrc: (cid: string) => captionSrc(s.id, kind, cid),
         };
         if (x.table) return [new SiTableEditor({ ...this.tableHost(s), ...captioned }, x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
@@ -3465,7 +3466,7 @@ export class SiMode {
         if (!(e.ctrlKey || e.metaKey) && !(e.detail === 2 && (e.target as HTMLElement).closest('.si-object-tag'))) return;
         const id = (e.target as HTMLElement).closest<HTMLElement>('[data-table]')?.dataset.table;
         const fig = (e.target as HTMLElement).closest<HTMLElement>('[data-figure]')?.dataset.figure;
-        const to = editors.find((x) => x.id === (id ?? fig));
+        const to = editors.find((x) => (id !== undefined ? x instanceof SiTableEditor && x.id === id : x instanceof SiFigureEditor && x.id === fig));
         if (!to) return;
         e.preventDefault();
         to.focus();
@@ -3474,8 +3475,8 @@ export class SiMode {
   }
 
   /** A figure's or table's tag in a section's text brought into view and lit up for a moment (its editor's Go To Text). */
-  private goToTag(box: SiRichBox, id: string): void {
-    const line = [...box.el.querySelectorAll<HTMLElement>('.si-object-line')].find((l) => (l.dataset.table ?? l.dataset.figure) === id);
+  private goToTag(box: SiRichBox, kind: 'figure' | 'table', id: string): void {
+    const line = [...box.el.querySelectorAll<HTMLElement>('.si-object-line')].find((l) => (kind === 'table' ? l.dataset.table : l.dataset.figure) === id);
     if (!line) { this.host.flash('This is no longer in the text.'); return; }
     scrollToItem(line);
     line.classList.add('si-found');

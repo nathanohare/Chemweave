@@ -482,7 +482,8 @@ export function eeValue(text: string): [string, number, boolean] | null {
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {
-  if (a[2] || b[2]) return Math.abs(a[1] - b[1]) <= 0.5; // an er converted: equal to the precision printed
+  // an er converted: equal to the precision printed, with the same sign (">95:5 er" is not "<90% ee")
+  if (a[2] || b[2]) return a[0] === b[0] && Math.abs(a[1] - b[1]) <= 0.5;
   return a[0] === b[0] && a[1] === b[1];
 }
 
@@ -703,9 +704,23 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
   const mixture = ra.mixture || rb.mixture;
   const [x, y] = mixture ? [a.whole, b.whole] : [ma.key, mb.key];
   if (!mixture && x === y) return [ra.ions === rb.ions ? 'solvent' : 'salt', f, ...formulas(false)];
-  if (x.slice(0, 14) === y.slice(0, 14)) return [x.slice(15, 23) === y.slice(15, 23) ? 'charge' : 'stereo', f, ...formulas(mixture)];
+  if (x.slice(0, 14) === y.slice(0, 14)) {
+    if (x.slice(15, 23) === y.slice(15, 23)) return ['charge', f, ...formulas(mixture)];
+    // (the key's second block holds isotopes as well as stereochemistry: the same once the isotope labels go is an isotope difference)
+    const sa = mixture ? a.pieces.flatMap((p) => p.copies).join('.') : ma.smiles, sb = mixture ? b.pieces.flatMap((p) => p.copies).join('.') : mb.smiles;
+    if (ISOTOPE_LABEL.test(sa) || ISOTOPE_LABEL.test(sb)) {
+      const [ua, ub] = [await keysOf(facts, unlabelled(sa)), await keysOf(facts, unlabelled(sb))];
+      if (ua?.whole && ua.whole === ub?.whole) return ['isotope', f, ...formulas(mixture)];
+    }
+    return ['stereo', f, ...formulas(mixture)];
+  }
   return ['different', f, ...formulas(mixture)];
 }
+
+/** An isotope label in a SMILES ("[2H]", "[13CH3]"). */
+const ISOTOPE_LABEL = /\[\d+[A-Za-z*]/;
+/** A SMILES without its isotope labels. */
+const unlabelled = (smiles: string): string => smiles.replace(/\[\d+(?=[A-Za-z*])/g, '[');
 
 // ---------------------------------------------------------------- merging
 
@@ -922,6 +937,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
         else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the largest piece, ${bF}).`, OK, aF, bF, where);
         else if (status === 'solvent') add('structure', `${label}: the structure agrees; only the water or solvent of crystallization drawn with it differs (${bF}).`, OK, aF, bF, where);
         else if (status === 'stereo') add('structure', `${label}: ${where} and the SI have the same compound with different stereochemistry (wedges, E/Z or R/S).`, PROBLEM, `${aF}, other stereo`, bF, where, key, f);
+        else if (status === 'isotope') add('structure', `${label}: ${where} and the SI have the same compound with different isotope labels (such as D for H, or ¹³C).`, PROBLEM, `${aF}, other isotopes`, bF, where, key, f);
         else if (status === 'charge') add('structure', `${label}: ${where} and the SI have the same compound with a different charge or protonation.`, PROBLEM, aF, bF, where, key, f);
         else if (status === 'different') add('structure', `${label}: the structure in ${where} (${aF}) is not the SI structure (${bF}).`, PROBLEM, aF, bF, where, key, f);
       }

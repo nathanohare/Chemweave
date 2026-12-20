@@ -584,8 +584,9 @@ export function parseRotation(text: string): Values {
   const m = search(rx('\\[\\s*[αa]\\s*\\]\\s*(?P<a>[^=:\\s(]*)(?:\\s+(?P<b>[^=:\\s(+\\-−–\\d][^=:\\s(]*|\\d{1,3}(?:\\.\\d+)?(?=\\s*[=:])|\\d{1,3}(?![\\d.,])))?(?:\\s*[=:]\\s*|\\s+|(?=[+\\-−–]))(?P<v>[+\\-−–]?\\s*\\d+(?:\\.\\d+)?)'), text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-') };
-  const temp = /\d+(?:\.\d+)?/.exec((m.group('a') ?? '') + (m.group('b') ?? ''));
-  if (temp) value.temperature = temp[0];
+  // (a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", not the temperature)
+  const temp = [...`${m.group('a') ?? ''} ${m.group('b') ?? ''}`.matchAll(/\d+(?:\.\d+)?/g)].map((t) => t[0]).find((t) => Number(t) < 300);
+  if (temp) value.temperature = temp;
   const [inside] = paren(lstrip(text.slice(m.end), ' ,'), 0);
   if (inside) {
     const cm = search(rx('\\bc\\s*[=:]?\\s*(?P<c>\\d+(?:\\.\\d+)?)'), inside);
