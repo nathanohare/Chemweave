@@ -106,7 +106,7 @@ A drawing copied here and pasted into Word, PowerPoint or Excel is a Chemweave o
 
 - The document keeps a picture of the drawing, so it looks right on computers without Chemweave, in PDFs and when printed. Only editing needs the app.
 - Copying the object out of Word and pasting it here gives the drawing back, editable.
-- So that PowerPoint pastes the drawing and not its SMILES, a drawing copied as one of these objects carries its SMILES only for chemistry programs, not as plain text: pasted into Notepad or a search box it gives nothing. **Copy As ▸ Copy as SMILES** copies the SMILES as text.
+- So that PowerPoint pastes the drawing and not its SMILES, a drawing copied as one of these objects carries its SMILES only for chemistry programs, not as plain text: pasted into Notepad or another program's search box it gives nothing (the app's own boxes still get the SMILES). **Copy As ▸ Copy as SMILES** copies the SMILES as text.
 - AutoSave doesn't save these tabs: Word gets the drawing when you press Save. If you close the Word document first, the drawing stays here as an unsaved drawing.
 - The installed app sets this up the first time it starts, for you only (no administrator needed). **Edit ▸ Settings ▸ Apps and System** turns it off, and then drawings paste as pictures (which still hold the drawing, so copying one back here keeps it editable). A portable copy leaves it off unless you check it there. Uninstalling removes it.
 

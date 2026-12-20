@@ -737,24 +737,26 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // picture, shows the metafile when there is one rather than the bitmap beside it)
     const plainEmf = await pictureEmfWithPictures(pic);
     const emf = shownOwn === null ? plainEmf : withDrawing(plainEmf, shownOwn);
-    // the structures as text too, for an ELN, a search box or a text editor (after the pictures,
-    // so Word and PowerPoint still paste the picture)
+    // the structures as text too, after the pictures, so Word and PowerPoint still paste the picture:
+    // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
+    // when no object for Word goes with it (below)
     const smiles = table ? null : await structureSmiles(part);
     const mdlct = table ? null : mdlctOf(part);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
-    // (beside an object the SMILES goes only as "SMILES", not as plain text: PowerPoint pastes plain text
-    // before an object, so the drawing came in as a text box. Copy As ▸ SMILES still copies the text)
+    // (the plain text is sent always, but the desktop app puts it on the clipboard only when the object
+    // is not there: PowerPoint pastes plain text before an object, so the drawing came in as a text box.
+    // An object that couldn't be made is left out and the text goes instead. Copy As ▸ Copy as SMILES
+    // still copies the text; "SMILES" ends with a NUL, as text on the Windows clipboard does)
     const text: [string, Uint8Array][] = [
       ...(mdlct ? [['MDLCT', mdlct]] as [string, Uint8Array][] : []),
-      ...(smiles ? [['SMILES', enc.encode(smiles)], ...(object.length ? [] : [['CF_UNICODETEXT', enc.encode(smiles)]])] as [string, Uint8Array][] : []),
+      ...(smiles ? [['SMILES', enc.encode(smiles + '\0')], ['CF_UNICODETEXT', enc.encode(smiles)]] as [string, Uint8Array][] : []),
     ];
     // (ChemDraw's binary copy is one format of several: one that can't be written is left out, with why, and the others still go on the clipboard)
     const cdxNotes: string[] = [];
     let cdx: Uint8Array | null = null;
     try { cdx = cdxmlToCdx(cdxml, cdxNotes); } catch (e) { cdxNotes.push(`the ChemDraw (CDX) copy was left out: ${e instanceof Error ? e.message.replace(/\.$/, '') : String(e)}`); }
-    const told = cdxNotes.length ? ` (${cdxNotes.join('; ')})` : '';
     const block = packFormats([
       [NATIVE_FORMAT, enc.encode(native)],
       [OWN_FORMAT, enc.encode(own)],
@@ -765,10 +767,13 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
       ['CF_DIB', canvasDib(canvas, dpi)],
       ...text,
     ]);
-    await invoke('clipboard_write', block);
+    // (the app says when the object for Word couldn't be made and was left out)
+    const left = await invoke<string | null>('clipboard_write', block);
     taken(true);
-    return table ? `${what}${told}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
-      : wordObjects ? `${what}${told}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}${told}. Paste into Word or PowerPoint for a picture.`;
+    if (left) cdxNotes.push(`the object for Word and PowerPoint was left out: ${left.replace(/\.$/, '')}`);
+    const said = cdxNotes.length ? ` (${cdxNotes.join('; ')})` : '';
+    return table ? `${what}${said}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
+      : wordObjects && !left ? `${what}${said}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}${said}. Paste into Word or PowerPoint for a picture.`;
   }
   // The PNG goes in as a promise so the clipboard is asked straight away, while the key press
   // still counts (Safari insists on this).
@@ -1241,6 +1246,25 @@ function fromText(text: string, html?: string | null): Pasted {
   return html ? { kind: 'text', text: t, html } : { kind: 'text', text: t };
 }
 
+/**
+ * Text read from the Windows clipboard, up to its first NUL: text there ends with one, and the
+ * memory after it, up to the block's size, may hold anything.
+ */
+export function clipboardTextOf(bytes: Uint8Array): string {
+  const end = bytes.indexOf(0);
+  return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end));
+}
+
+/**
+ * The Windows clipboard's plain text, else the "SMILES" beside a drawing copied here: a drawing
+ * copied as an object for Word and PowerPoint has its SMILES there only, not as plain text
+ * (PowerPoint pastes plain text before an object). '' when neither is there.
+ */
+export async function nativeText(): Promise<string> {
+  const t = await nativeFirst(['CF_UNICODETEXT', 'SMILES']);
+  return t ? clipboardTextOf(t[1]) : '';
+}
+
 /** The first of these formats on the Windows clipboard. */
 export async function nativeFirst(names: string[]): Promise<[string, Uint8Array] | null> {
   const res = await invoke<ArrayBuffer>('clipboard_read', { names });
@@ -1266,8 +1290,7 @@ export async function readNativeClipboard(): Promise<Pasted> {
   const emf = await nativeFirst(['CF_ENHMETAFILE']);
   const inside = emf ? pictureDrawing(emf[1], 'image/x-emf') : null;
   if (inside) return { kind: 'drawing', doc: inside, picture: { mime: 'image/x-emf', bytes: emf![1] } };
-  const t = await nativeFirst(['CF_UNICODETEXT']);
-  const text = t ? new TextDecoder().decode(t[1]).replace(/\0+$/, '') : '';
+  const text = await nativeText();
   // a table copied here, then cells from Excel, Word or a sheet here, before a word that could be
   // SMILES: a one-cell table's word is the table's (review F553); Excel also puts a picture of them on the clipboard
   if (ownTable(text)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
@@ -1449,12 +1472,7 @@ export async function readClipboardText(): Promise<string> {
   // (after a drawing copied here that the browser would not put on the clipboard, the clipboard
   // still holds older text from before the copy: never return that stale text)
   if (copyWasRefused()) return '';
-  if (nativeClipboard) {
-    // (a drawing copied here as an object for Word has its SMILES as "SMILES" only, not as plain text)
-    const res = await invoke<ArrayBuffer>('clipboard_read', { names: ['CF_UNICODETEXT', 'SMILES'] });
-    const [item] = unpackFormats(new Uint8Array(res));
-    return item ? new TextDecoder().decode(item[1]).replace(/\0+$/, '') : '';
-  }
+  if (nativeClipboard) return nativeText();
   return navigator.clipboard.readText();
 }
 

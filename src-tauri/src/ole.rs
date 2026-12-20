@@ -477,6 +477,12 @@ pub(crate) mod win {
     /// gives up on one with no size; the first save sends the drawing's own.
     const NEW_SIZE: SIZE = SIZE { cx: 5000, cy: 2500 };
 
+    /// A new, empty drawing's picture: blank, NEW_SIZE, so GetExtent, GetData and the picture the
+    /// document saves with it all agree until the first save here sends the drawing's own.
+    fn blank_picture() -> Vec<u8> {
+        ole_pres::blank_emf(NEW_SIZE.cx, NEW_SIZE.cy)
+    }
+
     /// An old-style metafile (WMF) made by Windows from the EMF, for programs that want one and
     /// for the picture saved with the object. Windows keeps the EMF itself inside it as comments,
     /// so it comes back whole (`emf_of`). It needs a reference device, the screen's: with none
@@ -572,19 +578,26 @@ pub(crate) mod win {
                 break;
             }
             out.extend_from_slice(&buf[..got as usize]);
+            // (a document's bytes: a stream longer than any drawing is not read on without end)
+            if out.len() > ole_pres::MAX_STREAM {
+                return Err(E_OUTOFMEMORY.into());
+            }
         }
         Ok(out)
     }
 
-    /// The drawing (and the size of its picture, when it has one) in an object's storage.
+    /// The drawing (and the size of its picture, when it has one) in an object's storage. The size
+    /// is only a help for opening it before its picture is read (Load), so a size that can't be
+    /// written does not stop the drawing being saved.
     fn write_storage(stg: &IStorage, cdxml: &str, size: Option<SIZE>) -> windows::core::Result<()> {
         unsafe {
             let stream = stg.CreateStream(STREAM, STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0)?;
             write_all(&stream, cdxml.as_bytes())?;
             if let Some(size) = size {
                 let name = wide(ole_pres::SIZE_STREAM);
-                let stream = stg.CreateStream(PCWSTR(name.as_ptr()), STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0)?;
-                write_all(&stream, &ole_pres::size_bytes(size.cx, size.cy))?;
+                let _ = stg
+                    .CreateStream(PCWSTR(name.as_ptr()), STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0)
+                    .and_then(|stream| write_all(&stream, &ole_pres::size_bytes(size.cx, size.cy)));
             }
             WriteClassStg(stg, &CLSID)?;
             let name: Vec<u16> = NAME.encode_utf16().chain(std::iter::once(0)).collect();
@@ -943,8 +956,10 @@ pub(crate) mod win {
             }
         }
         fn InitNew(&self, _stg: Ref<IStorage>) -> windows::core::Result<()> {
-            // a new, empty drawing (Insert > Object in Word)
-            self.s.borrow_mut().cdxml.clear();
+            // a new, empty drawing (Insert > Object in Word), with a blank picture of its size
+            let mut s = self.s.borrow_mut();
+            s.cdxml.clear();
+            s.emf = blank_picture();
             Ok(())
         }
         fn Load(&self, stg: Ref<IStorage>) -> windows::core::Result<()> {
@@ -959,6 +974,10 @@ pub(crate) mod win {
             s.size = size.or(picture.as_ref().map(|p| p.1));
             if let Some((emf, _)) = picture {
                 s.emf = emf;
+            }
+            // (an empty drawing saved before it was drawn in, with no picture of its own: a blank one)
+            if s.emf.is_empty() && s.cdxml.trim().is_empty() {
+                s.emf = blank_picture();
             }
             Ok(())
         }

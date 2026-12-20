@@ -112,54 +112,73 @@ mod win {
         }
     }
 
-    pub fn write(owner: *mut c_void, items: &[(String, Vec<u8>)]) -> Result<(), String> {
-        let _open = Open::new(owner)?;
-        if unsafe { EmptyClipboard() } == 0 { return Err("the clipboard couldn't be emptied (another program may be using it)".into()); }
-        for (name, data) in items {
-            let id = format_id(name);
-            if id == 0 {
-                return Err("the clipboard didn't accept one of the copy's formats".into());
-            }
-            unsafe {
-                if name == "Embed Source" {
-                    // our own object, made from the drawing and its picture, the metafile beside it
-                    // (see ole.rs); one that can't be made is left out, and the picture and the rest
-                    // still go on the clipboard
-                    let emf = items.iter().find(|(n, _)| n == "CF_ENHMETAFILE").map_or(&[][..], |(_, d)| d.as_slice());
-                    let Ok(h) = crate::ole::win::embed_source(data, emf) else { continue };
-                    if SetClipboardData(id, h.0).is_null() {
-                        GlobalFree(h.0);
-                        return Err("the clipboard didn't accept the copy".into());
-                    }
-                } else if id == CF_ENHMETAFILE {
-                    let emf = SetEnhMetaFileBits(data.len() as u32, data.as_ptr());
-                    if emf.is_null() {
-                        return Err("The picture could not be copied".into());
-                    }
-                    if SetClipboardData(id, emf).is_null() {
-                        DeleteEnhMetaFile(emf);
-                        return Err("the clipboard didn't accept the copy".into());
-                    }
-                } else {
-                    let bytes: Vec<u8> = if name == "Object Descriptor" {
-                        // sent as the picture's width and height in hundredths of a millimetre
-                        let at = |i: usize| data.get(i..i + 4).map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-                        crate::ole::win::object_descriptor(windows::Win32::Foundation::SIZE { cx: at(0), cy: at(4) })
-                    } else if id == CF_UNICODETEXT {
-                        let text = String::from_utf8_lossy(data);
-                        wide(&text).iter().flat_map(|u| u.to_le_bytes()).collect()
+    /// Put the formats on the clipboard; Some(note) when our own object ("Embed Source") couldn't
+    /// be made and was left out (the rest of the copy still goes, with its plain text: see
+    /// ole_pres::goes_beside_object).
+    pub fn write(owner: *mut c_void, items: &[(String, Vec<u8>)]) -> Result<Option<String>, String> {
+        // our own object, made from the drawing and its picture, the metafile beside it (see ole.rs),
+        // before anything goes on the clipboard: whether it was made decides what goes beside it
+        let mut note = None;
+        let mut object = items.iter().find(|(n, _)| n == "Embed Source").map(|(_, data)| {
+            let emf = items.iter().find(|(n, _)| n == "CF_ENHMETAFILE").map_or(&[][..], |(_, d)| d.as_slice());
+            crate::ole::win::embed_source(data, emf).map_err(|e| note = Some(e)).ok()
+        });
+        let made = object.as_ref().map(Option::is_some);
+        let open = Open::new(owner);
+        let result = (|| {
+            open.as_ref().map_err(Clone::clone)?;
+            if unsafe { EmptyClipboard() } == 0 { return Err("the clipboard couldn't be emptied (another program may be using it)".to_string()); }
+            for (name, data) in items {
+                if !crate::ole_pres::goes_beside_object(name, made) {
+                    continue;
+                }
+                let id = format_id(name);
+                if id == 0 {
+                    return Err("the clipboard didn't accept one of the copy's formats".into());
+                }
+                unsafe {
+                    if name == "Embed Source" {
+                        // (one that couldn't be made is left out, and the picture and the rest still go)
+                        let Some(h) = object.as_mut().and_then(Option::take) else { continue };
+                        if SetClipboardData(id, h.0).is_null() {
+                            GlobalFree(h.0);
+                            return Err("the clipboard didn't accept the copy".into());
+                        }
+                    } else if id == CF_ENHMETAFILE {
+                        let emf = SetEnhMetaFileBits(data.len() as u32, data.as_ptr());
+                        if emf.is_null() {
+                            return Err("The picture could not be copied".into());
+                        }
+                        if SetClipboardData(id, emf).is_null() {
+                            DeleteEnhMetaFile(emf);
+                            return Err("the clipboard didn't accept the copy".into());
+                        }
                     } else {
-                        data.clone()
-                    };
-                    let h = global(&bytes)?;
-                    if SetClipboardData(id, h).is_null() {
-                        GlobalFree(h);
-                        return Err("the clipboard didn't accept the copy".into());
+                        let bytes: Vec<u8> = if name == "Object Descriptor" {
+                            // sent as the picture's width and height in hundredths of a millimetre
+                            let at = |i: usize| data.get(i..i + 4).map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                            crate::ole::win::object_descriptor(windows::Win32::Foundation::SIZE { cx: at(0), cy: at(4) })
+                        } else if id == CF_UNICODETEXT {
+                            let text = String::from_utf8_lossy(data);
+                            wide(&text).iter().flat_map(|u| u.to_le_bytes()).collect()
+                        } else {
+                            data.clone()
+                        };
+                        let h = global(&bytes)?;
+                        if SetClipboardData(id, h).is_null() {
+                            GlobalFree(h);
+                            return Err("the clipboard didn't accept the copy".into());
+                        }
                     }
                 }
             }
+            Ok(())
+        })();
+        // (an object made but not handed to the clipboard is let go of here)
+        if let Some(Some(h)) = object {
+            unsafe { GlobalFree(h.0) };
         }
-        Ok(())
+        result.map(|()| note)
     }
 
     /// The formats a name is read from. "Embedded Object" stands for another program's object as it
@@ -247,8 +266,9 @@ fn owner(window: &tauri::WebviewWindow) -> *mut std::ffi::c_void {
 }
 
 /// Put pictures, ChemDraw data and text on the clipboard (Windows only).
+/// Answers with a note when a part of the copy was left out (its object for Word), for the page to say.
 #[tauri::command]
-pub fn clipboard_write(window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+pub fn clipboard_write(window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
     let tauri::ipc::InvokeBody::Raw(block) = request.body() else {
         return Err("expected clipboard data".into());
     };

@@ -48,7 +48,10 @@ pub struct Presentation<'a> {
     pub data: &'a [u8],
 }
 
-/// Read a presentation stream; None when it is not one, or names a registered format by name.
+/// Read a presentation stream; None when it is not one, has no size, or names its format by name.
+/// ([MS-OLEDS] 2.3.1 ClipboardFormatOrAnsiString: a MarkerOrLength of 0xFFFFFFFF or 0xFFFFFFFE
+/// both mean a standard clipboard format follows, in 4 bytes; 0 means none, and any other value
+/// is the length of a registered format's name, which no format read here has.)
 pub fn read_presentation<'a>(bytes: &'a [u8]) -> Option<Presentation<'a>> {
     let mut at = 0usize;
     let mut take = |n: usize| -> Option<&'a [u8]> {
@@ -70,6 +73,10 @@ pub fn read_presentation<'a>(bytes: &'a [u8]) -> Option<Presentation<'a>> {
     let mut word = || take(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let (_aspect, _lindex, _advf, _reserved) = (word()?, word()?, word()?, word()?);
     let (width, height, size) = (word()? as i32, word()? as i32, word()? as usize);
+    // (the document's bytes, not ours: a picture of no size, or of a negative one, is not one)
+    if width <= 0 || height <= 0 {
+        return None;
+    }
     let data = take(size)?;
     Some(Presentation { format, width, height, data })
 }
@@ -101,7 +108,62 @@ pub fn emf_size(emf: &[u8]) -> Option<(i32, i32)> {
     }
     let at = |i: usize| i32::from_le_bytes([emf[i], emf[i + 1], emf[i + 2], emf[i + 3]]);
     let (l, t, r, b) = (at(24), at(28), at(32), at(36));
-    (r > l && b > t).then_some((r - l, b - t))
+    // (read from a document's bytes: a frame too wide to measure is not a size)
+    let (w, h) = (r.checked_sub(l)?, b.checked_sub(t)?);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// The most this app reads from one stream of an object's storage (a document's bytes, which a
+/// damaged or hostile file could make any length): 256 MiB, far above any drawing with photos.
+pub const MAX_STREAM: usize = 256 << 20;
+
+/// An enhanced metafile that draws nothing, `width` by `height` hundredths of a millimetre: the
+/// picture of a new, empty drawing (Insert > Object), so its size, its picture and the picture the
+/// document saves agree. Two records, as [MS-EMF] lays them out: the header (2.3.4.2 EMR_HEADER,
+/// 88 bytes) and the end of file (2.3.4.1 EMR_EOF, 20 bytes).
+pub fn blank_emf(width: i32, height: i32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(108);
+    let mut put = |v: i32| out.extend_from_slice(&v.to_le_bytes());
+    put(1); // Type: EMR_HEADER
+    put(88); // Size
+    for v in [0, 0, -1, -1] {
+        put(v); // Bounds: nothing drawn (an empty inclusive rectangle)
+    }
+    for v in [0, 0, width, height] {
+        put(v); // Frame, in .01 mm
+    }
+    put(0x464D_4520); // Signature: " EMF"
+    put(0x0001_0000); // Version
+    put(108); // Bytes: the whole metafile
+    put(2); // Records
+    put(1); // Handles (index 0 is reserved, so at least 1), then Reserved, both 16-bit
+    put(0); // nDescription
+    put(0); // offDescription
+    put(0); // nPalEntries
+    put(1024); // Device: a reference screen 1024 by 768 pixels,
+    put(768);
+    put(320); // Millimeters: 320 by 240 mm
+    put(240);
+    put(14); // Type: EMR_EOF
+    put(20); // Size
+    put(0); // nPalEntries
+    put(16); // offPalEntries
+    put(20); // SizeLast
+    out
+}
+
+/// What a format sent for the clipboard becomes beside our own object ("Embed Source"):
+/// `object` is None when the copy has no object, Some(made) when it has one, made or not.
+/// The object's descriptor goes only with an object that was made. Plain text (CF_UNICODETEXT)
+/// goes only without one: PowerPoint pastes plain text before an object, so a drawing came in as
+/// a text box of its SMILES (coordinators #1434); a copy whose object couldn't be made keeps its
+/// text, so it still pastes as something in a text box.
+pub fn goes_beside_object(name: &str, object: Option<bool>) -> bool {
+    match name {
+        "Object Descriptor" => object == Some(true),
+        "CF_UNICODETEXT" => object != Some(true),
+        _ => true,
+    }
 }
 
 /// Whether these bytes are an enhanced metafile: its first record is the header (type 1) with the
@@ -110,12 +172,44 @@ pub fn is_emf(data: &[u8]) -> bool {
     data.len() >= 44 && data[0..4] == 1u32.to_le_bytes() && data[40..44] == 0x464D_4520u32.to_le_bytes()
 }
 
-/// The name a document is shown by: Word gives its full path (C:\Users\…\Report.docx, or a web
-/// address for a document kept online), PowerPoint its file name only.
+/// The name a document is shown by: Word gives its full path (C:\Users\…\Report.docx, a network
+/// path \\server\share\…, or a web address for a document kept online), PowerPoint its file name
+/// only, which may itself hold a slash ("Q1/Q2 results" stays whole).
 pub fn document_name(doc: &str) -> String {
     let doc = doc.trim();
-    let name = doc.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(doc);
-    if name.is_empty() { doc.to_string() } else { name.to_string() }
+    let lower = doc.to_ascii_lowercase();
+    let web = lower.starts_with("http://") || lower.starts_with("https://");
+    let b = doc.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+    let unc = doc.starts_with("\\\\") || doc.starts_with("//");
+    if !(web || drive || unc) {
+        return doc.to_string();
+    }
+    // (a web address's query and fragment are not part of its name)
+    let path = if web { doc.split(['?', '#']).next().unwrap_or(doc) } else { doc };
+    let name = path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(path);
+    let name = if web { percent_decoded(name) } else { name.to_string() };
+    if name.trim().is_empty() { doc.to_string() } else { name }
+}
+
+/// A web address's part with its %XX escapes decoded (as UTF-8; a broken escape is kept as it is).
+fn percent_decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
@@ -197,5 +291,60 @@ mod tests {
         assert_eq!(document_name("https://example.org/Shared/Talk.pptx"), "Talk.pptx");
         assert_eq!(document_name("Talk.pptx"), "Talk.pptx");
         assert_eq!(document_name(""), "");
+        // a network path, and a drive path written with forward slashes
+        assert_eq!(document_name(r"\\server\share\Lab\Report.docx"), "Report.docx");
+        assert_eq!(document_name("D:/Talks/Talk.pptx"), "Talk.pptx");
+        // a web address: no query or fragment, its escapes decoded
+        assert_eq!(document_name("https://example.org/Shared%20Documents/Group%20Report.docx?web=1#page"), "Group Report.docx");
+        assert_eq!(document_name("HTTPS://example.org/a/caf%C3%A9.docx"), "café.docx");
+        assert_eq!(document_name("https://example.org/a/100%25%zz.docx"), "100%%zz.docx");
+        // a name of its own (PowerPoint's), slash and all, stays whole
+        assert_eq!(document_name("Q1/Q2 results"), "Q1/Q2 results");
+        assert_eq!(document_name(r"Notes \ draft"), r"Notes \ draft");
+    }
+
+    #[test]
+    fn a_frame_too_wide_to_measure_is_no_size() {
+        let mut emf = vec![0u8; 88];
+        emf[0] = 1;
+        for (i, v) in [i32::MIN, 0, i32::MAX, 10].iter().enumerate() {
+            emf[24 + 4 * i..28 + 4 * i].copy_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(emf_size(&emf), None);
+    }
+
+    #[test]
+    fn a_presentation_of_no_size_is_none() {
+        assert_eq!(read_presentation(&presentation(CF_METAFILEPICT, 0, 567, b"x")), None);
+        assert_eq!(read_presentation(&presentation(CF_METAFILEPICT, 1234, -5, b"x")), None);
+    }
+
+    #[test]
+    fn a_new_drawing_has_a_blank_picture_of_its_size() {
+        // [MS-EMF] 2.3.4.2: an 88-byte header whose nBytes is the file's length, then the
+        // 20-byte EMR_EOF (type 14) that 2.3.4.1 says ends every metafile
+        let emf = blank_emf(5000, 2500);
+        assert_eq!(emf.len(), 108);
+        assert!(is_emf(&emf));
+        assert_eq!(emf_size(&emf), Some((5000, 2500)));
+        let word = |i: usize| u32::from_le_bytes([emf[i], emf[i + 1], emf[i + 2], emf[i + 3]]);
+        assert_eq!((word(4), word(48), word(52)), (88, 108, 2));
+        assert_eq!((word(88), word(92), word(104)), (14, 20, 20));
+    }
+
+    #[test]
+    fn plain_text_goes_only_without_an_object() {
+        // the object made: its descriptor goes, the plain text does not (PowerPoint would paste that)
+        assert!(goes_beside_object("Object Descriptor", Some(true)));
+        assert!(!goes_beside_object("CF_UNICODETEXT", Some(true)));
+        // the object couldn't be made: no descriptor of an object that isn't there, and the text goes
+        assert!(!goes_beside_object("Object Descriptor", Some(false)));
+        assert!(goes_beside_object("CF_UNICODETEXT", Some(false)));
+        // no object asked for (a table, the object type turned off): the text goes
+        assert!(goes_beside_object("CF_UNICODETEXT", None));
+        // the other formats always go
+        for f in ["SMILES", "CF_ENHMETAFILE", "CF_DIB", "Embed Source"] {
+            assert!(goes_beside_object(f, Some(true)) && goes_beside_object(f, Some(false)) && goes_beside_object(f, None), "{f}");
+        }
     }
 }
