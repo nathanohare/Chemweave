@@ -293,8 +293,11 @@ export class SheetData {
     const here = hits.findIndex((h) => h.s === s && after(h));
     const firstOther = hits.findIndex((h) => h.s !== s);
     const h = hits[here >= 0 ? here : firstOther >= 0 ? firstOther : 0];
+    // (wrapped only when it went back: to an earlier cell of this sheet, or to a sheet before it; on to a later sheet is forward)
+    const sheets = v.wb!.sheets;
+    const wrapped = h.s === s ? here < 0 : sheets.indexOf(h.s) < sheets.indexOf(s);
     this.show(h.s, h.r, h.c);
-    say(`${hits.length} found. ${h.s !== s || here < 0 ? 'Wrapped to the beginning. ' : ''}${h.s.name === s.name ? '' : `On ${h.s.name}: `}${cellName(h.r, h.c)}`);
+    say(`${hits.length} found. ${wrapped ? 'Wrapped to the beginning. ' : ''}${h.s.name === s.name ? '' : `On ${h.s.name}: `}${cellName(h.r, h.c)}`);
   }
 
   /** Find All: a list of every match; click one to go to it, or select them all. */

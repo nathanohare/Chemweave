@@ -101,7 +101,8 @@ export class ChartGallery {
   refresh(ifMoved = false): void {
     if (!this.box.open) return;
     const src = this.source();
-    const key = src ? `${src.sheet.name}!${src.range.r1},${src.range.c1}:${src.range.r2},${src.range.c2}` : '';
+    // (with the workbook's count of changes: a value typed in the cells charted draws the pictures again too)
+    const key = src ? `${src.sheet.name}!${src.range.r1},${src.range.c1}:${src.range.r2},${src.range.c2}#${this.view().wb?.edits ?? 0}` : '';
     if (ifMoved && key === this.drawnFor) return;
     this.drawnFor = key;
     clearTimeout(this.settle);

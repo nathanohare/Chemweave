@@ -85,7 +85,9 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
     ...c,
     series: fresh.series.map((f, i) => {
       const was = c.series.find((o) => typedName(o) && sameLine(o.y, f.y));
-      return { ...withoutNameText(c.series[i]), ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
+      // (a bubble size the block no longer gives goes: kept, the bubbles would stay on the old cells, not follow the table)
+      const { size: _size, ...own } = withoutNameText(c.series[i]);
+      return { ...own, ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
     }),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
@@ -104,6 +106,9 @@ export function boxPrint(b: ChartBox): string {
   // (cells as a sheet keeps them: trailing blanks off; Sheet1 named or not is the same)
   return JSON.stringify([rest, trimmedCells(b.cells), b.sheet && b.sheet !== 'Sheet1' ? b.sheet : '']);
 }
+
+/** The most cells the pane's Copy and Cut take at once (as the sheet's own Copy, src/ui/sheet-mode.ts). */
+const MAX_COPY_CELLS = 2e6;
 
 /** The window width the pane goes under the page at (src/app.css, the pane's narrow-window rules). */
 const NARROW = '(max-width: 760px)';
@@ -414,6 +419,7 @@ class ChartPane {
     this.view = view;
     const charts = new SheetCharts({ view, edit: (label, fn) => wb.edit(label, () => fn(sheet)), flash: this.flash });
     charts.ownData = true;
+    charts.kindHook = (_k, apply) => this.kindChange(apply);
     charts.target = {
       get: () => this.chart,
       set: (c) => { this.chart = c; this.whole = chartsWhole(c, sheet); this.changed(); },
@@ -537,10 +543,15 @@ class ChartPane {
     if (dropped) this.flash('The chart was changed on the page (by Undo, say), so the pane shows it as it is there now; its own last change was not made.', 6000);
   }
 
+  /** The pane's type buttons, and the settings' Type list and menu (SheetCharts.kindHook): one way, so both chart the same. */
   private setKind(k: ChartKind): void {
-    if (!this.charts || !this.sheet) return;
+    this.charts?.setKind(k);
+  }
+
+  private kindChange(apply: () => void): void {
+    if (!this.sheet) return;
     const was = this.whole;
-    this.charts.setKind(k);
+    apply();
     // a chart of all the data takes it as the new kind takes a table (a bubble chart's columns in pairs, a histogram's one column)
     if (was && this.chart) { this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet)); this.whole = chartsWhole(this.chart, this.sheet); this.changed(); }
   }
@@ -633,6 +644,8 @@ class ChartPane {
     const k = e.key.toLowerCase();
     if (k === 'c' || k === 'x') {
       const R = paneCopyRange(sheet, view.sel.range);
+      // (a selection that is mostly empty can still span millions of cells: as the sheet's own Copy, too many is said, not looped over)
+      if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > MAX_COPY_CELLS) { this.flash('That is too many cells to copy at once.'); return true; }
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];
@@ -641,8 +654,11 @@ class ChartPane {
       }
       // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
       const text = rows.length ? rows.join('\n') + '\n' : '';
-      void navigator.clipboard?.writeText(text).catch(() => {});
-      if (k === 'x') wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
+      const written = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard'));
+      // (Cut empties the cells only once their text is on the clipboard: if it can't be put there, nothing is lost)
+      written.then(() => {
+        if (k === 'x' && this.wb === wb && this.sheet === sheet) wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
+      }, () => this.flash(k === 'x' ? 'The cells could not be put on the clipboard, so they were not cut.' : 'The cells could not be put on the clipboard.', 5000));
       return true;
     }
     // (Paste: the paste event brings the text; reading the clipboard straight may be refused)

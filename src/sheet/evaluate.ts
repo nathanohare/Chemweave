@@ -964,7 +964,7 @@ function chemistry(name: string, argNodes: Node[], host: EvalHost): Value {
     const v = scalar(evalNode(first, host));
     if (isError(v)) return v;
     if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not a number`);
+    if (typeof v !== 'string') return ERR.value(`${name} needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     mol = host.molecule({ smiles: v });
   }
   if (mol === null) return '';
@@ -990,7 +990,7 @@ function hammett(argNodes: Node[], host: EvalHost): Value {
     const v = scalar(evalNode(first, host));
     if (isError(v)) return v;
     if (v === null || v === '') return '';
-    if (typeof v !== 'string') return ERR.value('HAMMETT needs a structure or SMILES, not a number');
+    if (typeof v !== 'string') return ERR.value(`HAMMETT needs a structure or SMILES, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     src = { smiles: v };
   }
   const [w, r, o] = argNodes.slice(1).map((a) => scalar(evalNode(a, host)));

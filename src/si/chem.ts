@@ -138,7 +138,9 @@ export function sameFormula(a: Counts, b: Counts): boolean {
 }
 
 /** A MolInfo for a formula without a structure (one typed for M). */
-export function infoFromCounts(counts: Counts, charge = 0): MolInfo {
+export function infoFromCounts(counts0: Counts, charge = 0): MolInfo {
+  // (an element with no atoms, "C0" or a count that came to zero, is not in it: not in its elements or its formula)
+  const counts: Counts = new Map([...counts0].filter(([, n]) => n !== 0));
   let mw = 0;
   for (const [k, n] of counts) { const [s, i] = splitKey(k); mw += (i || s === 'D' || s === 'T' ? atomMass(s, i) : averageWeight(s)) * n; }
   return { formula: hillFormula(counts), mw, exact: countsMass(counts), charge, elements: new Set([...counts.keys()].map((k) => { const s = splitKey(k)[0]; return s === 'D' || s === 'T' ? 'H' : s; })), smiles: '', counts: new Map(counts) };
@@ -157,6 +159,7 @@ export function parseFormula(text: string): Counts {
   for (const m of text.matchAll(/([A-Z][a-z]?)(\d*)/g)) {
     const sym = m[1];
     if (sym !== 'D' && sym !== 'T' && elementNumber(sym) === undefined) throw new ChemError(`Unknown element “${sym}” in “${text}”.`);
+    if (m[2] && Number(m[2]) === 0) throw new ChemError(`“${text}” has the count 0 for ${sym}: leave the element out, or type how many there are.`);
     counts.set(sym, (counts.get(sym) ?? 0) + (m[2] ? Number(m[2]) : 1));
   }
   return counts;
@@ -173,6 +176,7 @@ export function labeledFormula(text: string): Counts {
   const re = /\[(\d+)([A-Z][a-z]?)\](\d*)/g;
   for (const m of text.matchAll(re)) {
     const k = isotopeKey(m[2], Number(m[1]));
+    if (m[3] && Number(m[3]) === 0) throw new ChemError(`“${text}” has the count 0 for [${m[1]}${m[2]}]: leave it out, or type how many there are.`);
     counts.set(k, (counts.get(k) ?? 0) + (m[3] ? Number(m[3]) : 1));
   }
   const rest = text.replace(re, '');
@@ -572,7 +576,13 @@ function computePattern(info: MolInfo, adductLabel: string, minPercent: number, 
 
 export const nearestPeak = (peaks: Peak[], found: number): Peak => peaks.reduce((a, b) => (Math.abs(b.mz - found) < Math.abs(a.mz - found) ? b : a));
 
-const logFactorial = (n: number): number => { let s = 0; for (let k = 2; k <= n; k++) s += Math.log(k); return s; };
+const logFactorial = (n: number): number => {
+  // (Stirling's series past a few hundred, so a typo such as C1000000000 doesn't loop a billion times; to 1e-12 there)
+  if (n > 256) return n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n) + 1 / (12 * n) - 1 / (360 * n ** 3);
+  let s = 0;
+  for (let k = 2; k <= n; k++) s += Math.log(k);
+  return s;
+};
 
 /** The all-most-common-isotope peak, its abundance worked out directly (a big pattern of many Br/Sn may not list it). */
 export function monoisotopicPeak(info: MolInfo, adductLabel: string): Peak {
@@ -589,8 +599,13 @@ export function monoisotopicPeak(info: MolInfo, adductLabel: string): Peak {
 
 /** ln of the probability of the most likely spread of n atoms over the isotopes (the multinomial's mode). */
 function logMostLikely(fr: number[], n: number): number {
-  const counts = fr.map(() => 0);
-  for (let a = 0; a < n; a++) {
+  // (the mode lies above n·p − 1 for each isotope (Finucan, 1964), so it starts a little under n·p and adds the few
+  // atoms left one at a time, taking at most a step per isotope: not a step per atom, which a typo such as
+  // C1000000000 would make a billion of)
+  const total = fr.reduce((t, f) => t + f, 0) || 1;
+  const counts = fr.map((f) => Math.max(0, Math.floor((n * f) / total) - fr.length));
+  const start = counts.reduce((t, x) => t + x, 0);
+  for (let a = start; a < n; a++) {
     let best = 0, gain = -1;
     fr.forEach((f, k) => { const g = f / (counts[k] + 1); if (g > gain) { gain = g; best = k; } });
     counts[best]++;
