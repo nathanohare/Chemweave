@@ -199,7 +199,7 @@ function excelDeletesRow(f: Files, sheetFile: string, localSheetId: number, n: n
     .replace(/<row r="(\d+)"[^>]*>.*?<\/row>/g, (m, r: string) => (Number(r) === n ? '' : m))
     .replace(/<row r="(\d+)"/g, (m, r: string) => (Number(r) > n ? `<row r="${Number(r) - 1}"` : m))
     .replace(/ r="([A-Z]+)(\d+)"/g, (m, c: string, r: string) => (Number(r) > n ? ` r="${c}${Number(r) - 1}"` : m)));
-  edit(f, 'xl/workbook.xml', (t) => t.replace(/(<definedName name="_ChemIllustrator_Grid" localSheetId="(\d+)"[^>]*>)([^<]*)/g, (whole, open: string, id: string, g: string) => Number(id) !== localSheetId ? whole : open + g.replace(/\$(\d+):\$(\d+)/g, (_x, a: string) => (Number(a) === n ? '#REF!' : Number(a) > n ? `$${Number(a) - 1}:$${Number(a) - 1}` : `$${a}:$${a}`)).replace(/Samples!#REF!/g, 'Samples!#REF!')));
+  edit(f, 'xl/workbook.xml', (t) => t.replace(/(<definedName name="_ChemIllustrator_Grid" localSheetId="(\d+)"[^>]*>)([^<]*)/g, (whole, open: string, id: string, g: string) => Number(id) !== localSheetId ? whole : open + g.replace(/\$(\d+):\$(\d+)/g, (_x, a: string) => (Number(a) === n ? '#REF!' : Number(a) > n ? `$${Number(a) - 1}:$${Number(a) - 1}` : `$${a}:$${a}`))));
 }
 
 /** Samples with a SMILES column (rows 1 to 10: a header and nine compounds), and Calc with one chemistry formula. */

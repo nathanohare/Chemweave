@@ -76,7 +76,7 @@ async function linkTableDeck(): Promise<Uint8Array> {
   const data: DeckData = { size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ id: i + 1, layout: s.layout, doc: d.docOf(i), notes: s.notes })) };
   return writePptx(data, popts);
 }
-const unescapeXml = (t: string) => t.replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const unescapeXml = (t: string) => t.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 /** The first cell's runs as the reader gives them back (the table as saved here: no underline or PowerPoint-formatting mark added, as for a table changed in PowerPoint). */
 const readFirstCell = (bytes: Uint8Array) => {
   const shape = readPptx(bytes).slides[0].contents.shapes.find((x) => x.kind === 'table') as { table: TableData } | undefined;
