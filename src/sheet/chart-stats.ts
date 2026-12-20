@@ -40,7 +40,7 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   const MAX_BINS = 1000;
   const widened = (hi - lo) / width - 1e-9 > MAX_BINS;
   if (widened) width = (hi - lo) / MAX_BINS;
-  const n = Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
+  const n = hi < lo ? 0 : Math.min(MAX_BINS, Math.max(1, Math.ceil((hi - lo) / width - 1e-9)));
   const counts = new Array<number>(n).fill(0);
   let below = 0, above = 0;
   for (const v of xs) {
@@ -49,7 +49,10 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
     const k = Math.min(n - 1, Math.max(0, Math.ceil((v - lo) / width - 1e-9) - 1));
     counts[k]++;
   }
-  const labels = counts.map((_, k) => `${k === 0 && under === undefined ? '[' : '('}${short(lo + k * width)}, ${short(lo + (k + 1) * width)}]`);
+  const labels = counts.map((_, k) => {
+    const end = over !== undefined && k === n - 1 ? over : lo + (k + 1) * width;
+    return `${k === 0 && under === undefined ? '[' : '('}${short(lo + k * width)}, ${short(end)}]`;
+  });
   if (under !== undefined) { labels.unshift(`≤ ${short(under)}`); counts.unshift(below); }
   if (over !== undefined) { labels.push(`> ${short(over)}`); counts.push(above); }
   return { labels, counts, width, ...(widened ? { widened } : {}) };

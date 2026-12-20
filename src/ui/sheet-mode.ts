@@ -12,7 +12,7 @@ import { SheetView, popupMenu, selectionName, CELL_SIZE } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange } from '../sheet/workbook';
-import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -1599,7 +1599,10 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet!;
     const t = this.tableAt();
+    if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
+    const problem = s.sortProblem(t.data);
+    if (problem) { this.host.flash(problem, 6000); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
     // structures sort by their weight, which may still be being worked out
     if (this.columnHasStructures(s, col, t.data)) {
@@ -1885,6 +1888,7 @@ export class SheetMode {
     const v = this.view;
     const s = v.sheet!;
     const wb = this.book!;
+    const edits = wb.edits;
     const style = wb.drawingStyle;
     const R = s.clip(v.sel.range) ?? v.sel.range;
     const texts: { r: number; c: number; text: string }[] = [];
@@ -1912,6 +1916,17 @@ export class SheetMode {
       const notes = notesOf(said, query);
       if (!got.length) { this.host.flash(`None of these could be read as names or SMILES: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`, 9000); return; }
       const col = R.c1 + 1;
+      if (this.book === wb && v.sheet === s && v.editing) {
+        this.host.flash('Finish editing the cell and select the names again.'); return;
+      }
+      const changed = texts.some((t) => {
+        const value = s.value(t.r, t.c);
+        return !!s.cell(t.r, t.c)?.structure || typeof value !== 'string' || clipboardChemistryText(value) !== t.text;
+      });
+      if (changed || wb.edits !== edits) {
+        this.host.flash('The workbook changed while the names were being read. Select the names and try again.', 8000);
+        return;
+      }
       // into the sheet the names were read from, even when another tab or sheet shows by now
       const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
@@ -1931,6 +1946,8 @@ export class SheetMode {
       ok: 'Draw', where: `Draws the structure in ${cellName(r, c)}. Names are read on this computer (OPSIN): systematic names and many common ones such as caffeine. CAS RNs are looked up on PubChem.`,
     });
     if (!got) return;
+    if (this.book === wb && v.sheet === s) v.commitEdit();
+    if (wb.edits !== edits) { this.host.flash('The workbook changed. Select the destination and try again.', 6000); return; }
     if (!this.editSheet(s, 'Structure from Name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
     if (got.notes.length) this.host.flash('Note: ' + got.notes.join(' '), 9000);
   }
@@ -2001,9 +2018,13 @@ export class SheetMode {
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
+    const edits = wb.edits;
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
-    // (the sheet may have changed during the look-up: the structure goes where it was asked for)
+    if (this.book === wb && v.sheet === s && v.editing) {
+      this.host.flash('Finish editing the cell and paste again.'); return;
+    }
+    if (wb.edits !== edits) { this.host.flash('The workbook changed. Select the destination and paste again.', 6000); return; }
     if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
     if (res.notes.length) this.host.flash('Note: ' + res.notes.join(' '), 9000);
   }

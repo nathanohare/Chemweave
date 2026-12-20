@@ -541,6 +541,8 @@ export interface ModelCell {
   shown?: true;
   /** The molfile a structure was read from (an SD file's record), while the structure is unchanged, so it saves back as read. */
   source?: { molblock: string };
+  /** The generated subtotal formula, to recognize it only while it is unchanged. */
+  subtotal?: string;
   /** A formula using chemistry, saved as its value. */
   formula?: string;
   /** The last row and column of the array it spilled (its other cells were saved as values). */
@@ -1215,6 +1217,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         }
         if (!entry && fix) entry = { r, c, wrote: null, fix };
         if (cell?.compound) entry = { ...(entry ?? { r, c, wrote: null }), compound: cell.compound };
+        if (cell?.subtotal && input) entry = { ...(entry ?? { r, c, wrote: null }), subtotal: input };
         if (entry) ms.cells.push(entry);
         // a structure's SMILES is in its cell, hidden under the picture (the format ;;; shows nothing)
         const xf = styles.xf(cell?.structure ? { ...style, numFmt: HIDDEN } : style);

@@ -53,7 +53,7 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
     // of it (one at a time); the record itself is still what is kept and written back
     if (!deps.flattenMolfile) return readSdf(text, baseOf(name), undefined, [], { query });
     // (the file is split into records once, and the same records are read into the sheet)
-    const parsed = readSdRecords(text);
+    const parsed = readSdRecords(text, MAX_ROWS - 1);
     const flat = await flattenEach(parsed.records.map((r) => r.molblock), deps.flattenMolfile, deps.progress);
     const drawn = flat.map((f) => (f.flattened ? f.molblock : undefined));
     const flatFailed = flat.map((f) => f.failed);
@@ -323,9 +323,9 @@ export function parseSdf(text: string): SdRecord[] {
  * The records of an SD file, and how many were left out because they end before their molfile's
  * M  END line (a file cut short, most often its last record).
  */
-export function readSdRecords(text: string): { records: SdRecord[]; truncated: number } {
+export function readSdRecords(text: string, limit = Infinity): { records: SdRecord[]; truncated: number; omitted?: number } {
   const out: SdRecord[] = [];
-  let truncated = 0;
+  let truncated = 0, omitted = 0;
   // (the line break after each $$$$ goes with it, so a first record with an empty title line keeps that line)
   for (const rec of text.replace(/\r\n?/g, '\n').split(/^\$\$\$\$[^\n]*(?:\n|$)/m)) {
     // (a DOS end-of-file mark, Ctrl+Z, after the last record is not a record)
@@ -334,6 +334,7 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
     // (after the three header lines and the counts line: a title may start "M  END" too)
     const end = lines.findIndex((l, i) => i >= 4 && l.startsWith('M  END'));
     if (end < 0) { truncated++; continue; }
+    if (out.length >= limit) { omitted++; continue; }
     const molblock = lines.slice(0, end + 1).join('\n');
     const data: [string, string][] = [];
     for (let i = end + 1; i < lines.length; i++) {
@@ -345,7 +346,7 @@ export function readSdRecords(text: string): { records: SdRecord[]; truncated: n
     }
     out.push({ molblock, title: lines[0].trim(), data });
   }
-  return { records: out, truncated };
+  return { records: out, truncated, ...(omitted ? { omitted } : {}) };
 }
 
 /** The note for SD records left out because they were cut short. */
@@ -362,9 +363,11 @@ const TITLE_HEAD = /^(name|compound|title)$/i;
 export function readSdf(
   text: string, sheetName: string, style?: DocStyle, drawn: (string | undefined)[] = [],
   /** `parsed`: the file's records when already read (readSheetFile); `flatFailed`: which records the engine couldn't lay out flat */
-  more: { parsed?: { records: SdRecord[]; truncated: number }; flatFailed?: boolean[]; query?: QueryCounts } = {},
+  more: { parsed?: ReturnType<typeof readSdRecords>; flatFailed?: boolean[]; query?: QueryCounts } = {},
 ): { book: Workbook; warnings: string[] } {
-  const { records: recs, truncated } = more.parsed ?? readSdRecords(text);
+  const { records, truncated, omitted = 0 } = more.parsed ?? readSdRecords(text, MAX_ROWS - 1);
+  const recs = records.length < MAX_ROWS ? records : records.slice(0, MAX_ROWS - 1);
+  const past = omitted + records.length - recs.length;
   const wb = new Workbook([safeSheetName(sheetName)]);
   const st = style ?? wb.drawingStyle;
   const s = wb.sheets[0];
@@ -433,6 +436,7 @@ export function readSdf(
   if (flatLost) warnings.push(flattenNote(flatLost));
   for (const n of queryNotes(query)) warnings.push(`${n.charAt(0).toUpperCase()}${n.slice(1)}.`);
   if (truncated) warnings.push(truncatedNote(truncated));
+  if (past) warnings.push(`${past.toLocaleString('en-US')} SD record${past === 1 ? ' was' : 's were'} not opened. The header and records must fit in ${MAX_ROWS.toLocaleString('en-US')} rows.`);
   if (wide) warnings.push(`${wide} data item column${wide > 1 ? 's' : ''} past column XFD, the end of the sheet, ${wide > 1 ? 'were' : 'was'} not opened.`);
   return { book: wb, warnings };
 }

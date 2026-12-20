@@ -23,6 +23,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import { Doc } from '../src/model';
+import { bookFromText } from '../src/io/sheet-files';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { workspaceText, parseWorkspace, relativeTo, resolveIn, folderOf, freeName, safeFileName } from '../src/io/workspace-file';
@@ -41,6 +42,49 @@ function workspace() {
   };
   return { host, ws: new Workspace(host, hooks), flashes };
 }
+
+it.each(['csv', 'sdf'])('uses Save As when a %s tab gains another sheet', async (ext) => {
+  disk.clear();
+  const { ws } = workspace();
+  const tab = ws.newSheet();
+  tab.name = `Data.${ext}`;
+  tab.ref = { kind: 'path', path: `/data/Data.${ext}` };
+  tab.book!.edit('Another sheet', () => tab.book!.addSheet().setInput(0, 0, 'Keep'));
+  const saveAs = vi.spyOn(ws, 'saveAs').mockResolvedValue(false);
+  expect(await ws.save(tab)).toBe(false);
+  expect(saveAs).toHaveBeenCalledWith(tab);
+  expect(disk.has(`/data/Data.${ext}`)).toBe(false);
+});
+
+it('copies a CSV with manual cell formatting as a workbook', async () => {
+  disk.clear();
+  const { ws } = workspace();
+  const book = bookFromText('Value\n1\n', 'Data');
+  const tab = ws.newSheet(book);
+  tab.name = 'Data.csv';
+  tab.ref = { kind: 'path', path: '/data/Data.csv' };
+  book.edit('Format', () => book.sheet.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { bold: true, numFmt: '0.00' }));
+  expect(await ws.saveWorkspace('/project/Work.ciworkspace', { copyIn: true, saveChanges: true })).toBe(true);
+  expect(tab.name).toBe('Data.xlsx');
+  expect(disk.has('/project/Data.xlsx')).toBe(true);
+});
+
+it('allows cancellation before a workspace copy shortens a long CSV cell', async () => {
+  disk.clear();
+  const { ws } = workspace();
+  const book = bookFromText('x'.repeat(32768), 'Data');
+  const tab = ws.newSheet(book);
+  tab.name = 'Data.csv';
+  tab.ref = { kind: 'path', path: '/data/Data.csv' };
+  book.edit('Formula', () => book.sheet.setInput(1, 0, '=1+1'));
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    expect(await ws.saveWorkspace('/project/Work.ciworkspace', { copyIn: true, saveChanges: true })).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('32,767'));
+    expect(tab.name).toBe('Data.csv');
+    expect(disk.has('/project/Data.xlsx')).toBe(false);
+  } finally { confirm.mockRestore(); }
+});
 
 function drawingBytes(): Uint8Array {
   const d = new Doc();

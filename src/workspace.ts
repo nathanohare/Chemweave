@@ -1098,6 +1098,7 @@ export class Workspace {
     const spare = at.behind ? null : this.spare();
     const t = this.makeTab('sheet', name, ref);
     t.book = book;
+    if (valuesOnly(extensionOf(name))) rememberFormats(book);
     this.place(t, at);
     if (spare) this.dropUntouched(spare);
     const n = book.sheets.length;
@@ -1507,7 +1508,7 @@ export class Workspace {
       const book = tab.book!;
       const told: string[] = [];
       const data = await this.hooks.sheets.write(book, name, told);
-      // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
+      // An explicit values-only save still describes what was written.
       const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
       return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: saveNoteWith(note, told), ...pictureNoteOf(told) };
@@ -1550,7 +1551,9 @@ export class Workspace {
     const types = SAVE_TYPES[tab.mode];
     const ext = extensionOf(tab.name);
     // (a file of another kind, such as a template, as the usual kind: a workbook with macros as .xlsm)
-    const first = types.find((t) => t.extension === ext) ?? (tab.book?.macros ? XLSM : types[0]);
+    const workbook = tab.book && valuesOnly(ext) && valuesFileLoses(tab.book, ext);
+    const first = workbook ? (tab.book?.macros ? XLSM : XLSX)
+      : types.find((t) => t.extension === ext) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(tab.name, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return false;
     await this.hooks.beforeSaveAs?.(tab, target.name);
@@ -1579,6 +1582,7 @@ export class Workspace {
       // only when it keeps that file saved (else it is dropped, and the changes stay unsaved)
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
+        else if (tab.book && valuesOnly(extensionOf(tab.name)) && valuesFileLoses(tab.book, extensionOf(tab.name))) got = 'save-as';
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
       } else got = await this.writeOnce(tab, ref, name, how, going);
     } finally {
@@ -1639,6 +1643,20 @@ export class Workspace {
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
+      if (tab.book) {
+        const ext = extensionOf(name);
+        if (valuesOnly(ext) && valuesFileLoses(tab.book, ext)) {
+          if (auto || !window.confirm(`${name} keeps only the values of the current sheet. Other sheets, formulas and formatting will be lost. Save this file anyway?`)) return false;
+        }
+        if ((ext === 'xlsx' || ext === 'xlsm') && valuesOnly(extensionOf(tab.name)) && excelLimitNote(tab.book)) {
+          if (auto || !window.confirm(`Excel cells can hold only 32,767 characters. Saving ${name} will shorten longer text. Save the workbook anyway?`)) return false;
+        }
+        // A change during encoding must not silently replace a values file with an incomplete copy.
+        if ((valuesOnly(ext) || valuesOnly(extensionOf(tab.name))) && tab.book.edits !== edits) {
+          this.hooks.flash('The workbook changed during the save. Save it again.', 6000);
+          return false;
+        }
+      }
       await writeFile(ref, name, enc.data, enc.type);
       if (!auto) { enc.note = saveNoteWith(enc.note, [this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
       // (AutoSave shows no save note: a picture it could not make is still said, once until a save has none to say, as Save says it)

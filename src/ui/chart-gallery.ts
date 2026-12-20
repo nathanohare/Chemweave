@@ -7,7 +7,7 @@ import { FloatBox } from './float-box';
 import { addInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
-import { CHART_NAMES, chartData, chartFromRange, type ChartKind } from '../sheet/chart';
+import { CHART_NAMES, chartData, chartFromRange, pieProblem, type ChartKind } from '../sheet/chart';
 import { newChartBox, boxData, CHART_PRESETS, type ChartPreset } from '../sheet/chart-box';
 import { chartCanvas } from '../render/chart-draw';
 import type { Range } from '../sheet/refs';

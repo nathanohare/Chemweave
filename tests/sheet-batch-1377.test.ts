@@ -1,0 +1,122 @@
+import { expect, it, vi } from 'vitest';
+import { Workbook } from '../src/sheet/workbook';
+import { addSubtotals, removeSubtotals } from '../src/sheet/outline';
+import { advancedRows, removeDuplicates } from '../src/sheet/data-tools';
+import { buildProblem } from '../src/sheet/solver-sheet';
+import { defaultModel } from '../src/sheet/solver';
+import { leastSquares } from '../src/sheet/stats';
+import { histogram } from '../src/sheet/chart-stats';
+import { ARRAY_FUNCTIONS } from '../src/sheet/fn-array';
+import { layoutPivot } from '../src/sheet/pivot';
+import { breakLines, type Pagination } from '../src/sheet/page-setup';
+import { readSdRecords, readSdf } from '../src/io/sheet-files';
+
+it('keeps handwritten SUBTOTAL formulas when replacing and removing generated rows', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    ['Group', 'First', 'Second'].forEach((v, r) => s.setInput(r, 0, v));
+    s.setInput(1, 1, '7');
+    s.setInput(2, 1, '=SUBTOTAL(9,B2:B2)');
+    s.setInput(2, 4, 'Keep this row');
+  });
+  const R = { r1: 0, c1: 0, r2: 2, c2: 1 };
+  const options = { by: 0, fn: 9, cols: [1], replace: true };
+  const first = wb.edit('Subtotal', () => addSubtotals(s, R, options));
+  if (typeof first === 'string') throw new Error(first);
+  expect(first.r2).toBe(5);
+  const second = wb.edit('Replace', () => addSubtotals(s, first, options));
+  if (typeof second === 'string') throw new Error(second);
+  wb.edit('Remove', () => removeSubtotals(s, second));
+  expect(s.lastRow).toBe(2);
+  expect(s.value(2, 4)).toBe('Keep this row');
+  expect(s.cell(2, 1)?.input).toMatch(/^=SUBTOTAL/);
+  expect(s.value(2, 1)).toBe(7);
+});
+
+it('distinguishes NO and No under a Formula heading in both unique-row commands', () => {
+  // PubChem CID 145068, nitric oxide (NO). IUPAC periodic table, element 102, nobelium (No).
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => ['Formula', 'NO', 'No', 'NO', 'no'].forEach((x, r) => s.setInput(r, 0, x)));
+  const list = { r1: 0, c1: 0, r2: 4, c2: 0 };
+  expect(advancedRows(s, { list, criteria: null, unique: true })).toEqual([1, 2]);
+  expect(wb.edit('Remove Duplicates', () => removeDuplicates(s, list, [0], true))).toEqual({ removed: 2, kept: 2 });
+});
+
+it('rejects a spilled Solver variable without blocking the array', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => { s.setInput(0, 0, '=SEQUENCE(3)'); s.setInput(0, 1, '=A2*2'); });
+  expect(buildProblem(wb, s, { ...defaultModel(), objective: 'B1', vars: 'A2' })).toMatch(/spilled array/i);
+  expect(s.value(2, 0)).toBe(3);
+});
+
+it('keeps a small-scale LINEST predictor with genuine variation', () => {
+  const fit = leastSquares([1, 3, 5, 7], [[0], [1e-16], [2e-16], [3e-16]], true)!;
+  expect(fit.coef[0] * 1e-16).toBeCloseTo(2, 12);
+  expect(fit.intercept).toBeCloseTo(1, 12);
+});
+
+it.each(['SUMIF', 'AVERAGEIF'])('updates %s when a name expands the target range', (fn) => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    wb.setNames([{ name: 'Flags', formula: '=A1:A3' }, { name: 'Amounts', formula: '=B1' }]);
+    for (let i = 0; i < 3; i++) { s.setInput(i, 0, '1'); s.setInput(i, 1, String(i + 1)); }
+    s.setInput(0, 2, `=${fn}(Flags,1,B1)`);
+    s.setInput(0, 3, `=${fn}(Flags,1,Amounts)`);
+    s.setInput(0, 4, `=LET(flags2,A1:A3,${fn}(flags2,1,B1))`);
+  });
+  wb.edit('Change', () => s.setInput(2, 1, '9'));
+  for (const c of [2, 3, 4]) expect(s.value(0, c)).toBe(fn === 'SUMIF' ? 12 : 4);
+});
+
+it('settles a reverse-order chain of conditional spills', () => {
+  const wb = new Workbook(), s = wb.sheet;
+  wb.build(() => {
+    s.setInput(0, 5, '=E2');
+    for (let c = 4; c > 0; c--) s.setInput(0, c, `=IF(${String.fromCharCode(64 + c)}2=2,SEQUENCE(2),0)`);
+    s.setInput(0, 0, '=SEQUENCE(2)');
+  });
+  expect(s.value(0, 5)).toBe(2);
+});
+
+it('ends the last histogram bin at the overflow threshold', () => {
+  const h = histogram([0, 4, 5, 6, 9], { width: 4, overflow: 5 });
+  expect(h.labels).toEqual(['[0, 4]', '(4, 5]', '> 5']);
+  expect(h.counts).toEqual([2, 1, 2]);
+});
+
+it.each(['VSTACK', 'HSTACK'])('checks %s dimensions before materializing its inputs', (name) => {
+  const block = { h: 3000, w: 1, get block(): never { throw new Error('allocated before checking'); } };
+  const wide = { h: 1, w: 3000, block: [[1]] };
+  expect(ARRAY_FUNCTIONS[name].fn([block, wide], {} as never)).toMatchObject({ code: '#NUM!' });
+});
+
+it('does not retain empty PivotTable intersections', () => {
+  const records = Array.from({ length: 20 }, (_, i) => [i, i, 1]);
+  let empty = 0;
+  vi.stubGlobal('Map', class extends Map {
+    override set(k: unknown, v: unknown) {
+      if (typeof k === 'string' && k.includes('\u0002') && Array.isArray(v) && !v.length) empty++;
+      return super.set(k, v);
+    }
+  });
+  try {
+    const result = layoutPivot({ id: 1, name: 'Summary', source: 'Data', at: { row: 0, col: 0 },
+      rows: ['Row'], cols: ['Column'], values: [{ field: 'Value', fn: 'sum' }], filters: [], hidden: {},
+      layout: 'compact', subtotals: false, grandRows: false, grandCols: false }, { fields: ['Row', 'Column', 'Value'], records });
+    expect(empty).toBe(0);
+    expect(result).toMatchObject({ body: { rows: 20, cols: 20 } });
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('finds only page edges shared by neighboring pages', () => {
+  const pages: Pagination['pages'] = [{ rows: [2, 3], cols: [0, 1], index: 1 }, { rows: [0, 1], cols: [0, 1], index: 2 },
+    { rows: [0, 1], cols: [2, 3], index: 3 }, { rows: [4, 5], cols: [8, 9], index: 4 }];
+  expect(breakLines({ pages } as Pagination)).toMatchObject({ innerRows: new Set([2]), innerCols: new Set([2]) });
+});
+
+it('reports SD records omitted to leave room for the header', () => {
+  const rec = 'Entry\nExample\n\n  0  0  0  0  0  0            999 V2000\nM  END\n$$$$\n';
+  const parsed = readSdRecords(rec.repeat(3), 2);
+  expect(parsed.records).toHaveLength(2);
+  expect(readSdf('', 'Data', undefined, [], { parsed }).warnings.join(' ')).toContain('1 SD record was not opened');
+});

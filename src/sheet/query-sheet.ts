@@ -113,7 +113,7 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
   for (let r = R.r1; r <= r2; r++) {
     for (let c = R.c1; c <= c2; c++) {
       if (own && inRange(own.range, r, c)) continue;
-      if (cellHoldsContent(s.cell(r, c))) return true;
+      if (cellHoldsContent(s.cell(r, c)) || s.spillOwner.has(keyOf(r, c))) return true;
     }
   }
   // a property column there (its formula fills cells with nothing stored in them) is in use too

@@ -114,12 +114,30 @@ async function readFile(file: string, types: FileType[], wb: Workbook, queryId: 
   return got.bytes;
 }
 
-/** A workbook from its bytes (no structures drawn: only its values are wanted). */
-async function readBook(bytes: Uint8Array, name: string): Promise<Workbook> {
+/** Read structure cells as SMILES and calculate properties with the requesting workbook's engine. */
+async function readBook(bytes: Uint8Array, name: string, owner: Workbook): Promise<Workbook> {
   const ext = name.replace(/^.*\./, '').toLowerCase();
-  if (ext === 'ods' || isOds(bytes)) return readOds(bytes).book;
-  if (ext === 'xls' || isXls(bytes)) return readXls(bytes).book;
-  return (await readXlsx(bytes)).book;
+  const book = ext === 'ods' || isOds(bytes) ? readOds(bytes).book
+    : ext === 'xls' || isXls(bytes) ? readXls(bytes).book : (await readXlsx(bytes)).book;
+  const chem = owner.chem;
+  if (!chem) {
+    for (const s of book.sheets) for (const cell of s.cells.values()) {
+      if (cell.structure) throw new Error('The chemistry engine is needed to read structures.');
+    }
+  }
+  book.chem = chem;
+  book.recalc();
+  // A calculated SMILES can ask a second question after the first answers arrive.
+  for (let pass = 0; pass < 20 && chem?.settled && chem.busy !== false; pass++) {
+    await chem.settled();
+    book.recalc();
+    if (!chem.busy) break;
+  }
+  for (const s of book.sheets) {
+    if (s.chemistryFailures.size) throw new Error('Some chemistry results could not be calculated.');
+    for (const v of s.values.values()) if (isError(v) && v.code === '#BUSY!') throw new Error('Some chemistry results are still calculating. Try again.');
+  }
+  return book;
 }
 
 /** The tables and sheets of a workbook that a query can read: "table:Name" and "sheet:Name". */
@@ -139,8 +157,7 @@ export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?
     for (let r = r1; r <= r2; r++) {
       const line: Value[] = [];
       for (let c = c1; c <= c2; c++) {
-        const v = s.value(r, c);
-        line.push(isError(v) && v.code === '#BUSY!' ? null : v);
+        line.push(s.value(r, c));
       }
       rows.push(line);
     }
@@ -201,7 +218,7 @@ async function fetchSource(src: QuerySource, wb: Workbook, queryId: number): Pro
     case 'web': return { bytes: await fetchWebSource(src.url) };
     case 'workbook': {
       const bytes = await readFile(src.file, BOOK_TYPES, wb, queryId);
-      return { bytes, book: await readBook(bytes, src.file) };
+      return { bytes, book: await readBook(bytes, src.file, wb) };
     }
   }
 }
@@ -323,7 +340,7 @@ export class SheetQueries {
     if (!got) return;
     let book: Workbook;
     try {
-      book = await readBook(got.bytes, got.name);
+      book = await readBook(got.bytes, got.name, wb);
     } catch (e) {
       this.host.flash(`${got.name} could not be read: ${(e as Error).message}`, 8000);
       return;
@@ -570,7 +587,7 @@ export class SheetQueries {
           // a workbook is read before anything is changed: one that can't be read leaves the editor as it was
           let book: Workbook | undefined;
           if (src.kind === 'workbook') {
-            try { book = await readBook(g.bytes, g.name); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
+            try { book = await readBook(g.bytes, g.name, wb); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
           }
           stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
@@ -803,6 +820,15 @@ export class SheetQueries {
 
   // ---------------------------------------------------------------- refreshing
 
+  private readonly refreshing = new WeakMap<Query, symbol>();
+
+  /** Starting a new refresh supersedes any outstanding read of the same definition. */
+  private beginRefresh(q: Query): symbol {
+    const token = Symbol();
+    this.refreshing.set(q, token);
+    return token;
+  }
+
   /**
    * What refreshing a query with its results `t` would do: a problem to report, or the writing
    * (to run inside an edit) and whether it would cover cells that have something in them. Null
@@ -838,6 +864,7 @@ export class SheetQueries {
     // (the source takes time to read, and another workbook may be showing when it is back: query
     // numbers repeat from file to file, so its results must not go into that one)
     const wb = this.wb;
+    const token = this.beginRefresh(q);
     const moved = `${q.name} was not refreshed: another workbook is showing now.`;
     let t: QTable;
     try {
@@ -889,20 +916,21 @@ export class SheetQueries {
    */
   async readQueries(): Promise<{ problems: string[]; write: () => string[] }> {
     const problems: string[] = [];
-    const read: { q: Query; t: QTable }[] = [];
+    const read: { q: Query; t: QTable; token: symbol }[] = [];
     // (the workbook the sources were read for: the writing goes into it, whichever one is showing later)
     const wb = this.wb;
-    for (const q of wb.queries.slice()) {
+    const requests = wb.queries.map((q) => ({ q, token: this.beginRefresh(q) }));
+    for (const { q, token } of requests) {
       try {
-        read.push({ q, t: await runQuery(q, wb) });
+        read.push({ q, token, t: await runQuery(q, wb) });
       } catch (e) {
         problems.push(`${q.name}: ${(e as Error).message}`);
       }
     }
     const write = (): string[] => {
       const out: string[] = [];
-      for (const { q, t } of read) {
-        const plan = this.refreshPlan(wb, q, t);
+      for (const { q, t, token } of read) {
+        const plan = this.refreshPlan(wb, q, t, token);
         if (!plan) continue;
         if ('problem' in plan) { out.push(plan.problem); continue; }
         if (plan.cover) { out.push(`${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`); continue; }

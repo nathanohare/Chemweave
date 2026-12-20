@@ -713,6 +713,9 @@ export function restoreSheet(
         }
       }
     } else s.setCell(p.r, p.c, { ...cur, style });
+    if (x.subtotal && x.subtotal === cur?.input && /^=SUBTOTAL\(/i.test(x.subtotal) && m.row(x.r) === p.r && m.col(x.c) === p.c) {
+      s.setCell(p.r, p.c, { ...s.cell(p.r, p.c), subtotal: true });
+    }
     if (x.compound && isCard(x.compound)) { const y = s.cell(p.r, p.c); s.setCell(p.r, p.c, { ...y, compound: x.compound }); }
   });
   // rows Excel had fitted, given to it as set heights: fitted rows again while Excel left them so

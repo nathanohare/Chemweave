@@ -250,7 +250,10 @@ export interface SubtotalOptions {
 }
 
 const isSubtotalRow = (s: Sheet, r: number, R: Range) => {
-  for (let c = R.c1; c <= R.c2; c++) if (/^=\s*SUBTOTAL\s*\(/i.test(s.cell(r, c)?.input ?? '')) return true;
+  for (let c = R.c1; c <= R.c2; c++) {
+    const cell = s.cell(r, c);
+    if (cell?.subtotal && /^=SUBTOTAL\(/i.test(cell.input ?? '')) return true;
+  }
   return false;
 };
 
@@ -328,6 +331,7 @@ export function addSubtotals(s: Sheet, R: Range, o: SubtotalOptions): Range | st
     for (const c of o.cols) {
       const col = colName(c);
       s.setInput(row, c, `=SUBTOTAL(${o.fn},${col}${from + 1}:${col}${to + 1})`);
+      s.setCell(row, c, { ...s.cell(row, c), subtotal: true });
       s.patchStyle({ r1: row, c1: c, r2: row, c2: c }, { bold: true });
     }
   };

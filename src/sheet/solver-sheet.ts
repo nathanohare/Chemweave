@@ -87,6 +87,7 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
   if (!vars) return 'Solver takes at most 200 variable cells.';
   for (const k of vars) {
     if (s.formulas.has(k)) return `Variable cell ${cellName(rowOf(k), colOf(k))} holds a formula: variable cells must hold numbers (or be empty).`;
+    if (s.spillOwner.has(k)) return `Variable cell ${cellName(rowOf(k), colOf(k))} is part of a spilled array. Choose a cell outside the array.`;
     const v = s.values.get(k);
     if (v !== undefined && v !== null && typeof v !== 'number') return `Variable cell ${cellName(rowOf(k), colOf(k))} holds text: variable cells must hold numbers (or be empty).`;
   }
@@ -203,6 +204,8 @@ export function runSolver(wb: Workbook, s: Sheet, m: SolverModel): SolverRun | s
 
 /** Write the answer into the variable cells (inside an edit). */
 export function keepAnswer(s: Sheet, run: SolverRun): void {
+  // A spill may have grown since the model was checked. Never write a partial answer.
+  if (run.built.vars.some((k) => s.spillOwner.has(k) || s.formulas.has(k))) return;
   run.built.vars.forEach((k, i) => {
     const v = run.result.x[i];
     const c = s.cells.get(k);

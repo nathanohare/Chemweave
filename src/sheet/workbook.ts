@@ -174,6 +174,8 @@ export interface Structure {
 export interface Cell {
   /** What was typed: a number or text as typed, or a formula starting with =. */
   input?: string;
+  /** A formula inserted by Data > Subtotal. Typing or pasting a formula does not set this. */
+  subtotal?: true;
   /** A structure drawn in the cell. */
   structure?: Structure;
   style?: CellStyle;
@@ -273,6 +275,8 @@ export interface SortOptions {
 
 /** What the sheet needs from the chemistry engine. Answers that aren't ready are #BUSY!; `ready` is called when they are. */
 export interface ChemHost {
+  settled?(): Promise<void>;
+  readonly busy?: boolean;
   structure(s: Structure): MolProps | CellError;
   smiles(text: string): MolProps | CellError;
   /** Does the structure contain the query? Null while being worked out. */
@@ -363,6 +367,7 @@ function sameCell(a: Cell | undefined, b: Cell | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   return (a.input || undefined) === (b.input || undefined) && a.structure === b.structure && a.link === b.link && a.compound === b.compound && sameStyle(a.style, b.style) && sameRuns(a.runs, b.runs)
+    && a.subtotal === b.subtotal
     && a.array?.rows === b.array?.rows && a.array?.cols === b.array?.cols && a.rich === b.rich;
 }
 
@@ -2351,6 +2356,13 @@ export class Sheet {
 
   // ---------------------------------------------------------------- sorting and filtering
 
+  /** Sorting keeps a line per record, its keys, and a copy of the cells and notes. */
+  sortProblem(r: Range, keys = 1, across = false): string | null {
+    const h = r.r2 - r.r1 + 1, w = r.c2 - r.c1 + 1;
+    const lines = across ? w : h;
+    return lines > 100000 || h * w > 1000000 || lines * keys > 1000000 ? 'This range is too large to sort. Select fewer rows or columns.' : null;
+  }
+
   /**
    * Sort the rows of a block by some columns (the first key first), or with `byColumns` its
    * columns by some rows. Empty cells go last either way, as in Excel. Structures sort by
@@ -2358,6 +2370,7 @@ export class Sheet {
    */
   sort(r: Range, keys: SortKey[], opts: SortOptions = {}): void {
     const across = !!opts.byColumns;
+    if (this.sortProblem(r, keys.length, across)) return;
     const lines: number[] = [];
     for (let i = across ? r.c1 : r.r1; i <= (across ? r.c2 : r.r2); i++) lines.push(i);
     const keyValue = (line: number, at: number): Value => {
@@ -2558,13 +2571,34 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
 }
 
 /** The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized). */
-function sumRangesIn(n: Node): RefToken[] {
+function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): RefToken[] {
   const out: RefToken[] = [];
+  let locals = new Map<string, RefToken | undefined>();
+  const ref = (a: Node): RefToken | undefined => {
+    if (a.t === 'ref') return a.v;
+    if (a.t !== 'name') return undefined;
+    const key = a.v.toUpperCase();
+    return locals.has(key) ? locals.get(key) : named(a.v);
+  };
   const walk = (x: Node): void => {
     switch (x.t) {
       case 'fn':
-        if ((x.name === 'SUMIF' || x.name === 'AVERAGEIF') && x.args.length === 3 && x.args[0].t === 'ref' && x.args[2].t === 'ref') {
-          const sized = sumRangeSized(x.args[0].v, x.args[2].v);
+        if (x.name === 'LET' && x.args.length >= 3 && x.args.length % 2 === 1) {
+          const parent = locals;
+          locals = new Map(parent);
+          // bounded: one name and one value per pair of arguments
+          for (let i = 0; i + 1 < x.args.length; i += 2) {
+            const name = x.args[i], value = x.args[i + 1];
+            walk(value);
+            if (name.t === 'name') locals.set(name.v.toUpperCase(), ref(value));
+          }
+          walk(x.args[x.args.length - 1]);
+          locals = parent;
+          break;
+        }
+        if ((x.name === 'SUMIF' || x.name === 'AVERAGEIF') && x.args.length === 3) {
+          const criteria = ref(x.args[0]), target = ref(x.args[2]);
+          const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
         }
         x.args.forEach(walk);
@@ -2592,8 +2626,8 @@ const VOLATILE = new RegExp(`\\b(?:${VOLATILE_FUNCTIONS.join('|')})\\s*\\(`, 'i'
 const DYNAMIC_REF = /\b(?:INDIRECT|OFFSET)\s*\(/i;
 /** How many times formulas using INDIRECT or OFFSET are worked out again, to catch up with the cells they turned out to read. */
 const VOLATILE_PASSES = 4;
-/** How many times a trial (whatIf) is worked out when arrays spill into more or fewer cells in it. */
-const TRIAL_SPILL_PASSES = 3;
+/** Each pass can discover another spill dependency. Leave a final pass to read the last one. */
+const spillPasses = (nodes: number): number => Math.max(3, nodes + 1);
 
 const GONE = Symbol('gone');
 
@@ -3215,14 +3249,18 @@ export class Workbook {
 
   /**
    * Work out every cell of every sheet. Formulas reading cells an array spills into are worked
-   * out after it, by where the arrays spilled last time; when an array's size changes, once more.
+   * out after it, using the previous pass's spills until the dependencies settle.
    */
   recalc(): void {
-    for (let pass = 0; pass < 3; pass++) {
-      const before = this.spillSignature();
+    let previous: string | undefined;
+    let before = this.spillSignature();
+    for (let pass = 0; pass < spillPasses(this.graph?.nodes.length ?? 0); pass++) {
       this.recalcOnce();
       this.workOutDataTables();
-      if (this.spillSignature() === before) break;
+      const after = this.spillSignature();
+      if (after === before || after === previous) break;
+      previous = before;
+      before = after;
     }
   }
 
@@ -3233,28 +3271,43 @@ export class Workbook {
   }
 
   /** The references a formula reads, with those of the defined names it uses. */
-  private refsIn(text: string): RefToken[] {
-    let refs = this.refsByText.get(text);
+  private refsIn(text: string, home: Sheet): RefToken[] {
+    const key = this.names.length ? `${home.uid}|${text}` : text;
+    let refs = this.refsByText.get(key);
     if (refs) return refs;
     // names that use each other (Rate =Base*2, Base =Rate+1): a name already being followed adds only its own references
     if (this.refsBusy.has(text)) return formulaRefs(text);
     this.refsBusy.add(text);
     try {
-      refs = this.namedRefsIn(text);
+      refs = this.namedRefsIn(text, home);
     } finally {
       this.refsBusy.delete(text);
     }
     if (this.refsByText.size > 500000) this.refsByText.clear();
-    this.refsByText.set(text, refs);
+    this.refsByText.set(key, refs);
     return refs;
   }
 
-  private namedRefsIn(text: string): RefToken[] {
+  private nameReference(name: string, home: Sheet): RefToken | undefined {
+    const names = this.liveNames();
+    // A chain of aliases can visit at most this many names before repeating one.
+    for (let depth = 0; depth < names.length; depth++) {
+      const d = resolveName(names, name, home);
+      if (!d) return undefined;
+      const tree = this.parse(d.formula);
+      if (isError(tree)) return undefined;
+      if (tree.t !== 'name') return tree.t === 'ref' ? tree.v : undefined;
+      name = tree.v;
+    }
+    return undefined;
+  }
+
+  private namedRefsIn(text: string, home: Sheet): RefToken[] {
     let refs = formulaRefs(text);
     // SUMIF(A1:A10,">0",B1) reads B1:B10
     if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(text)) {
       const tree = this.parse(text);
-      if (!isError(tree)) refs = [...refs, ...sumRangesIn(tree)];
+      if (!isError(tree)) refs = [...refs, ...sumRangesIn(tree, (name) => this.nameReference(name, home))];
     }
     if (this.names.length) {
       let toks: Token[];
@@ -3265,7 +3318,8 @@ export class Workbook {
         const low = t.v.toLowerCase();
         if (seen.has(low)) continue;
         seen.add(low);
-        for (const n of this.names) if (n.name.toLowerCase() === low && n.formula !== text) refs = [...refs, ...this.refsIn(n.formula)];
+        const n = resolveName(this.liveNames(), low, home);
+        if (n && n.formula !== text) refs = [...refs, ...this.refsIn(n.formula, home)];
       }
     }
     return refs;
@@ -3375,7 +3429,7 @@ export class Workbook {
     nodes.forEach((n, i) => {
       if (i >= formulaCount) return;
       const seen = new Set<number>();
-      const refs = this.refsIn(n.text);
+      const refs = this.refsIn(n.text, n.s);
       for (const ref of refs) {
         if (ref.broken) continue;
         const s = ref.sheet !== undefined ? this.sheetNamed(ref.sheet) : n.s;
@@ -3674,7 +3728,9 @@ export class Workbook {
       // (the plan holds them and every formula that reads them, so nothing outside it changes),
       // before the spills are looked at, since one can grow when they are
       const held = new Set(inputs.map((i) => `${i.s.uid}|${i.key}`));
-      for (let pass = 0; pass < TRIAL_SPILL_PASSES; pass++) {
+      let previous: string | undefined, earlier: string | undefined;
+      const passes = spillPasses(g.nodes.length);
+      for (let pass = 0; pass < passes; pass++) {
         this.spillMoves = [];
         for (const i of plan) this.evaluateNode(g.nodes[i]);
         if (g.dynamic.length) {
@@ -3684,7 +3740,11 @@ export class Workbook {
           if (dynamic.length && this.reworkChanged(g, dynamic)) this.settleVolatile(g, dynamic, held);
         }
         const moves = this.spillMoves;
-        if (!moves.length || pass === TRIAL_SPILL_PASSES - 1) break;
+        if (!moves.length || pass === passes - 1) break;
+        const shape = this.spillSignature();
+        if (shape === previous || shape === earlier) break;
+        earlier = previous;
+        previous = shape;
         plan = this.widenTrialPlan(g, plan, moves, inputs);
         for (const i of plan) keep(g.nodes[i].s);
       }
@@ -4443,11 +4503,7 @@ export class Workbook {
           this.namesBusy.delete(d);
         }
       },
-      nameRef: (nm) => {
-        const d = resolveName(this.liveNames(), nm, home);
-        const tree = d ? this.parse(d.formula.startsWith('=') ? d.formula : '=' + d.formula) : null;
-        return tree && !(tree instanceof CellError) && tree.t === 'ref' ? tree.v : undefined;
-      },
+      nameRef: (nm) => this.nameReference(nm, home),
       spill: (sheet, row, col) => {
         const s = sheetOf(sheet);
         if (!s) return ERR.ref();

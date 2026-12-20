@@ -496,6 +496,21 @@ function levelCells(wb: Workbook, f: string, home: Sheet): number {
   return (Math.min(r.r2, Math.max(s.lastRow, r.r1)) - r.r1 + 1) * (Math.min(r.c2, Math.max(s.lastCol, r.c1)) - r.c1 + 1);
 }
 
+/** Check the references before building category labels, a legend or a wedge for every row. */
+export function pieProblem(home: Sheet, chart: Chart): string | null {
+  if (chart.kind !== 'pie' || !chart.series.length) return null;
+  const series = chart.series[0];
+  for (const ref of [series.x, series.y]) {
+    if (!ref) continue;
+    let cells = 0;
+    for (const part of unionParts(ref) ?? [ref]) {
+      cells += levelCells(home.wb, part, home);
+      if (cells > 10000) return 'A pie chart can show up to 10,000 categories. Select fewer rows or summarize the data first.';
+    }
+  }
+  return null;
+}
+
 /** For each value of a reference, read as refValues reads it with every cell shown, whether refValues keeps it (null: it doesn't read). */
 function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): boolean[] | null {
   const parts = unionParts(text);

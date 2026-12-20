@@ -758,6 +758,9 @@ export class SheetData {
     v.commitEdit();
     const t = this.host.table();
     if (!t) { this.host.flash(SHEET_REASONS['custom-sort']); return; }
+    if (t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
+    const problem = s.sortProblem(t.data);
+    if (problem) { this.host.flash(problem, 6000); return; }
     const all: Range = { ...t.data, r1: t.header ?? t.data.r1 };
     const w = windowOf('Sort', 'sd-sort', 'Sort');
     const header = check('My data has headers', t.header !== null);
@@ -847,6 +850,8 @@ export class SheetData {
       // the header row (or, left to right, nothing: Excel's headers are only for top to bottom)
       const R: Range = byCols ? all : { ...all, r1: header.box.checked ? all.r1 + 1 : all.r1 };
       if (byCols ? R.c2 <= R.c1 : R.r2 <= R.r1) return byCols ? 'There is only one column to sort.' : 'There is only one row to sort.';
+      const tooLarge = s.sortProblem(R, keys.length, byCols);
+      if (tooLarge) return tooLarge;
       this.host.edit('Sort', (sh) => sh.sort(R, keys, { caseSensitive: caseBox.box.checked, byColumns: byCols }));
       this.host.flash(`Sorted ${byCols ? `${R.c2 - R.c1 + 1} columns` : `${R.r2 - R.r1 + 1} rows`} by ${keys.length} level${keys.length === 1 ? '' : 's'}.`);
       return undefined;

@@ -8,7 +8,7 @@ import { ToolWindow, absText, ONE_CELL } from './tool-window';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
-import { cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
 import { Range, fitsOnSheet, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
@@ -555,10 +555,15 @@ export class SheetAnalysis {
     if (!fitsOnSheet(R)) return 'sheet' in target ? 'The output does not fit on the sheet: choose a cell further up or to the left.' : 'The output is larger than a sheet.';
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
-      const busy = target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
+      const busy = calculatedIn(target.sheet, R) || target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
+        const wb = target.sheet.wb, edits = wb.edits;
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
-          .then((ok) => { if (!ok) return 'Choose another output range.'; go(); return null; });
+          .then((ok) => {
+            if (!ok) return 'Choose another output range.';
+            if (this.wb !== wb || !wb.sheets.includes(target.sheet) || wb.edits !== edits) return 'The workbook changed. Check the output range and try again.';
+            go(); return null;
+          });
       }
     }
     go();
@@ -658,7 +663,7 @@ export class SheetAnalysis {
       const sh = a.sheet;
       const fk = keyOf(a.range.r1, a.range.c1), ck = keyOf(b.range.r1, b.range.c1);
       if (!sh.formulas.has(fk)) return 'Cell must contain a formula.';
-      if (sh.formulas.has(ck)) return 'Cell must contain a value (the changing cell can\'t hold a formula).';
+      if (sh.formulas.has(ck) || sh.spillOwner.has(ck)) return 'Choose a changing cell without a formula or spilled value.';
       const target = this.numberOf(to, 'To value');
       if (typeof target === 'string') return 'Invalid value: enter the number the formula should reach.';
       const start = sh.values.get(ck);
@@ -710,7 +715,8 @@ export class SheetAnalysis {
         if (typeof c === 'string') return c;
         if (c.sheet !== s) return 'Input cell reference is not valid: it must be on this sheet.';
         if (c.range.r1 !== c.range.r2 || c.range.c1 !== c.range.c2) return 'Input cell reference is not valid: enter one cell.';
-        if (s.formulas.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value, not a formula.';
+        const key = keyOf(c.range.r1, c.range.c1);
+        if (s.formulas.has(key) || s.spillOwner.has(key)) return 'Choose an input cell without a formula or spilled value.';
         return `=${absText(c.range, null)}`;
       };
       const ri = read(row, 'row input cell'), ci = read(col, 'column input cell');
