@@ -56,7 +56,8 @@ export function isPdfName(name: unknown): name is string {
 export function pdfFileName(id: string): string {
   const plain = id.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 80);
   let name = plain && plain === id ? plain : `${plain || 'reference'}-${idCode(id)}`;
-  if (DEVICE.test(name)) name = `ref-${name}`;
+  // (a Windows device name, CON or NUL, gets the id's code too, as a changed name does: "ref-CON" would be the name of the id ref-CON's own PDF)
+  if (DEVICE.test(name)) name = `${name}-${idCode(id)}`;
   return `${name}.pdf`;
 }
 

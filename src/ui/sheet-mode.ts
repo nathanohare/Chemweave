@@ -1058,8 +1058,11 @@ export class SheetMode {
     const changes: { r: number; c: number; input: string; runs: TextRun[] | undefined }[] = [];
     const notes: string[] = [];
     for (const a of v.areas()) {
-      const r2 = Math.min(a.r2, a.r1 + 2000), c2 = Math.min(a.c2, a.c1 + 200);
-      for (let r = a.r1; r <= r2; r++) for (let c = a.c1; c <= c2; c++) {
+      // (only the cells in use, in reading order: a whole column or a big selection is looked at whole, none skipped)
+      const R = s.clip(a);
+      if (!R) continue;
+      for (const k of s.keysIn(R).sort((x, y) => x - y)) {
+        const r = rowOf(k), c = colOf(k);
         const cell = s.cell(r, c);
         if (!cell?.input || !canHoldRuns(cell.input)) continue;
         const text = typedText(cell.input);

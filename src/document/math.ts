@@ -218,15 +218,16 @@ class Reader {
   }
 
   command(name: string): MathNode {
-    if (name in SPACES) return { t: 'space', em: SPACES[name] };
+    // (own names only: \toString or \constructor is an unknown command, not a property every object has)
+    if (Object.hasOwn(SPACES, name)) return { t: 'space', em: SPACES[name] };
     if (name === '{' || name === '}' || name === '%' || name === '$' || name === '#' || name === '&' || name === '_' || name === '|') return { t: 'sym', s: name === '|' ? '‖' : name, style: 'up' };
     if (name === '\\') return { t: 'space', em: 1 };
-    if (name in SYMBOLS) { const s = SYMBOLS[name]; return { t: 'sym', s, style: /[α-ωϵϑϖϱςϕ]/.test(s) || s === 'ℓ' || s === 'ℏ' ? 'it' : 'up' }; }
-    if (name in OPERATORS) return { t: 'sym', s: OPERATORS[name], style: 'op' };
-    if (name in BIG) return { t: 'big', op: BIG[name] };
+    if (Object.hasOwn(SYMBOLS, name)) { const s = SYMBOLS[name]; return { t: 'sym', s, style: /[α-ωϵϑϖϱςϕ]/.test(s) || s === 'ℓ' || s === 'ℏ' ? 'it' : 'up' }; }
+    if (Object.hasOwn(OPERATORS, name)) return { t: 'sym', s: OPERATORS[name], style: 'op' };
+    if (Object.hasOwn(BIG, name)) return { t: 'big', op: BIG[name] };
     if (FUNCTIONS.has(name)) return { t: 'sym', s: name, style: 'up' };
-    if (name in ACCENTS) return { t: 'acc', mark: ACCENTS[name], body: this.arg() };
-    if (name in LONG_ARROWS) { const under = this.optional(); return { t: 'arrow', ch: LONG_ARROWS[name], over: this.arg(), under }; }
+    if (Object.hasOwn(ACCENTS, name)) return { t: 'acc', mark: ACCENTS[name], body: this.arg() };
+    if (Object.hasOwn(LONG_ARROWS, name)) { const under = this.optional(); return { t: 'arrow', ch: LONG_ARROWS[name], over: this.arg(), under }; }
     // a matrix: its entries split by & and its rows by \\, to \end
     if (name === 'begin' || name === 'end') {
       const at = this.i;

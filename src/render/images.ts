@@ -47,6 +47,11 @@ export function onImageReady(fn: () => void): () => void {
   return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
 }
 
+/** Tell every listener a picture is ready: a copy of the list, so one that stops listening (picturesDecoded) doesn't make the next one missed. */
+function tellReady(): void {
+  for (const f of [...listeners]) f();
+}
+
 const shown = new Map<string, string | null>();
 
 /** What a browser can show for a picture: EMF pictures become SVG (null when that can't be done). */
@@ -88,8 +93,8 @@ export function imageFor(src: string): HTMLImageElement | null {
     e = { img, ready: false, failed: false, used: now };
     cache.set(src, e);
     const entry = e;
-    img.onload = () => { entry.ready = true; for (const f of listeners) f(); };
-    img.onerror = () => { entry.failed = true; for (const f of listeners) f(); };
+    img.onload = () => { entry.ready = true; tellReady(); };
+    img.onerror = () => { entry.failed = true; tellReady(); };
     const s = showableSrc(src);
     if (s) img.src = s; else entry.failed = true;
   }

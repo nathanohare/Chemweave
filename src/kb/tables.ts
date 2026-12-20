@@ -380,27 +380,31 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
  * shifts; a column called Solvent, Nucleus or Kind gets a filter list.
  */
 export function parseUserTable(text: string, title: string, id: string): KbTable | null {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim());
-  if (lines.length < 2) return null;
-  const sep = lines[0].includes('\t') ? '\t' : ',';
-  const split = (l: string): string[] => {
-    if (sep === '\t') return l.split('\t').map((s) => s.trim());
-    const out: string[] = [];
-    let cur = '', quoted = false;
-    for (let i = 0; i < l.length; i++) {
-      const ch = l[i];
-      if (quoted) {
-        if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; }
-        else if (ch === '"') quoted = false;
-        else cur += ch;
-      } else if (ch === '"') quoted = true;
-      else if (ch === ',') { out.push(cur.trim()); cur = ''; }
-      else cur += ch;
-    }
-    out.push(cur.trim());
-    return out;
+  const plain = text.replace(/\r\n?/g, '\n');
+  const sep = (plain.split('\n').find((l) => l.trim()) ?? '').includes('\t') ? '\t' : ',';
+  // the rows, read over the whole text rather than line by line: a quoted cell may hold a line
+  // break, as a spreadsheet's CSV writes one (tab-separated text keeps its quotes as typed)
+  const lines: string[][] = [];
+  let row: string[] = [], cur = '', quoted = false;
+  const endRow = () => {
+    row.push(cur.trim());
+    if (row.some((v) => v !== '')) lines.push(row);
+    row = []; cur = '';
   };
-  const cellsOf = lines.slice(1).map(split);
+  for (let i = 0; i < plain.length; i++) {
+    const ch = plain[i];
+    if (quoted) {
+      if (ch === '"' && plain[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cur += ch;
+    } else if (ch === '"' && sep === ',') quoted = true;
+    else if (ch === sep) { row.push(cur.trim()); cur = ''; }
+    else if (ch === '\n') endRow();
+    else cur += ch;
+  }
+  endRow();
+  if (lines.length < 2) return null;
+  const cellsOf = lines.slice(1);
   // (a column with no heading, such as the row names of a table copied from a spreadsheet, is named
   // by its place, so each heading stays over its own values; one with no heading and nothing in it,
   // from a separator at the end of the line, is left out)
@@ -408,7 +412,7 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
   // column with no heading, which a file of thousands of empty headings would take minutes over; outside review of #1287)
   const filled = new Set<number>();
   for (const c of cellsOf) c.forEach((v, i) => { if (v !== '') filled.add(i); });
-  const keep = split(lines[0]).map((h, i) => ({ h, i })).filter(({ h, i }) => h || filled.has(i));
+  const keep = lines[0].map((h, i) => ({ h, i })).filter(({ h, i }) => h || filled.has(i));
   const heads = keep.map(({ h, i }) => h || `Column ${i + 1}`);
   if (heads.length < 2) return null;
   const used = new Set<string>();

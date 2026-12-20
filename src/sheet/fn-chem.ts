@@ -6,10 +6,11 @@ import { SIGMA } from '../chem/pka';
 import { FnDef, omitted, textArg } from './args';
 import { ERR, isError } from './values';
 
-/** Common ways of writing a group, to the table's names. */
+/** Common ways of writing a group, to the table's names (as HAMMETT(…,"group") writes them too: CH=CH2, C≡CH). */
 const ALIASES: Record<string, string> = {
   H: 'H', ME: 'Me', CH3: 'Me', ET: 'alkyl', C2H5: 'alkyl', IPR: 'alkyl', TBU: 'tBu', ALKYL: 'alkyl', R: 'alkyl',
-  PH: 'aryl', C6H5: 'aryl', AR: 'aryl', ARYL: 'aryl', VINYL: 'vinyl', CH: 'vinyl', ALKYNYL: 'alkynyl', CCH: 'alkynyl',
+  PH: 'aryl', C6H5: 'aryl', AR: 'aryl', ARYL: 'aryl', VINYL: 'vinyl', ETHENYL: 'vinyl', 'CH=CH2': 'vinyl', CHCH2: 'vinyl', C2H3: 'vinyl',
+  ALKYNYL: 'alkynyl', ETHYNYL: 'alkynyl', CCH: 'alkynyl', 'C≡CH': 'alkynyl', 'C#CH': 'alkynyl',
   CF3: 'CF3', CCL3: 'CCl3', F: 'F', CL: 'Cl', BR: 'Br', I: 'I',
   OH: 'OH', OME: 'OR', OCH3: 'OR', OET: 'OR', OR: 'OR', OPH: 'OAr', OAR: 'OAr', OAC: 'OCOR', OCOR: 'OCOR', OCOME: 'OCOR', OCOCH3: 'OCOR',
   NH2: 'NH2', NHME: 'NHR', NHR: 'NHR', NME2: 'NR2', NR2: 'NR2', NET2: 'NR2', NHAC: 'NHCOR', NHCOR: 'NHCOR', NHCOME: 'NHCOR',
