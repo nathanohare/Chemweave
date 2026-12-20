@@ -64,7 +64,8 @@ describe('F020: a pasted reaction stays selected whole', () => {
   it('its arrow and + signs stay selected with its structures before it is kept on the page', () => {
     const b = body('pasteReaction', 'async function pasteReaction(');
     expect(b).not.toContain('selectNewAtoms(made)');
-    expect(b).toMatch(/selectPastedReaction\(made, caps, arrows, brackets\);(\s*\/\/[^\n]*)*\s*\n\s*(const room = )?await keepPasteInsideTold\(\)/);
+    // (comments between the two calls are allowed: taken out first, so the pattern has one \s* run)
+    expect(b.replace(/\/\/[^\n]*/g, '')).toMatch(/selectPastedReaction\(made, caps, arrows, brackets\);\s*(?:const room = )?await keepPasteInsideTold\(\)/);
     const sel = body('selectPastedReaction');
     expect(sel).toMatch(/captions: new Set\(captions\.filter/);
     expect(sel).toMatch(/arrows: new Set\(arrows\.filter/);
