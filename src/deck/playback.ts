@@ -6,7 +6,7 @@
 // an animation on a layer of its own. A frame of the show is then those pictures put together
 // (faded, wiped or moved as the animations say), so even big slides play smoothly.
 
-import { Doc, applyBase, captionBase, pictureRadius, type Caption, type Media, type Shape } from '../model';
+import { Doc, applyBase, captionBase, flipsFreely, pictureRadius, type Caption, type Media, type Shape } from '../model';
 import { shapeDef } from '../render/picture-fx';
 import { flatten, insideOutline, moveSteps } from '../design/geo';
 import { playableUrl, playWindow, volumeAt } from './media';
@@ -159,10 +159,14 @@ const covers = (s: Shape, p: Vec): boolean => {
  * cuts them (drawPicture).
  */
 function insidePicture(s: Shape, p: Vec): boolean {
-  const rot = shapeTurn(s), q = rot ? turnAbout(p, shapeMid(s), -rot) : p;
+  const mid = shapeMid(s), rot = shapeTurn(s);
+  let q = rot ? turnAbout(p, mid, -rot) : p;
+  // (a flipped picture is mirrored about its middle inside its turn, as the renderer draws it)
+  if ((s.flipH || s.flipV) && flipsFreely(s)) q = { x: s.flipH ? 2 * mid.x - q.x : q.x, y: s.flipV ? 2 * mid.y - q.y : q.y };
   const x1 = Math.min(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);
   const cut = shapeDef(s.fx?.shape);
-  if (cut) return insideOutline(flatten(moveSteps(cut.draw(w, h).body, x1, y1)), q);
+  // (a chart or an equation is drawn from its data, never cut to a shape: its whole box is it)
+  if (cut) return s.chart || s.math ? true : insideOutline(flatten(moveSteps(cut.draw(w, h).body, x1, y1)), q);
   const r = pictureRadius(s.look, w, h);
   if (r <= 0) return true;
   // (outside the corner squares the box is the picture; inside one, within the corner's circle)
@@ -460,8 +464,8 @@ export class SlideFrames {
     const rank = hits.length > 1 ? this.stackRank() : new Map<string, number>();
     const top = hits.sort((a, b) => (rank.get(`shape:${a.id}`) ?? 0) - (rank.get(`shape:${b.id}`) ?? 0)).pop();
     if (!top?.link) return null;
-    // (the box it shows in: a turned shape's turned one, which a zoom grows from)
-    const b = shapeBox(top);
+    // (the box it shows in: a turned shape's turned one, moved, grown or turned by its animations, which a zoom grows from)
+    const b = this.movedBox('shapes', top.id, shapeBox(top), done, fired);
     const r = { x1: x + b.x1 * k, y1: y + b.y1 * k, x2: x + b.x2 * k, y2: y + b.y2 * k };
     return { link: top.link!, ...(top.zoom ? { zoom: top.zoom } : {}), rect: r };
   }
@@ -492,18 +496,37 @@ export class SlideFrames {
 
   /** unmoved() for the first part `mine` takes that the animations have moved, grown or turned. */
   private unmovedIn(mine: (part: Part) => boolean, p: Vec, done: number, fired?: Map<string, { done: number; t: number }>): Vec {
+    const mv = this.motionIn(mine, done, fired);
+    if (!mv) return p;
+    const { m, c, rot, k } = mv;
+    const back = turnAbout({ x: p.x - m.x, y: p.y - m.y }, c, -rot);
+    return { x: c.x + (back.x - c.x) / k, y: c.y + (back.y - c.y) / k };
+  }
+
+  /** What the animations played so far did to the first part `mine` takes that they moved, grown or turned: moved by `m`, grown by `k` and turned by `rot` about `c`. */
+  private motionIn(mine: (part: Part) => boolean, done: number, fired?: Map<string, { done: number; t: number }>): { m: Vec; c: Vec; rot: number; k: number } | null {
     const states = this.statesAt(done, fired);
-    if (!states) return p;
+    if (!states) return null;
     for (const L of this.layers) {
       if (!mine(L.part)) continue;
       const e = states.get(L.part)?.emph;
       if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1)) continue;
-      const m = moved(e, this.page.size), c = { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 };
-      const back = turnAbout({ x: p.x - m.x, y: p.y - m.y }, c, -e.rot);
-      const k = e.scale || 1;
-      return { x: c.x + (back.x - c.x) / k, y: c.y + (back.y - c.y) / k };
+      return { m: moved(e, this.page.size), c: { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 }, rot: e.rot, k: e.scale || 1 };
     }
-    return p;
+    return null;
+  }
+
+  /** A box on the slide (points) as the animations played so far show the shape's part: the box around its corners moved, grown and turned as draw() does. */
+  private movedBox(kind: 'shapes' | 'captions', id: number, b: Rect, done: number, fired?: Map<string, { done: number; t: number }>): Rect {
+    const mv = this.motionIn((part) => part.sel[kind].has(id), done, fired);
+    if (!mv) return b;
+    const { m, c, rot, k } = mv;
+    const pts = [{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }].map((q) => {
+      const t = turnAbout({ x: c.x + (q.x - c.x) * k, y: c.y + (q.y - c.y) * k }, c, rot);
+      return { x: t.x + m.x, y: t.y + m.y };
+    });
+    const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+    return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
   }
 
   /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>` (worked out once for each version of the slide). */

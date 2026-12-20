@@ -114,6 +114,28 @@ describe('F665: the After box', () => {
     const sld = new DOMParser().parseFromString(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">${xml}</p:sld>`, 'application/xml').documentElement;
     expect(readTransition(sld, noop)?.advanceAfter).toBe(0);
   });
+
+  it('a rehearsed time that rounds to 0 seconds is a tenth of a second, so the slide still shows', () => {
+    const deck = Deck.blank(new Doc());
+    deck.attach();
+    deck.addSlide('blank');
+    deck.setTimings(new Map([[0, 0.03], [1, 4.04]]));
+    expect(deck.slides.map((s) => s.transition?.advanceAfter)).toEqual([0.1, 4]);
+  });
+
+  it('a show in kiosk mode does not warn of slides without timings when a slide goes on After 0 seconds', () => {
+    const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
+    const line = main.split('\n').find((l) => l.includes('In kiosk mode, slides advance only by their timings'));
+    expect(line).toBeDefined();
+    expect(line).toContain('s.transition?.advanceAfter !== undefined');
+  });
+
+  it('an advTm of only spaces is no time, not 0 seconds', async () => {
+    const { readTransition } = await import('../src/deck/animation');
+    const read = (adv: string) => readTransition(new DOMParser().parseFromString(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:transition advTm="${adv}"><p:fade/></p:transition></p:sld>`, 'application/xml').documentElement, () => undefined)?.advanceAfter;
+    expect(read(' ')).toBeUndefined();
+    expect(read('2500')).toBe(2.5);
+  });
 });
 
 describe('F666: the Animation Painter', () => {

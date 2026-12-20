@@ -640,7 +640,8 @@ describe('post-transition d¹⁰ cations, gas-phase free atoms and chemistry war
 
 describe('a sample complex given another metal ion', () => {
   it('stops naming the old metal in its middle title, and keeps a title typed by hand', () => {
-    // [Co(NH3)6]3+ is a cobalt complex (MFT p. 374): with Fe3+ it is no longer that complex, so the
+    // [Co(NH3)6]3+ is a cobalt(III) complex (Miessler, G. L., Fischer, P. J. and Tarr, D. A., Inorganic
+    // Chemistry, 5th ed., Pearson, 2014, chapter 10, p. 374): with Fe3+ it is no longer that complex, so the
     // automatic title goes back to the geometry's own name (Octahedral)
     const preset = fromDSplitPreset('co-nh3-6')!;
     const fe = setDSplit(preset, { ion: 'Fe3+' });

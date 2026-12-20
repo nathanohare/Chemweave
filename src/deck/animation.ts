@@ -718,7 +718,7 @@ export function readTransition(sld: Element, warn: (s: string) => void): Transit
       warn('Slide transitions other than Fade, Push, Wipe, Cover and Morph were imported as Fade.');
     }
   }
-  return { kind, ...(dir ? { dir } : {}), dur: +dur.toFixed(3), ...(adv && Number.isFinite(Number(adv)) && Number(adv) >= 0 ? { advanceAfter: Number(adv) / 1000 } : {}) };
+  return { kind, ...(dir ? { dir } : {}), dur: +dur.toFixed(3), ...(adv && /^\s*\d+(\.\d*)?\s*$/.test(adv) ? { advanceAfter: Number(adv) / 1000 } : {}) };
 }
 
 // ---------------------------------------------------------------- PowerPoint: animations

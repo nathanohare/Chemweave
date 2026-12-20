@@ -2806,10 +2806,13 @@ export class Deck {
    * seconds, keeping its transition. One undo step.
    */
   setTimings(times: Map<number, number>, label = 'Rehearse Timings'): void {
+    // (to a tenth of a second, and never 0: After 0 seconds would skip the slide in the next show,
+    // where it was shown when rehearsed, however briefly)
+    const rehearsed = (t: number) => Math.max(0.1, +t.toFixed(1));
     const slides = [...times.keys()].map((i) => this.slides[i]).filter(Boolean);
     if (!slides.length) return;
     const before = slides.map((s) => (s.transition ? { ...s.transition } : undefined));
-    const after = [...times.entries()].filter(([i]) => this.slides[i]).map(([i, t]): Transition => ({ ...(this.slides[i].transition ?? { kind: 'none', dur: 0.7 }), advanceAfter: Math.max(0, +t.toFixed(1)) }));
+    const after = [...times.entries()].filter(([i]) => this.slides[i]).map(([i, t]): Transition => ({ ...(this.slides[i].transition ?? { kind: 'none', dur: 0.7 }), advanceAfter: rehearsed(t) }));
     const put = (vals: (Transition | undefined)[]) => {
       slides.forEach((s, k) => { if (vals[k]) s.transition = { ...vals[k]! }; else delete s.transition; });
       this.onMotion();

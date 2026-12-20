@@ -336,12 +336,14 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const w = r.measure(text, size);
     charge = { value: a.charge, glyph: { text, dx: away.x * size * 0.8 - w / 2, dy: away.y * size * 0.8 + size * 0.35, size }, color };
   }
-  // a radical-ion sign (•+, •−) keeps its dot in front of the sign: beside a bare atom the sign stays
-  // where it is and the dot goes before it; after a label, whose sign starts where the label ends, the
-  // dot starts there and the sign follows it (moved back by the dot, the dot would sit in the label's last letter)
+  // a radical-ion sign (•+, •−) keeps its dot in front of the sign: a sign that starts where a label
+  // ends (at or past the right edge of the label's letters) has the dot start there and follows it
+  // (moved back by the dot, the dot would sit in the label's last letter); anywhere else (beside a
+  // bare atom) the sign stays where it is and the dot goes before it
   if (charge && circled && a.radical === 'doublet') {
     const g = charge.glyph;
-    charge.glyph = { ...g, text: DOT + g.text, dx: label ? g.dx : g.dx - r.measure(DOT, g.size) };
+    const labelEnd = label?.glyphs.length ? Math.max(...label.glyphs.map((x) => x.dx + r.measure(x.text, x.size))) : Infinity;
+    charge.glyph = { ...g, text: DOT + g.text, dx: g.dx >= labelEnd - 0.01 ? g.dx : g.dx - r.measure(DOT, g.size) };
   }
   const kind = kindIn(doc, a);
   const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };

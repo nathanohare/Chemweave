@@ -73,6 +73,8 @@ export class ShowInk {
   private drawingOn = -1;
   /** The pointer drawing or erasing (a second finger meanwhile neither starts a stroke nor ends this one). */
   private pressedBy: number | null = null;
+  /** What that pointer is: 'touch', 'pen' or 'mouse'. */
+  private pressedType = '';
   /** Ends the listeners put on the show's own elements. */
   private listening = new AbortController();
   private laserAt: Vec | null = null;
@@ -255,9 +257,15 @@ export class ShowInk {
     if (this.covered) return;
     e.preventDefault();
     e.stopPropagation();
-    // (another finger while one draws or erases: left alone, so it doesn't take the stroke over)
-    if ((this.drawing || this.erasing) && this.pressedBy !== null && e.pointerId !== this.pressedBy) return;
+    // (another finger while one draws or erases: left alone, so it doesn't take the stroke over; but a pen
+    // put down while a touch draws takes over, the touch being the hand resting on the screen, whose mark goes)
+    if ((this.drawing || this.erasing) && this.pressedBy !== null && e.pointerId !== this.pressedBy) {
+      if (e.pointerType !== 'pen' || this.pressedType !== 'touch') return;
+      this.drawing = null;
+      this.erasing = false;
+    }
     this.pressedBy = e.pointerId ?? null;
+    this.pressedType = e.pointerType ?? '';
     this.overlay.setPointerCapture?.(e.pointerId);
     const p = this.toSlide(e);
     if (this.tool === 'eraser') { this.erasing = true; this.erase(p); return; }

@@ -7,6 +7,7 @@ import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
 import { compareDecks, matchSlides, stable, type SlideChange, type SlideView } from '../deck/compare';
+import { isFileVersion } from '../deck/other-version';
 import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
 
 export interface SlideCompareHost {
@@ -230,10 +231,13 @@ export class SlideComparePane {
   private accept(it: Item, ids?: Map<number, number>): boolean {
     const mine = this.mine!, theirs = this.theirs!;
     const c = it.change;
-    // (a link to one of the other version's slides goes to the slide here matched with it, where that is now)
+    // (a version read from a file numbers its slides by their places there: a link to one of its slides goes to
+    // the slide here matched with it, where that is now. Another open version numbers them as this deck does,
+    // so its links already name the right slides here and stay as they are)
+    const file = isFileVersion(theirs);
     const links = new Map<number, number>();
-    for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
-    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), links, theirs: theirs.slides.map((x) => x.id) });
+    if (file) for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
+    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), ...(file ? { links, theirs: theirs.slides.map((x) => x.id) } : {}) });
     if (c.kind === 'inserted') {
       const after = this.after(it);
       mine.pasteSlides(from(c.theirs), false, after);

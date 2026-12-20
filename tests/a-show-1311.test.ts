@@ -17,12 +17,15 @@ vi.mock('../src/deck/slide-view', async (orig) => ({
   drawScreen: () => undefined,
   drawKeyTitle: () => undefined,
 }));
+// (the Keep Ink? question answers Keep at once)
+vi.mock('../src/ui/present', async (orig) => ({ ...(await orig<typeof import('../src/ui/present')>()), askKeepInk: () => Promise.resolve(true) }));
 
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { SlideFrames } from '../src/deck/playback';
 import { newAnim } from '../src/deck/animation';
-import { ShowInk } from '../src/ui/show-ink';
+import { ShowInk, type Stroke } from '../src/ui/show-ink';
+import { PresenterView } from '../src/ui/presenter-view';
 
 const noop = () => undefined;
 const ctx = new Proxy({}, { get: (_t, k) => (k === 'createRadialGradient' ? () => ({ addColorStop: noop }) : k === 'measureText' ? () => ({ width: 10 }) : noop), set: () => true });
@@ -67,6 +70,20 @@ describe('Slide show ▸ a link under a picture', () => {
     expect(f.shapeActionAt(250, 150, 0)).toBeNull();
   });
 
+  it('opens through the clear corner of a flipped picture cut to a right triangle, where it shows clear', () => {
+    // (the right triangle fills the lower left of its box; flipped across, the lower right)
+    const { d, doc } = linkUnder({ kind: 'picture', src: '', fx: { shape: 'rtTriangle' }, flipH: true });
+    const f = new SlideFrames(d.page(0), doc, [], 960, 540, 1, '#fff');
+    expect(f.shapeActionAt(110, 190, 0)?.link).toBe('https://example.org/');
+    expect(f.shapeActionAt(390, 190, 0)).toBeNull();
+  });
+
+  it('is covered by the whole box of an equation, which is drawn from its data and not cut to a shape', () => {
+    const { d, doc } = linkUnder({ kind: 'picture', src: '', fx: { shape: 'ellipse' }, math: { tex: 'E = mc^2', size: 18 } });
+    const f = new SlideFrames(d.page(0), doc, [], 960, 540, 1, '#fff');
+    expect(f.shapeActionAt(102, 102, 0)).toBeNull();
+  });
+
   it('is covered by a picture whose shape transparency is set, which is not drawn on a picture', () => {
     // (only Picture Format's Transparency, the effects' alpha, makes a picture see-through)
     const { d, doc } = linkUnder({ kind: 'picture', src: '', transparency: 1 });
@@ -98,6 +115,18 @@ describe('Slide show ▸ a shape moved away by its animation', () => {
     expect(f.shapeActionAt(150, 125, 1)).toBeNull();
     expect(f.shapeActionAt(630, 125, 1)?.link).toBe('https://example.org/');
   });
+
+  it('gives the box where it went, which a zoom grows from', () => {
+    const d = deckOf(1);
+    const doc = d.docOf(0);
+    let id = 0;
+    doc.edit('s', () => { id = doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 150, filled: true, link: 'https://example.org/' } as never).id; });
+    const a = { ...newAnim({ kind: 'shape', id }, 'path'), path: 'M 0 0 L 0.5 0 E' };
+    const f = new SlideFrames(d.page(0), doc, [a], 960, 540, 1, '#fff');
+    // (moved right half the slide, 480 pt, on a canvas of 1 pixel a point)
+    const r = f.shapeActionAt(630, 125, 1)!.rect;
+    expect([r.x1, r.y1, r.x2, r.y2].map((v) => Math.round(v))).toEqual([580, 100, 680, 150]);
+  });
 });
 
 describe('Slide show ▸ ink', () => {
@@ -108,9 +137,10 @@ describe('Slide show ▸ ink', () => {
     document.body.append(root);
     const i = new ShowInk(root, canvas, { slide: () => 0, place: () => ({ x: 0, y: 0, k: 1 }) }, false);
     const overlay = root.querySelector<HTMLCanvasElement>('canvas.show-ink')!;
-    const at = (type: string, x: number, y = 5, pointerId = 1) => {
+    const at = (type: string, x: number, y = 5, pointerId = 1, pointerType = 'touch') => {
       const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1 });
       Object.defineProperty(e, 'pointerId', { value: pointerId });
+      Object.defineProperty(e, 'pointerType', { value: pointerType });
       return e;
     };
     return { i, overlay, at };
@@ -124,6 +154,39 @@ describe('Slide show ▸ ink', () => {
     t.i.remove();
     expect(t.i.any).toBe(true);
     expect(t.i.all().get(0)?.length).toBe(1);
+  });
+
+  it('keeps a stroke still being drawn when the show in Presenter View ends', async () => {
+    const t = ink();
+    t.i.use('pen');
+    t.overlay.dispatchEvent(t.at('pointerdown', 5));
+    t.overlay.dispatchEvent(t.at('pointermove', 40));
+    // (a Presenter View with a show, without its windows)
+    let kept: Map<number, Stroke[]> | null = null;
+    const pv = Object.create(PresenterView.prototype) as PresenterView;
+    Object.assign(pv, {
+      deck: deckOf(1), root: document.createElement('div'), ink: t.i, player: null, link: null, audienceWin: null,
+      sizer: { disconnect: () => undefined }, keyHandler: () => undefined, tick: 0, asked: Promise.resolve(),
+      onEnd: () => undefined, onKeepInk: (m: Map<number, Stroke[]>) => { kept = m; }, fullscreen: () => Promise.resolve(),
+    });
+    await pv.finish();
+    expect(kept).not.toBeNull();
+    expect(kept!.get(0)?.length).toBe(1);
+  });
+
+  it('a pen put down while a touch draws takes over, the touch being a hand resting on the screen', () => {
+    const t = ink();
+    t.i.use('pen');
+    // (the hand lands first and drags a little)
+    t.overlay.dispatchEvent(t.at('pointerdown', 5, 80, 1, 'touch'));
+    t.overlay.dispatchEvent(t.at('pointermove', 40, 80, 1, 'touch'));
+    t.overlay.dispatchEvent(t.at('pointerdown', 5, 5, 2, 'pen'));
+    t.overlay.dispatchEvent(t.at('pointermove', 60, 5, 2, 'pen'));
+    t.overlay.dispatchEvent(t.at('pointermove', 50, 80, 1, 'touch'));
+    t.overlay.dispatchEvent(t.at('pointerup', 60, 5, 2, 'pen'));
+    const strokes = t.i.all().get(0)!;
+    expect(strokes.length).toBe(1);
+    expect(strokes[0].pts.every((p) => p.y === 5)).toBe(true);
   });
 
   it('a second finger does not replace the stroke the first is drawing', () => {

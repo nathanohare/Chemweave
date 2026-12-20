@@ -7,7 +7,7 @@ import type { Deck, Master, NotesHF } from '../deck/deck';
 import { defaultNotesHF, DATE_FORMATS } from '../deck/deck';
 import { HANDOUT_COUNTS, defaultHandout, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
 import { paintSlide } from '../deck/slide-view';
-import { repaintWhenPictures } from '../render/images';
+import { paintFewAtATime, repaintWhenPictures } from '../render/images';
 import { notesCharLooks, notesLookOf } from '../deck/notes-look';
 import { spliceLooks } from '../sheet/rich-text';
 import { ask } from './ask';
@@ -112,19 +112,10 @@ export class NotesPageView {
       this.el.append(label, page);
     });
     this.el.scrollTop = scroll;
-    const paintSome = () => {
-      if (round !== this.round) return;
-      const t0 = performance.now();
-      while (todo.length && performance.now() - t0 < 30) {
-        try { todo.shift()!(); } catch { /* left blank */ }
-      }
-      if (todo.length) setTimeout(paintSome, 0);
-    };
-    // (pictures still loading draw grey at first: the slides again once they are in, until the pages are drawn anew)
-    const all = [...todo];
-    const first = this.el.firstElementChild;
-    if (first) repaintWhenPictures(first, () => { if (round === this.round) for (const p of all) p(); });
-    paintSome();
+    // (a few at a time, and again once pictures still loading, drawn grey at first, are in: until the pages are drawn anew or put away)
+    const live = () => round === this.round;
+    repaintWhenPictures(live, () => paintFewAtATime(todo, live));
+    paintFewAtATime(todo, live);
   }
 
   /**

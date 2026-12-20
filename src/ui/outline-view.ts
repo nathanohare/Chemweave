@@ -33,6 +33,8 @@ class OutlineBox extends RichInput {
     if (title) this.el.setAttribute('aria-multiline', 'false');
     // (Ctrl+Z and Ctrl+Y in the box are the box's own Undo, as every rich text box has)
     this.el.addEventListener('input', () => { this.marks(); this.note(); });
+    // (text put in by an input method may only be final once its composition ends)
+    this.el.addEventListener('compositionend', () => this.note());
   }
 
   /** Show text with its looks. */
@@ -44,6 +46,7 @@ class OutlineBox extends RichInput {
 
   /** The text as it was at the last settle(), and how much of its start and end every edit since has left alone. */
   private before = '';
+  private settled = '';
   private kept: TitleKept = { head: Infinity, tail: Infinity };
 
   /** Where the text changed, from the caret after the change: what follows the caret is as it was, so a space typed next to another goes where it was typed. */
@@ -56,7 +59,8 @@ class OutlineBox extends RichInput {
     while (tail < max && tail < after && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
     let head = 0;
     while (head < max - tail && was[head] === now[head]) head++;
-    this.kept = { head: Math.min(this.kept.head, head), tail: Math.min(this.kept.tail, tail) };
+    // (an edit undone by hand leaves nothing to tell: edits after it are counted afresh)
+    this.kept = now === this.settled ? { head: Infinity, tail: Infinity } : { head: Math.min(this.kept.head, head), tail: Math.min(this.kept.tail, tail) };
     this.before = now;
   }
 
@@ -64,7 +68,7 @@ class OutlineBox extends RichInput {
   edits(): TitleKept { return { ...this.kept }; }
 
   /** The text now is the slide's: edits are counted from here. */
-  settle(): void { this.before = this.value; this.kept = { head: Infinity, tail: Infinity }; }
+  settle(): void { this.before = this.settled = this.value; this.kept = { head: Infinity, tail: Infinity }; }
 
   /** Each character's look. */
   lookList(): OutlineLook[] { return this.charLooks.map(lookOf); }

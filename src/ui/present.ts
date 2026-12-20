@@ -19,7 +19,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import type { Deck } from '../deck/deck';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
 import { Player } from '../deck/playback';
-import { onImageReady, repaintWhenPictures } from '../render/images';
+import { onImageReady, paintFewAtATime, repaintWhenPictures } from '../render/images';
 import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
@@ -503,6 +503,8 @@ export class Presenter {
     this.rehearse = null;
     this.bar = null;
     this.corner = null;
+    this.gridRepaint?.();
+    this.gridRepaint = null;
     this.grid = null;
     this.drag = null;
     // (taken off first: a stroke still being drawn as the show ends is kept with the rest)
@@ -716,20 +718,15 @@ export class Presenter {
     grid.querySelector<HTMLButtonElement>('.now')?.focus();
     grid.querySelector('.now')?.scrollIntoView?.({ block: 'center' });
     // the pictures a few at a time, so the grid comes up at once
-    const paintSome = () => {
-      if (this.grid !== grid) return;
-      const t0 = performance.now();
-      while (todo.length && performance.now() - t0 < 30) {
-        const [c, i] = todo.shift()!;
-        try { paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); } catch { /* left blank */ }
-      }
-      if (todo.length) setTimeout(paintSome, 0);
-    };
-    // (pictures still loading draw grey at first: the slides again once they are in)
-    const all = [...todo];
-    repaintWhenPictures(grid, () => { for (const [c, i] of all) if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); });
-    paintSome();
+    const open = () => this.grid === grid;
+    const paints = todo.map(([c, i]) => () => { if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); });
+    // (pictures still loading draw grey at first: the slides again once they are in, a few at a time too, until the grid is closed)
+    this.gridRepaint = repaintWhenPictures(open, () => paintFewAtATime(paints, open));
+    paintFewAtATime(paints, open);
   }
+
+  /** Stops painting the grid's slides again as pictures load. */
+  private gridRepaint: (() => void) | null = null;
 
   /** Look round the Canvas slide showing freely (L, the show's menu, an action button). */
   private lookRound(quiet = false): void {
@@ -813,6 +810,8 @@ export class Presenter {
   }
 
   private closeGrid(): void {
+    this.gridRepaint?.();
+    this.gridRepaint = null;
     this.grid?.remove();
     this.grid = null;
     this.root?.focus();

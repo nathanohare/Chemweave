@@ -102,10 +102,19 @@ function withBreaks(raw: string, edited: string, kept?: TitleKept): string {
   const flat = raw.replace(/\n/g, ' ');
   if (flat === raw) return edited;
   const max = Math.min(flat.length, edited.length);
-  let p = 0;
-  while (p < max && p < (kept?.head ?? Infinity) && flat[p] === edited[p]) p++;
-  let q = 0;
-  while (q < max - p && q < (kept?.tail ?? Infinity) && flat[flat.length - 1 - q] === edited[edited.length - 1 - q]) q++;
+  let p0 = 0;
+  while (p0 < max && flat[p0] === edited[p0]) p0++;
+  let q0 = 0;
+  while (q0 < max && flat[flat.length - 1 - q0] === edited[edited.length - 1 - q0]) q0++;
+  // (the text alone fixes the split unless the kept start and end overlap; only then, when the
+  // same edit could have been made at more than one place, `kept` says which one it was)
+  let p = p0;
+  if (p0 + q0 > max) {
+    const lo = max - q0;
+    const want = kept && Number.isFinite(kept.head) ? kept.head : kept && Number.isFinite(kept.tail) ? max - kept.tail : p0;
+    p = Math.max(lo, Math.min(p0, want));
+  }
+  const q = Math.min(q0, max - p);
   const out = edited.split('');
   for (let i = 0; i < p; i++) if (raw[i] === '\n') out[i] = '\n';
   for (let j = 0; j < q; j++) if (raw[raw.length - 1 - j] === '\n') out[edited.length - 1 - j] = '\n';

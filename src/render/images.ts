@@ -49,20 +49,45 @@ export function onImageReady(fn: () => void): () => void {
 
 /**
  * Paint a picture of a page again a moment after pictures stop arriving (one drawn before its
- * pictures had loaded shows them as grey boxes), while `el` is on the page; once it has left the
- * page this stops by itself. Returns what stops it sooner.
+ * pictures had loaded shows them as grey boxes), while `alive` holds (an element: while it is on
+ * the page); once it no longer does this stops by itself. A few times at most, so pictures more
+ * than the picture store keeps can't go round forever (as Reuse Slides does). Returns what stops it sooner.
  */
-export function repaintWhenPictures(el: Element, paint: () => void, wait = 150): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const stop = onImageReady(() => {
+export function repaintWhenPictures(alive: Element | (() => boolean), paint: () => void, wait = 150, passes = 8): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined, n = 0;
+  const live = typeof alive === 'function' ? alive : () => alive.isConnected;
+  const off = onImageReady(() => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (!el.isConnected) { stop(); return; }
+      if (!live() || n >= passes) { stop(); return; }
+      n++;
       try { paint(); } catch { /* left as it was */ }
     }, wait);
   });
+  const stop = () => { clearTimeout(timer); off(); };
   return stop;
 }
+
+/**
+ * Run paints a few at a time (`budget` milliseconds of them, then the rest after the page has had
+ * its turn), while `alive` holds, so a long list of slide pictures doesn't hold up the page.
+ */
+export function paintFewAtATime(jobs: (() => void)[], alive: () => boolean, budget = 30): void {
+  const todo = [...jobs];
+  const some = () => {
+    if (!alive()) return;
+    const t0 = performance.now();
+    while (todo.length && performance.now() - t0 < budget) {
+      try { todo.shift()!(); } catch { /* left as it was */ }
+    }
+    if (todo.length) setTimeout(some, 0);
+  };
+  some();
+}
+
+let missed = 0;
+/** A count of the times a picture was asked for and wasn't ready yet: one painted while it went up has grey boxes in it. */
+export function picturesMissed(): number { return missed; }
 
 const shown = new Map<string, string | null>();
 
@@ -110,6 +135,7 @@ export function imageFor(src: string): HTMLImageElement | null {
     const s = showableSrc(src);
     if (s) img.src = s; else entry.failed = true;
   }
+  if (!e.ready && !e.failed) missed++;
   return e.ready ? e.img : null;
 }
 

@@ -583,4 +583,29 @@ describe('Slides ▸ the slide show\'s All Slides grid and pictures still loadin
     expect(gridPaints.n).toBe(before + 2);
     show.stop();
   });
+
+  it('paints again a few times at most, and not once what it paints for is gone', async () => {
+    const { imageFor, repaintWhenPictures } = await import('../src/render/images');
+    let k = 0;
+    const loaded = async () => {
+      const made: HTMLImageElement[] = [];
+      const Was = globalThis.Image;
+      globalThis.Image = class extends Was { constructor() { super(); made.push(this); } } as typeof Image;
+      try { imageFor(`data:image/png;base64,aVZCT1J3MEtHZ289${k++}`); } finally { globalThis.Image = Was; }
+      (made[0].onload as () => void)();
+      await new Promise((r) => setTimeout(r, 20));
+    };
+    let n = 0, alive = true;
+    repaintWhenPictures(() => alive, () => { n++; }, 0, 2);
+    await loaded();
+    await loaded();
+    await loaded();
+    expect(n).toBe(2);
+    let m = 0;
+    repaintWhenPictures(() => alive, () => { m++; }, 0);
+    await loaded();
+    alive = false;
+    await loaded();
+    expect(m).toBe(1);
+  });
 });

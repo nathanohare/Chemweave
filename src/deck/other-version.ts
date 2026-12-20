@@ -9,10 +9,17 @@ import type { PptxSlide } from '../io/pptx-read';
 /** What a PowerPoint file read gives (readPptx): its slides, size, master, sections and settings. */
 export interface DeckRead { slides: PptxSlide[]; size: SlideSize; master: Master; sections?: SectionCount[]; settings?: DeckSettings }
 
+/** Other versions read from a file: their slides are numbered by their places there, not as this deck numbers them. */
+const readFromFile = new WeakSet<Deck>();
+
+/** Whether the other version was read from a file (otherVersionOfFile), so its slides' numbers are this deck's only by chance. */
+export function isFileVersion(d: Deck): boolean { return readFromFile.has(d); }
+
 /** The other version read from a file. */
 export function otherVersionOfFile(got: DeckRead): Deck {
   const theirs = new Deck(new Doc());
   theirs.load(got.slides.map((s) => theirs.makeSlide(s.layout, s.contents, s.notes, s, got.master)), got.size, got.master, got.sections, got.settings);
+  readFromFile.add(theirs);
   return theirs;
 }
 

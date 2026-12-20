@@ -18,7 +18,7 @@ import { buildSteps, planOf } from '../src/morph/clip';
 import { keepMorph } from '../src/ui/animate-dialog';
 import { Deck } from '../src/deck/deck';
 import { SlideComparePane, viewsOf } from '../src/ui/slide-compare';
-import { otherVersionOfDeck } from '../src/deck/other-version';
+import { otherVersionOfDeck, otherVersionOfFile } from '../src/deck/other-version';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 
@@ -406,13 +406,18 @@ describe('Compare Presentations', () => {
   it('Accept keeps a link to a slide matched by title, when the other version (read from a file) put a slide in before it', () => {
     const a = deckOf(['Intro', 'Methods', 'Results', 'Thanks'], {}, true);
     // (numbered by place, as a file read is: their Methods is number 3, which here is Results)
-    const b = deckOf(['Intro', 'New', 'Methods', 'Results', 'Thanks'], { Results: 'Methods' });
+    const drawn = deckOf(['Intro', 'New', 'Methods', 'Results', 'Thanks'], { Results: 'Methods' });
+    // (read as a file is: each slide numbered by its place)
+    const b = otherVersionOfFile({ slides: drawn.slides.map((s, i) => ({ layout: s.layout, contents: drawn.docOf(i).contents(), notes: s.notes })) as never, size: drawn.size, master: drawn.master });
     expect(b.slides[2].id).toBe(a.slides[2].id);
     const pane = new SlideComparePane({ deck: () => a, flash: () => {}, changed: () => {} });
-    expect(pane.start(a, b, 'Reviewer.pptx')).toBe(2);
-    (document.querySelector('.sc-pane:not([hidden]) .sc-bar button') as HTMLButtonElement).click();
-    expect(linksOf(a)).toEqual({ Results: 'Methods' });
-    pane.close();
+    try {
+      expect(pane.start(a, b, 'Reviewer.pptx')).toBe(2);
+      (document.querySelector('.sc-pane:not([hidden]) .sc-bar button') as HTMLButtonElement).click();
+      expect(linksOf(a)).toEqual({ Results: 'Methods' });
+    } finally {
+      pane.close();
+    }
   });
 
   // Fulmer, G. R. et al., Organometallics 2010, 29, 2176-2179 (doi 10.1021/om100106e): a reference with a DOI, as one

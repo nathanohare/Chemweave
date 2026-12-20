@@ -192,6 +192,39 @@ describe('Outline View: a title with a line break', () => {
     expect(capOf(doc, 'title').runs.map((r) => r.text).join('')).toBe('Alpha new\nBeta');
   });
 
+  it('keeps the break after an edit at the start undone by hand and words typed at the end', () => {
+    const { d, doc } = deck();
+    doc.edit('two lines', () => doc.updateCaption(capOf(doc, 'title').id, { runs: [{ text: 'Alpha\nBeta' }] }));
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const view = new OutlineView(parent, { deck: () => d, go: () => undefined, focusSlide: () => undefined });
+    view.show(true);
+    const title = parent.querySelector<HTMLElement>('.ol-title')!;
+    title.tabIndex = 0;
+    title.focus();
+    const type = (text: string, caret: number) => {
+      // (the box may draw its text afresh after each input: the text node is looked up each time)
+      const node = [...title.querySelectorAll('span')][0].firstChild as Text;
+      node.data = text;
+      getSelection()!.setBaseAndExtent(node, caret, node, caret);
+      title.dispatchEvent(new Event('input'));
+    };
+    type('xAlpha Beta', 1);
+    type('Alpha Beta', 0);
+    type('Alpha Beta two', 14);
+    title.dispatchEvent(new Event('change'));
+    expect(capOf(doc, 'title').runs.map((r) => r.text).join('')).toBe('Alpha\nBeta two');
+    parent.remove();
+  });
+
+  it('uses where the edits were only where the text alone could put the edit in more than one place', () => {
+    const { doc } = deck();
+    doc.edit('two lines', () => doc.updateCaption(capOf(doc, 'title').id, { runs: [{ text: 'Alpha\nBeta' }] }));
+    // (an x typed at the start and taken out again, then " two" at the end: the edits reached the start)
+    doc.edit('Outline', () => applyOutline(doc, 'Alpha Beta two', null, undefined, { head: 0, tail: 0 }));
+    expect(capOf(doc, 'title').runs.map((r) => r.text).join('')).toBe('Alpha\nBeta two');
+  });
+
   it('without knowing where the edit was, keeps the break as before', () => {
     const { doc } = deck();
     doc.edit('two lines', () => doc.updateCaption(capOf(doc, 'title').id, { runs: [{ text: 'Alpha\nBeta' }] }));
