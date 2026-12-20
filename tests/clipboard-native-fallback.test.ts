@@ -233,7 +233,7 @@ describe('the check is complete without a trial save, and quick (review F1d-R03)
     // (both ways taken: most changes are harmless, many are not)
     expect(taken).toBeGreaterThan(50);
     expect(refused).toBeGreaterThan(50);
-  });
+  }, 15_000); // (up to 3.2 s on a slow Checks machine, near the 5 s default; kept at 15 s, as the limit is this test's only check that the work stays bounded)
 });
 
 describe('the fifth review\'s cases, and the safety net (review F1e-R01)', () => {
