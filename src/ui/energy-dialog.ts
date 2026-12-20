@@ -1231,7 +1231,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
         const q = p.points[i];
-        return { label: q?.label ?? '', ...(q?.rich ? { rich: q.rich } : {}), g: q?.g === null || q === undefined ? '' : String(q.g), ...(q?.eh !== undefined ? { eh: q.eh } : {}), ...(q?.geom ? { geom: q.geom } : {}), ...(q?.ehs ? { ehs: q.ehs } : {}), ...(q?.flat ? { flat: q.flat } : {}), ...(q?.drawn ? { drawn: q.drawn } : {}), ...(q?.view ? { view: q.view } : {}) };
+        return { label: q?.label ?? '', ...(q?.rich ? { rich: q.rich } : {}), g: q?.g === null || q === undefined ? '' : String(q.g), ...(q?.eh !== undefined ? { eh: q.eh } : {}), ...(q?.geom ? { geom: q.geom } : {}), ...(q?.ehs ? { ehs: q.ehs } : {}), ...(q?.flat ? { flat: q.flat } : {}), ...(q?.drawn ? { drawn: q.drawn } : {}), ...(q?.view ? { view: q.view } : {}), ...(typeof q?.theory === 'string' && q.theory ? { theory: q.theory } : {}) };
       }));
       draw();
     };
@@ -1307,6 +1307,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     $<HTMLInputElement>('input[name=distances]').checked = !!editing?.distances;
     $<HTMLSelectElement>('select[name=place]').value = editing?.place ?? 'above';
     $<HTMLInputElement>('input[name=theory]').value = editing?.theory ?? '';
+    /** What an import put in the Level of theory field (null when none has); compared with the field, so one typed in since is kept. Kept with the diagram (theoryAuto). */
+    let autoTheory: string | null = editing?.theoryAuto === true && editing.theory ? editing.theory : null;
 
     const sizeBox = bindSizeInputs(
       $<HTMLInputElement>('input[name=w]'),
@@ -1475,6 +1477,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           ...(r[j]?.flat ? { flat: r[j].flat } : {}),
           ...(r[j]?.drawn ? { drawn: r[j].drawn } : {}),
           ...(r[j]?.view && Object.keys(r[j].view!).length ? { view: r[j].view } : {}),
+          ...(r[j]?.theory ? { theory: r[j].theory } : {}),
         })),
       })),
       quantity: $<HTMLSelectElement>('select[name=quantity]').value,
@@ -1494,6 +1497,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       place: $<HTMLSelectElement>('select[name=place]').value as EnergyData['place'],
       brackets: brackets.filter((b) => b.from !== b.to && b.path < paths.length && b.from < rows.length && b.to < rows.length).map((b) => ({ ...b })),
       theory: $<HTMLInputElement>('input[name=theory]').value.trim(),
+      // (kept with the diagram, so an import after it is closed and opened again still replaces it)
+      ...(autoTheory !== null && $<HTMLInputElement>('input[name=theory]').value === autoTheory && autoTheory.trim() ? { theoryAuto: true } : {}),
       ...sizeBox.getPt(),
       ...(editing?.margins ? { margins: editing.margins } : {}),
       ...xsOf(),
@@ -2304,8 +2309,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     });
 
     const files = $<HTMLInputElement>('input[name=qm]');
-    /** What the last import put in the Level of theory field (null when none has); compared with the field, so one typed in since is kept. */
-    let autoTheory: string | null = null;
     form.querySelector('[data-act=import]')!.addEventListener('click', () => files.click());
     files.addEventListener('change', async () => {
       const list = reactionOrder([...(files.files ?? [])]);
@@ -2376,8 +2379,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       // different levels of theory leave an earlier import's alone: the note below says they differ)
       const auto = theory ? theory + (kind === 'E' ? ' (electronic energies)' : '') : '';
       const ownWas = autoTheory !== null && t.value === autoTheory;
+      // (an energy still in the diagram read with the caption's level of theory: a file of this import
+      // whose level of theory couldn't be read doesn't take that caption away from another pathway)
+      const stillUsed = ownWas && [...theories].some((x) => autoTheory === x || autoTheory === `${x} (electronic energies)`);
       if (!t.value.trim() && auto) { t.value = auto; autoTheory = auto; }
-      else if (ownWas && theories.size <= 1) { t.value = auto; autoTheory = auto || null; }
+      else if (ownWas && theories.size <= 1 && (auto || !stillUsed)) { t.value = auto; autoTheory = auto || null; }
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;

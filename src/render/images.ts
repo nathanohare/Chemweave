@@ -232,20 +232,6 @@ export async function bitmapToPng(bytes: Uint8Array, mime: string): Promise<Uint
 }
 
 /**
- * The pixels a crop keeps of a picture `W` × `H` pixels: at least one a side, and always inside the
- * picture (rounding the start and the size each on its own could put a near-total crop, one that
- * keeps 0.4% of 100 pixels, just past the edge, which gave an empty picture).
- */
-export function cropPixels(W: number, H: number, crop: { l: number; t: number; r: number; b: number }): { sx: number; sy: number; w: number; h: number } {
-  const axis = (n: number, first: number, last: number) => {
-    const at = Math.min(Math.max(0, Math.round(n * first)), Math.max(0, n - 1));
-    return { at, len: Math.max(1, Math.min(n - at, Math.round(n * (1 - first - last)))) };
-  };
-  const x = axis(W, crop.l, crop.r), y = axis(H, crop.t, crop.b);
-  return { sx: x.at, sy: y.at, w: x.len, h: y.len };
-}
-
-/**
  * The part of a picture left by its cropping (fractions cut off each side), as PNG: for files
  * that can't crop a picture themselves, so what was cropped away isn't in them. Null when it can't be read.
  */
@@ -254,7 +240,8 @@ export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: numb
   /** The size it is shown at (points): a picture shown stretched is turned as it is seen, not as its pixels are. */ shown?: { w: number; h: number }): Promise<Uint8Array | null> {
   try {
     const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
-    const { sx, sy, w, h } = cropPixels(bmp.width, bmp.height, crop);
+    // (inside the picture, at least one pixel a side: a near-total crop rounded past the edge gave an empty picture)
+    const { x: sx, y: sy, w, h } = croppedPixels(bmp.width, bmp.height, crop);
     const rot = turn && Number.isFinite(turn.rot) ? turn.rot : 0, fh = !!turn?.flipH, fv = !!turn?.flipV;
     // (drawn at its own pixels, or stretched to the shape it is shown at when turned; kept to what a canvas can hold)
     const dh = (rot || fh || fv) && shown && shown.w > 0 && shown.h > 0 ? Math.min(16384, Math.max(1, Math.round((w * shown.h) / shown.w))) : h;

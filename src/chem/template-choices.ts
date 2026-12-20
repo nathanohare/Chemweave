@@ -104,7 +104,7 @@ export function drawnSignature(t: Template, pl: Placement): string {
     const g = e.group ?? 1;
     return `${e.type}[${es.flatMap((f, k) => (f && f.type === e.type && (f.group ?? 1) === g ? [at[k]] : [])).sort().join(';')}]`;
   };
-  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''},${placedHDot(t.atoms[i][5], pl.mirror) ?? ''},${group(i)}`).sort().join(' ');
+  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''},${placedHDot(t.atoms[i][5], pl.mirror) ?? ''},${group(i)},${t.atoms[i][4] ? t.atoms[i][5]?.grp ?? '' : ''}`).sort().join(' ');
   // (the bonds too: the same atoms joined another way, a wedge turned round, or a C=C moved round a
   // cyclohexene or cyclopentadiene, are another drawing)
   const kekule = aromaticBonds(t);
@@ -144,10 +144,10 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
   const label = new Map<number | string, string>();
   for (const id of drawn) {
     const a = doc.atoms.get(id)!;
-    label.set(id, `${a.z}|${a.charge}|${a.label ?? ''}|${a.isotope}|${a.radical ?? ''}|${a.multi ? 'm' : ''}`);
+    label.set(id, `${a.z}|${a.charge}|${a.label ?? ''}|${a.isotope}|${a.radical ?? ''}|${a.multi ? 'm' : ''}|${a.label ? a.group ?? '' : ''}`);
   }
-  // (a saved template's atom keeps its isotope and radical: a ¹³C makes another molecule)
-  t.atoms.forEach(([, , el, charge, lab, more], i) => { if (land[i] === null) label.set(`n${i}`, `${elementNumber(el) ?? 6}|${charge ?? 0}|${lab ?? ''}|${more?.iso ?? 0}|${more?.rad ?? ''}|`); });
+  // (a saved template's atom keeps its isotope, radical and a contracted label's group: a ¹³C makes another molecule)
+  t.atoms.forEach(([, , el, charge, lab, more], i) => { if (land[i] === null) label.set(`n${i}`, `${elementNumber(el) ?? 6}|${charge ?? 0}|${lab ?? ''}|${more?.iso ?? 0}|${more?.rad ?? ''}||${lab ? more?.grp ?? '' : ''}`); });
   const key = (a: number | string, b: number | string) => (String(a) < String(b) ? `${a}~${b}` : `${b}~${a}`);
   const edges = new Map<string, [number | string, number | string, number]>();
   for (const id of drawn) {

@@ -38,6 +38,22 @@ describe('a picture holding a drawing, whose paste is cancelled', () => {
     expect(await run(undefined, 0)).toBe(false);
     expect(await run(undefined, 2)).toBe(true);
   });
+  it('says a species box took the drawing only when the box was filled, so a refused one still gets the picture', async () => {
+    const paste = async (box: 'filled' | 'cancelled' | 'refused') => {
+      const deps = {
+        sameDrawing: () => ({ left: () => false }),
+        flash: () => {},
+        editor: { selectedHolder: () => 3 },
+        pasteIntoSpeciesBox: async () => box,
+      };
+      const f = new Function(...Object.keys(deps), `${js(fnSource('async function pasteFrom('))}; return pasteFrom;`)(...Object.values(deps)) as (read: () => unknown) => Promise<unknown>;
+      return f(() => ({ kind: 'drawing', doc: {} }));
+    };
+    expect(await paste('filled')).toBe('handled');
+    expect(await paste('cancelled')).toBe('cancelled');
+    // (a drawing with no atoms, which a species box can't take: the picture is placed instead)
+    expect(await paste('refused')).toBeUndefined();
+  });
   it('pasteFrom says when it was cancelled', () => {
     const src = fnSource('async function pasteFrom(');
     expect(src).toContain("if (pick === 'cancel' || here.left()) return 'cancelled';");

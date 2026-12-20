@@ -1590,7 +1590,7 @@ window.addEventListener('paste', (e) => {
 
 /**
  * Paste what `read` gives. 'cancelled' when the person cancelled it (a compound label or stereo group
- * question) or another tab came to the front, 'handled' when a Smart Scheme species box took it, so a
+ * question) or another tab came to the front, 'handled' when a Smart Scheme species box was filled with it, so a
  * caller with a fallback (placeDrawingInside) doesn't place the picture as well.
  */
 async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number; y: number } | null): Promise<'cancelled' | 'handled' | void> {
@@ -1606,7 +1606,11 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
   // a Smart Scheme's dashed species box selected: what is pasted becomes that species (not what is
   // dropped somewhere: a drop goes where it was dropped)
   const holder = at ? null : editor.selectedHolder();
-  if (holder !== null) { await pasteIntoSpeciesBox(holder, got); return 'handled'; }
+  if (holder !== null) {
+    // (a box that couldn't take it, a drawing with no atoms, leaves a picture's caller to place the picture)
+    const how = await pasteIntoSpeciesBox(holder, got);
+    return how === 'filled' ? 'handled' : how === 'cancelled' ? 'cancelled' : undefined;
+  }
   if (got.kind === 'drawing') {
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
     // on slides, structures can take the slide master's bond length; elsewhere they keep their size
@@ -1646,7 +1650,8 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
 }
 
 /** A structure pasted into a Smart Scheme's dashed species box: a drawing, a SMILES string or a molfile. */
-async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
+/** 'filled' when the box took the structure, 'cancelled' when the person cancelled it (or another tab came to the front), 'refused' when there was nothing it could take. */
+async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled' | 'cancelled' | 'refused'> {
   let drawing: Doc | null = null, leftOutNote = '';
   // (a ChemDraw copy's element lists are said, as a paste elsewhere on the page says them)
   if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { leftOutNote = pastedElementListNote(got.doc); fitPasted(got.doc, doc.style); drawing = got.doc; }
@@ -1659,18 +1664,20 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
       if (/chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
       return null;
     })).catch(() => null) : null;
-    if (here.left() || told) return;
+    if (here.left()) return 'cancelled';
+    if (told) return 'refused';
     const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb)) : null;
     if (c) drawing = structureDoc(c, doc.style);
     if (c) leftOutNote = cxLeftOutNote(got.text);
   }
-  if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
+  if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
-  if (!(await labelsAllowPaste(drawing)) || here.left()) return;
+  if (!(await labelsAllowPaste(drawing)) || here.left()) return 'cancelled';
   const pick = await askStereoGroups(doc, drawing).catch(() => 'renumber' as const);
-  if (pick === 'cancel' || here.left()) return;
+  if (pick === 'cancel' || here.left()) return 'cancelled';
   editor.fillSpeciesBox(holder, drawing, pick === 'keep');
   if (leftOutNote) flash(leftOutNote, 9000);
+  return 'filled';
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */

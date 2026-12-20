@@ -201,8 +201,9 @@ pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// `rename_retrying`, asking `stopped` before each try: None, with nothing renamed, once it says
-/// so. A save stopped (Don't Save) while another program held the file is then never put in place
-/// by a later try, up to a second after the stop.
+/// so. A save stopped (Don't Save) while another program holds the file is then not put in place
+/// by any try made after the stop; a try already under way when the stop comes (one rename, not the
+/// wait between tries) can still finish.
 pub(crate) fn rename_retrying_unless(from: &Path, to: &Path, stopped: impl Fn() -> bool) -> Option<std::io::Result<()>> {
     const ATTEMPTS: u32 = 10;
     let mut attempt = 1;

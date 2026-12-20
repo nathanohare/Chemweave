@@ -483,6 +483,31 @@ describe('11. Copy as SMILES sorts sparse ranges in row-major order and skips hi
   });
 });
 
+describe('Copy as SMILES of a cell\'s structure (coordinators batch 1369)', () => {
+  it('copies only what is shown: a hidden atom and text box stay out, as Copy As Molfile and Copy As CDXML leave them out', async () => {
+    const { mode, wb, priv } = rig();
+    // (a carbon and an oxygen, the oxygen hidden in the Selection Pane, and a hidden text box)
+    const drawing: Contents = {
+      atoms: [{ id: 1, x: 0, y: 0, el: 'C', charge: 0 } as never, { id: 2, x: 30, y: 0, el: 'O', charge: 0, hidden: true } as never],
+      bonds: [], arrows: [], shapes: [],
+      captions: [{ id: 3, x: 0, y: 40, justify: 'left', runs: [{ text: 'hidden note' }], hidden: true } as never],
+    };
+    wb.edit('s', () => wb.sheet.setStructure(0, 0, drawing));
+    // (the engine stand-in names what it was given: its elements, and its text boxes)
+    const seenBy: { atoms: number; captions: number }[] = [];
+    vi.spyOn(priv.chem, 'structure').mockImplementation((st: unknown) => {
+      const c = (st as { contents: Contents }).contents;
+      seenBy.push({ atoms: c.atoms.length, captions: c.captions.length });
+      return { smiles: c.atoms.map((a) => a.el).join('') };
+    });
+    mode.view.select({ r1: 0, c1: 0, r2: 0, c2: 0 }, { r: 0, c: 0 });
+    expect(await mode.copySmiles()).toBe('C');
+    expect(seenBy).toEqual([{ atoms: 1, captions: 0 }]);
+    // (and the cell itself keeps everything: its formulas still see the whole structure)
+    expect(wb.sheet.cell(0, 0)?.structure?.contents.atoms).toHaveLength(2);
+  });
+});
+
 describe('12. Print preview shares Positions cache across pages', () => {
   it('does not rescan row 0 once per page', () => {
     const wb = new Workbook(['Sheet1']);

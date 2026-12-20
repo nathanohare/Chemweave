@@ -1528,6 +1528,17 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (!byXmlIdMap) { byXmlIdMap = new Map(); for (const e of all) { const id = e.getAttribute('id'); if (id) byXmlIdMap.set(id, e); } }
     return byXmlIdMap;
   };
+  // (each fragment's key made once, not once for each kept object naming it)
+  const fragKeys = new Map<Element, string | null>();
+  const fragKey = (f: Element): string | null => {
+    let got = fragKeys.get(f);
+    if (got === undefined) {
+      const ns = kids(f).filter((c) => c.nodeName === 'n' && refOf().has(c)).map((c) => refOf().get(c)!).filter((k) => k[0] === 'a');
+      got = ns.length ? `frag:${ns.join(',')}` : null;
+      fragKeys.set(f, got);
+    }
+    return got;
+  };
   const keepXml = (el: Element) => {
     const byId = xmlById();
     const refs: Record<string, string> = {};
@@ -1540,10 +1551,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           const target = byId.get(tok);
           let key = target ? refOf().get(target) : undefined;
           // a structure is named by its atoms ("frag:a10,a11,a12"): it is there while any of them is (holdsRef)
-          if (!key && target?.nodeName === 'fragment') {
-            const ns = kids(target).filter((c) => c.nodeName === 'n' && refOf().has(c)).map((c) => refOf().get(c)!).filter((k) => k[0] === 'a');
-            if (ns.length) key = `frag:${ns.join(',')}`;
-          }
+          if (!key && target?.nodeName === 'fragment') key = fragKey(target) ?? undefined;
           if (key) refs[tok] = key;
         }
       }

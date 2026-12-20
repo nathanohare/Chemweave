@@ -54,14 +54,16 @@ function classes(chars: readonly string[]): Dir[] {
  * A stretch of text cut where its direction changes: [start, end, direction] for each part, its
  * direction R, L or EN, or null for spaces and punctuation between parts of two directions (or
  * at either end), taking their neighbours'. Between two parts of one direction they go with them.
+ * `brackets` gives a paired bracket's direction by its offset in `text` (bracketDirs, over the whole line).
  */
-export function dirChunks(text: string): [number, number, Exclude<Dir, 'N'> | null][] {
+export function dirChunks(text: string, brackets?: (at: number) => 'L' | 'R' | undefined): [number, number, Exclude<Dir, 'N'> | null][] {
   const chars = [...text];
   const cls = classes(chars);
   const runs: { d: Dir; a: number; b: number }[] = [];
   let at = 0;
   chars.forEach((ch, i) => {
-    const d = cls[i], last = runs[runs.length - 1];
+    // (a paired bracket the line's rule N0 gave a direction: bracketDirs)
+    const d = (cls[i] === 'N' && brackets?.(at)) || cls[i], last = runs[runs.length - 1];
     if (last && last.d === d) last.b = at + ch.length; else runs.push({ d, a: at, b: at + ch.length });
     at += ch.length;
   });
@@ -86,13 +88,7 @@ export function dirChunks(text: string): [number, number, Exclude<Dir, 'N'> | nu
 function levelsOf(dirs: readonly (Dir | 'B' | null)[], rtl: boolean, chars?: readonly string[]): number[] {
   const n = dirs.length;
   const d: (Dir | 'B')[] = dirs.map((x) => x ?? 'N');
-  // W7: digits after left-to-right letters (or the paragraph's start when it runs left to right) are L
-  let strong: 'L' | 'R' = rtl ? 'R' : 'L';
-  for (let i = 0; i < n; i++) {
-    if (d[i] === 'L' || d[i] === 'R') strong = d[i] as 'L' | 'R';
-    else if (d[i] === 'B') strong = rtl ? 'R' : 'L';
-    else if (d[i] === 'EN' && strong === 'L') d[i] = 'L';
-  }
+  w7(d, rtl);
   // N0: a pair of brackets takes one direction for both (given the characters: a line's pieces have none)
   if (chars) pairedBrackets(d, chars, rtl);
   // N1 and N2: neutrals take their sides' direction where both agree (digits counting as right to left), else the paragraph's
@@ -112,8 +108,41 @@ function levelsOf(dirs: readonly (Dir | 'B' | null)[], rtl: boolean, chars?: rea
   return res.map((x) => (rtl ? (x === 'R' ? 1 : 2) : (x === 'R' ? 1 : x === 'EN' ? 2 : 0)));
 }
 
+/** W7: digits after left-to-right letters (or the paragraph's start when it runs left to right) are L. */
+function w7(d: (Dir | 'B')[], rtl: boolean): void {
+  let strong: 'L' | 'R' = rtl ? 'R' : 'L';
+  for (let i = 0; i < d.length; i++) {
+    if (d[i] === 'L' || d[i] === 'R') strong = d[i] as 'L' | 'R';
+    else if (d[i] === 'B') strong = rtl ? 'R' : 'L';
+    else if (d[i] === 'EN' && strong === 'L') d[i] = 'L';
+  }
+}
+
+/**
+ * The direction rule N0 gives each paired bracket of a line's text (a tab, `\t`, ending a stretch),
+ * by its offset in `text` (UTF-16): for laying out a line in pieces (dirChunks), which are cut before
+ * the brackets can be paired, so the pieces are cut where the brackets' directions say.
+ */
+export function bracketDirs(text: string, rtl: boolean): Map<number, 'L' | 'R'> {
+  const out = new Map<number, 'L' | 'R'>();
+  const chars = [...text];
+  if (!chars.some((ch) => BRACKETS[ch] || CLOSING.has(ch))) return out;
+  const d: (Dir | 'B')[] = classes(chars).map((x, i) => (chars[i] === '\t' ? 'B' : x));
+  w7(d, rtl);
+  const was = d.slice();
+  pairedBrackets(d, chars, rtl);
+  let at = 0;
+  chars.forEach((ch, i) => {
+    if (was[i] === 'N' && (d[i] === 'L' || d[i] === 'R')) out.set(at, d[i] as 'L' | 'R');
+    at += ch.length;
+  });
+  return out;
+}
+
 /** Bracket pairs (Bidi_Paired_Bracket in the Unicode Character Database's BidiBrackets.txt): opening, closing. */
-const BRACKETS: Record<string, string> = Object.fromEntries(['()', '[]', '{}', '⁅⁆', '⁽⁾', '₍₎', '〈〉', '⟨⟩', '〈〉', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝'].map((p) => [...p]));
+const BRACKETS: Record<string, string> = Object.fromEntries(['()', '[]', '{}', '⁅⁆', '⁽⁾', '₍₎', '\u2329\u232A', '⟨⟩', '\u3008\u3009', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝'].map((p) => [...p]));
+/** U+2329 and U+232A are canonically the same as U+3008 and U+3009, and pair with them (BD16). */
+const canon = (ch: string) => (ch === '\u2329' ? '\u3008' : ch === '\u232A' ? '\u3009' : ch);
 const CLOSING = new Map(Object.entries(BRACKETS).map(([a, b]) => [b, a]));
 
 /**
@@ -132,9 +161,9 @@ function pairedBrackets(d: (Dir | 'B')[], chars: readonly string[], rtl: boolean
     const ch = chars[i];
     if (BRACKETS[ch]) {
       if (open.length === 63) break;
-      open.push({ ch, at: i });
+      open.push({ ch: canon(ch), at: i });
     } else {
-      const opener = CLOSING.get(ch);
+      const opener = CLOSING.get(canon(ch));
       if (!opener) continue;
       for (let k = open.length - 1; k >= 0; k--) {
         if (open[k].ch !== opener) continue;
@@ -307,7 +336,7 @@ export function shapeArabic(chars: string[], widths: number[]): { chars: string[
  */
 const MIRROR: Record<string, string> = (() => {
   const pairs = [
-    '()', '[]', '{}', '<>', '«»', '‹›', '⁅⁆', '⁽⁾', '₍₎', '〈〉', '⟨⟩', '〈〉', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝', '＜＞',
+    '()', '[]', '{}', '<>', '«»', '‹›', '⁅⁆', '⁽⁾', '₍₎', '\u2329\u232A', '⟨⟩', '\u3008\u3009', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝', '＜＞',
     '≤≥', '≦≧', '≨≩', '≪≫', '≮≯', '≰≱', '≲≳', '≶≷', '≺≻', '≼≽', '⊂⊃', '⊄⊅', '⊆⊇', '⊊⊋', '⊏⊐', '⊑⊒', '∈∋', '∉∌', '∊∍', '⊢⊣', '⋖⋗', '⋘⋙', '⋚⋛',
   ];
   const m: Record<string, string> = {};

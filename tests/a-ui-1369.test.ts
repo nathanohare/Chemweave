@@ -108,7 +108,17 @@ describe('Energy Diagram: importing calculations again', () => {
     for (let i = 0; i < 5; i++) await tick();
   };
   const blank: EnergyData = { quantity: 'ΔG', unit: 'kcal/mol', style: 'levels', values: true, digits: 1, axis: true, barrier: false, w: 300, h: 180, paths: [{ name: '', color: '#000000', points: [] }] };
-  const open = async () => { void askEnergy(blank, { w: 300, h: 180 }); await tick(); return [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].pop()!; };
+  let askEnergyResult: Promise<EnergyData | null> | null = null;
+  const reopen = async (data: EnergyData) => { askEnergyResult = askEnergy(data, { w: 300, h: 180 }); await tick(); return [...document.querySelectorAll<HTMLDialogElement>('dialog.energy-dialog')].pop()!; };
+  const open = () => reopen(blank);
+  /** Click Insert (or Redraw): what the window gives back. */
+  const insert = async (d: HTMLElement): Promise<EnergyData> => {
+    const got = askEnergyResult!;
+    d.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
+    const out = await got;
+    expect(out).not.toBeNull();
+    return out!;
+  };
 
   it('puts the new files\' level of theory in the caption when they replace the pathway', async () => {
     const d = await open();
@@ -120,6 +130,42 @@ describe('Energy Diagram: importing calculations again', () => {
     expect(theory.value).not.toBe(first);
     expect(theory.value).toMatch(/m06/i);
     expect(d.querySelector('.energy-import-note')!.textContent).not.toContain('different levels of theory');
+  });
+  it('still replaces the level of theory an import filled in after the window is closed and opened again', async () => {
+    const d = await open();
+    await importFiles(d, [file('a.log', gLog('b3lyp/6-31g(d)', -76.4)), file('b.log', gLog('b3lyp/6-31g(d)', -76.39))]);
+    const saved = await insert(d);
+    expect(saved.theory).toMatch(/b3lyp/i);
+    expect(saved.theoryAuto).toBe(true);
+    // (each energy keeps the level of theory of its file)
+    expect(saved.paths[0].points.every((q) => /b3lyp/i.test(q.theory ?? ''))).toBe(true);
+    // (and a diagram saved to a file and read back: the same numbers and words, as JSON)
+    const again = await reopen(JSON.parse(JSON.stringify(saved)));
+    const theory = again.querySelector<HTMLInputElement>('input[name=theory]')!;
+    await importFiles(again, [file('a.log', gLog('m062x/def2tzvp', -76.4)), file('b.log', gLog('m062x/def2tzvp', -76.39))]);
+    expect(theory.value).toMatch(/m06/i);
+  });
+  it('keeps one typed by hand after the window is closed and opened again', async () => {
+    const d = await open();
+    await importFiles(d, [file('a.log', gLog('b3lyp/6-31g(d)', -76.4)), file('b.log', gLog('b3lyp/6-31g(d)', -76.39))]);
+    d.querySelector<HTMLInputElement>('input[name=theory]')!.value = 'Typed by hand';
+    const saved = await insert(d);
+    expect(saved.theoryAuto).toBeUndefined();
+    const again = await reopen(saved);
+    await importFiles(again, [file('a.log', gLog('m062x/def2tzvp', -76.4)), file('b.log', gLog('m062x/def2tzvp', -76.39))]);
+    expect(again.querySelector<HTMLInputElement>('input[name=theory]')!.value).toBe('Typed by hand');
+  });
+  it('keeps another pathway\'s level of theory when a file of this import has none that could be read', async () => {
+    const d = await open();
+    const theory = d.querySelector<HTMLInputElement>('input[name=theory]')!;
+    await importFiles(d, [file('a.log', gLog('b3lyp/6-31g(d)', -76.4)), file('b.log', gLog('b3lyp/6-31g(d)', -76.39))]);
+    const first = theory.value;
+    expect(first).toMatch(/b3lyp/i);
+    // (a second pathway, from CBS-QB3 logs whose CBS-QB3 energies are not in them: only the SCF energy
+    // is read, and no level of theory)
+    d.querySelector<HTMLButtonElement>('[data-act=path]')!.click();
+    await importFiles(d, [file('c.log', gLog('cbs-qb3', -76.4)), file('e.log', gLog('cbs-qb3', -76.39))]);
+    expect(theory.value).toBe(first);
   });
   it('keeps a level of theory typed by hand', async () => {
     const d = await open();

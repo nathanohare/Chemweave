@@ -32,7 +32,7 @@ import { COMMON_ADDUCTS } from '../chem/hrms';
 import { hasWildcard } from '../chem/formula';
 import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
-import { isBlankDrawing, structurePrint } from '../sheet/structure-doc';
+import { isBlankDrawing, shownStructure, structurePrint } from '../sheet/structure-doc';
 import { StructurePictures } from './structure-pictures';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
@@ -71,7 +71,7 @@ import { TILE_NAMES } from '../sheet/dashboard';
 import type { TableDef } from '../sheet/table-styles';
 import type { Contents, TextRun } from '../model';
 import { addQueryCounts, queryNoteText, type QueryCounts } from '../io/chem-formats';
-import type { DocStyle } from '../style';
+import { ACS_1996, type DocStyle } from '../style';
 import type { Tab } from '../workspace';
 import { paintCells, type RunLook } from '../format-painter';
 import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favorites';
@@ -2723,8 +2723,11 @@ export class SheetMode {
     const why = new Set<string>();
     for (const k of s.keysIn(R).sort((a, b) => a - b)) {
       if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
-      const st = s.cells.get(k)?.structure;
-      if (!st) continue;
+      const whole = s.cells.get(k)?.structure;
+      if (!whole) continue;
+      // (only what is shown, as Copy As Molfile and Copy As CDXML: hidden text boxes, shapes and ChemDraw objects stay out)
+      const st = shownStructure(whole, this.book?.drawingStyle ?? ACS_1996);
+      if (st !== whole && !st.contents.atoms.length) continue;
       const p = this.chem.structure(st);
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;

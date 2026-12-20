@@ -14,6 +14,10 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import { visualText } from '../src/text/bidi';
+import { layoutText } from '../src/text/layout';
+import { drawLayout } from '../src/text/draw';
+import { VectorContext } from '../src/render/vector';
+import { itemsToSvg } from '../src/render/svg';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { holdsRef } from '../src/io/extract-drawing';
@@ -38,16 +42,55 @@ describe('right-to-left text: a pair of brackets takes one direction (UAX #9 rul
   });
 });
 
+describe('right-to-left text laid out in lines: a pair of brackets takes one direction (UAX #9 rule N0)', () => {
+  // (every character 5 pt wide at size 10)
+  const measure = (t: string, size: number) => [...t].length * size * 0.5;
+  const lay = (text: string, rtl: boolean) =>
+    layoutText({ runs: [{ text, font: 'Arial', size: 10 }], paras: [{ rtl, align: 'left' } as never], justify: 'left', wrap: 200 } as never, 10, measure);
+  /** The line as an SVG export shows it: each text's letters as seen (a right-to-left one's inside U+202D ... U+202C), left to right. */
+  const svgLine = (text: string, rtl: boolean) => {
+    const v = new VectorContext();
+    drawLayout(v as never, lay(text, rtl), 0, 20);
+    const svg = itemsToSvg(v.items, { x1: 0, y1: 0, x2: 200, y2: 40 });
+    const texts = [...svg.matchAll(/<text x="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].map((m) => ({ x: +m[1], t: m[2].replace(/[\u202D\u202C]/g, '') }));
+    return texts.sort((a, b) => a.x - b.x).map((m) => m.t).join('');
+  };
+  it('shows "(abc)" in a Hebrew paragraph as one pair of brackets in an SVG (and PDF) export', () => {
+    // (the same as UAX #9 gives the whole paragraph: visualText above)
+    expect(svgLine('שלום (abc) 12.5%', true)).toBe('12.5% (abc) םולש');
+    expect(svgLine('a (b) שלום', true)).toBe('םולש a (b)');
+    expect(svgLine('שלום (12)', true)).toBe('(12) םולש');
+    expect(svgLine('abc (שלום) def', false)).toBe('abc (םולש) def');
+  });
+  it('pairs brackets in different runs of one line', () => {
+    const l = layoutText({ runs: [{ text: 'שלום (', font: 'Arial', size: 10 }, { text: 'abc', font: 'Arial', size: 10, bold: true }, { text: ') 12.5%', font: 'Arial', size: 10 }], paras: [{ rtl: true, align: 'left' } as never], justify: 'left', wrap: 200 } as never, 10, measure);
+    const pieces = [...l.lines[0].pieces].filter((g) => !g.hidden).sort((a, b) => a.x - b.x);
+    expect(pieces.map((g) => (g.rtl ? visualText(g.text, [...g.text].map(() => 1), true).text : g.text)).join('')).toBe('12.5% (abc) םולש');
+  });
+});
+
 describe('a near-total crop made a PNG', () => {
   it('keeps at least one pixel inside the picture, not one just past its edge', async () => {
-    const { cropPixels } = await import('../src/render/images');
-    // (100 pixels wide, 99.6% cut from the left and 0.3% from the right: 0.1% kept, as cropKeeps allows)
-    const px = cropPixels(100, 100, { l: 0.996, t: 0, r: 0.003, b: 0 });
-    expect(px.sx + px.w).toBeLessThanOrEqual(100);
-    expect(px.w).toBeGreaterThanOrEqual(1);
-    expect(px.sx).toBe(99);
-    // (an ordinary crop is as before)
-    expect(cropPixels(200, 100, { l: 0.25, t: 0.1, r: 0.25, b: 0.1 })).toEqual({ sx: 50, sy: 10, w: 100, h: 80 });
+    const { cropToPng } = await import('../src/render/images');
+    // (a 100 × 100 picture, read and drawn by stand-ins for the browser's bitmap and canvas, which record what is drawn)
+    const drawn: number[][] = [];
+    const g = globalThis as unknown as Record<string, unknown>;
+    const had = { cib: g.createImageBitmap, oc: g.OffscreenCanvas };
+    g.createImageBitmap = async () => ({ width: 100, height: 100, close() {} });
+    g.OffscreenCanvas = class { constructor(public width: number, public height: number) {} getContext() { return { setTransform() {}, drawImage: (...a: unknown[]) => drawn.push(a.slice(1, 5) as number[]) }; } async convertToBlob() { return { arrayBuffer: async () => new ArrayBuffer(1) }; } };
+    try {
+      // (99.6% cut from the left and 0.3% from the right: 0.1% kept, as cropKeeps allows)
+      expect(await cropToPng(new Uint8Array([0]), 'image/png', { l: 0.996, t: 0, r: 0.003, b: 0 })).not.toBeNull();
+      const [sx, , w] = drawn[0];
+      expect(sx + w).toBeLessThanOrEqual(100);
+      expect(w).toBeGreaterThanOrEqual(1);
+      // (an ordinary crop is as before)
+      await cropToPng(new Uint8Array([0]), 'image/png', { l: 0.25, t: 0.1, r: 0.25, b: 0.1 });
+      expect(drawn[1]).toEqual([25, 10, 50, 80]);
+    } finally {
+      g.createImageBitmap = had.cib;
+      g.OffscreenCanvas = had.oc;
+    }
   });
 });
 
@@ -134,5 +177,30 @@ describe('the CML save message', () => {
     const kept = exchangeKeeps(CML);
     expect(kept).not.toMatch(/text|arrow/);
     expect(kept).toContain('structures');
+  });
+});
+
+describe('right-to-left text: the angle brackets U+2329 and U+232A', () => {
+  it('pair with each other and with their canonical equivalents U+3008 and U+3009 (UAX #9 BD16), and are mirrored', () => {
+    // (BidiBrackets.txt lists 2329/232A as a pair; UnicodeData.txt gives them the decompositions 3008/3009)
+    expect(seen('שלום \u2329abc\u232A 12', true)).toBe('12 \u2329abc\u232A םולש');
+    // (each mirrored to its own pair's other half: U+3009 seen as U+3008, U+2329 as U+232A)
+    expect(seen('שלום \u2329abc\u3009 12', true)).toBe('12 \u3008abc\u232A םולש');
+  });
+});
+
+describe('the ways a saved template with contracted labels is offered', () => {
+  it('tells apart two turns whose labels stand for different groups (Atom.group kept in the template)', async () => {
+    const { drawnSignature, distinctChoices } = await import('../src/chem/template-choices');
+    // (two "R" labels at either end, one an isobutyl group and one a methyl group, as SMILES: textbook groups)
+    const t = {
+      id: 'own-r', name: 'R row', group: 'own', attach: 0,
+      atoms: [[-1, 0, 'C', 0, 'R', { grp: 'CC(C)C*' }], [0, 0, 'C', 0], [1, 0, 'C', 0, 'R', { grp: 'C*' }]],
+      bonds: [[0, 1, 1], [1, 2, 1]],
+    } as never;
+    const way = (angle: number) => ({ origin: { x: 50, y: 50 }, scale: 14, angle, mirror: false });
+    expect(drawnSignature(t, way(0))).not.toBe(drawnSignature(t, way(Math.PI)));
+    const choices = [0, Math.PI].map((a) => ({ pl: way(a), existing: new Map<number, number>() }));
+    expect(distinctChoices(new Doc(), t, choices, false)).toHaveLength(2);
   });
 });

@@ -13,7 +13,7 @@ import type { Rect } from '../geom';
 import { formulaRunParts } from '../richtext';
 import { fitParas, laidParas, listMarkers, paraCount } from './paragraphs';
 import { fallbackFonts, lineFactor } from './font-standins';
-import { dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
+import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
 import { wordLook, type WordLook } from './word-look';
 
 export const FONT_STACK = "Arial, 'Liberation Sans', Helvetica, sans-serif";
@@ -786,14 +786,18 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       // (text raised or lowered by some points reaches above or below the line's own height in a
       // document, and the line makes room for it, as Word does; a plain subscript or superscript doesn't)
       let liftUp = 0, liftDown = 0;
+      // (rule N0 over the whole line's shown text, by offset in the paragraph: a pair of brackets
+      // takes one direction, and the pieces are cut where that says, though the line is cut into
+      // pieces, and runs, before the brackets could be paired)
+      const brackets = lineBrackets(pSegs, paraStart, pl.start, pl.end, !!ps.rtl);
       for (const s of pSegs) {
         const s0 = s.start - paraStart, s1 = s0 + s.text.length;
         const a = Math.max(pl.start, s0), b = Math.min(pl.end, s1);
         if (b <= a) continue;
         const t = s.text.slice(a - s0, b - s0);
-        // (text with right-to-left letters: a piece for each stretch of one direction)
-        if (s.obj === undefined && !s.tab && !s.hide && (ps.rtl || hasRtl(t))) {
-          for (const [ca, cb, rtl] of dirChunks(t)) {
+        // (text with right-to-left letters, or a bracket given a direction: a piece for each stretch of one direction)
+        if (s.obj === undefined && !s.tab && !s.hide && (ps.rtl || hasRtl(t) || (brackets.size > 0 && [...brackets.keys()].some((k) => k >= a && k < b)))) {
+          for (const [ca, cb, rtl] of dirChunks(t, (k) => brackets.get(a + k))) {
             const w = segWidth(s, a - s0 + ca, a - s0 + cb);
             const g: Glyphs = { text: t.slice(ca, cb), start: paraStart + a + ca, x, w, dy: s.dy, size: s.size, family: s.family, style: s.style, color: s.color, underline: s.underline };
             if (rtl) g.dir = rtl;
@@ -909,6 +913,30 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
   const first = lines[0], lastLine = lines[lines.length - 1];
   const box = { x1, y1: first.y - (first.above ?? first.ascent), x2, y2: lastLine.y + (lastLine.below ?? lastLine.descent) };
   return { lines, boxWidth, box, length: text.length, measure };
+}
+
+/**
+ * The directions rule N0 gives the paired brackets of a line (paragraph offsets `start` to `end`),
+ * by offset in the paragraph: over the shown text of every run, a tab ending a stretch and a
+ * figure counted as punctuation. Empty when the line has no right-to-left letter and the paragraph
+ * runs left to right.
+ */
+function lineBrackets(pSegs: readonly Seg[], paraStart: number, start: number, end: number, rtl: boolean): Map<number, 'L' | 'R'> {
+  let text = '';
+  const at: number[] = [];
+  for (const s of pSegs) {
+    if (s.hide) continue;
+    const s0 = s.start - paraStart;
+    const a = Math.max(start, s0), b = Math.min(end, s0 + s.text.length);
+    if (b <= a) continue;
+    const t = s.tab ? '\t' : s.obj !== undefined ? '\uFFFC' : s.text.slice(a - s0, b - s0);
+    for (let k = 0; k < t.length; k++) at.push(s.tab || s.obj !== undefined ? a : a + k);
+    text += t;
+  }
+  const out = new Map<number, 'L' | 'R'>();
+  if (!rtl && !hasRtl(text)) return out;
+  for (const [k, d] of bracketDirs(text, rtl)) out.set(at[k], d);
+  return out;
 }
 
 /**
