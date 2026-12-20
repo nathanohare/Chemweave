@@ -14,7 +14,9 @@ export function headDonations(doc: Doc, a: Atom): Set<number> {
   if (!a.label) return out;
   const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
   const ordinary = bonds.filter((b) => !outsideValence(b));
-  const others = ordinary.filter((b) => !otherIsMetal(doc, b, a.id)).length;
+  // (the valence the label's other bonds use, a double bond counted twice, as the molfile writer and
+  // the electron count give it: the NH of C=NH on a metal is an imine's N giving its lone pair)
+  const others = ordinary.filter((b) => !otherIsMetal(doc, b, a.id)).reduce((s, b) => s + b.order, 0);
   const donor = labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
   for (const b of bonds) {
     const at = b.a1 === a.id ? b.beginAttach : b.endAttach;

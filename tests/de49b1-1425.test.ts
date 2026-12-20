@@ -1,15 +1,45 @@
-// Batch #1425 (structure chemistry lows): the fixes made on top of the outside patch.
+// Batch #1425 (structure chemistry lows): the fixes made on top of the outside patch, and the
+// cross-check's finding (a label's other bonds counted by order).
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
-import { labelTip } from '../src/chem/label-tip';
+import { headDonations } from '../src/chem/given-pairs';
+import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { expandWithMolblock } from '../src/chem/expand';
 import { freePlacement, parseOwnTemplates, placeTemplate, templateFromAtoms } from '../src/chem/templates';
 import { labelGraph } from '../src/chem/labels';
 
+describe('de49b1-1425 a label on a metal with a double bond to its first atom', () => {
+  // An imine, R2C=NH, bonds to a metal through its nitrogen's lone pair: a neutral two-electron
+  // donor, an L ligand (M. L. H. Green, J. Organomet. Chem. 1995, 500, 127-148, the covalent bond
+  // classification; R. H. Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed.,
+  // chapter 2, L ligands). Its N keeps its H: C=N(H)->Pt, not an amido C=N-Pt.
+  const imine = () => {
+    const d = new Doc();
+    let nh = 0, toPt = 0;
+    d.edit('Draw', () => {
+      const c = d.addAtom(0, 0, 6).id;
+      nh = d.addAtom(20, 0, 7, { label: 'NH' }).id;
+      const pt = d.addAtom(40, 0, 78).id;
+      d.addBond(c, nh, 2);
+      toPt = d.addBond(nh, pt, 1).id;
+    });
+    return { d, nh, toPt };
+  };
+  it('counts the double bond twice, so the line to the metal is the lone pair given', () => {
+    const { d, nh, toPt } = imine();
+    expect([...headDonations(d, d.atoms.get(nh)!)]).toEqual([toPt]);
+  });
+  it('gives the tooltip the same reading: none of the label\'s valence for the line to the metal', () => {
+    const { d, nh } = imine();
+    // (the C=N bond, 2, and the lone pair given to Pt, 0)
+    expect(labelTipBonds(d, d.atoms.get(nh)!).sort()).toEqual([0, 2]);
+  });
+});
+
 describe('de49b1-1425 the label tooltip\'s picture of a ligand on a metal', () => {
   // Triphenylphosphine and ethylenediamine are neutral L ligands: each donor keeps the hydrogens and
   // bonds it has as a free molecule, P with three phenyls and each N with two H (R. H. Crabtree, The Organometallic
-  // Chemistry of the Transition Metals, 6th ed., section 4.2 phosphines and section 4.4 amines; PubChem: PPh3 C18H15P, en C2H8N2).
+  // Chemistry of the Transition Metals, 6th ed., chapter 2 on L ligands and chapter 4 on phosphines; PubChem: PPh3 C18H15P, en C2H8N2).
   it('draws the line to the metal as the lone pair given, not as a fourth bond on P or an NH', () => {
     for (const label of ['PPh3', 'en']) expect(labelTip(label, [0])?.smiles, label).toMatch(/^\*<-/);
   });

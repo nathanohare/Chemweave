@@ -140,7 +140,8 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
 export function labelTipBonds(doc: Doc, a: Atom): number[] {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
   const toMetal = (b: Bond) => { const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1); return !!o && isMetalAtom(o); };
-  const others = bonds.filter((b) => !toMetal(b)).length;
+  // (by bond order, as the molfile writer counts them: a C=NH's N on a metal gives its lone pair)
+  const others = bonds.filter((b) => !toMetal(b)).reduce((t, b) => t + b.order, 0);
   const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
   // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2: none of its valence, as the writer and the electron count read it)
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
