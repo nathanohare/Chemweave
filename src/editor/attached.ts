@@ -528,8 +528,9 @@ export function stereoSig(doc: Doc, atoms: Set<number>, older: boolean | 'v2' = 
     // flipped reads the same) and whether their wedges give the same face: one part for the centre,
     // as the whole of it. Every distance counts, so 1,4,7,10-tetrachlorocyclododecane's centres three
     // bonds apart tell ++−− from +−+− (review of PR #1083); a breadth-first walk from each centre,
-    // A few marks can be far apart on a large ring. Bound the number of full walks,
-    // retaining the distance limit on densely marked chains and polymers.
+    // only until every like centre is found: through the whole structure when there are few marked
+    // centres (a large ring's marks far apart, 17 bonds or more), and up to FAR_CENTRES bonds when
+    // there are many, so a long wedged chain or polymer stays quick
     const reach = marked.size <= FAR_CENTRES ? ids.length : FAR_CENTRES;
     for (const p of like.values()) {
       const seenAt: string[] = [];

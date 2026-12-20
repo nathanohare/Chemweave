@@ -65,10 +65,12 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
     smiles = await chem.molToSmiles(ex.molblock);
     if (!smiles) problems.push('The chemistry engine can\'t read it as drawn (most often an atom with too many bonds).');
   }
-  // Count centers, not @ characters. Canonical SMILES can reverse the order of the neighbors.
+  // (a stereocentre the reading has, [C@H] or [C@@H], that the drawing placed from it doesn't, a
+  // wedge the engine's molfile left out: counted as centres, @@ once, in the SMILES before any CXSMILES
+  // extension; not when the engine couldn't read the drawing at all, which is said above)
   const centers = (s: string) => (s.trim().split(/\s/, 1)[0].match(/@@?/g) ?? []).length;
   const source = r.kind === 'graph' ? r.graph.smiles : r.smiles;
-  if (centers(source) > centers(smiles ?? '')) {
+  if (smiles !== null && centers(source) > centers(smiles)) {
     problems.push('Some stereocenters in the reading could not be confirmed in the drawing. Check the wedges.');
   }
   return { doc, smiles, problems, molblock: pending };

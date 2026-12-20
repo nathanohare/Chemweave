@@ -18342,7 +18342,10 @@ async function refreshDescriptors(): Promise<void> {
         if (!now?.attach) continue;
         // (a structure made undefined with Formula off, whose masses can't be worked out, shows its formula
         // rather than keeping masses that are no longer its own)
-        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name);
+        const runs = tiedDescriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name, now.attach.formulaFallback);
+        // (the text is the stand-in formula when what the box shows gives none: marked, so the box
+        // doesn't keep it once the structure is whole again)
+        const fallback = runs.some((x) => x.text.trim()) && !descriptorRuns(r, now.attach.show ?? newDescriptors(), now.attach.adduct ?? adductSel.value, analysisPrefs(), benchOf(r), name).some((x) => x.text.trim());
         // (nothing left to show even so: the caption keeps its last text rather than going blank, and
         // isn't asked again until the structure changes)
         if (!runs.some((x) => x.text.trim())) {
@@ -18352,7 +18355,7 @@ async function refreshDescriptors(): Promise<void> {
           continue;
         }
         descriptorFailed.get(drawing)?.delete(c.id);
-        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig } }));
+        doc.amend('Descriptors', () => doc.updateCaption(c.id, { runs, attach: { ...now.attach!, sig, formulaFallback: fallback || undefined } }));
         editor.changed();
       }
     } while (descriptorAgain);

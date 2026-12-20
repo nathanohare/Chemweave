@@ -715,12 +715,15 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
  * A tied descriptor text box's text for a structure as it is now: as `descriptorRuns` gives it,
  * but for a structure with a group that could be anything (an R), whose masses and the rest can't
  * be worked out, its formula when nothing that is shown is left: the old masses would be wrong for
- * it, and the box keeps what it shows (`show`) for when the structure is whole again.
+ * it, and the box keeps what it shows (`show`) for when the structure is whole again. `wasFallback`:
+ * the box's text is that stand-in formula (Attachment.formulaFallback), so once the structure is
+ * whole a box that still has nothing of its own to show (its name not found) shows the whole
+ * structure's formula, rather than keeping the formula with the R.
  */
-export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null): TextRun[] {
+export function tiedDescriptorRuns(r: FragmentResult, show: DescriptorKey[], adductText: string, prefs: AnalysisPrefs = analysisPrefs(), bench?: Bench, name?: string | null, wasFallback = false): TextRun[] {
   const runs = descriptorRuns(r, show, adductText, prefs, bench, name);
   // (only when something is chosen to show: a box set to show nothing stays empty)
-  return r.partial && show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
+  return (r.partial || wasFallback) && show.length && !runs.some((x) => x.text.trim()) ? descriptorRuns(r, ['formula'], adductText, prefs, bench, name) : runs;
 }
 
 /** A repeat group's unit, as the chemistry engine weighed it. */
