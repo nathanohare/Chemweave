@@ -122,8 +122,11 @@ mod win {
             }
             unsafe {
                 if name == "Embed Source" {
-                    // our own object, made from the drawing (see ole.rs)
-                    let h = crate::ole::win::embed_source(data)?;
+                    // our own object, made from the drawing and its picture, the metafile beside it
+                    // (see ole.rs); one that can't be made is left out, and the picture and the rest
+                    // still go on the clipboard
+                    let emf = items.iter().find(|(n, _)| n == "CF_ENHMETAFILE").map_or(&[][..], |(_, d)| d.as_slice());
+                    let Ok(h) = crate::ole::win::embed_source(data, emf) else { continue };
                     if SetClipboardData(id, h.0).is_null() {
                         GlobalFree(h.0);
                         return Err("the clipboard didn't accept the copy".into());

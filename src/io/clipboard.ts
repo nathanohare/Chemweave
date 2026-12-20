@@ -742,12 +742,14 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     const smiles = table ? null : await structureSmiles(part);
     const mdlct = table ? null : mdlctOf(part);
     lastText = smiles;
-    const text: [string, Uint8Array][] = [
-      ...(mdlct ? [['MDLCT', mdlct]] as [string, Uint8Array][] : []),
-      ...(smiles ? [['SMILES', enc.encode(smiles)], ['CF_UNICODETEXT', enc.encode(smiles)]] as [string, Uint8Array][] : []),
-    ];
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
+    // (beside an object the SMILES goes only as "SMILES", not as plain text: PowerPoint pastes plain text
+    // before an object, so the drawing came in as a text box. Copy As ▸ SMILES still copies the text)
+    const text: [string, Uint8Array][] = [
+      ...(mdlct ? [['MDLCT', mdlct]] as [string, Uint8Array][] : []),
+      ...(smiles ? [['SMILES', enc.encode(smiles)], ...(object.length ? [] : [['CF_UNICODETEXT', enc.encode(smiles)]])] as [string, Uint8Array][] : []),
+    ];
     // (ChemDraw's binary copy is one format of several: one that can't be written is left out, with why, and the others still go on the clipboard)
     const cdxNotes: string[] = [];
     let cdx: Uint8Array | null = null;
@@ -1448,7 +1450,8 @@ export async function readClipboardText(): Promise<string> {
   // still holds older text from before the copy: never return that stale text)
   if (copyWasRefused()) return '';
   if (nativeClipboard) {
-    const res = await invoke<ArrayBuffer>('clipboard_read', { names: ['CF_UNICODETEXT'] });
+    // (a drawing copied here as an object for Word has its SMILES as "SMILES" only, not as plain text)
+    const res = await invoke<ArrayBuffer>('clipboard_read', { names: ['CF_UNICODETEXT', 'SMILES'] });
     const [item] = unpackFormats(new Uint8Array(res));
     return item ? new TextDecoder().decode(item[1]).replace(/\0+$/, '') : '';
   }
