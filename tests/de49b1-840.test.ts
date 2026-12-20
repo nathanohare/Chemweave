@@ -18,7 +18,10 @@ import * as I from '../src/si/si-import';
 import { allWarnings } from '../src/si/checks';
 import { formatMz, foundIsFromReport, isMeasured, readReport, readXlsx, tableValues, updateFound } from '../src/si/ms-reports';
 import { compareStructures, eeValue, sameEe } from '../src/si/ms-check';
-import { headerField } from '../src/si/ms-parse';
+import { headerField, tableRecords } from '../src/si/ms-parse';
+import { wordTable } from '../src/si/ms-read';
+import { squareUp } from '../src/si/tables';
+import { SiSpectraPage } from '../src/ui/si-spectra';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { ALL_FIELDS, isFilled } from '../src/si/fields';
 import { svgText } from '../src/si/picture-edit';
@@ -289,5 +292,109 @@ describe('Re-checked lows of the SI core and screens reviews', () => {
     const run = (out.objects[1] as Extract<DocObject, { kind: 'table' }>).table.rows[0][0].runs[0];
     expect(run.link).toBeUndefined();
     expect(run.text).toBe('2a');
+  });
+});
+
+describe('Review round', () => {
+  it('says (R)- and (S)-forms with the same isotope label differ in their stereochemistry', async () => {
+    // (R)- and (S)-ethan-1-d-1-ol: the stereocentre is one only by its deuterium, and both carry it
+    // (IUPAC Recommendations 2013, P-82 and P-93: isotopically substituted compounds and their CIP descriptors)
+    const mol = (smiles: string): string => { const m = RDKit.get_mol(smiles); try { return m.get_molblock(); } finally { m.delete(); } };
+    expect((await compareStructures(facts, 'C[C@H]([2H])O', mol('C[C@@H]([2H])O')))[0]).toBe('stereo');
+    // (and a label on one side only is still an isotope difference)
+    expect((await compareStructures(facts, '[2H]C([2H])([2H])CO', mol('CCO')))[0]).toBe('isotope');
+  });
+
+  it('reads a results table whose only yield is an NMR yield', () => {
+    // (no source needed: a made-up table, the values only have to come back as they were written)
+    const t = wordTable([['Entry', 'Product', 'NMR yield (%)'], ['1', '2a', '85b']]);
+    expect(t).not.toBeNull();
+    expect(t!.rows[0].fields.yield_nmr).toBe('85');
+    const [rec] = tableRecords(t!);
+    expect(rec.yield_nmr).toBe('85');
+    expect(rec.yield).toBeUndefined();
+  });
+
+  it('takes a yield column whose header names HPLC for the ee as the isolated yield', () => {
+    expect(headerField('Yield (%) / ee (HPLC)')).toBe('yield');
+    expect(headerField('qNMR yield')).toBe('yield_nmr');
+    expect(headerField('Yield (GC, %)')).toBe('yield_nmr');
+  });
+
+  it('reads a zip or CSV report that mentions %PDF- as what it is', async () => {
+    const pdf = new TextEncoder().encode('%PDF-1.4\n%%EOF\n');
+    const zipped = zipSync({ 'readme.txt': [strToU8('Report'), { level: 0 }], 'report.pdf': [pdf, { level: 0 }] });
+    const z = await readReport(zipped, 'reports.zip', async () => '');
+    expect(z.message ?? '').toContain('zip archive');
+    // (aspirin, C9H8O4, [M+H]+ C9H9O4+ calculated 181.0495: monoisotopic mass 180.0423, PubChem CID 2244, plus a proton 1.0073; 181.0497 a made-up found value)
+    const csv = strToU8('Note,exported from %PDF-to-CSV\nm/z,Intensity\n181.0497,100\n182.0530,10\n');
+    const d = await readReport(csv, 'peaks.csv', async () => '');
+    expect(d.mz).toContain(181.0497);
+  });
+
+  it('leaves an Excel sheet of numbers alone out when another sheet has an m/z header', () => {
+    const cell = (r: number, c: string, t: string) => `<c r="${c}${r}" t="inlineStr"><is><t>${t}</t></is></c>`;
+    const sheet = (rows: string[]) => strToU8(`<worksheet><sheetData>${rows.map((v, i) => `<row r="${i + 1}">${cell(i + 1, 'A', v)}</row>`).join('')}</sheetData></worksheet>`);
+    // (no source needed: made-up lists; the second is a calibration list with no header)
+    const xlsx = zipSync({ 'xl/worksheets/sheet1.xml': sheet(['m/z', '181.0497']), 'xl/worksheets/sheet2.xml': sheet(['250.123', '251.456', '252.789', '253.012']) });
+    const d = readXlsx(xlsx);
+    expect(d.mz).toContain(181.0497);
+    expect(d.mz).not.toContain(250.123);
+  });
+
+  it('keeps the table editor’s filled-in cells when its file has short rows', async () => {
+    const ragged = (): Json => ({ id: 't-1', header_rows: 0, columns: [], rows: [[{ text: 'A' }, { text: 'B' }], [{ text: 'C' }]], footnotes: [] });
+    const { p, s } = await customSection(() => '!table{t-1}', ragged);
+    await p.writeTable(s, ragged());
+    const loaded = (await p.readTable(s, 't-1'))!;
+    squareUp(loaded);
+    const base = JSON.parse(JSON.stringify(loaded)) as Json;
+    const mine = JSON.parse(JSON.stringify(loaded)) as Json;
+    (mine.columns as Json[])[0] = { width: 3 };
+    await p.saveTableEdits(s, 't-1', mine, undefined, base);
+    expect((mine.rows as Json[][])[1]).toHaveLength(2);
+    expect(((await p.readTable(s, 't-1'))!.rows as Json[][])[1]).toHaveLength(2);
+  });
+
+  it('shows a picture-only compound’s picture in the Spectra page’s structure box', async () => {
+    const f = exampleFolder();
+    f.files.delete(`${C2A}/structure.mol`);
+    const c0 = JSON.parse(new TextDecoder().decode(f.files.get(`${C2A}/compound.json`))) as Json;
+    (c0.values as Json).structure = { image_override: 'structure.png', image_source: 'pdf' };
+    f.files.set(`${C2A}/compound.json`, new TextEncoder().encode(JSON.stringify(c0)));
+    f.files.set(`${C2A}/structure.png`, pngHeader(300, 200));
+    f.files.set(`${C2A}/spectra/2a_1H.pdf`, new Uint8Array([37, 80, 68, 70]));
+    const p = await SiProject.open(f);
+    const c = p.compounds.find((x) => x.id === 'c-26c39a99')!;
+    document.body.innerHTML = '';
+    const page = new SiSpectraPage({
+      project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+      pdfPages: async () => [{ src: 'data:image/png;base64,AAAA', w: 792, h: 612 }], contentBox: async () => null, inkMap: async () => null,
+      act: async (g) => { await g(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
+    } as never);
+    document.body.append(page.el);
+    for (let i = 0; i < 100 && !page.el.querySelector('.si-spectra-struct'); i++) await tick(10);
+    const box = page.el.querySelector('.si-spectra-struct')!;
+    expect(box.querySelector('img')).toBeTruthy();
+    expect(box.textContent).not.toContain('No structure');
+  });
+
+  it('leaves the text of an SVG’s description, metadata and definitions out of pasted text', () => {
+    const got = pastedLooks('<p>Benzene</p><svg><desc>Drawn ring</desc><metadata>Made by a program</metadata><defs><text>marker</text></defs></svg>');
+    expect(got.text).toContain('Benzene');
+    expect(got.text).not.toContain('Drawn ring');
+    expect(got.text).not.toContain('Made by');
+    expect(got.text).not.toContain('marker');
+  });
+
+  it('does not check the yield of a mass in a unit it does not know', async () => {
+    // 1-phenylethan-1-ol, C8H10O, MW 122.16 g/mol (PubChem CID 7409): any percent, the unit "lb" is not one the check reads
+    const p = await SiProject.open(exampleFolder());
+    const c = p.compounds.find((x) => x.id === 'c-26c39a99')!;
+    const [f] = await facts([await p.readStructure(c)]);
+    const v = valuesOf(c);
+    v.yield = { percent: '50', mass: '0.0574', mass_unit: 'lb' };
+    v.scale = { value: '0.50', unit: 'mol' };
+    expect(allWarnings(p, c, p.idReport(), f).filter((w) => w.check === 'yield')).toEqual([]);
   });
 });

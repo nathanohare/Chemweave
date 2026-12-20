@@ -416,7 +416,7 @@ export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
     const header = rows[h];
     const fields = header.map((c) => P.headerField(c));
-    if (!(fields.some((f) => ['yield', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
+    if (!(fields.some((f) => ['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
     const titles = [...header];
     for (const above of rows.slice(0, h)) {
       if (new Set(above.filter((c) => c.trim())).size < 2) continue; // a title row across the table

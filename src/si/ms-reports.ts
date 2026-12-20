@@ -150,7 +150,7 @@ export async function readReport(bytes: Uint8Array | null, name: string, pdfText
   if (!bytes) return data('missing', { name, readable: false, message: `${name} is missing from the compound's folder.` });
   const known = reportWithoutReading(name, { size: bytes.length });
   if (known) return known;
-  if (!isPdf(bytes)) return background ? background(bytes, name) : readReportBytes(bytes, name);
+  if (!isPdf(bytes, name)) return background ? background(bytes, name) : readReportBytes(bytes, name);
   let d: ReportData;
   try {
     let text: string;
@@ -229,9 +229,15 @@ export function notOpened(name: string, why = 'Error'): ReportData {
 export const notOpenedMessage = (name: string, why = 'Error'): string =>
   `${name} could not be opened just now (${why}): it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again next time.`;
 
-/** A PDF: "%PDF-" in its first 1024 bytes (readers allow bytes before it, such as a byte order mark or a mail header). */
-const isPdf = (b: Uint8Array): boolean => {
-  for (let i = 0; i + 5 <= Math.min(b.length, 1024); i++) if (b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46 && b[i + 4] === 0x2d) return true;
+/**
+ * A PDF: "%PDF-" at its start, or, for a file named .pdf that is not a zip, in its first 1024 bytes (readers allow bytes
+ * before it, such as a byte order mark or a mail header; a CSV or zip that only mentions "%PDF-" is not a PDF).
+ */
+const isPdf = (b: Uint8Array, name = ''): boolean => {
+  const at = (i: number): boolean => b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46 && b[i + 4] === 0x2d;
+  if (at(0)) return true;
+  if (extOf(name) !== '.pdf' || isZip(b)) return false;
+  for (let i = 1; i + 5 <= Math.min(b.length, 1024); i++) if (at(i)) return true;
   return false;
 };
 const isZip = (b: Uint8Array): boolean => b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
@@ -1128,6 +1134,11 @@ export function tableValues(rows: string[][], comma = false, kind = 'peak list')
   return tableResult(kind, [], [], plain, intensity);
 }
 
+/** Does a table have a header row naming an m/z column (as tableValues finds one)? */
+function hasMassHeader(rows: string[][]): boolean {
+  return rows.slice(0, 50).some((row) => row.some((cell) => cellNumber(cell, false) === null && massNames(String(cell)).length === 1));
+}
+
 function tableResult(kind: string, measured: number[], calculated: number[], plain: number[], intensity: Map<number, number>): ReportData {
   const values = [...measured, ...plain];
   const inten = values.map((v) => intensity.get(v) ?? NaN);
@@ -1285,14 +1296,17 @@ export function readXlsx(content: Uint8Array): ReportData {
   try { sheets = xlsxRows(content); } catch (e) { if (e instanceof ReportReadError) throw e; throw new ReportReadError('This Excel file could not be read (it may be damaged).'); }
   const tables: ReportData[] = [];
   const calcSheets: ReportData[] = [];
+  /** The sheets whose m/z are under a header naming them (a sheet of numbers alone, such as a calibration list, is read only when no sheet has one). */
+  const headed = new Set<ReportData>();
   for (const rows of sheets) {
     const d = tableValues(rows, false, 'Excel file');
-    if (d && d.mz.length) tables.push(d);
+    if (d && d.mz.length) { tables.push(d); if (hasMassHeader(rows)) headed.add(d); }
     // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
     else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
   // (the m/z of every sheet with a table of them, each sheet's found values kept as found)
+  if (headed.size && headed.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => headed.has(d)));
   if (tables.length === 1) return tables[0];
   if (tables.length) {
     const merged = mergedText(tables, 'Excel file');

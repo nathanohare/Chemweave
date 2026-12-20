@@ -25,6 +25,7 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
+import { squareUp } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1252,9 +1253,12 @@ export class SiProject {
       copyFloats(table, next);
       if (base) {
         const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-        for (const k of new Set([...Object.keys(current), ...Object.keys(table)])) {
-          if (k === CAPTION_KEY || k === 'id' || !same(table[k], base[k]) || same(table[k], current[k])) continue;
-          if (Object.hasOwn(current, k)) next[k] = table[k] = cloneJson(current[k] as Json);
+        // (squared up as the editor squares what it reads, so a file with short rows doesn't take back the editor's filled-in cells)
+        const disk = cloneJson(current);
+        squareUp(disk);
+        for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {
+          if (k === CAPTION_KEY || k === 'id' || !same(table[k], base[k]) || same(table[k], disk[k])) continue;
+          if (Object.hasOwn(disk, k)) next[k] = table[k] = cloneJson(disk[k] as Json);
           else { delete next[k]; delete table[k]; }
         }
       }

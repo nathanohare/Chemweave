@@ -240,6 +240,11 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
   return { kind: 'picture', src: dataUrl(bytes, mime), w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, px: { w: px.w, h: px.h } };
 }
 
+/** A compound's structure picture (not a PDF) as it prints on its spectra's structure boxes, for the Spectra page to show it at the same size; null when it isn't one. */
+export function structurePicture(name: string, bytes: Uint8Array): Extract<DocObject, { kind: 'picture' }> | null {
+  return pictureObject(name, bytes, STRUCTURE_MAX);
+}
+
 // ---------------------------------------------------------------- the compiler
 
 interface Owner { key: string; name: string; folder: string; figures: Json }
@@ -1446,7 +1451,7 @@ class Compiler {
     if (!contents) {
       const file = str(dict(valuesOf(c).structure).image_override);
       if (file) {
-        if (!this.boxPictures.has(c.id)) this.boxPictures.set(c.id, await this.firstPicture(joinPath(c.folder, file), STRUCTURE_MAX, `${displayId(this.report, c.id)} ▸ Spectra`));
+        if (!this.boxPictures.has(c.id)) this.boxPictures.set(c.id, await this.firstPicture(joinPath(c.folder, file), STRUCTURE_MAX, `${displayId(this.report, c.id)} ▸ Spectra`, { owner: c.id, field: 'structure', file }));
         pic = this.boxPictures.get(c.id) ?? null;
       }
     }
