@@ -1,7 +1,8 @@
 // The stand-in picture the writers (Word, PowerPoint) put where a drawing's picture could not be made, so the drawing
 // stays in the file at its place and size, with its editable chemistry (see picture-note.ts for the note they give).
 
-import { unzlibSync, zlibSync } from 'fflate';
+import { zlibSync } from 'fflate';
+import { inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import type { Contents } from '../model';
 
@@ -91,13 +92,12 @@ export function isPlaceholderPng(png: Uint8Array): boolean {
   const depth = ihdr[8], kind = ihdr[9];
   const depths: Record<number, number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
   if (h.getUint32(0) !== 1 || h.getUint32(4) !== 1 || ihdr[12] !== 0 || !depths[kind]?.includes(depth)) return false;
-  let raw: Uint8Array;
-  try {
-    const all = new Uint8Array(idat.reduce((n, d) => n + d.length, 0));
-    let k = 0;
-    for (const d of idat) { all.set(d, k); k += d.length; }
-    raw = unzlibSync(all);
-  } catch { return false; }
+  const all = new Uint8Array(idat.reduce((n, d) => n + d.length, 0));
+  let k = 0;
+  for (const d of idat) { all.set(d, k); k += d.length; }
+  // (one pixel unpacks to at most 9 bytes: a filter byte and 8 for 16-bit RGBA)
+  const raw = inflateCapped(all, { most: 64 });
+  if (!raw) return false;
   // (one row of one pixel: its filter byte, then the pixel; with nothing left of it or above it, every filter leaves the pixel as it is)
   const px = raw.subarray(1);
   const samples = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[kind];
