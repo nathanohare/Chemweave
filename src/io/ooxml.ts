@@ -89,7 +89,8 @@ export function hex6(color: string | undefined): string {
   m = /^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c);
   if (m) return (m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toUpperCase();
   const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(c);
-  if (rgb) return [rgb[1], rgb[2], rgb[3]].map((v) => Number(v).toString(16).padStart(2, '0')).join('').toUpperCase();
+  // (each part 0 to 255, as CSS clamps one: rgb(999, 0, 0) is red, not seven digits)
+  if (rgb) return [rgb[1], rgb[2], rgb[3]].map((v) => Math.min(255, Number(v)).toString(16).padStart(2, '0')).join('').toUpperCase();
   const named: Record<string, string> = { black: '000000', white: 'FFFFFF', red: 'FF0000', blue: '0000FF', green: '008000' };
   return named[c.toLowerCase()] ?? '000000';
 }

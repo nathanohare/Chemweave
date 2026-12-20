@@ -16,16 +16,18 @@ const pct = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 100000);
  */
 export function effectsXml(s: Shape, outerShdw: string): string {
   const parts: string[] = [];
-  if (s.glow && s.glow.size > 0) parts.push(`<a:glow rad="${emu(s.glow.size)}"><a:srgbClr val="${hex6(s.glow.color)}"><a:alpha val="${pct(1 - s.glow.transparency)}"/></a:srgbClr></a:glow>`);
+  // (a number missing or damaged in a tag is written as its default, never as NaN, which PowerPoint repairs)
+  const n = (v: unknown, dflt: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : dflt);
+  if (s.glow && n(s.glow.size, 0) > 0) parts.push(`<a:glow rad="${emu(s.glow.size)}"><a:srgbClr val="${hex6(s.glow.color)}"><a:alpha val="${pct(1 - n(s.glow.transparency, 0))}"/></a:srgbClr></a:glow>`);
   if (outerShdw) parts.push(outerShdw);
-  if (s.reflection && s.reflection.size > 0) {
+  if (s.reflection && n(s.reflection.size, 0) > 0) {
     const r = s.reflection;
-    parts.push(`<a:reflection${r.blur ? ` blurRad="${emu(r.blur)}"` : ''} stA="${pct(r.opacity)}" stPos="0" endA="0" endPos="${pct(r.size)}" dist="${emu(r.dist)}" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>`);
+    parts.push(`<a:reflection${n(r.blur, 0) > 0 ? ` blurRad="${emu(n(r.blur, 0))}"` : ''} stA="${pct(n(r.opacity, 0.5))}" stPos="0" endA="0" endPos="${pct(r.size)}" dist="${emu(Math.max(0, n(r.dist, 0)))}" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>`);
   }
-  if (s.softEdge && s.softEdge > 0) parts.push(`<a:softEdge rad="${emu(s.softEdge)}"/>`);
+  if (s.softEdge && n(s.softEdge, 0) > 0) parts.push(`<a:softEdge rad="${emu(s.softEdge)}"/>`);
   const list = parts.length ? `<a:effectLst>${parts.join('')}</a:effectLst>` : '';
-  const bevel = s.bevel && s.bevel.w > 0
-    ? `<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT w="${emu(s.bevel.w)}" h="${emu(s.bevel.h)}" prst="${BEVEL_IDS.has(s.bevel.kind) ? s.bevel.kind : 'circle'}"/></a:sp3d>`
+  const bevel = s.bevel && n(s.bevel.w, 0) > 0
+    ? `<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT w="${emu(s.bevel.w)}" h="${emu(Math.max(0, n(s.bevel.h, s.bevel.w)))}" prst="${BEVEL_IDS.has(s.bevel.kind) ? s.bevel.kind : 'circle'}"/></a:sp3d>`
     : '';
   return list + bevel;
 }

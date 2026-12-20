@@ -73,6 +73,7 @@ import { GEOS, GEO_BY_ID, freeformId } from '../design/geo';
 import { wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf } from './min-max';
+import { presetColorHex } from '../css-colors';
 import { cropFraction, cropKeeps } from '../render/crop';
 
 export interface DocxReadDeps {
@@ -3431,7 +3432,10 @@ class DocxReader {
     const ok = (v: string | null | undefined) => (v && /^[0-9a-f]{6}$/i.test(v) ? v : null);
     if (c.localName === 'srgbClr') { const v = ok(c.getAttribute('val')); return v ? `#${v.toLowerCase()}` : null; }
     let hex: string | null = null;
-    if (c.localName === 'sysClr') hex = ok(c.getAttribute('lastClr'));
+    // (a system color without the color it last was: the window's is white, the rest black; a preset color by its name,
+    // ST_PresetColorVal, ECMA-376 Part 1, 20.1.10.48)
+    if (c.localName === 'sysClr') hex = c.hasAttribute('lastClr') ? ok(c.getAttribute('lastClr')) : c.getAttribute('val') === 'window' ? 'ffffff' : '000000';
+    else if (c.localName === 'prstClr') hex = presetColorHex(c.getAttribute('val') ?? '');
     else if (c.localName === 'schemeClr') {
       const theme = this.themeColors();
       const v = c.getAttribute('val') ?? '';

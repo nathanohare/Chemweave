@@ -70,9 +70,12 @@ export interface FillContext {
 function transparencyIn(el: Element | null, ph?: Element | null): number | undefined {
   const c = kids(el).find((k) => /Clr$/.test(k.localName));
   const val = c?.localName === 'schemeClr' && c.getAttribute('val') === 'phClr' ? kids(ph).find((k) => /Clr$/.test(k.localName)) : c;
-  const a = kid(c, 'alpha') ?? kid(val, 'alpha');
-  if (!a) return undefined;
-  const t = 1 - dmlFraction(a.getAttribute('val'), 1);
+  // (a theme fill style's placeholder color (phClr) and the color it is used with can each be see-through:
+  // each lets that much of what is under it through, as solidOnWhite mixes a table style's)
+  const alphaOf = (x: Element | null | undefined) => { const a = kid(x, 'alpha'); return a ? clamp01(dmlFraction(a.getAttribute('val'), 1)) : null; };
+  const own = alphaOf(c), given = val !== c ? alphaOf(val) : null;
+  if (own === null && given === null) return undefined;
+  const t = 1 - (own ?? 1) * (given ?? 1);
   return t > 0.001 ? clamp01(t) : undefined;
 }
 

@@ -340,7 +340,8 @@ export function themeColorsOf(pkg: PackageReader, from: string): Record<string, 
   for (const c of kids(scheme)) {
     const v = kids(c)[0];
     if (!v) continue;
-    const hex = v.localName === 'sysClr' ? v.getAttribute('lastClr') : v.localName === 'srgbClr' ? v.getAttribute('val') : null;
+    // (a system color without the color it last was: the window's is white, the rest black, as PowerPoint's reader has it)
+    const hex = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? (v.getAttribute('val') === 'window' ? 'FFFFFF' : '000000') : v.localName === 'srgbClr' ? v.getAttribute('val') : null;
     if (hex && /^[0-9a-f]{6}$/i.test(hex)) out[c.localName] = hex;
   }
   return out;

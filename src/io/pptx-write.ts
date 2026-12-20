@@ -483,8 +483,8 @@ function runXml(r: TextRun, explicit: { size: number; font: string } | null, hli
     else if (r.smallCaps) attrs.push('cap="small"');
     if (r.spacing) attrs.push(`spc="${Math.round(r.spacing * 100)}"`);
     if (r.noKern) attrs.push('kern="0"');
-    // (a kern size is a whole number of hundredths of a point, ST_TextNonNegativePoint, ECMA-376 Part 1, 20.1.10.75: anything else in a damaged tag is left out)
-    else if (now.kern && /^\d{1,7}$/.test(now.kern)) attrs.push(`kern="${now.kern}"`);
+    // (a kern size is a whole number of hundredths of a point from 0 to 400000, ST_TextNonNegativePoint, ECMA-376 Part 1, 20.1.10.75: anything else in a damaged tag is left out)
+    else if (now.kern && /^\d{1,6}$/.test(now.kern) && Number(now.kern) <= 400000) attrs.push(`kern="${now.kern}"`);
     const bl = p.pos === 'base' ? undefined : now.baseline(p.pos === 'sub', p.pos === 'sup');
     if (bl !== undefined && !r.formula) attrs.push(`baseline="${bl}"`);
     else if (p.pos === 'sub') attrs.push('baseline="-25000"');
@@ -2557,8 +2557,11 @@ function shownOle(d: Doc): Doc {
   return d;
 }
 
-/** A size kept from the file as it was written there, when it is a whole number of EMU (ST_Coordinate32, ECMA-376 Part 1, 20.1.10.17); else null. */
-const emuText = (v: string | undefined): string | null => (v && /^-?\d{1,11}$/.test(v) ? v : null);
+/**
+ * A size kept from the file as it was written there, when it is a whole number of EMU from 0 to
+ * 2147483647 (oleObj's imgW and imgH are ST_PositiveCoordinate32, ECMA-376 Part 1, 19.3.2.4); else null.
+ */
+const emuText = (v: string | undefined): string | null => (v && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? v : null);
 
 /** The hash the CDX tag holds, of the drawing in an object's part (`prog`: the object's program, for a part that doesn't name it). */
 function oleCdxHash(bin: Uint8Array, prog = ''): string {
@@ -2652,7 +2655,8 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml): s
     geom = `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`;
   }
   // a fill of its own colour, faded (a light tint) or shaded (light to full colour)
-  const fc = (s.fillColor ?? s.color ?? '#000000').replace('#', '').toUpperCase();
+  // (in full and checked, as every other color is written: a short #abc or a damaged tag's text is never written as it is)
+  const fc = hex6(s.fillColor ?? s.color ?? '#000000');
   // (see-through: its colours' alpha, as Format Shape's Transparency writes it, ECMA-376 Part 1, 20.1.2.3.1)
   const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
   const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';

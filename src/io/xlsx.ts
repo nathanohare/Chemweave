@@ -62,7 +62,7 @@ import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-i
 import { type PivotTable, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
-import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme } from './xlsx-view';
+import { textRotation, readTextRotation, sheetViewAttrs, readSheetViewOpts, outlinePrXml, outlineLevelAttrs, outlineAttrs, collapsedSummary, sparklinesExt, readSparklines, customWorkbookViewsXml, customSheetViewsXml, readCustomViews, themeXml, readWorkbookTheme, themeSlotHex } from './xlsx-view';
 import { readSheetKept, readBookKept, sheetProtectionXml, cellProtectionXml, paneKey, keptPanes, keptViewTopLeft, frozenViewTopLeft, withDxfs } from './xlsx-view';
 import { CELL_STYLES, cellStyleNamed, cellStylePatch, cellStyleBorders } from '../sheet/cell-styles';
 import type { WorkbookTheme } from '../sheet/themes';
@@ -1968,14 +1968,14 @@ function readStyles(doc: Document | null, theme: string[], faces: { minor: strin
 }
 
 /** The theme's colours, in the order cell formats number them (light 1, dark 1, light 2, dark 2, accents…). */
-function readTheme(doc: Document | null): string[] {
+export function readTheme(doc: Document | null): string[] {
   if (!doc) return OFFICE_THEME;
   const scheme = doc.getElementsByTagNameNS(DML, 'clrScheme')[0];
   if (!scheme) return OFFICE_THEME;
   const colour = (name: string) => {
     const el = kid(scheme, name);
     const c = el?.firstElementChild;
-    return c?.getAttribute('lastClr') ?? c?.getAttribute('val') ?? undefined;
+    return c ? themeSlotHex(c) : undefined;
   };
   const order = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
   return order.map((n, i) => colour(n) ?? OFFICE_THEME[i]);

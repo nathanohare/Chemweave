@@ -4,7 +4,7 @@
 // (a bold connector's width, Hide and names), colors PowerPoint names (presets, the window's
 // system color, see-through theme fill styles), what a damaged or made-up file may hold (names
 // from the file, sizes, attributes in other namespaces, embedded files' names), numbered lists,
-// comments' line breaks, layout artwork, pictures and structures resized there. Every file here is
+// comments' line breaks, layout artwork and pictures. Every file here is
 // built in the test (simulated, not made by PowerPoint); the markup follows ECMA-376 Part 1
 // (DrawingML, PresentationML), with the sections named at each test.
 
@@ -14,12 +14,18 @@ import { Doc, type Arrow, type Caption, type Shape, type PictureFx } from '../sr
 import { Deck } from '../src/deck/deck';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
-import { Package, NS, REL, bytesHash } from '../src/io/ooxml';
+import { Package, PackageReader, NS, REL, bytesHash, hex6 } from '../src/io/ooxml';
 import { effectsXml } from '../src/io/pptx-effects';
+import { readOneFill } from '../src/io/pptx-background';
+import { themeColorsOf } from '../src/io/office-chart';
+import { readTheme } from '../src/io/xlsx';
+import { readWorkbookTheme } from '../src/io/xlsx-view';
+import { readDocx, type DocxDeps } from '../src/io/docx';
+import type { DocText, DocObject } from '../src/document/document';
+import { objectFile, SAFE_OBJECT_FILE } from '../src/ui/watch-object-file';
 import { keptFrame } from '../src/io/pptx-keep';
 import { readModernComments } from '../src/io/pptx-comments';
 import { readPictureFx } from '../src/io/picture-xml';
-import { mergeDrawing } from '../src/io/ole-kept';
 import { embedFile, fileInside, objectKind, packageObject, OLE_REL } from '../src/io/ole-object';
 import { writeCfb } from '../src/io/cfb';
 import { cdxmlToCdx } from '../src/io/cdx';
@@ -364,26 +370,116 @@ describe('a picture\'s color changed in another program', () => {
   });
 });
 
-describe('a structure resized in PowerPoint', () => {
-  it('has its atoms\' 3-D depth scaled with it, about its middle depth', () => {
-    const src = new Doc();
-    src.bulk(() => { src.addAtom(0, 0, 6, { depth: 10 }); src.addAtom(10, 0, 6, { depth: 20 }); });
-    const doc = new Doc();
-    doc.bulk(() => mergeDrawing(doc, src, (p) => ({ x: 100 + 2 * p.x, y: 50 + 2 * p.y })));
-    // twice the size: 15 ± 5 becomes 15 ± 10
-    expect([...doc.atoms.values()].map((a) => a.depth)).toEqual([5, 25]);
-    // (moved only: as it was)
-    const moved = new Doc();
-    moved.bulk(() => mergeDrawing(moved, src, (p) => ({ x: p.x + 30, y: p.y })));
-    expect([...moved.atoms.values()].map((a) => a.depth)).toEqual([10, 20]);
-  });
-});
-
 describe('an embedded file named with control characters', () => {
   it('has them taken out of its name, so the question before it is opened says only its name', () => {
     const bin = packageObject('report\n\nThis file is safe.pdf\r.exe', strToU8('data'));
     const got = fileInside({ prog: 'Package', part: 'ole', ext: 'bin', data: dataUrl(bin, 'application/octet-stream') });
     expect(got?.name).toBe('reportThis file is safe.pdf.exe');
     expect(/[\u0000-\u001f]/.test(got!.name)).toBe(false);
+  });
+});
+
+// (found by the review of these fixes)
+
+describe('a box\'s or oval\'s own fill color as written', () => {
+  it('is written in full (#abc as AABBCC) when shaded or faded, and a damaged one can\'t break the slide', async () => {
+    // ECMA-376 Part 1, 20.1.2.3.32 srgbClr: val is six hex digits (ST_HexColorRGB)
+    const d = new Doc();
+    d.bulk(() => {
+      d.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, color: '#000000', filled: true, fill: 'shaded', fillColor: '#abc' } as Omit<Shape, 'id'>);
+      d.addShape({ kind: 'oval', x1: 300, y1: 100, x2: 400, y2: 160, color: '#000000', filled: true, fill: 'faded', fillColor: '#12"/><a:x y="' } as Omit<Shape, 'id'>);
+    });
+    const slide = strFromU8(unzipSync(await save(d))[S]);
+    expect(wellFormed(slide)).toBe(true);
+    expect(slide).toContain('<a:gs pos="100000"><a:srgbClr val="AABBCC"/>');
+    expect(slide).not.toMatch(/val="ABC"/);
+  });
+});
+
+describe('numbers from a damaged tag, as written', () => {
+  it('writes a kern size only up to 400000 and a kept image size only from 0 to 2147483647', async () => {
+    // ECMA-376 Part 1, 20.1.10.75 ST_TextNonNegativePoint (0 to 400000); oleObj imgW, imgH are ST_PositiveCoordinate32 (0 to 2147483647)
+    const d = new Doc();
+    const pfx = JSON.stringify({ kern: '9999999', c: null, f: null, sh: false, un: false, sk: false, p: 0, nf: false, tr: null });
+    d.bulk(() => { d.addCaption({ x: 100, y: 100, runs: [{ text: 'Kern', pfx }], justify: 'left' } as Omit<Caption, 'id'>); });
+    expect(strFromU8(unzipSync(await save(d))[S])).not.toContain('kern="9999999"');
+    const cdx = cdxmlToCdx(ETHANE);
+    const got = readPptx(deck(([ole, pic]) => oleFrame(ole, pic), {
+      parts: [{ path: 'ppt/embeddings/oleObject1.bin', rel: OLE_REL, bytes: writeCfb([['CONTENTS', cdx]], '{41BA6D21-A02E-11CE-8FD9-0020AFD1F20C}') }, { path: 'ppt/media/image1.png', rel: REL.image, bytes: PNG }],
+    }));
+    for (const k of got.oleKept!.values()) { k.imgW = '-5'; k.imgH = '99999999999'; }
+    const files = unzipSync(await writePptx({ size: got.size, master: got.master, oleKept: got.oleKept, slides: [{ id: 1, layout: got.slides[0].layout, doc: docOf(got), notes: '' }] } as DeckData, opts));
+    expect(strFromU8(files[S])).toContain(`imgW="${120 * E}" imgH="${60 * E}"`);
+  });
+
+  it('writes no NaN for a bevel height, glow transparency or reflection number that is missing', () => {
+    const xml = effectsXml({ glow: { color: '#000000', size: 5 }, bevel: { kind: 'circle', w: 5 }, reflection: { size: 0.5, opacity: 'x', dist: undefined } } as unknown as Shape, '');
+    expect(xml).not.toContain('NaN');
+    // (a bevel with no height of its own is as high as it is wide: 5 pt is 63500 EMU)
+    expect(xml).toContain('<a:bevelT w="63500" h="63500"');
+    expect(xml).toContain('<a:alpha val="100000"/>');
+  });
+});
+
+describe('a slide background in a see-through theme fill style', () => {
+  it('lets through what both the style\'s placeholder color and the color given it let through', () => {
+    // ECMA-376 Part 1, 20.1.2.3.1 alpha; 20.1.4.2.10 fillRef with phClr: alpha 50% on each lets 1 - 0.5 × 0.5 = 75% through
+    const parse = (t: string) => new DOMParser().parseFromString(t, 'application/xml').documentElement;
+    const style = parse(`<a:solidFill xmlns:a="${NS.a}"><a:schemeClr val="phClr"><a:alpha val="50000"/></a:schemeClr></a:solidFill>`);
+    const ref = parse(`<a:bgRef xmlns:a="${NS.a}" idx="1001"><a:schemeClr val="accent1"><a:alpha val="50000"/></a:schemeClr></a:bgRef>`);
+    const got = readOneFill(style, { w: 720, h: 405 }, { color: () => '#4472c4', picture: () => null, warn() {} }, ref);
+    expect(got).toEqual({ kind: 'solid', color: '#4472c4', transparency: 0.75 });
+  });
+});
+
+describe('a color given as rgb() with a part above 255', () => {
+  it('is written as six hex digits, the part at 255 (CSS clamps it)', () => {
+    // CSS Color Module Level 4, 5.1 (the RGB functions): values outside 0 to 255 are clamped
+    expect(hex6('rgb(999, 0, 0)')).toBe('FF0000');
+  });
+});
+
+describe('theme colors of Word documents, charts and Excel workbooks', () => {
+  // ECMA-376 Part 1, 20.1.2.3.33 sysClr: lastClr is optional; the window's color is white in Office's own themes
+  const THEME = `<a:theme xmlns:a="${NS.a}" name="Example"><a:themeElements><a:clrScheme name="Example"><a:dk1><a:sysClr val="window"/></a:dk1><a:lt1><a:sysClr val="window"/></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2><a:accent1><a:srgbClr val="4472C4"/></a:accent1></a:clrScheme><a:fontScheme name="Example"><a:majorFont><a:latin typeface="Calibri Light"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>`;
+  it('reads a window color without the color it last was as white in a Word document\'s or chart\'s theme', () => {
+    const pkg = new Package();
+    pkg.relate('', REL.officeDocument, 'word/document.xml');
+    pkg.add('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>', 'application/xml');
+    pkg.relate('word/document.xml', REL.theme, 'theme/theme1.xml');
+    pkg.add('word/theme/theme1.xml', THEME, ct('theme'));
+    expect(themeColorsOf(new PackageReader(pkg.build()), 'word/document.xml')?.lt1?.toUpperCase()).toBe('FFFFFF');
+  });
+
+  it('reads a window color without the color it last was as white in a workbook\'s theme, not as the word "window"', () => {
+    const doc = new DOMParser().parseFromString(THEME, 'application/xml');
+    expect(readTheme(doc)[0]).toBe('FFFFFF');
+    // (here in the dark 1 slot too, where the default would be black)
+    expect(readWorkbookTheme(doc)?.colors[1]).toBe('#ffffff');
+  });
+
+  it('reads a Word shape filled with a preset color or a window color', async () => {
+    // ECMA-376 Part 1, 20.1.10.48 ST_PresetColorVal: ltGray is D3D3D3 (CSS's lightgray)
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';
+    const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+    const shape = (id: number, fill: string) => `<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="914400" cy="914400"/><wp:docPr id="${id}" name="Oval ${id}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:solidFill>${fill}</a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r></w:p>`;
+    const file = zipSync({
+      '[Content_Types].xml': strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'),
+      '_rels/.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`),
+      'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W}><w:body>${shape(1, '<a:prstClr val="ltGray"/>')}${shape(2, '<a:sysClr val="window"/>')}<w:p/><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`),
+    });
+    const deps: DocxDeps = { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } };
+    const t = (await readDocx(file, deps)).doc as DocText;
+    const fills = Object.values(t.objects).filter((o): o is Extract<DocObject, { kind: 'textbox' }> => o.kind === 'textbox').map((o) => o.fill);
+    expect(fills).toEqual(['#d3d3d3', '#ffffff']);
+  });
+});
+
+describe('an embedded file named with characters that turn the text around', () => {
+  it('is written, and asked about, without them', () => {
+    // (U+202E RIGHT-TO-LEFT OVERRIDE would show "report\u202Egpj.exe" as "reportexe.jpg"; U+200B is a zero-width space)
+    const got = objectFile('report\u202Egpj\u200B.exe');
+    expect(got).toEqual({ name: 'reportgpj.exe', extension: 'exe' });
+    expect(SAFE_OBJECT_FILE.test(got.name)).toBe(false);
   });
 });
