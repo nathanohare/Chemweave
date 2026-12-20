@@ -312,7 +312,11 @@ export function labelsFromSuperscripts(f: string): string {
 }
 
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
+/** Subscript digits (C₈H₁₄NO, [M+NH₄]⁺) as plain ones, as the NMR reader takes them: one character each, so places in the text stay. */
+const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
+
 export function parseHrms(text: string): [Values, string, string] {
+  text = subToDigits(text);
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
@@ -598,6 +602,7 @@ export function parseRotation(text: string): Values {
 }
 
 export function parseEa(text: string): Values {
+  text = subToDigits(text);
   const value: Values = {};
   const f = search(rx('calc(?:ulate)?d\\.?\\s*(?:for\\s*)?(?P<f>[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z][A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹·•.]*)\\s*[:;,]?', 'i'), text);
   const typed = f ? labelsFromSuperscripts(f.group('f')!) : '';

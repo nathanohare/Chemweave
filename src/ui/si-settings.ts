@@ -51,7 +51,7 @@ export function siSettingsWindow(p: SiProject, host: SiSettingsHost, page?: stri
     { id: 'impurities', title: 'NMR Impurities', words: 'nmr impurity impurities solvent residual peaks shifts singlet tolerance fulmer water grease check', open: () => impurities(p, host) },
     { id: 'dictionary', title: 'Dictionary', words: 'dictionary spelling words leave as written formula formatting check dictionary.txt', open: () => dictionary(p, host) },
   ];
-  new SettingsWindow(pages, null, { title: p.readOnly ? 'Project Settings (read-only)' : 'Project Settings', noDefault: true }).open(page);
+  new SettingsWindow(pages, null, { title: p.readOnly ? 'Project Settings (read-only)' : 'Project Settings', noDefault: true, once: true }).open(page);
 }
 
 async function output(p: SiProject, host: SiSettingsHost): Promise<void> {

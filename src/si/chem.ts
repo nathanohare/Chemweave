@@ -365,6 +365,7 @@ export function parseAdduct(label: string): Adduct {
   if (multimer === 0) throw new ChemError(`“${label}”: the number of M can't be 0 (use “[M+H]+” or “[2M+Na]+”).`);
   const delta: Counts = new Map();
   for (const p of pieces) {
+    if (p[2] && Number(p[2]) === 0) throw new ChemError(`“${label}”: “${p[0]}” adds or takes away none. Leave it out, or write how many.`);
     const n = (p[2] ? Number(p[2]) : 1) * (p[1] === '+' ? 1 : -1);
     // (TFA added, as in [M+TFA−H]−, is the acid; taken away, the anion of a TFA salt)
     const abbr = p[3] === 'TFA' && p[1] === '+' ? 'C2HF3O2' : Object.hasOwn(ADDUCT_ABBREVIATIONS, p[3]) ? ADDUCT_ABBREVIATIONS[p[3]] : p[3];

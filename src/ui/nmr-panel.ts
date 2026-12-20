@@ -19,7 +19,7 @@ import type { Model3d } from '../chem/model3d-build';
 import { checkData, measuredLines, parsePeakLists, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
 import { knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
-import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
+import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
 import { fixedText, plainFixed } from './minus-text';
 import { upgradeInfoIcons } from './info-tip';
@@ -354,25 +354,25 @@ function mergedH(rows: NmrRow[]): { v: number; n: number; k: number[]; m: string
   return merged;
 }
 
-/** The peak report: the 1H and 13C lines as a journal prints them, each peak hoverable. */
-export function nmrReportHtml(rows: NmrRow[], solvent: string, mhz = 400): string {
+/** The peak report: the 1H and 13C lines as a journal prints them, each peak hoverable, at the spectrometer frequency chosen (the spectrum window's, 400 MHz until one is chosen). */
+export function nmrReportHtml(rows: NmrRow[], solvent: string, mhz = nmrSpectrumMhz()): string {
   const sol = esc(solvent).replace(/(\d+)/g, '<sub>$1</sub>');
   const merged = mergedH(rows);
   const cs = [...rows.entries()].filter(([, r]) => r.c13).sort((a, b) => b[1].c13!.value - a[1].c13!.value);
   const h = merged.map((x) => `<span data-row="${x.k.join(',')}">${fixedText(x.v, 2)} (${x.m ? `${esc(x.m).replace(/J = /, '<i>J</i> = ')}, ` : ''}${x.n}H)</span>`).join(', ');
   const c = cs.map(([k, r]) => `<span data-row="${k}">${fixedText(r.c13!.value, 1)}</span>`).join(', ');
   const x = xShifts(rows).map(([n, l]) => `<p class="nmr-report"><sup>${n.slice(0, 2)}</sup>${n.slice(2)} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => `<span data-row="${e.k}">${fixedText(e.v, 1)}</span>`).join(', ')}.</p>`).join('');
-  return `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h || '—'}.</p><p class="nmr-report"><sup>13</sup>C NMR (${Math.round(mhz / 3.97)} MHz, ${sol}) δ ${c || '—'}.</p>${x}`;
+  return `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h || '—'}.</p><p class="nmr-report"><sup>13</sup>C NMR (${NUC_MHZ('13C', mhz)} MHz, ${sol}) δ ${c || '—'}.</p>${x}`;
 }
 
 const X_NUC_SUP: Record<XNucleus, string> = { '19F': '¹⁹F', '31P': '³¹P' };
 
-/** The predicted spectra as an SI writes them (ACS style), highest shift first. */
-export function siText(rows: NmrRow[], solvent: string, mhz = 400): string {
+/** The predicted spectra as an SI writes them (ACS style), highest shift first, at the spectrometer frequency chosen, as the Peak Report (copied, and kept in the library). */
+export function siText(rows: NmrRow[], solvent: string, mhz = nmrSpectrumMhz()): string {
   const sol = solventLabel(solvent);
   const merged = mergedH(rows);
   const cs = rows.filter((r) => r.c13).map((r) => r.c13!.value).sort((a, b) => b - a);
-  const c = Math.round(mhz / 3.97);
+  const c = NUC_MHZ('13C', mhz);
   const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => plainFixed(e.v, 1)).join(', ')}`).join('');
   return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${plainFixed(h.v, 2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => plainFixed(v, 1)).join(', ')}${x}.`;
 }

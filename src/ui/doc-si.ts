@@ -6,6 +6,7 @@
 
 import type { DocFile } from '../document/doc-file';
 import type { DocObject, DocText, SiLink } from '../document/document';
+import type { TextRun } from '../model';
 import type { TextLayout } from '../text/layout';
 import type { TextEditing } from '../text/editing';
 import type { RunStyle } from '../richtext';
@@ -45,6 +46,45 @@ export interface DocSiHost {
   stopBox?(): void;
   /** In a table cell: its typing starts again from here, so what was typed so far is the document's step of Undo. */
   cellAgain?(): void;
+}
+
+/**
+ * The number a new compound number at the caret would get: the compound numbers shown (`shown`)
+ * before it, in the order numbering counts them (each table's cells, and each text box's text,
+ * just after its place in the text, as flatRuns has them), plus one. `box`: the table cell or text
+ * box typed into, with the text typed there so far and the caret in it.
+ */
+export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: ReadonlySet<number>, caret: number, box: { id: number; cell?: { r: number; c: number }; runs: readonly TextRun[]; caret: number } | null = null): number {
+  let before = 0;
+  const seen = new Set<number>();
+  // (true once the caret is reached)
+  const walk = (runs: readonly TextRun[], stop: number | null): boolean => {
+    let pos = 0;
+    for (const r of runs) {
+      if (stop !== null && pos >= stop) return true;
+      if (r.obj !== undefined && shown.has(r.obj)) before++;
+      const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
+      if (o && !seen.has(r.obj!)) {
+        if (o.kind === 'table') {
+          seen.add(r.obj!);
+          for (let ri = 0; ri < o.table.rows.length; ri++) {
+            for (let ci = 0; ci < o.table.rows[ri].length; ci++) {
+              if (box?.cell && box.id === r.obj && box.cell.r === ri && box.cell.c === ci) { walk(box.runs, box.caret); return true; }
+              if (walk(o.table.rows[ri][ci].runs, null)) return true;
+            }
+          }
+        } else if (o.kind === 'textbox' || o.kind === 'note') {
+          seen.add(r.obj!);
+          if (box && !box.cell && box.id === r.obj) { walk(box.runs, box.caret); return true; }
+          if (walk(o.runs, null)) return true;
+        }
+      }
+      pos += r.text.length;
+    }
+    return false;
+  };
+  walk(t.runs, box ? null : caret);
+  return before + 1;
 }
 
 const short = (s: string, n = 48): string => (s.length > n ? s.slice(0, n - 2).trimEnd() + '…' : s);
@@ -236,16 +276,10 @@ export class DocSiUI {
   /** The number a new compound number at the caret would get. */
   private newNumberAt(): number {
     const f = this.f!;
-    const shown = compoundNumbers(f.t);
-    const at = f.ed.start;
-    let before = 0;
-    let pos = 0;
-    for (const r of f.t.runs) {
-      if (pos >= at) break;
-      if (r.obj !== undefined && shown.some((n) => n.seq === r.obj)) before++;
-      pos += r.text.length;
-    }
-    return before + 1;
+    const shown = new Set(compoundNumbers(f.t).map((n) => n.seq));
+    // (in a table cell or a text box: its own text, with its own caret; a header or footer counts as before)
+    const b = f.box && !f.box.hf ? f.box : null;
+    return newNumberAt(f.t, shown, f.ed.start, b ? { id: b.id, cell: b.cell, runs: b.ed.t.runs, caret: b.ed.start } : null);
   }
 
   /** A mention of compound number `seq` with `letters` after it (linking that letter to `key` when `link`). */

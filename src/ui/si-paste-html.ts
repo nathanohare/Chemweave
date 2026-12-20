@@ -26,7 +26,7 @@ type Piece = { k: 'text'; s: string; look: Look } | { k: 'br' } | { k: 'tab'; ce
  * walk both kinds of paste share). With `cells`, a table's cells are apart by tabs and its rows
  * by line breaks, as their text/plain has them.
  */
-function pieces(html: string, cells: boolean): Piece[] {
+function pieces(html: string, cells: boolean, keep: (ref: string) => boolean = () => true): Piece[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const out: Piece[] = [];
   let startedAt = -1;
@@ -52,6 +52,9 @@ function pieces(html: string, cells: boolean): Piece[] {
     // a mention, citation or inline structure copied from an SI text box: the link itself (its label is drawn again)
     const ref = (node as HTMLElement).dataset?.ref;
     if (ref && (ref.startsWith(MENTION) || ref.startsWith(CITE) || ref.startsWith(STRUCT))) {
+      // (one the box pasted into can't show, a structure kept in another scheme's folder, is left out:
+      // it would show as "?" there and be dropped from the SI without a word)
+      if (!keep(ref)) return;
       out.push({ k: 'ref', ref, cls: ref.startsWith(CITE) ? 'si-cite' : ref.startsWith(STRUCT) ? 'si-inline-struct' : 'si-mention', label: (node.textContent ?? '').trim() || '?', look });
       return;
     }
@@ -94,9 +97,9 @@ const wrap = (s: string, look: Look): string => {
   return s;
 };
 
-/** The pasted HTML as plain text with only <b>, <i>, <u>, <sub>, <sup> and SI links (line breaks as <br> when `multiline`, else spaces). */
-export function cleanPastedHtml(html: string, multiline: boolean): string {
-  const out = pieces(html, false).map((p) => {
+/** The pasted HTML as plain text with only <b>, <i>, <u>, <sub>, <sup> and SI links (line breaks as <br> when `multiline`, else spaces); `keep` says which links the box pasted into keeps (all of them without it). */
+export function cleanPastedHtml(html: string, multiline: boolean, keep?: (ref: string) => boolean): string {
+  const out = pieces(html, false, keep).map((p) => {
     switch (p.k) {
       case 'text': return wrap(esc(p.s), p.look);
       case 'ref': return wrap(`<span class="${p.cls}" contenteditable="false" data-ref="${attr(p.ref)}">${esc(p.label)}</span>`, p.look);

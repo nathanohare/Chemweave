@@ -20,6 +20,8 @@ export interface SiRichHost {
   mentionable?(): { id: string; label: string; text: string }[];
   /** A structure in the text (@struct{s-…}, in a scheme's conditions) as an SVG picture; null shows its label. */
   picture?(ref: string): string | null;
+  /** Whether a structure in the text (@struct{s-…}) pasted here is one this box has (its scheme's own); without this, none is. */
+  hasStructure?(ref: string): boolean;
   /** Typing stopped (or the box was left) with this text. */
   changed(text: string): void;
   /**
@@ -39,6 +41,15 @@ export interface SiRichHost {
   objectTitle?(kind: 'figure' | 'table', id: string): string;
   /** Something typed was refused, and why (a figure's or table's tag deleted from the keyboard). */
   refused?(why: string): void;
+}
+
+/**
+ * Which SI links a paste into a box keeps: mentions and citations always; an inline structure
+ * (@struct{…}) only in a box whose host has it (a structure is kept in its own scheme's folder, so
+ * pasted into another scheme or a procedure box it would show as "?" and be dropped from the SI).
+ */
+export function refKeeper(host: Pick<SiRichHost, 'hasStructure'>): (ref: string) => boolean {
+  return (ref) => !ref.startsWith(STRUCT) || host.hasStructure?.(ref) === true;
 }
 
 const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it.';
@@ -288,7 +299,7 @@ export class SiRichBox {
         this.host.refused?.('There is no text to paste: the drawing copied last has none.');
         return;
       }
-      const clean = html ? cleanPastedHtml(html, multiline) : '';
+      const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host)) : '';
       if (clean && hasFormatting(clean)) { document.execCommand('insertHTML', false, clean); return; }
       document.execCommand('insertText', false, multiline ? plain : plain.replace(/\s*\n\s*/g, ' '));
     });

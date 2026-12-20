@@ -21,6 +21,8 @@ export interface WebUpdateHost {
   recoveryOn(): boolean;
   /** Copy every tab with unsaved changes now; true when all of them are kept (or there are none). */
   keepForReload(): Promise<boolean>;
+  /** Whether some unsaved work can't be copied at all (an SI project held in the page has no recovery copy). */
+  uncopyable?(): boolean;
   /** The page is about to reload with its work kept: the "Leave site?" question isn't needed. */
   reloading(): void;
 }
@@ -97,6 +99,8 @@ export class WebUpdates {
 
   private offer(build: string, failed: boolean): void {
     const work = !this.host.anyDirty() ? ''
+      // (an SI project's unsaved changes can't be copied: the notice mustn't promise they are)
+      : this.host.uncopyable?.() ? ' Save your SI projects first: their unsaved changes can’t be copied.'
       : this.host.recoveryOn() ? ' Unsaved work is copied first and offered again when the page reopens.'
       : ' Save your work first: recovery copies are switched off.';
     const text = failed
