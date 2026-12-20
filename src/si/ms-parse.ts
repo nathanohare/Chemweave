@@ -434,6 +434,17 @@ export function findTables(lines: Line[]): Table[] {
   return tables;
 }
 
+/** An er labelled as one in a cell ("97:3 er", "er = 97:3"): the prose patterns' own. */
+function labelledEr(text: string): RegExpExecArray | null {
+  for (const [k, re] of COMPILED) {
+    if (k !== 'er') continue;
+    re.lastIndex = 0;
+    const m = re.exec(text);
+    if (m) return m;
+  }
+  return null;
+}
+
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 export function rowFields(cells: Record<string, string>): Values {
   const parsed: Values = {};
@@ -441,9 +452,20 @@ export function rowFields(cells: Record<string, string>): Values {
     const f = headerField(k);
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
-    // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee)
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(RATIO).exec(vv) : null;
-    if (f === 'ee' && ratio) { if (!('er' in parsed)) parsed.er = ratio[0].replace(/\s+/g, ''); if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
+    // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
+    // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,
+    // and an ee typed beside its er, "94 (97:3 er)", is kept)
+    if (f === 'ee' && ratio) {
+      const labelled = labelledEr(vv);
+      const whole = (ratio.index === 0 && ratio[0].length === vv.length) || (labelled !== null && labelled.index === 0 && labelled[0].length === vv.length);
+      const er = labelled?.groups?.v ?? (whole ? ratio[0] : undefined);
+      if (er && !('er' in parsed)) parsed.er = er.replace(/\s+/g, '');
+      if (whole) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
+      // (the ee read from what is left once a labelled er is taken out)
+      if (labelled) vv = (vv.slice(0, labelled.index) + vv.slice(labelled.index + labelled[0].length)).trim();
+      if (labelled && !/\d/.test(vv)) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
+    }
     if (['yield', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
     if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }

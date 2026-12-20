@@ -22,6 +22,7 @@ import * as Rd from '../src/si/si-import-read';
 import { applyPlan } from '../src/si/si-import-apply';
 import { parseMarkup } from '../src/si/markup';
 import { SiXrayPage } from '../src/ui/si-xray';
+import { SiMode } from '../src/ui/si-mode';
 import { plainText } from '../src/richtext';
 import { exampleFolder, openProject, tick } from './review-batch06-helpers';
 
@@ -122,6 +123,20 @@ describe('a table column headed "ee / er"', () => {
   it('still reads an ee as the ee', () => {
     expect(rowFields({ 'ee / er': '92%' }).ee).toBe('92');
   });
+
+  it('keeps an ee written beside a dr or beside its er, and reads an er labelled as one', () => {
+    // (a dr is no er: "92 (dr 10:1)" is an ee of 92 and a dr)
+    const dr = rowFields({ 'ee (%)': '92 (dr 10:1)' });
+    expect(dr.ee).toBe('92');
+    expect(dr.er).toBeUndefined();
+    // (ee 94 with er 97:3, which agree: (97 − 3)/(97 + 3) = 94%, IUPAC Gold Book, enantiomer excess)
+    const both = rowFields({ 'ee (%)': '94 (97:3 er)' });
+    expect(both.ee).toBe('94');
+    expect(both.er).toBe('97:3');
+    const labelled = rowFields({ 'ee / er': '(97:3 er)' });
+    expect(labelled.er).toBe('97:3');
+    expect(labelled.ee).toBeUndefined();
+  });
 });
 
 describe('the yield check', () => {
@@ -172,6 +187,17 @@ describe('references.json', () => {
     await expect(p.addReference({ title: 'Another' })).rejects.toThrow(/not saved over/);
     expect(new TextDecoder().decode(f.files.get('references.json'))).toBe(one);
   });
+
+  it('holding null, or a list with an entry that is not a reference, is not written over either', async () => {
+    for (const held of ['null', '["A reference typed as text", {"id": "r-1", "title": "A reference"}]']) {
+      const f = exampleFolder();
+      f.files.set('references.json', new TextEncoder().encode(held));
+      const p = await SiProject.open(f);
+      expect(p.warnings.some((w) => w.includes('references.json is not a list'))).toBe(true);
+      await expect(p.addReference({ title: 'Another' })).rejects.toThrow(/not saved over/);
+      expect(new TextDecoder().decode(f.files.get('references.json'))).toBe(held);
+    }
+  });
 });
 
 describe('a figure paragraph copied in a custom section', () => {
@@ -188,6 +214,25 @@ describe('a figure paragraph copied in a custom section', () => {
     expect(text.split('\n').filter((l) => l.startsWith('!figure{f-0000abcd}')).length).toBe(1);
     expect(Object.keys(s.data.figures as Json)).toContain('f-0000abcd');
     expect(await p.folder.exists(`${s.folder}/${rel}`)).toBe(true);
+  });
+
+  it('is asked about as one of its places, not as the figure going to the Trash', async () => {
+    const p = await SiProject.open(exampleFolder());
+    const s = p.sections.find((x) => x.type === 'text' && x.folder.includes('reaction-optimizatio'))! as SiSection;
+    await p.writeSectionText(s, `${(await p.readSectionText(s)).trimEnd()}\n!figure{f-0000abcd} The product\nBetween.\n!figure{f-0000abcd} The product`);
+    document.body.innerHTML = '';
+    // (jsdom has no modal dialogs)
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
+    const removeObject = (SiMode.prototype as unknown as { removeObject(this: unknown, s: SiSection, kind: 'figure', id: string): Promise<void> }).removeObject;
+    const fake = { project: p, commitAll: async () => {}, objLabels: new Map([['f-0000abcd', 'Figure S2']]), act: async () => { throw new Error('not asked to delete'); } };
+    const asked = removeObject.call(fake, s, 'figure', 'f-0000abcd');
+    await vi.waitFor(() => expect(document.querySelector('.ask-message')).toBeTruthy());
+    const text = document.querySelector('.ask-message')!.textContent!;
+    expect(text).toContain('placed 2 times');
+    expect(text).not.toContain('Trash');
+    [...document.querySelectorAll<HTMLButtonElement>('.ask-buttons button')].find((b) => b.textContent === 'Cancel')!.click();
+    await asked;
   });
 });
 
@@ -208,7 +253,7 @@ describe('Import SI', () => {
 });
 
 describe('the X-ray structure page', () => {
-  async function xrayPage(readOnly: boolean): Promise<{ p: SiProject; s: SiSection; page: SiXrayPage; flashed: string[]; picked: string[] }> {
+  async function xrayPage(readOnly: boolean): Promise<{ p: SiProject; s: SiSection; page: SiXrayPage; flashed: string[]; picked: string[]; redraws: () => number }> {
     const { p } = await openProject();
     const s = await p.addSection('xray', 'X-ray');
     // two carbon atoms 1.54 Å apart (the C–C single bond of ethane: CRC Handbook of Chemistry and
@@ -219,13 +264,14 @@ describe('the X-ray structure page', () => {
     p.readOnly = readOnly;
     document.body.innerHTML = '';
     const flashed: string[] = [], picked: string[] = [];
+    let redrawn = 0;
     const page = new SiXrayPage({
       project: p, section: s, flash: (m) => { flashed.push(m); }, pickFiles: async (l) => { picked.push(l); return []; }, label: (r) => r, mentionable: () => [],
-      compounds: () => [{ id: C0, label: '1' }], idOf: () => '1', redraw: () => {}, copyRich: async () => {},
+      compounds: () => [{ id: C0, label: '1' }], idOf: () => '1', redraw: () => { redrawn++; }, copyRich: async () => {},
     });
     document.body.append(page.el);
     await vi.waitFor(() => expect(page.el.querySelector('input[aria-label="CCDC deposition number"]')).toBeTruthy(), { timeout: 3000 });
-    return { p, s, page, flashed, picked };
+    return { p, s, page, flashed, picked, redraws: () => redrawn };
   }
 
   it('changes nothing in a project open read-only', async () => {
@@ -249,5 +295,42 @@ describe('the X-ray structure page', () => {
     await tick(20);
     expect(flashed.some((m) => m.includes('could not be saved'))).toBe(true);
     expect(s.data.compound ?? '').toBe('');
+  });
+
+  it('draws the page again when a change of a control that doesn’t redraw is refused or put back', async () => {
+    // (read-only: the Print the Table checkbox shows the table as still printed)
+    const ro = await xrayPage(true);
+    const print = [...ro.page.el.querySelectorAll<HTMLLabelElement>('label')].find((l) => l.textContent === 'Print the table')!.querySelector('input')!;
+    const before = ro.redraws();
+    print.checked = false;
+    print.dispatchEvent(new Event('change'));
+    await tick(20);
+    expect(ro.s.data.table).not.toBe(false);
+    expect(ro.redraws()).toBeGreaterThan(before);
+    // (a failed save of a typed table value)
+    const { p, s, page, redraws } = await xrayPage(false);
+    vi.spyOn(p, 'saveSection').mockRejectedValue(new Error('the disk is full'));
+    const value = page.el.querySelector<HTMLInputElement>('input[aria-label="CCDC deposition number"]')!;
+    const at = redraws();
+    value.value = '1234567';
+    value.dispatchEvent(new Event('change'));
+    await tick(20);
+    expect(JSON.stringify(s.data.table_values ?? {})).not.toContain('1234567');
+    expect(redraws()).toBeGreaterThan(at);
+  });
+
+  it('keeps a later change to the same setting when an earlier save of it fails', async () => {
+    const { p, s, page } = await xrayPage(false);
+    const real = p.saveSection.bind(p);
+    vi.spyOn(p, 'saveSection')
+      .mockImplementationOnce(() => new Promise((_, no) => setTimeout(() => no(new Error('the disk is full')), 30)))
+      .mockImplementation(real);
+    const [a, b] = [...page.el.querySelectorAll<HTMLInputElement>('.si-xray-value')];
+    a.value = 'first';
+    a.dispatchEvent(new Event('change'));
+    b.value = 'second';
+    b.dispatchEvent(new Event('change'));
+    await tick(60);
+    expect(Object.values(s.data.table_values as Json)).toContain('second');
   });
 });

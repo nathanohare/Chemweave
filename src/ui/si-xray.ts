@@ -69,10 +69,15 @@ export class SiXrayPage {
   private get s(): SiSection { return this.host.section; }
   private get data(): Json { return this.s.data; }
 
-  /** Save a change to the section; false when it could not be (said to the person). */
-  private async save(change: Json, redraw = false): Promise<boolean> {
+  /**
+   * Save a change to the section; false when it could not be (said to the person). The page is
+   * drawn again after it when `redraw` is true, and after a change refused or put back unless it is
+   * 'kept' (a caption box, which keeps its typing to try again), so no control shows a value that
+   * isn't saved.
+   */
+  private async save(change: Json, redraw: boolean | 'kept' = false): Promise<boolean> {
     // (nothing is changed in a project open read-only, not even the section as it is held here)
-    if (this.readOnly()) { if (redraw) this.host.redraw(); return false; }
+    if (this.readOnly()) { if (redraw !== 'kept') this.host.redraw(); return false; }
     const data = this.data;
     const before = Object.fromEntries(Object.keys(change).map((k) => [k, Object.hasOwn(data, k) ? data[k] : undefined]));
     const set = (to: Json): void => { for (const [k, v] of Object.entries(to)) { if (v === undefined) delete data[k]; else data[k] = v; } };
@@ -82,11 +87,12 @@ export class SiXrayPage {
     let ok = true;
     try { await (this.host.change ? this.host.change(write) : write()); } catch (e) {
       ok = false;
-      // (as it was, so the page shows what is saved)
-      set(before);
+      // (as it was, so the page shows what is saved; a key changed again since, by a later change
+      // still being saved, keeps that one)
+      set(Object.fromEntries(Object.entries(before).filter(([k]) => data[k] === change[k])));
       this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
     }
-    if (redraw) this.host.redraw();
+    if (redraw === true || (!ok && redraw !== 'kept')) this.host.redraw();
     return ok;
   }
 
@@ -175,7 +181,7 @@ export class SiXrayPage {
       auto.checked = !typed;
       capBox.replaceChildren();
       if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText()))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
       this.boxes.push(box);
       capBox.append(box.el);
     };
@@ -232,7 +238,7 @@ export class SiXrayPage {
       tcapAuto.checked = !typed;
       tcapBox.replaceChildren();
       if (!typed) { tcapBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(tAutoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }, 'kept').then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
       this.boxes.push(box);
       tcapBox.append(box.el);
     };

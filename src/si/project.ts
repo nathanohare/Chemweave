@@ -491,9 +491,10 @@ export class SiProject {
     }
     const refs = await this.readJson(REFERENCES_FILE);
     if (!refs.ok) this.warnings.push(`${REFERENCES_FILE} ${refs.why}; the reference list is shown empty and is not saved over.`);
-    // (a file that holds something other than a list, one reference on its own, is kept as it is too:
-    // adding a reference would otherwise write a list over it)
-    const notList = refs.ok && refs.data !== undefined && refs.data !== null && !Array.isArray(refs.data);
+    // (a file that holds something other than a list of references, one reference on its own, null
+    // or a list with an entry that isn't one, is kept as it is too: adding a reference would
+    // otherwise write a list over it, or one without those entries)
+    const notList = refs.ok && refs.data !== undefined && !(Array.isArray(refs.data) && refs.data.every(isObj));
     if (notList) this.warnings.push(`${REFERENCES_FILE} is not a list of references; the reference list is shown empty and is not saved over.`);
     this.references = refs.ok && Array.isArray(refs.data) ? refs.data.filter(isObj) : [];
     this.refsUnread = !refs.ok || notList;
@@ -1539,6 +1540,12 @@ export class SiProject {
     await this.moveToTrash([path], 'gp', str(gp.name) || 'General procedure', { section_id: s.id, section_name: s.name, gp: cloneJson(gp), index: list.indexOf(gp) });
     list.splice(list.indexOf(gp), 1);
     await this.saveSection(s);
+  }
+
+  /** How many paragraphs of a Custom section's text place a figure or table (two or more for a paragraph copied). */
+  async textObjectUses(s: SiSection, kind: 'figure' | 'table', id: string): Promise<number> {
+    const mark = `!${kind}{${id}}`;
+    return (await this.readSectionText(s)).split('\n').filter((l) => l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark)).length;
   }
 
   /**
