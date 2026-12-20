@@ -37,10 +37,15 @@ export function lengthPx(v: string | null): number | null {
  * ("=SUM(A1:B3,Sheet2!$C$1)"): references out of their brackets, ; between arguments.
  */
 export function excelFromOpenFormula(f: string, renamed?: ReadonlyMap<string, string>): string {
+  // (msoxl: is Excel's own formula, already written as Excel writes it: , between arguments and ; between an array's rows)
+  const excel = /^msoxl:/i.test(f);
   let text = f.replace(/^(of|oooc|msoxl):/i, '');
   if (!text.startsWith('=')) text = '=' + text;
   let out = '';
-  for (let i = 0; i < text.length; i++) {
+  // (inside an inline array, {1;2|3;4}, OpenFormula's ; is between columns and | between rows: Excel's , and ;)
+  let inArray = false;
+  if (excel) out = text;
+  else for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '"') {
       // text in quotes is copied as it is ("" is a quote inside)
@@ -53,7 +58,10 @@ export function excelFromOpenFormula(f: string, renamed?: ReadonlyMap<string, st
       if (end < 0) { out += text.slice(i); break; }
       out += refFromOpen(text.slice(i + 1, end), renamed);
       i = end;
-    } else if (ch === ';') out += ',';
+    } else if (ch === '{') { inArray = true; out += ch; }
+    else if (ch === '}') { inArray = false; out += ch; }
+    else if (ch === ';') out += ',';
+    else if (ch === '|' && inArray) out += ';';
     else out += ch;
   }
   // functions under another program's name, and names LibreOffice gives Excel's newer ones
@@ -346,6 +354,29 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         for (const x of longRuns) if (at >= x.c && at < x.c + x.n) return x.style;
         return undefined;
       };
+      // the columns at which the columns' default look changes, found once for the sheet (in order):
+      // where a run of cells with no style of their own takes another column's look
+      const styleBreaks: number[] = [];
+      {
+        // (by the style each names: none named, and no column listed, are the same)
+        let was = colStyleAt(0) ?? '';
+        for (let k = 1; k < c;) {
+          const long = colStyle[k] === undefined ? longRuns.find((x) => k >= x.c && k < x.c + x.n) : undefined;
+          const now = colStyleAt(k) ?? '';
+          if (now !== was) { styleBreaks.push(k); was = now; }
+          // (a long run has one look all along: past it in one step)
+          k = long ? long.c + long.n : k + 1;
+        }
+        // (past the columns listed, none)
+        if (c > 0 && was !== '') styleBreaks.push(c);
+      }
+      const colStyleBreaks = (at: number, n: number): number[] => {
+        let lo = 0, hi = styleBreaks.length;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (styleBreaks[m] <= at) lo = m + 1; else hi = m; }
+        const out: number[] = [];
+        for (let i = lo; i < styleBreaks.length && styleBreaks[i] < at + n; i++) out.push(styleBreaks[i]);
+        return out;
+      };
       // the last column holding something or a look of its own
       let lastUsed = -1;
       const merges: Range[] = [];
@@ -356,18 +387,25 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const cells = kids(row).filter((k) => k.localName === 'table-cell' || k.localName === 'covered-table-cell');
         // each cell read once for all the row's copies: its columns, what it holds and its look
         let col = 0;
-        const read = cells.map((cell) => {
-          const at = col;
-          const cn = Math.min(repeats(tAttr(cell, 'number-columns-repeated')), MAX_COLS - col);
-          col += cn;
+        const read = cells.flatMap((cell) => {
+          const from = col;
+          const all = Math.min(repeats(tAttr(cell, 'number-columns-repeated')), MAX_COLS - col);
+          col += all;
           // (an empty string with no look holds nothing: it neither uses the repeat budget nor counts as a value)
           const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed);
-          const style = styles.cells.get(tAttr(cell, 'style-name') ?? colStyleAt(at) ?? '');
-          const shown = style && Object.keys(style).length ? style : undefined;
-          // (one with a look of its own is kept as before, so its look isn't lost on a long run)
-          const input = got && got.text === '' && !got.numFmt && !shown ? undefined : got;
-          if (input !== undefined || (shown && cn <= 256)) lastUsed = Math.max(lastUsed, at + cn - 1);
-          return { cell, at, cn, input, shown };
+          const own = tAttr(cell, 'style-name');
+          // (a repeated cell with no style of its own takes each column's look: split where that changes)
+          const starts = [from, ...(own === null && all > 1 ? colStyleBreaks(from, all) : [])];
+          return starts.map((at, j) => {
+            const cn = (starts[j + 1] ?? from + all) - at;
+            const style = styles.cells.get(own ?? colStyleAt(at) ?? '');
+            const shown = style && Object.keys(style).length ? style : undefined;
+            // (one with a look of its own is kept as before, so its look isn't lost on a long run)
+            const input = got && got.text === '' && !got.numFmt && !shown ? undefined : got;
+            if (input !== undefined || (shown && cn <= 256)) lastUsed = Math.max(lastUsed, at + cn - 1);
+            // (`first`: the piece the cell starts with, which alone holds its merge)
+            return { cell, at, cn, input, shown, first: j === 0 };
+          });
         });
         const h = styles.rowHeights.get(tAttr(row, 'style-name') ?? '');
         const hidden = tAttr(row, 'visibility') === 'collapse';
@@ -446,10 +484,15 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         }
         s.loadRepeatedRows(r, copies, full);
         s.loadRepeatedRows(r, lookCopies, lookOnly);
-        for (const { cell, at } of read) {
+        for (const { cell, at, first } of read) {
+          if (!first) continue;
           // (whole numbers of at least 1, kept inside the sheet: a damaged span can't reach past its edge; review of PR #1085)
           const cs = Math.min(repeats(tAttr(cell, 'number-columns-spanned')), MAX_COLS - at), rs = Math.min(repeats(tAttr(cell, 'number-rows-spanned')), MAX_ROWS - r);
-          if (cell.localName === 'table-cell' && (cs > 1 || rs > 1)) merges.push({ r1: r, c1: at, r2: r + rs - 1, c2: at + cs - 1 });
+          if (cell.localName !== 'table-cell' || (cs <= 1 && rs <= 1)) continue;
+          // (a merge across the columns of a repeated row is in each copy of the row, as many as are read;
+          // one down the rows only in the first, as the rows below it are covered)
+          const times = rs === 1 ? Math.max(1, holds ? copies : Math.min(rn, 1000)) : 1;
+          for (let k = 0; k < times; k++) merges.push({ r1: r + k, c1: at, r2: r + k + rs - 1, c2: at + cs - 1 });
         }
         r += rn;
       }

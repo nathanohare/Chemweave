@@ -209,7 +209,8 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
   const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [];
-  const catNumbers = s.x && d ? d.cats.every((t) => t === '' || Number.isFinite(Number(t))) : false;
+  // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache)
+  const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || Number.isFinite(xs[j])) : false;
   // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
   const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, d.cats, d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs) : strRef(s.x, d?.cats ?? [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
@@ -411,7 +412,8 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
       if (s.name.startsWith('=')) s.nameText = true;
     }
     const sp = kid(e, 'spPr');
-    const col = colourIn(sp && kids(sp).find((x) => x.localName === 'solidFill') ? sp : null);
+    // (the fill's own colour, not a line's beside it)
+    const col = colourIn(kid(sp, 'solidFill'));
     if (col) s.color = col;
     if (kid(e, 'dataLabels', 'visibility')?.getAttribute('value') === '1') s.labels = true;
     const lp = kid(e, 'layoutPr');
@@ -625,7 +627,8 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   const sp = kid(ser, 'spPr');
   const ln = kid(sp, 'ln');
   const lineColour = colourIn(ln);
-  const fillColour = colourIn(sp && kids(sp).find((e) => e.localName === 'solidFill') ? sp : null);
+  // (the fill's own colour: a theme fill with a line of a set colour is not that line's colour)
+  const fillColour = colourIn(kid(sp, 'solidFill'));
   if (kind === 'scatter' || kind === 'line' || (kind === 'radar' && !fillColour)) {
     const noLine = !!kid(ln, 'noFill');
     // a scatter series with no line of its own has the chart's: lines between the markers but in
@@ -793,7 +796,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const pos = val(legendEl, 'legendPos');
   const chartSp = kid(root, 'spPr');
   const bgNone = !!kid(chartSp, 'noFill');
-  const bg = colourIn(chartSp && kids(chartSp).find((e) => e.localName === 'solidFill') ? chartSp : null);
+  const bg = colourIn(kid(chartSp, 'solidFill'));
   // the chart's own text size (chartSpace/txPr), not an axis title's or the legend's
   const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
   const chart: Chart = {
