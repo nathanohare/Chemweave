@@ -6,7 +6,7 @@
 // project.json, and packing leaves out hidden files (but those the file was opened with), Office's owner files and build/.
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
-import { MemoryFolder, isAppFile } from './folder';
+import { MemoryFolder, isAppFile, isTopFolder } from './folder';
 import { fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 export { windowsSafeName };
@@ -282,7 +282,7 @@ function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8
     const parts = path.split('/');
     // (a hidden file is kept only when the project file it was opened from held it: one made since, such as the lock, is not the person's)
     if (parts.some((x) => x.startsWith('~$') || isAppFile(x)) || (isHidden(path) && !folder.keptHidden.has(path))) continue;
-    if (parts[0] === 'build' || skip.includes(parts[0])) continue;
+    if (isTopFolder(parts[0], 'build') || skip.includes(parts[0])) continue;
     out.push([path, folder.files.get(path)!]);
   }
   return out;

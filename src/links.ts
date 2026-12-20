@@ -56,7 +56,7 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
     const q = /^"(.*)"$/.exec(s);
     if (q) return q[1].trim() ? q[1] : null;
     // (nothing but invisible characters is no file)
-    if (!s.replace(/\p{Cf}/gu, '')) return null;
+    if (!s.replace(/[\p{Cf}\p{DI}]/gu, '')) return null;
     // (the plain spaces typed right before it: a tab or line break before them is no part of a name)
     // (counted back from the name, not found with / *$/, which tries every start in a long run of
     // spaces that ends in a tab)

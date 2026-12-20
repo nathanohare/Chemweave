@@ -38,6 +38,15 @@ export interface SiFolder {
  */
 export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; link?: boolean; appData?: boolean }
 
+/**
+ * Whether a name at the project folder's top is one of its special folders (`build`, `snapshots`),
+ * in any letter case: on a disk that doesn't tell case apart (Windows, macOS as set up out of the
+ * box) a folder stored as Build is the one Chemweave writes build/ into, so it is left out of the
+ * project's copies as build/ is; the same everywhere, so a project packed on one computer holds
+ * what it holds on another.
+ */
+export const isTopFolder = (name: string, folder: 'build' | 'snapshots'): boolean => name.toLowerCase() === folder;
+
 /** Changes that are never held up: the lock itself, and Chemweave's own working files in build/. */
 const unguarded = (rel: string): boolean => /^(\.lock$|build(\/|$))/.test(rel);
 

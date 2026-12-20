@@ -419,8 +419,12 @@ export class JournalFolder implements SiFolder {
   private async wroteNow(path: string, bytes: Uint8Array, write: () => Promise<void>): Promise<void> {
     // (read every time: the step may end while the file is being written, and the next step then needs what the file held)
     // (a file that is there but can't be read: what it held is not known, so the step can't put it back, and must not take it away)
+    // (nor one read as if it weren't there though it is: a link below the project folder, which is
+    // never read through (folder.ts DiskFolder.readBytes); taking it away would lose the link,
+    // and what it held isn't known either)
     let unreadable = false;
-    const before = await this.inner.readBytes(path).catch(async () => { unreadable = await this.inner.exists(path).catch(() => false); return null; });
+    const before = await this.inner.readBytes(path).catch(() => null);
+    if (before === null) unreadable = await this.inner.exists(path).catch(() => false);
     await write();
     const touches = (c: Change): boolean => (c.kind === 'write' ? c.path === path : under(path, c.from) || under(path, c.to));
     const last = this.open ? [...this.open.changes].reverse().find(touches) : undefined;

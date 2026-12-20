@@ -772,7 +772,9 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
             if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) || (cfg!(windows) && crate::windows_device_path(&name)) {
                 continue;
             }
-            if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
+            // (build/ in any letter case: on a disk that doesn't tell case apart a folder stored as
+            // Build is the one Chemweave writes build/ into; as src/si/folder.ts isTopFolder)
+            if rel.is_empty() && (name.eq_ignore_ascii_case("build") || skip.iter().any(|s| s == &name)) {
                 continue;
             }
             let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
@@ -1652,6 +1654,21 @@ mod tests {
             assert_eq!(std::fs::read(unix_root.join("a/_note.txt")).unwrap(), b"lower");
             assert_eq!(unix_renamed.len(), 2);
         }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn leaves_out_the_build_folder_in_any_letter_case() {
+        let base = tmp("pack-build-case");
+        let p = base.join("P");
+        std::fs::create_dir_all(p.join("Build")).unwrap();
+        std::fs::write(p.join("project.json"), br#"{"title":"P"}"#).unwrap();
+        std::fs::write(p.join("Build/undo.json"), "{}").unwrap();
+        let file = base.join("P.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["project.json"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

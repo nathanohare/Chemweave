@@ -61,14 +61,16 @@ export function allowedLink(link: string, allowAnchor = false): boolean {
   // (read as a browser reads an address: spaces and control characters at its ends, and tabs and
   // line breaks anywhere in it, don't count, so " javascript:" or "java\tscript:" is that scheme;
   // and as a link is followed here (links-ui.ts followLink): an invisible format character at its
-  // ends doesn't either, so "\u200bjavascript:" is that scheme too. The end is trimmed by a loop:
+  // ends doesn't either, so "\u200bjavascript:" is that scheme too, nor any other character that
+  // shows as nothing (Unicode's Default_Ignorable_Code_Point: a combining grapheme joiner, a Hangul
+  // filler, a variation selector), which followLink drops too. The end is trimmed by a loop:
   // a regular expression for it would try again from every character of a long run inside.)
   // eslint-disable-next-line no-control-regex
-  const edge = /^[\u0000-\u0020\p{Cc}\p{Cf}]$/u;
+  const edge = /^[\u0000-\u0020\p{Cc}\p{Cf}\p{DI}]$/u;
   let e = link.length;
   while (e > 0 && edge.test(link[e - 1])) e--;
   // eslint-disable-next-line no-control-regex
-  const l = link.slice(0, e).replace(/^[\u0000-\u0020\p{Cc}\p{Cf}]+/u, '').replace(/[\t\n\r]/g, '');
+  const l = link.slice(0, e).replace(/^[\u0000-\u0020\p{Cc}\p{Cf}\p{DI}]+/u, '').replace(/[\t\n\r]/g, '');
   const place = l.startsWith('#');
   return place ? allowAnchor : LINK.test(l) || DRIVE.test(l) || !SCHEME.test(l);
 }

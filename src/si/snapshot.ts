@@ -10,10 +10,11 @@ import { zipSync, type Zippable } from 'fflate';
 import { slugify } from './ids';
 import { SiProjectError, type SiProject } from './project';
 import { besideFolderOf, isSnapshotDocx } from './snapshot-docx';
-import { MemoryFolder, isAppFile, type SiFolder } from './folder';
+import { MemoryFolder, isAppFile, isTopFolder, type SiFolder } from './folder';
 
 export const SNAPSHOTS_DIR = 'snapshots';
-const SKIP_TOP = new Set(['build', SNAPSHOTS_DIR]);
+// (in any letter case: folder.ts isTopFolder)
+const skipTop = (name: string): boolean => isTopFolder(name, 'build') || isTopFolder(name, SNAPSHOTS_DIR);
 const STORED = /\.(pdf|png|jpe?g|gif|zip|docx|xlsx|pptx|7z|gz|mp4|tif?f|webp)$/i;
 const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -51,7 +52,7 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
   const walk = async (rel: string, inHidden: boolean): Promise<void> => {
     for (const e of await p.folder.entries(rel, { hidden: kept === 'all' || kept.size > 0 })) {
       if (count > SNAPSHOT_MAX_FILES) return;
-      if (!rel && (SKIP_TOP.has(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
+      if (!rel && (skipTop(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
       if (e.name.startsWith('.tmp-') || e.link || e.appData) continue;
       const hidden = inHidden || e.name.startsWith('.');
       if (e.name.startsWith('.') && isAppFile(e.name)) continue;
