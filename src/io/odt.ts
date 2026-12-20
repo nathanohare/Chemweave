@@ -84,6 +84,7 @@ const MAX_DEPTH = 64;
 const MAX_FLAT = 4;
 /** Said when styles.xml could not be read. */
 const DAMAGED_STYLES = 'The styles of this file were damaged and were left out; the text was read.';
+const DAMAGED_META = 'A part of this file that holds its properties was damaged and was left out; the text was read.';
 /** Said when lists, sections or text nested deeper than that are read flat. */
 export const NESTED_LIST = `Lists, sections and text nested more than ${MAX_DEPTH} levels deep were read flat: their text is kept, their nesting is not.`;
 
@@ -224,8 +225,11 @@ class OdtReader {
     const hf = this.masterHf(stylesDoc, content, body);
     // the document's title (dc:title in meta.xml, ODF 1.3 Part 3, 4.3.1; saved the same way)
     // (meta.xml is optional: a damaged one, an unclosed comment or an entity, costs the title, not the document)
-    let title: string | undefined;
-    try { title = parse('meta.xml')?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim(); } catch { title = undefined; }
+    // (and is said, as docx-read says a damaged properties part; settings.xml holds only how the program last showed the file, which isn't read)
+    let meta: Document | null = null;
+    try { meta = parse('meta.xml'); } catch { meta = null; }
+    if (!meta && this.part('meta.xml')) this.warnings.add(DAMAGED_META);
+    const title = meta?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
     return { doc: this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
   }
 
@@ -824,6 +828,9 @@ class OdtReader {
       }
       if (n.nodeType !== 1) continue;
       const c = n as Element;
+      // (a drawing's shape in the text other than a frame, draw:custom-shape, draw:rect and the like, ODF 1.3 Part 3, 10.3: its text is
+      // the shape's, not the paragraph's, and is left out with the shape, as between paragraphs; a link round a frame, draw:a, is followed)
+      if (c.namespaceURI === NS.draw && c.localName !== 'frame' && c.localName !== 'a') continue;
       switch (c.localName) {
         case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name'), 'text').text) }, out, link, cell); break;
         case 'a': this.inline(c, look, out, attr(c, 'xlink', 'href') ?? undefined, cell); break;
@@ -1181,6 +1188,8 @@ function bodyText(el: Element, inherited?: string): [string, string | undefined]
     const e = n as Element;
     const name = e.localName;
     if (n !== el && (name === 'note' || name === 'annotation' || name === 'frame' || name === 'deletion')) continue;
+    // (nor a drawing's shape, as inlineIn leaves it out)
+    if (n !== el && e.namespaceURI === NS.draw) continue;
     // (a tab, spaces and a line break, which have no text of their own, as inlineIn reads them)
     if (e.namespaceURI === NS.text) {
       if (name === 'tab') { out.push(['\t', link]); continue; }

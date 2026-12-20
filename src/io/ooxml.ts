@@ -292,6 +292,22 @@ export const PASSWORD_NOTE = 'This file is protected with a password. Open it in
 /** How much of an Excel file's stream is looked at for its FILEPASS record. */
 const BIFF_LOOK = 64 * 1024;
 
+/**
+ * Is this an OpenDocument file of any kind saved with a password, whatever its name says? Its first file, `mimetype`, names
+ * OpenDocument, and its manifest gives encryption data (ODF 1.3 Part 2, 4.8 encryption-data); only the manifest is unpacked.
+ */
+export function odfWithPassword(bytes: Uint8Array): boolean {
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
+  const head = new TextDecoder('latin1').decode(bytes.subarray(30, 120));
+  if (!head.startsWith('mimetypeapplication/vnd.oasis.opendocument.')) return false;
+  try {
+    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked)
+    const files = unzipSync(bytes, { filter: (f) => f.name === 'META-INF/manifest.xml' && zipEntryBytes(f) < 4 * 1024 * 1024 });
+    const m = files['META-INF/manifest.xml'];
+    return !!m && strFromU8(m).includes('encryption-data');
+  } catch { return false; /* a damaged zip: its own reader says so */ }
+}
+
 /** What a file saved with a password to open is, by its markers: a new Office file ('ooxml'), a legacy Word file ('doc') or a legacy Excel file ('xls'); null when it is none. Only the start of the streams that hold the markers is read. */
 export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null {
   if (!isCfb(bytes)) return null;
@@ -299,8 +315,9 @@ export function passwordKind(bytes: Uint8Array): 'ooxml' | 'doc' | 'xls' | null 
     const s = cfbPeek(bytes, { WordDocument: 512, Workbook: BIFF_LOOK, Book: BIFF_LOOK });
     if (s.has('EncryptedPackage')) return 'ooxml';
     // (a Word file's FIB: its magic number, and fEncrypted among the flags at 0x0A; [MS-DOC] 2.5.1)
+    // (Word 6 and Word 95 write the FIB with the magic number 0xA5DC, Word 97 and later 0xA5EC, the flags in the same place)
     const wd = s.get('WordDocument');
-    if (wd && wd.length >= 12 && wd[0] === 0xec && wd[1] === 0xa5 && (wd[0x0b] & 0x01)) return 'doc';
+    if (wd && wd.length >= 12 && (wd[0] === 0xec || wd[0] === 0xdc) && wd[1] === 0xa5 && (wd[0x0b] & 0x01)) return 'doc';
     // (an Excel file's globals begin with a BOF and have a FILEPASS record when encrypted; [MS-XLS] 2.4.117)
     const wb = s.get('Workbook') ?? s.get('Book');
     if (wb && wb.length >= 4 && wb[0] === 0x09 && wb[1] === 0x08) {

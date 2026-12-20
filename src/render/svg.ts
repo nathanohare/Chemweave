@@ -99,7 +99,7 @@ export async function cropPicturesForSvg(items: Item[], pixels: (src: string) =>
  * Each picture is read once, however many pages it is on, and let go after its last cropped copy: a
  * deck of different large photos never holds all their pixels at once.
  */
-export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: string) => Promise<EmfPixels | null>): Promise<number> {
+export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told how many of the pages with cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void): Promise<number> {
   const cropped = (it: Item) => it.kind === 'image' && !!it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0);
   const uses = new Map<string, number>();
   for (const p of pages) for (const it of p.items) if (it.kind === 'image' && cropped(it)) uses.set(it.src, (uses.get(it.src) ?? 0) + 1);
@@ -115,12 +115,17 @@ export async function cropPagesForSvg(pages: { items: Item[] }[], pixels: (src: 
     return got;
   };
   let missed = 0;
+  const total = progress ? pages.filter((p) => p.items.some(cropped)).length : 0;
+  let done = 0;
   for (const p of pages) {
     if (!p.items.some(cropped)) continue;
+    progress?.(done, total);
     const cut = await cropPicturesForSvg(p.items, pixelsOnce);
     p.items = cut.items;
     missed += cut.missed;
+    done++;
   }
+  if (total) progress?.(total, total);
   return missed;
 }
 

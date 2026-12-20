@@ -387,6 +387,41 @@ class DocxWriter {
    * begins at a level further in (Word keeps counting such a level on from the list before).
    */
   private numberedList(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
+    let got = this.pickNumbered(p, info, before, cur);
+    if (p.list !== 'number' || p.cont) return got;
+    const level = Math.max(0, Math.min(8, p.level ?? 0));
+    // (a level further in that Word would go on counting from earlier items of the list, past deeper ones, where ListCounter counts it
+    // afresh, a. bullet i. then a. again: a list that starts the level again, as for the item after a bullet; worked out as Word counts)
+    if (level > 0 && got > 0 && info?.n !== undefined && got === cur && this.ownNext(got, level, false) !== info.n) got = this.newList(`n${p.scheme ?? ''}`, info.n, level);
+    if (got > 0) this.ownNext(got, level, true);
+    return got;
+  }
+
+  /** Word's counts of the lists made here, by their levels (abstractNum): each level's last number, and a list's own start for a level not yet counted in it. */
+  private ownCounts = new Map<number, { c: (number | undefined)[]; pend: (number | undefined)[] }>();
+  private ownUsed = new Set<number>();
+  /**
+   * The number Word gives the next item of list `num` (made here) at `level`, as wordNext counts a kept list's: lists on the same levels count on
+   * from each other, a list's start override (w:startOverride) taking effect at its first item, and an item starting the levels further in again
+   * (w:lvlRestart's default); `commit` counts the item.
+   */
+  private ownNext(num: number, level: number, commit: boolean): number {
+    const n = this.nums[num - 1];
+    if (!n || n.kept !== undefined) return NaN;
+    const was = this.ownCounts.get(n.abs) ?? { c: [], pend: [] };
+    const st = commit ? was : { c: [...was.c], pend: [...was.pend] };
+    if (commit) this.ownCounts.set(n.abs, st);
+    if (!this.ownUsed.has(num)) {
+      if (n.restart) for (let i = 0; i < 9; i++) st.pend[i] = n.at?.level === i ? n.at.value : 1;
+      else if (n.at) st.pend[n.at.level] = n.at.value;
+      if (commit) this.ownUsed.add(num);
+    }
+    if (st.pend[level] !== undefined) { st.c[level] = st.pend[level]; st.pend[level] = undefined; } else st.c[level] = st.c[level] === undefined ? 1 : st.c[level]! + 1;
+    for (let m = level + 1; m < 9; m++) st.c[m] = undefined;
+    return st.c[level]!;
+  }
+
+  private pickNumbered(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
     if (p.list !== 'number') return cur;
     const key = `n${p.scheme ?? ''}`;
     const level = Math.max(0, Math.min(8, p.level ?? 0));
@@ -2883,11 +2918,18 @@ function tableRun(r: TextRun, font: string, size: number, para?: readonly TextRu
   const parts: string[] = [fontsXml(r.font ?? font)];
   if (r.bold) parts.push('<w:b/><w:bCs/>');
   if (r.italic) parts.push('<w:i/><w:iCs/>');
+  // (capitals and the colour behind the text too, which a cell Word changed comes back with: its runs are read as Word has them;
+  // in CT_RPr's order, ECMA-376 Part 1, 17.3.2.28)
+  if (r.allCaps) parts.push('<w:caps/>');
+  if (r.smallCaps) parts.push('<w:smallCaps/>');
   if (r.strike) parts.push(strikeXml(r));
   if (r.color) parts.push(`<w:color w:val="${hex6(r.color)}"/>`);
   const s = r.size ?? size;
   parts.push(`<w:sz w:val="${half(s)}"/><w:szCs w:val="${half(s)}"/>`);
+  const hl = r.highlight ? highlightName(r.highlight) : null;
+  if (hl) parts.push(`<w:highlight w:val="${hl}"/>`);
   if (r.underline) parts.push(underlineXml(r));
+  if (r.highlight && !hl) parts.push(`<w:shd w:val="clear" w:color="auto" w:fill="${hex6(r.highlight)}"/>`);
   if (r.formula && !r.sub && !r.sup) {
     return rt.formulaPartsIn(para, r).map((p) => run(`<w:rStyle w:val="${FORMULA_STYLE}"/>${parts.join('')}${p.pos !== 'base' ? `<w:vertAlign w:val="${p.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}`, p.text)).join('');
   }

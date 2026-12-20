@@ -6180,6 +6180,24 @@ function sdProgress(done: number, total: number): void {
   flash(note, done === total ? 3000 : 20000);
   sdNote = done === total ? '' : $('#flash').textContent ?? '';
 }
+/** The progress note printCutProgress last showed, while cropped pictures are cut for a printout ('' when none). */
+let printCutNote = '';
+/**
+ * Says how far cutting a printout's cropped pictures down to the part shown has got (File ▸ Print: each is read, cut and made a
+ * picture again before the print window opens), once there are more than a few; the note is taken down when they are done.
+ */
+function printCutProgress(done: number, total: number): void {
+  if (total < 4) return;
+  if (done >= total) { endPrintCutProgress(); return; }
+  flash(`Getting cropped pictures ready to print: ${done + 1} of ${total}…`, 20000);
+  printCutNote = $('#flash').textContent ?? '';
+}
+/** Takes down printCutProgress's note if it is still showing (a later message is left alone). */
+function endPrintCutProgress(): void {
+  const el = $('#flash');
+  if (printCutNote && el.textContent === printCutNote) { el.classList.remove('show'); clearTimeout(flashTimer); }
+  printCutNote = '';
+}
 /** Takes down a "Laying out 3-D structures: N of M…" note still showing when reading stopped
  * early (a failure), so it doesn't stay up for its 20 s; a later message is left alone. */
 function endSdProgress(): void {
@@ -10674,7 +10692,7 @@ async function printNow(): Promise<void> {
     Object.assign(printChoices, v);
     // (cropped pictures cut down to the part shown, as below for the other modes)
     const how = { selection: v.sheet === 'sel', ignoreArea: v.sheet === 'used' };
-    const cut = await sheetMode.printedObjects(how, (src) => imagePixels(src));
+    const cut = await sheetMode.printedObjects(how, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
     if (focusTab() !== tab) return;
     // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
     if (sheetMode.view.sheet !== cut.sheet) { flash('Nothing was printed: the sheet changed while its pictures were made ready. Print again.', 8000); return; }
@@ -10689,7 +10707,7 @@ async function printNow(): Promise<void> {
   let missed = 0;
   const cut = async (lists: Item[][]): Promise<Item[][]> => {
     const pages = lists.map((items) => ({ items }));
-    missed += await cropPagesForSvg(pages, (src) => imagePixels(src));
+    missed += await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
     return pages.map((p) => p.items);
   };
   const print = (what: { pages: string[]; w: number; h: number }) => {
@@ -10704,7 +10722,7 @@ async function printNow(): Promise<void> {
     if (figures.takeLoadingSeen()) docMode?.fontsChanged();
     const pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
     if (!pages.length) return;
-    missed += await cropPagesForSvg(pages, (src) => imagePixels(src));
+    missed += await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
     print({ pages: pages.map(pageSvgOf), w: pages[0].w, h: pages[0].h });
     return;
   }

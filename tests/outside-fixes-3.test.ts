@@ -261,7 +261,7 @@ const shapeDrawing = (wsp: string) => `<w:p><w:r><w:drawing><wp:anchor distT="0"
   + `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">${wsp}</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>`;
 const textboxes = (d: DocText) => Object.values(d.objects).filter((o): o is Extract<DocObject, { kind: 'textbox' }> => o.kind === 'textbox');
 const SHAPES_NOTE = 'SmartArt and drawn shapes were left out.';
-const FILLS_NOTE = 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled or white.';
+const FILLS_NOTE = 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled.';
 const PATHS_NOTE = 'Some Word shapes have more detail than can be kept here, so part of their outline was left out.';
 
 describe('DOCX reader ▸ a closed Word freeform past the point limit is cut but stays closed and filled', () => {
@@ -284,7 +284,7 @@ describe('DOCX reader ▸ a closed Word freeform past the point limit is cut but
   }, 30_000);
 });
 
-describe('DOCX reader ▸ a kept Word shape whose fill cannot be read is said to come in unfilled or white', () => {
+describe('DOCX reader ▸ a kept Word shape whose fill cannot be read is said to come in unfilled', () => {
   // (ECMA-376 Part 1, 20.1.4.2.10 fillRef: index 1001 and up is the theme's background fills, not read here; 20.1.8.47 pattFill)
   const style = (fill: number) => `<wps:style><a:lnRef idx="0"><a:srgbClr val="112233"/></a:lnRef><a:fillRef idx="${fill}"><a:srgbClr val="4472C4"/></a:fillRef><a:effectRef idx="0"><a:srgbClr val="000000"/></a:effectRef><a:fontRef idx="minor"/></wps:style>`;
   const shape = (words: string, props: string, sty: string) => `<wps:wsp><wps:cNvPr id="5" name="Shape 5"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 100, 40)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${props}</wps:spPr>${sty}`
@@ -301,9 +301,10 @@ describe('DOCX reader ▸ a kept Word shape whose fill cannot be read is said to
       const { warnings } = await readDocx(wordFile(shapeDrawing(shape(words, patt, ''))));
       expect(warnings).toContain(FILLS_NOTE);
     });
-    it(`${name}: its own solid fill with no color it can read comes in white, and is said`, async () => {
+    it(`${name}: its own solid fill with no color it can read comes in unfilled, and is said`, async () => {
+      // (no fill, rather than white over what is behind it)
       const { doc, warnings } = await readDocx(wordFile(shapeDrawing(shape(words, '<a:solidFill><a:schemeClr val="nonsense"/></a:solidFill>', ''))));
-      expect(textboxes(doc)[0].fill).toBe('#ffffff');
+      expect(textboxes(doc)[0].fill).toBeUndefined();
       expect(warnings).toContain(FILLS_NOTE);
     });
     it(`${name}: the group's fill (a:grpFill) is not read, and is said`, async () => {
@@ -564,7 +565,8 @@ describe('Document mode ▸ a hidden caption number is not an invisible characte
     dm.copy({ clipboardData: { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? '' }, preventDefault() {} } as never, false);
     expect(data.get('text/plain')).toBe('Figure . Scheme');
     expect(data.get('text/html')).not.toContain('\u200b');
-  });
+    // (the first test here loads the document mode, which takes more than 5 seconds on a busy machine)
+  }, 30_000);
   it('the Cross-reference list names a hidden caption by its number', async () => {
     const asked: { title: string; fields: { options?: { label: string }[] }[] }[] = [];
     const ui = await import('../src/ui/ask');

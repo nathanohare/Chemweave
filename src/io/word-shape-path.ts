@@ -10,7 +10,7 @@ import { kid, kids, MAX_COORD } from './ooxml';
 /** One path: its Bézier points (the start, then two handles and a point for each segment), whether it is closed, and whether it may be filled. */
 export interface WordPath { pts: Vec[]; closed: boolean; filled: boolean }
 
-/** A shape's paths; `cut`: it had more paths or points than are read, so the first ones are kept and the rest left out. */
+/** A shape's paths; `cut`: it had more paths or points than are read, so a path was thinned (less detail) or the first ones are kept and the rest left out. */
 export type WordPaths = WordPath[] & { cut?: boolean };
 
 /** The lines and connectors Word draws with no fill (ECMA-376 Part 1, 20.1.10.56 ST_ShapeType). */
@@ -71,7 +71,7 @@ function num(v: string | null): number | null {
   return Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : null;
 }
 
-/** The most Bézier points one shape's paths are read to: past it the paths that fit are kept and the rest left out (`cut`), so a hostile file can't fill memory. */
+/** The most Bézier points one shape's paths are read to, so a hostile file can't fill memory: a path past it is thinned while there is room, and once there is little, the paths that fit are kept and the rest left out (`cut` either way). */
 export const MAX_PATH_POINTS = 100000;
 
 /** The most paths one shape is read to (each becomes a figure of its own): past it the first ones are kept. */
@@ -90,6 +90,8 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
   const out: WordPaths = [];
   // (set once a path or point past the limits is met: what was read before it is kept, with the rest left out)
   let cutOff = false;
+  // (set once a path past the limit is thinned: its whole outline kept with less detail, said as a cut is)
+  let thinned = false;
   // (the points of the paths done, for MAX_PATH_POINTS)
   let total = 0;
   for (const path of kids(kid(geom, 'pathLst'), 'path')) {
@@ -181,15 +183,37 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         c.closed = true;
         done();
       }
-      // (a path that is itself past the limit: cut there, and no more is read of it)
-      if (total + ((cur as WordPath | null)?.pts.length ?? 0) > MAX_PATH_POINTS) done(true);
+      // (a path that is itself past the limit: thinned, each other segment's end kept and joined by straight edges, so its whole outline, and
+      // a fill's true shape, are kept with less detail, said as a cut is; with little room left, cut there, and no more read of it)
+      const now = cur as WordPath | null;
+      if (now && total + now.pts.length > MAX_PATH_POINTS) {
+        if (MAX_PATH_POINTS - total >= MIN_THIN_ROOM) { thin(now.pts); thinned = true; } else done(true);
+      }
     }
     done();
     if (cutOff) break;
   }
-  if (cutOff) out.cut = true;
+  if (cutOff || thinned) out.cut = true;
   // (nothing left after a cut is no shape to draw, and said so by the caller, rather than not read)
   return out.length || cutOff ? out : null;
+}
+
+/** The least room, in points, left under MAX_PATH_POINTS for a path past it to be thinned (customPaths) rather than cut. */
+const MIN_THIN_ROOM = 1000;
+
+/**
+ * A path's points (a start, then three to each segment) with every other segment's end kept, the last always, each joined to the one
+ * before by a straight edge: about half as many points, the outline's whole run kept. In place.
+ */
+function thin(pts: Vec[]): void {
+  const segs = Math.floor((pts.length - 1) / 3);
+  const ends: Vec[] = [];
+  for (let j = 1; j < segs; j += 2) ends.push(pts[3 * j + 3]);
+  if (segs > 0 && segs % 2 === 1) ends.push(pts[3 * segs]);
+  const start = pts[0];
+  pts.length = 1;
+  pts[0] = start;
+  for (const e of ends) lineTo(pts, e);
 }
 
 /**

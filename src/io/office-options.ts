@@ -7,6 +7,9 @@
 import type { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { recordPicture, pictureSvg, pictureEmfWithPictures, type Picture } from '../render/picture';
+import { cropPicturesForSvg } from '../render/svg';
+import { imagePixels } from '../render/images';
+import type { EmfPixels } from '../render/emf';
 import type { TextMeasure } from '../render/renderer';
 import { fxDrawingReady } from '../render/fx-ready';
 import { FIGURE_MARGIN } from '../document/figures';
@@ -50,8 +53,24 @@ export interface OfficePictureDeps {
   pictureToPng?: DocxDeps['pictureToPng'];
   cropPicture?: DocxDeps['cropPicture'];
   effectsPicture?: DocxDeps['effectsPicture'];
+  /** A picture's pixels, for cutting cropped pictures down to the part shown (the app's canvas when left out). */
+  pixels?(src: string): Promise<EmfPixels | null>;
   /** Structures as ChemDraw objects (Settings ▸ General ▸ Structures in Office Files), read when saving. */
   chemdraw(): boolean;
+}
+
+/**
+ * The SVG Office shows of a picture, its cropped pictures cut down to the part shown (as Print and
+ * Export to PDF do), so the cut-away part isn't in the file under a clip for anyone to uncrop. When a
+ * cropped picture can't be read or cut, the SVG keeps it whole under its clip, as before, rather than
+ * leave it out. (The drawing a ChemDraw object or a slide keeps for editing stays whole: it is the
+ * editable copy, as a .cdxml save keeps it.)
+ */
+async function shownSvg(pic: Picture, deps: OfficePictureDeps): Promise<string> {
+  const cropped = pic.items.some((it) => it.kind === 'image' && !!it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0));
+  if (!cropped) return pictureSvg(pic);
+  const cut = await cropPicturesForSvg(pic.items, deps.pixels ?? imagePixels).catch(() => null);
+  return pictureSvg(cut && !cut.missed ? { ...pic, items: cut.items } : pic);
 }
 
 /** How slides are saved for PowerPoint: structures as pictures (PNG and SVG) or ChemDraw objects, the bundled fonts inside. */
@@ -64,7 +83,7 @@ export function pptxOptionsWith(deps: OfficePictureDeps): PptxOptions {
       if (!pic) return null;
       const png = await deps.png(d, pic, PPTX_FALLBACK_DPI);
       // (a ChemDraw object keeps an EMF of it, as ChemDraw does, to show until it is opened)
-      return { svg: pictureSvg(pic), png, box: pic.box, ...(want?.emf || deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
+      return { svg: await shownSvg(pic, deps), png, box: pic.box, ...(want?.emf || deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
     },
     svgToPng: deps.svgToPng,
     ...(deps.bakePicture ? { bakePicture: deps.bakePicture } : {}),
@@ -89,7 +108,7 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
       const pic = fb ? { items: drawn?.items ?? [], box: drawn ? { x1: Math.min(fb.x1, drawn.box.x1), y1: Math.min(fb.y1, drawn.box.y1), x2: Math.max(fb.x2, drawn.box.x2), y2: Math.max(fb.y2, drawn.box.y2) } : fb } : drawn;
       if (!pic) return null;
       const png = await deps.png(d, pic, DOCX_DPI);
-      return { png, svg: pictureSvg(pic), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1, x: pic.box.x1, y: pic.box.y1, ...(deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
+      return { png, svg: await shownSvg(pic, deps), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1, x: pic.box.x1, y: pic.box.y1, ...(deps.chemdraw() ? { emf: await pictureEmfWithPictures(pic) } : {}) };
     },
     svgToPng: deps.svgToPng,
     ...(deps.pictureToPng ? { pictureToPng: deps.pictureToPng } : {}),

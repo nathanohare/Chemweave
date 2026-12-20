@@ -249,7 +249,8 @@ describe('wordShapePaths: a shape with more paths than are read', () => {
     expect(got?.cut).toBe(true);
   });
   const hugePath = '<a:moveTo><a:pt x="0" y="0"/></a:moveTo>' + Array.from({ length: 40000 }, (_, i) => `<a:lnTo><a:pt x="${i % 100}" y="${(i * 7) % 100}"/></a:lnTo>`).join('') + '<a:close/>';
-  it('keeps a single path with more points than are read, cut after a whole segment and kept closed', () => {
+  // (a path past the limit is thinned, its whole run kept with less detail, rather than cut short and closed with a chord: coordinators #1399)
+  it('keeps a single path with more points than are read, thinned to its whole run and kept closed', () => {
     const got = wordShapePaths(shape(hugePath), 10, 10, { w: 100, h: 100 });
     expect(got).not.toBeNull();
     expect(got!.length).toBe(1);
@@ -257,13 +258,14 @@ describe('wordShapePaths: a shape with more paths than are read', () => {
     expect(got![0].closed).toBe(true);
     const n = got![0].pts.length;
     expect(n).toBeLessThanOrEqual(MAX_PATH_POINTS);
-    expect(n).toBeGreaterThan(MAX_PATH_POINTS - 3);
     // (a start and three points to each segment: it ends on a segment's end)
     expect((n - 1) % 3).toBe(0);
+    // (the last point before the close, (99, 93) in the path's 100 units, a tenth of that here, is kept)
+    expect(got![0].pts.some((p) => Math.abs(p.x - 9.9) < 1e-9 && Math.abs(p.y - 9.3) < 1e-9)).toBe(true);
   });
-  it('keeps the path that is cut, and leaves the small ones after it out, with the cut said', () => {
+  it('keeps the thinned path and the small ones after it, with the lost detail said', () => {
     const got = wordShapePaths(shape(hugePath + tris(3)), 10, 10, { w: 100, h: 100 });
-    expect(got?.length).toBe(1);
+    expect(got?.length).toBe(4);
     expect(got?.cut).toBe(true);
   });
   it('does not mark a shape within the limits', () => {

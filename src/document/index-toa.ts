@@ -12,6 +12,7 @@ import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from 
 import { fitParas, paraCount } from '../text/paragraphs';
 import type { DocText, NamedStyle } from './document';
 import { notAfter } from '../regex-behind';
+import { innerObjects } from './inner-objects';
 
 /** Word's categories of authorities, numbered from 1 as in its Mark Citation window (Word's own 8 to 16 have no names). */
 export const TOA_CATEGORIES = ['Cases', 'Statutes', 'Other Authorities', 'Rules', 'Treatises', 'Regulations', 'Constitutional Provisions'];
@@ -34,9 +35,49 @@ export interface ListItem {
   paras: number[];
 }
 
-/** Where the marks are: each paragraph's index entries and citations. */
-function marksOf(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
-  return fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+/** The text an index or table of authorities reads its marks from: the body, and the tables in it when its objects are given. */
+export type MarkedText = Pick<DocText, 'runs' | 'paras'> & { objects?: DocText['objects'] };
+
+/**
+ * Where the marks are: each paragraph's index entries and citations, with those on the paragraphs
+ * of the table cells in it (also of a table in a cell), as Word's INDEX and TOA read an XE or TA
+ * field in a cell; a cell's are on the page of the table's paragraph.
+ */
+function marksOf(t: MarkedText): ParaStyle[] {
+  const out = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+  if (!t.objects) return out;
+  const objects = t.objects;
+  const seen = new Set<number>();
+  // (each table once, however deep, and no deeper than the objects go: a damaged file's table that holds itself is met once)
+  const cellMarks = (id: number, into: { xe: IndexMark[]; ta: AuthorityMark[] }) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const o = objects[id];
+    if (o?.kind !== 'table') return;
+    for (const row of o.table.rows) for (const c of row) {
+      for (const ps of c.paras ?? []) { if (ps?.xe) into.xe.push(...ps.xe); if (ps?.ta) into.ta.push(...ps.ta); }
+    }
+    for (const inner of innerObjects(o)) cellMarks(inner, into);
+  };
+  let p = 0;
+  for (const r of t.runs) {
+    if (r.obj !== undefined) {
+      const got = { xe: [] as IndexMark[], ta: [] as AuthorityMark[] };
+      cellMarks(r.obj, got);
+      if (got.xe.length || got.ta.length) {
+        const ps = { ...(out[p] ?? {}) };
+        if (got.xe.length) ps.xe = [...(ps.xe ?? []), ...got.xe];
+        if (got.ta.length) ps.ta = [...(ps.ta ?? []), ...got.ta];
+        out[p] = ps;
+      }
+    } else for (const ch of r.text) if (ch === '\n') p++;
+  }
+  return out;
+}
+
+/** The paragraphs with marks for an index or table of authorities (those holding a table with marked cells included): their pages are the ones listed. */
+export function markedParas(t: MarkedText): number[] {
+  return marksOf(t).flatMap((ps, p) => (ps?.xe || ps?.ta ? [p] : []));
 }
 
 const key = (s: string) => s.trim().toLocaleLowerCase();
@@ -67,7 +108,7 @@ export function indexLetter(text: string): string {
  * pages, and under it its subentries with theirs; a letter heading over each letter's entries
  * when `letters`.
  */
-export function indexItems(t: Pick<DocText, 'runs' | 'paras'>, pageOf: (para: number) => string, letters = false): ListItem[] {
+export function indexItems(t: MarkedText, pageOf: (para: number) => string, letters = false): ListItem[] {
   type Main = { text: string; marks: { para: number; bold?: boolean; italic?: boolean }[]; see?: string; subs: Map<string, Main> };
   const mains = new Map<string, Main>();
   marksOf(t).forEach((ps, para) => {
@@ -99,7 +140,7 @@ export function indexItems(t: Pick<DocText, 'runs' | 'paras'>, pageOf: (para: nu
 /** The citations marked for a table of authorities, each once: its long form (from the mark that gives one) and category, and where it is marked. */
 export interface Authority { short: string; long: string; cat: number; paras: number[] }
 
-export function authorities(t: Pick<DocText, 'runs' | 'paras'>): Authority[] {
+export function authorities(t: MarkedText): Authority[] {
   const got = new Map<string, Authority>();
   marksOf(t).forEach((ps, para) => {
     for (const m of ps.ta ?? []) {
@@ -120,7 +161,7 @@ export function authorities(t: Pick<DocText, 'runs' | 'paras'>): Authority[] {
 export const PASSIM = 5;
 
 /** The table of authorities' lines: each category asked for (all when 0) under its heading, its citations A to Z with their pages. */
-export function toaItems(t: Pick<DocText, 'runs' | 'paras'>, cat: number, pageOf: (para: number) => string, passim = false): ListItem[] {
+export function toaItems(t: MarkedText, cat: number, pageOf: (para: number) => string, passim = false): ListItem[] {
   const all = authorities(t);
   const cats = cat ? [cat] : [...new Set(all.map((a) => a.cat))].sort((a, b) => a - b);
   const out: ListItem[] = [];
