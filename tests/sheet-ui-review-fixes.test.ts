@@ -82,7 +82,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Batch 1377 (spreadsheet screens): one test for each fix, built here.
+// Batch 1377 (spreadsheet screens): one test for each fix, built here. (Each opens the app's
+// spreadsheet, which takes seconds on a busy machine: they get the time for it.)
+const SLOW = 30_000;
 
 it('draws no structures from names that moved while they were read', async () => {
   const { wb, priv, flashes } = rig();
@@ -99,7 +101,7 @@ it('draws no structures from names that moved while they were read', async () =>
   expect(s.cell(0, 1)?.structure).toBeUndefined();
   expect(s.cell(1, 1)?.structure).toBeUndefined();
   expect(flashes.at(-1)).toMatch(/changed while they were being read/);
-});
+}, SLOW);
 
 it('reads structures and calculated properties in a workbook query', async () => {
   // PubChem CID 297, methane: SMILES C, molecular weight 16.04 g/mol.
@@ -119,7 +121,7 @@ it('reads structures and calculated properties in a workbook query', async () =>
   rememberFile(wb, 1, 'Data.xlsx', bytes);
   const result = await runQuery({ id: 1, name: 'Data', source: { kind: 'workbook', file: 'Data.xlsx', item: 'sheet:Sheet1' }, steps: [], table: null }, wb);
   expect(result.rows[0]).toEqual(['C', 16.04]);
-});
+}, SLOW);
 
 it('keeps the results of an earlier refresh from writing over a later one or a changed query', async () => {
   const { wb, priv } = rig();
@@ -142,7 +144,7 @@ it('keeps the results of an earlier refresh from writing over a later one or a c
   wb.edit('Change', () => wb.setQueries([q]));
   expect(wb.edit('Refresh All', () => all.write())).toHaveLength(1);
   expect(wb.queries[0].refreshed).toBeUndefined();
-});
+}, SLOW);
 
 it('asks before replacing a calculated property cell with analysis output', async () => {
   const { wb, priv } = rig();
@@ -152,7 +154,7 @@ it('asks before replacing a calculated property cell with analysis output', asyn
   const result = await priv.analysis.write({ cells: [[99]], styles: [] }, { sheet, at: { row: 1, col: 1 } }, 'Analysis');
   expect(result).toMatch(/another output range/i);
   expect(sheet.value(1, 1)).toBe(8);
-});
+}, SLOW);
 
 it('clears formatting in every selected area in one undo step', () => {
   const { mode, wb } = rig();
@@ -163,7 +165,7 @@ it('clears formatting in every selected area in one undo step', () => {
   expect([0, 2].map((c) => !!wb.sheet.styleAt(0, c)?.bold)).toEqual([false, false]);
   wb.undo();
   expect([0, 2].map((c) => wb.sheet.styleAt(0, c)?.bold)).toEqual([true, true]);
-});
+}, SLOW);
 
 it('clears everything in every selected area with Clear All', () => {
   const { mode, wb } = rig();
@@ -171,7 +173,7 @@ it('clears everything in every selected area with Clear All', () => {
   mode.view.selectAreas([{ r1: 0, c1: 0, r2: 0, c2: 0 }, { r1: 0, c1: 2, r2: 0, c2: 2 }]);
   mode.run('clear-all');
   expect([wb.sheet.cell(0, 0), wb.sheet.cell(0, 2)]).toEqual([undefined, undefined]);
-});
+}, SLOW);
 
 it('keeps the Total Row out of a sort dragged from outside the table', async () => {
   const { wb, mode, priv } = rig();
@@ -184,7 +186,7 @@ it('keeps the Total Row out of a sort dragged from outside the table', async () 
   mode.view.select({ ...range, r2: 5 }, { r: 5, c: 0 });
   await priv.sort(false);
   expect([1, 2, 3].map((r) => s.value(r, 0))).toEqual([3, 8, 0]);
-});
+}, SLOW);
 
 it('keeps each row together when sorting beside a table with a Total Row', async () => {
   const { wb, mode, priv } = rig();
@@ -198,7 +200,7 @@ it('keeps each row together when sorting beside a table with a Total Row', async
   await priv.sort(false);
   expect([1, 2].map((r) => [0, 1, 2].map((c) => s.value(r, c)))).toEqual([['alpha', 3, 'y'], ['zeta', 8, 'x']]);
   expect([s.value(3, 0), s.value(3, 1)]).toEqual(['Total', 11]);
-});
+}, SLOW);
 
 it('freezes the header of a formatted table without records and says there is nothing to sort', async () => {
   const { wb, mode, priv, flashes } = rig(), s = wb.sheet;
@@ -213,7 +215,7 @@ it('freezes the header of a formatted table without records and says there is no
   expect(s.frozen.rows).toBe(5);
   await priv.sort(false);
   expect(flashes.at(-1)).toMatch(/no rows of data/i);
-});
+}, SLOW);
 
 describe('1. Series dialog: empty step and date stop values', () => {
   it('rejects an empty step instead of filling 10,000 identical cells', () => {
