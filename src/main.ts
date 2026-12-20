@@ -415,7 +415,7 @@ import { cappedText, proposalLeftOut, proposalTarget, readsDrawing, TEXT_CAP } f
 import type { AssistantBar } from './ui/assistant-bar';
 import { aiSettingsDialog } from './ui/ai-settings';
 import { freeSpace } from './editor/free-space';
-import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
+import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
@@ -9556,12 +9556,12 @@ async function importPicture(): Promise<void> {
 async function importPastedPicture(): Promise<void> {
   finishTyping();
   const from = focusTab();
-  let got: { bytes: Uint8Array; mime: string } | null = null;
+  let p: Pasted | null = null;
   try {
-    const p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard();
-    if (p.kind === 'picture') got = { bytes: p.bytes, mime: p.mime };
+    p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard();
   } catch { /* nothing readable */ }
-  if (!got) { flash('Copy a picture of a structure first (a screenshot works), then use this again.'); return; }
+  const got = pastedPictureToRead(p);
+  if (typeof got === 'string') { flash(got); return; }
   await readPictures([{ name: 'Pasted picture', ...got }], from);
 }
 

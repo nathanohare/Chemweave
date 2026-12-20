@@ -84,8 +84,41 @@ pub fn ole_close(id: u32) -> Result<(), String> {
 pub fn ole_object_folder() -> Result<String, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let dir = std::env::temp_dir().join("Chemweave objects").join(format!("{stamp:x}"));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
+    private_dir(&dir).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
     Ok(dir.to_string_lossy().into_owned())
+}
+
+/// A folder (and any missing above it) that only this user can open: on Linux and macOS the
+/// system's temporary folder is shared by every user, so the object's file is not left readable
+/// by the others (mode 0700; Windows gives each user a temporary folder of their own).
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)?;
+    // (the object's own folder whatever the umask; one above it made by an earlier version keeps its mode)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod private_dir_tests {
+    #[test]
+    fn object_folder_is_only_this_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = super::ole_object_folder().unwrap();
+        let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        let _ = std::fs::remove_dir(&d);
+    }
 }
 
 /// Whether the object type is registered (Windows); always false elsewhere.

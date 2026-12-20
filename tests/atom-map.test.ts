@@ -382,3 +382,34 @@ describe('mapping steps that split up, and big steps', () => {
     expect(n.unmatched).toBe(0);
   }), 30000);
 });
+
+describe('Map Atoms with a structure redrawn across an equivalency sign', () => {
+  // Propan-1-ol (CH3CH2CH2OH) drawn twice with an equivalency sign between, then oxidised to
+  // propanal (CH3CH2CHO), the textbook primary-alcohol oxidation (Clayden, Organic Chemistry, 2nd
+  // ed., ch. 23): three heavy atoms on each side, so three map numbers.
+  it('gives the redrawn copy the numbers of the one it redraws, not new ones', arial(() => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const left: number[] = [], right: number[] = [], prod: number[] = [];
+    doc.edit('Draw', () => {
+      const chain = (x0: number, dir: number, out: number[], double = false) => {
+        [6, 6, 8].forEach((z, i) => out.push(doc.addAtom(x0 + dir * i * L * 0.87, i % 2 ? -L / 2 : 0, z).id));
+        doc.addBond(out[0], out[1]); doc.addBond(out[1], out[2], double ? 2 : 1);
+      };
+      chain(0, 1, left);
+      doc.addShape({ kind: 'line', x1: 36, y1: -6, x2: 46, y2: -6 } as never);
+      doc.addShape({ kind: 'line', x1: 36, y1: -2, x2: 46, y2: -2 } as never);
+      chain(82, -1, right);
+      doc.addArrow({ tail: { x: 95, y: -5 }, head: { x: 160, y: -5 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as never);
+      chain(175, 1, prod, true);
+    });
+    const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+    expect(m.steps).toBe(1);
+    expect(Math.max(...m.numbers.values())).toBe(3);
+    // the copy before the sign has the same three numbers as the one at the arrow
+    expect(new Set(left.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3]));
+    expect(new Set(right.map((id) => m.numbers.get(id)))).toEqual(new Set([1, 2, 3]));
+    // nothing of the redrawn copy counts as a bond broken
+    expect(m.broken.filter((b) => left.includes(doc.bonds.get(b)!.a))).toEqual([]);
+  }));
+});

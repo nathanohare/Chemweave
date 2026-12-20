@@ -52,8 +52,10 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     const plan = planOf(doc, { arrow, measure: m });
     const k = plan.kinds.indexOf('morph');
     if (k < 0) continue;
-    const start = plan.groups.slice(0, k + 1).flat();
-    const end = plan.groups.slice(k + 1).flat();
+    // (the structures across an equivalency sign from the starting materials or the products are
+    // the same molecules redrawn, not more of them: they take the numbers of the ones they redraw)
+    const start = plan.groups[k] ?? [];
+    const end = plan.groups[k + 1] ?? [];
     if (!start.length || !end.length) continue;
     // (with the atom numbers shown, so a message about a saved pairing names atoms by them)
     const nums = shown ??= atomNumbers(doc);
@@ -107,6 +109,18 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       if (n !== undefined && !out.numbers.has(Number(b))) out.numbers.set(Number(b), n);
     }
     out.unmatched += end.filter((id) => !out.numbers.has(id)).length;
+    // each redrawn copy, along its equivalency signs out from the step, atom for atom as Animate Reaction turns it
+    const carry = (from: number[], to: number[]) => {
+      try {
+        const F = sceneOf(doc, from, r, nums), T = sceneOf(doc, to, r, nums);
+        for (const [a, b] of resolve({}, F, T, true).nmap) {
+          const n = out.numbers.get(Number(a));
+          if (n !== undefined && !out.numbers.has(Number(b))) out.numbers.set(Number(b), n);
+        }
+      } catch { /* a copy that can't be paired keeps no number */ }
+    };
+    for (let i = k - 1; i >= 0 && plan.kinds[i] === 'turn'; i--) carry(plan.groups[i + 1], plan.groups[i]);
+    for (let i = k + 1; i < plan.kinds.length && plan.kinds[i] === 'turn'; i++) carry(plan.groups[i], plan.groups[i + 1]);
     const kept = new Set(bmap.values());
     for (const key of A.bonds.keys()) if (!bmap.has(key)) out.broken.push(Number(key));
     for (const key of B.bonds.keys()) if (!kept.has(key)) out.made.push(Number(key));

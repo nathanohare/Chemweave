@@ -112,8 +112,8 @@ export class Viewer3d {
   private run = 0;
 
   constructor(private flash: (msg: string) => void) {
-    // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning)
-    this.box = new FloatBox('3-D Model', () => {}, () => { this.setSpin(false); this.abandon(); });
+    // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning, and closes its Export menu)
+    this.box = new FloatBox('3-D Model', () => {}, () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); });
     this.box.el.classList.add('viewer3d');
     this.box.el.querySelector<HTMLElement>('.fb-pin')!.hidden = true;
     const b = this.box.body;
@@ -321,9 +321,8 @@ export class Viewer3d {
     this.conf = Math.max(0, Math.min(k, m.conformers.length - 1));
     const n = m.conformers.length, c = m.conformers[this.conf], e = c.energy;
     const method = m.method ?? 'MMFF94s+';
-    const xtb = method.startsWith('GFN2');
     this.info.textContent = `${n} conformer${n === 1 ? '' : 's'} · ${method}${m.starts ? ` · from ${m.starts} starts` : ''}`;
-    this.info.title = `ΔE: energy above the lowest (${method})${e !== null ? `; this one ${xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`}` : ''}. Population: Boltzmann population at 25 °C among the conformers listed.`;
+    this.info.title = conformerTip(method, e, m.conformers[0]?.energy ?? null);
     for (const [i, row] of [...this.list.querySelectorAll('tbody tr')].entries()) {
       row.classList.toggle('sel', i === this.conf);
       row.setAttribute('aria-selected', String(i === this.conf));
@@ -365,7 +364,7 @@ export class Viewer3d {
       : this.tier === 'search' ? 'Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.'
       : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method, using the xtb program on this computer (desktop app only), and ranks them again.');
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
-      : this.tier === 'xtb' ? (m ? `The lowest ${n} re-optimized with ${m.method}.` : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
+      : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
     this.note.textContent = text ? text + ' ' : '';
     if (m && this.tier !== 'quick') this.note.append(this.again);
@@ -693,8 +692,9 @@ export class Viewer3d {
   /** Export ▾: Gaussian/ORCA input, or every conformer as an XYZ or SD file. */
   private exportMenu(): void {
     const t = this.tools, m = this.model;
-    // (an open menu is closed properly, which also takes its listeners off the page)
-    this.closeMenu?.();
+    // (Export ▾ pressed again while its menu is open closes it, as a menu button does; closed
+    // properly, which also takes its listeners off the page)
+    if (this.closeMenu) { this.closeMenu(); return; }
     document.querySelector('.v3d-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'menu popup-menu v3d-menu';
@@ -944,3 +944,22 @@ function fadeAmount(): number {
   const lum = (c: string) => (parseInt(c.slice(1, 3), 16) * 0.299 + parseInt(c.slice(3, 5), 16) * 0.587 + parseInt(c.slice(5, 7), 16) * 0.114) / 255;
   return Math.max(0, Math.min(0.9, lum(depthShadePrefs.far) - lum(depthShadePrefs.near)));
 }
+
+/**
+ * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in
+ * hartrees for xTB, kcal/mol for the force field), never beside the ΔE wording as if it were one.
+ */
+export function conformerTip(method: string, e: number | null, lowest: number | null): string {
+  const xtb = method.startsWith('GFN2');
+  const de = e !== null && lowest !== null ? e - lowest : null;
+  const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`;
+  const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${de.toFixed(2)} kcal/mol (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
+  return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;
+}
+
+/** What xTB Refine says it did: re-optimized the lowest few, or only worked out their energies at the shapes they had. */
+export function xtbFoundText(n: number, method: string): string {
+  const single = method.includes('single points');
+  return single ? `GFN2-xTB energies of the lowest ${n} at their MMFF94s+ shapes (${method}).` : `The lowest ${n} re-optimized with ${method}.`;
+}
+

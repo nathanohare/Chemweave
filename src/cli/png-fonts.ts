@@ -154,7 +154,8 @@ export function fitFonts(svg: string): FittedSvg {
   };
   const fitTexts = (src: string): string => src.replace(/<text\b([^>]*)>([^<]*)<\/text>/g, (_all, attrs: string, body: string) => {
     const fam = /\bfont-family="([^"]*)"/.exec(attrs)?.[1] ?? '';
-    const first = /^\s*'((?:[^'\\]|\\.)*)'/.exec(unescape(fam))?.[1]?.replace(/\\(.)/g, '$1') ?? unescape(fam).split(',')[0]?.trim() ?? 'Arial';
+    // (single- or double-quoted, as svg.ts and the EMF and object pictures write it)
+    const first = firstFamilyOf(unescape(fam)) || 'Arial';
     const bold = /\bfont-weight="(bold|[6-9]00)"/.test(attrs), italic = /\bfont-style="(italic|oblique)"/.test(attrs);
     const pkg = packageOf(first);
     const own = familyFaces(pkg, bold, italic);
