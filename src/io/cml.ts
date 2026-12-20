@@ -86,20 +86,24 @@ function moleculeOf(el: Element): Element | null {
 
 const ORDERS: Record<string, number> = { S: 1, D: 2, T: 3, A: 1.5, partial01: PARTIAL, partial12: 1.5, partial23: 2, hbond: PARTIAL, other: PARTIAL };
 
-/** A CML bond order as the number it is read as (S, D, T, A, partial01, hbond, or a number; 1 when it is none of them). */
 /**
- * A bond's stereo mark as Chem4Word writes it (W, H, S, Thick), from its bondStereo's text, or from
- * MDL convention values as Marvin and other programs write them (BIOVIA CTfile Formats, bond
- * stereo: 1 wedge, 6 hash, 4 either on a single bond, 3 a crossed, either, double bond).
+ * A bond's stereo mark as Chem4Word writes it (W, H, S, Thick), from its bondStereo's text; or as a
+ * dictRef, cml:W or cml:H, as the CML schema has it; or from MDL convention values as Marvin and
+ * other programs write them (BIOVIA CTfile Formats, bond stereo: 1 wedge, 6 hash, 4 either on a
+ * single bond, 3 a crossed, either, double bond).
  */
 function stereoMark(st: Element | undefined, order: number): string {
   const text = st?.textContent?.trim() ?? '';
-  if (text || !st || st.getAttribute('convention') !== 'MDL') return text;
+  if (text || !st) return text;
+  const ref = /^cml:([WH])$/.exec(st.getAttribute('dictRef')?.trim() ?? '');
+  if (ref && order === 1) return ref[1];
+  if (st.getAttribute('convention') !== 'MDL') return '';
   const v = st.getAttribute('conventionValue')?.trim();
   if (order === 1) return v === '1' ? 'W' : v === '6' ? 'H' : v === '4' ? 'S' : '';
   return order === 2 && v === '3' ? 'S' : '';
 }
 
+/** A CML bond order as the number it is read as (S, D, T, A, partial01, hbond, or a number; 1 when it is none of them). */
 function orderValue(o: string): number {
   return ORDERS[o] ?? (Number.isFinite(Number(o)) && Number(o) > 0 ? Math.min(4, Number(o)) : 1);
 }

@@ -19,8 +19,8 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
-import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, labelDonates, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
+import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
+import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -515,7 +515,10 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       else {
         // a label that can't be read for its ligands but starts with a metal ([Pd], Pd-X) is counted
         // from its drawn bonds, with a note saying so; one that names no metal (M, [M], MLn) is left out
-        const lead = leadingMetal(a.label);
+        // (or written with the metal last, Me2Al or Et2AlCl: the metal it is bonded by, as isMetalAtom and
+        // the molfile writer read it)
+        const head = NICKNAMES[a.label] ? undefined : labelGraph(a.label, 1)?.atoms[0];
+        const lead = leadingMetal(a.label) ?? (head && !head.dummy && isMetal(head.z) ? head.z : null);
         if (lead === null) continue;
         z = lead;
         notes.get(m)!.push(`The label ${a.label} isn't read for its ligands.`);

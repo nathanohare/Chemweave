@@ -2696,7 +2696,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     // (a mass number written before it goes with the first element's atoms, wherever they end up)
     const lead = items?.[0];
     if (mass && items && lead && 'tok' in lead && lead.tok.kind === 'el') items = [{ ...lead, tok: { ...lead.tok, mass } }, ...items.slice(1)];
-    const rev = items && ext > 0 ? reversedItems(items, ext) : null;
+    // (a group 13 metal written after its ligands, Me2Al, Et2AlCl or ClAlEt2, joined by the metal,
+    // which takes the bond as an acceptor, as AlEt2Cl is: not by its Cl or an ethyl carbon)
+    const rev = items && ext > 0 ? (ateFirst(items) ?? reversedItems(items, ext)) : null;
     if (rev === 'unread') items = null;
     else if (rev) {
       const t = rev.map(itemText).join('');
@@ -2715,8 +2717,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     // (dinitrogen and dioxygen taking no bond from the structure, N2 or O2 given a metal a pair by a
     // dative bond: N≡N and O=O, as the species are, not the N–N or O–O chain a count is read as,
     // which the valence rule fills with hydrogens to hydrazine or hydrogen peroxide)
-    const lone = items.length === 1 && 'tok' in items[0] ? items[0].tok : null;
-    const order = lone && ext === 0 && lone.kind === 'el' && lone.count === 2 && !lone.charge ? DIATOMIC_ORDER[lone.text] : undefined;
+    // (only uncharged: a charge given the label is the molfile writer's to place, which keeps the chain
+    // for it, as before: O=O with an O⁻ is no valid structure; diatomicOrder)
+    const order = ext === 0 && !charge ? diatomicOrder(label) : undefined;
     if (order && r.g?.atoms.length === 2 && r.g.bonds.length === 1) r.g = { ...r.g, bonds: [{ ...r.g.bonds[0], order }] };
   }
   return r;
@@ -2724,6 +2727,38 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
 
 /** The bond of a homonuclear diatomic molecule a label of two atoms of the element is (N2, O2). */
 const DIATOMIC_ORDER: Record<string, number> = { N: 3, O: 2 };
+
+/**
+ * The bond order of the diatomic molecule a label is, N≡N for N2 and O=O for O2 (no charge written
+ * in it), or undefined for any other label. Read so when the label takes no bond from the structure.
+ */
+export function diatomicOrder(label: string): number | undefined {
+  const m = /^(N|O)2$/.exec(label.trim());
+  return m ? DIATOMIC_ORDER[m[1]] : undefined;
+}
+
+/** Group 13 metals, which take a fourth bond as an acceptor (an ate complex). */
+const ATE_METALS = new Set(['Al', 'Ga', 'In', 'Tl']);
+
+/** A bonded label with a group 13 metal written after its ligands (Me2Al, Et2AlCl, ClAlEt2) read from the metal, or null. */
+function ateFirst(items: Item[]): Item[] | null {
+  const lead = items[0];
+  if (lead && 'tok' in lead && lead.tok.kind === 'el' && ATE_METALS.has(lead.tok.text)) return null;
+  const metals = items.filter((it) => 'tok' in it && it.tok.kind === 'el' && isMetal(elementNumber(it.tok.text) ?? 0));
+  if (metals.length !== 1) return null;
+  const m = metals[0] as { tok: Token };
+  if (!ATE_METALS.has(m.tok.text) || m.tok.count > 1 || m.tok.charge || items.some(isBond)) return null;
+  const k = items.indexOf(m);
+  // (only groups before it, each ending where it is written (Me2, Cl, iBu2), as leadingGroupsFirst
+  // takes them: one Cl before it is enough here, ClAlEt2, as the metal is the acceptor either way)
+  if (!items.slice(0, k).every((it) => terminal(it) && !('tok' in it && it.tok.kind === 'generic'))) return null;
+  const front = items.slice(0, k).map((it): Item => {
+    if (!('tok' in it)) return 'group' in it && !it.hang ? { ...it, rev: true } : it;
+    const t = it.tok;
+    return t.kind === 'el' && Math.max(1, t.count) === 1 && !t.charge ? { group: [it], count: 1, charge: '', hang: true } : it;
+  });
+  return [m, ...front, ...items.slice(k + 1)];
+}
 
 /**
  * A group with stereo marks inside a label names the bond it joins by 'ext' (MiniAtom.chiral and
