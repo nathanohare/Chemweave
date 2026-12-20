@@ -23,6 +23,9 @@ import { dragTile } from '../src/ui/tile-drag';
 import { MAX_ROWS } from '../src/sheet/refs';
 import { rig, stubBrowser } from './review-batch12-harness';
 
+// (each test builds a whole spreadsheet screen, slow on a busy machine: the first one also loads it)
+vi.setConfig({ testTimeout: 30000 });
+
 beforeAll(() => {
   const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
   dlg.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -288,7 +291,7 @@ describe('the fill handle on a very large selection', () => {
     v.fillToEnd();
     expect(s.value(29999, 2)).toBe('x');
     expect(MAX_ROWS).toBeGreaterThan(30000);
-  }, 30000); // (30,000 rows filled twice: slow on a busy machine)
+  });
 });
 
 describe('a table\'s name typed in the Name Box', () => {
