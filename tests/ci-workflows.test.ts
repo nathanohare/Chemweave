@@ -391,7 +391,7 @@ describe('the ECMA-376 schemas come from the cache before Ecma (ci.yml, ooxml-sc
   // Ecma's site doesn't answer some Checks machines (2026-12-09 to 12-20: a test part failed after
   // four tries while the other parts of the same run downloaded at once), and a pull request's run
   // can only read caches of its own branch and the one it goes into.
-  const cacheSteps = (src: string) => [...src.matchAll(/uses: actions\/cache(\/\w+)?@v\d+\n((?: {8,}.*\n)+)/g)].map((m) => ({ kind: m[1] ?? '', body: m[2] }));
+  const cacheSteps = (src: string) => [...src.matchAll(/uses: ['"]?actions\/cache(\/\w+)?@[^\s'"]+['"]?\n((?: {8,}.*\n)*)/g)].map((m) => ({ kind: m[1] ?? '', body: m[2] }));
   const field = (body: string, name: string) => {
     const line = body.split('\n').map((l) => l.trim()).find((l) => l.startsWith(`${name}: `));
     return line?.slice(name.length + 2);
