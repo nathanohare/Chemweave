@@ -76,7 +76,7 @@ describe('reading Word and ChemDraw files (parity with SI Assistant)', () => {
     const src = await readFile('deep.cdxml', deep, { smiles });
     expect(src.records).toEqual([]);
     expect(src.notes.some((n) => n.includes('nested'))).toBe(true);
-  });
+  }, 30_000); // (up to 2.5 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('a file that could not be opened just now is read again later', async () => {
     const src = await readFile('ms.docx', null);
@@ -106,7 +106,7 @@ describe('reading PDF files', () => {
     expect(new Set(src.names.map((n) => `${n.name}|${n.id}`))).toEqual(new Set(['methyl 4-bromobenzoate|3a', 'Ethyl 2-phenylpropanoate|3c']));
     expect(src.mentioned).toContain('3e');
     expect(src.tokens).toContain('3a');
-  });
+  }, 30_000); // (up to 6.3 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('a PDF whose figures are outlined: only the body text and tables', async () => {
     const src = await read('ms-nofig.pdf');
