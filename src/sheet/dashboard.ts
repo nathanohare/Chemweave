@@ -57,7 +57,9 @@ export interface KpiTile extends TileBase {
 }
 export interface TableTile extends TileBase { kind: 'table'; source: Source; columns?: string[]; sortBy?: string; descending?: boolean; maxRows?: number }
 export interface SlicerTile extends TileBase { kind: 'slicer'; source: Source; column: string; selected?: string[] }
-export interface GalleryTile extends TileBase { kind: 'gallery'; source: Source; structure: string; labels?: string[]; size?: number }
+/** At most this many cards in a Structure Gallery unless its settings say otherwise (a card and a picture each). */
+export const GALLERY_CARDS = 200;
+export interface GalleryTile extends TileBase { kind: 'gallery'; source: Source; structure: string; labels?: string[]; size?: number; maxCards?: number }
 export interface TextTile extends TileBase { kind: 'text'; text: string; size?: number; bold?: boolean; align?: 'left' | 'center' | 'right'; color?: string }
 
 export type Tile = ChartTile | KpiTile | TableTile | SlicerTile | GalleryTile | TextTile;

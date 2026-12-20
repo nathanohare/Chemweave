@@ -155,3 +155,20 @@ export async function takenBefore<T>(take: () => T, wait: () => Promise<unknown>
   await wait();
   return taken;
 }
+
+/**
+ * What a walk over a workbook's cells found, kept until the workbook changes (an edit, an undo or a
+ * redo): the Problems box looks every few seconds, and an idle sheet of many cells is not walked
+ * again each time.
+ */
+export class PerBookWalk<T> {
+  private by = new WeakMap<object, { mark: unknown[]; found: T }>();
+  get(book: { edits: number; historyMark: [object | undefined, number] }, walk: () => T): T {
+    const mark = [book.edits, ...book.historyMark];
+    const had = this.by.get(book);
+    if (had && had.mark.length === mark.length && had.mark.every((m, i) => m === mark[i])) return had.found;
+    const found = walk();
+    this.by.set(book, { mark, found });
+    return found;
+  }
+}

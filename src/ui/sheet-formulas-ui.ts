@@ -368,7 +368,20 @@ export class SheetFormulas {
     const wb = v.wb;
     if (!wb || !v.sheet) return false;
     const n = resolveName(wb.liveNames(), text, v.sheet);
-    if (!n) return false;
+    if (!n) {
+      // a table's name selects its rows of data, as in Excel (its whole range when it has none)
+      const i = wb.sheets.findIndex((sh) => !!tableNamed(sh, text));
+      const t = i >= 0 ? tableNamed(wb.sheets[i], text)! : null;
+      if (!t) return false;
+      const R = t.range;
+      const body = { ...R, r1: R.r1 + (t.header ? 1 : 0), r2: R.r2 - (t.totals ? 1 : 0) };
+      const to = body.r1 <= body.r2 ? body : R;
+      v.goSheet(i);
+      if (v.sheet !== wb.sheets[i]) return true;
+      v.select(to, { r: to.r1, c: to.c1 });
+      v.focus();
+      return true;
+    }
     const t = nameTarget(n.formula);
     if (!t) { this.host.flash(`${n.name} is ${n.formula}, not a block of cells.`); return true; }
     const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(v.sheet);
@@ -385,6 +398,8 @@ export class SheetFormulas {
     const wb = v.wb;
     if (!wb || !v.sheet || nameProblem(text)) return false;
     if (findName(wb.names, text, undefined)) return false;
+    // (a name can't be a table's too: Edit Name refuses one the same way)
+    if (wb.sheets.some((sh) => tableNamed(sh, text))) { this.host.flash(`${text} is already the name of a table. Choose a unique name.`); return true; }
     wb.edit(`Name ${text}`, () => wb.setNames([...wb.names, { name: text, formula: refersTo(v.sheet!.name, v.sel.range) }]), v.place());
     this.host.flash(`${text} now names ${rangeName(v.sel.range)}.`);
     v.focus();
@@ -451,7 +466,7 @@ export class SheetFormulas {
         const why = nameProblem(nm);
         if (why) return fail(why);
         const clash = findName(wb.names, nm, sheet);
-        if (wb.sheets.some((x) => x.tables.some((t) => t.name.toLowerCase() === nm.toLowerCase()))) return fail(`${nm} is already the name of a table. Choose a unique name.`);
+        if (wb.sheets.some((x) => tableNamed(x, nm))) return fail(`${nm} is already the name of a table. Choose a unique name.`);
         if (clash && clash !== was) return fail(`There is already a name ${clash.name} ${sheet ? `on ${sheet.name}` : 'in the workbook'}.`);
         let f = refers.value.trim();
         if (!f) return fail('Enter what the name refers to.');
@@ -632,6 +647,7 @@ export class SheetFormulas {
         const nm = nameFromLabel(label);
         if (!nm) { if (label.trim()) skipped.push(label); return; }
         if (made.some((n) => n.name.toLowerCase() === nm.toLowerCase())) { skipped.push(label); return; }
+        if (wb.sheets.some((sh) => tableNamed(sh, nm))) { skipped.push(label); return; }
         made.push({ name: nm, formula: refersTo(s.name, range) });
       };
       if (b.top) for (let c = body.c1; c <= body.c2; c++) make(s.shownText(R.r1, c), { r1: body.r1, r2: body.r2, c1: c, c2: c });
@@ -659,4 +675,10 @@ export class SheetFormulas {
     d.showModal();
     ok.focus();
   }
+}
+
+/** The table on a sheet with this name (capitals don't matter, as for any name), if any. */
+function tableNamed(s: Sheet, name: string): Sheet['tables'][number] | undefined {
+  const low = name.toLowerCase();
+  return s.tables.find((t) => t.name.toLowerCase() === low);
 }

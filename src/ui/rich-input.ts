@@ -290,9 +290,10 @@ export class RichInput {
     if (after === this.text && this.el.childNodes.length && this.drawn()) return;
     const caret = this.domSelection();
     const typed = this.typing;
-    this.looks = spliceLooks(this.text, after, this.looks, typed && caret && caret.end > typed.at ? typed.look : null);
+    this.looks = spliceLooks(this.text, after, this.looks, typed && caret && caret.end > typed.at ? typed.look : null, caret?.end);
     this.text = after;
-    if (typed && caret && caret.end > typed.at) this.typing = null;
+    // (the look pressed for what is typed next is used up by typing, and dropped by any other change, a Backspace too)
+    if (typed) this.typing = null;
     this.render();
     if (caret) { this.sel = caret; this.place(caret.start, caret.end); }
   }
@@ -318,11 +319,15 @@ export class RichInput {
       if (l.bold !== undefined) span.style.fontWeight = l.bold ? 'bold' : 'normal';
       if (l.italic !== undefined) span.style.fontStyle = l.italic ? 'italic' : 'normal';
       const lines = [l.underline ? 'underline' : '', l.strike ? 'line-through' : ''].filter(Boolean).join(' ');
-      if (lines || l.underline === false) span.style.textDecoration = lines || 'none';
+      // (turned off in a cell that has it: none, so the cell's own line isn't shown under it)
+      if (lines || l.underline === false || l.strike === false) span.style.textDecoration = lines || 'none';
       if (l.color) span.style.color = l.color;
       if (l.font) span.style.fontFamily = `"${l.font}"`;
-      if (l.size) span.style.fontSize = `${(l.size * 4) / 3}px`;
-      if (l.pos === 'sub' || l.pos === 'sup') { span.style.verticalAlign = l.pos === 'sub' ? 'sub' : 'super'; span.style.fontSize = '70%'; }
+      // (a subscript or superscript is 70% of its own size, when it has one, not of the box's)
+      const small = l.pos === 'sub' || l.pos === 'sup' ? 0.7 : 1;
+      if (l.size) span.style.fontSize = `${Math.round(((l.size * 4) / 3) * small * 100) / 100}px`;
+      else if (small < 1) span.style.fontSize = '70%';
+      if (small < 1) span.style.verticalAlign = l.pos === 'sub' ? 'sub' : 'super';
       el.append(span);
     }
     // the line after a last new line shows, and an empty box keeps its height

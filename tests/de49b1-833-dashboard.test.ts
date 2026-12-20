@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+//
+// Dashboard low-severity fixes (batch 833): the Structure Gallery's number of cards, where Sankey,
+// treemap and decomposition tiles are placed, the axis title of a scatter chart tile, and a
+// headline number's name after its statistic or column is changed. Workbooks are built here.
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const answers = vi.hoisted(() => ({ list: [] as (Record<string, string> | null)[] }));
+vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<typeof import('../src/ui/ask')>()), ask: async () => answers.list.shift() ?? null }));
+
+import { Workbook } from '../src/sheet/workbook';
+import { newTable } from '../src/sheet/table-styles';
+import { newDashboard, chartOfColumns, resolveSource, GALLERY_CARDS, AGGREGATE_NAMES, type Tile, type Dashboard, type GalleryTile, type ChartTile, type KpiTile } from '../src/sheet/dashboard';
+import { DashboardUi } from '../src/ui/dashboard-ui';
+import { DashboardView, type DashHost } from '../src/ui/dashboard-view';
+
+/** A table T1 (Name, Group, Score) of `rows` rows on the first sheet; the dashboard goes on the second. */
+function workbook(rows: number): Workbook {
+  const wb = new Workbook(['Data', 'Dash']);
+  const s = wb.sheets[0];
+  wb.edit('fill', () => {
+    s.setInput(0, 0, 'Name'); s.setInput(0, 1, 'Group'); s.setInput(0, 2, 'Score');
+    for (let r = 1; r <= rows; r++) { s.setInput(r, 0, `Row ${r}`); s.setInput(r, 1, r % 2 ? 'odd' : 'even'); s.setInput(r, 2, String(r % 7)); }
+    s.setTables([{ ...newTable({ r1: 0, c1: 0, r2: rows, c2: 2 }, []), name: 'T1' }]);
+  });
+  return wb;
+}
+
+/** The dashboard's panel and Add commands over the dashboard sheet, each change one undoable step. */
+function ui(wb: Workbook, dash: Dashboard) {
+  const sheet = wb.sheets[1];
+  sheet.dashboard = dash;
+  let picked: Tile | null = null;
+  const change = (d: Dashboard) => wb.edit('change', () => sheet.setDashboard(d));
+  const view = {
+    sheet, wb, place: () => undefined, focus: () => undefined,
+    dash: {
+      get pickedTile() { return picked; },
+      pick: (id: number) => { picked = sheet.dashboard!.tiles.find((t) => t.id === id) ?? null; },
+      update: (id: number, patch: Partial<Tile>) => { const d = sheet.dashboard!; change({ ...d, tiles: d.tiles.map((t) => (t.id === id ? ({ ...t, ...patch } as Tile) : t)) }); picked = sheet.dashboard!.tiles.find((t) => t.id === id) ?? null; },
+      remove: () => undefined,
+    },
+  };
+  const charts = { menuItems: () => [], panel: () => [], target: null };
+  const dui = new DashboardUi({ view, charts, flash: () => undefined } as never);
+  // (the table to read from, as the Data From window would answer)
+  (dui as unknown as { pickSource: () => Promise<unknown> }).pickSource = async () => ({ table: 'T1' });
+  return { dui, sheet, pick: (t: Tile) => view.dash.pick(t.id) };
+}
+
+/** The panel's drop-down labelled `label`, changed to `value`. */
+function choose(els: HTMLElement[], label: string, value: string): void {
+  const row = els.find((el) => el.querySelector(':scope > span')?.textContent === label || el.firstElementChild?.textContent === label);
+  const sel = row?.querySelector('select');
+  expect(sel, label).toBeTruthy();
+  sel!.value = value;
+  sel!.dispatchEvent(new Event('change'));
+}
+
+beforeEach(() => { answers.list = []; });
+
+describe('a Structure Gallery tile of a long table', () => {
+  let frames: FrameRequestCallback[] = [];
+  const show = (wb: Workbook, tile: GalleryTile) => {
+    frames = [];
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
+    wb.sheets[1].dashboard = { ...newDashboard(), tiles: [tile] };
+    const h = { wb, zoom: 1, structureBox: () => ({ w: 1, h: 1 }), structureBitmap: () => null, setDashboard: () => {}, picked: () => {}, open: () => {}, contextMenu: () => {}, flash: () => {}, key: () => false } as DashHost;
+    const view = new DashboardView(document.body, h);
+    view.show(wb.sheets[1]);
+    for (let n = 0; frames.length && n < 20; n++) { const f = frames; frames = []; for (const cb of f) cb(0); }
+    vi.unstubAllGlobals();
+    return view.el;
+  };
+
+  it('shows at most 200 cards, says how many more there are, and its settings can show more or fewer', () => {
+    const wb = workbook(260);
+    const tile: GalleryTile = { id: 4, kind: 'gallery', x: 0, y: 0, w: 12, h: 12, source: { table: 'T1' }, structure: 'Name' };
+    const el = show(wb, tile);
+    expect(GALLERY_CARDS).toBe(200);
+    expect(el.querySelectorAll('.dash-card')).toHaveLength(200);
+    expect(el.textContent).toContain('60 more structures not shown');
+    expect(show(wb, { ...tile, maxCards: 10 }).querySelectorAll('.dash-card')).toHaveLength(10);
+    expect(show(wb, { ...tile, maxCards: 500 }).querySelectorAll('.dash-card')).toHaveLength(260);
+  });
+});
+
+describe('Sankey, treemap and decomposition tiles', () => {
+  it('are put where a tile of their own size fits, not over the tiles already there', async () => {
+    const wb = workbook(6);
+    const chart = chartOfColumns(resolveSource(wb, { table: 'T1' })!, 'column', 'Name', ['Score'], 105);
+    // a chart at the top left and one under it, leaving the top right free for a 6 x 5 tile only
+    const a: ChartTile = { id: 1, kind: 'chart', x: 0, y: 0, w: 6, h: 5, chart };
+    const b: ChartTile = { id: 2, kind: 'chart', x: 0, y: 5, w: 12, h: 5, chart };
+    const { dui, sheet } = ui(wb, { ...newDashboard(), tiles: [a, b] });
+    for (const kind of ['sankey', 'treemap', 'decomp'] as const) {
+      answers.list = [{ weights: 'Score', 'level:Group': 'true', 'level:Name': 'false' }];
+      await dui.addTile('chart', kind);
+    }
+    const tiles = sheet.dashboard!.tiles;
+    expect(tiles).toHaveLength(5);
+    const overlap = (p: Tile, q: Tile) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+    for (const t of tiles.slice(2)) {
+      expect(t.w).toBe(12);
+      for (const o of tiles) if (o !== t) expect(overlap(t, o), `${t.id} over ${o.id}`).toBe(false);
+    }
+  });
+});
+
+describe('a scatter chart tile', () => {
+  it('gets no "Average" axis title, as a scatter chart shows every row; and a column chart\'s follows Same Labels', async () => {
+    const wb = workbook(6);
+    const { dui, sheet, pick } = ui(wb, { ...newDashboard(), tiles: [] });
+    answers.list = [{ kind: 'scatter', x: 'Name', group: 'average', 'y:Score': 'true' }];
+    await dui.addTile('chart', 'scatter');
+    const sc = sheet.dashboard!.tiles[0] as ChartTile;
+    expect(sc.chart.y.title ?? '').not.toMatch(/Average/);
+    expect(sc.group).toBeUndefined();
+    // a column chart with the rows summed: the axis says Sum Score; changed to Maximum, it follows
+    answers.list = [{ kind: 'column', x: 'Group', group: 'sum', 'y:Score': 'true' }];
+    await dui.addTile('chart', 'column');
+    const col = sheet.dashboard!.tiles[1] as ChartTile;
+    expect(col.chart.y.title).toBe('Sum Score');
+    pick(col);
+    choose(dui.panel(), 'Same labels', 'max');
+    const now = sheet.dashboard!.tiles[1] as ChartTile;
+    expect(now.group).toBe('max');
+    expect(now.chart.y.title).toBe(`${AGGREGATE_NAMES.max} Score`);
+    // a title typed by hand stays
+    wb.edit('t', () => sheet.setDashboard({ ...sheet.dashboard!, tiles: sheet.dashboard!.tiles.map((t) => (t.id === now.id ? { ...now, chart: { ...now.chart, y: { ...now.chart.y, title: 'Best score' } } } : t)) }));
+    pick(sheet.dashboard!.tiles[1]);
+    choose(dui.panel(), 'Same labels', 'sum');
+    expect((sheet.dashboard!.tiles[1] as ChartTile).chart.y.title).toBe('Best score');
+  });
+});
+
+describe('a headline number tile', () => {
+  it('names the statistic and column it shows after either is changed', async () => {
+    const wb = workbook(6);
+    const { dui, sheet, pick } = ui(wb, { ...newDashboard(), tiles: [] });
+    answers.list = [{ agg: 'average', col: 'Score', fmt: '', suffix: '', target: '', high: 'true' }];
+    await dui.addTile('kpi');
+    const k = sheet.dashboard!.tiles[0] as KpiTile;
+    // (no title of its own: the tile writes Average of Score itself)
+    expect(k.title).toBeUndefined();
+    // one saved by an earlier version, with the old statistic's name as its title, takes the new one
+    wb.edit('t', () => sheet.setDashboard({ ...sheet.dashboard!, tiles: [{ ...k, title: 'Average Score' }] }));
+    pick(sheet.dashboard!.tiles[0]);
+    choose(dui.panel(), 'Show the', 'sum');
+    const after = sheet.dashboard!.tiles[0] as KpiTile;
+    expect(after.agg).toBe('sum');
+    expect(after.title).toBeUndefined();
+    // a title typed by hand stays when the column changes
+    wb.edit('t', () => sheet.setDashboard({ ...sheet.dashboard!, tiles: [{ ...after, title: 'Total' }] }));
+    pick(sheet.dashboard!.tiles[0]);
+    choose(dui.panel(), 'Of', 'Name');
+    expect((sheet.dashboard!.tiles[0] as KpiTile).title).toBe('Total');
+  });
+});

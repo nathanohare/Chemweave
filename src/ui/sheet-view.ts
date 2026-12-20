@@ -3658,7 +3658,7 @@ export class SheetView {
       }, this.place());
       this.metricsKey = '';
       this.render();
-    } else if (d.kind === 'fill' && !sameRange(d.src, d.to)) {
+    } else if (d.kind === 'fill' && !sameRange(d.src, d.to) && this.fillFits(d.to)) {
       const src = d.src;
       const series = this.fillSeries(s, src, d.ctrl);
       wb.edit('Fill', () => s.fill(src, d.to, series), this.place(), () => ({ sheet: s, sel: d.to }));
@@ -3726,10 +3726,16 @@ export class SheetView {
 
   /** Does a fill from these cells count on (1, 2 → 3; S1 → S2) or copy? As in Excel: a single number is copied (Ctrl counts on), anything else counts on (Ctrl copies). */
   private fillSeries(s: Sheet, src: Range, ctrl: boolean): boolean {
-    const nums = [];
-    for (let r = src.r1; r <= src.r2; r++) for (let c = src.c1; c <= src.c2; c++) nums.push(readTyped(s.effectiveInput(r, c) ?? '').value);
-    const single = nums.length === 1 && typeof nums[0] === 'number';
+    // (only one cell can be a single number: the cells of a larger block aren't read at all)
+    const single = src.r1 === src.r2 && src.c1 === src.c2 && typeof readTyped(s.effectiveInput(src.r1, src.c1) ?? '').value === 'number';
     return single ? ctrl : !ctrl;
+  }
+
+  /** Whether a fill over these cells is small enough to make (as Fill Down's, the typing's): if not, says so. */
+  private fillFits(to: Range): boolean {
+    if ((to.r2 - to.r1 + 1) * (to.c2 - to.c1 + 1) <= MAX_CELLS) return true;
+    this.host.flash(`That is more than ${MAX_CELLS.toLocaleString('en-US')} cells. Select fewer cells, or fill a part at a time.`, 5000);
+    return false;
   }
 
   /** Double-clicking the fill handle fills down as far as the column beside it has data (Excel's). */
@@ -3751,6 +3757,7 @@ export class SheetView {
     }
     if (end === src.r2) return;
     const to = { ...src, r2: end };
+    if (!this.fillFits(to)) return;
     // as dragging the handle does: numbers and compound numbers count on, a single number is copied
     const series = this.fillSeries(s, src, false);
     wb.edit('Fill', () => s.fill(src, to, series), this.place(), () => ({ sheet: s, sel: to }));

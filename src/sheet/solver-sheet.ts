@@ -88,7 +88,7 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
   for (const k of vars) {
     if (s.formulas.has(k)) return `Variable cell ${cellName(rowOf(k), colOf(k))} holds a formula: variable cells must hold numbers (or be empty).`;
     const v = s.values.get(k);
-    if (v !== undefined && v !== null && typeof v !== 'number') return `Variable cell ${cellName(rowOf(k), colOf(k))} holds text: variable cells must hold numbers (or be empty).`;
+    if (v !== undefined && v !== null && typeof v !== 'number') return `Variable cell ${cellName(rowOf(k), colOf(k))} ${typeof v === 'string' ? 'holds text' : "holds a value that isn't a number"}: variable cells must hold numbers (or be empty).`;
   }
   const n = vars.length;
   const varIndex = new Map(vars.map((k, i) => [k, i]));

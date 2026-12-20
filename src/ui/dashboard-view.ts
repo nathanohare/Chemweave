@@ -6,7 +6,7 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, tileChartData,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, GALLERY_CARDS, AGGREGATE_NAMES, sourceName, tileChartData,
 } from '../sheet/dashboard';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
@@ -367,7 +367,9 @@ export class DashboardView {
     box.className = 'dash-gallery';
     box.style.gridTemplateColumns = `repeat(auto-fill, minmax(${size}px, 1fr))`;
     const labels = (t.labels ?? []).map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null);
-    for (const r of shownRows(res, mask)) {
+    // (a card and a picture each: no more than the tile's settings say, as a table tile shows no more than its rows)
+    const rows = shownRows(res, mask), max = t.maxCards ?? GALLERY_CARDS;
+    for (const r of rows.slice(0, max)) {
       const st = res.sheet.cell(r, sc)?.structure;
       const card = document.createElement('div');
       card.className = 'dash-card';
@@ -383,6 +385,7 @@ export class DashboardView {
       box.append(card);
     }
     body.append(box);
+    if (rows.length > max) this.missing(body, `${rows.length - max} more structures not shown (the tile's settings set how many).`);
   }
 
   private textTile(t: TextTile, body: HTMLElement): void {

@@ -217,7 +217,6 @@ export function parseToolboxes(raw: unknown): ToolboxState {
   if (r.sideFloats !== true && s.places.details.dock === 'right') s.places.details = { ...s.places.details, dock: 'float', corner: true };
   // the side panel can't be hidden (older settings could put it away)
   s.places.details = { ...s.places.details, shown: true };
-  const list = (v: unknown, max = 200): string[] | null => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ITEM.test(x)))].slice(0, max) : null);
   // (a divider may come more than once)
   const items = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && ITEM.test(x)).filter((x, i, a) => x === 'sep' || a.indexOf(x) === i).slice(0, 200) : null);
   const custom = items(r.custom);
@@ -245,7 +244,8 @@ export function parseToolboxes(raw: unknown): ToolboxState {
     for (const [id, v] of Object.entries(r.titles as Record<string, unknown>)) if ((TOOLBOX_IDS as readonly string[]).includes(id) && typeof v === 'string' && v.trim()) by[id] = cutAt(v.trim(), 60);
     if (Object.keys(by).length) s.titles = by;
   }
-  const removed = list(r.removed)?.filter((id) => (TOOLBOX_IDS as readonly string[]).includes(id) && !KEEP.includes(id));
+  // (toolbox ids, not button items: the item pattern would turn every one of them away)
+  const removed = Array.isArray(r.removed) ? [...new Set(r.removed.filter((id): id is string => typeof id === 'string' && (TOOLBOX_IDS as readonly string[]).includes(id) && !KEEP.includes(id)))] : null;
   if (removed?.length) s.removed = removed;
   const order = Array.isArray(r.order) ? [...new Set((r.order as unknown[]).filter((x): x is string => typeof x === 'string' && known(x)))] : [];
   if (order.length) s.order = order;

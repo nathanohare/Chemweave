@@ -143,12 +143,19 @@ export function runsFrom(text: string, looks: RunLook[]): TextRun[] | undefined 
  * typed characters take the look of the one before them (as in Excel), or `typing` when set
  * (Bold pressed with nothing selected, then typing).
  */
-export function spliceLooks(before: string, after: string, looks: RunLook[], typing?: RunLook | null): RunLook[] {
-  let p = 0;
+export function spliceLooks(before: string, after: string, looks: RunLook[], typing?: RunLook | null, caret?: number): RunLook[] {
+  // (`caret`: where the caret is in `after` once the change is made, the end of what was typed or
+  // where text was taken out. It says which of two alike characters changed: deleting the first a
+  // of "aa" leaves the second's look, not the first's)
+  const grew = Math.max(0, after.length - before.length);
+  const at = caret === undefined || !Number.isInteger(caret) ? null : Math.max(0, Math.min(after.length, caret));
   const max = Math.min(before.length, after.length);
-  while (p < max && before[p] === after[p]) p++;
+  const pMax = at === null ? max : Math.min(max, Math.max(0, at - grew));
+  let p = 0;
+  while (p < pMax && before[p] === after[p]) p++;
+  const sMax = at === null ? max - p : Math.min(max - p, after.length - at);
   let s = 0;
-  while (s < max - p && before[before.length - 1 - s] === after[after.length - 1 - s]) s++;
+  while (s < sMax && before[before.length - 1 - s] === after[after.length - 1 - s]) s++;
   const added = after.length - p - s;
   const like = typing ?? looks[p - 1] ?? looks[p + (before.length - p - s)] ?? {};
   return [...looks.slice(0, p), ...Array.from({ length: added }, () => ({ ...like })), ...looks.slice(before.length - s)];
