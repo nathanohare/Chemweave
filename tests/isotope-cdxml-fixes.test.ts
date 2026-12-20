@@ -294,7 +294,7 @@ describe('compressed pictures in CDXML', () => {
     expect.soft(results).toEqual([]);
   });
 
-  it('the unpack audit sees async calls, renamed imports and an option after a nested bracket', () => {
+  it('the unpack audit sees async calls, renamed and whole-module imports and an option after a nested bracket', () => {
     const one = (src: string, own: Record<string, { why: string; plain: number }> = {}) => auditUnpacks([{ file: 'src/x.ts', src }], own, {});
     // (a whole file listed as the app's own no longer passes a second call of a file's data)
     expect(one(`import { gunzipSync } from 'fflate';\nconst a = gunzipSync(shipped);\nconst b = gunzipSync(fromFile);`, { 'src/x.ts': { why: 'shipped', plain: 1 } })).toHaveLength(1);
@@ -305,6 +305,16 @@ describe('compressed pictures in CDXML', () => {
     expect(one(`import { unzlibSync } from 'fflate';\nconst t = unzlibSync(pick({ out: 1 }));`)).toHaveLength(1);
     // (a function of the file's own with one of those names is not fflate's)
     expect(one(`export function inflate(raw: Uint8Array) { return raw; }\ninflate(bytes);`)).toEqual([]);
+    // (fflate's module imported whole, or by import(), with double quotes or from a part of it; a space before the
+    // bracket; a Sync unpacker of fflate's passed on by another file of the app's)
+    expect(one(`import * as fflate from 'fflate';\nconst t = fflate.unzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const fflate = await import('fflate');\nconst t = fflate.gunzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const { gunzipSync } = await import('fflate');\nconst t = gunzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`const { unzip: open } = await import("fflate");\nopen(bytes, done);`)).toHaveLength(1);
+    expect(one(`import { unzlibSync } from "fflate";\nconst t = unzlibSync (bytes);`)).toHaveLength(1);
+    expect(one(`import { inflate } from 'fflate/browser';\ninflate(bytes, done);`)).toHaveLength(1);
+    expect(one(`import { unzipSync } from './wrapper';\nconst t = unzipSync(bytes);`)).toHaveLength(1);
+    expect(one(`import * as fflate from 'fflate';\nconst t = fflate.unzipSync(bytes, { out: new Uint8Array(n) });`)).toEqual([]);
   });
 });
 
@@ -338,20 +348,30 @@ function auditUnpacks(sources: { file: string; src: string }[], own: Record<stri
   const UNPACKERS = new Set(['unzlibSync', 'inflateSync', 'gunzipSync', 'decompressSync', 'unzipSync', 'unzlib', 'inflate', 'gunzip', 'decompress', 'unzip']);
   const bad: string[] = [];
   for (const { file, src } of sources) {
-    // (the names fflate's unpackers are imported under in this file, renamed ones too)
+    // (the names fflate's unpackers are imported under in this file, renamed ones too: import { a as b } from
+    // 'fflate' or "fflate/browser", and const { a: b } = await import('fflate'); and the names its whole module is
+    // imported under, import * as ns or const ns = await import(...), whose ns.unzipSync( is a call too)
+    const FROM = String.raw`\s*['"]fflate(?:\/[\w-]+)?['"]`;
     const local = new Map<string, string>();
-    for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'fflate'/g)) {
-      for (const part of m[1].split(',')) {
-        const [name, as] = part.trim().replace(/^type\s+/, '').split(/\s+as\s+/);
+    const spaces = new Set<string>();
+    const named = [...src.matchAll(new RegExp(String.raw`import\s*(?:type\s+)?\{([^}]*)\}\s*from${FROM}`, 'g'))].map((m) => [m[1], /\s+as\s+/] as const)
+      .concat([...src.matchAll(new RegExp(String.raw`\{([^}]*)\}\s*=\s*(?:await\s+)?import\(${FROM}\s*\)`, 'g'))].map((m) => [m[1], /\s*:\s*/] as const));
+    for (const [list, rename] of named) {
+      for (const part of list.split(',')) {
+        const [name, as] = part.trim().replace(/^type\s+/, '').split(rename);
         if (UNPACKERS.has(name)) local.set(as ?? name, name);
       }
     }
-    if (!local.size) continue;
+    for (const m of src.matchAll(new RegExp(String.raw`(?:import\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s+from${FROM}|\b([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?import\(${FROM}\s*\))`, 'g'))) spaces.add(m[1] ?? m[2]);
+    // (as the audit before this one: fflate's Sync unpackers called by name count in every file, even with no
+    // import from fflate seen here, one passed on by a file of the app's own say)
+    for (const n of UNPACKERS) if (n.endsWith('Sync') && !local.has(n)) local.set(n, n);
     let plain = 0;
-    for (const m of src.matchAll(/\b([A-Za-z_$][\w$]*)\(/g)) {
-      const name = local.get(m[1]);
+    for (const m of src.matchAll(/\b(?:([A-Za-z_$][\w$]*)\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/g)) {
+      // (ns.unzipSync( of fflate's module; x.inflate( of anything else is a method of the file's own)
+      const name = m[1] ? (spaces.has(m[1]) && UNPACKERS.has(m[2]) ? m[2] : undefined) : local.get(m[2]);
       // (not a method or a definition of the file's own with the same name: x.inflate(, function inflate()
-      if (!name || /(?:\.|\bfunction\s+)$/.test(src.slice(Math.max(0, m.index - 10), m.index))) continue;
+      if (!name || /(?:\.\s*|\bfunction\s+)$/.test(src.slice(Math.max(0, m.index - 10), m.index))) continue;
       const { args, end } = callArgs(src, m.index + m[0].length);
       // (the keys of the call's own option object, its second argument: not those of an object inside a nested call)
       const keys = optionKeys(args[1] ?? '');
@@ -360,7 +380,7 @@ function auditUnpacks(sources: { file: string; src: string }[], own: Record<stri
       if (sized && keys.includes('filter')) continue;
       const allowed = sized ?? own[file];
       if (allowed && ++plain <= allowed.plain) continue;
-      bad.push(`${file}: ${m[1]}(${src.slice(m.index + m[0].length, end).slice(0, 60)})`);
+      bad.push(`${file}: ${m[1] ? `${m[1]}.` : ''}${m[2]}(${src.slice(m.index + m[0].length, end).slice(0, 60)})`);
     }
   }
   return bad;

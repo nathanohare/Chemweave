@@ -1027,7 +1027,7 @@ function isotope(name: string, argNodes: Node[], host: EvalHost): Value {
     let mol: MolProps | CellError | null;
     if (cellRef) mol = host.molecule({ sheet: cellRef.sheet, row: cellRef.a.row, col: cellRef.a.col });
     else if (typeof v === 'string') mol = host.molecule({ smiles: v });
-    else return ERR.value(`${name} needs a structure, SMILES or formula, not a number`);
+    else return ERR.value(`${name} needs a structure, SMILES or formula, not ${typeof v === 'boolean' ? 'TRUE or FALSE' : 'a number'}`);
     if (mol === null) return '';
     if (isError(mol)) return mol;
     src = { mol };

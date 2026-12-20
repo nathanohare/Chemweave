@@ -8,7 +8,7 @@
 // × closes it.
 
 import { radioGroup } from './radio-keys';
-import { SheetView } from './sheet-view';
+import { SheetView, MAX_BLOCK_CELLS } from './sheet-view';
 import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
@@ -106,9 +106,6 @@ export function boxPrint(b: ChartBox): string {
   // (cells as a sheet keeps them: trailing blanks off; Sheet1 named or not is the same)
   return JSON.stringify([rest, trimmedCells(b.cells), b.sheet && b.sheet !== 'Sheet1' ? b.sheet : '']);
 }
-
-/** The most cells the pane's Copy and Cut take at once (as the sheet's own Copy, src/ui/sheet-mode.ts). */
-const MAX_COPY_CELLS = 2e6;
 
 /** The window width the pane goes under the page at (src/app.css, the pane's narrow-window rules). */
 const NARROW = '(max-width: 760px)';
@@ -645,7 +642,7 @@ class ChartPane {
     if (k === 'c' || k === 'x') {
       const R = paneCopyRange(sheet, view.sel.range);
       // (a selection that is mostly empty can still span millions of cells: as the sheet's own Copy, too many is said, not looped over)
-      if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > MAX_COPY_CELLS) { this.flash('That is too many cells to copy at once.'); return true; }
+      if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > MAX_BLOCK_CELLS) { this.flash('That is too many cells to copy at once.'); return true; }
       const rows: string[] = [];
       for (let r = R.r1; r <= R.r2; r++) {
         const out: string[] = [];
@@ -655,9 +652,13 @@ class ChartPane {
       // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
       const text = rows.length ? rows.join('\n') + '\n' : '';
       const written = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard'));
-      // (Cut empties the cells only once their text is on the clipboard: if it can't be put there, nothing is lost)
+      // (Cut empties the cells only once their text is on the clipboard: if it can't be put there, nothing is lost;
+      // nor if the cells were changed meanwhile, a paste or a typed value that was never copied)
+      const edits = wb.edits;
       written.then(() => {
-        if (k === 'x' && this.wb === wb && this.sheet === sheet) wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
+        if (k !== 'x' || this.wb !== wb || this.sheet !== sheet) return;
+        if (wb.edits !== edits) { this.flash('The cells were changed while they were put on the clipboard, so they were not cut.', 5000); return; }
+        wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
       }, () => this.flash(k === 'x' ? 'The cells could not be put on the clipboard, so they were not cut.' : 'The cells could not be put on the clipboard.', 5000));
       return true;
     }

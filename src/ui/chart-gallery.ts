@@ -40,6 +40,15 @@ export function chartTip(k: ChartKind): string {
   return `Insert Chart: ${CHART_NAMES[k]}`;
 }
 
+/** A number for each workbook the gallery has drawn from, so another one is told apart by more than its sheet's name. */
+const bookIds = new WeakMap<object, number>();
+let lastBookId = 0;
+const bookId = (wb: object | null | undefined): number => {
+  if (!wb) return 0;
+  if (!bookIds.has(wb)) bookIds.set(wb, ++lastBookId);
+  return bookIds.get(wb)!;
+};
+
 export class ChartGallery {
   private box: FloatBox;
   private list: HTMLDivElement;
@@ -101,8 +110,10 @@ export class ChartGallery {
   refresh(ifMoved = false): void {
     if (!this.box.open) return;
     const src = this.source();
-    // (with the workbook's count of changes: a value typed in the cells charted draws the pictures again too)
-    const key = src ? `${src.sheet.name}!${src.range.r1},${src.range.c1}:${src.range.r2},${src.range.c2}#${this.view().wb?.edits ?? 0}` : '';
+    // (with the workbook itself and its count of changes: a value typed in the cells charted draws the pictures again
+    // too, and so does another workbook whose sheet, cells and count happen to be the same)
+    const wb = this.view().wb;
+    const key = src ? `${bookId(wb)}:${src.sheet.name}!${src.range.r1},${src.range.c1}:${src.range.r2},${src.range.c2}#${wb?.edits ?? 0}` : '';
     if (ifMoved && key === this.drawnFor) return;
     this.drawnFor = key;
     clearTimeout(this.settle);

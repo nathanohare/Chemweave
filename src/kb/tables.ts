@@ -152,9 +152,9 @@ export function cellNumbers(c: Cell): number[] {
   if (c === null) return [];
   if (typeof c === 'number') return [c];
   // (a typographic minus, as the tables show negative values, counts as a minus; a power of ten is one number:
-  // 9.8 × 10⁻¹¹, 1.5 x 10⁻⁵, 1.5 × 10^-5, 1.5 × 10−5 (its raised digits lost in a paste) and 9.8E-11 or 1e-5, as
+  // 9.8 × 10⁻¹¹, 1.5 x 10⁻⁵, 1.5 × 10^-5, 1.5 × 10−5 or 10-5 (its raised digits lost in a paste) and 9.8E-11 or 1e-5, as
   // the table's own Copy writes it)
-  return [...c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|(−\d+))|[eE]([-−+]?\d+))?/g)]
+  return [...c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*[×xX]\s*10(?:([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\s*\^\s*([-−+]?\d+)|([-−]\d+))|[eE]([-−+]?\d+))?/g)]
     .map((m) => {
       const mantissa = m[1].replace('−', '-');
       const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5])?.replace('−', '-');

@@ -180,7 +180,12 @@ export function labeledFormula(text: string): Counts {
     counts.set(k, (counts.get(k) ?? 0) + (m[3] ? Number(m[3]) : 1));
   }
   const rest = text.replace(re, '');
-  if (rest) for (const [k, n] of parseFormula(rest)) counts.set(k, (counts.get(k) ?? 0) + n);
+  if (rest) {
+    let plain: Counts;
+    // (a count of 0 in the unlabeled part is told with the whole formula typed, not only that part)
+    try { plain = parseFormula(rest); } catch (e) { throw e instanceof ChemError && / has the count 0 /.test(e.message) ? new ChemError(e.message.replace(`“${rest}”`, `“${text}”`)) : e; }
+    for (const [k, n] of plain) counts.set(k, (counts.get(k) ?? 0) + n);
+  }
   return counts;
 }
 
@@ -605,7 +610,10 @@ function logMostLikely(fr: number[], n: number): number {
   const total = fr.reduce((t, f) => t + f, 0) || 1;
   const counts = fr.map((f) => Math.max(0, Math.floor((n * f) / total) - fr.length));
   const start = counts.reduce((t, x) => t + x, 0);
-  for (let a = start; a < n; a++) {
+  // (counted by a step counter, not by the atoms: past 2^53 atoms a + 1 is a again, and the loop would never end;
+  // at most L(L + 1) atoms are left for L isotopes, as each count starts at most L + 1 under n·p, which also
+  // bounds a count of atoms so large that n − start is itself a rounding error)
+  for (let i = 0, steps = Math.min(Math.ceil(n - start), fr.length * (fr.length + 1)); i < steps; i++) {
     let best = 0, gain = -1;
     fr.forEach((f, k) => { const g = f / (counts[k] + 1); if (g > gain) { gain = g; best = k; } });
     counts[best]++;

@@ -155,7 +155,8 @@ export function cifUncertainty(value: string | null | undefined): number | null 
   const decimals = digits.includes('.') ? digits.split('.')[1].length : 0;
   // the uncertainty is in the last digit of the mantissa, scaled by the exponent: 1.5e-3(2) is ±0.0002
   // (as one number, 2e-324: 2 * 10 ** -324 would be 0, the power of ten being too small to hold)
-  return Number(`${parseInt(m[2], 10)}e${(exp ? parseInt(exp, 10) : 0) - decimals}`);
+  // (the digits as written: parseInt of 22 or more would print as 1e+21, and 1e+21e-3 is not a number)
+  return Number(`${m[2]}e${(exp ? parseInt(exp, 10) : 0) - decimals}`);
 }
 
 // CIF's text codes (International Tables, CIF 1.1 "markup"): \a α, \b β, \q θ, \l λ, \m μ,

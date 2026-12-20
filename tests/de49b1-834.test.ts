@@ -279,6 +279,25 @@ describe('the Chart Pane', () => {
     expect(p.commits.at(-1)!.cells.map((r) => r[0] ?? '').every((t) => t === '')).toBe(true);
   });
 
+  it('Cut keeps the cells when they were changed while the clipboard was taking their text', async () => {
+    const p = page(newChartBox('column'));
+    flashes.length = 0;
+    openChartPane(p.b, say);
+    run();
+    let done: () => void = () => {};
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => new Promise<void>((ok) => { done = ok; }) } });
+    key(' ');
+    key('x');
+    // (a paste into the cells cut before the clipboard answers: that text was never copied)
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: { getData: () => '99' } });
+    grid().dispatchEvent(paste);
+    done();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(flashes.some((m) => /not cut/.test(m))).toBe(true);
+    expect(p.commits.at(-1)!.cells[0][0]).toBe('99');
+  });
+
   it('Copy of a huge, mostly empty selection says so instead of going over every cell', async () => {
     const box = newChartBox('column');
     // a value far from the others: the cells in use reach row 1,000,000
@@ -356,5 +375,61 @@ describe('the Chart Gallery', () => {
     vi.runAllTimers();
     expect(document.querySelector('.cg-item')).not.toBe(first);
     g.toggle();
+  });
+});
+
+describe('review round', () => {
+  it('ISOMZ and ISOABUND given TRUE or FALSE say so, not "not a number"', () => {
+    const wb = new Workbook(['S']);
+    wb.chem = { smiles: () => null, structure: () => null } as unknown as Workbook['chem'];
+    const s = wb.sheet;
+    wb.edit('m', () => { s.setInput(0, 0, '=ISOMZ(TRUE,"[M+H]+",1)'); s.setInput(0, 1, '=ISOABUND(FALSE,"[M+H]+",1)'); s.setInput(0, 2, '=ISOMZ(5,"[M+H]+",1)'); });
+    wb.recalc();
+    for (const c of [0, 1]) {
+      const v = s.value(0, c) as { code: string; detail: string };
+      expect(v.code).toBe('#VALUE!');
+      expect(v.detail).toMatch(/TRUE or FALSE/);
+    }
+    expect((s.value(0, 2) as { detail: string }).detail).toMatch(/not a number/);
+  });
+
+  it('a power of ten written with a plain hyphen after × 10 is one number', () => {
+    // (no source needed: how numbers are written)
+    expect(cellNumbers('1.5 × 10-5')).toEqual([1.5e-5]);
+    expect(cellNumbers('1.5 x 10-5')).toEqual([1.5e-5]);
+    expect(cellNumbers('1.5x10-5')).toEqual([1.5e-5]);
+    // (a range with no × before it is still two numbers)
+    expect(cellNumbers('10-15')).toEqual([10, -15]);
+  });
+
+  it('a labeled formula with a count of 0 quotes the whole formula typed', () => {
+    expect(() => labeledFormula('[13C]2H0')).toThrow(/“\[13C\]2H0”/);
+  });
+
+  it('a CIF uncertainty with a very long digit string is a number', () => {
+    // (no source needed: 1.0(10^21) is ±10^21 in the first decimal, 1e20)
+    expect(cifUncertainty('1.0(1000000000000000000000)')).toBe(1e20);
+  });
+
+  it('the Chart Gallery draws again for another workbook with the same sheet, cells and count of changes', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: String(t).length * 6 }) : () => undefined), set: () => true })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    vi.useFakeTimers();
+    try {
+      const book = (y: string) => { const wb = new Workbook(['S']); wb.build(() => [['x', 'y'], ['1', y], ['3', '4']].forEach((row, r) => row.forEach((t, c) => wb.sheet.setInput(r, c, t)))); return wb; };
+      const a = book('2'), b = book('20');
+      expect(a.edits).toBe(b.edits);
+      let wb = a;
+      const g = new ChartGallery(() => ({ sheet: wb.sheet, wb, sel: { range: { r1: 0, c1: 0, r2: 2, c2: 1 } } }) as never, () => undefined);
+      g.toggle();
+      vi.runAllTimers();
+      const first = document.querySelector('.cg-item');
+      expect(first).not.toBeNull();
+      wb = b;
+      g.refresh(true);
+      vi.runAllTimers();
+      expect(document.querySelector('.cg-item')).not.toBe(first);
+      g.toggle();
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.replaceChildren(); }
   });
 });

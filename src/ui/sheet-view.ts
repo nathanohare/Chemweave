@@ -50,6 +50,9 @@ const SPLIT_BAR = 5;
 /** Calibri, as Excel uses, with stand-ins that have the same widths elsewhere. */
 export const CELL_FONT = "Calibri, Carlito, 'Segoe UI', Arial, sans-serif";
 export const CELL_SIZE = 11;
+
+/** The most cells one copy takes, and one paste repeated over a larger selection fills (the sheet's and the Chart Pane's). */
+export const MAX_BLOCK_CELLS = 2e6;
 const PAD = STRUCTURE_PAD;
 
 export interface Cursor { r: number; c: number }
