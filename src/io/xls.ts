@@ -6,7 +6,7 @@
 
 import { cfbStreams } from './cfb';
 import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
-import { colName, quoteSheets, keyOf, Range } from '../sheet/refs';
+import { colName, quoteSheets, keyOf, Range, MAX_COLS } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
 import { BUILTIN_FORMATS, pxFromWidth, textInput } from './xlsx';
@@ -22,6 +22,7 @@ const R = {
   BOF: 0x0809, EOF: 0x000a, CONTINUE: 0x003c, FILEPASS: 0x002f, CODEPAGE: 0x0042, DATEMODE: 0x0022,
   BOUNDSHEET: 0x0085, SUPBOOK: 0x01ae, SST: 0x00fc, FORMAT: 0x041e, FORMAT_OLD: 0x001e, FONT: 0x0031, XF: 0x00e0, NAME: 0x0018, EXTERNSHEET: 0x0017,
   LABELSST: 0x00fd, LABEL: 0x0204, RSTRING: 0x00d6, NUMBER: 0x0203, RK: 0x027e, MULRK: 0x00bd, BOOLERR: 0x0205,
+  BLANK: 0x0201, MULBLANK: 0x00be,
   FORMULA: 0x0006, STRING: 0x0207, SHRFMLA: 0x04bc, ARRAY: 0x0221, MERGECELLS: 0x00e5, COLINFO: 0x007d, ROW: 0x0208,
 } as const;
 
@@ -99,7 +100,7 @@ class StringReader {
   private bi = 0;
   /** CONTINUE flags bytes consumed while reading characters. */
   skipped = 0;
-  constructor(private d: Uint8Array, public at: number, private breaks: number[] = [], private ansi = new TextDecoder('windows-1252')) {}
+  constructor(private d: Uint8Array, public at: number, private breaks: number[] = []) {}
 
   /** Point bi at the first break past `at`: found by halving when reading went back or starts fresh,
    *  so a formula's many strings never rescan every break from the first. */
@@ -127,7 +128,7 @@ class StringReader {
       const fit = Math.min(cch, Math.floor((next - this.at) / (wide ? 2 : 1)));
       if (fit > 0) {
         const part = this.d.subarray(this.at, this.at + fit * (wide ? 2 : 1));
-        s += wide ? String.fromCharCode(...u16s(part)) : this.ansi.decode(part);
+        s += wide ? String.fromCharCode(...u16s(part)) : latin1(part);
         this.at += part.length;
         cch -= fit;
       }
@@ -154,6 +155,14 @@ class StringReader {
     this.at += runs * 4 + ext;
     return s;
   }
+}
+
+/** A BIFF8 compressed run: each byte is the low byte of a UTF-16 code unit, the high byte 0 ([MS-XLS]
+ *  2.5.296 XLUnicodeString, fHighByte), so 0x80 to 0x9F are U+0080 to U+009F, not windows-1252's punctuation. */
+function latin1(b: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+  return s;
 }
 
 function u16s(b: Uint8Array): number[] {
@@ -284,7 +293,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
       case 0x1c: st.push(ERRORS[d[i]] ?? '#N/A'); i++; break;
       case 0x1d: st.push(d[i] ? 'TRUE' : 'FALSE'); i++; break;
       case 0x1e: st.push(String(u16(d, i))); i += 2; break;
-      case 0x1f: st.push(String(f64(d, i))); i += 8; break;
+      case 0x1f: if (i + 8 > end) throw new Unreadable('number'); st.push(String(f64(d, i))); i += 8; break;
       case 0x21: {
         const f = FTAB.get(u16(d, i));
         i += 2;
@@ -465,7 +474,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       };
       const put = (r: number, c: number, xf: number, input: string | undefined) => {
         const style = xfs[xf];
-        if (input === undefined && !style) return;
+        // (a column past XFD is from a damaged file: Excel's sheets end there)
+        if (c >= MAX_COLS || (input === undefined && !style)) return;
         s.setCell(r, c, { input: input || undefined, style });
       };
       // dates counted from 1904 (the old Mac default) are held here counting from 1900, and saved as they were
@@ -477,15 +487,27 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         switch (rec.id) {
           case R.LABELSST: put(r, c, xf, textInput(sst[u32(d, 6)] ?? '')); break;
           case R.LABEL: case R.RSTRING: put(r, c, xf, textInput(xlString(d, 6, biff8, ansi, rec.breaks))); break;
-          case R.NUMBER: put(r, c, xf, num(f64(d, 6), xf)); break;
-          case R.RK: put(r, c, xf, num(rk(u32(d, 6)), xf)); break;
+          // (a record too short for its value is from a damaged file: skipped, not read from the bytes after it)
+          case R.NUMBER: if (d.length >= 14) put(r, c, xf, num(f64(d, 6), xf)); break;
+          case R.RK: if (d.length >= 10) put(r, c, xf, num(rk(u32(d, 6)), xf)); break;
           case R.MULRK: {
-            const last = u16(d, d.length - 2);
-            for (let k = 0; c + k <= last; k++) put(r, c + k, u16(d, 4 + 6 * k), num(rk(u32(d, 6 + 6 * k)), u16(d, 4 + 6 * k)));
+            if (d.length < 6) break;
+            // as many 6-byte entries as the record holds, ending at the last column it names
+            const last = u16(d, d.length - 2), n = Math.floor((d.length - 6) / 6);
+            for (let k = 0; k < n && c + k <= last; k++) put(r, c + k, u16(d, 4 + 6 * k), num(rk(u32(d, 6 + 6 * k)), u16(d, 4 + 6 * k)));
+            break;
+          }
+          // a formatted empty cell: its style only
+          case R.BLANK: if (d.length >= 6) put(r, c, xf, undefined); break;
+          case R.MULBLANK: {
+            if (d.length < 6) break;
+            const last = u16(d, d.length - 2), n = Math.floor((d.length - 6) / 2);
+            for (let k = 0; k < n && c + k <= last; k++) put(r, c + k, u16(d, 4 + 2 * k), undefined);
             break;
           }
           case R.BOOLERR: put(r, c, xf, d[7] ? ERRORS[d[6]] ?? '#N/A' : d[6] ? 'TRUE' : 'FALSE'); break;
           case R.FORMULA: {
+            if (d.length < 22) break;
             // the value it last worked out: a number, or (marked by FFFF at the top) text, TRUE/FALSE or an error
             let cached: string | undefined;
             const isNum = u16(d, 12) !== 0xffff;

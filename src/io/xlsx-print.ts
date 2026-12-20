@@ -100,12 +100,24 @@ export function readBlock(ref: string): Range | null {
   const [a, b = a] = t.split(':');
   const cell = /^([A-Z]{1,3})(\d+)$/;
   const ma = cell.exec(a), mb = cell.exec(b);
+  // Excel never writes a row or column outside the sheet, so such a block is from a damaged file: drop it.
+  const rowOk = (r: number) => Number.isInteger(r) && r >= 0 && r < MAX_ROWS;
+  const colOk = (c: number) => c >= 0 && c < MAX_COLS;
   if (ma && mb) {
     const r1 = Number(ma[2]) - 1, r2 = Number(mb[2]) - 1, c1 = colIndex(ma[1]), c2 = colIndex(mb[1]);
+    if (!rowOk(r1) || !rowOk(r2) || !colOk(c1) || !colOk(c2)) return null;
     return { r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) };
   }
-  if (/^\d+$/.test(a) && /^\d+$/.test(b)) return { r1: Number(a) - 1, r2: Number(b) - 1, c1: 0, c2: MAX_COLS - 1 };
-  if (/^[A-Z]{1,3}$/.test(a) && /^[A-Z]{1,3}$/.test(b)) return { r1: 0, r2: MAX_ROWS - 1, c1: colIndex(a), c2: colIndex(b) };
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    const r1 = Number(a) - 1, r2 = Number(b) - 1;
+    if (!rowOk(r1) || !rowOk(r2)) return null;
+    return { r1: Math.min(r1, r2), r2: Math.max(r1, r2), c1: 0, c2: MAX_COLS - 1 };
+  }
+  if (/^[A-Z]{1,3}$/.test(a) && /^[A-Z]{1,3}$/.test(b)) {
+    const c1 = colIndex(a), c2 = colIndex(b);
+    if (!colOk(c1) || !colOk(c2)) return null;
+    return { r1: 0, r2: MAX_ROWS - 1, c1: Math.min(c1, c2), c2: Math.max(c1, c2) };
+  }
   return null;
 }
 

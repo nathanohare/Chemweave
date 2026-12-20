@@ -288,8 +288,9 @@ export const newChartId = (): number => nextChartId++;
  */
 export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => string = (f) => f?.kind ?? ''): boolean {
   // a chart of levels goes to Excel as bars of the same cells (xlsx-chart.ts): Excel draws no
-  // Sankey chart or decomposition tree, and can't drill into a treemap
-  const kindOf = (k: ChartKind) => (k === 'bar' || hasLevels(k) ? 'column' : k);
+  // Sankey chart or decomposition tree, and can't drill into a treemap; bars turned into columns
+  // (or columns into bars) in Excel are Excel's edit, and its chart is taken
+  const kindOf = (k: ChartKind) => (hasLevels(k) ? 'bar' : k);
   if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
   // (and the same category levels: an outer level added or taken away in Excel is Excel's edit)

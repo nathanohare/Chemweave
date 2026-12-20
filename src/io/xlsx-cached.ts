@@ -10,6 +10,7 @@ import type { Sheet, Workbook, Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
 import { formulaRefs, tokenize, type RefToken } from '../sheet/formula';
 import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
+import { resolveName } from '../sheet/names';
 
 /** A formula cell's value as the file had it (an error by its code). */
 export interface FileValue {
@@ -160,7 +161,7 @@ function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, 
  * gathers what the names it uses stand for (and which words of it are no name now, so one made later counts):
  * only a formula that uses a name is changed by a name being added or given another meaning.
  */
-function refsOf(book: Workbook, text: string, depth = 0, used?: { h: number }): RefToken[] | null {
+function refsOf(book: Workbook, home: Sheet, text: string, depth = 0, used?: { h: number }): RefToken[] | null {
   let toks;
   try { toks = tokenize(text.startsWith('=') ? text.slice(1) : text); } catch { return null; }
   const refs = formulaRefs(text);
@@ -168,10 +169,11 @@ function refsOf(book: Workbook, text: string, depth = 0, used?: { h: number }): 
     if (t.t !== 'name' && t.t !== 'fn') continue;
     // (what INDIRECT and OFFSET read is worked out, not written in the formula)
     if (t.t === 'fn' && (t.v === 'INDIRECT' || t.v === 'OFFSET')) return null;
-    const n = book.names.find((x) => x.name.toLowerCase() === t.v.toLowerCase());
+    // (the formula's sheet's own name wins over the workbook's, as when it is worked out)
+    const n = resolveName(book.names, t.v, home);
     if (used) used.h = (used.h + (n ? nameSig(n) : hash(`no|${t.v.toLowerCase()}`))) >>> 0;
     if (!n) continue;
-    const more = depth < 4 ? refsOf(book, n.formula, depth + 1, used) : null;
+    const more = depth < 4 ? refsOf(book, n.sheet ?? home, n.formula, depth + 1, used) : null;
     if (!more) return null;
     refs.push(...more);
   }
@@ -228,21 +230,40 @@ class Reader {
   sig(s: Sheet, refs: RefToken[], keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {
     let h = 0;
     for (const r of refs) {
-      const sheet = r.sheet ? this.book.sheetNamed(r.sheet) : s;
-      if (!sheet) { h = (h + hash(`missing ${r.sheet}`)) >>> 0; continue; }
-      const b = r.b ?? r.a;
-      const r1 = Math.min(r.a.row, b.row), r2 = r.kind === 'cols' ? MAX_ROWS - 1 : Math.max(r.a.row, b.row);
-      const c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
-      const id = `${sheet.uid}|${r1}|${c1}|${r2}|${c2}`;
-      let got = this.ranges.get(id);
-      if (got === undefined) {
-        got = this.sum(sheet, r1, c1, r2, c2);
-        this.ranges.set(id, got);
-      }
-      h = (h + hash(`${id}|${got}`)) >>> 0;
-      keptIn?.(sheet, r1, c1, r2, c2);
+      const sheets = r.sheet ? this.sheetsOf(r.sheet) : [s];
+      if (!sheets.length) { h = (h + hash(`missing ${r.sheet}`)) >>> 0; continue; }
+      for (const sheet of sheets) h = (h + this.one(sheet, r, keptIn)) >>> 0;
     }
     return h;
+  }
+
+  /** The sheets a reference's sheet part names: one, or each of a 3-D reference's ('Jan:Mar'!B2) from first to last. */
+  private sheetsOf(name: string): Sheet[] {
+    const one = this.book.sheetNamed(name);
+    if (one) return [one];
+    const at = name.indexOf(':');
+    if (at < 0) return [];
+    const i = this.book.sheets.indexOf(this.book.sheetNamed(name.slice(0, at)) as Sheet);
+    const j = this.book.sheets.indexOf(this.book.sheetNamed(name.slice(at + 1)) as Sheet);
+    if (i < 0 || j < 0) return [];
+    return this.book.sheets.slice(Math.min(i, j), Math.max(i, j) + 1);
+  }
+
+  private one(sheet: Sheet, r: RefToken, keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {
+    const b = r.b ?? r.a;
+    let r1 = Math.min(r.a.row, b.row), r2 = r.kind === 'cols' ? MAX_ROWS - 1 : Math.max(r.a.row, b.row);
+    let c1 = Math.min(r.a.col, b.col), c2 = Math.max(r.a.col, b.col);
+    // (A1#: the whole block A1's array spills into now, not A1 alone)
+    const sp = r.spill ? sheet.spills.get(keyOf(r.a.row, r.a.col)) : undefined;
+    if (sp) ({ r1, c1, r2, c2 } = sp);
+    const id = `${sheet.uid}|${r1}|${c1}|${r2}|${c2}`;
+    let got = this.ranges.get(id);
+    if (got === undefined) {
+      got = this.sum(sheet, r1, c1, r2, c2);
+      this.ranges.set(id, got);
+    }
+    keptIn?.(sheet, r1, c1, r2, c2);
+    return hash(`${id}|${got}`);
   }
 }
 
@@ -263,7 +284,7 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
       const block = cell.array && cell.array.rows * cell.array.cols > 1 ? blockValues(s, k, cell.array, list) : undefined;
       if (!differs(value, now) && !block) continue;
       const used = { h: 0 };
-      const refs = refsOf(book, cell.input, 0, used);
+      const refs = refsOf(book, s, cell.input, 0, used);
       if (!refs) unreadable = true;
       kept.set(cell, { value, sig: refs ? (reader.sig(s, refs) + used.h) >>> 0 : null, ...(block ? { block } : {}) });
     }
@@ -320,7 +341,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       if (passed.has(cell) || seen.has(cell)) continue;
       seen.add(cell);
       // (one that can't be read here, as INDIRECT's, is not looked through)
-      const refs = cell.input?.startsWith('=') ? refsOf(book, cell.input) : null;
+      const refs = cell.input?.startsWith('=') ? refsOf(book, sheet, cell.input) : null;
       if (refs) reader.sig(sheet, refs, collect(stack));
     }
     for (const c of seen) passed.add(c);
@@ -340,7 +361,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       ok = bookSig === bookSigs.get(book);
     } else {
       const used = { h: 0 };
-      const refs = refsOf(book, cell.input ?? '', 0, used) ?? [];
+      const refs = refsOf(book, s, cell.input ?? '', 0, used) ?? [];
       const inside: [Sheet, number][] = [];
       ok = ((reader.sig(s, refs, collect(inside)) + used.h) >>> 0) === entry.sig;
       ok &&= through(inside);
