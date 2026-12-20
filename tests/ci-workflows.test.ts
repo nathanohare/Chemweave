@@ -387,6 +387,41 @@ describe.skipIf(process.platform === 'win32')('the deploy key is tried on the pu
   });
 });
 
+describe('the ECMA-376 schemas come from the cache before Ecma (ci.yml, ooxml-schemas.yml)', () => {
+  // Ecma's site doesn't answer some Checks machines (2026-12-09 to 12-20: a test part failed after
+  // four tries while the other parts of the same run downloaded at once), and a pull request's run
+  // can only read caches of its own branch and the one it goes into.
+  const cacheSteps = (src: string) => [...src.matchAll(/uses: actions\/cache(\/\w+)?@v\d+\n((?: {8,}.*\n)+)/g)].map((m) => ({ kind: m[1] ?? '', body: m[2] }));
+  const field = (body: string, name: string) => new RegExp(`^ +${name}: (.+)$`, 'm').exec(body)?.[1];
+
+  it('staging and main keep a copy in the cache, under the key and path the tests job reads', () => {
+    const warm = text('ooxml-schemas.yml');
+    expect(warm).toMatch(/push:\n +branches: \[staging, main\]/);
+    expect(warm).toMatch(/schedule:/);
+    const tests = cacheSteps(text('ci.yml')).filter((c) => field(c.body, 'path') === '.cache/ooxml-schemas');
+    const warms = cacheSteps(warm);
+    expect(tests.length).toBeGreaterThan(0);
+    expect(warms.map((c) => c.kind).sort()).toEqual(['/restore', '/save']);
+    for (const c of [...tests, ...warms]) {
+      expect(field(c.body, 'path')).toBe('.cache/ooxml-schemas');
+      expect(field(c.body, 'key')).toBe("ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}");
+    }
+    expect(warm).toContain('node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs');
+  });
+
+  it('the tests job takes an older copy too and saves a new download before the tests run', () => {
+    const src = text('ci.yml');
+    const steps = cacheSteps(src).filter((c) => field(c.body, 'path') === '.cache/ooxml-schemas');
+    expect(steps.map((c) => c.kind)).toEqual(['/restore', '/save']);
+    expect(field(steps[0].body, 'restore-keys')).toBe('ooxml-schemas-');
+    // (the order in the file is the order the steps run)
+    const fetchAt = src.indexOf('node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs');
+    expect(src.indexOf('actions/cache/restore@')).toBeLessThan(fetchAt);
+    expect(src.indexOf('actions/cache/save@')).toBeGreaterThan(fetchAt);
+    expect(src.indexOf('actions/cache/save@')).toBeLessThan(src.indexOf('npx vitest run --shard='));
+  });
+});
+
 describe('scripts/retry.mjs', () => {
   it('reads the pauses and the command', () => {
     expect(parseArgs(['--', 'git', 'push'])).toEqual({ waits: [15, 45, 90], command: ['git', 'push'] });

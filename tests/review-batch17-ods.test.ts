@@ -79,7 +79,7 @@ describe('runs to the foot of the sheet (F120, F579)', () => {
     expect(s.cells.size).toBe(3 * 666666);
     // 1,048,576 - 666,666 rows, of three cells each
     expect(got.warnings.join(' ')).toMatch(/381,910 repeated rows of values \(1,145,730 cells\) were left out/);
-  });
+  }, 30_000); // (up to 2.5 s on a slow Checks machine, near the 5 s default; only the time limit changed)
   it('opens wide rows repeated to the foot of the sheet (20 and 1,024 cells a row)', () => {
     for (const [cols, kept] of [[20, 100000], [1024, 1953]]) {
       const rows = `<table:table-row table:number-rows-repeated="1048576"><table:table-cell office:value-type="float" office:value="2" table:number-columns-repeated="${cols}"/></table:table-row>`;
@@ -90,7 +90,7 @@ describe('runs to the foot of the sheet (F120, F579)', () => {
       expect(s.cells.size).toBe(cols * kept);
       expect(got.warnings.join(' ')).toContain(`${(1048576 - kept).toLocaleString('en-US')} repeated rows`);
     }
-  });
+  }, 30_000); // (up to 3.9 s on a slow Checks machine, near the 5 s default; only the time limit changed)
   it('counts every run of the file together, keeping at least the first row of each', () => {
     const run = (v: number) => `<table:table-row table:number-rows-repeated="300000"><table:table-cell office:value-type="float" office:value="${v}" table:number-columns-repeated="3"/></table:table-row>`;
     const got = readOds(ods(run(1) + run(2) + run(3) + run(4)));

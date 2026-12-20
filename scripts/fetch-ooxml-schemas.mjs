@@ -57,5 +57,10 @@ async function main() {
 
 // (not run when a test imports it)
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => { console.error(e.message ?? e); process.exit(1); });
+  // (Node's fetch says only "fetch failed"; the reason, such as a connect timeout, is in its cause)
+  main().catch((e) => {
+    const why = e?.cause ? ` (${[e.cause.code, e.cause.message].filter(Boolean).join(': ')})` : '';
+    console.error(`${e?.message ?? e}${why}`);
+    process.exit(1);
+  });
 }

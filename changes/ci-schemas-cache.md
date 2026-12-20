@@ -1,0 +1,1 @@
+Under the hood: The automatic checks on each pull request read the Office file schemas from a saved copy instead of downloading them in every test part, so a download site that doesn't answer no longer fails the checks.
