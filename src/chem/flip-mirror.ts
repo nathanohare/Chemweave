@@ -20,12 +20,31 @@ export function flipMolfile(doc: Doc, ids: readonly number[]): string {
   return toMolfile(doc, ids, '').molblock;
 }
 
+/** Whether isomeric SMILES show a configuration: a stereocentre (@) or a double bond's (/ or \\). */
+const showsStereo = (smi: string): boolean => /[@/\\]/.test(smi);
+
 /**
  * True when the structures flipped are another molecule than before: their canonical isomeric
  * SMILES differ. Also true when the engine can't read either (`smiles` gives null or fails), so
- * the warning is given as before, never lost.
+ * the warning is given as before, never lost, and when the engine reads no configuration at all
+ * before the flip: the chirality is then one it can't read (an allene drawn with a wedge, a biaryl
+ * whose ortho group is wedged), so their equal SMILES say nothing of the mirror image.
  */
 export async function flipMadeOtherMolecule(before: string, after: string, smiles: (molblock: string) => Promise<string | null>): Promise<boolean> {
-  const [a, b] = await Promise.all([smiles(before).catch(() => null), smiles(after).catch(() => null)]);
+  const [a, b] = await read(before, after, smiles);
+  return !a || !b || a !== b || !showsStereo(a);
+}
+
+/**
+ * True when Flip, Preserve Stereochemistry changed the molecule the engine reads (their canonical
+ * isomeric SMILES differ), or the engine can't read it before or after: the flip is then done
+ * again as for any ring (main.ts, flipSelection).
+ */
+export async function flipChangedMolecule(before: string, after: string, smiles: (molblock: string) => Promise<string | null>): Promise<boolean> {
+  const [a, b] = await read(before, after, smiles);
   return !a || !b || a !== b;
+}
+
+function read(before: string, after: string, smiles: (molblock: string) => Promise<string | null>): Promise<[string | null, string | null]> {
+  return Promise.all([smiles(before).catch(() => null), smiles(after).catch(() => null)]);
 }

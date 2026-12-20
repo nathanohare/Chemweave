@@ -97,7 +97,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
-import { flipMadeOtherMolecule, flipMolfile, flipStructureAtoms } from './chem/flip-mirror';
+import { flipChangedMolecule, flipMadeOtherMolecule, flipMolfile, flipStructureAtoms } from './chem/flip-mirror';
 import { drawnOutMolfile, savedMolfile, smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
@@ -5212,8 +5212,8 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const any = editor.sel.atoms.size > 0 || chosen.length > 0 || !!lone;
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
   const atoms = [...(lone ?? (any ? editor.sel.atoms : drawnAtomIds(doc)))];
-  // (nothing picked: the whole drawing's rule, drawingSpecies: what is grouped with a structure, set
-  // to Chemical, or balances its charge; a picked text box always counts)
+  // (nothing picked, Export Molfile: the whole drawing's rule, drawingSpecies: an ion grouped with a
+  // structure, text set to Chemical, or ions that balance its charge; a picked text box always counts)
   if (!any) return { atoms, species: drawingSpecies(doc, editor.measure()) };
   const caps = new Set<Caption>([...chosen, ...groupedIons(doc, atoms, editor.measure())]);
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
@@ -7933,19 +7933,42 @@ async function matchFocalPoints(): Promise<void> {
   flash(n ? `${n} structure${n > 1 ? 's' : ''} now share${n > 1 ? '' : 's'} its focal point${missed ? `; ${missed} ${missed > 1 ? 'don\'t' : 'doesn\'t'} have that part` : ''}.` : 'None of the other structures has the part the focal point is on.', 5000);
 }
 
-/** After a flip: nothing selected, or a plain flip that made the mirror image of a structure with wedges. */
 /**
- * Flip the selection; a plain flip (not keeping configuration) says it made the mirror image only
+ * Flip the selection. A plain flip (not keeping configuration) says it made the mirror image only
  * when the structures it turned over are another molecule, the chemistry engine reading them before
- * and after (flip-mirror.ts): a meso or achiral structure flipped is the same molecule.
+ * and after (flip-mirror.ts): a meso structure flipped is the same molecule. Flip, Preserve
+ * Stereochemistry turns a Haworth ring round, its bold edge kept (haworth.ts); should the engine
+ * read the turned structures as another molecule, that flip is undone and done again as for any
+ * ring (its bold edge turned hashed), still one undo step.
  */
 function flipSelection(axis: 'h' | 'v', keep: boolean): void {
-  const ids = keep || !chem.ready ? [] : flipStructureAtoms(doc, editor.sel.atoms, editor.sel.bonds);
+  // (read before only where it may be wanted: a plain flip, or a kept one with a bold bond, which a Haworth ring has)
+  const read = chem.ready && (!keep || [...doc.bonds.values()].some((b) => b.display === 'bold' && (editor.sel.bonds.has(b.id) || editor.sel.atoms.has(b.a1))));
+  const ids = read ? flipStructureAtoms(doc, editor.sel.atoms, editor.sel.bonds) : [];
   const before = ids.length ? flipMolfile(doc, ids) : '';
+  const sel = { atoms: new Set(editor.sel.atoms), bonds: new Set(editor.sel.bonds), captions: new Set(editor.sel.captions), arrows: new Set(editor.sel.arrows), shapes: new Set(editor.sel.shapes) };
   const r = editor.flip(axis, keep);
-  flipped(r, r === 'stereo' && before ? flipMadeOtherMolecule(before, flipMolfile(doc, ids.filter((id) => doc.atoms.has(id))), (mb) => chem.molToSmiles(mb)) : undefined);
+  const after = () => flipMolfile(doc, ids.filter((id) => doc.atoms.has(id)));
+  const smiles = (mb: string) => chem.molToSmiles(mb);
+  if (keep) {
+    if (r && editor.lastFlipHaworths && before) {
+      // (redone only while the flip is still the last change, as the note's Undo button)
+      const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
+      void flipChangedMolecule(before, after(), smiles).then((changed) => {
+        if (!changed || doc.contentsKey !== key || doc.topStep !== step || deckNow()?.historyLength !== history) return;
+        undo();
+        editor.sel = sel;
+        editor.flip(axis, true, false);
+        flash('Flipped as an ordinary ring, its bold edge turned hashed, so each stereocenter keeps its configuration.', 6000);
+      });
+    }
+    flipped(r);
+    return;
+  }
+  flipped(r, r === 'stereo' && before ? flipMadeOtherMolecule(before, after(), smiles) : undefined);
 }
 
+/** After a flip: nothing selected, or a plain flip that made the mirror image of a structure with wedges (`other`: whether the engine reads another molecule). */
 function flipped(r: boolean | 'stereo', other?: Promise<boolean>): void {
   if (!r) flash(WHY.flip);
   else if (r === 'stereo') {
@@ -7953,7 +7976,6 @@ function flipped(r: boolean | 'stereo', other?: Promise<boolean>): void {
     // (the flip's own undo step still the newest; changes joining it later don't count)
     const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
     const still = () => doc.contentsKey === key && doc.topStep === step && deckNow()?.historyLength === history;
-    // (a meso structure flipped is the same molecule: nothing to say)
     const say = () => flash('Flipped: the stereocenters are now inverted (the enantiomer). To keep the configuration, undo and use Flip, Preserve Stereochemistry.', 7000, {
       label: 'Undo',
       run: () => { if (still()) undo(); else flash('Not undone: something else has changed since the flip. Use Undo until the flip is taken back.', 6000); },

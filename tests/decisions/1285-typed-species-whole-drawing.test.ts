@@ -1,11 +1,12 @@
-// Decision (follow-up of #1285, the maintainer 2026-12-20): every whole-drawing path (Copy as
-// SMILES and Copy as Molfile Text with nothing selected, Save As MOL, Batch Convert, Office alt
-// text, an SI compound, a spreadsheet cell) counts a typed species (a text box read as chemistry)
-// by one rule: set to Chemical by hand (always), grouped with a structure (Format > Group), or an
-// ion that balances the drawn charge, nearest first (a 2:1 salt drawn with one of each ion is
-// balanced). A typed neutral reagent beside a structure (DMAP) does not count; a canvas selection
-// still counts what was selected.
-// Pyridinium: PubChem CID 4282 (pyridinium chloride); sulfate SO4 2-, as IUPAC names it.
+// Decision (follow-up of #1285, the maintainer 2026-12-20): every whole-drawing path (Save As MOL,
+// Export Molfile with nothing selected, Batch Convert, Office alt text, an SI compound, a
+// spreadsheet cell or a document figure) counts the typed ions, balanced or grouped: a typed
+// species (a text box read as chemistry) counts when set to Chemical by hand (always), when it is
+// an ion grouped with a structure (Format > Group), or an ion that balances the drawn charge,
+// nearest first (an ion typed once that stands for two is written twice: Mg2+ drawn with one Cl-
+// is MgCl2). Typed neutral text (DMAP), beside a structure or grouped with it, does not count; a
+// canvas selection still counts what was selected.
+// Pyridinium: PubChem CID 4282 (pyridinium chloride); MgCl2: PubChem CID 5360315.
 import { describe, expect, it, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../../src/model';
@@ -28,7 +29,7 @@ const typed = (doc: Doc, text: string, more: { chem?: boolean; grp?: number } = 
 };
 
 describe('decision: one rule for the typed species a whole drawing counts', () => {
-  it('leaves out a typed neutral reagent beside a structure, unless grouped or set to Chemical', () => {
+  it('leaves out typed neutral text beside or grouped with a structure, unless set to Chemical', () => {
     const doc = drawn('CCO');
     typed(doc, 'DMAP');
     expect(drawingSpecies(doc)).toEqual([]);
@@ -38,11 +39,18 @@ describe('decision: one rule for the typed species a whole drawing counts', () =
     const grouped = drawn('CCO');
     grouped.bulk(() => { for (const a of grouped.atoms.values()) grouped.updateAtom(a.id, { grp: 3 }); });
     typed(grouped, 'DMAP', { grp: 3 });
-    expect(drawingSpecies(grouped).map((s) => s.text)).toEqual(['DMAP']);
+    expect(drawingSpecies(grouped)).toEqual([]);
   });
-  it('counts a typed ion that balances the drawn charge, a 2:1 salt drawn once too', () => {
+  it('counts a typed ion that balances the drawn charge, or grouped with it, written as often as the salt needs', () => {
     const salt = drawn('c1cc[nH+]cc1');
-    typed(salt, 'SO4 2-');
-    expect(drawingSpecies(salt)).toHaveLength(1);
+    typed(salt, 'Cl-');
+    expect(drawingSpecies(salt).map((s) => s.text)).toEqual(['Cl']);
+    const grouped = drawn('c1cc[nH+]cc1');
+    grouped.bulk(() => { for (const a of grouped.atoms.values()) grouped.updateAtom(a.id, { grp: 3 }); });
+    typed(grouped, 'Cl-', { grp: 3 });
+    expect(drawingSpecies(grouped).map((s) => s.text)).toEqual(['Cl']);
+    const mg = drawn('[Mg+2]');
+    typed(mg, 'Cl-');
+    expect(drawingSpecies(mg).map((s) => s.text)).toEqual(['Cl', 'Cl']);
   });
 });
