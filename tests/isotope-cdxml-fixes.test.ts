@@ -351,18 +351,17 @@ function auditUnpacks(sources: { file: string; src: string }[], own: Record<stri
     // (the names fflate's unpackers are imported under in this file, renamed ones too: import { a as b } from
     // 'fflate' or "fflate/browser", and const { a: b } = await import('fflate'); and the names its whole module is
     // imported under, import * as ns or const ns = await import(...), whose ns.unzipSync( is a call too)
-    const FROM = String.raw`\s*['"]fflate(?:\/[\w-]+)?['"]`;
     const local = new Map<string, string>();
     const spaces = new Set<string>();
-    const named = [...src.matchAll(new RegExp(String.raw`import\s*(?:type\s+)?\{([^}]*)\}\s*from${FROM}`, 'g'))].map((m) => [m[1], /\s+as\s+/] as const)
-      .concat([...src.matchAll(new RegExp(String.raw`\{([^}]*)\}\s*=\s*(?:await\s+)?import\(${FROM}\s*\)`, 'g'))].map((m) => [m[1], /\s*:\s*/] as const));
+    const named = [...src.matchAll(/import\s*(?:type\s+)?\{([^}]*)\}\s*from\s*['"]fflate(?:\/[\w-]+)?['"]/g)].map((m) => [m[1], /\s+as\s+/] as const)
+      .concat([...src.matchAll(/\{([^}]*)\}\s*=\s*(?:await\s+)?import\(\s*['"]fflate(?:\/[\w-]+)?['"]\s*\)/g)].map((m) => [m[1], /\s*:\s*/] as const));
     for (const [list, rename] of named) {
       for (const part of list.split(',')) {
         const [name, as] = part.trim().replace(/^type\s+/, '').split(rename);
         if (UNPACKERS.has(name)) local.set(as ?? name, name);
       }
     }
-    for (const m of src.matchAll(new RegExp(String.raw`(?:import\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s+from${FROM}|\b([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?import\(${FROM}\s*\))`, 'g'))) spaces.add(m[1] ?? m[2]);
+    for (const m of src.matchAll(/(?:import\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s+from\s*['"]fflate(?:\/[\w-]+)?['"]|\b([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?import\(\s*['"]fflate(?:\/[\w-]+)?['"]\s*\))/g)) spaces.add(m[1] ?? m[2]);
     // (as the audit before this one: fflate's Sync unpackers called by name count in every file, even with no
     // import from fflate seen here, one passed on by a file of the app's own say)
     for (const n of UNPACKERS) if (n.endsWith('Sync') && !local.has(n)) local.set(n, n);
