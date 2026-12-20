@@ -193,7 +193,7 @@ describe('large structures', () => {
     expect(back.atoms.length).toBe(n);
     expect(back.bonds.length).toBe(n - 1);
     expect(performance.now() - t0).toBeLessThan(8000);
-  });
+  }, 30_000); // (up to 3.1 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 });
 
 // Second review of these fixes.

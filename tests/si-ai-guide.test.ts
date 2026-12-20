@@ -236,7 +236,7 @@ describe('the guide for AI assistants', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120_000); // (usually 1 to 2 s; up to 29.6 s once on a slow Checks machine, which starts Python several times; only the time limit changed)
 
   it.skipIf(!python)('has a check script that accepts every adduct Chemweave lists, [M−H]+ and [M−H]− apart, and notes one it does not', () => {
     const dir = mkdtempSync(join(tmpdir(), 'si-ai-guide-adduct-'));
@@ -260,7 +260,7 @@ describe('the guide for AI assistants', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120_000); // (usually 1 to 2 s; up to 33.5 s once on a slow Checks machine, which starts Python several times; only the time limit changed)
 
   it('has examples that open with only the warnings it names', async () => {
     const p = await open();

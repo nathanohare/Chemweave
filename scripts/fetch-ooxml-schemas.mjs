@@ -8,7 +8,7 @@
 // the copy we can read, so they are downloaded where they are needed instead. The download is
 // checked against its SHA-256, so a changed file on Ecma's site fails here rather than in a test.
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
@@ -44,6 +44,8 @@ async function main() {
   if (sum !== SHA256) throw new Error(`${URL} has changed (SHA-256 ${sum}, expected ${SHA256}); check it and update SHA256 here`);
   const inner = unzipSync(zip)[INNER];
   if (!inner) throw new Error(`${INNER} is not in ${URL}`);
+  // (emptied first, so no schema of an earlier download is left beside the new ones)
+  rmSync(SCHEMA_DIR, { recursive: true, force: true });
   mkdirSync(SCHEMA_DIR, { recursive: true });
   let n = 0;
   for (const [name, bytes] of Object.entries(unzipSync(inner))) {
@@ -57,5 +59,11 @@ async function main() {
 
 // (not run when a test imports it)
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => { console.error(e.message ?? e); process.exit(1); });
+  // (Node's fetch says only "fetch failed"; the reason, such as a connect timeout, is in its cause)
+  main().catch((e) => {
+    const parts = e?.cause && typeof e.cause === 'object' ? [e.cause.code, e.cause.message].filter(Boolean) : e?.cause ? [String(e.cause)] : [];
+    const why = parts.length ? ` (${parts.join(': ')})` : '';
+    console.error(`${e?.message ?? e}${why}`);
+    process.exit(1);
+  });
 }
