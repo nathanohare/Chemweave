@@ -17,7 +17,7 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
+import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
@@ -939,9 +939,12 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       // (with what holds each hapto complex together, from the drawing the molfile was written from:
       // the drawn-out one, so a metal copied by a unit is joined to its own rings)
       const joins = haptoJoins(x ? x.doc : doc, raw);
-      const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results);
-      if (!units || units.some((u) => !u)) {
-        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
+      const misses: (UnitMiss | null)[] = [];
+      const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results, undefined, misses);
+      // (saying why a unit wasn't weighed, in the Analysis panel's words: `left` holds numbered groups only)
+      const lostAt = units ? units.findIndex((u) => !u) : 0;
+      if (!units || lostAt >= 0) {
+        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', true) });
         continue;
       }
       const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;

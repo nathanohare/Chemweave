@@ -6,7 +6,7 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { v2000Counts, v2000Lines } from './engine-guard';
@@ -180,8 +180,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   return out;
 }
 
-/** The bonds of a drawing that are in a ring: all but its bridges (Tarjan's bridge finding). */
-export function ringBondIds(doc: Doc): Set<number> {
+/**
+ * The bonds of a drawing that are in a ring: all but its bridges (Tarjan's bridge finding). With `skip`, the bonds
+ * it says are not walked (none of them closes a ring, and none is in the set).
+ */
+export function ringBondIds(doc: Doc, skip?: (b: Bond) => boolean): Set<number> {
   const order = new Map<number, number>(), low = new Map<number, number>();
   const bridges = new Set<number>();
   let t = 0;
@@ -196,7 +199,7 @@ export function ringBondIds(doc: Doc): Set<number> {
         const bid = top.bonds[top.k++];
         if (bid === top.via) continue;
         const o = doc.bonds.get(bid);
-        if (!o) continue;
+        if (!o || skip?.(o)) continue;
         const w = o.a1 === top.atom ? o.a2 : o.a1;
         if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
         order.set(w, t); low.set(w, t); t++;
@@ -211,9 +214,12 @@ export function ringBondIds(doc: Doc): Set<number> {
     }
   }
   const out = new Set<number>();
-  for (const id of doc.bonds.keys()) if (!bridges.has(id)) out.add(id);
+  for (const [id, b] of doc.bonds) if (!bridges.has(id) && !skip?.(b)) out.add(id);
   return out;
 }
+
+/** A hydrogen, ionic or partial bond: none holds a molecule together, so none closes a ring (Clean Up's covalentIndexes has the same). */
+const notHolding = (b: Bond) => b.display === 'hydrogen' || b.display === 'ionic' || b.order === PARTIAL;
 
 /** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
 export function turnedDisplay(d: BondDisplay): BondDisplay {
@@ -249,7 +255,8 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     const at = stereoAnchor(doc, b);
     if (at === null) return b.display;
     if (isWedge(b.display)) return turnedDisplay(b.display);
-    rings ??= ringBondIds(doc);
+    // (a ring closed only by a hydrogen, ionic or partial bond is no ring: the chemistry engine gets none of those bonds)
+    rings ??= ringBondIds(doc, notHolding);
     if (!rings.has(b.id)) return turnedDisplay(b.display);
     return stereoSense(b) !== 'either' && isCentre(at) ? turnedDisplay(b.display) : b.display;
   };

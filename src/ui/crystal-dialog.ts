@@ -668,8 +668,19 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
     const k = (n.get(drop) ?? 0) - 1;
     if (k > 0) n.set(drop, k); else n.delete(drop);
   }
+  // (and an atom given back while those elements come to fewer atoms than their shares add up to: a site shared
+  // three ways, 40/30/30, rounds each share to none, yet holds one atom; it goes to the element furthest below its
+  // share, then the one the figure draws there (siteMain), then the first listed)
+  let given = false;
+  // bounded: each pass adds one atom, at most `allowed` passes
+  for (let pass = 0; pass < allowed && mixed.reduce((t, e) => t + (n.get(e) ?? 0), 0) < allowed; pass++) {
+    const short = (e: string) => (sums.get(e) ?? 0) - (n.get(e) ?? 0);
+    const add = [...mixed].sort((p, q) => short(q) - short(p) || (mains.get(q) ?? 0) - (mains.get(p) ?? 0) || first(p) - first(q))[0];
+    n.set(add, (n.get(add) ?? 0) + 1);
+    given = true;
+  }
   // (and the formula says so, where an element of a shared site is left out of it)
-  if (mixed.some((e) => (n.get(e) ?? 0) < (counted.get(e) ?? 0))) {
+  if (given || mixed.some((e) => (n.get(e) ?? 0) < (counted.get(e) ?? 0))) {
     // (the elements listed site by site, as crystalPartialNote does: a Cl/Br site and an F/I site are two pairs, not four elements at each)
     const list = (xs: string[]) => (xs.length > 2 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs.join(' and '));
     const kinds = [...new Set(sites.map((site) => list([...new Set(site.map((a) => a.el))])))];

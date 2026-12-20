@@ -4,7 +4,7 @@
 // structure you get.
 
 import type { Template } from '../chem/templates';
-import { Doc, outsideValence } from '../model';
+import { Doc, enhancedText, outsideValence } from '../model';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
@@ -108,6 +108,25 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     return layoutLabel(spec, dirs, FONT, (s, sz) => arialWidth(s, sz));
   });
 
+  // An atom's enhanced stereo (abs, &1, or1), as the drawing shows it beside the atom: on the side away from its
+  // bonds, a little smaller than a label (bond-length units, relative to the atom), so a saved template that
+  // keeps one shows it
+  const ES_SIZE = FONT * 0.8;
+  const esMarks = t.atoms.map(([x, y, , , , more], i) => {
+    const es = more?.es;
+    if (!es || (es.type !== 'abs' && es.type !== 'and' && es.type !== 'or')) return null;
+    let ux = 0, uy = 0;
+    for (const j of nbrs[i]) { const dx = t.atoms[j][0] - x, dy = t.atoms[j][1] - y, d = Math.hypot(dx, dy) || 1; ux -= dx / d; uy -= dy / d; }
+    const l = Math.hypot(ux, uy);
+    if (l < 1e-6) { ux = 0; uy = -1; } else { ux /= l; uy /= l; }
+    const text = enhancedText(es), w = arialWidth(text, ES_SIZE);
+    // (the text's middle, so far out that its box clears the atom by half a label height)
+    // (and clear of the atom's own label, when it has one)
+    const own = Math.max(0, ...(layouts[i]?.boxes ?? []).map((b) => Math.max(-b.x1, b.x2, -b.y1, b.y2)));
+    const reach = own + 0.5 * ES_SIZE + Math.abs(ux) * w / 2 + Math.abs(uy) * ES_SIZE / 2;
+    return { text, w, cx: ux * reach, cy: uy * reach };
+  });
+
   // Fit bonds, labels and drawn lines together, keeping their proportions.
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
   for (const [, ax, ay, bx, by] of t.shapes ?? []) { x1 = Math.min(x1, ax, bx); x2 = Math.max(x2, ax, bx); y1 = Math.min(y1, ay, by); y2 = Math.max(y2, ay, by); }
@@ -116,6 +135,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     for (const b of layouts[i]?.boxes ?? []) {
       x1 = Math.min(x1, x + b.x1); x2 = Math.max(x2, x + b.x2); y1 = Math.min(y1, y + b.y1); y2 = Math.max(y2, y + b.y2);
     }
+    const e = esMarks[i];
+    if (e) { x1 = Math.min(x1, x + e.cx - e.w / 2); x2 = Math.max(x2, x + e.cx + e.w / 2); y1 = Math.min(y1, y + e.cy - ES_SIZE / 2); y2 = Math.max(y2, y + e.cy + ES_SIZE / 2); }
   });
   const pad = small ? 2 : 3;
   const h = showCode ? size - CODE_H : size;
@@ -304,6 +325,23 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       parts.push(`<circle cx="${f(c.center.x)}" cy="${f(c.center.y)}" r="${f(c.radius)}" stroke-width="1"/>`);
     }
   }
+  // a ring-fusion H's H-Dot or H-Dash, as the drawing draws it on its carbon (Renderer.drawHDot): a filled dot on the
+  // atom, or two short bars under it (over it when a bond runs straight down), so cis- and trans-decalin tell apart
+  const lw = (ACS_1996.lineWidth / ACS_1996.bondLength) * k;
+  t.atoms.forEach(([, , , , , more], i) => {
+    const hd = more?.hd;
+    if ((hd !== 'dot' && hd !== 'dash') || layouts[i]) return;
+    const p = P(i);
+    if (hd === 'dot') { parts.push(`<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${f(Math.max(1, 2.5 * lw))}" fill="currentColor" stroke="none"/>`); return; }
+    const down = nbrs[i].some((j) => { const q = P(j); return q.y > p.y && Math.abs(q.x - p.x) < 0.02 * (q.y - p.y); });
+    const u = Math.max(0.5, lw), w = Math.max(2, 2.5 * lw);
+    for (const s of [3.5, 6]) parts.push(`<rect x="${f(p.x - u / 2 - w / 2)}" y="${f(p.y + (down ? -s : s) * u - u / 2)}" width="${f(w)}" height="${f(u)}" fill="currentColor" stroke="none"/>`);
+  });
+  esMarks.forEach((e, i) => {
+    if (!e) return;
+    const p = P(i);
+    parts.push(`<text x="${f(p.x + e.cx * k)}" y="${f(p.y + e.cy * k)}" dominant-baseline="central" text-anchor="middle" font-size="${f(ES_SIZE * k)}" fill="currentColor" stroke="none">${esc(e.text)}</text>`);
+  });
   layouts.forEach((lay, i) => {
     if (!lay) return;
     const p = P(i);

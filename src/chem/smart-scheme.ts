@@ -903,9 +903,10 @@ function swapRefs(doc: Doc, frameId: number, fromSet: ReadonlySet<string>, to: s
       const sw = (xs: string[]) => { let put = false; return xs.flatMap((x) => (!outside.has(x) ? [x] : put ? [] : ((put = true), to))); };
       const parts = ['above', 'below', 'inside', 'plusses'] as const;
       if (![...st.reactants, ...st.products, ...parts.flatMap((p) => st[p] ?? [])].some((x) => outside.has(x))) continue;
-      // (its conditions text that went is only left out)
+      // (its conditions above, below or inside the arrow too, as a step in the frame has them; only a
+      // plus mark that went is left out, as nothing takes its place)
       const next = { ...st, reactants: sw(st.reactants), products: sw(st.products) };
-      for (const p of parts) if (st[p]) next[p] = st[p]!.filter((x) => !outside.has(x));
+      for (const p of parts) if (st[p]) next[p] = p === 'plusses' ? st[p]!.filter((x) => !outside.has(x)) : sw(st[p]!);
       doc.updateArrow(r.id, { step: next });
     }
   }
@@ -1177,6 +1178,8 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
     step[part] = (step[part] ?? []).flatMap((r) => (r === 's' + sh.id ? (cap !== null ? ['c' + cap] : []) : [r]));
     doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
     doc.updateShape(frameId, { frame: { ...f, shapes: f.shapes.filter((x) => x !== sh.id), captions: cap !== null ? [...f.captions, cap] : f.captions } });
+    // (another step, in the frame or outside it, that named the same box names its text now, or nothing)
+    swapRefs(doc, frameId, new Set(['s' + sh.id]), cap !== null ? ['c' + cap] : [], new Set(['s' + sh.id]));
     arrangeSmart(doc, m, frameId);
     return true;
   }
@@ -1191,6 +1194,9 @@ export function stepHolderToText(doc: Doc, m: Measure, frameId: number, k: numbe
   step[part] = (step[part] ?? []).filter((r) => !oldRefs.has(r));
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
   doc.updateShape(frameId, { frame: { ...f, atoms: f.atoms.filter((a) => !goneAtoms.has(a) && doc.atoms.has(a)) } });
+  // (another step that named the structure taken away, by any of its atoms, no longer names it)
+  const gone = goneRefs(goneAtoms, new Set(), new Set());
+  swapRefs(doc, frameId, gone, [], gone);
   arrangeSmart(doc, m, frameId);
   return true;
 }
@@ -1219,6 +1225,10 @@ export function setStepStructure(doc: Doc, m: Measure, frameId: number, k: numbe
   const newRefs = firsts.map((a) => 'a' + a);
   step[part] = [...(step[part] ?? []).filter((r) => !oldRefs.has(r)), ...newRefs];
   doc.updateArrow(l.arrow.id, { step: { ...step, manual: true } });
+  // (another step, in the frame or outside it, that named a reagent box, text or structure taken away
+  // here names the new structure instead, as a species changed in its slot is renamed everywhere)
+  const gone = goneRefs(goneAtoms, goneCaps, goneShapes);
+  swapRefs(doc, frameId, gone, newRefs, gone);
   doc.updateShape(frameId, {
     frame: {
       ...f,
