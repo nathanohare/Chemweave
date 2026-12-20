@@ -22,7 +22,7 @@ import { outsideValence, radicalElectrons, type Doc } from '../model';
 import { takesBonds } from './aromatic';
 import { elementNumber } from './elements';
 import { Vec, dist } from '../geom';
-import type { Template } from './templates';
+import { templatePlan, type Template } from './templates';
 
 export type V3 = [number, number, number];
 
@@ -709,16 +709,16 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
             const existing = new Map<number, number>([[ti, p], [tj, q]]);
             if (a.atom !== undefined) existing.set(tni, a.atom);
             if (c.atom !== undefined) existing.set(tnj, c.atom);
-            let clash = 0;
+            const clashes = new Set<number>();
             X.forEach((x, idx) => {
               if (existing.has(idx)) return;
               for (const [id, y] of P) {
                 const d = dist3(x, y);
-                if (d < 0.45 * L && !existing.has(idx) && ![...existing.values()].includes(id) && isNeighbourOfShared(doc, id, p, q)) { existing.set(idx, id); return; }
-                if (d < 0.8 * L) clash += 1;
+                if (d < 0.45 * L && !existing.has(idx) && ![...existing.values()].includes(id) && isNeighbourOfShared(doc, id, p, q)) { existing.set(idx, id); clashes.delete(idx); return; }
+                if (d < 0.8 * L) clashes.add(idx);
               }
             });
-            if (clash) continue;
+            if (!t.bondEnds && clashes.size) continue;
             // a drawn atom keeps its element and a drawn bond its order (placeTemplate leaves
             // both alone), so a fusion that puts a template O on a drawn C, or a template C=C on
             // a drawn single bond, would draw another ring than the one picked: not offered
@@ -733,14 +733,16 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
               fixed.set(idx, { x: ea.x, y: ea.y });
             });
             const pts = onPage(t, X, fixed, fr.page);
+            const plan = templatePlan(doc, t, { origin: { x: 0, y: 0 }, scale: L, angle: 0, mirror: false, pts }, { existing, noMerge: true });
+            if (plan.blocked || [...clashes].some((i) => !plan.omit.has(i))) continue;
             // new atoms on top of drawn ones in the picture would be unreadable
             let overlap = 0;
             pts.forEach((pt, idx) => {
-              if (existing.has(idx)) return;
+              if (existing.has(idx) || plan.omit.has(idx)) return;
               for (const at of doc.atomsNear(pt, L * 0.3)) overlap += 1 - dist(at, pt) / (L * 0.3);
             });
             // the same picture reached another way (the template's symmetry) is offered once
-            const fresh = pts.filter((_, idx) => !existing.has(idx));
+            const fresh = pts.filter((_, idx) => !existing.has(idx) && !plan.omit.has(idx));
             const same = (o: Vec[]) => o.length === fresh.length && fresh.every((pt) => o.some((q) => dist(pt, q) < 0.1 * L));
             if (seen.some(same)) continue;
             seen.push(fresh);

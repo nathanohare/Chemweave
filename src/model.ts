@@ -1064,6 +1064,8 @@ export interface Attachment {
   adduct?: string;
   /** For descriptors: the structure as it was when they were worked out (they are redone when it changes). */
   sig?: string;
+  /** The formula is being shown until the requested descriptors are available again. */
+  formulaFallback?: boolean;
   /** For descriptors: keep the text as it is (typed over by hand) instead of working it out again. */
   keepText?: boolean;
 }

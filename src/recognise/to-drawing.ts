@@ -5,6 +5,8 @@
 import type { Doc } from '../model';
 import { elementNumber, GROUP_LIKE, hasImplicitH, statedH } from '../chem/elements';
 import { ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
+import { parseSmiles } from '../chem/labels';
+import { possibleStereocentres } from '../chem/stereo';
 import type { ReadGraph } from './molscribe';
 
 export interface ReadAtom {
@@ -253,7 +255,7 @@ function statedHydrogens(a: ReadAtom, bondOrderSum: number): { radical?: 'double
 }
 
 /** What was read as it is placed: its atoms, bonds (aromatic rings given double bonds), each atom's stated hydrogens, and the problems found. */
-export function readPlaced(g: ReadGraph): { atoms: ReadAtom[]; bonds: ReadBond[]; stated: { radical?: 'doublet' | 'triplet'; label?: string }[]; problems: string[] } {
+export function readPlaced(g: ReadGraph, pts = g.coords): { atoms: ReadAtom[]; bonds: ReadBond[]; stated: { radical?: 'doublet' | 'triplet'; label?: string }[]; problems: string[] } {
   const atoms = g.symbols.map(parseSymbol);
   const bonds = readBonds(g);
   const problems: string[] = [];
@@ -271,12 +273,47 @@ export function readPlaced(g: ReadGraph): { atoms: ReadAtom[]; bonds: ReadBond[]
     return s;
   });
   if (missed) problems.push('A stereocenter was read with too few bonds; check its bonds.');
+  if (atoms.some((a) => a.centre)) {
+    const parsed = parseSmiles(g.smiles);
+    const index = new Map(parsed.atoms.map((a, i) => [a.sid, i]));
+    const matches = parsed.atoms.length === atoms.length && parsed.atoms.every((a, i) => atoms[i].z === undefined || atoms[i].z === a.z);
+    let missing = false, uncertain = false, reversed = false;
+    atoms.forEach((a, i) => {
+      if (!a.centre) return;
+      const wedges = bonds.filter((b) => b.a === i && b.display !== 'solid');
+      if (!wedges.length) { missing = true; return; }
+      const chiral = matches && parsed.atoms[i].chiral;
+      if (!chiral) { uncertain = true; return; }
+      // OpenSMILES 3.9.1: the incoming neighbor comes first, then H and the neighbors
+      // in SMILES order (including ring closures). A whole molecule has no external atom.
+      const refs = chiral.ref.filter((r) => r !== 'ext').map((r) => r === 'H' ? i : index.get(r));
+      const neighbors = bonds.filter((b) => b.a === i || b.b === i).map((b) => b.a === i ? b.b : b.a);
+      if (refs.length !== 4 || new Set(refs).size !== 4 || refs.some((r) => r === undefined || !pts[r])
+        || neighbors.length !== 4 - Number(refs.includes(i)) || neighbors.some((n) => !refs.includes(n))) {
+        uncertain = true;
+        return;
+      }
+      for (const b of wedges) {
+        // Look from the wedged neighbor. Moving it to the front reverses parity
+        // for each swap. H projects at the center, and page y increases downwards.
+        const k = refs.indexOf(b.b);
+        const [p, q, r] = refs.filter((_, j) => j !== k).map((j) => pts[j!]);
+        const area = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+        if (!Number.isFinite(area) || Math.abs(area) < 1e-10) { uncertain = true; continue; }
+        const sense = Math.sign(area) * (k % 2 ? -1 : 1) * (b.display === 'wedge' ? 1 : -1);
+        if ((sense < 0) !== (chiral.at === '@')) reversed = true;
+      }
+    });
+    if (missing) problems.push('A stereocenter was read without a wedge. Check its bonds.');
+    if (uncertain) problems.push('The reading could not confirm the direction of a wedge. Check the stereocenter.');
+    if (reversed) problems.push('A wedge points the opposite way from the stereochemistry in the reading. Check its direction.');
+  }
   return { atoms, bonds, stated, problems };
 }
 
 /** Add what was read to the drawing with each atom at the point given (drawing points). */
 export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Placed {
-  const { atoms, bonds, stated, problems } = readPlaced(g);
+  const { atoms, bonds, stated, problems } = readPlaced(g, pts);
   const ids: number[] = [];
   atoms.forEach((a, i) => {
     const atom = doc.addAtom(pts[i][0], pts[i][1], a.z ?? 6, {
@@ -285,5 +322,11 @@ export function addReadAt(doc: Doc, g: ReadGraph, pts: [number, number][]): Plac
     ids.push(atom.id);
   });
   for (const b of bonds) doc.addBond(ids[b.a], ids[b.b], b.order, b.display);
+  const marked = new Set(bonds.filter((b) => b.display !== 'solid').map((b) => b.a));
+  if (atoms.some((a, i) => a.z === 6 && !a.centre && !marked.has(i))) {
+    const possible = possibleStereocentres(doc, ids);
+    if (ids.some((id, i) => possible.has(id) && atoms[i].z === 6 && !atoms[i].centre && !marked.has(i)))
+      problems.push('A possible stereocenter has no wedge. Check whether the picture specifies its configuration.');
+  }
   return { ids, problems };
 }

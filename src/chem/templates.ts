@@ -7,8 +7,8 @@ import data from './templates.json';
 import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
-import { outsideValence, radicalElectrons, type Doc, type BondDisplay } from '../model';
-import { mirrorRule } from './stereo';
+import { enhancedGroupsFor, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
+import { mirrorRule, turnedHDot } from './stereo';
 import { atomDrawn } from '../editor/frames';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
 import { elementNumber, SYMBOLS } from './elements';
@@ -21,8 +21,13 @@ import { bondHapto } from './hapto';
  * isotope (mass number) and radical when it has either (a saved template keeps a ¹³C or a radical dot).
  */
 export type TemplateAtom = [number, number, string, number?, string?, TemplateAtomMore?];
-/** An atom's isotope and radical, kept in a template. */
-export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet' }
+/** Chemistry and stereochemistry kept with a saved template atom. */
+export interface TemplateAtomMore {
+  iso?: number; rad?: 'singlet' | 'doublet' | 'triplet';
+  group?: string;
+  hDot?: 'dot' | 'dash';
+  enhStereo?: EnhancedStereo;
+}
 const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
 /** A template atom's isotope and radical as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
 function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad'] } {
@@ -40,6 +45,8 @@ export interface Template {
   group: TemplateGroup;
   atoms: TemplateAtom[];
   bonds: TemplateBond[];
+  /** Plain terminal carbons are spare bond ends on this scaffold. */
+  bondEnds?: boolean;
   /** The atom put on (or joined to) an atom that is clicked. */
   attach: number;
   /** The bond laid along a bond that is clicked; none for templates without rings. */
@@ -97,7 +104,15 @@ export type TemplateGroup = 'rings' | 'heterocycles' | 'amino' | 'sugars' | 'own
   /** In the Ligand Library (Chemistry > Ligand Library) but not on the Ligands palette. */
   | 'ligand-lib';
 
-export const TEMPLATES = [...(data as Template[]), ...(conformerData as Template[]), ...(metalData as Template[]), ...(ligandData.templates as Template[])];
+// The generated perspective scaffolds show spare bonds at the saturated carbons.
+// Keep this information on the template, independent of its gallery name or id.
+const conformers = (conformerData as Template[]).map((t): Template => {
+  if (!t.z || !['conformers', 'perspective', 'projections'].includes(t.group) || !t.atoms.every((a) => a[2] === 'C')) return t;
+  const degree = t.atoms.map(() => 0);
+  for (const [i, j] of t.bonds) { degree[i]++; degree[j]++; }
+  return degree.includes(1) && degree.every((n) => n === 1 || n === 2 || n === 4) ? { ...t, bondEnds: true } : t;
+});
+export const TEMPLATES = [...(data as Template[]), ...conformers, ...(metalData as Template[]), ...(ligandData.templates as Template[])];
 const BY_ID = new Map(TEMPLATES.map((t) => [t.id, t]));
 export const templateById = (id: string): Template | undefined => BY_ID.get(id);
 
@@ -150,6 +165,7 @@ export function parseOwnTemplates(raw: unknown): Template[] {
       else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = v[5] === undefined ? [v[0], v[1], v[2], v[3] ?? 'solid'] : [v[0], v[1], v[2], v[3] ?? 'solid', null, v[5]];
     }
     out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}) });
+    if (t.bondEnds === true) out[out.length - 1].bondEnds = true;
   }
   return out;
 }
@@ -173,7 +189,10 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
     const a = doc.atoms.get(i)!;
     const t: TemplateAtom = [r3((a.x - cx) / L), r3((a.y - cy) / L), SYMBOLS[a.z] || 'C'];
     const more: TemplateAtomMore = { ...(a.isotope ? { iso: a.isotope } : {}), ...(a.radical ? { rad: a.radical } : {}) };
-    const has = more.iso !== undefined || more.rad !== undefined;
+    if (a.group) more.group = a.group;
+    if (a.hDot) more.hDot = a.hDot;
+    if (a.enhStereo) more.enhStereo = { ...a.enhStereo };
+    const has = Object.keys(more).length > 0;
     if (a.charge || a.label || has) t.push(a.charge);
     if (a.label || has) t.push(a.label ?? '');
     if (has) t.push(more);
@@ -332,16 +351,92 @@ export interface PlaceOptions {
   atomDepth?: Map<number, number>;
 }
 
+/** Work out sharing and spare bond ends before changing the drawing, for both preview and placement. */
+export function templatePlan(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}) {
+  const pts = templatePoints(t, pl);
+  const used = new Set<number>(opts.existing?.values() ?? []);
+  const land = t.atoms.map((_, i) => {
+    let id = opts.existing?.get(i);
+    if (id === undefined && !opts.noMerge) id = atomAt(doc, pts[i], pl.scale * MERGE_FRACTION, used)?.id;
+    if (id !== undefined) used.add(id);
+    return id ?? null;
+  });
+  const degree = t.atoms.map(() => 0);
+  for (const [i, j] of t.bonds) { degree[i]++; degree[j]++; }
+  const omit = new Set<number>();
+  const extra = new Map<number, number>();
+  const checked = new Set<number>();
+  let blocked = false;
+  const fits = (id: number, n: number) => {
+    const a = doc.atoms.get(id);
+    return !!a && takesBonds(a, Math.ceil(doc.bondOrderSum(id) + radicalElectrons(a) + (extra.get(id) ?? 0) + n - 1e-6));
+  };
+  const reserve = (id: number | null, n: number, check = true) => {
+    if (id === null) return;
+    if (check) checked.add(id);
+    extra.set(id, (extra.get(id) ?? 0) + n);
+  };
+  const from = opts.bondFrom;
+  if (from !== undefined) {
+    const to = land[t.attach];
+    if (to === from) blocked = true;
+    else if (to === null || !doc.bondBetween(from, to)) {
+      reserve(from, 1);
+      reserve(to, 1);
+    }
+  }
+
+  // Reserve the ring and all real substituents first. A double can move in rematch.
+  const ends: { leaf: number; id: number; clearance: number }[] = [];
+  const optional = (i: number) => t.bondEnds && degree[i] === 1 && land[i] === null && t.atoms[i][2] === 'C'
+    && !t.atoms[i][3] && !t.atoms[i][4] && !t.atoms[i][5] && !(i === t.attach && from !== undefined);
+  for (const [i, j, order, display] of t.bonds) {
+    const p = land[i], q = land[j];
+    if (p !== null && q !== null && (p === q || doc.bondBetween(p, q))) continue;
+    if (outsideValence({ order, display: display ?? 'solid' })) continue;
+    const leaf = optional(i) ? i : optional(j) ? j : -1;
+    if (leaf >= 0 && order === 1 && (!display || display === 'solid')) {
+      const parent = leaf === i ? j : i;
+      const id = land[parent];
+      if (id !== null) {
+        let clearance = Infinity;
+        for (const a of doc.neighbors(id)) clearance = Math.min(clearance, dist(a, pts[leaf]));
+        ends.push({ leaf, id, clearance });
+        continue;
+      }
+    }
+    const cost = order === 2 ? 1 : order;
+    const check = !t.onMetal && (!!t.bondEnds || degree[i] === 1 || degree[j] === 1);
+    reserve(p, cost, check);
+    reserve(q, cost, check);
+  }
+  for (const id of checked) if (!fits(id, 0)) blocked = true;
+  ends.sort((a, b) => b.clearance - a.clearance || a.leaf - b.leaf);
+  for (const { leaf, id } of ends) {
+    if (fits(id, 1)) reserve(id, 1);
+    else omit.add(leaf);
+  }
+  const full = new Set<number>();
+  land.forEach((id, i) => { if (id !== null && !fits(id, 1)) full.add(i); });
+  const attach = omit.has(t.attach) ? -1 : t.attach - [...omit].filter((i) => i < t.attach).length;
+  return { pts, land, omit, blocked, full, attach };
+}
+
 /**
- * Add a template to the drawing. Atoms that land on atoms already there are shared. Returns
- * the drawing's atom for each template atom. Call inside an edit.
+ * Add a template inside an edit. Return its atoms in template order, leaving out unused
+ * bond ends. A refused join changes nothing and returns an empty list.
  */
 export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceOptions = {}): number[] {
-  const pts = templatePoints(t, pl);
-  const tol = pl.scale * MERGE_FRACTION;
+  const { pts, land, omit, blocked, full } = templatePlan(doc, t, pl, opts);
+  if (blocked) return [];
   const extra = opts.scale && opts.scale !== 1 ? { s: opts.scale } : {};
   const ids: number[] = [];
-  const used = new Set<number>(opts.existing?.values() ?? []);
+  const marks = t.atoms.map((a) => a[5]?.enhStereo).map((e): EnhancedStereo | undefined => {
+    if (e?.type === 'abs') return { type: 'abs' };
+    if (e?.type !== 'and' && e?.type !== 'or') return undefined;
+    return { type: e.type, group: Number.isSafeInteger(e.group) && e.group! > 0 ? e.group! : 1 };
+  });
+  const renumber = marks.some((e) => e && e.type !== 'abs') ? enhancedGroupsFor(doc, marks) : undefined;
   const shared = new Set<number>();
   // a template drawn in perspective: each atom's depth, so crossing bonds overlap the right way
   // (a template placed as its mirror image has its depths turned over too, so it is the same
@@ -349,41 +444,37 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   const depth = opts.depth ?? (t.z && t.z.length === t.atoms.length && !pl.pts ? t.z.map((z) => z * pl.scale * (pl.mirror ? -1 : 1)) : undefined);
   for (const [id, d] of opts.atomDepth ?? []) if (doc.atoms.get(id)?.depth === undefined) doc.updateAtom(id, { depth: d });
   t.atoms.forEach(([, , el, charge, label, more], i) => {
-    let id = opts.existing?.get(i);
-    if (id === undefined && !opts.noMerge) {
-      const hit = atomAt(doc, pts[i], tol, used);
-      if (hit) id = hit.id;
-    }
+    if (omit.has(i)) return;
+    let id = land[i] ?? undefined;
     if (id !== undefined) {
       shared.add(id);
       if (opts.move?.has(i)) doc.updateAtom(id, { x: pts[i].x, y: pts[i].y, ...(depth ? { depth: depth[i] } : {}) });
       else if (depth && doc.atoms.get(id)!.depth === undefined) doc.updateAtom(id, { depth: depth[i] });
     } else {
       const z = elementNumber(el) ?? 6;
-      id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...moreOf(more), ...(depth ? { depth: depth[i] } : {}) }).id;
+      const group = label && typeof more?.group === 'string' && more.group.trim() ? { group: more.group } : {};
+      id = doc.addAtom(pts[i].x, pts[i].y, z, { ...extra, ...(charge ? { charge } : {}), ...(label ? { label } : {}), ...group, ...moreOf(more), ...(depth ? { depth: depth[i] } : {}) }).id;
     }
-    used.add(id);
-    ids.push(id);
+    const a = doc.atoms.get(id)!;
+    const h = more?.hDot;
+    if (!a.hDot && (h === 'dot' || h === 'dash')) doc.updateAtom(id, { hDot: pl.mirror ? turnedHDot(h) : h });
+    const e = marks[i];
+    if (!a.enhStereo && e) {
+      const enhStereo: EnhancedStereo = e.type === 'abs' ? { type: 'abs' } : { type: e.type, group: renumber!(e.type, e.group ?? 1) };
+      doc.updateAtom(id, { enhStereo });
+    }
+    ids[i] = id;
   });
   // A shared atom that already has a double bond keeps it, and the template's double bonds are
   // moved round so none lands next to it (benzene + pyridine gives quinoline, not a dihydro one).
   // So too a shared atom with no room for a double bond, with the template's bonds to it counted as
   // single: a typed NMe or NH, or an N with three bonds (aromatic.ts takesBonds, as ringDoubles has it).
   const hasDouble = (id: number) => (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
-  const noRoom = (i: number) => {
-    const a = doc.atoms.get(ids[i]);
-    if (!a) return false;
-    let used = radicalElectrons(a);
-    for (const bid of doc.adj.get(ids[i]) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
-    for (const [p, q] of t.bonds) if ((p === i || q === i) && ids[p] !== ids[q] && !doc.bondBetween(ids[p], ids[q])) used++;
-    return !takesBonds(a, Math.ceil(used - 1e-6) + 1);
-  };
-  // (worked out before the template's bonds are made)
-  const full = new Set(t.atoms.flatMap((_, i) => (shared.has(ids[i]) && noRoom(i) ? [i] : [])));
   const satisfied = (i: number) => shared.has(ids[i]) && (hasDouble(ids[i]) || full.has(i));
   const doubles = t.atoms.some((_, i) => satisfied(i)) ? rematch(t, satisfied) : null;
   const added: number[] = [];
   t.bonds.forEach(([i, j, order, display], k) => {
+    if (omit.has(i) || omit.has(j)) return;
     const a = ids[i], b = ids[j];
     if (a === b || doc.bondBetween(a, b)) return;
     let o = order;
@@ -425,7 +516,8 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, bo, display ?? 'solid', extra);
   }
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
-  if (depth) layerByDepth(doc, ids);
+  const placed = ids.filter((id) => id !== undefined);
+  if (depth) layerByDepth(doc, placed);
   for (const ring of t.circle ?? []) circleRing(doc, ring.map((i) => ids[i]));
   for (const [kind, x1, y1, x2, y2] of t.shapes ?? []) {
     const a = placePoint(pl, x1, y1), b = placePoint(pl, x2, y2);
@@ -438,7 +530,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       doc.addShape({ kind: 'line', x1: a.x, y1: a.y, x2: b.x, y2: b.y });
     }
   }
-  return ids;
+  return placed;
 }
 
 /**

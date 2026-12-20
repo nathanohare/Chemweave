@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
-import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
@@ -182,6 +182,7 @@ const MAX_LABEL_LIGANDS = 24;
  * metal and its ligands, or null when the label isn't one metal followed by ligands.
  */
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
+  if (!NICKNAMES[label]) label = metalFormula(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
   if (!m) return null;

@@ -12,6 +12,8 @@ import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement,
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 import { v2000Lines } from './engine-guard';
+import { givenPairs } from './given-pairs';
+import { readMolfile } from '../io/chem-formats';
 
 /** The metal a label hangs from, when its only bond is to one. */
 function metalOf(doc: Doc, a: Atom): Atom | null {
@@ -102,7 +104,8 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   if (nick && nick !== '*') return nick;
   if (isGenericLabel(a.label)) return null;
   const g = labelGraph(a.label, ext);
-  return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;
+  if (!g?.atoms.length || g.atoms.some((x) => x.dummy)) return null;
+  return miniSmiles(givenPairs(g, a.label, { files: true, ext }) ?? g);
 }
 
 /**
@@ -135,8 +138,9 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // A contracted label, or one with its own charge (which the writer keeps on its first atom), joined
   // at a later atom can't be drawn out from there here: left as it is, not drawn joined wrongly
   if (a.group || a.charge) return null;
-  const lg = labelGraph(a.label, own);
-  if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
+  const plain = labelGraph(a.label, own);
+  if (!plain || k >= plain.atoms.length || plain.atoms.some((x) => x.dummy)) return null;
+  const lg = givenPairs(plain, a.label, { files: true, ext: own }) ?? plain;
   // (the label's graph with atom k first, so its SMILES starts there)
   const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
   const atoms = lg.atoms.map((_, i) => ({ ...lg.atoms[swap(i)] }));
@@ -170,7 +174,9 @@ export function miniSmiles(g: MiniGraph): string {
   const seen = new Array(g.atoms.length).fill(false);
   const ringAt = new Map<number, { text: string; to: number }[]>();
   let ring = 0;
-  const bondSym = (o: number, i: number, j: number) => (o === 2 ? '=' : o === 3 ? '#' : o === 1 && g.atoms[i].aromatic && g.atoms[j].aromatic ? '-' : '');
+  const donations = new Set(g.bonds.filter((b) => b.order === 9).map((b) => `${b.a}-${b.b}`));
+  const bondSym = (o: number, i: number, j: number) => o === 9 ? (donations.has(`${i}-${j}`) ? '->' : '<-')
+    : (o === 2 ? '=' : o === 3 ? '#' : o === 1 && g.atoms[i].aromatic && g.atoms[j].aromatic ? '-' : '');
   const atomSym = (i: number) => {
     const x = g.atoms[i];
     const sym = SYMBOLS[x.z] ?? '*';
@@ -184,7 +190,7 @@ export function miniSmiles(g: MiniGraph): string {
     // be ionic), and not aromatic (its hydrogens depend on its ring). The first atom of each piece is left as
     // written: its free valence is where it joins the drawing (NMe2+ on one bond stays [N+](C)C), the maintainer
     // can choose otherwise. Heavier atoms (Ge, Sn, Se, Te...) and a chain's last atom (CH2N+) keep the text's count.)
-    const nb = nbrs[i];
+    const nb = nbrs[i].filter((n) => n.order !== 9);
     const hs = x.hCount ?? (!roots.includes(i) && FILLED.has(x.z) && !(x.z === 6 && x.charge) && !x.aromatic && nb.length >= 2
       && !nb.some((n) => n.order === 1.5 || isMetal(g.atoms[n.to].z))
       ? implicitHydrogens(x.z, nb.reduce((t, n) => t + n.order, 0), x.charge ?? 0) : 0);
@@ -234,7 +240,7 @@ export function miniSmiles(g: MiniGraph): string {
     const n = ++ring;
     const d = n > 9 ? `%${n}` : String(n);
     const [first, second] = order.indexOf(b.a) < order.indexOf(b.b) ? [b.a, b.b] : [b.b, b.a];
-    (ringAt.get(first) ?? ringAt.set(first, []).get(first)!).push({ text: bondSym(b.order, b.a, b.b) + d, to: second });
+    (ringAt.get(first) ?? ringAt.set(first, []).get(first)!).push({ text: bondSym(b.order, first, second) + d, to: second });
     (ringAt.get(second) ?? ringAt.set(second, []).get(second)!).push({ text: d, to: first });
   }
   const dir = doubleBondMarks(g, nbrs, parent, roots[0]);
@@ -411,6 +417,14 @@ interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?
 
 function readMolblock(mb: string): RawMol {
   const lines = mb.split(/\r?\n/);
+  // RDKit writes coordination bonds in V3000. Keep the donor first, as in the file.
+  if (/V3000/.test(lines[3] ?? '')) {
+    const m = readMolfile(mb);
+    if (m?.bonds.some((b) => b.dative)) return {
+      atoms: m.atoms.map((a) => ({ x: a.x, y: -a.y, sym: a.sym, chg: a.charge ?? 0, iso: a.iso })),
+      bonds: m.bonds.map((b): [number, number, number, number] => [b.a, b.b, b.dative ? 9 : b.order, b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : 0]),
+    };
+  }
   // (only the atom and bond lines the file has, however many its counts line claims)
   const table = v2000Lines(lines) ?? { atoms: [], bonds: [] };
   const atoms: RawMol['atoms'] = [];
@@ -462,6 +476,7 @@ function labelChargeSite(raw: RawMol, head: number, q: number, dummy: number, ou
   const used = raw.atoms.map(() => 0);
   const hOn = raw.atoms.map(() => -1);
   for (const [i, j, o] of raw.bonds) {
+    if (o === 9) continue;
     const v = o === 4 ? 1.5 : o;
     used[i] += v; used[j] += v;
     if (zs[j].z === 1 && i !== dummy) hOn[i] = j;
@@ -511,9 +526,7 @@ export function expandSmiles(doc: Doc, labelId: number, smiles: string): string 
 export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
-  // (a molfile with no atom lines read, as the engine writes V3000 for *[CH3][Na] with its dative
-  // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
-  // with nothing but the * read)
+  // An unreadable atom table or a lone attachment point leaves the label in place.
   if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const L = doc.style.bondLength * (a.s ?? 1);
   const bondIds = doc.adj.get(a.id) ?? [];
@@ -573,7 +586,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const look = (st: number | undefined, mirror: boolean): BondDisplay => !st ? 'solid' : (st === 1) !== mirror ? 'wedge' : 'hashWedge';
   for (const [i, j, o, st] of raw.bonds) {
     if (i === dummy || j === dummy || ids[i] < 0 || ids[j] < 0) continue;
-    doc.addBond(ids[i], ids[j], o === 4 ? 1.5 : o, look(st, mirrored), extra);
+    doc.addBond(ids[i], ids[j], o === 9 ? 1 : o === 4 ? 1.5 : o, o === 9 ? 'dative' : look(st, mirrored), extra);
   }
   // (a wedge from the first atom to the *, the bond the label hangs from, goes on that bond)
   const toStar = first && first[0] === f && first[3] ? look(first[3], mirrored) : null;
@@ -584,7 +597,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     const z = elementNumber(p.sym);
     if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
     const bonded = raw.bonds.filter(([u, v]) => (u === i || v === i) && u !== dummy && v !== dummy);
-    const used = bonded.reduce((t, [, , o]) => t + (o === 4 ? 1.5 : o), 0) + (i === f && old && !outsideValence(old) ? old.order : 0);
+    const used = bonded.reduce((t, [, , o]) => t + (o === 9 ? 0 : o === 4 ? 1.5 : o), 0) + (i === f && old && !outsideValence(old) ? old.order : 0);
     const h = Math.round(p.val - used);
     if (h <= 0 || h > 8) return;
     const at = doc.atoms.get(ids[i])!;
@@ -656,7 +669,7 @@ function chelateDonors(label: string, raw: RawMol, f: number, ids: number[]): nu
   if (!how) return [];
   const adj = raw.atoms.map((): number[] => []);
   for (const [u, v] of raw.bonds) if (ids[u] >= 0 && ids[v] >= 0 && u !== v) { adj[u].push(v); adj[v].push(u); }
-  const sum = (i: number) => raw.bonds.reduce((t, [u, v, o]) => t + (u === i || v === i ? (o === 4 ? 1.5 : o) : 0), 0);
+  const sum = (i: number) => raw.bonds.reduce((t, [u, v, o]) => t + (o !== 9 && (u === i || v === i) ? (o === 4 ? 1.5 : o) : 0), 0);
   const z = (i: number) => elementNumber(raw.atoms[i].sym) ?? 0;
   // (when the label joins the metal by its X site, a shared bond (the * of the molblock) that takes
   // the atom to its lowest valence, the NTs of TsDPEN, the other donors are L ones and may keep their
@@ -836,7 +849,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
     const gi = groupOf.get(i);
     const mirror = gi !== undefined && options[gi][pick[gi]].flipped;
     const display: BondDisplay = i === 0 || !st ? 'solid' : (st === 1) !== mirror ? 'wedge' : 'hashWedge';
-    doc.addBond(ids[i], ids[j], ord === 4 ? 1.5 : ord, display, extra);
+    doc.addBond(ids[i], ids[j], ord === 9 ? 1 : ord === 4 ? 1.5 : ord, ord === 9 ? 'dative' : display, extra);
   }
   // An element with no rule for its hydrogens here (Al, Ga, Zn) gets the ones the engine states
   // drawn as atoms, as a label with one bond does (expandWithMolblock): for the head atom, its
@@ -844,7 +857,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   raw.atoms.forEach((p, i) => {
     const z = elementNumber(p.sym);
     if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
-    const used = raw.bonds.filter(([u, v]) => u === i || v === i).reduce((t, [, , o]) => t + (o === 4 ? 1.5 : o), 0);
+    const used = raw.bonds.filter(([u, v]) => u === i || v === i).reduce((t, [, , o]) => t + (o === 9 ? 0 : o === 4 ? 1.5 : o), 0);
     const h = Math.round(p.val - used);
     if (h <= 0 || h > 8) return;
     const at = doc.atoms.get(ids[i])!;

@@ -248,13 +248,27 @@ export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 
  */
 const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/;
 
+/** Equivalent spellings of coordination formulas for the chemistry reader. Keep the drawn text. */
+export function metalFormula(label: string): string {
+  const t = label.replace(/^RHCL(?=\(COD\))/, 'RhCl');
+  if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
+  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
+  if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
+    const ligand = lead[1] === 'Ph3P' ? 'PPh3' : lead[1];
+    return `${lead[3]}${lead[4]}(${ligand})${lead[2]}`;
+  }
+  const first = /^([A-Z][a-z]?)/.exec(t)?.[1];
+  if (!first || !isMetal(elementNumber(first) ?? 0)) return t;
+  return t.replace(/\[P\(Ph\)3\]|\[PPh3\]|\(Ph3P\)/g, '(PPh3)');
+}
+
 /**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
  * [M], M, MLn? The first element written decides, after any L or Ln before it (Lₙ, L_n and L₂ too); letters that run
  * on past a symbol make a word, not that element (Ala, Alloc are not aluminum).
  */
 export function isMetalLabel(label: string): boolean {
-  const t = label.trim();
+  const t = metalFormula(label.trim()).replace(/^\(RhCl\(COD\)\)2$/, 'RhCl(COD)');
   if (startsAsGroup(t)) return false;
   const m = LEADING_SYMBOL.exec(t);
   const sym = m?.[1];
@@ -279,7 +293,7 @@ export function startsAsGroup(label: string): boolean {
  * group-like symbol (Am, Pr, Ac) or a non-metal first, or a group that only starts like a metal.
  */
 export function leadingMetal(label: string): number | null {
-  const t = label.trim();
+  const t = metalFormula(label.trim()).replace(/^\(RhCl\(COD\)\)2$/, 'RhCl(COD)');
   if (startsAsGroup(t)) return null;
   const sym = LEADING_SYMBOL.exec(t)?.[1];
   if (!sym || GROUP_LIKE.has(sym)) return null;

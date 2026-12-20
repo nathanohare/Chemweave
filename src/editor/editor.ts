@@ -21,7 +21,7 @@ import { typingPrefs } from '../text/typing';
 import { GEO_BY_ID, ORBITAL_LOBE, geoDef, geoShapeStyle, moveSteps, shapeOutline, traceSteps, turnSteps } from '../design/geo';
 import { distinctChoices } from '../chem/template-choices';
 import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook } from '../chem/orbitals';
-import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15 } from '../chem/templates';
+import { TEMPLATES, Template, Placement, templateById, templatePoints, templatePlan, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15 } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
@@ -2770,7 +2770,8 @@ export class Editor {
         // the fusion whose new atoms lie nearest the pointer
         let best = 0, bestD = Infinity;
         choices.forEach((c, i) => {
-          const pts = templatePoints(t, c.pl).filter((_, k) => !c.existing.has(k));
+          const plan = templatePlan(this.doc, t, c.pl, c);
+          const pts = plan.pts.filter((_, k) => plan.land[k] === null && !plan.omit.has(k));
           if (!pts.length) return;
           const cx = pts.reduce((s, q) => s + q.x, 0) / pts.length, cy = pts.reduce((s, q) => s + q.y, 0) / pts.length;
           const dd = Math.hypot(cx - cursor.x, cy - cursor.y);
@@ -2826,8 +2827,11 @@ export class Editor {
     const f = t && b && fusions3d(this.doc, t, bondId)?.[index];
     if (!t || !b || !f) return false;
     this.doc.edit('Fuse Ring', () => {
-      const ids = placeTemplate(this.doc, t, { origin: { x: 0, y: 0 }, scale: f.len, angle: 0, mirror: false, pts: f.pts }, { existing: f.existing, move: f.move, depth: f.depth, atomDepth: f.atomDepth, scale: b.s, noMerge: true });
-      this.lastEdited = ids[t.attach];
+      const pl = { origin: { x: 0, y: 0 }, scale: f.len, angle: 0, mirror: false, pts: f.pts };
+      const opts = { existing: f.existing, move: f.move, depth: f.depth, atomDepth: f.atomDepth, scale: b.s, noMerge: true };
+      const { attach } = templatePlan(this.doc, t, pl, opts);
+      const ids = placeTemplate(this.doc, t, pl, opts);
+      if (ids.length) this.lastEdited = ids[attach] ?? ids[0];
     });
     this.changed();
     return true;
@@ -2837,8 +2841,9 @@ export class Editor {
     const t = templateById(id);
     const place = t && this.templatePlacement(t, h, start, cursor, alt, d);
     if (!t || !place) return;
+    const { attach } = templatePlan(this.doc, t, place.pl, place);
     const ids = placeTemplate(this.doc, t, place.pl, { existing: place.existing, bondFrom: place.bondFrom, scale: place.scale, noMerge: place.noMerge, move: place.move, depth: place.depth, atomDepth: place.atomDepth });
-    this.lastEdited = ids[t.attach];
+    if (ids.length) this.lastEdited = ids[attach] ?? ids[0];
   }
 
   // ------------------------------------------------------------------ hapto bonds
@@ -10837,11 +10842,12 @@ export class Editor {
       const tp = templateById(t.id);
       const place = tp && this.templatePlacement(tp, h, d.start, d.moved ? d.last : null, d.alt, d);
       if (tp && place) {
-        const pts = templatePoints(tp, place.pl);
+        const { pts, omit } = templatePlan(doc, tp, place.pl, place);
+        const visible = tp.bonds.filter(([a, b]) => !omit.has(a) && !omit.has(b));
         ctx.beginPath();
         // (its double and triple bonds too, each second line on the side of the bond's neighbors)
-        const nbrs = (i: number, skip: number) => tp.bonds.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
-        bonds(tp.bonds.map(([a, b, order, display]) => {
+        const nbrs = (i: number, skip: number) => visible.flatMap(([p, q]) => (p === i && q !== skip ? [pts[q]] : q === i && p !== skip ? [pts[p]] : []));
+        bonds(visible.map(([a, b, order, display]) => {
           const around = [...nbrs(a, b), ...nbrs(b, a)];
           const side = around.length ? around.reduce((s, q) => add(s, mul(q, 1 / around.length)), { x: 0, y: 0 }) : null;
           return { a: pts[a], b: pts[b], order: !display || display === 'solid' || display === 'bold' ? order : 1, side };

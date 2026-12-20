@@ -72,7 +72,7 @@ export function stickFlag(doc: Doc, s: Shape, atomIds: Iterable<number>): void {
  */
 export function flagOwners(doc: Doc): Map<number, Shape> {
   const out = new Map<number, Shape>();
-  const flags = [...doc.shapes.values()].filter(isChiralFlag);
+  const flags = [...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden && isChiralFlag(s));
   if (!flags.length) return out;
   const fragKey = new Map<number, number>();
   const keyOf = (id: number) => {

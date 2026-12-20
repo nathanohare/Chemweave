@@ -711,6 +711,17 @@ export function descriptorRuns(r: FragmentResult, show: DescriptorKey[], adductT
   return out.length ? out : [{ text: '' }];
 }
 
+/** Refresh an automatic caption, keeping a temporary formula tied to the current structure. */
+export function refreshedDescriptors(r: FragmentResult, show: DescriptorKey[], adduct: string, prefs: AnalysisPrefs,
+  bench?: Bench, name?: string | null, wasFallback = false): { runs: TextRun[]; formulaFallback?: boolean } {
+  const runs = descriptorRuns(r, show, adduct, prefs, bench, name);
+  if (runs.some((x) => x.text.trim())) return { runs };
+  if (r.formula && (r.partial || wasFallback || !show.length)) {
+    return { runs: descriptorRuns(r, ['formula'], adduct, prefs), formulaFallback: true };
+  }
+  return { runs };
+}
+
 /** A repeat group's unit, as the chemistry engine weighed it. */
 export interface RepeatUnit {
   text: string;

@@ -280,10 +280,14 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       // the units are laid out one period apart (the way between the brackets), so none sit on another
       const mid = (s: [Vec, Vec]) => ({ x: (s[0].x + s[1].x) / 2, y: (s[0].y + s[1].y) / 2 });
       const m0 = mid(g.spines[0]), m1 = mid(g.spines[1]);
-      const step = g.other === g.label ? { x: 0, y: 0 } : { x: m1.x - m0.x, y: m1.y - m0.y };
       const chain = g.crossing.length === 2;
-      // the end that joins the one before (on the first bracket's side) and the end that joins the next
-      const [left0, right0] = chain ? (g.crossing[0].spine <= g.crossing[1].spine ? [g.crossing[0], g.crossing[1]] : [g.crossing[1], g.crossing[0]]) : [g.crossing[0], g.crossing[0]];
+      // A separate closing bracket is spine 0. A one-shape pair can start at
+      // either half, as repeatLabelPlace does when positioning the count.
+      const reverse = chain && (g.other !== g.label || lipDirection(g.label).x <= 1e-9);
+      const sign = reverse ? -1 : 1;
+      const step = { x: sign * (m1.x - m0.x), y: sign * (m1.y - m0.y) };
+      const first = chain && sign * (g.crossing[0].spine - g.crossing[1].spine) > 0 ? 1 : 0;
+      const left0 = g.crossing[first], right0 = chain ? g.crossing[1 - first] : left0;
       const unit: Map<number, number>[] = [new Map(members.map((id) => [id, id]))];
       for (let k = 1; k < g.count!; k++) {
         const map = new Map<number, number>();
@@ -318,6 +322,10 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       } else if (chain) {
         // the outside bond at the far end moves to the last unit, and each unit joins the next
         tmp.removeBond(right0.bond);
+        // Carry the outgoing chain along. In a ring it still connects back to the unit.
+        const tail = tmp.fragmentOf(outer(right0));
+        const periods = unit.length - 1;
+        if (!tail.has(right0.inner)) tmp.moveAtoms(tail, step.x * periods, step.y * periods);
         join(right0, unit[unit.length - 1].get(right0.inner)!, outer(right0));
         moved.set(right0.bond, [unit[unit.length - 1].get(right0.inner)!, outer(right0)]);
         for (let k = 1; k < unit.length; k++) join(right0, unit[k - 1].get(right0.inner)!, unit[k].get(left0.inner)!);

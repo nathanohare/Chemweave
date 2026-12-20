@@ -79,7 +79,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string): La
   const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };
   for (const o of ext.length ? ext : [1]) {
     withStar.atoms.push({ z: 0, charge: 0, aromatic: false, dummy: true });
-    withStar.bonds.push({ a: 0, b: withStar.atoms.length - 1, order: o === 1.5 || o === 0 ? 1 : o });
+    withStar.bonds.push({ a: 0, b: withStar.atoms.length - 1, order: o === 0 ? 9 : o === 1.5 ? 1 : o });
   }
   // start the SMILES at a * so the drawing shows where the group joins
   const star = withStar.atoms.length - 1;
