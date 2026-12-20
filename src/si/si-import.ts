@@ -311,10 +311,10 @@ export function labelsFromSuperscripts(f: string): string {
   });
 }
 
-/** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
 /** Subscript digits (C₈H₁₄NO, [M+NH₄]⁺) as plain ones, as the NMR reader takes them: one character each, so places in the text stay. */
 const subToDigits = (s: string): string => s.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
 
+/** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
 export function parseHrms(text: string): [Values, string, string] {
   text = subToDigits(text);
   const value: Values = {};

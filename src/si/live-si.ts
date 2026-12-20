@@ -289,7 +289,15 @@ function hrmsExtraProblems(ctx: LiveSiContext, c: SiCompound, k: string, text: s
 /** Parts a field keeps besides its boxes, settable as text (the HRMS species and formula, chosen elsewhere on its page). */
 const EXTRA_PARTS: Record<string, readonly string[]> = { hrms: ['species', 'formula'] };
 /** Parts that can't be set here, and why. */
-const FIXED_PARTS: Record<string, Record<string, string>> = { hrms: { reports: 'HRMS ▸ reports lists the instrument\'s report files, which can\'t be added through the live link: ask the user to add them on the compound\'s page.' } };
+const FIXED_PARTS: Record<string, Record<string, string>> = {
+  hrms: {
+    reports: 'HRMS ▸ reports lists the instrument\'s report files, which can\'t be added through the live link: ask the user to add them on the compound\'s page.',
+    // (kept beside the boxes by the compound's page: app_read_si gives them, so they may come back as they are)
+    ion_label: 'HRMS ▸ ion_label is the Printed Ion Label typed on the compound\'s page, which can\'t be set through the live link: ask the user to change it there.',
+    print_reports: 'HRMS ▸ print_reports is the compound\'s own choice whether its HRMS reports are printed, which can\'t be set through the live link: ask the user to change it on the compound\'s page.',
+    found_from: 'HRMS ▸ found_from names the report file "found" was filled from, which can\'t be set through the live link.',
+  },
+};
 
 /** A change worked out and checked: what it says, and the writes that make it (`structure`: the compound whose structure they change; `hrms`: whose HRMS). */
 export interface Planned { said: string; write: (() => Promise<void>) | null; structure?: SiCompound; hrms?: SiCompound; touched?: SiCompound[] }
@@ -299,6 +307,9 @@ const fieldOf = (ctx: LiveSiContext, c: SiCompound, def: FieldDef | { label: str
 
 /** Refused unless `replace`: what is there now. */
 const keepTyped = (what: string, now: string): string => `${what} has ${quote(now)}, which may have been typed by the chemist: pass "replace": true only if they agreed to replace it.`;
+
+/** A value with nothing in it ("", [], null, not there) as null, so each counts as the same. */
+const noneAsNull = (v: unknown): unknown => (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) ? null : v);
 
 function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unknown, replace: boolean): Planned {
   const parts = def.parts ?? [];
@@ -322,7 +333,7 @@ function planParts(ctx: LiveSiContext, c: SiCompound, def: FieldDef, value: unkn
   let changed = !isObj(valuesOf(c)[def.key]);
   for (const [k, v] of Object.entries(given)) {
     // (a part that can't be set, given back as app_read_si gave it, is left as it is)
-    if (FIXED_PARTS[def.key]?.[k] && JSON.stringify(v) === JSON.stringify(cur[k] ?? [])) continue;
+    if (FIXED_PARTS[def.key]?.[k] && JSON.stringify(noneAsNull(v)) === JSON.stringify(noneAsNull(cur[k]))) continue;
     if (FIXED_PARTS[def.key]?.[k]) { problems.push(FIXED_PARTS[def.key][k]); continue; }
     const part = parts.find((x) => x.key === k);
     if (!part && !extra.includes(k)) { problems.push(`${def.label} has no part "${k}". Its parts: ${listed([...parts.map((x) => x.key), ...extra].map((x) => `"${x}"`))}.`); continue; }
@@ -611,7 +622,7 @@ export function planField(ctx: LiveSiContext, args: Json): Planned {
 /** "1H", "¹H", "1H NMR", "1H-NMR", "13C{1H}", "H1" → "1H" or "13C"; '' when it isn't a nucleus Chemweave lists. */
 export function nucleusOf(v: unknown): string {
   const sup: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
-  let t = partText(v).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => sup[d]).replace(/\^\{(\d+)\}/g, '$1').replace(/\{[^}]*\}/g, '').replace(/[\s-]*NMR\b.*$/i, '').replace(/\s+/g, '');
+  let t = partText(v).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => sup[d]).replace(/\^\{(\d+)\}/g, '$1').replace(/\{[^}]*\}/g, '').replace(/[\s\-‐‑–−]*NMR\b.*$/i, '').replace(/\s+/g, '');
   const flipped = /^([A-Z][a-z]?)(\d+)$/.exec(t);
   if (flipped) t = flipped[2] + flipped[1];
   return (NUCLEI as readonly string[]).find((n) => n.toLowerCase() === t.toLowerCase()) ?? '';
@@ -662,9 +673,10 @@ function nmrItem(ctx: LiveSiContext, r: unknown, where: string, problems: string
 const nmrList = (c: SiCompound): Json[] => (Array.isArray(valuesOf(c).nmr) ? (cloneJson(valuesOf(c).nmr) as unknown[]).filter(isObj) : []);
 
 /** A report's label given for one that has its own: kept unless `replace`; the conflict, or ''. */
-const labelConflict = (what: string, r: Json, label: string, replace: boolean): string => {
+const labelConflict = (what: string, r: Json, label: string | undefined, replace: boolean): string => {
   const now = partText(r.label).trim();
-  return label && now && now !== label && !replace ? keepTyped(`${what} ▸ label`, now) : '';
+  // (none given: the report keeps its own; "" given empties it, which needs `replace` as another label does)
+  return label !== undefined && now && now !== label && !replace ? keepTyped(`${what} ▸ label`, now) : '';
 };
 
 /** Put checked reports into their compounds' lists: an empty entry of the nucleus filled first, else a new one; typed text and labels only replaced with `replace`. */
@@ -690,6 +702,7 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
       // (the report named by its id, as app_read_si lists it)
       const named = l.reports.find((r) => partText(r.id) === it.id);
       if (!named || !mine.includes(named)) { conflicts.push(`${id} has no ${it.nucleus} report with the id "${it.id}". Its ${it.nucleus} reports: ${listed(mine.map((r) => `"${partText(r.id)}"`)) || 'none'}.`); continue; }
+      if (l.touched.has(named)) { conflicts.push(`${id}: the ${it.nucleus} report "${it.id}" is set twice in this call (named twice, or filled by another report of the call): give each report once.`); continue; }
       if (partText(named.text).trim() && !replace) { conflicts.push(keepTyped(what, partText(named.text).trim())); continue; }
       into = named;
     } else if (!empty && replace && typedOnes.length > 1) {
@@ -698,11 +711,11 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
       continue;
     }
     if (into) {
-      const clash = labelConflict(what, into, it.label ?? '', replace);
+      const clash = labelConflict(what, into, it.label, replace);
       if (clash) { conflicts.push(clash); continue; }
       const was = into.text;
       into.text = it.text;
-      if (it.label) into.label = it.label;
+      if (it.label !== undefined) into.label = it.label;
       l.touched.add(into);
       l.changed = true;
       said.push(`${id}: ${!partText(was).trim() ? 'filled the empty' : 'replaced the'} ${it.nucleus} report.${flagReminder(it.c, 'nmr', it.text)}`);

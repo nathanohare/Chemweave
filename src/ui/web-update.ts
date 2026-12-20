@@ -99,10 +99,11 @@ export class WebUpdates {
 
   private offer(build: string, failed: boolean): void {
     const work = !this.host.anyDirty() ? ''
-      // (an SI project's unsaved changes can't be copied: the notice mustn't promise they are)
-      : this.host.uncopyable?.() ? ' Save your SI projects first: their unsaved changes can’t be copied.'
-      : this.host.recoveryOn() ? ' Unsaved work is copied first and offered again when the page reopens.'
-      : ' Save your work first: recovery copies are switched off.';
+      : !this.host.recoveryOn() ? ' Save your work first: recovery copies are switched off.'
+      // (an SI project's unsaved changes can't be copied: the notice mustn't promise they are; the
+      // other tabs still are)
+      : this.host.uncopyable?.() ? ' Save your SI projects first: their unsaved changes can’t be copied. Other unsaved work is kept and offered again when the page reopens.'
+      : ' Unsaved work is copied first and offered again when the page reopens.';
     const text = failed
       ? `A newer version was published while this page was open, so part of Chemweave couldn’t load. Reload to use the new version.${work}`
       : `A newer version of Chemweave has been published. Reload to use it.${work}`;

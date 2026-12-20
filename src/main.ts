@@ -13099,7 +13099,7 @@ function siSignature(p: SiProjectT): Promise<string> {
  * SI); else (the window came to the front) only what was read is compared, and nothing is
  * compiled again unless it differs. True when the linked documents should follow.
  */
-const siRereading = new Map<string, Promise<boolean>>();
+const siRereading = new PathMap<Promise<boolean>>();
 function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
   if (ws.tabs.some((t) => !!t.si && samePath(t.si.key, path)) || !siLinked.has(path)) return Promise.resolve(false);
   const going = siRereading.get(path);

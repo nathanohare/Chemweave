@@ -6,6 +6,7 @@
 
 import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
+import { samePath } from '../io/same-path';
 import { cssEscape, tickMenuItems } from './escape';
 import { dismissPopupMenu } from './popup-menu';
 import { chargeNote } from '../text/charge-digits';
@@ -1260,7 +1261,8 @@ export class DocumentMode {
     // (documents not shown now follow it when they are next shown)
     this.siTick++;
     const f = this.file;
-    if (!f?.t.siLink || (path !== null && f.t.siLink.path !== path)) return;
+    // (the path as the project's tab spells it may differ from the link's: C:\SI against c:/si)
+    if (!f?.t.siLink || (path !== null && !samePath(f.t.siLink.path, path))) return;
     this.siSeen.set(f, this.siTick);
     this.siPanel.forget();
     void this.siUi.update(false, false, true).then(() => this.siPanel.refresh());

@@ -7,7 +7,10 @@
 //
 // The projects are made here, with textbook compounds (ethanol, acetanilide); every value typed
 // into them is made up for the test, and nothing here checks a chemistry value the program works out.
-import { afterEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject, valuesOf, type Json, type SiCompound } from '../src/si/project';
 import { linkProblems, planField, planFlag, planNmr, readSi, type LiveSiContext } from '../src/si/live-si';
@@ -25,8 +28,9 @@ import { SettingsWindow } from '../src/ui/settings-window';
 import { WebUpdates } from '../src/ui/web-update';
 import { formulaNode } from '../src/ui/si-mode';
 import { newNumberAt } from '../src/ui/doc-si';
-import { PathMap } from '../src/io/same-path';
-import { cleanPastedHtml } from '../src/ui/si-paste-html';
+import { PathMap, samePath } from '../src/io/same-path';
+import { DocumentMode } from '../src/ui/doc-mode';
+import { cleanPastedHtml, pastedLooks } from '../src/ui/si-paste-html';
 import { refKeeper } from '../src/ui/si-rich';
 
 // (no source needed: an input structure, ethanol drawn as a V2000 molfile; no value is read from it)
@@ -214,7 +218,7 @@ describe('NMR panel: the spectrometer frequency chosen', () => {
   afterEach(() => localStorage.removeItem('ci-nmr-mhz'));
   it('is the one the Peak Report and the SI text write', () => {
     localStorage.setItem('ci-nmr-mhz', '300');
-    // (13C at a 300 MHz spectrometer: 75 MHz, the ratio of the gyromagnetic ratios 0.2515; Harris et al., Pure Appl. Chem. 2001, 73, 1795, Table 1)
+    // (13C at a 300 MHz spectrometer: 75 MHz, the ratio of the frequencies 0.2515; IUPAC Recommendations 2001, NMR nomenclature: nuclear spin properties, Pure Appl. Chem. 2001, 73, 1795, Table 1)
     expect(siText([], 'CDCl3')).toMatch(/^¹H NMR \(300 MHz.*¹³C NMR \(75 MHz/);
     expect(nmrReportHtml([], 'CDCl3')).toContain('H NMR (300 MHz');
   });
@@ -262,7 +266,7 @@ describe('SI compound page: a dication', () => {
 
 describe('SI import: subscript digits', () => {
   it('reads an HRMS adduct and formula and an EA formula written with subscripts', () => {
-    // (no source needed: only the text is read back; acetanilide [M+H]+ C8H10NO+ as written)
+    // (no source needed: only the text is read back; a made-up ammonium adduct formula, C8H14NO, as written)
     const [v, , formula] = parseHrms('HRMS (ESI) m/z: [M+NH₄]⁺ calcd for C₈H₁₄NO 140.1070; found 140.1068.');
     expect(v.adduct).toBe('[M+NH4]+');
     expect(formula).toBe('C8H14NO');
@@ -334,5 +338,119 @@ describe('Pasting an inline structure', () => {
     const html = '<span data-ref="struct:s-1"><svg></svg></span> then';
     expect(cleanPastedHtml(html, true, refKeeper({}))).not.toContain('struct:');
     expect(cleanPastedHtml(html, true, refKeeper({ hasStructure: () => true }))).toContain('struct:s-1');
+  });
+});
+
+// ---------------------------------------------------------------- review round
+
+describe('Live Link: an HRMS value set back as app_read_si gives it', () => {
+  it('takes back its printed ion label, report files and their choices unchanged', async () => {
+    const m = await made();
+    await m.p.addField(m.a, { key: 'hrms' });
+    await m.p.setValue(m.a, 'hrms', {
+      ionization: 'ESI', adduct: '[M+H]+', found: '136.0757', ion_label: '[M+H]+',
+      reports: [{ file: 'hrms/2a.pdf' }], print_reports: true, found_from: { file: 'hrms/2a.pdf', mz: '136.0757' },
+    });
+    const got = await readSi(m.ctx, { compound: m.a.id });
+    const field = ((got.compounds as Json[])[0].fields as Json[]).find((f) => f.key === 'hrms')!;
+    expect(planField(m.ctx, { compound: m.a.id, field: 'hrms', value: field.value }).write).toBeNull();
+    expect(() => planField(m.ctx, { compound: m.a.id, field: 'hrms', value: { ...(field.value as Json), print_reports: false } })).toThrow(/print/i);
+  });
+});
+
+describe('Linked SI: the document showing follows a second spelling of its path', () => {
+  it('is told when its project changes', () => {
+    const forget = vi.fn();
+    const me = {
+      siTick: 0, siSeen: new WeakMap(), file: { t: { siLink: { path: 'C:\\SI\\Project.chemsi' } } },
+      siPanel: { forget, refresh: () => {} }, siUi: { update: async () => {} },
+    };
+    DocumentMode.prototype.siChanged.call(me as never, 'C:/SI/Project.chemsi');
+    expect(forget).toHaveBeenCalled();
+  });
+});
+
+describe('Linked SI: read again once for two spellings of its path', () => {
+  it('reads the project once when asked by both at once', async () => {
+    const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const i = main.indexOf('const siRereading = ');
+    const src = main.slice(i, main.indexOf('\n}\n', i) + 3);
+    const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const siLinked = new PathMap<object>(false);
+    const siLinkedCopies = new PathMap<object>(false);
+    siLinked.set('C:\\SI\\Project.chemsi', {});
+    siLinkedCopies.set('C:\\SI\\Project.chemsi', { w: {}, stamp: 1 });
+    const siProjectAt = vi.fn(async () => ({}));
+    const deps: Record<string, unknown> = {
+      ws: { tabs: [] }, siLinked, siLinkedCopies, samePath, PathMap, sameStamp: () => false, stampOf: async () => 2,
+      siProjectAt, siFiles: async () => ({ discard: async () => {} }), dropLinkedCopy: () => {}, siSignature: async () => 'x', siBump: () => {},
+    };
+    const reread = new Function(...Object.keys(deps), `${js}; return rereadLinkedSi;`)(...Object.values(deps)) as (p: string, a: boolean) => Promise<boolean>;
+    await Promise.all([reread('C:\\SI\\Project.chemsi', false), reread('c:/si/project.chemsi', false)]);
+    expect(siProjectAt).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Live Link: one report id named twice', () => {
+  it('is refused, not overwritten twice', async () => {
+    const m = await made();
+    await m.p.setValue(m.a, 'nmr', [{ id: 'r-00000001', nucleus: '1H', label: '', text: '1H NMR (400 MHz, CDCl3) δ 7.50 (d, 2H).' }]);
+    expect(() => planNmr(m.ctx, { compound: m.a.id, replace: true, reports: [
+      { nucleus: '1H', id: 'r-00000001', text: '1H NMR (400 MHz, CDCl3) δ 7.51 (d, 2H).' },
+      { nucleus: '1H', id: 'r-00000001', text: '1H NMR (400 MHz, CDCl3) δ 7.52 (d, 2H).' },
+    ] })).toThrow(/twice/);
+  });
+});
+
+describe('Live Link: NMR headings with a dash or a list of decoupled nuclei', () => {
+  it('reads them as printing does', async () => {
+    const m = await made();
+    expect(() => planNmr(m.ctx, { compound: m.a.id, nucleus: '1H', text: '13C{1H, 19F} NMR (101 MHz, CDCl3) δ 170.1.' })).toThrow(/starts with/);
+    const runs = nmrSentence({ nucleus: '1H', text: '1H–NMR (400 MHz, CDCl3) δ 7.26 (s, 1H)' }, {});
+    expect(runs.map((r) => r.text).join('').match(/NMR/g)).toHaveLength(1);
+  });
+});
+
+describe('Live Link: a report label emptied through app_add_si_nmr', () => {
+  it('is emptied with replace, and kept without it', async () => {
+    const m = await made();
+    await m.p.setValue(m.a, 'nmr', [{ id: 'r-00000001', nucleus: '1H', label: 'major isomer', text: '' }]);
+    const item = { nucleus: '1H', id: 'r-00000001', label: '', text: '1H NMR (400 MHz, CDCl3) δ 7.50 (d, 2H).' };
+    expect(() => planNmr(m.ctx, { compound: m.a.id, reports: [item] })).toThrow(/label/);
+    const plan = planNmr(m.ctx, { compound: m.a.id, replace: true, reports: [item] });
+    await plan.write!();
+    expect((valuesOf(m.a).nmr as Json[])[0].label).toBe('');
+  });
+});
+
+describe('Text figure deleted beside another figure of the same name', () => {
+  it('leaves the other figure\'s own file', async () => {
+    const m = await made();
+    const text = await m.p.addSection('text', 'Discussion');
+    const id = await m.p.addTextFigure(text, new Uint8Array([1, 2, 3]), 'png');
+    const figs = text.data.figures as Json;
+    const file = String((figs[id] as Json).file);
+    const other = file.replace(/\.png$/, '.pdf');
+    await m.f.writeBytes(`${text.folder}/${other}`, new Uint8Array([4]));
+    figs['fig-other'] = { file: other };
+    await m.p.writeSectionText(text, `Intro.\n!figure{${id}}\n!figure{fig-other}`);
+    await m.p.deleteTextObject(text, 'figure', id);
+    expect(await m.f.exists(`${text.folder}/${other}`)).toBe(true);
+  });
+});
+
+describe('Live Preview: pasting an inline structure', () => {
+  it('leaves it out instead of pasting "?"', () => {
+    expect(pastedLooks('<b>Then</b> <span data-ref="struct:s-1"><svg></svg></span> it').text).not.toContain('?');
+  });
+});
+
+describe('Web version: the Reload notice with recovery copies switched off', () => {
+  it('says so, also with an unsaved SI project', async () => {
+    document.querySelector('.keep-notice')?.remove();
+    const fetcher = (async () => new Response(JSON.stringify({ build: 'newer' }))) as typeof fetch;
+    const u = new WebUpdates({ finishTyping: () => {}, anyDirty: () => true, recoveryOn: () => false, keepForReload: async () => false, reloading: () => {}, uncopyable: () => true }, 'old', fetcher);
+    await u.check();
+    expect(document.querySelector('.keep-notice')?.textContent ?? '').toContain('recovery copies are switched off');
   });
 });

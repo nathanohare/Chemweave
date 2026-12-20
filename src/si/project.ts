@@ -1563,7 +1563,9 @@ export class SiProject {
       const main = join(s.folder, file);
       const stem = main.replace(/\.[^./]+$/, '');
       // (every vector copy addTextFigure keeps beside the picture: TEXT_FIGURE_VECTORS)
-      const companions = kind === 'figure' && stem !== main ? TEXT_FIGURE_VECTORS.map((x) => `${stem}.${x}`).filter((x) => x !== main) : [];
+      // (one another figure of the section shows as its own file, in a project made elsewhere, stays)
+      const others = new Set(Object.entries(figs).filter(([k, v]) => k !== id && isObj(v)).map(([, v]) => join(s.folder, str((v as Json).file))));
+      const companions = kind === 'figure' && stem !== main ? TEXT_FIGURE_VECTORS.map((x) => `${stem}.${x}`).filter((x) => x !== main && !others.has(x)) : [];
       const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
       // (an older project's edited copy: its original goes too, with how it was edited, so Restore
       // brings back both, unless another figure of the section shows that original)

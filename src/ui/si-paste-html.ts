@@ -144,7 +144,9 @@ export function pastedLooks(html: string): { text: string; looks: PastedLook[] }
     if (last && last.b === a && JSON.stringify(last.look) === JSON.stringify(l)) last.b = text.length;
     else looks.push({ a, b: text.length, look: l });
   };
-  for (const p of pieces(html, true)) {
+  // (an inline structure, @struct{…}, is a picture in a scheme's conditions: the Live Preview takes
+  // text only, so it is left out rather than pasted as its "?")
+  for (const p of pieces(html, true, (ref) => !ref.startsWith(STRUCT))) {
     if (p.k === 'text') add(p.s, p.look);
     else if (p.k === 'ref') add(p.label, p.look);
     // (a tab between cells at the very start is a first cell left empty: kept, or the cells after it move left; a tab Word wrote at the start of a paragraph is not)

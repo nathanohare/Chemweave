@@ -104,11 +104,12 @@ function insertAt(runs: Run[], index: number, t: string): Run[] {
 }
 
 /**
- * A peak report's heading: "1H NMR", "¹H NMR", "13 C NMR", "1H-NMR", "13C{1H} NMR". The mass number
+ * A peak report's heading: "1H NMR", "¹H NMR", "13 C NMR", "1H-NMR" (or with a dash, as Word
+ * types it: "1H–NMR"), "13C{1H} NMR", "13C{1H, 19F} NMR". The mass number
  * may be typed with plain or superscript digits. The one pattern for printing a report and for the
  * Live Link's check of its nucleus (live-si.ts), so the two read a heading alike.
  */
-export const NMR_HEADING = /^\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?\s*\})?[\s-]*NMR/;
+export const NMR_HEADING = /^\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\s*,\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?)*\s*\})?[\s\-‐‑–−]*NMR/;
 
 /** One peak report as a sentence, starting with its bold "¹H NMR". */
 export function nmrSentence(report: Json, o: BlockOptions, src?: { text: string; field: string }): Run[] {
