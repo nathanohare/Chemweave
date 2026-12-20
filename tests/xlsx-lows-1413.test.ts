@@ -16,6 +16,7 @@ import { levelBlock } from '../src/io/xlsx-chart';
 import { geoGeomXml } from '../src/io/pptx-write';
 import { pasteSpecial } from '../src/sheet/data-tools';
 import { pointerOf } from '../src/io/xlsx-rich';
+import { ownClipText, reviveBlock } from '../src/ui/sheet-mode';
 import { newDashboard } from '../src/sheet/dashboard';
 import { picturePart, pictureTypeOf } from '../src/io/picture-parts';
 import { readChart } from '../src/io/office-chart';
@@ -86,6 +87,14 @@ describe('Excel lows 1413 ▸ an area of the grid\'s name that can\'t be read', 
     expect(moveFormula('=MW($A$5)', 'Calc', { row: 0, col: 1 }, { row: 0, col: 1 }, m)).not.toContain('#REF!');
     expect(moveFormula('=MW($A$5)', 'Calc', { row: 0, col: 1 }, { row: 0, col: 1 }, gone)).toContain('#REF!');
   });
+
+  it('looks for #REF! in the area only, not in a sheet name holding it', () => {
+    const named = readGridName("'#REF! x'!$A:$A,'#REF! x'!$3:$3,'#REF! x'!$5:$6", grid);
+    expect(named.rowGone?.(4)).toBe(false);
+    expect(readGridName("'#REF! x'!$A:$A,'#REF! x'!$3:$3,'#REF! x'!#REF!", grid).rowGone?.(4)).toBe(true);
+    // (and a bare #REF!, with no sheet before it)
+    expect(readGridName("'#REF! x'!$A:$A,'#REF! x'!$3:$3,#REF!", grid).rowGone?.(4)).toBe(true);
+  });
 });
 
 describe('Excel lows 1413 ▸ the places just inside blocks do not use up the grid name\'s room', () => {
@@ -107,6 +116,16 @@ describe('Excel lows 1413 ▸ the places just inside blocks do not use up the gr
     const name = [...g.cols.map((c) => `Calc!$${String.fromCharCode(65 + c)}:$${String.fromCharCode(65 + c)}`), ...g.rows.map(area)].join(',');
     const m = readGridName(name, g);
     expect(moveFormula('=SUMPRODUCT(MW($A$2:A5))', 'Calc', { row: 0, col: 1 }, { row: 0, col: 1 }, m)).toBe('=SUMPRODUCT(MW($A$2:A4))');
+  });
+
+  it('lists a block\'s relative end before the rows of a thousand single cells, which take only the room left', () => {
+    // (a thousand rows' formulas with single cells, =C1/MW(A1) and on: their rows alone are over the 8000 characters)
+    const cells = Array.from({ length: 1000 }, (_, k) => ({ r: k, c: 3, wrote: 1, formula: `=C${k + 1}/MW(A${k + 1})` }));
+    cells.push({ r: 0, c: 4, wrote: 1, formula: '=SUMPRODUCT(MW($A$2:A1000))' });
+    const g = gridOf({ name: 'Calc', id: 1, defs: [], chemCols: [], cells } as unknown as ModelSheet, 'Calc')!;
+    expect(g.rows).toEqual(expect.arrayContaining([1, 999]));
+    // and the places just inside it before them as well (row 999, 0-based 998)
+    expect(g.rows).toContain(998);
   });
 });
 
@@ -160,6 +179,18 @@ describe('Excel lows 1413 ▸ a picture placed in a cell through Paste Special a
     }
   });
 
+  it('Skip Blanks passes over a cell holding only a picture when the picture is not pasted', () => {
+    // (Formulas, and All into another workbook, which doesn't hold the picture: the cell is blank, and the one under it stays)
+    const wb = book(), s = wb.sheet;
+    wb.edit('t', () => s.setInput(6, 2, '7'));
+    wb.edit('paste', () => pasteSpecial(s, { row: 5, col: 2 }, s.copy(R), { what: 'formulas', op: 'none', skipBlanks: true, transpose: false } as never));
+    expect(s.cell(6, 2)?.input).toBe('7');
+    const other = new Workbook(['Other']);
+    other.edit('t', () => other.sheet.setInput(1, 0, '7'));
+    other.edit('paste', () => pasteSpecial(other.sheet, { row: 0, col: 0 }, s.copy(R), { what: 'all', op: 'none', skipBlanks: true, transpose: false } as never));
+    expect(other.sheet.cell(1, 0)?.input).toBe('7');
+  });
+
   it('Paste Special ▸ Values with an operation does not', () => {
     const wb = book(), s = wb.sheet;
     const block = s.copy(R);
@@ -181,6 +212,32 @@ describe('Excel lows 1413 ▸ a picture placed in a cell through Paste Special a
     other.edit('paste', () => pasteSpecial(other.sheet, { row: 0, col: 0 }, block, { what: 'all', op: 'none', skipBlanks: false, transpose: false } as never));
     expect(other.sheet.cell(0, 0)?.rich).toBeUndefined();
   });
+});
+
+describe('Excel lows 1413 ▸ a picture placed in a cell pasted from the clipboard\'s own copy read back', () => {
+  const book = () => {
+    const wb = new Workbook(['Data']);
+    wb.build(() => { wb.sheet.setCell(0, 0, { input: '#VALUE!', rich: { vm: 1, input: '#VALUE!' } }); wb.sheet.setCell(1, 0, { rich: { vm: 2 } }); });
+    return wb;
+  };
+  const R = { r1: 0, c1: 0, r2: 1, c2: 0 };
+
+  it('goes with it into the workbook it was copied from only', () => {
+    const wb = book(), s = wb.sheet, other = new Workbook(['Other']);
+    const text = ownClipText(s.copy(R), wb);
+    const back = JSON.parse(text);
+    const here = reviveBlock(back.block, back.book, wb);
+    // (a plain paste, and Paste Special ▸ All)
+    wb.edit('paste', () => s.paste({ row: 5, col: 2 }, here, 'all'));
+    expect(pointerOf(s.cell(5, 2))).toBe(1);
+    expect(pointerOf(s.cell(6, 2))).toBe(2);
+    wb.edit('paste', () => pasteSpecial(s, { row: 5, col: 4 }, here, { what: 'all', op: 'none', skipBlanks: false, transpose: false } as never));
+    expect(pointerOf(s.cell(5, 4))).toBe(1);
+    const there = reviveBlock(back.block, back.book, other);
+    other.edit('paste', () => other.sheet.paste({ row: 0, col: 0 }, there, 'all'));
+    expect(other.sheet.cell(0, 0)?.rich).toBeUndefined();
+  });
+
 });
 
 // ---------------------------------------------------------------- dashboards
@@ -207,6 +264,35 @@ describe('Excel lows 1413 ▸ a chart added in Excel to a dashboard\'s stand-in'
     expect(side.charts[0].series[0].y).toMatch(/^='Dash \(Excel\)'!/);
     expect(book.sheets[1].dashboard?.tiles).toHaveLength(1);
     expect(warnings.join(' ')).toContain('1 chart added');
+  });
+
+  it('takes the cells it reads along in a file saved before the stand-in\'s cells were listed', async () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheet;
+    const chart = { id: 131, kind: 'column', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 400, h: 300, x: {}, y: {}, legend: 'none',
+      series: [{ name: '=Data!$B$1', x: '=Data!$A$2:$A$3', y: '=Data!$B$2:$B$3' }] } as Chart;
+    wb.edit('x', () => [['Catalyst', 'Runs'], ['Pd', '1'], ['Ni', '3']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t))));
+    wb.edit('d', () => wb.addSheet('Dash').setDashboard({ ...newDashboard(), tiles: [{ id: 130, kind: 'chart', x: 0, y: 0, w: 6, h: 5, chart }] }));
+    const f = await saved(wb);
+    // (the saved model as an older Chemweave wrote it: no list of the stand-in's cells)
+    const item = text(f, 'customXml/item1.xml');
+    const body = /<chemIllustrator[^>]*>([\s\S]*)<\/chemIllustrator>/.exec(item)!;
+    const un = (t: string) => t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const model = JSON.parse(un(body[1]), (k, v) => (k === 'standIn' ? undefined : v));
+    expect(JSON.stringify(model)).not.toContain('standIn');
+    f['customXml/item1.xml'] = strToU8(item.replace(body[1], esc(JSON.stringify(model))));
+    const drawing = Object.keys(f).find((k) => /^xl\/drawings\/drawing\d+\.xml$/.test(k) && text(f, k).includes('Chart 131'))!;
+    const xml = text(f, drawing);
+    const anchor = /<xdr:twoCellAnchor[\s\S]*?<\/xdr:twoCellAnchor>/.exec(xml)![0];
+    f[drawing] = strToU8(xml.replace('</xdr:wsDr>', anchor.replace('name="Chart 131"', 'name="Chart 2"').replace(/cNvPr id="\d+"/, 'cNvPr id="99"') + '</xdr:wsDr>'));
+    const { book, warnings } = await reopen(f);
+    expect(book.sheets.map((x) => x.name)).toEqual(['Data', 'Dash', 'Dash (Excel)']);
+    const side = book.sheets[2];
+    expect(side.charts).toHaveLength(1);
+    // (the stand-in's cells the chart reads are there with it)
+    expect(side.cells.size).toBeGreaterThan(0);
+    expect(warnings.join(' ')).toContain('sheet charts');
   });
 });
 

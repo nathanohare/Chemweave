@@ -2399,7 +2399,7 @@ export class SheetMode {
     const block = whole || cut ? s.copy(R) : pickBlock(s.copy(R), R, rowList, colList);
     const rows: string[][] = rowList.map((r) => colList.map((c) => this.cellText(s, r, c)));
     const text = toDelimited(rows, '\t').replace(/\r\n$/, '') + '\r\n';
-    const own = JSON.stringify({ kind: OWN_KIND, version: 1, block });
+    const own = ownClipText(block, s.wb);
     const id = `${Date.now().toString(36)}${(++copyCount).toString(36)}`;
     this.clip = { text, own, id, block, sheet: s, range: R, cut };
     v.copied = { sheet: s, range: R };
@@ -2593,7 +2593,7 @@ export class SheetMode {
     } else if (got.own) {
       try {
         const o = JSON.parse(got.own);
-        if (o?.kind === OWN_KIND) block = reviveBlock(o.block);
+        if (o?.kind === OWN_KIND) block = reviveBlock(o.block, o.book, this.book);
       } catch {
         block = null;
       }
@@ -3362,12 +3362,32 @@ function plainText(v: Value): string {
 
 const normalizeEol = (t: string) => t.replace(/\r\n/g, '\n').replace(/\n+$/, '');
 
-/** Cells read back from our own clipboard copy (structures get ids of their own). */
-function reviveBlock(b: CellBlock): CellBlock {
-  return {
+/** Each open workbook's id on the clipboard, made when it is first copied from (never saved: it lasts while the program runs). */
+const clipBooks = new WeakMap<Workbook, string>();
+let clipBookCount = 0;
+function clipBookId(wb: Workbook): string {
+  let id = clipBooks.get(wb);
+  if (!id) clipBooks.set(wb, (id = `${Date.now().toString(36)}-${(++clipBookCount).toString(36)}`));
+  return id;
+}
+
+/** Our own clipboard copy of some cells, as text: the cells, and the id of the workbook they came from. */
+export function ownClipText(block: CellBlock, wb: Workbook): string {
+  return JSON.stringify({ kind: OWN_KIND, version: 1, block, book: clipBookId(wb) });
+}
+
+/**
+ * Cells read back from our own clipboard copy (structures get ids of their own). Copied from the workbook pasted into
+ * (`book`, the id ownClipText wrote), they are known as its own again (CellBlock.from), so a picture placed in a cell
+ * is pasted with it, as from a copy that never left the program.
+ */
+export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null): CellBlock {
+  const out: CellBlock = {
     ...b,
     cells: b.cells.map((row) => row.map((c) => (c ? { ...c, structure: c.structure ? makeStructure(c.structure.contents, c.structure.source) : undefined } : undefined))),
   };
+  if (into && typeof book === 'string' && clipBooks.get(into) === book) Object.defineProperty(out, 'from', { value: into, enumerable: false });
+  return out;
 }
 
 /** A PivotTable's [name, action, enabled?] items as right-click menu items (a name ending ▸ opens a menu of its own). */

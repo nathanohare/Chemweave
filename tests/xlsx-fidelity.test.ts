@@ -505,3 +505,47 @@ describe('structures and property columns after Excel moved cells', () => {
     expect(readGridName('Data!$A:$A', grid)).toBe(STILL);
   });
 });
+
+// Masses: ethanol C2H6O 46.07 g/mol (PubChem CID 702), acetone C3H6O 58.08 g/mol (PubChem CID 180).
+describe('Excel lows 1413 ▸ a chemistry formula\'s single cell after Excel took out a row between the two', () => {
+  /** What Excel does to the grid's name when it takes out row `gone` (0-based): that row #REF!, those below one up. */
+  const takeOut = (gone: number) => (f: string) => f.replace(/(Compounds!)\$(\d+):\$(\d+)/g, (_, q: string, a: string) => {
+    const r = Number(a) - 1;
+    return r === gone ? `${q}#REF!` : r > gone ? `${q}$${r}:$${r}` : `${q}$${a}:$${a}`;
+  });
+  const rowOut = (gone: number) => (r: number, c: number): [number, number] | null => (r === gone ? null : [r > gone ? r - 1 : r, c]);
+
+  it('keeps pointing at the structure above the row taken out (=MW(A5) in B10, row 7 taken out)', async () => {
+    const wb = withChem(new Workbook(['Compounds']));
+    const s0 = wb.sheet;
+    wb.edit('Type', () => {
+      s0.setStructure(4, 0, ETHANOL);
+      s0.setInput(9, 1, '=MW(A5)');
+    });
+    await settle(wb);
+    const bytes = await writeXlsx(wb, pictures);
+    const { s } = await open(excelMoves(bytes, { to: rowOut(6), rowsMove: true, name: takeOut(6) }));
+    expect(atomsAt(s, 4, 0)).toBe(3);
+    // Excel's B9 holds =MW(A5): A5 is above the row taken out and stays where it was
+    expect(s.cell(8, 1)?.input).toBe('=MW(A5)');
+    expect(s.value(8, 1)).toBeCloseTo(46.07, 2);
+  });
+
+  it('keeps two formulas in one row on their own structures (=MW(A2), =MW(A3) in row 10, row 5 taken out)', async () => {
+    const wb = withChem(new Workbook(['Compounds']));
+    const s0 = wb.sheet;
+    wb.edit('Type', () => {
+      s0.setStructure(1, 0, ETHANOL);
+      s0.setStructure(2, 0, ACETONE);
+      s0.setInput(9, 1, '=MW(A2)');
+      s0.setInput(9, 2, '=MW(A3)');
+    });
+    await settle(wb);
+    const bytes = await writeXlsx(wb, pictures);
+    const { s } = await open(excelMoves(bytes, { to: rowOut(4), rowsMove: true, name: takeOut(4) }));
+    expect(s.cell(8, 1)?.input).toBe('=MW(A2)');
+    expect(s.cell(8, 2)?.input).toBe('=MW(A3)');
+    expect(s.value(8, 1)).toBeCloseTo(46.07, 2);
+    expect(s.value(8, 2)).toBeCloseTo(58.08, 2);
+  });
+});

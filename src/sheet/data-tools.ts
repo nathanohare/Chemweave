@@ -679,7 +679,10 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       if (r >= MAX_ROWS || c >= MAX_COLS) continue;
       // (a cell an array spilled into has no input but shows a value: not blank for Paste Values)
       const spilled = from?.input === undefined && block.shown?.[si]?.[sj] !== undefined;
-      const blank = !from?.input && !from?.structure && !from?.rich && !spilled;
+      // (a cell holding only a picture placed in it is not blank while the picture is pasted with it: see `asIs` below)
+      const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
+      const richGoes = !!from?.rich && !op && !block.foreign && block.from === s.wb && (o.what === 'all' || o.what === 'no-borders' || valuesOnly);
+      const blank = !from?.input && !from?.structure && !richGoes && !spilled;
       if (o.skipBlanks && blank) continue;
       const old = s.cell(r, c);
       if (o.what === 'notes') {
@@ -691,7 +694,6 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       // what goes in: a formula moved to its new cell, or what it showed when copied
       let input = from?.input;
       const shown = block.shown?.[si]?.[sj];
-      const valuesOnly = o.what === 'values' || o.what === 'values-numfmt';
       if (valuesOnly && input === undefined && shown !== undefined) input = shown;
       else if (input?.startsWith('=')) {
         if (valuesOnly && shown !== undefined) input = shown;

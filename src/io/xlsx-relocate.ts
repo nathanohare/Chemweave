@@ -95,12 +95,15 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   // the places just inside blocks' ends (listed last of these, in the room left: they only let a block whose end Excel
   // took out shrink, so they never push out the ends themselves; for a block with a relative end as well, moveFormula)
   const innerCols = new Set<number>(), innerRows = new Set<number>();
-  const refsOf = (formula: string, cell = false) => {
+  // a chemistry formula's single cells with a relative row, each with the formula's own row (listed last, both or neither,
+  // in the room left: moved as the grid lists them while the formula's own row is listed where it was found, moveFormula's
+  // `cells` and restoreSheet's `placed`)
+  const single: [number, number][] = [];
+  const refsOf = (formula: string, cellRow?: number) => {
     for (const r of formulaRefs(formula)) {
       if (!onSheet(r, sheet) || r.broken) continue;
       if (r.b && r.kind !== 'cols') for (const c of [r.a, r.b]) if (!c.absRow) rel.add(c.row);
-      // (and a chemistry formula's single cells with a relative row: moved as the grid lists them, moveFormula's `cells`)
-      if (cell && !r.b && r.kind !== 'cols' && !r.a.absRow) rel.add(r.a.row);
+      if (cellRow !== undefined && !r.b && r.kind !== 'cols' && !r.a.absRow) single.push([cellRow, r.a.row]);
       for (const c of [r.a, r.b]) {
         if (!c) continue;
         cols.add(c.col);
@@ -118,7 +121,7 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   }
   for (const m of ms.cells) {
     cols.add(m.c);
-    if (m.formula) refsOf(m.formula, true);
+    if (m.formula) refsOf(m.formula, m.r);
   }
   for (const c of ms.chemCols) cols.add(c);
   // (rules left out of Excel's copy for their chemistry: their ends, so they move with their cells;
@@ -182,6 +185,16 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   more(grid.rows, innerRows, false, false);
   more(grid.cols, ms.chemOffCols ?? [], true, false);
   more(grid.rows, ms.chemOffRows ?? [], false, false);
+  // (the single cells' pairs, from the top: a pair that doesn't fit ends them, as `more` does)
+  const have = new Set(grid.rows);
+  for (const pair of single.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    const add = [...new Set(pair)].filter((i) => !have.has(i));
+    const n = add.reduce((t, i) => t + areaLength(q, false, i), 0);
+    if (len + n > MAX_NAME_FORMULA) break;
+    len += n;
+    for (const i of add) { have.add(i); grid.rows.push(i); }
+  }
+  grid.rows.sort((a, b) => a - b);
   if (!grid.cols.length && !grid.rows.length) return null;
   return cross.length ? { ...grid, cross: cross.sort((a, b) => a - b) } : grid;
 }
@@ -285,7 +298,8 @@ export function readGridName(text: string | null | undefined, grid: Grid | undef
     if (m && m[1].toUpperCase() === m[2].toUpperCase()) now = isCol ? colNumber(m[1]) : Number(m[1]) - 1;
     // (only #REF! says Excel took the column or row out: an area that can't be read otherwise says nothing of where
     // it went, and is left out, as one the name doesn't list)
-    else if (!/#REF!/i.test(whole[i])) { moved = true; return; }
+    // (its area only, after the sheet's name, which may itself hold #REF! inside its quotes; or a bare #REF!)
+    else if (!/^#REF!$/i.test(whole[i].trim()) && !/#REF!/i.test(whole[i].trim().replace(/^(?:'(?:[^']|'')*'|[^'!]*)!/, ''))) { moved = true; return; }
     (isCol ? cols : rows).set(was, now);
     if (now !== was) moved = true;
   });
@@ -678,7 +692,10 @@ export function restoreSheet(
     } else if (x.formula) {
       // (its single cells as the grid lists them only while the cell is where the grid says: one a sort moved in Excel
       // takes its relative rows with it, as Excel's sort does)
-      const placed = m.row(x.r) === p.r && m.col(x.c) === p.c;
+      // (judged from the grid's name listing the formula's own row, never from a row guessed for it: Excel taking out a row
+      // above the formula moves the formula's cell but not a row the name doesn't list)
+      const own = m.rowListed ? m.rowListed(x.r) : m.row(x.r);
+      const placed = own !== undefined && own === p.r && m.col(x.c) === p.c;
       const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed);
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });

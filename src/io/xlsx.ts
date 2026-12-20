@@ -2829,11 +2829,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
             const w = saved.get(k);
             if (w === undefined || cell.input?.startsWith('=') || !sameWrote(raw.get(k) ?? null, w)) changed++;
           }
-          // (the cells are kept whenever the sheet as Excel saved it is made: for notes, pictures or shapes added there too, it says it holds them)
-          const e = excelOn.get(s)!;
-          e.cells = [...s.cells];
-          e.changed = changed;
+          excelOn.get(s)!.changed = changed;
         }
+        // (the cells are kept whenever the sheet as Excel saved it is made, in a file saved before the stand-in was listed
+        // too: for notes, pictures, shapes, charts or embedded objects added there, it holds the cells they go with or read)
+        excelOn.get(s)!.cells = [...s.cells];
         // (pictures and shapes added there too: the stand-in has none of its own)
         if (s.objects.length) { excelOn.get(s)!.objects = [...s.objects]; s.setObjects([]); }
         if (s.lastRow >= 0) s.clear({ r1: 0, c1: 0, r2: Math.max(0, s.lastRow), c2: Math.max(0, s.lastCol) }, 'all');
@@ -3056,7 +3056,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           ...(charts.length ? [`${charts.length} chart${charts.length > 1 ? 's' : ''} added`] : []),
           ...(ole.length ? [`${ole.length} embedded object${ole.length > 1 ? 's' : ''} added`] : []),
         ];
-        warnings.push(`The dashboard ${after.name} was changed in Excel (${what.join(', ')}). A dashboard holds no cells, pictures, notes, charts or embedded objects of its own, so the sheet as Excel saved it is on the sheet ${name}, next to it.`);
+        warnings.push(`The dashboard ${after.name} was changed in Excel (${what.join(', ')}). A dashboard holds no cells, pictures, notes, sheet charts or embedded objects of its own, so the sheet as Excel saved it is on the sheet ${name}, next to it.`);
       }
     });
   }
