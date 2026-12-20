@@ -124,6 +124,7 @@ describe('HRMS reports', () => {
     const sheet = (rows: string[]) => strToU8(`<worksheet><sheetData>${rows.map((v, i) => `<row r="${i + 1}">${cell(i + 1, 'A', v)}</row>`).join('')}</sheetData></worksheet>`);
     const xlsx = zipSync({ 'xl/worksheets/sheet1.xml': sheet(['m/z', '100.0754', '200.1612', '300.2471']), 'xl/worksheets/sheet2.xml': sheet(['m/z', '181.0497']) });
     const d = readXlsx(xlsx);
+    // (no source needed: made-up peak lists, the values only have to come back as they were written above)
     expect(d.mz).toContain(181.0497);
     expect(d.mz).toContain(100.0754);
   });
