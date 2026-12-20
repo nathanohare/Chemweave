@@ -219,6 +219,16 @@ export function pictureFrame(bg: Extract<Background, { kind: 'picture' }>, w: nu
   return { crop: bg.crop ?? none, offsets: bg.offsets ?? none };
 }
 
+/**
+ * A picture background with another Size (Format Background): a crop stays only while the picture is tiled or
+ * untiled as before, since a tiled picture's crop (kept from a file, not shown here) is no stretched picture's crop.
+ */
+export function withPictureFit(p: Extract<Background, { kind: 'picture' }>, fit: Extract<Background, { kind: 'picture' }>['fit']): Extract<Background, { kind: 'picture' }> {
+  if ((p.fit === 'tile') === (fit === 'tile')) return { ...p, fit };
+  const { crop: _crop, ...rest } = p;
+  return { ...rest, fit };
+}
+
 /** Where tiling starts on a w × h slide, for a tile tw × th. */
 export function tileOrigin(align: TileAlign, w: number, h: number, tw: number, th: number): { x: number; y: number } {
   const x = align.endsWith('l') ? 0 : align.endsWith('r') ? w - tw : (w - tw) / 2;

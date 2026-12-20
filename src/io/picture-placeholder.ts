@@ -87,8 +87,10 @@ export function isPlaceholderPng(png: Uint8Array): boolean {
   }
   if (!ihdr || ihdr.length < 13 || !idat.length) return false;
   const h = new DataView(ihdr.buffer, ihdr.byteOffset, 13);
-  // (one pixel, 8 bits a sample, not interlaced)
-  if (h.getUint32(0) !== 1 || h.getUint32(4) !== 1 || ihdr[8] !== 8 || ihdr[12] !== 0) return false;
+  // (one pixel, not interlaced, at a bit depth its colour type allows: ISO/IEC 15948, 11.2.2, Table 11.1)
+  const depth = ihdr[8], kind = ihdr[9];
+  const depths: Record<number, number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+  if (h.getUint32(0) !== 1 || h.getUint32(4) !== 1 || ihdr[12] !== 0 || !depths[kind]?.includes(depth)) return false;
   let raw: Uint8Array;
   try {
     const all = new Uint8Array(idat.reduce((n, d) => n + d.length, 0));
@@ -98,16 +100,24 @@ export function isPlaceholderPng(png: Uint8Array): boolean {
   } catch { return false; }
   // (one row of one pixel: its filter byte, then the pixel; with nothing left of it or above it, every filter leaves the pixel as it is)
   const px = raw.subarray(1);
-  const gray = (r: number, g: number, b: number, a = 255) => r === 0xee && g === 0xee && b === 0xee && a === 255;
-  switch (ihdr[9]) {
-    case 0: return px.length >= 1 && gray(px[0], px[0], px[0], trns && trns.length >= 2 && trns[1] === px[0] ? 0 : 255);
-    case 2: return px.length >= 3 && gray(px[0], px[1], px[2], trns && trns.length >= 6 && trns[1] === px[0] && trns[3] === px[1] && trns[5] === px[2] ? 0 : 255);
+  const samples = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[kind];
+  if (px.length < Math.ceil((samples * depth) / 8)) return false;
+  // (a sample: below 8 bits, the first byte's top bits; 16 bits, two bytes, the high one first: 7.1, 7.2)
+  const sample = (i: number) => (depth < 8 ? (px[0] >> (8 - depth)) & ((1 << depth) - 1) : depth === 16 ? (px[2 * i] << 8) | px[2 * i + 1] : px[i]);
+  const top = depth === 16 ? 0xffff : 255;
+  const max = (1 << depth) - 1;
+  // (a sample is #ee, or opaque, at its own bit depth: 0xee scaled to it, 13.12; #ee is 14 of 15 at 4 bits, 0xeeee at 16)
+  const isEe = (v: number, of = max) => v * 255 === 0xee * of;
+  const word = (b: Uint8Array, i: number) => (b[2 * i] << 8) | b[2 * i + 1];
+  switch (kind) {
+    case 0: return isEe(sample(0)) && !(trns && trns.length >= 2 && word(trns, 0) === sample(0));
+    case 2: return [0, 1, 2].every((i) => isEe(sample(i))) && !(trns && trns.length >= 6 && [0, 1, 2].every((i) => word(trns, i) === sample(i)));
     case 3: {
-      const i = px[0];
-      return px.length >= 1 && !!plte && plte.length >= 3 * i + 3 && gray(plte[3 * i], plte[3 * i + 1], plte[3 * i + 2], trns && i < trns.length ? trns[i] : 255);
+      const i = sample(0);
+      return !!plte && plte.length >= 3 * i + 3 && [0, 1, 2].every((c) => isEe(plte[3 * i + c], 255)) && (!trns || i >= trns.length || trns[i] === 255);
     }
-    case 4: return px.length >= 2 && gray(px[0], px[0], px[0], px[1]);
-    case 6: return px.length >= 4 && gray(px[0], px[1], px[2], px[3]);
+    case 4: return isEe(sample(0)) && sample(1) === top;
+    case 6: return [0, 1, 2].every((i) => isEe(sample(i))) && sample(3) === top;
     default: return false;
   }
 }

@@ -25,7 +25,8 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes } from './ooxml';
+import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
+import { PartRefused } from './xml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
@@ -310,14 +311,9 @@ export function unwrapAlt(list: Element[], depth = 0): Element[] {
   return out;
 }
 
-/**
- * A run's text (its a:t) as PowerPoint shows it: a line break written as _x000B_ (a vertical tab, which XML can't
- * hold, in the _xHHHH_ escape Office uses for such characters, ECMA-376 Part 1, 22.9.2.19 ST_Xstring) is a line
- * break, and _x005F_ before an escape is a typed underscore ("_x005F_x000B_" is the text "_x000B_").
- */
+/** A run's text (its a:t) as PowerPoint shows it (runTextOf). */
 function runText(r: Element | null): string {
-  const t = kid(r, 't')?.textContent ?? '';
-  return t.includes('_x') ? t.replace(/_x005F_(?=x[0-9A-Fa-f]{4}_)|_x000[Bb]_/g, (m) => (m === '_x005F_' ? '_' : '\n')) : t;
+  return runTextOf(kid(r, 't')?.textContent ?? '');
 }
 
 /**
@@ -1256,10 +1252,13 @@ class Reader {
    */
   private slideOrWhatWasRead(path: string): PptxSlide {
     const doc = new Doc();
+    // (what the slide adds to the ChemDraw objects and structure pictures kept, taken back if it fails)
+    const oleBefore = new Set(this.oleKept.keys());
+    const picBefore = new Map(this.picKept), ambiguousBefore = new Set(this.picAmbiguous);
     try {
       return this.slide(path, doc);
     } catch (e) {
-      if (!(e instanceof Error) || e.constructor === Error || e instanceof PackageError) throw e;
+      if (!(e instanceof Error) || e instanceof PartRefused || e instanceof PackageError) throw e;
       // (what reading one slide sets for the time being, back as it is between slides)
       this.clrMap = { ...this.masterClrMap };
       this.spidTargets = null;
@@ -1270,12 +1269,60 @@ class Reader {
       this.zoomBack = null;
       this.zoomSummary = false;
       this.picPending.splice(0);
-      this.warnings.add(`Part of slide ${this.slideAt + 1} could not be read; the rest of it came in.`);
+      for (const id of [...this.oleKept.keys()]) if (!oleBefore.has(id)) this.oleKept.delete(id);
+      this.picKept = picBefore;
+      this.picAmbiguous = ambiguousBefore;
+      // its layout, background, Hide Slide and transition, each read on its own, so one that can't be read costs only itself
+      const lost: string[] = [];
+      const tryRead = <T>(what: string | null, read: () => T): T | undefined => {
+        try { return read(); } catch { if (what) lost.push(what); return undefined; }
+      };
+      const s = tryRead(null, () => this.part(path));
+      const layout = tryRead(null, () => this.part(this.r.relOfType(path, REL.slideLayout))) ?? null;
+      const root = s?.doc.documentElement;
+      const tags = tryRead(null, () => (s ? this.tagsOf(path, kid(root!, 'cSld')) : {})) ?? {};
+      const blank: LayoutId = hasLayout(this.masterOut, 'blank') ? 'blank' : 'title-content';
+      const id = tryRead('layout', () => (tags[TAG.layout] as LayoutId | undefined) ?? this.artLayout(layout, this.layoutId(layout, doc)));
+      const lay: LayoutId = !id ? blank : hasLayout(this.masterOut, id) ? id : 'title-content';
+      const shows = s ? tryRead('background', () => this.slideShows(s, layout, lay)) ?? {} : {};
+      this.clrMap = { ...this.masterClrMap };
+      const flags = root ? this.slideFlags(root) : {};
+      const transition = root ? tryRead('transition', () => readTransition(root, (w) => this.warnings.add(w))) : undefined;
+      // (a slide saved here: its things given back the ids they were saved with, when that can be done)
+      const ours = tags[TAG.layout] !== undefined;
+      const back = ours ? tryRead(null, () => savedIdsBack(doc, this.savedIds)) ?? null : null;
+      const contents = (back && tryRead(null, () => followIds(doc.contents(), back))) || doc.contents();
+      this.warnings.add(`Part of slide ${this.slideAt + 1} could not be read; the rest of it came in${lost.length ? `, but not its ${lost.length > 1 ? `${lost.slice(0, -1).join(', ')} or ${lost[lost.length - 1]}` : lost[0]}` : ''}.`);
       // (and its notes, when they can be read)
       let notes: ReturnType<Reader['notes']> = { notes: '' };
       try { notes = this.notes(path); } catch { /* none */ }
-      return { layout: hasLayout(this.masterOut, 'blank') ? 'blank' : 'title-content', contents: doc.contents(), ...notes };
+      return {
+        layout: lay, contents, ...notes, ...shows, ...flags,
+        ...(transition && (transition.kind !== 'none' || transition.advanceAfter) ? { transition } : {}),
+      };
     }
+  }
+
+  /** What a slide shows behind its things: its background where it differs from its layout's in our master. */
+  private slideShows(s: Part, layout: Part | null, lay: LayoutId): { background?: Background } {
+    // the background PowerPoint shows (the slide's, else its layout's, else the master's): the slide's own when ours would differ
+    // (its theme colors through the slide's color map, as the rest of the slide: clrMapOvr; coordinators #234)
+    // (a master's background shown through a slide's or layout's own map is the slide's own: a dark variant)
+    // (and a second master's background is the slide's own: the deck's master is the first's)
+    const ovr = !!(this.overrideOf(s) || (layout && this.overrideOf(layout)));
+    const mp = layout ? this.r.relOfType(layout.path, REL.slideMaster) : null;
+    const masterPart = (ovr || (mp && mp !== this.master.path)) ? this.part(mp) : null;
+    const shown = this.withMap(this.slideMap(s, layout), () => this.background(s) ?? (layout ? this.background(layout) : null) ?? (masterPart ? this.background(masterPart) : null)) ?? slideBackground(this.masterOut, lay);
+    const background = sameBackground(shown, slideBackground(this.masterOut, lay)) ? undefined : shown;
+    return background ? { background } : {};
+  }
+
+  /** A slide's Hide Background Graphics and Hide Slide. */
+  private slideFlags(root: Element): { hideGraphics?: boolean; hidden?: boolean } {
+    const hideGraphics = /^(0|false)$/.test(root.getAttribute('showMasterSp') ?? '');
+    // Hide Slide: PowerPoint's show="0"
+    const hidden = /^(0|false)$/.test(root.getAttribute('show') ?? '');
+    return { ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}) };
   }
 
   private slide(path: string, doc: Doc): PptxSlide {
@@ -1356,18 +1403,7 @@ class Reader {
     this.spidTargets = null;
     const comments = this.comments(path);
     const lay: LayoutId = hasLayout(this.masterOut, id) ? id : 'title-content';
-    // the background PowerPoint shows (the slide's, else its layout's, else the master's): the slide's own when ours would differ
-    // (its theme colors through the slide's color map, as the rest of the slide: clrMapOvr; coordinators #234)
-    // (a master's background shown through a slide's or layout's own map is the slide's own: a dark variant)
-    // (and a second master's background is the slide's own: the deck's master is the first's)
-    const ovr = !!(this.overrideOf(s) || (layout && this.overrideOf(layout)));
-    const mp = layout ? this.r.relOfType(layout.path, REL.slideMaster) : null;
-    const masterPart = (ovr || (mp && mp !== this.master.path)) ? this.part(mp) : null;
-    const shown = this.withMap(this.slideMap(s, layout), () => this.background(s) ?? (layout ? this.background(layout) : null) ?? (masterPart ? this.background(masterPart) : null)) ?? slideBackground(this.masterOut, lay);
-    const background = sameBackground(shown, slideBackground(this.masterOut, lay)) ? undefined : shown;
-    const hideGraphics = /^(0|false)$/.test(root.getAttribute('showMasterSp') ?? '');
-    // Hide Slide: PowerPoint's show="0"
-    const hidden = /^(0|false)$/.test(root.getAttribute('show') ?? '');
+    const { background, hideGraphics, hidden } = { ...this.slideShows(s, layout, lay), ...this.slideFlags(root) };
     // the slide number, footer and date it shows, where they differ from what the master says
     const has = (t: string) => kids(s.tree, 'sp').some((sp) => phOf(sp)?.type === t);
     const m = this.masterOut;

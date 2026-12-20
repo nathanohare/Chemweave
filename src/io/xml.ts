@@ -242,8 +242,11 @@ export function xmlPart(bytes: Uint8Array | undefined, name = 'A part of this fi
  */
 export const MAX_PART_NESTING = 5000;
 
+/** A part a reader refuses with a reason of its own (nested too deep, not readable XML): the file is refused, never read in part. */
+export class PartRefused extends Error {}
+
 /** The error for a part nested deeper than MAX_PART_NESTING. */
-export const partTooDeep = (name: string) => new Error(`${name} cannot be read: it has parts nested more than ${MAX_PART_NESTING.toLocaleString('en-US')} levels deep.`);
+export const partTooDeep = (name: string) => new PartRefused(`${name} cannot be read: it has parts nested more than ${MAX_PART_NESTING.toLocaleString('en-US')} levels deep.`);
 
 /**
  * Whether XML text has elements nested more than `max` levels deep, found in one pass over the text

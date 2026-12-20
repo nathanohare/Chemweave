@@ -15,6 +15,9 @@ import { Deck } from '../src/deck/deck';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, inChosen, unwrapAlt } from '../src/io/pptx-read';
 import { bgXml } from '../src/io/pptx-background';
+import { formatBackground } from '../src/ui/background-dialog';
+import type { Background } from '../src/deck/background';
+import { readModernComments } from '../src/io/pptx-comments';
 import { isPlaceholderPng, placeholderPng } from '../src/io/picture-placeholder';
 import { Package, NS, REL, kids } from '../src/io/ooxml';
 import { crc32 } from '../src/render/emf-read';
@@ -82,11 +85,13 @@ async function saved(make: (d: Doc) => void, extra: Partial<PptxOptions> = {}): 
 describe('PowerPoint writer ▸ a shape pattern with no fill of ours', () => {
   const patterned = (pattern: string) => saved((d) => { d.addShape({ kind: 'geo', geo: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, color: '#000000', filled: true, fillColor: '#ff0000', pattern: pattern as Pattern } as Omit<Shape, 'id'>); });
 
-  it('writes a PowerPoint preset kept from a file by its own name, and never prst="undefined"', async () => {
-    // (dkDnDiag is one of PowerPoint's preset patterns: ECMA-376 Part 1, ST_PresetPatternVal)
+  it('writes ours as PowerPoint\'s nearest, and a PowerPoint preset it doesn\'t show as the plain fill it shows, never prst="undefined"', async () => {
+    // (wdUpDiag and dkDnDiag are PowerPoint preset patterns: ECMA-376 Part 1, 20.1.10.51 ST_PresetPatternVal)
+    expect(strFromU8((await patterned('hatch'))['ppt/slides/slide1.xml'])).toContain('<a:pattFill prst="wdUpDiag">');
     const xml = strFromU8((await patterned('dkDnDiag'))['ppt/slides/slide1.xml']);
-    expect(xml).toContain('<a:pattFill prst="dkDnDiag">');
+    expect(xml).not.toContain('pattFill');
     expect(xml).not.toContain('undefined');
+    expect(xml).toContain('<a:srgbClr val="FF0000"');
   });
 
   it('writes a word that is no pattern at all as the plain fill', async () => {
@@ -106,6 +111,34 @@ describe('PowerPoint reader ▸ a line break written as _x000B_ inside a run', (
     // (three lines: the second a line of the first paragraph, as an a:br makes one: ECMA-376 Part 1, 21.1.2.2.1)
     expect(cap.paras?.[1]?.soft).toBe(true);
     expect(cap.paras?.[2]?.soft).toBeFalsy();
+  });
+});
+
+describe('PowerPoint writer ▸ typed text that looks like an _xHHHH_ escape', () => {
+  it('saves it so it opens again as typed', async () => {
+    const typed = ['Typed _x000B_ here', 'and _x005F_x000B_ too', 'a_x0041_b, _x005f_x000b_ and snake_case'];
+    const files = await saved((d) => { typed.forEach((t, i) => d.addCaption({ x: 100, y: 100 + 60 * i, runs: [{ text: t }], justify: 'left' })); });
+    const xml = strFromU8(files['ppt/slides/slide1.xml']);
+    // (an underscore before an escape is written _x005F_, as Office writes it: ECMA-376 Part 1, 22.9.2.19 ST_Xstring)
+    expect(xml).toContain('Typed _x005F_x000B_ here');
+    const back = [...readPptx(zipSync(files)).slides[0].contents.captions.values()].map((c) => c.runs.map((r) => r.text).join('')).sort();
+    expect(back).toEqual([...typed].sort());
+  });
+
+  it('reads _x005f_ in lower case as the typed underscore too', () => {
+    const got = readPptx(powerPointDeck(textBox(`<a:p>${run('Lower _x005f_x000B_ case_x000b_next')}</a:p>`)));
+    expect([...got.slides[0].contents.captions.values()][0].runs.map((r) => r.text).join('')).toBe('Lower _x000B_ case\nnext');
+  });
+});
+
+describe('PowerPoint reader ▸ a comment\'s line break written as _x000B_', () => {
+  it('reads it as a line break, and _x005F_x000B_ as the typed text', () => {
+    // (a PowerPoint 365 comment's text is a:r runs too: p188:cm, p188:txBody, a:p, a:r, a:t)
+    const cm = '<p188:cmLst xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
+      '<p188:cm id="{1}" authorId="{A}" created="2026-10-14T16:00:00.000"><p188:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US"/><a:t>See_x000B_below, _x005F_x000B_</a:t></a:r><a:r><a:rPr lang="en-US" b="1"/><a:t>3a</a:t></a:r></a:p></p188:txBody></p188:cm></p188:cmLst>';
+    const note = readModernComments(new DOMParser().parseFromString(cm, 'application/xml'), new Map([['{A}', 'Researcher']]))[0];
+    expect(note.text).toBe('See\nbelow, _x000B_3a');
+    expect(note.runs?.map((r) => r.text).join('')).toBe(note.text);
   });
 });
 
@@ -140,8 +173,8 @@ describe('PowerPoint reader ▸ mc:AlternateContent nested past the levels read'
   });
 });
 
-/** A one-pixel PNG of the given colour type and pixel bytes (ISO/IEC 15948, 11.2.2 IHDR), with a palette when given. */
-function onePixel(colourType: number, pixel: number[], plte?: number[]): Uint8Array {
+/** A one-pixel PNG of the given colour type, pixel bytes and bit depth (ISO/IEC 15948, 11.2.2 IHDR), with a palette when given. */
+function onePixel(colourType: number, pixel: number[], plte?: number[], depth = 8): Uint8Array {
   const chunk = (type: string, data: Uint8Array) => {
     const out = new Uint8Array(12 + data.length);
     const v = new DataView(out.buffer);
@@ -154,7 +187,7 @@ function onePixel(colourType: number, pixel: number[], plte?: number[]): Uint8Ar
   const ihdr = new Uint8Array(13);
   new DataView(ihdr.buffer).setUint32(0, 1);
   new DataView(ihdr.buffer).setUint32(4, 1);
-  ihdr[8] = 8;
+  ihdr[8] = depth;
   ihdr[9] = colourType;
   const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), ...(plte ? [chunk('PLTE', new Uint8Array(plte))] : []), chunk('IDAT', zlibSync(new Uint8Array([1, ...pixel]))), chunk('IEND', new Uint8Array(0))];
   const png = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -173,6 +206,31 @@ describe('PowerPoint reader ▸ the gray stand-in written again by another progr
     expect(isPlaceholderPng(onePixel(2, [0xee, 0xee, 0xed]))).toBe(false);
     expect(isPlaceholderPng(onePixel(6, [0xee, 0xee, 0xee, 0]))).toBe(false);
     expect(isPlaceholderPng(PNG)).toBe(false);
+  });
+
+  it('is known at bit depths other than 8 too', () => {
+    // (ISO/IEC 15948, 11.2.2 Table 11.1: gray at 1, 2, 4, 8 or 16 bits, a palette index at 1, 2, 4 or 8, the rest at 8 or 16;
+    // a sample below 8 bits is in the top bits of its byte, one of 16 bits high byte first, 7.2; scaled to 8 bits as 13.12 says)
+    // gray at 4 bits: 14 of 15 is 238, #ee; at 16 bits, 0xeeee
+    expect(isPlaceholderPng(onePixel(0, [14 << 4], undefined, 4))).toBe(true);
+    expect(isPlaceholderPng(onePixel(0, [13 << 4], undefined, 4))).toBe(false);
+    expect(isPlaceholderPng(onePixel(0, [0xee, 0xee], undefined, 16))).toBe(true);
+    expect(isPlaceholderPng(onePixel(0, [0xee, 0xef], undefined, 16))).toBe(false);
+    // (at 1 and 2 bits no gray is #ee)
+    expect(isPlaceholderPng(onePixel(0, [0x80], undefined, 1))).toBe(false);
+    expect(isPlaceholderPng(onePixel(0, [0xc0], undefined, 2))).toBe(false);
+    // a palette index at 1, 2 and 4 bits: entry 1, 2 and 1 is the light gray
+    expect(isPlaceholderPng(onePixel(3, [0x80], [0, 0, 0, 0xee, 0xee, 0xee], 1))).toBe(true);
+    expect(isPlaceholderPng(onePixel(3, [0x80], [0, 0, 0, 0, 0, 0, 0xee, 0xee, 0xee], 2))).toBe(true);
+    expect(isPlaceholderPng(onePixel(3, [0x10], [0, 0, 0, 0xee, 0xee, 0xee], 4))).toBe(true);
+    expect(isPlaceholderPng(onePixel(3, [0x00], [0, 0, 0, 0xee, 0xee, 0xee], 4))).toBe(false);
+    // RGB, gray with alpha, and RGBA at 16 bits
+    expect(isPlaceholderPng(onePixel(2, [0xee, 0xee, 0xee, 0xee, 0xee, 0xee], undefined, 16))).toBe(true);
+    expect(isPlaceholderPng(onePixel(4, [0xee, 0xee, 0xff, 0xff], undefined, 16))).toBe(true);
+    expect(isPlaceholderPng(onePixel(6, [0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xff, 0xff], undefined, 16))).toBe(true);
+    expect(isPlaceholderPng(onePixel(6, [0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xff, 0xfe], undefined, 16))).toBe(false);
+    // (a depth its colour type can't have)
+    expect(isPlaceholderPng(onePixel(2, [0xe0], undefined, 4))).toBe(false);
   });
 
   it('is not kept as the structure\'s picture when PowerPoint has written it again', async () => {
@@ -229,6 +287,37 @@ describe('PowerPoint background ▸ a tiled picture that is cropped', () => {
     expect(xml).toContain('<a:srcRect l="10000" t="20000" r="5000" b="0"/>');
     expect(xml).toContain('<a:tile ');
   });
+
+  it('drops the crop when Format Background changes its Size to or from Tile, and keeps it otherwise', () => {
+    const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+    dlg.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    dlg.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+    HTMLCanvasElement.prototype.getContext = (() => null) as never;
+    const crop = { l: 0.1, t: 0.2, r: 0.05, b: 0 };
+    const tile = { sx: 1, sy: 1, tx: 0, ty: 0, align: 'tl' as const, mirror: 'none' as const };
+    const sizes = (fit: 'tile' | 'stretch', to: string[]) => {
+      const shown: Background[] = [];
+      void formatBackground({
+        current: { kind: 'picture', src: 'data:image/png;base64,', px: { w: 40, h: 30 }, fit, crop, ...(fit === 'tile' ? { tile } : {}) },
+        own: true, hideGraphics: false, count: 1, textColour: '#000000', aspect: 16 / 9, pickPicture: async () => null,
+        preview: (_c, _w, _h, bg) => { shown.push(bg); },
+      });
+      const d = document.querySelector<HTMLDialogElement>('dialog.bg-dialog')!;
+      for (const v of to) {
+        const size = [...d.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'tile'))!;
+        size.value = v;
+        size.dispatchEvent(new Event('change'));
+      }
+      const last = shown[shown.length - 1];
+      d.remove();
+      return last.kind === 'picture' ? last.crop : 'not a picture';
+    };
+    expect(sizes('tile', ['stretch'])).toBeUndefined();
+    expect(sizes('tile', ['fill', 'tile'])).toBeUndefined();
+    expect(sizes('stretch', ['tile'])).toBeUndefined();
+    // (from Stretch to Fill and back the crop is still the picture's own)
+    expect(sizes('stretch', ['fill', 'stretch'])).toEqual(crop);
+  });
 });
 
 describe('PowerPoint writer ▸ a ChemDraw object hidden part by part, then as a whole', () => {
@@ -246,6 +335,38 @@ describe('PowerPoint writer ▸ a ChemDraw object hidden part by part, then as a
     const cap = [...readPptx(zipSync(files)).slides[0].contents.captions.values()].find((c) => c.runs.some((r) => r.text === 'inside'));
     expect(cap?.ole?.hidden).toBe(true);
     expect(cap?.hidden).toBe(true);
+  });
+  it('gives its twin shown with the part hidden on its own a picture of its own, whichever comes first', async () => {
+    // (two slides, each with the same object holding one hidden text; the first or the second also hidden as a whole:
+    // that one's picture is drawn with the text shown, the other's without it)
+    const PROG = 'ChemDraw.Document.6.0';
+    for (const wholeFirst of [true, false]) {
+      const drawnFor: string[] = [];
+      const o: PptxOptions = {
+        ...opts, chemdrawObjects: true,
+        async picture(d) {
+          const shown = [...d.captions.values()].some((c) => !c.hidden) ? 'SHOWN' : 'NONE';
+          drawnFor.push(shown);
+          return { png: PNG, svg: `<svg xmlns="http://www.w3.org/2000/svg"><desc>${shown}</desc><path d="M0 0"/></svg>`, box: { x1: 190, y1: 190, x2: 260, y2: 210 } };
+        },
+      };
+      const slideDoc = (whole: boolean) => {
+        const x = new Doc();
+        x.bulk(() => { x.addCaption({ x: 200, y: 200, runs: [{ text: 'inside' }], justify: 'left', ole: whole ? { id: 1, prog: PROG, hidden: true } : { id: 1, prog: PROG }, hidden: true }); });
+        return x;
+      };
+      const host = new Doc();
+      const deck = Deck.blank(host);
+      const wholes = [wholeFirst, !wholeFirst];
+      const files = unzipSync(await writePptx({ size: deck.size, master: deck.master, slides: wholes.map((w, i) => ({ id: i + 1, layout: 'blank', doc: slideDoc(w), notes: '' })) }, o));
+      const shownIn = (n: number) => {
+        const rels = strFromU8(files[`ppt/slides/_rels/slide${n}.xml.rels`]);
+        return [...rels.matchAll(/Target="\.\.\/([^"]+\.svg)"/g)].map((m) => strFromU8(files[`ppt/${m[1]}`]).match(/<desc>(\w+)/)?.[1]);
+      };
+      expect(drawnFor.sort()).toEqual(['NONE', 'SHOWN']);
+      expect(shownIn(wholeFirst ? 1 : 2)).toEqual(['SHOWN']);
+      expect(shownIn(wholeFirst ? 2 : 1)).toEqual(['NONE']);
+    }
   });
 });
 

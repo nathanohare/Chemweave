@@ -3,7 +3,7 @@
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
-import { withoutDoctype, nestedDeeperThan, MAX_PART_NESTING, partTooDeep } from './xml';
+import { withoutDoctype, nestedDeeperThan, MAX_PART_NESTING, partTooDeep, PartRefused } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 
 /** Points to English Metric Units, Office's measure (12,700 to the point). */
@@ -73,6 +73,21 @@ export function xml(s: string): string {
   return s
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * A DrawingML run's text (its a:t) as PowerPoint shows it: a line break written as _x000B_ (a vertical tab, which
+ * XML can't hold, in the _xHHHH_ escape Office uses for such characters, ECMA-376 Part 1, 22.9.2.19 ST_Xstring) is
+ * a line break, and _x005F_ before an escape is a typed underscore ("_x005F_x000B_" is the text "_x000B_"). Only
+ * these two are decoded: what else PowerPoint decodes in a:t isn't known here.
+ */
+export function runTextOf(t: string): string {
+  return t.includes('_x') ? t.replace(/_x005[Ff]_(?=x[0-9A-Fa-f]{4}_)|_x000[Bb]_/g, (m) => (m.toLowerCase() === '_x005f_' ? '_' : '\n')) : t;
+}
+
+/** A run's text for its a:t: as xml(), with an underscore before x and four hex digits and an underscore written _x005F_, so runTextOf gives the text back. */
+export function runTextXml(s: string): string {
+  return xml(s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_'));
 }
 
 /** Escape text for an XML attribute: as xml(), with tabs and line breaks kept (a parser turns bare ones into spaces). */
@@ -503,7 +518,7 @@ export class PackageReader {
     // (a part nested very deep is refused before it is parsed: MAX_PART_NESTING)
     if (nestedDeeperThan(text, MAX_PART_NESTING)) throw partTooDeep(path);
     const doc = new DOMParser().parseFromString(text, 'application/xml');
-    if (doc.getElementsByTagName('parsererror').length) throw new Error(`${path} is not readable XML`);
+    if (doc.getElementsByTagName('parsererror').length) throw new PartRefused(`${path} is not readable XML`);
     return doc;
   }
 

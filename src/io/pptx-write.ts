@@ -35,7 +35,7 @@ import { chemdrawProg, chemdrawInObject, chemdrawObject, chemdrawObjectName, emb
 import { extractDrawing } from './clipboard';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
-import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes } from './ooxml';
+import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, MediaFiles, structureAltText, bytesHash, sameBytes, runTextXml } from './ooxml';
 import { SLIDE_SIZE_TYPES, hasItems } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
@@ -58,7 +58,7 @@ import {
   Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
-import { isPatternId, sameBackground, type Background } from '../deck/background';
+import { sameBackground, type Background } from '../deck/background';
 import type { ArtIds, MasterPrint } from './pptx-read';
 import { bgXml, shapeIdsInXml, slideSettingsPrint, type BlipIds } from './pptx-background';
 import { addChart, keptCopy, C_NS } from './office-chart';
@@ -501,8 +501,8 @@ function runXml(r: TextRun, explicit: { size: number; font: string } | null, hli
     const highlight = r.highlight ? `<a:highlight><a:srgbClr val="${hex6(r.highlight)}"/></a:highlight>` : '';
     const rPr = `<a:rPr ${attrs.join(' ')}${kept?.a ?? ''}>${ln}${fill}${shadow}${highlight}${now.ul}${latin}${click && now.plainLink ? click : ownColour(click, color)}${kept?.end ?? ''}</a:rPr>`;
     // a slide number or date: PowerPoint's field, which it fills in
-    if (r.field && /^(slidenum|datetime\d*)$/.test(r.field)) return `<a:fld id="${fieldId()}" type="${r.field}">${rPr}<a:t>${xml(p.text)}</a:t></a:fld>`;
-    return `<a:r>${rPr}<a:t>${xml(p.text)}</a:t></a:r>`;
+    if (r.field && /^(slidenum|datetime\d*)$/.test(r.field)) return `<a:fld id="${fieldId()}" type="${r.field}">${rPr}<a:t>${runTextXml(p.text)}</a:t></a:fld>`;
+    return `<a:r>${rPr}<a:t>${runTextXml(p.text)}</a:t></a:r>`;
   }).join('');
 }
 
@@ -1476,7 +1476,10 @@ class Writer {
     // (from a copy that keeps each part's own Hide: `part` shows every part of an object hidden part by part, for its picture)
     const hideTaken = [...part.captions.values()].some((c) => !c.hidden && d.captions.get(c.id)?.hidden) || [...part.shapes.values()].some((x) => !x.hidden && d.shapes.get(x.id)?.hidden);
     const cdxml = writeCdxml(hideTaken ? withOwnHides(part, d) : part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
-    const key = moving.length || cdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${cdxml}`);
+    // (keyed on what the picture is drawn from: an object hidden as a whole is drawn with its parts shown, and its twin
+    // shown with a part hidden on its own must not take that picture)
+    const drawnCdxml = hideTaken ? writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
+    const key = moving.length || drawnCdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${drawnCdxml}`);
     let pic = kept ?? await this.drawnOnce(key, bare, prog ? { emf: true } : undefined);
     if (!pic) {
       // (a structure's picture that can't be made, or that the option gives nothing for though the structure has parts: the drawing is still saved, with its CDXML, under a light gray stand-in, so it stays on its slide and opens again here)
@@ -2280,7 +2283,7 @@ class Writer {
       const pPr = p.bullet ? '<a:pPr marL="171450" indent="-171450"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>' : '';
       const runs = p.runs.map((r) => {
         const look = `${r.bold ? ' b="1"' : ''}${r.italic ? ' i="1"' : ''}${r.underline ? ' u="sng"' : ''}${r.strike ? ' strike="sngStrike"' : ''}`;
-        return `<a:r><a:rPr ${lang}${look} dirty="0"/><a:t>${xml(r.text)}</a:t></a:r>`;
+        return `<a:r><a:rPr ${lang}${look} dirty="0"/><a:t>${runTextXml(r.text)}</a:t></a:r>`;
       }).join('');
       return `<a:p>${pPr}${runs || `<a:endParaRPr ${lang} dirty="0"/>`}</a:p>`;
     }).join('');
@@ -2525,14 +2528,6 @@ function picXml(id: number, name: string, blipId: string, svgId: string | null, 
     `<p:spPr>${xfrm(box, rotAttr(more.rot) + flipAttrs(more))}${pictureLookXml(look, fx)}</p:spPr></p:pic>`;
 }
 
-/**
- * A drawing's own copy (extractDrawing's) with its ChemDraw objects' hidden marks taken off, so the
- * picture of an object hidden in PowerPoint's Selection Pane is drawn whole (the slide view leaves it
- * out); the object's frame is what is hidden. An object every part of which has a Hide of its own as
- * well (a text-only object hidden part by part before it was hidden as a whole) is drawn with them
- * shown, so it still has a picture and is saved; in one with anything else, a part's own Hide stays.
- * (withOwnHides gives the copy the CDXML tag and ChemDraw object are made from, each part's own Hide put back.)
- */
 /** A copy of shownOle's drawing with each text's and shape's own Hide as it is in `src` (the slide), for the CDXML tag and ChemDraw object. */
 function withOwnHides(part: Doc, src: Doc): Doc {
   const out = new Doc();
@@ -2547,6 +2542,14 @@ function withOwnHides(part: Doc, src: Doc): Doc {
   return out;
 }
 
+/**
+ * A drawing's own copy (extractDrawing's) with its ChemDraw objects' hidden marks taken off, so the
+ * picture of an object hidden in PowerPoint's Selection Pane is drawn whole (the slide view leaves it
+ * out); the object's frame is what is hidden. An object every part of which has a Hide of its own as
+ * well (a text-only object hidden part by part before it was hidden as a whole) is drawn with them
+ * shown, so it still has a picture and is saved; in one with anything else, a part's own Hide stays.
+ * (withOwnHides gives the copy the CDXML tag and ChemDraw object are made from, each part's own Hide put back.)
+ */
 function shownOle(d: Doc): Doc {
   type Part = { ole?: OleMark; hidden?: boolean };
   const parts: Part[] = [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()];
@@ -2617,9 +2620,9 @@ const PPT_PATTERN: Record<Pattern, string> = {
  * over a gradient, so a pattern goes over the gradient's first colour.
  */
 function patternOrGradient(s: Shape, fc: string, alpha: string, clr: ColourXml = srgbXml): string | null {
-  // (ours by PowerPoint's nearest; a PowerPoint preset kept as it was read, as a Format Favorite carries one, by its own
-  // name, ECMA-376 ST_PresetPatternVal; any other word is no pattern, never prst="undefined")
-  const prst = !s.pattern ? null : Object.hasOwn(PPT_PATTERN, s.pattern) ? PPT_PATTERN[s.pattern] : isPatternId(s.pattern) ? s.pattern : null;
+  // (ours by PowerPoint's nearest; any other word, a PowerPoint preset's name too, is shown here as no pattern (patternAngles),
+  // so it is saved as the plain fill, never as prst="undefined")
+  const prst = s.pattern && Object.hasOwn(PPT_PATTERN, s.pattern) ? PPT_PATTERN[s.pattern] : null;
   if (prst) {
     const fg = hex6(patternInk(s));
     const pc = patternClear(s);
@@ -2684,7 +2687,7 @@ function phShape(id: number, name: string, ph: string, f: { x: number; y: number
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr>` +
     `<p:spPr>${xfrm({ x1: f.x, y1: f.y, x2: f.x + f.w, y2: f.y + f.h })}${ph.includes('type="title"') || ph.includes('type="body"') ? '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' : ''}</p:spPr>` +
     `<p:txBody><a:bodyPr vert="horz" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" ${bodyAttrs}><a:noAutofit/></a:bodyPr><a:lstStyle>${lst}</a:lstStyle>` +
-    `<a:p><a:r><a:rPr ${lang}/><a:t>${xml(prompt)}</a:t></a:r><a:endParaRPr ${lang}/></a:p></p:txBody></p:sp>`;
+    `<a:p><a:r><a:rPr ${lang}/><a:t>${runTextXml(prompt)}</a:t></a:r><a:endParaRPr ${lang}/></a:p></p:txBody></p:sp>`;
 }
 
 /**
@@ -2698,7 +2701,7 @@ function refLinesShape(id: number, name: string, p: PlacedRefs, ink: string, tag
   const algn = p.align === 'right' ? 'r' : p.align === 'center' ? 'ctr' : 'l';
   const colour = `<a:solidFill><a:srgbClr val="${hex6(p.color ?? ink)}"/></a:solidFill>`;
   const run = (text: string, italic?: boolean, bold?: boolean) =>
-    `<a:r><a:rPr ${lang} sz="${Math.round(p.size * 100)}"${italic ? ' i="1"' : ''}${bold ? ' b="1"' : ''} dirty="0">${colour}<a:latin typeface="+mn-lt"/></a:rPr><a:t>${xml(text)}</a:t></a:r>`;
+    `<a:r><a:rPr ${lang} sz="${Math.round(p.size * 100)}"${italic ? ' i="1"' : ''}${bold ? ' b="1"' : ''} dirty="0">${colour}<a:latin typeface="+mn-lt"/></a:rPr><a:t>${runTextXml(text)}</a:t></a:r>`;
   // a paragraph for each reference: its lines as laid out here, joined again for PowerPoint to wrap
   const paras: string[] = [];
   let cur: string[] = [];
@@ -2722,9 +2725,9 @@ function footerShape(id: number, name: string, ph: string, r: Rect, m: Master, t
   const isNum = ph.includes('sldNum'), isDate = ph.includes('type="dt"');
   // today's date as a field PowerPoint keeps up to date, in the form picked; a fixed date as text
   const run = isNum
-    ? `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr ${lang}/><a:t>${xml(text || '‹#›')}</a:t></a:fld>`
-    : isDate && !m.dateFixed?.trim() ? `<a:fld id="{3E1A4C2B-7D9F-4B8E-9C61-2F0A5D7E8B13}" type="${safeDateFormat(m.dateFormat)}"><a:rPr ${lang}/><a:t>${xml(text)}</a:t></a:fld>`
-      : text ? `<a:r><a:rPr ${lang}/><a:t>${xml(text)}</a:t></a:r>` : '';
+    ? `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr ${lang}/><a:t>${runTextXml(text || '‹#›')}</a:t></a:fld>`
+    : isDate && !m.dateFixed?.trim() ? `<a:fld id="{3E1A4C2B-7D9F-4B8E-9C61-2F0A5D7E8B13}" type="${safeDateFormat(m.dateFormat)}"><a:rPr ${lang}/><a:t>${runTextXml(text)}</a:t></a:fld>`
+      : text ? `<a:r><a:rPr ${lang}/><a:t>${runTextXml(text)}</a:t></a:r>` : '';
   const algn = isNum ? 'r' : isDate ? 'l' : 'ctr';
   const lst = onSlide ? '' : `<a:lvl1pPr algn="${algn}"><a:defRPr sz="${Math.round(m.footerSize * 100)}"><a:solidFill><a:srgbClr val="${hex6(m.footerColor)}"/></a:solidFill></a:defRPr></a:lvl1pPr>`;
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr>` +
