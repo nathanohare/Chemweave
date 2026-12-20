@@ -369,7 +369,9 @@ export class SheetFormulas {
     if (!wb || !v.sheet) return false;
     const n = resolveName(wb.liveNames(), text, v.sheet);
     if (!n) {
-      // a table's name selects its rows of data, as in Excel (its whole range when it has none)
+      // a table's name selects its rows of data, as in Excel (its whole range when it has none);
+      // a sheet of the same name still wins, as it did before tables were looked up here
+      if (wb.sheetNamed(text)) return false;
       const i = wb.sheets.findIndex((sh) => !!tableNamed(sh, text));
       const t = i >= 0 ? tableNamed(wb.sheets[i], text)! : null;
       if (!t) return false;

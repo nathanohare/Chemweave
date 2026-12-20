@@ -147,15 +147,25 @@ export function spliceLooks(before: string, after: string, looks: RunLook[], typ
   // (`caret`: where the caret is in `after` once the change is made, the end of what was typed or
   // where text was taken out. It says which of two alike characters changed: deleting the first a
   // of "aa" leaves the second's look, not the first's)
+  // The caret only breaks a tie: when limiting the shared start and end by it keeps as many
+  // characters as the plain diff does. A change away from the caret (autocorrect of an earlier
+  // word) keeps the plain diff, so text between the change and the caret keeps its looks.
   const grew = Math.max(0, after.length - before.length);
   const at = caret === undefined || !Number.isInteger(caret) ? null : Math.max(0, Math.min(after.length, caret));
   const max = Math.min(before.length, after.length);
-  const pMax = at === null ? max : Math.min(max, Math.max(0, at - grew));
-  let p = 0;
-  while (p < pMax && before[p] === after[p]) p++;
-  const sMax = at === null ? max - p : Math.min(max - p, after.length - at);
-  let s = 0;
-  while (s < sMax && before[before.length - 1 - s] === after[after.length - 1 - s]) s++;
+  const shared = (pMax: number, sLimit: (p: number) => number): [number, number] => {
+    let p = 0;
+    while (p < pMax && before[p] === after[p]) p++;
+    const sMax = sLimit(p);
+    let s = 0;
+    while (s < sMax && before[before.length - 1 - s] === after[after.length - 1 - s]) s++;
+    return [p, s];
+  };
+  let [p, s] = shared(max, (p0) => max - p0);
+  if (at !== null) {
+    const [pc, sc] = shared(Math.min(max, Math.max(0, at - grew)), (p0) => Math.min(max - p0, after.length - at));
+    if (pc + sc === p + s) [p, s] = [pc, sc];
+  }
   const added = after.length - p - s;
   const like = typing ?? looks[p - 1] ?? looks[p + (before.length - p - s)] ?? {};
   return [...looks.slice(0, p), ...Array.from({ length: added }, () => ({ ...like })), ...looks.slice(before.length - s)];

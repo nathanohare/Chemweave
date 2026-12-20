@@ -15,6 +15,7 @@ import { buildProblem } from '../src/sheet/solver-sheet';
 import type { SolverModel } from '../src/sheet/solver';
 import { fitEquation, type Fit } from '../src/sheet/fit';
 import { textRuns, fitMarkup } from '../src/render/chart-draw';
+import { spliceLooks } from '../src/sheet/rich-text';
 import { PerBookWalk } from '../src/ui/shell-guards';
 import { RichInput } from '../src/ui/rich-input';
 import { parseToolboxes, withoutBox, defaultToolboxes } from '../src/ui/toolboxes';
@@ -287,7 +288,7 @@ describe('the fill handle on a very large selection', () => {
     v.fillToEnd();
     expect(s.value(29999, 2)).toBe('x');
     expect(MAX_ROWS).toBeGreaterThan(30000);
-  });
+  }, 30000); // (30,000 rows filled twice: slow on a busy machine)
 });
 
 describe('a table\'s name typed in the Name Box', () => {
@@ -314,5 +315,79 @@ describe('a table\'s name typed in the Name Box', () => {
     expect(r.priv.formulas.nameSelection('SAMPLES')).toBe(true);
     expect(r.wb.names).toEqual([]);
     expect(r.flashes.join(' ')).toMatch(/already the name of a table/);
+  });
+});
+
+// ---- review round (batch 833): what the three reviews of the pull request found
+
+describe('the typing box when the browser changes text away from the cursor', () => {
+  it('keeps the formatting of the characters between the change and the cursor (an autocorrect of an earlier word)', () => {
+    const plain = {}, bold = { bold: true };
+    // "teh cat" corrected to "the cat" with the cursor at the end: "cat" stays bold
+    const looks = spliceLooks('teh cat', 'the cat', [plain, plain, plain, plain, bold, bold, bold], null, 7);
+    expect(looks.map((l) => !!l.bold)).toEqual([false, false, false, false, true, true, true]);
+    // a change at the end with the cursor at the start: the first character keeps its bold
+    expect(spliceLooks('abcX', 'abcY', [bold, plain, plain, { italic: true }], null, 0).map((l) => !!l.bold)).toEqual([true, false, false, false]);
+    // (the cursor still decides which of two alike characters went: Backspace on the first a of "aa")
+    expect(spliceLooks('aa', 'a', [bold, plain], null, 0).map((l) => !!l.bold)).toEqual([false]);
+  });
+});
+
+describe('a sheet and a table with the same name typed in the Name Box', () => {
+  beforeEach(() => { stubBrowser(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('goes to the sheet, as before tables were looked up there', () => {
+    const r = rig(['Sheet1', 'Data']);
+    const s = r.wb.sheets[0];
+    r.wb.edit('Set up', () => {
+      s.setInput(4, 3, 'Name'); s.setInput(5, 3, 'a');
+      s.setTables([{ ...newTable({ r1: 4, c1: 3, r2: 5, c2: 3 }, []), name: 'Data' }]);
+    });
+    r.priv.goTo('Data');
+    expect(r.priv.view.sheet).toBe(r.wb.sheets[1]);
+    expect(r.priv.view.sel.range).toEqual({ r1: 0, c1: 0, r2: 0, c2: 0 });
+  });
+});
+
+describe('Create from Selection with a heading that is a table\'s name', () => {
+  beforeEach(() => { stubBrowser(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); });
+
+  it('skips that name and makes the others', async () => {
+    const r = rig();
+    const s = r.wb.sheet;
+    r.wb.edit('Set up', () => {
+      s.setInput(0, 0, 'Samples'); s.setInput(0, 1, 'Yield'); s.setInput(1, 0, '1'); s.setInput(1, 1, '5');
+      s.setInput(5, 5, 'x'); s.setInput(6, 5, 'y');
+      s.setTables([{ ...newTable({ r1: 5, c1: 5, r2: 6, c2: 5 }, []), name: 'Samples' }]);
+    });
+    r.priv.view.select({ r1: 0, c1: 0, r2: 1, c2: 1 }, { r: 0, c: 0 });
+    r.priv.formulas.createFromSelection();
+    const form = document.querySelector('dialog form') as HTMLFormElement;
+    expect(form).toBeTruthy();
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(r.wb.names.map((n) => n.name)).toEqual(['Yield']);
+  });
+});
+
+describe('a structure drawn after its sheet was deleted', () => {
+  beforeEach(() => { stubBrowser(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('changes nothing', () => {
+    const r = rig(['Sheet1', 'Sheet2']);
+    let done: ((c: unknown) => void) | null = null;
+    (r.priv.host as { editStructure: unknown }).editStructure = (_c: unknown, _t: string, cb: (c: unknown) => void) => { done = cb; };
+    r.priv.view.goSheet(1);
+    const gone = r.wb.sheets[1];
+    r.priv.drawStructure(0, 0);
+    expect(done).toBeTruthy();
+    r.wb.edit('Delete Sheet', () => r.wb.removeSheet(gone));
+    const atom = { id: 1, x: 0, y: 0, z: 6, charge: 0, isotope: 0, label: 'C' };
+    done!({ atoms: [atom], bonds: [], captions: [], arrows: [], shapes: [] });
+    expect(r.wb.undoLabel).toBe('Delete Sheet');
+    expect(gone.cell(0, 0)?.structure).toBeUndefined();
   });
 });

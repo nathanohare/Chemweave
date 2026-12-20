@@ -286,6 +286,15 @@ export class DashboardUi {
         const after = chart.path ?? [];
         const follow = chart.kind === 'decomp' && (after.length !== before.length || after.some((v, i) => v !== before[i]));
         const pick = after.length ? after.map((value, level) => ({ level, value })) : undefined;
+        // a chart changed to scatter shows every row, so it combines none: its grouping goes, and
+        // the axis title the grouping gave with it (one typed by hand stays)
+        const t = this.dash?.tiles.find((x): x is ChartTile => x.id === id && x.kind === 'chart');
+        if (t?.group && isXY(chart.kind)) {
+          const ys = t.chart.series.map((x) => seriesText(this.wb, x));
+          const auto = chart.y.title === groupTitle(t.group, ys);
+          this.update(id, { chart: auto ? { ...chart, y: { ...chart.y, title: undefined } } : chart, group: undefined } as Partial<ChartTile>, label);
+          return;
+        }
         this.update(id, (follow ? { chart, pick } : { chart }) as Partial<ChartTile>, label);
       },
       remove: () => this.view.dash.remove(id),

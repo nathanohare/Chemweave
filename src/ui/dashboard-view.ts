@@ -368,7 +368,8 @@ export class DashboardView {
     box.style.gridTemplateColumns = `repeat(auto-fill, minmax(${size}px, 1fr))`;
     const labels = (t.labels ?? []).map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null);
     // (a card and a picture each: no more than the tile's settings say, as a table tile shows no more than its rows)
-    const rows = shownRows(res, mask), max = t.maxCards ?? GALLERY_CARDS;
+    // (a limit read from a file that isn't a whole number of 1 or more is not used)
+    const rows = shownRows(res, mask), max = Number.isFinite(t.maxCards) && t.maxCards! >= 1 ? Math.floor(t.maxCards!) : GALLERY_CARDS;
     for (const r of rows.slice(0, max)) {
       const st = res.sheet.cell(r, sc)?.structure;
       const card = document.createElement('div');

@@ -60,21 +60,22 @@ function choose(els: HTMLElement[], label: string, value: string): void {
 
 beforeEach(() => { answers.list = []; });
 
-describe('a Structure Gallery tile of a long table', () => {
-  let frames: FrameRequestCallback[] = [];
-  const show = (wb: Workbook, tile: GalleryTile) => {
-    frames = [];
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
-    wb.sheets[1].dashboard = { ...newDashboard(), tiles: [tile] };
-    const h = { wb, zoom: 1, structureBox: () => ({ w: 1, h: 1 }), structureBitmap: () => null, setDashboard: () => {}, picked: () => {}, open: () => {}, contextMenu: () => {}, flash: () => {}, key: () => false } as DashHost;
-    const view = new DashboardView(document.body, h);
-    view.show(wb.sheets[1]);
-    for (let n = 0; frames.length && n < 20; n++) { const f = frames; frames = []; for (const cb of f) cb(0); }
-    vi.unstubAllGlobals();
-    return view.el;
-  };
+let frames: FrameRequestCallback[] = [];
+/** The tile drawn by the dashboard view, on the dashboard sheet. */
+const show = (wb: Workbook, tile: GalleryTile) => {
+  frames = [];
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
+  wb.sheets[1].dashboard = { ...newDashboard(), tiles: [tile] };
+  const h = { wb, zoom: 1, structureBox: () => ({ w: 1, h: 1 }), structureBitmap: () => null, setDashboard: () => {}, picked: () => {}, open: () => {}, contextMenu: () => {}, flash: () => {}, key: () => false } as DashHost;
+  const view = new DashboardView(document.body, h);
+  view.show(wb.sheets[1]);
+  for (let n = 0; frames.length && n < 20; n++) { const f = frames; frames = []; for (const cb of f) cb(0); }
+  vi.unstubAllGlobals();
+  return view.el;
+};
 
+describe('a Structure Gallery tile of a long table', () => {
   it('shows at most 200 cards, says how many more there are, and its settings can show more or fewer', () => {
     const wb = workbook(260);
     const tile: GalleryTile = { id: 4, kind: 'gallery', x: 0, y: 0, w: 12, h: 12, source: { table: 'T1' }, structure: 'Name' };
@@ -84,6 +85,20 @@ describe('a Structure Gallery tile of a long table', () => {
     expect(el.textContent).toContain('60 more structures not shown');
     expect(show(wb, { ...tile, maxCards: 10 }).querySelectorAll('.dash-card')).toHaveLength(10);
     expect(show(wb, { ...tile, maxCards: 500 }).querySelectorAll('.dash-card')).toHaveLength(260);
+  });
+});
+
+describe('a Structure Gallery tile with a card limit from a file', () => {
+  // (review round: a limit read from a file that is no whole number of 1 or more isn't used)
+  it('with a limit from a file of 0, below 0 or not a number, shows the usual number of cards', () => {
+    const wb = workbook(6);
+    const tile: GalleryTile = { id: 4, kind: 'gallery', x: 0, y: 0, w: 12, h: 12, source: { table: 'T1' }, structure: 'Name' };
+    for (const maxCards of [-5, 0, Number.NaN, '3' as unknown as number]) {
+      const el = show(wb, { ...tile, maxCards });
+      expect(el.querySelectorAll('.dash-card'), String(maxCards)).toHaveLength(6);
+      expect(el.textContent, String(maxCards)).not.toContain('more structures not shown');
+    }
+    expect(show(wb, { ...tile, maxCards: 2.7 }).querySelectorAll('.dash-card')).toHaveLength(2);
   });
 });
 
@@ -157,5 +172,29 @@ describe('a headline number tile', () => {
     pick(sheet.dashboard!.tiles[0]);
     choose(dui.panel(), 'Of', 'Name');
     expect((sheet.dashboard!.tiles[0] as KpiTile).title).toBe('Total');
+  });
+});
+
+describe('a column chart tile changed to a scatter chart on the Chart tab', () => {
+  it('drops its grouping and the "Sum" axis title it gave; a title typed by hand stays', async () => {
+    const wb = workbook(6);
+    const { dui, sheet } = ui(wb, { ...newDashboard(), tiles: [] });
+    const target = () => (dui as unknown as { host: { charts: { target: { set: (c: ChartTile['chart'], l: string) => void } } } }).host.charts.target;
+    for (const typed of [undefined, 'Best score']) {
+      answers.list = [{ kind: 'column', x: 'Group', group: 'sum', 'y:Score': 'true' }];
+      await dui.addTile('chart', 'column');
+      let col = sheet.dashboard!.tiles[sheet.dashboard!.tiles.length - 1] as ChartTile;
+      expect(col.chart.y.title).toBe('Sum Score');
+      if (typed) {
+        wb.edit('t', () => sheet.setDashboard({ ...sheet.dashboard!, tiles: sheet.dashboard!.tiles.map((t) => (t.id === col.id ? { ...col, chart: { ...col.chart, y: { ...col.chart.y, title: typed } } } : t)) }));
+        col = sheet.dashboard!.tiles.find((t) => t.id === col.id) as ChartTile;
+      }
+      dui.bindChart(col.id);
+      target().set({ ...col.chart, kind: 'scatter' }, 'Chart Type');
+      const now = sheet.dashboard!.tiles.find((t) => t.id === col.id) as ChartTile;
+      expect(now.chart.kind).toBe('scatter');
+      expect(now.group).toBeUndefined();
+      expect(now.chart.y.title).toBe(typed);
+    }
   });
 });
