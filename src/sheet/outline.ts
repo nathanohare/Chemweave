@@ -250,7 +250,8 @@ export interface SubtotalOptions {
 }
 
 /** A label Subtotal writes in its rows ("Water Total", "Grand Average"), in Excel's words too. */
-const SUBTOTAL_LABEL = new RegExp(`(?:^Grand | )(?:Total|${SUBTOTAL_FUNCTIONS.map(([n]) => n).join('|')})$`);
+// (the names of SUBTOTAL_FUNCTIONS, longest first where one starts another)
+const SUBTOTAL_LABEL = /(?:^Grand | )(?:Total|Sum|Count Numbers|Count|Average|Max|Min|Product|StdDevp|StdDev|Varp|Var)$/;
 
 /**
  * A row Subtotal put in: one with a SUBTOTAL formula it wrote (marked so), or, in a file from
