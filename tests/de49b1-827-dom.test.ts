@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Fixes for batch 827 that need a page (the NMR panel, the 3-D viewer).
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 vi.mock('../src/chem/nmr/spectrum-client', () => ({ spectrumInBackground: () => new Promise(() => {}) }));
 
@@ -22,6 +23,23 @@ describe('NMR panel Spectrum window after the selection changes', () => {
     expect(win.refresh).toHaveBeenCalled();
     root.remove();
   });
+
+  // Review of the fix above: clearing the selection left the window with the last spectrum.
+  it('lets go of it when nothing is selected', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    // (main.ts is the app's shell and can't be loaded in a test: the empty-selection branch is checked in its source)
+    const empty = src.slice(src.indexOf('Select a structure to see its formula and masses.'));
+    expect(empty.slice(0, empty.indexOf('return;'))).toContain('nmrPanel.attach(panel, [])');
+    const host: NmrHost = { url: '', graph: vi.fn(async () => null), redraw: vi.fn(), copy: vi.fn(async () => {}), flash: vi.fn() } as unknown as NmrHost;
+    const nmr = new NmrPanel(host);
+    const win = { visible: true, refresh: vi.fn(), forget: vi.fn(), highlight: vi.fn(), close: vi.fn(), open: vi.fn() };
+    const inner = nmr as unknown as { win: unknown; shown: Map<number, unknown> };
+    inner.win = win;
+    inner.shown.set(0, { solvent: 'CDCl3' });
+    nmr.attach(document.createElement('div'), []);
+    expect(inner.shown.size).toBe(0);
+    expect(win.refresh).toHaveBeenCalled();
+  });
 });
 
 describe('3-D Model window conformer tip and xTB note', () => {
@@ -37,6 +55,21 @@ describe('3-D Model window conformer tip and xTB note', () => {
     const { xtbFoundText } = await import('../src/ui/viewer3d');
     expect(xtbFoundText(5, 'GFN2-xTB single points')).not.toMatch(/re-optimized/);
     expect(xtbFoundText(5, 'GFN2-xTB')).toBe('The lowest 5 re-optimized with GFN2-xTB.');
+  });
+
+  // Review of the fix above: the note named the method twice, in nested brackets, and the message at
+  // the end and the help still said a single-point run refined or re-optimized the conformers.
+  it('names a single-point run once, and says what it did at the end and in the help', async () => {
+    const { xtbFoundText, xtbDoneText, TIER_TIPS } = await import('../src/ui/viewer3d');
+    const note = xtbFoundText(5, 'GFN2-xTB (ALPB water) single points');
+    expect(note.match(/GFN2-xTB/g)).toHaveLength(1);
+    expect(note).not.toMatch(/\([^)]*\(/);
+    expect(xtbDoneText(5, 'GFN2-xTB single points')).not.toMatch(/[Rr]efined/);
+    expect(xtbDoneText(5, 'GFN2-xTB single points', true)).not.toMatch(/[Rr]efined/);
+    expect(xtbDoneText(5, 'GFN2-xTB')).toBe('Refined 5 conformers with GFN2-xTB; ranked again by their xTB energies.');
+    expect(TIER_TIPS.xtb).toMatch(/Optimize off/);
+    const src = readFileSync('src/ui/viewer3d.ts', 'utf8');
+    expect(src.slice(src.indexOf("'xTB Refine: "), src.indexOf("'xTB Refine: ") + 300)).toMatch(/Optimize off/);
   });
 });
 

@@ -18434,6 +18434,8 @@ async function runAnalysis(force: boolean): Promise<void> {
     analysisSeq++;
     lastAnalysis = null;
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
+    // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
+    nmrPanel.attach(panel, []);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;

@@ -10,11 +10,11 @@ import { kindIn, rootedKey, samePairing, type AtomKind } from './kind';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
-import { planOf, configOf } from './clip';
+import { planOf, configOf, savedMorph, type Plan } from './clip';
 import { sceneOf } from './scene';
 import { atomNumbers } from './numbers';
 import { resolve } from './mapping';
-import { matchBonds, type NodeMap } from './match';
+import { matchBonds, matchEquivalent, type NodeMap } from './match';
 import type { MScene } from './scene';
 import { mapColour } from '../render/atom-marks';
 
@@ -31,6 +31,23 @@ export interface AtomMap {
   unmatched: number;
   /** Steps that couldn't be paired, with why. */
   errors: string[];
+}
+
+/**
+ * Turn step i of a plan (across an equivalency sign) as Animate Reaction pairs it, when its two
+ * structures are one molecule drawn twice: every atom paired along the bonds, from structure i to
+ * structure i + 1, with the pairs chosen by hand for it kept. Null when they are not (or the
+ * pairing can't be found).
+ */
+function sameMolecule(doc: Doc, plan: Plan, i: number, r: Renderer, nums: Map<number, string>): NodeMap | null {
+  try {
+    const F = sceneOf(doc, plan.groups[i], r, nums), T = sceneOf(doc, plan.groups[i + 1], r, nums);
+    if (F.nodes.size !== T.nodes.size || !matchEquivalent(F, T).size) return null;
+    const got = resolve(configOf(savedMorph(doc, plan, i), F, T), F, T, true).nmap;
+    return got.size ? got : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -52,13 +69,26 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     const plan = planOf(doc, { arrow, measure: m });
     const k = plan.kinds.indexOf('morph');
     if (k < 0) continue;
-    // (the structures across an equivalency sign from the starting materials or the products are
-    // the same molecules redrawn, not more of them: they take the numbers of the ones they redraw)
-    const start = plan.groups[k] ?? [];
-    const end = plan.groups[k + 1] ?? [];
-    if (!start.length || !end.length) continue;
+    if (!plan.groups[k]?.length || !plan.groups[k + 1]?.length) continue;
     // (with the atom numbers shown, so a message about a saved pairing names atoms by them)
     const nums = shown ??= atomNumbers(doc);
+    // The structures across an equivalency sign from the starting materials or the products are
+    // the same molecules redrawn, not more of them: they take the numbers of the ones they redraw,
+    // paired atom for atom as Animate Reaction turns them (with a pairing chosen there kept). A
+    // structure on that side that is not the same molecule as the one next to it (a second
+    // starting material beside a redrawn one) is one more starting material or product.
+    const turns: { i: number; back: boolean; nmap: NodeMap }[] = [];
+    const sideOf = (from: number, step: number) => {
+      const own = [...plan.groups[from]];
+      for (let i = step < 0 ? from - 1 : from; step < 0 ? i >= 0 : i < plan.kinds.length; i += step) {
+        if (plan.kinds[i] !== 'turn') break;
+        const nmap = sameMolecule(doc, plan, i, r, nums);
+        if (nmap) turns.push({ i, back: step < 0, nmap });
+        else own.push(...plan.groups[step < 0 ? i : i + 1]);
+      }
+      return own;
+    };
+    const start = sideOf(k, -1), end = sideOf(k + 1, 1);
     const A = sceneOf(doc, start, r, nums), B = sceneOf(doc, end, r, nums);
     let cfg = configOf(doc.arrows.get(arrow)?.morph, A, B);
     let hint: NodeMap;
@@ -109,18 +139,14 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       if (n !== undefined && !out.numbers.has(Number(b))) out.numbers.set(Number(b), n);
     }
     out.unmatched += end.filter((id) => !out.numbers.has(id)).length;
-    // each redrawn copy, along its equivalency signs out from the step, atom for atom as Animate Reaction turns it
-    const carry = (from: number[], to: number[]) => {
-      try {
-        const F = sceneOf(doc, from, r, nums), T = sceneOf(doc, to, r, nums);
-        for (const [a, b] of resolve({}, F, T, true).nmap) {
-          const n = out.numbers.get(Number(a));
-          if (n !== undefined && !out.numbers.has(Number(b))) out.numbers.set(Number(b), n);
-        }
-      } catch { /* a copy that can't be paired keeps no number */ }
-    };
-    for (let i = k - 1; i >= 0 && plan.kinds[i] === 'turn'; i--) carry(plan.groups[i + 1], plan.groups[i]);
-    for (let i = k + 1; i < plan.kinds.length && plan.kinds[i] === 'turn'; i++) carry(plan.groups[i], plan.groups[i + 1]);
+    // each redrawn copy, out from the step along its equivalency signs, takes its partner's numbers
+    for (const { back, nmap: pairs } of turns) {
+      for (const [a, b] of pairs) {
+        const [from, to] = back ? [Number(b), Number(a)] : [Number(a), Number(b)];
+        const n = out.numbers.get(from);
+        if (n !== undefined && !out.numbers.has(to)) out.numbers.set(to, n);
+      }
+    }
     const kept = new Set(bmap.values());
     for (const key of A.bonds.keys()) if (!bmap.has(key)) out.broken.push(Number(key));
     for (const key of B.bonds.keys()) if (!kept.has(key)) out.made.push(Number(key));

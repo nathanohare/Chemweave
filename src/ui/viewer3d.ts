@@ -45,10 +45,10 @@ export type Style3d = 'ball-stick' | 'sticks' | 'wire' | 'spacefill';
 type Tier = 'quick' | 'search' | 'xtb';
 const TIERS: Tier[] = ['quick', 'search', 'xtb'];
 const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search', xtb: 'xTB Refine' };
-const TIER_TIPS: Record<Tier, string> = {
+export const TIER_TIPS: Record<Tier, string> = {
   quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field. Takes seconds.',
   search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed. Finds shapes Quick misses; under a minute for most molecules.',
-  xtb: 'Re-optimizes the lowest conformers with GFN2-xTB, a fast quantum-chemical method, for more reliable energies than a force field. Takes minutes; desktop app with xtb installed.',
+  xtb: 'Re-optimizes the lowest conformers with GFN2-xTB, a fast quantum-chemical method, or with Optimize off only works out their energies, for more reliable energies than a force field. Takes minutes; desktop app with xtb installed.',
 };
 
 /** The model's background: light grey, so white hydrogens stand out. */
@@ -362,7 +362,7 @@ export class Viewer3d {
     // what the method does is help, behind the "i"; the line under the switch only says what it found
     setInfo(this.tierInfo, this.tier === 'quick' ? 'Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.'
       : this.tier === 'search' ? 'Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.'
-      : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method, using the xtb program on this computer (desktop app only), and ranks them again.');
+      : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method, or with Optimize off only works out their energies, using the xtb program on this computer (desktop app only), and ranks them again.');
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
       : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
@@ -811,8 +811,7 @@ export class Viewer3d {
       if (refined !== m) {
         this.replaceModel(refined, 'xtb');
         const n = refined.conformers.length;
-        this.flash(this.stopped ? `xTB stopped. Kept the ${n} conformer${n === 1 ? '' : 's'} refined so far.`
-          : `Refined ${n} conformer${n === 1 ? '' : 's'} with ${refined.method}; ranked again by their xTB energies.`);
+        this.flash(xtbDoneText(n, refined.method ?? 'GFN2-xTB', this.stopped));
       } else if (this.stopped) this.flash('xTB stopped.');
     } catch (e) {
       if (run !== this.run) return;
@@ -960,6 +959,14 @@ export function conformerTip(method: string, e: number | null, lowest: number | 
 /** What xTB Refine says it did: re-optimized the lowest few, or only worked out their energies at the shapes they had. */
 export function xtbFoundText(n: number, method: string): string {
   const single = method.includes('single points');
-  return single ? `GFN2-xTB energies of the lowest ${n} at their MMFF94s+ shapes (${method}).` : `The lowest ${n} re-optimized with ${method}.`;
+  return single ? `Energies of the lowest ${n} from ${method}, at their MMFF94s+ shapes.` : `The lowest ${n} re-optimized with ${method}.`;
+}
+
+/** What the message says when xTB Refine ends (or is stopped): refined, or only their energies worked out. */
+export function xtbDoneText(n: number, method: string, stopped = false): string {
+  const single = method.includes('single points');
+  const s = n === 1 ? '' : 's';
+  if (stopped) return single ? `xTB stopped. Kept the energies of the ${n} conformer${s} worked out so far.` : `xTB stopped. Kept the ${n} conformer${s} refined so far.`;
+  return single ? `Worked out the energies of ${n} conformer${s} with ${method}; ranked again by them.` : `Refined ${n} conformer${s} with ${method}; ranked again by their xTB energies.`;
 }
 

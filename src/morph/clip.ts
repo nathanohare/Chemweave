@@ -214,6 +214,8 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       }
     }
     if (g.length > 1) g.sort((a, b) => { const p = centre(a), q = centre(b); return (p.x - q.x) * f.u.x + (p.y - q.y) * f.u.y; });
+    // (one taken in this way across an equivalency sign is a redrawing, each its own, as `side` makes them)
+    if (g.some((a) => g.some((b) => a !== b && linked(a, b)))) s.r = g.map((it) => [it]);
   }
 
   const groups: Item[][] = [];

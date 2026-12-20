@@ -13,6 +13,10 @@ import { Workbook } from '../src/sheet/workbook';
 import type { Chart } from '../src/sheet/chart';
 import { spaceGroupMarked } from '../src/chem/crystal';
 import { writePdf } from '../src/io/pdf';
+import { planOf } from '../src/morph/clip';
+import { withMeasure } from '../src/render/renderer';
+import { arialWidth } from '../src/text-metrics';
+import { readFileSync } from 'node:fs';
 
 const measure = (s: string, size: number) => s.length * size * 0.5;
 const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -120,6 +124,16 @@ describe('CIF space group written with an underscore', () => {
     expect(spaceGroupMarked('P 2_1/c')).toContain('2_{1}');
     expect(spaceGroupMarked('P 2_1 2_1 2_1')).toBe('*P*2_{1}2_{1}2_{1}');
   });
+  // Review of the fix above. P2₁2₁2₁ is space group 19, P2₁ space group 4 (International Tables
+  // for Crystallography, Vol. A, 2016); a screw axis n_m always has m less than n.
+  it('keeps an underscore between two numbers a space when it is not a screw axis', () => {
+    expect(spaceGroupMarked('P_21_21_21')).toBe(spaceGroupMarked('P 21 21 21'));
+    expect(spaceGroupMarked('P_1_21_1')).toBe(spaceGroupMarked('P 1 21 1'));
+  });
+  it('reads screw axes written one after another with no spaces', () => {
+    expect(spaceGroupMarked('P2_12_12_1')).toBe('*P*2_{1}2_{1}2_{1}');
+    expect(spaceGroupMarked('P2_1/c')).toBe(spaceGroupMarked('P 21/c'));
+  });
 });
 
 describe('PDF attached files listed in name order', () => {
@@ -136,5 +150,47 @@ describe('PDF attached files listed in name order', () => {
     expect(plainA).toBeGreaterThanOrEqual(0);
     expect(plainA).toBeLessThan(plainB);
     expect(plainB).toBeLessThan(wide);
+  });
+});
+
+describe('Animate Reaction with a structure redrawn across an equivalency sign', () => {
+  // Ethanol (CH3CH2OH) drawn twice, with the usual space around the sign, then oxidized to ethanal
+  // (CH3CHO), the textbook primary-alcohol oxidation (Clayden, Organic Chemistry, 2nd ed., ch. 23).
+  it('turns the first drawing into the copy, then the copy into the product, not both into the product', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const chain = (x0: number, dir: number, orders: number[] = []) => {
+      const ids = [6, 6, 8].map((z, i) => doc.addAtom(x0 + dir * i * L * 0.87, i % 2 ? -L / 2 : 0, z).id);
+      for (let i = 1; i < ids.length; i++) doc.addBond(ids[i - 1], ids[i], orders[i - 1] ?? 1);
+      return ids;
+    };
+    let left: number[] = [], copy: number[] = [], arrow = 0;
+    doc.edit('Draw', () => {
+      left = chain(0, 1);
+      doc.addShape({ kind: 'line', x1: 48, y1: -6, x2: 58, y2: -6 } as never);
+      doc.addShape({ kind: 'line', x1: 48, y1: -2, x2: 58, y2: -2 } as never);
+      copy = chain(106, -1);
+      arrow = doc.addArrow({ tail: { x: 119, y: -5 }, head: { x: 184, y: -5 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as never).id;
+      chain(199, 1, [1, 2]);
+    });
+    const plan = withMeasure((t, s) => arialWidth(t, s), () => planOf(doc, { arrow }));
+    expect(plan.kinds).toEqual(['turn', 'morph']);
+    expect(plan.groups[0].sort()).toEqual([...left].sort());
+    expect(plan.groups[1].sort()).toEqual([...copy].sort());
+  });
+});
+
+describe('the helpers of this batch are used where the program shows their text', () => {
+  // (review: the tests above check the helpers; these check the code that shows what they say still
+  // calls them, as main.ts and the dialogs can't be loaded in a test)
+  it('calls them from the paste command, Save PNG Frames, the sheet, the 3-D Model window and the NMR panel', () => {
+    const src = (f: string) => readFileSync(f, 'utf8');
+    expect(src('src/main.ts')).toMatch(/= pastedPictureToRead\(/);
+    expect(src('src/ui/animate-dialog.ts')).toMatch(/this\.say\(framesSavedText\(saved, f\.n, /);
+    expect(src('src/ui/sheet-view.ts')).toMatch(/if \(sheet !== this\.sheet\) return clearOfChartsOn\(c, sheet, /);
+    const v3d = src('src/ui/viewer3d.ts');
+    expect(v3d).toMatch(/this\.info\.title = conformerTip\(/);
+    expect(v3d).toMatch(/xtbFoundText\(n, /);
+    expect(v3d).toMatch(/this\.flash\(xtbDoneText\(/);
   });
 });

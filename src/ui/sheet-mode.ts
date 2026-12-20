@@ -2150,7 +2150,7 @@ export class SheetMode {
     // the sheet it was asked on, even if another is showing now (the chemistry engine may have
     // taken a while): the free cells were found there
     const shown = v.sheet === s;
-    // (clear of the charts on that sheet; placed by the rows and columns showing, as near as they tell)
+    // (clear of the charts on that sheet, placed by its own column widths and row heights)
     const chart = t.chart ? v.clearOfCharts(t.chart, s) : null;
     const range = { r1: region.r1, c1: col, r2: region.r1 + t.rows - 1, c2: col + t.cols - 1 };
     if (!fitsOnSheet(range)) { this.host.flash('The isotope pattern does not fit on the sheet.', 8000); return; }

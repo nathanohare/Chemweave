@@ -88,19 +88,37 @@ pub fn ole_object_folder() -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
-/// A folder (and any missing above it) that only this user can open: on Linux and macOS the
-/// system's temporary folder is shared by every user, so the object's file is not left readable
-/// by the others (mode 0700; Windows gives each user a temporary folder of their own).
+/// A new folder that only this user can open: on Linux the system's temporary folder is shared by
+/// every user, so the object's file is not left readable by the others, and another user can't
+/// swap the folder for one of theirs. The folder above it must be a real folder of this user's
+/// (not a link, not another user's), made 0700 if this program made it earlier with a looser mode;
+/// the object's own folder must not be there already. Windows and macOS give each user a temporary
+/// folder of their own.
 fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         b.mode(0o700);
     }
+    if let Some(parent) = dir.parent() {
+        b.recursive(true);
+        b.create(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let m = std::fs::symlink_metadata(parent)?;
+            // (SAFETY: getuid has no preconditions and cannot fail)
+            let me = unsafe { libc::getuid() };
+            if !m.file_type().is_dir() || m.uid() != me {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} belongs to another user", parent.display())));
+            }
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
+        b.recursive(false);
+    }
+    // (fails if something is there already, so a folder or link made beforehand is never used)
     b.create(dir)?;
-    // (the object's own folder whatever the umask; one above it made by an earlier version keeps its mode)
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -111,13 +129,31 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 
 #[cfg(all(test, unix))]
 mod private_dir_tests {
+    use std::os::unix::fs::PermissionsExt;
     #[test]
     fn object_folder_is_only_this_users() {
-        use std::os::unix::fs::PermissionsExt;
         let d = super::ole_object_folder().unwrap();
         let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
+        let parent = std::path::Path::new(&d).parent().unwrap();
+        assert_eq!(std::fs::metadata(parent).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = std::fs::remove_dir(&d);
+    }
+
+    #[test]
+    fn a_folder_made_beforehand_is_not_used() {
+        let base = std::env::temp_dir().join(format!("chemweave-private-dir-test-{}", std::process::id()));
+        let leaf = base.join("x");
+        std::fs::create_dir_all(&leaf).unwrap();
+        assert!(super::private_dir(&leaf).is_err());
+        // nor a link in the place of the folder above
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(super::private_dir(&link.join("y")).is_err());
+        assert!(!real.join("y").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 
