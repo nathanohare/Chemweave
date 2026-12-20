@@ -148,7 +148,7 @@ describe('a picture\'s pixels read once (F896)', () => {
 });
 
 describe('a canvas the browser refuses to make a picture of (batch 828)', () => {
-  it('gives a page marked as not drawn, and no first page, rather than an empty picture', async () => {
+  it('gives no pages and no first page when every page is refused, rather than an empty picture', async () => {
     const { pdfPages, pdfFirstPage } = await import('../src/render/pdf-page');
     pdf.pages = [A4, A4];
     // (toDataURL gives "data:," for a canvas it can't make a picture of, HTML Standard, canvas toDataURL)

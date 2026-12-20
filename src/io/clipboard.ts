@@ -1331,8 +1331,12 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
   const picture = eventPicture(e);
   if (ownSmiles(text, picture)) {
     // (the same SMILES may be another window's copy of another drawing: where the browser keeps our own
-    // formats, the drawing there is read first, and this window's last copy taken only when there is none)
-    const whole = webFormatOk() ? await webDrawing() : null;
+    // formats, the drawing there is read first, and this window's last copy taken only when there is none.
+    // Not when the picture beside it is the one copied here: that is this window's copy, pasted without
+    // asking the browser for the clipboard, which Chrome and Edge may ask the person to allow)
+    const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
+    const ask = webFormatOk() && !(file && await isOwnPicture(new Uint8Array(await file.arrayBuffer()), file.type));
+    const whole = ask ? await webDrawing() : null;
     return whole ?? { kind: 'drawing', doc: ownDrawing(lastCopy!) };
   }
   // (a table copied here first: one cell's word would otherwise pass for a structure; review F553.

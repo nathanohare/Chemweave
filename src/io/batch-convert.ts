@@ -109,19 +109,21 @@ export function uniqueName(stem: string, ext: string, used: Set<string>): string
  * As uniqueName, and also not the name of a file already in the folder written to (`taken` says
  * whether one is), so converting into a folder never writes over a file there: the new file
  * gets a " (2)" name instead. A folder that can't be checked (`taken` fails) stops it, with why.
+ * Given the `folder`, the name is also held from other conversions into it until releaseBatchName.
  */
 export async function freeBatchName(stem: string, ext: string, used: Set<string>, taken: (name: string) => Promise<boolean>, folder = ''): Promise<string> {
   for (let tries = 0; tries < 10000; tries++) {
     const name = uniqueName(stem, ext, used);
     // (a name another conversion running now into the same folder has chosen and not yet written is
-    // taken too: each run's own `used` doesn't know the other's, and the folder doesn't show it yet)
-    const key = claimKey(folder, name);
-    if (claimed.has(key)) continue;
-    claimed.add(key);
+    // taken too: each run's own `used` doesn't know the other's, and the folder doesn't show it yet.
+    // Held only for a folder named, whose writer says with releaseBatchName when it is written)
+    const key = folder ? claimKey(folder, name) : null;
+    if (key !== null && claimed.has(key)) continue;
+    if (key !== null) claimed.add(key);
     let free: boolean;
-    try { free = !(await taken(name)); } catch (e) { claimed.delete(key); throw e; }
+    try { free = !(await taken(name)); } catch (e) { if (key !== null) claimed.delete(key); throw e; }
     if (free) return name;
-    claimed.delete(key);
+    if (key !== null) claimed.delete(key);
   }
   throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
 }

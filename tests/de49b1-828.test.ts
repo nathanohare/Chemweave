@@ -31,7 +31,7 @@ import { emfToSvg, rgbaToPng } from '../src/render/emf-read';
 import { picturesDecoded, imageSize } from '../src/render/images';
 import { removeBackground } from '../src/render/picture-fx';
 import { freeBatchName, releaseBatchName, writeBatchItem, smilesLine } from '../src/io/batch-convert';
-import { drawingSvgToShare, copyDrawing, forgetCopy, nativeClipboardDrawing, nativeDrawingText, readPasteEvent, readWebClipboard, setSmilesMaker, CDX_FORMAT, OWN_FORMAT, WEB_NATIVE_FORMAT } from '../src/io/clipboard';
+import { drawingSvgToShare, copyDrawing, forgetCopy, nativeClipboardDrawing, nativeDrawingText, readPasteEvent, readWebClipboard, rememberCopiedPicture, setSmilesMaker, CDX_FORMAT, OWN_FORMAT, WEB_NATIVE_FORMAT } from '../src/io/clipboard';
 import { svgWithDrawing } from '../src/io/picture-drawing';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlToCdx } from '../src/io/cdx';
@@ -279,5 +279,101 @@ describe('paste', () => {
     const d = await nativeClipboardDrawing();
     expect(d?.atoms.size).toBe(3);
     board.clear();
+  });
+  it('review round: Ctrl+V of this window\'s own copy, told by its picture, does not ask the browser for the clipboard', async () => {
+    const undo = browserStandIns();
+    setSmilesMaker(async () => 'CCO');
+    const proto = HTMLCanvasElement.prototype as unknown as { getContext: unknown };
+    const g = globalThis as unknown as { createImageBitmap?: unknown };
+    const realBitmap = g.createImageBitmap;
+    const standIn = proto.getContext;
+    try {
+      await copyDrawing(ethanol('this window'), null).catch(() => '');
+      await written.at(-1)?.['text/plain'];
+      // a canvas whose sample is the shade of what was drawn on it last (a stand-in for pixels, as tests/clipboard-outside-review-g.test.ts)
+      let shade = 0;
+      proto.getContext = () => ({ fillRect() {}, drawImage(src: { shade?: number }) { shade = src.shade ?? 3; }, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(shade * 10) }) });
+      rememberCopiedPicture(Object.assign(document.createElement('canvas'), { width: 40, height: 20 }));
+      let pastedShade = 3;
+      g.createImageBitmap = async () => ({ shade: pastedShade, close() {} });
+      // a PNG's signature and IHDR, 40 × 20 pixels (PNG specification, 11.2.2 IHDR)
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 20, 8, 6, 0, 0, 0]);
+      const file = { type: 'image/png', arrayBuffer: async () => png.buffer } as unknown as File;
+      let reads = 0;
+      const other = nativeDrawingText(ethanol('another window'));
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'CCO', read: async () => { reads++; return [item({ [WEB_NATIVE_FORMAT]: other, 'image/png': '' })]; } } });
+      const ev = { clipboardData: { getData: (t: string) => (t === 'text/plain' ? 'CCO' : ''), files: [file], types: ['text/plain', 'Files'] } } as unknown as ClipboardEvent;
+      expect(captionOf(await readPasteEvent(ev))).toBe('this window');
+      expect(reads).toBe(0);
+      // another picture beside the same SMILES: another window's copy, read from the clipboard
+      pastedShade = 9;
+      expect(captionOf(await readPasteEvent(ev))).toBe('another window');
+      expect(reads).toBe(1);
+    } finally {
+      proto.getContext = standIn;
+      g.createImageBitmap = realBitmap;
+      setSmilesMaker(null);
+      undo();
+    }
+  });
+});
+
+// ---- review round (findings of the three reviews of this PR) ----
+
+describe('review round: EMF pictures', () => {
+  it('a PNG whose record names a source rectangle larger than the picture is drawn whole, not shrunk into a corner', () => {
+    // a 4 × 2 PNG drawn into a 100 × 50 box, the record's source size the destination's (as BitBlt gives it, [MS-EMF] 2.3.1.2)
+    const png = rgbaToPng(new Uint8Array(4 * 2 * 4).fill(255), 4, 2);
+    const bmi = new Uint8Array(40);
+    const b = new DataView(bmi.buffer);
+    b.setUint32(0, 40, true); b.setInt32(4, 4, true); b.setInt32(8, 2, true); b.setUint16(12, 1, true); b.setUint32(16, 5, true); b.setUint32(20, png.length, true);
+    const head = new Uint8Array(72);
+    const h = new DataView(head.buffer);
+    [0, 0, 100, 50, 10, 20, 0, 0, 100, 50, 80, 40, 120, png.length, 0, 0xcc0020, 100, 50].forEach((n, i) => h.setInt32(i * 4, n, true));
+    const body = new Uint8Array(72 + 40 + png.length);
+    body.set(head); body.set(bmi, 72); body.set(png, 112);
+    const r = emfToSvg(new Emf().raw(81, body).bytes())!;
+    expect(r.svg).toContain('href="data:image/png;base64,');
+    expect(r.svg).not.toContain('<rect width="1" height="1"/>');
+    expect(r.svg).not.toMatch(/<image x="0" y="0" width="0\.04"/);
+  });
+
+  it('two texts cut to the same rectangle share one clip', () => {
+    const txt = new Uint8Array(76 + 4);
+    const tv = new DataView(txt.buffer);
+    tv.setInt32(28, 5, true); tv.setInt32(32, 10, true); tv.setUint32(36, 2, true); tv.setUint32(40, 84, true); tv.setUint32(44, 4, true);
+    [0, 0, 30, 20].forEach((n, i) => tv.setInt32(48 + i * 4, n, true));
+    [...'Hi'].forEach((c, i) => tv.setUint16(76 + i * 2, c.charCodeAt(0), true));
+    const r = emfToSvg(new Emf().rec(18, 1).raw(84, txt).raw(84, txt).bytes())!;
+    expect(r.svg.match(/<clipPath /g)).toHaveLength(1);
+  });
+});
+
+describe('review round: pictures', () => {
+  it('Remove Background at 1% tolerance keeps an edge pixel in the background\'s color bin that is not near the background', () => {
+    // white 10 × 10 with a black square in the middle and one light gray (241) pixel on the top edge:
+    // 241 is in the same 16-level bin as 255 but 14 levels away on each channel, far past 1%
+    const w = 10, h = 10, d = new Uint8ClampedArray(w * h * 4).fill(255);
+    for (let y = 3; y < 7; y++) for (let x = 3; x < 7; x++) d.set([0, 0, 0, 255], (y * w + x) * 4);
+    d.set([241, 241, 241, 255], 5 * 4);
+    removeBackground(d, w, h, { tol: 0.01 });
+    expect(d[5 * 4 + 3]).toBeGreaterThan(0);
+    // (the white still goes)
+    expect(d[0 + 3]).toBe(0);
+  });
+
+  it('Insert Object says what the file\'s bytes will show, as the object then shows them', () => {
+    // a PNG's signature and IHDR, 2 × 2 pixels (PNG specification, 11.2.2 IHDR); a TIFF's little-endian header (TIFF 6.0, section 2)
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0]);
+    const tiff = new Uint8Array([0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 0, 0]);
+    expect(showsContents('scan.tif', png)).toBe(true);
+    expect(showsContents('photo.png', tiff)).toBe(false);
+  });
+});
+
+describe('review round: Batch Convert', () => {
+  it('a name chosen with no folder to hold it in is not held from later conversions', async () => {
+    expect(await freeBatchName('benzene', 'png', new Set(), async () => false)).toBe('benzene.png');
+    expect(await freeBatchName('benzene', 'png', new Set(), async () => false)).toBe('benzene.png');
   });
 });

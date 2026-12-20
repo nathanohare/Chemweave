@@ -381,6 +381,8 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   const fillStroke = (d: string) => { fill(d); stroke(d); };
 
   // ---- clipping: each new clip is the old one narrowed (an SVG clipPath clipped by the last)
+  /** ETO_CLIPPED's clips made so far, by the clip they are within and their rectangle. */
+  const textClips = new Map<string, string>();
   const addClip = (d: string, rule: 'nonzero' | 'evenodd' = 'nonzero', from = s.clip): string => {
     const id = `emfclip${++clipIds}`;
     defs.push(`<clipPath id="${id}"${from ? ` clip-path="url(#${from})"` : ''}><path d="${d}" clip-rule="${rule}"/></clipPath>`);
@@ -519,10 +521,13 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     if (dib.kind === 'file') {
       href = `data:${dib.mime};base64,${base64(dib.bytes)}`;
       // (a JPEG or PNG of which only a part is drawn: the whole picture placed so that part fills the
-      // destination, cut to it; rows counted from its top, as the picture file has them)
+      // destination, cut to it; rows counted from its top, as the picture file has them. Only a part
+      // that lies inside the picture: BitBlt gives the destination's size as the source's, and a
+      // record's size can disagree with the picture's own, and those draw the whole picture as before)
       const whole = rasterSize(dib.bytes, dib.mime);
       const [sx, sy, sw, sh] = src;
-      if (whole && sw > 0 && sh > 0 && (sx || sy || sw !== whole.w || sh !== whole.h)) {
+      const inside = !!whole && sw > 0 && sh > 0 && sx >= 0 && sy >= 0 && sx + sw <= whole.w && sy + sh <= whole.h;
+      if (whole && inside && (sx || sy || sw !== whole.w || sh !== whole.h)) {
         const m = mul([dw, 0, 0, dh, dx, dy], T);
         const id = `emfclip${++clipIds}`;
         defs.push(`<clipPath id="${id}"><rect width="1" height="1"/></clipPath>`);
@@ -624,7 +629,13 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const r = [i32(o + 56), i32(o + 60), i32(o + 64), i32(o + 68)];
     const rectOk = r[2] > r[0] && r[3] > r[1];
     // ETO_CLIPPED (0x4): the text, and the background behind it, cut to the record's rectangle as well as the clip
-    const clip = options & 0x4 && rectOk ? addClip(rectPath(r[0], r[1], r[2], r[3])) : s.clip;
+    // (one clip for each rectangle within one clip: an Office table's cells clip every text to its cell)
+    let clip = s.clip;
+    if (options & 0x4 && rectOk) {
+      const d = rectPath(r[0], r[1], r[2], r[3]), key = `${s.clip ?? ''}\u0000${d}`;
+      clip = textClips.get(key) ?? addClip(d);
+      textClips.set(key, clip);
+    }
     if (options & 0x2) {
       // opaque: the given rectangle filled with the background colour first
       if (rectOk) fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 });
