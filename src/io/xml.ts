@@ -128,7 +128,7 @@ function cutDoctypes(text: string, subsets?: string[]): string {
 export function parseNoDoctype(text: string, type: DOMParserSupportedType = 'application/xml'): Document {
   let cut: string;
   try { cut = withoutDoctype(text); } catch { cut = '<parsererror/>'; }
-  if (nestedDeeperThan(cut, MAX_PART_NESTING)) cut = '<parsererror/>';
+  if (nestedDeeperThan(cut, partNestingLimit())) cut = '<parsererror/>';
   return new DOMParser().parseFromString(cut, type);
 }
 
@@ -203,7 +203,7 @@ export function checkedSvgText(text: string): string | null {
   let got: string;
   try { got = withSvgEntities(text); } catch { return null; }
   // (nested deeper than any part is read: refused before it is parsed, as xmlPart refuses one)
-  if (nestedDeeperThan(got, MAX_PART_NESTING)) return null;
+  if (nestedDeeperThan(got, partNestingLimit())) return null;
   if (typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
   return got;
 }
@@ -213,7 +213,7 @@ export function parseSvgText(text: string): Document {
   let got: string;
   try { got = withSvgEntities(text); } catch { got = '<parsererror/>'; }
   // (nested deeper than any part is read: refused before it is parsed, which took the command line minutes)
-  if (nestedDeeperThan(got, MAX_PART_NESTING)) got = '<parsererror/>';
+  if (nestedDeeperThan(got, partNestingLimit())) got = '<parsererror/>';
   return new DOMParser().parseFromString(got, 'image/svg+xml');
 }
 
@@ -225,7 +225,7 @@ export function parseSvgText(text: string): Document {
 export function xmlPart(bytes: Uint8Array | undefined, name = 'A part of this file'): Document | null {
   if (!bytes) return null;
   const text = withoutDoctype(new TextDecoder().decode(bytes));
-  if (nestedDeeperThan(text, MAX_PART_NESTING)) throw partTooDeep(name);
+  if (nestedDeeperThan(text, partNestingLimit())) throw partTooDeep(name);
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   return doc.getElementsByTagName('parsererror').length ? null : doc;
 }
@@ -242,8 +242,26 @@ export function xmlPart(bytes: Uint8Array | undefined, name = 'A part of this fi
  */
 export const MAX_PART_NESTING = 5000;
 
-/** The error for a part nested deeper than MAX_PART_NESTING. */
-export const partTooDeep = (name: string) => new Error(`${name} cannot be read: it has parts nested more than ${MAX_PART_NESTING.toLocaleString('en-US')} levels deep.`);
+/**
+ * The command line's own limit (chemweave and its MCP server, which parse with jsdom): a part 4,900
+ * deep took jsdom about 3 s to parse, and an OpenDocument file with sections in table cells nearer
+ * the cap 7 to 12 s; 2,000 levels take it about half a second. `--max-nesting` sets another, up to
+ * MAX_PART_NESTING.
+ */
+export const CLI_PART_NESTING = 2000;
+
+let partNesting = MAX_PART_NESTING;
+
+/** The most levels a part may nest here: MAX_PART_NESTING, unless the command line set its own (setPartNesting). */
+export const partNestingLimit = (): number => partNesting;
+
+/** Set the most levels a part may nest (1 to MAX_PART_NESTING), for every reader from now on. */
+export function setPartNesting(levels: number): void {
+  partNesting = Number.isFinite(levels) ? Math.max(1, Math.min(MAX_PART_NESTING, Math.round(levels))) : MAX_PART_NESTING;
+}
+
+/** The error for a part nested deeper than partNestingLimit(). */
+export const partTooDeep = (name: string) => new Error(`${name} cannot be read: it has parts nested more than ${partNesting.toLocaleString('en-US')} levels deep.`);
 
 /**
  * Whether XML text has elements nested more than `max` levels deep, found in one pass over the text

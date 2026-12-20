@@ -1511,7 +1511,7 @@ class Reader {
     const body = kids(n.tree, 'sp').find((sp) => phOf(sp)?.type === 'body');
     const tx = kid(body, 'txBody');
     const { text, looks } = this.notesText(tx);
-    const notes = text.replace(/\s+$/, '');
+    const notes = text.trimEnd();
     // the notes page's other things: pictures, text boxes and shapes added in Notes Page view, kept
     // as they are (not its placeholders: the slide's picture, the notes, and the notes master's
     // header, footer, date and number, which it makes again) (coordinators #712)
@@ -4139,7 +4139,7 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
     // its notes, as kept, with their formatting; or as PowerPoint has them, when their text or formatting
     // was changed there (a file's notes are read without the spaces they end in, and with \n line breaks)
     const last = out[out.length - 1];
-    const trimmed = keep.notes.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+    const trimmed = keep.notes.replace(/\r\n?/g, '\n').trimEnd();
     const keptLook = keep.notesLook ?? (s.notes === keep.notes ? s.notesLook : undefined);
     const looks = (t: string, l: NotesLook | undefined) => JSON.stringify(notesCharLooks(t, l).slice(0, s.notes.length));
     if (s.notes !== trimmed || looks(keep.notes, keep.notesLook) !== looks(s.notes, s.notesLook)) {

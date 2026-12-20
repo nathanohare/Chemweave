@@ -96,6 +96,9 @@ function orderValue(o: string): number {
  * them); null when it has none. Atoms that are a group (Chem4Word's functional groups: OMe, Ph,
  * CO2Et) keep their name as the label.
  */
+/** The most characters of an atom's label read from a CML file's elementType (a long condensed label is about 30). */
+export const MAX_CML_LABEL = 200;
+
 export function readCml(text: string): Contents | null {
   const root = parse(text);
   if (!root || !isCml(root)) return null;
@@ -147,7 +150,9 @@ export function readCml(text: string): Contents | null {
       register(idsIn.get(m)!, key, id, own);
     }
     atoms.push({
-      id, x, y, z: z ?? 6, label: z === undefined ? type : null,
+      // (an elementType that isn't an element is shown as the atom's label: cut to MAX_CML_LABEL characters, as a damaged
+      // or hostile file can make it any length, and a label's layout takes time for each character)
+      id, x, y, z: z ?? 6, label: z === undefined ? type.slice(0, MAX_CML_LABEL) : null,
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
       isotope: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
       just: 'auto',

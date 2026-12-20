@@ -44,7 +44,7 @@ import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, 
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
-import { minOf, maxOf } from './min-max';
+import { maxOf, minOf, pushAll } from './min-max';
 import { atomCharge } from '../label-charge';
 
 // ---------------------------------------------------------------- the plain scene
@@ -1520,7 +1520,7 @@ export function readCmlFile(text: string): FScene | null {
       const own = (mol.leftOut ?? 0) - parts.reduce((t, p) => t + (p.leftOut ?? 0), 0);
       if (own > 0) scene.leftOut = (scene.leftOut ?? 0) + own;
       kids(m, 'molecule').forEach((part, i) => yDownOf.set(parts[i], c4wAt(part)));
-      scene.mols.push(...parts);
+      pushAll(scene.mols, parts);
       continue;
     }
     yDownOf.set(mol, c4wAt(m));

@@ -250,7 +250,7 @@ export function sdRecords(text: string): { name: string; molblock: string; field
     const end = molblockEnd(body);
     if (end < 0) { out.push({ name: body.split('\n')[0].trim(), molblock: '', fields: '' }); continue; }
     const molblock = body.slice(0, end) + '\n';
-    out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').replace(/\s+$/, '') });
+    out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').trimEnd() });
   }
   return out;
 }

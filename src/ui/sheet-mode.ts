@@ -91,6 +91,7 @@ import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
 import { COPY_MARK } from '../io/table-clip';
+import { trimEndNewlines } from '../text/space-runs';
 
 
 /** The most SMILES strings drawn from one paste. */
@@ -3360,7 +3361,8 @@ function plainText(v: Value): string {
   return typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : v === null ? '' : String(v);
 }
 
-const normalizeEol = (t: string) => t.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+// (the end's line breaks taken off in one pass: an end-anchored pattern retries from each one of a long run)
+const normalizeEol = (t: string) => trimEndNewlines(t.replace(/\r\n/g, '\n'));
 
 /** Cells read back from our own clipboard copy (structures get ids of their own). */
 function reviveBlock(b: CellBlock): CellBlock {

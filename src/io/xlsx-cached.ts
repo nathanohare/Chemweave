@@ -10,6 +10,7 @@ import type { Sheet, Workbook, Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
 import { formulaRefs, tokenize, type RefToken } from '../sheet/formula';
 import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
+import { pushAll } from './min-max';
 
 /** A formula cell's value as the file had it (an error by its code). */
 export interface FileValue {
@@ -173,7 +174,7 @@ function refsOf(book: Workbook, text: string, depth = 0, used?: { h: number }): 
     if (!n) continue;
     const more = depth < 4 ? refsOf(book, n.formula, depth + 1, used) : null;
     if (!more) return null;
-    refs.push(...more);
+    pushAll(refs, more);
   }
   return refs;
 }

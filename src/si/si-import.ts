@@ -21,6 +21,7 @@ import { boldShare, cleanSpace, mergeRuns, newPara, paraMarkup, paraText, R, run
 import { outline } from './si-import-text';
 import { finditer, fullmatch, isAlnum, isLower, isUpper, lstrip, match, matchingBlocks, rstrip, rx, search, split, strip, sub } from './py';
 import { charBefore } from '../regex-behind';
+import { oneSpace } from '../text/space-runs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Values = Record<string, any>;
@@ -312,7 +313,9 @@ export function labelsFromSuperscripts(f: string): string {
 }
 
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed] from an HRMS sentence. */
-export function parseHrms(text: string): [Values, string, string] {
+export function parseHrms(textIn: string): [Values, string, string] {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(textIn);
   const value: Values = {};
   const head = search(KEY.get('hrms')!, text);
   const rest = head ? text.slice(head.end) : text;
@@ -464,7 +467,9 @@ function saysLabeled(name: string, line: string): (isotope: string) => boolean {
   return (isotope) => named.has(isotope);
 }
 
-export function parseIr(text: string): Values {
+export function parseIr(textIn: string): Values {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(textIn);
   const head = search(KEY.get('ir')!, text);
   let rest = head ? text.slice(head.end) : text;
   const value: Values = {};
@@ -622,7 +627,9 @@ const COLUMN = rx('\\b(?:chiral(?:pak|cel)|lux|whelk|cyclobond|daicel|regis|phen
 const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?[nA-Za-z][\\w-]*)*');
 
 /** ee or er with how it was measured. */
-export function parseEe(text: string): Values {
+export function parseEe(textIn: string): Values {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(textIn);
   const value: Values = {};
   let m = search(rx('(?P<v>[>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b'), text);
   if (m) value.value = m.group('v')!.replace(/\s+/g, '') + '% ee';
@@ -660,7 +667,8 @@ export function parseCcdc(text: string): Values {
 
 /** [the sentence without its citation numbers, the numbers]: "…literature.3,4" → ["…literature.", ["3", "4"]]. */
 export function citations(textIn: string): [string, string[]] {
-  let text = textIn;
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  let text = oneSpace(textIn);
   let cites: string[] = [];
   const numbers = (spec: string): string[] => {
     const out: string[] = [];

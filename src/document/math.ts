@@ -110,13 +110,48 @@ function tokens(src: string): Tok[] {
   return out;
 }
 
+/**
+ * The most groups and arguments typed or pasted LaTeX is read through, one inside another (as
+ * MAX_MATH_NESTING for an equation read from a file, counting a group and the argument it is in
+ * each). Deeper, the rest of a group is shown as its text: reading goes through the levels by
+ * calling itself, so thousands of nested braces or \hat\hat… would overflow the stack.
+ */
+const MAX_TEX_LEVELS = 2 * 120;
+
+/** A token as it was typed (braces are not asked for here: the callers write them). */
+function tokText(t: Tok): string {
+  return t.k === 'cmd' ? (t.v.length === 1 ? t.v : `\\${t.v}`) : t.k === 'ch' ? t.v : t.k === '^' ? '^' : t.k === '_' ? '_' : t.k === 'lbr' ? '[' : t.k === 'rbr' ? ']' : t.k === 'open' ? '{' : '}';
+}
+
 class Reader {
   i = 0;
+  /** The groups and arguments being read, one inside another. */
+  private level = 0;
   constructor(private toks: Tok[]) {}
   peek(): Tok | undefined { return this.toks[this.i]; }
 
+  /** The rest of a group as its text, up to (not taking) the brace that closes it. */
+  private restAsText(): MathNode {
+    let depth = 0, s = '';
+    while (this.i < this.toks.length) {
+      const t = this.toks[this.i];
+      if (t.k === 'close' && depth === 0) break;
+      this.i++;
+      if (t.k === 'open') { depth++; s += '{'; continue; }
+      if (t.k === 'close') { depth--; s += '}'; continue; }
+      s += tokText(t);
+    }
+    return { t: 'sym', s, style: 'text' };
+  }
+
   /** Read until a closing brace (or `stop`), or the end. */
   row(stop?: (t: Tok) => boolean): MathNode {
+    if (this.level >= MAX_TEX_LEVELS) return this.restAsText();
+    this.level++;
+    try { return this.rowAt(stop); } finally { this.level--; }
+  }
+
+  private rowAt(stop?: (t: Tok) => boolean): MathNode {
     const kids: MathNode[] = [];
     while (this.i < this.toks.length) {
       const t = this.toks[this.i];
@@ -138,6 +173,22 @@ class Reader {
 
   /** One argument: a braced group, or the next single thing. */
   arg(): MathNode {
+    if (this.level >= MAX_TEX_LEVELS) {
+      const t = this.peek();
+      if (t?.k === 'open') return { t: 'sym', s: this.rawGroup(), style: 'text' };
+      return t?.k === 'close' ? { t: 'row', kids: [] } : this.restOne();
+    }
+    this.level++;
+    try { return this.argAt(); } finally { this.level--; }
+  }
+
+  /** The next single thing as its text (too deep to be read as LaTeX). */
+  private restOne(): MathNode {
+    const t = this.toks[this.i++];
+    return { t: 'sym', s: t ? tokText(t) : '', style: 'text' };
+  }
+
+  private argAt(): MathNode {
     // (spaces before it are nothing, as in TeX: \frac {a} {b})
     while (this.peek()?.k === 'ch' && /\s/.test((this.peek() as { v: string }).v)) this.i++;
     const t = this.peek();
@@ -193,7 +244,7 @@ class Reader {
       const t = this.toks[this.i++];
       if (t.k === 'open') { depth++; s += '{'; continue; }
       if (t.k === 'close') { if (--depth === 0) break; s += '}'; continue; }
-      s += t.k === 'cmd' ? (t.v.length === 1 ? t.v : `\\${t.v}`) : t.k === 'ch' ? t.v : t.k === '^' ? '^' : t.k === '_' ? '_' : t.k === 'lbr' ? '[' : ']';
+      s += tokText(t);
     }
     return s;
   }

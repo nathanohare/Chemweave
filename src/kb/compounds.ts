@@ -5,6 +5,7 @@
 import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { GAS_TAG, readPressureAt, unitAfterNumber } from '../chem/bench';
+import { oneSpace } from '../text/space-runs';
 
 /** A value as its source gives it, with the source's short name. */
 export interface Sourced { text: string; source: string }
@@ -38,7 +39,8 @@ export function vpMmHg(text: string): number | null {
 
 /** vpMmHg's reading and where in the text (with any tolerance taken out) it was written. */
 function vpRead(text: string): { mmHg: number; at: number; text: string } | null {
-  const t = text.replace(TOLERANCE, '');
+  // (runs of spaces read as one: TOLERANCE and the pattern below would retry from each space of a long run)
+  const t = oneSpace(text).replace(TOLERANCE, '');
   // (an exponent's minus may be the true minus, "1.2e−3 mm Hg")
   const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(t);
   if (!m) return null;
@@ -216,7 +218,8 @@ const DENSITY_LABEL = /^(?:density|specific gravity|sp\.? ?gr\.?|relative densit
  * "will sink" remark, and a flash point's closed cup (the usual test) don't count.
  */
 function saysMore(t: string, start: number, end: number, o: { density?: boolean; flash?: boolean; sameC?: number | null } = {}): boolean {
-  let rest = (t.slice(0, start) + ' ' + t.slice(end)).replace(SOURCE_TAG, ' ');
+  // (runs of spaces read as one: ROOM_TEMP would try every split of a run, taking seconds at thousands of spaces)
+  let rest = oneSpace(t.slice(0, start) + ' ' + t.slice(end)).replace(SOURCE_TAG, ' ');
   const same = o.sameC;
   if (typeof same === 'number') {
     rest = rest.replace(ANY_TEMP, (all, n: string, c?: string, d?: string, k?: string) => {
