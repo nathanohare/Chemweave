@@ -92,17 +92,22 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   const cols = new Set<number>(), rows = new Set<number>();
   // the relative ends of blocks (listed after the rest, in the room left: a block is moved only through them, moveFormula)
   const rel = new Set<number>();
-  const refsOf = (formula: string) => {
+  // the places just inside blocks' ends (listed last of these, in the room left: they only let a block whose end Excel
+  // took out shrink, so they never push out the ends themselves; for a block with a relative end as well, moveFormula)
+  const innerCols = new Set<number>(), innerRows = new Set<number>();
+  const refsOf = (formula: string, cell = false) => {
     for (const r of formulaRefs(formula)) {
       if (!onSheet(r, sheet) || r.broken) continue;
       if (r.b && r.kind !== 'cols') for (const c of [r.a, r.b]) if (!c.absRow) rel.add(c.row);
+      // (and a chemistry formula's single cells with a relative row: moved as the grid lists them, moveFormula's `cells`)
+      if (cell && !r.b && r.kind !== 'cols' && !r.a.absRow) rel.add(r.a.row);
       for (const c of [r.a, r.b]) {
         if (!c) continue;
         cols.add(c.col);
         if (c.absRow && r.kind !== 'cols') rows.add(c.row);
       }
-      for (const i of innerOf(r.a.col, r.b?.col)) cols.add(i);
-      if (r.kind !== 'cols' && r.a.absRow && r.b?.absRow) for (const i of innerOf(r.a.row, r.b.row)) rows.add(i);
+      for (const i of innerOf(r.a.col, r.b?.col)) innerCols.add(i);
+      if (r.kind !== 'cols' && r.b) for (const i of innerOf(r.a.row, r.b.row)) innerRows.add(i);
     }
   };
   for (const { col, def } of ms.defs) {
@@ -113,7 +118,7 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   }
   for (const m of ms.cells) {
     cols.add(m.c);
-    if (m.formula) refsOf(m.formula);
+    if (m.formula) refsOf(m.formula, true);
   }
   for (const c of ms.chemCols) cols.add(c);
   // (rules left out of Excel's copy for their chemistry: their ends, so they move with their cells;
@@ -170,9 +175,11 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     more(grid.cols, elsewhere.cols, true, true);
     more(grid.rows, elsewhere.rows, false, true);
   }
-  // then the relative ends of blocks, then the columns and rows Formula Style was set off on (columns first), in the room
+  // then the relative ends of blocks, the places just inside blocks' ends, then the columns and rows Formula Style was set off on (columns first), in the room
   // left, so many of them never push out the places that formulas and the filter point at, here or on other sheets
   more(grid.rows, rel, false, false);
+  more(grid.cols, innerCols, true, false);
+  more(grid.rows, innerRows, false, false);
   more(grid.cols, ms.chemOffCols ?? [], true, false);
   more(grid.rows, ms.chemOffRows ?? [], false, false);
   if (!grid.cols.length && !grid.rows.length) return null;
@@ -265,7 +272,8 @@ function crossMap(pairs: Map<number, number | null>, max: number): (i: number) =
  */
 export function readGridName(text: string | null | undefined, grid: Grid | undefined): Mover {
   if (!text || !grid) return STILL;
-  const areas = text.split(/,(?=(?:[^']*'[^']*')*[^']*$)/).map((a) => a.slice(a.lastIndexOf('!') + 1).trim());
+  const whole = text.split(/,(?=(?:[^']*'[^']*')*[^']*$)/);
+  const areas = whole.map((a) => a.slice(a.lastIndexOf('!') + 1).trim());
   if (areas.length !== grid.cols.length + grid.rows.length) return STILL;
   const cols = new Map<number, number | null>(), rows = new Map<number, number | null>();
   let moved = false;
@@ -275,6 +283,9 @@ export function readGridName(text: string | null | undefined, grid: Grid | undef
     const m = isCol ? /^\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})$/.exec(a) : /^\$?(\d{1,7}):\$?(\d{1,7})$/.exec(a);
     let now: number | null = null;
     if (m && m[1].toUpperCase() === m[2].toUpperCase()) now = isCol ? colNumber(m[1]) : Number(m[1]) - 1;
+    // (only #REF! says Excel took the column or row out: an area that can't be read otherwise says nothing of where
+    // it went, and is left out, as one the name doesn't list)
+    else if (!/#REF!/i.test(whole[i])) { moved = true; return; }
     (isCol ? cols : rows).set(was, now);
     if (now !== was) moved = true;
   });
@@ -296,7 +307,14 @@ function colNumber(name: string): number {
  * Excel moves them when it puts in or takes out rows or columns there (coordinators #771). Null
  * when a cell it points at was taken out.
  */
-export function moveFormula(text: string, sheet: string, from: { row: number; col: number }, to: { row: number; col: number }, m: Mover, refErrors = true): string | null {
+export function moveFormula(text: string, sheet: string, from: { row: number; col: number }, to: { row: number; col: number }, m: Mover, refErrors = true,
+  /**
+   * A chemistry formula in a cell (not a property column's or a rule's, whose relative rows are each cell's own row): a
+   * single cell of this sheet with a relative row (=MW(A5)) goes where the grid's name lists its row, as Excel moves
+   * it, not with the formula's own cell (rows taken out between the two move only one of them); with the cell when
+   * the name doesn't list it.
+   */
+  cells = false): string | null {
   if (m === STILL && from.row === to.row && from.col === to.col) return text;
   let lost = false;
   const out = mapRefs(text, (r) => {
@@ -315,6 +333,11 @@ export function moveFormula(text: string, sheet: string, from: { row: number; co
     // (`listed`: only as the grid's name lists it, nothing guessed, for the places looked through to find what is left of a block)
     const rowNow = (c: CellRef, i: number, listed = false): number | null => {
       if (whole) return i;
+      if (cells && here && !r.b && !c.absRow && o.rowListed) {
+        const v = o.rowListed(i);
+        if (v === null) return o.rowGone?.(i) ? GONE : null;
+        if (v !== undefined) return v >= 0 && v < MAX_ROWS ? v : null;
+      }
       if (listedEnds && !c.absRow) listed = true;
       else if (here && !c.absRow) { const v = i + to.row - from.row; return v >= 0 && v < MAX_ROWS ? v : null; }
       let v: number | null | undefined;
@@ -653,7 +676,10 @@ export function restoreSheet(
       if (s.colDefs.has(p.c)) s.setCell(p.r, p.c, { style });
       else out.changed++;
     } else if (x.formula) {
-      const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m);
+      // (its single cells as the grid lists them only while the cell is where the grid says: one a sort moved in Excel
+      // takes its relative rows with it, as Excel's sort does)
+      const placed = m.row(x.r) === p.r && m.col(x.c) === p.c;
+      const formula = moveFormula(x.formula, s.name, { row: x.r, col: x.c }, { row: p.r, col: p.c }, m, true, placed);
       if (formula === null) { out.changed++; return; }
       s.setCell(p.r, p.c, { input: formula, style });
       // the array it spilled was saved as values: the formula fills those cells again

@@ -2909,9 +2909,10 @@ class Reader {
       const look = this.look(sp, spPr);
       const sh: Omit<Shape, 'id'> = { kind: 'geo', geo, ...where, ...flips(box), color: look.line ?? look.fill ?? '#000000' };
       // its adjust values (corner size, head length...), kept to write back while it is the same preset
-      const gds = kids(kid(spPr, 'prstGeom', 'avLst'), 'gd').filter((g) => /^[A-Za-z0-9]+$/.test(g.getAttribute('name') ?? '') && /^val [+-]?\d+$/.test(g.getAttribute('fmla') ?? ''));
+      // (as many and as long as the writer writes them back, isAdjustGd: a name of up to 24 letters and digits, a value of up to 10 digits, 12 of them)
+      const gds = kids(kid(spPr, 'prstGeom', 'avLst'), 'gd').filter((g) => /^[A-Za-z0-9]{1,24}$/.test(g.getAttribute('name') ?? '') && /^val [+-]?\d{1,10}$/.test(g.getAttribute('fmla') ?? ''));
       const named = new Map<string, string>();
-      for (const g of gds) if (!named.has(g.getAttribute('name')!)) named.set(g.getAttribute('name')!, g.getAttribute('fmla')!.replace('val +', 'val '));
+      for (const g of gds) if (!named.has(g.getAttribute('name')!) && named.size < 12) named.set(g.getAttribute('name')!, g.getAttribute('fmla')!.replace('val +', 'val '));
       if (named.size) sh.adjust = { prst, gd: [...named].map(([n, f]) => `<a:gd name="${n}" fmla="${f}"/>`).join('') };
       // an action button, or any shape with an action on a click
       const click = this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));

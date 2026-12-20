@@ -2,7 +2,8 @@
 //
 // Low-severity Excel, ODS, XLS and Office chart bugs (batch Excel 10). Every file here is built in
 // the test (written by Chemweave, then changed the way Excel changes it); chemistry values come
-// from outside sources named where they are used: aspirin C9H8O4 and caffeine C8H10N4O2 (PubChem).
+// from outside sources named where they are used: aspirin C9H8O4 (PubChem CID 2244, https://pubchem.ncbi.nlm.nih.gov/compound/2244)
+// and caffeine C8H10N4O2 (PubChem CID 2519, https://pubchem.ncbi.nlm.nih.gov/compound/2519).
 // No new source module is imported at the top: what this batch adds lives in existing modules.
 
 import { describe, it, expect, vi } from 'vitest';

@@ -382,7 +382,7 @@ function excelMoves(bytes: Uint8Array, opts: { to: (r: number, c: number) => [nu
 describe('structures and property columns after Excel moved cells', () => {
   it('writes the hidden name that Excel keeps up to date', async () => {
     const wb = part(await compounds(), 'xl/workbook.xml');
-    expect(wb).toContain('<definedName name="_ChemIllustrator_Grid" localSheetId="0" hidden="1">Compounds!$A:$A,Compounds!$B:$B,Compounds!$C:$C,Compounds!$D:$D,Compounds!$1:$1,Compounds!$2:$2</definedName>');
+    expect(wb).toContain('<definedName name="_ChemIllustrator_Grid" localSheetId="0" hidden="1">Compounds!$A:$A,Compounds!$B:$B,Compounds!$C:$C,Compounds!$D:$D,Compounds!$1:$1,Compounds!$2:$2,Compounds!$3:$3</definedName>');
     // and it isn't one of the workbook's own names here
     const { book } = await readXlsx(await compounds());
     expect(book.names).toEqual([]);
@@ -391,7 +391,8 @@ describe('structures and property columns after Excel moved cells', () => {
   it('finds them again after a row is put in above the table', async () => {
     const moved = excelMoves(await compounds(), {
       to: (r, c) => [r + 1, c], rowsMove: true,
-      name: (f) => f.replace('$1:$1', '$2:$2').replace(/\$2:\$2$/, '$3:$3'),
+      // (every row the name lists one down, as Excel moves it)
+      name: (f) => f.replace(/\$(\d+):\$(\d+)/g, (_, a: string, b: string) => `$${Number(a) + 1}:$${Number(b) + 1}`),
     });
     const { s, warnings } = await open(moved);
     expect(warnings).toEqual([]);

@@ -1,0 +1,7 @@
+Fixed: Spreadsheet: a chart's category labels in several levels, in an Excel file that doesn't say how many labels there are or which way its series run, are read the way the levels fit, not always down the columns.
+Fixed: Spreadsheet: a place in an Excel file that Chemweave can't read where it lists its own rows is no longer taken as a row Excel deleted, so formulas there aren't turned into #REF!.
+Fixed: Spreadsheet: Paste Special (All, Values, Skip Blanks) and Paste Values keep a picture placed in a cell, as a plain paste does.
+Fixed: Spreadsheet: charts and embedded objects added in Excel to a dashboard's sheet are no longer lost when the file is opened: they go to the sheet beside the dashboard with the cells Excel saved, and opening says so.
+Fixed: Spreadsheet: in a sheet with many chemistry formulas over ranges, the rows just inside the ranges no longer crowd out the ranges' own ends from what Chemweave saves for Excel, and a range like $A$2:A5 now shrinks when Excel deletes its last row.
+Fixed: Spreadsheet: a chemistry formula that reads a single cell (such as =MW(A5)) now still reads that cell after Excel deletes a row between the two.
+Under the hood: PowerPoint shapes' adjustments are read and saved under the same limits as pictures' shapes; tests for pictures whose type is known only by their name and for charts whose data workbook is too big to keep; the sources of two test formulas are named.
