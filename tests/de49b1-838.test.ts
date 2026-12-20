@@ -430,7 +430,8 @@ describe('Text figure deleted beside another figure of the same name', () => {
     const id = await m.p.addTextFigure(text, new Uint8Array([1, 2, 3]), 'png');
     const figs = text.data.figures as Json;
     const file = String((figs[id] as Json).file);
-    const other = file.replace(/\.png$/, '.pdf');
+    // (a vector copy's name: the .emf a figure made elsewhere shows as its own picture)
+    const other = file.replace(/\.png$/, '.emf');
     await m.f.writeBytes(`${text.folder}/${other}`, new Uint8Array([4]));
     figs['fig-other'] = { file: other };
     await m.p.writeSectionText(text, `Intro.\n!figure{${id}}\n!figure{fig-other}`);
@@ -452,5 +453,12 @@ describe('Web version: the Reload notice with recovery copies switched off', () 
     const u = new WebUpdates({ finishTyping: () => {}, anyDirty: () => true, recoveryOn: () => false, keepForReload: async () => false, reloading: () => {}, uncopyable: () => true }, 'old', fetcher);
     await u.check();
     expect(document.querySelector('.keep-notice')?.textContent ?? '').toContain('recovery copies are switched off');
+  });
+  it('says the other tabs are still kept when recovery copies are on', async () => {
+    document.querySelector('.keep-notice')?.remove();
+    const fetcher = (async () => new Response(JSON.stringify({ build: 'newest' }))) as typeof fetch;
+    const u = new WebUpdates({ finishTyping: () => {}, anyDirty: () => true, recoveryOn: () => true, keepForReload: async () => false, reloading: () => {}, uncopyable: () => true }, 'old', fetcher);
+    await u.check();
+    expect(document.querySelector('.keep-notice')?.textContent ?? '').toContain('Other unsaved work is kept');
   });
 });
