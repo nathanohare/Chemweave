@@ -10,6 +10,7 @@ import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
+import { presetColorHex } from '../css-colors';
 
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
 const num = (v: string | null | undefined, d: number) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
@@ -257,7 +258,8 @@ export function drawingColour(el: Element | null, theme: string[]): string | und
   if (el.localName === 'srgbClr') hex = v ?? undefined;
   else if (el.localName === 'schemeClr') hex = v && SCHEME[v] !== undefined ? theme[SCHEME[v]] : undefined;
   else if (el.localName === 'sysClr') hex = el.getAttribute('lastClr') ?? (v === 'window' ? 'FFFFFF' : '000000');
-  else if (el.localName === 'prstClr') hex = ({ black: '000000', white: 'FFFFFF', red: 'FF0000', green: '008000', blue: '0000FF', yellow: 'FFFF00', gray: '808080' } as Record<string, string>)[v ?? ''];
+  // (every preset ECMA-376 names: ST_PresetColorVal, Part 1, 20.1.10.48)
+  else if (el.localName === 'prstClr') hex = presetColorHex(v ?? '') ?? undefined;
   if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return undefined;
   return applyColorMods(hex, kids(el));
 }

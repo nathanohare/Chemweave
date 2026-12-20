@@ -183,7 +183,9 @@ function bodyRuns(el: Element | null): NoteRun[] | null {
   kids(kid(el, 'txBody'), 'p').forEach((p, i) => {
     if (i) out.push({ text: '\n' });
     // (a field, such as an @mention, is a run of text with its own look too)
-    for (const r of kids(p).filter((k) => k.localName === 'r' || k.localName === 'fld')) {
+    for (const r of kids(p).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br')) {
+      // (a line break in the paragraph, Shift+Enter: a:br, ECMA-376 Part 1, 21.1.2.2.1)
+      if (r.localName === 'br') { out.push({ text: '\n' }); continue; }
       const pr = kid(r, 'rPr');
       const at = (n: string) => pr?.getAttribute(n);
       const base = dmlFraction(at('baseline'), 0);
@@ -201,7 +203,8 @@ function modernNote(el: Element, authorOf: AuthorOf, created: string | null): Co
 }
 
 /** The plain text of PowerPoint 365's comment text (its paragraphs on lines of their own). */
-const bodyText = (el: Element | null): string => kids(kid(el, 'txBody'), 'p').map((p) => [...p.getElementsByTagName('*')].filter((e) => e.localName === 't').map((e) => e.textContent ?? '').join('')).join('\n');
+// (a line break in a paragraph, a:br, is a new line too: ECMA-376 Part 1, 21.1.2.2.1)
+const bodyText = (el: Element | null): string => kids(kid(el, 'txBody'), 'p').map((p) => [...p.getElementsByTagName('*')].filter((e) => e.localName === 't' || e.localName === 'br').map((e) => (e.localName === 'br' ? '\n' : e.textContent ?? '')).join('')).join('\n');
 
 /**
  * A slide's comments of PowerPoint 365's kind. They hang on the slide or an object rather than a

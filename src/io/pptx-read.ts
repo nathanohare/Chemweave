@@ -82,6 +82,7 @@ import { minOf } from './min-max';
 import { GROUP_LIMIT, groupNumberSource, newGroupNumber } from '../group-numbers';
 import { chiralShown } from '../chem/shown-configuration';
 import { plainMeasure } from '../chem/reaction';
+import { presetColorHex } from '../css-colors';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
 const GEO_BY_PRST = new Map(GEOS.filter((g) => g.prst).map((g) => [g.prst!, g.id]));
@@ -147,6 +148,8 @@ function gradClear(spPr: Element | null): number {
 }
 
 // (no prototype: the extension comes from a name in the file, and "constructor" or "__proto__" must find nothing)
+/** A part's extension, in lower case: what follows the last dot of its file name, "" for a name with none (not the whole path, "media/image1"). */
+const partExt = (path: string): string => /\.([^./\\]+)$/.exec(path)?.[1].toLowerCase() ?? '';
 const EXT_MIME: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m])));
 EXT_MIME.jpg = 'image/jpeg';
 EXT_MIME.tif = 'image/tiff';
@@ -264,12 +267,6 @@ interface Theme { colors: Record<string, string>; major: string; minor: string }
 
 /** A line end's length or width (a:headEnd/a:tailEnd len and w), as a share of a medium one; no prototype, as the name comes from the file. */
 const END_SIZE: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, { sm: 0.6, med: 1, lg: 1.5 });
-// (no prototype: the name comes from the file's prstClr, and "constructor" must find nothing)
-const PRESET: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
-  black: '000000', white: 'FFFFFF', red: 'FF0000', green: '008000', blue: '0000FF', yellow: 'FFFF00',
-  gray: '808080', grey: '808080', darkGray: 'A9A9A9', lightGray: 'D3D3D3', orange: 'FFA500', purple: '800080',
-});
-
 function hexToRgb(h: string): [number, number, number] {
   const n = parseInt(h.padStart(6, '0').slice(-6), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -363,7 +360,8 @@ function colorIn(el: Element | null, theme: Theme, clrMap: Record<string, string
     case 'srgbClr': hex = v; break;
     // (phClr: the colour a theme's fill style is used with)
     case 'schemeClr': hex = v === 'phClr' ? ph : themeColorHex(theme.colors, v, clrMap); break;
-    case 'prstClr': hex = PRESET[v] ?? '000000'; break;
+    // (every preset ECMA-376 names, ltGray as much as black: ST_PresetColorVal, 20.1.10.48)
+    case 'prstClr': hex = presetColorHex(v) ?? '000000'; break;
     case 'sysClr': hex = c.getAttribute('lastClr') ?? (v === 'window' ? 'FFFFFF' : '000000'); break;
     case 'scrgbClr': hex = linearHex(dmlFraction(c.getAttribute('r')), dmlFraction(c.getAttribute('g')), dmlFraction(c.getAttribute('b'))); break;
     case 'hslClr': hex = hslHex(Number(c.getAttribute('hue') ?? 0), dmlFraction(c.getAttribute('sat')), dmlFraction(c.getAttribute('lum'))); break;
@@ -722,7 +720,8 @@ class Reader {
     for (const c of kids(kid(el, 'clrScheme'))) {
       const v = kids(c)[0];
       if (!v) continue;
-      theme.colors[c.localName] = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? '000000' : v.getAttribute('val') ?? '000000';
+      // (a system color without the color it last was: the window's is white, the rest black, as colorIn reads one)
+      theme.colors[c.localName] = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? (v.getAttribute('val') === 'window' ? 'FFFFFF' : '000000') : v.getAttribute('val') ?? '000000';
     }
     const fonts = kid(el, 'fontScheme');
     theme.major = kid(fonts, 'majorFont', 'latin')?.getAttribute('typeface') || 'Arial';
@@ -1140,7 +1139,9 @@ class Reader {
     doc.style = { ...this.masterOut.drawing };
     const saved = { warnings: this.warnings, clrMap: this.clrMap, curPath: this.curPath, tables: this.tables, placed: this.placed, drawn: this.drawn, highlightPics: this.highlightPics, spidTargets: this.spidTargets, ownGroups: this.ownGroups };
     this.warnings = new Set();
-    if (clrMap) this.clrMap = { ...this.clrMap, ...clrMap };
+    // (through the master's color map and the layout's own, never the slide's being read when the
+    // artwork is first met: the layout's artwork is kept once, for every slide on it)
+    this.clrMap = { ...this.masterClrMap, ...(clrMap ?? {}) };
     this.tables = [];
     this.tableParts.clear();
     this.tableSeq.clear();
@@ -1191,8 +1192,9 @@ class Reader {
         if (rel?.external) kept = { type: rel.type, target: rel.target, external: true };
         else if (rel && /\/(image|hdphoto)$/.test(rel.type)) {
           const bytes = this.r.bytes(rel.target);
-          const ext = rel.target.split('.').pop()!.toLowerCase();
-          if (bytes) kept = { type: rel.type, data: this.mediaSrc(rel.target, bytes, this.mediaMime(rel.target, bytes)), ext };
+          const ext = partExt(rel.target);
+          // (a part named without an extension keeps none: its type is in its data)
+          if (bytes) kept = { type: rel.type, data: this.mediaSrc(rel.target, bytes, this.mediaMime(rel.target, bytes)), ...(ext ? { ext } : {}) };
         }
         if (kept) { rels.push(kept); e.setAttributeNS(NS.r, a.name, `__REL_${rels.length - 1}__`); continue; }
         // a link to a slide, or tags: they come off; anything else can't be kept
@@ -1579,12 +1581,17 @@ class Reader {
     const spid = Number(el.getElementsByTagNameNS(NS.p, 'cNvPr')[0]?.getAttribute('id'));
     if (!Number.isFinite(spid)) return;
     if (this.tables.length > tables) { this.tableSpids.set(tables, spid); return; }
+    // (the first thing the element made: the ids from `mark` on, looked up one by one, as nameNew
+    // does, not by going through all of the slide's things for each element, which made a slide
+    // of many animated shapes slow to open)
     let first: AnimTarget | null = null;
-    const look = (kind: AnimTarget['kind'], ids: Iterable<number>) => { for (const id of ids) if (id >= mark && (!first || id < first.id)) first = { kind, id }; };
-    look('atom', doc.atoms.keys());
-    look('caption', doc.captions.keys());
-    look('arrow', doc.arrows.keys());
-    look('shape', doc.shapes.keys());
+    const end = doc.idMark;
+    for (let id = mark; id < end && !first; id++) {
+      if (doc.atoms.has(id)) first = { kind: 'atom', id };
+      else if (doc.captions.has(id)) first = { kind: 'caption', id };
+      else if (doc.arrows.has(id)) first = { kind: 'arrow', id };
+      else if (doc.shapes.has(id)) first = { kind: 'shape', id };
+    }
     if (first && !this.spidTargets.has(spid)) this.spidTargets.set(spid, first);
   }
 
@@ -2100,7 +2107,7 @@ class Reader {
     const svg = svgTarget ? this.r.bytes(svgTarget) : null;
     const src = kid(fill, 'srcRect');
     const cut = (k: string) => Math.max(0, Math.min(0.99, dmlFraction(src?.getAttribute(k), 0)));
-    return { picture, pictureExt: target.split('.').pop()!.toLowerCase(), ...(svg ? { svg } : {}), ...(src ? { crop: { l: cut('l'), t: cut('t'), r: cut('r'), b: cut('b') } } : {}) };
+    return { picture, pictureExt: partExt(target), ...(svg ? { svg } : {}), ...(src ? { crop: { l: cut('l'), t: cut('t'), r: cut('r'), b: cut('b') } } : {}) };
   }
 
   /**
@@ -2153,7 +2160,7 @@ class Reader {
    * and is saved back: coordinators #701).
    */
   private mediaMime(target: string, bytes: Uint8Array): string {
-    const byExt = EXT_MIME[target.split('.').pop()!.toLowerCase()];
+    const byExt = EXT_MIME[partExt(target)];
     if (byExt) return byExt;
     const declared = this.r.contentType(target)?.toLowerCase().trim();
     if (declared && /^image\/[a-z0-9.+-]+$/.test(declared)) return canonicalPicture(declared);
@@ -2168,7 +2175,7 @@ class Reader {
     // (once for each file: a picture used on many slides or notes pages is one string, not one each)
     const key = `${mime}|${target}`;
     let src = this.mediaSrcs.get(key);
-    if (src === undefined) this.mediaSrcs.set(key, (src = pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(target.split('.').pop()))));
+    if (src === undefined) this.mediaSrcs.set(key, (src = pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(partExt(target) || undefined))));
     return src;
   }
   private mediaSrcs = new Map<string, string>();
@@ -2793,15 +2800,20 @@ class Reader {
     const arrow: Omit<Arrow, 'id'> = { ...a };
     // (as for a design shape's: an id in the tag is not the arrow's id here)
     delete (arrow as { id?: number }).id;
+    // (and its name and Hide as PowerPoint now has them)
+    paneNow(arrow, el);
     // its line recoloured, made thicker or dashed in PowerPoint (in files with a print of the line
     // as written: native-print.ts): PowerPoint's colour, width and dashes
     const spPr = kid(el, 'spPr');
     if (typeof saved?.pr === 'string' && saved.pr !== spPrPrint(spPr, 'look')) {
       const look = this.look(el, spPr);
       if (look.line && look.line.toLowerCase() !== '#000000') arrow.color = look.line; else delete arrow.color;
-      if (Math.abs(look.width - doc.style.lineWidth) > 0.05) arrow.lineWidth = +look.width.toFixed(2); else delete arrow.lineWidth;
       if (look.dashed || look.dotted) arrow.line = 'dashed';
       else if (arrow.line === 'dashed') arrow.line = 'solid';
+      // (a bold one is written 2.5 times its width, pptx-write connectorSpPr: PowerPoint's width is
+      // read back as the width that writes it, so a second save doesn't make it 2.5 times wider again)
+      const width = arrow.line === 'bold' ? look.width / 2.5 : look.width;
+      if (Math.abs(width - doc.style.lineWidth) > 0.05) arrow.lineWidth = +width.toFixed(2); else delete arrow.lineWidth;
     }
     // a straight one moved in PowerPoint goes where it is now
     const box = boxOf(kid(kid(el, 'spPr'), 'xfrm'), t);
@@ -2951,6 +2963,8 @@ class Reader {
         sh = { ...saved.s, ...where, kind: 'geo' } as Omit<Shape, 'id'>;
         // (the writer leaves the shape's id out of its tag; one found there is not taken: it would be the shape's id here, which a second shape or a temporary one may have)
         delete (sh as { id?: number }).id;
+        // (its name and Hide as PowerPoint now has them: unhidden or renamed there stays so)
+        paneNow(sh, sp);
         if (sh.orb) { const orb = soundOrbital(sh.orb); if (orb) sh.orb = orb; else delete sh.orb; }
         // (flipped as PowerPoint has it now)
         delete sh.flipH;
@@ -3360,10 +3374,16 @@ class Reader {
   private solidOnWhite(el: Element, ph: Element | null = null): string | null {
     const hex = this.color(el, ph);
     if (!hex) return null;
-    const clr = kids(el).find((k) => /Clr$/.test(k.localName));
-    const a = clr ? kids(clr).find((k) => k.localName === 'alpha') : undefined;
-    if (!a) return hex;
-    const f = Math.max(0, Math.min(1, dmlFraction(a.getAttribute('val'), 1)));
+    // (the see-through amount of the color itself and, for a theme fill style's placeholder color
+    // (phClr), of the color the fillRef gives it, both: each lets that much of what is under it through)
+    const alphaOf = (holder: Element | null): number => {
+      const clr = holder ? kids(holder).find((k) => /Clr$/.test(k.localName)) : undefined;
+      const a = clr ? kids(clr).find((k) => k.localName === 'alpha') : undefined;
+      return a ? Math.max(0, Math.min(1, dmlFraction(a.getAttribute('val'), 1))) : 1;
+    };
+    const usesPh = !!ph && kids(el).some((k) => k.localName === 'schemeClr' && k.getAttribute('val') === 'phClr');
+    const f = alphaOf(el) * (usesPh ? alphaOf(ph) : 1);
+    if (f >= 1) return hex;
     const [r, g, b] = hexToRgb(hex.slice(1));
     return rgbHex(r * f + 255 * (1 - f), g * f + 255 * (1 - f), b * f + 255 * (1 - f));
   }
@@ -3588,6 +3608,8 @@ class Reader {
     }
     const c: Omit<Caption, 'id'> & { id?: number } = { ...saved.c };
     delete c.id;
+    // (its name and Hide as PowerPoint now has them: unhidden or renamed there stays so)
+    paneNow(c, sp);
     this.savedCaptions.add(c);
     if (Array.isArray(c.runs)) c.runs = this.relink(c.runs, sp, now);
     if (saved.at?.length === 4 && saved.o?.length === 2) {
@@ -4045,6 +4067,19 @@ function oleItems(doc: Doc, id: number): Selection {
 }
 
 /** Mark everything added to `doc` since id `from` as part of one ChemDraw object. */
+/**
+ * A thing read back from its tag with its name and Hide as PowerPoint's Selection Pane has them
+ * now, not as saved: Hide is taken off (nameNew puts it back when the file still hides it), and
+ * the saved name is kept only while the file has the same one (nameNew gives a name changed there).
+ */
+function paneNow<T extends { name?: string; hidden?: boolean }>(x: T, el: Element): T {
+  const nv = kids(el).find((k) => /^nv/.test(k.localName));
+  const now = kid(nv ?? null, 'cNvPr')?.getAttribute('name')?.trim() ?? '';
+  if (x.name !== undefined && (typeof x.name !== 'string' || x.name.trim() !== now)) delete x.name;
+  delete x.hidden;
+  return x;
+}
+
 /** A frame's own name (not one PowerPoint made up, "Picture 3") and Hide in the Selection Pane, from its cNvPr. */
 function paneOf(nv: Element | null | undefined): { name?: string; hidden?: true } {
   const given = nv?.getAttribute('name')?.trim() ?? '';

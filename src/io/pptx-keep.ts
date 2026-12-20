@@ -56,7 +56,11 @@ const NS_DML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 function xmlAsA(el: Element): string {
   if (el.namespaceURI !== NS_DML) return elementXml(el);
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  const attrs = Array.from(el.attributes).filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:')).map((a) => ` ${a.name}="${esc(a.value)}"`).join('');
+  // (an attribute in another namespace is left out: the prefix the file declared for it isn't
+  // declared where this is written, which would make the slide unreadable; DrawingML's own goes with a:,
+  // and xml: needs no declaration)
+  const attrs = Array.from(el.attributes).filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:') && (!a.prefix || a.prefix === 'xml' || a.namespaceURI === NS_DML))
+    .map((a) => ` ${a.prefix && a.prefix !== 'xml' ? `a:${a.localName}` : a.name}="${esc(a.value)}"`).join('');
   const inner = Array.from(el.childNodes).map((n) => (n.nodeType === 1 ? xmlAsA(n as Element) : n.nodeType === 3 ? esc(n.textContent ?? '').replace(/>/g, '&gt;') : '')).join('');
   return inner ? `<a:${el.localName}${attrs}>${inner}</a:${el.localName}>` : `<a:${el.localName}${attrs}/>`;
 }

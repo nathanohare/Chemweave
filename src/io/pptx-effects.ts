@@ -4,10 +4,10 @@
 import type { BevelKind, Shape } from '../model';
 import { BEVELS } from '../render/shape-fx';
 import { dmlFraction } from './dml-color';
+import { hex6 } from './ooxml';
 
 const EMU = 12700;
 const emu = (pt: number) => Math.round(pt * EMU);
-const hex6 = (c: string) => c.replace('#', '').slice(0, 6).toUpperCase().padEnd(6, '0');
 const pct = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 100000);
 
 /**
@@ -25,7 +25,7 @@ export function effectsXml(s: Shape, outerShdw: string): string {
   if (s.softEdge && s.softEdge > 0) parts.push(`<a:softEdge rad="${emu(s.softEdge)}"/>`);
   const list = parts.length ? `<a:effectLst>${parts.join('')}</a:effectLst>` : '';
   const bevel = s.bevel && s.bevel.w > 0
-    ? `<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT w="${emu(s.bevel.w)}" h="${emu(s.bevel.h)}" prst="${s.bevel.kind}"/></a:sp3d>`
+    ? `<a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"/></a:scene3d><a:sp3d><a:bevelT w="${emu(s.bevel.w)}" h="${emu(s.bevel.h)}" prst="${BEVEL_IDS.has(s.bevel.kind) ? s.bevel.kind : 'circle'}"/></a:sp3d>`
     : '';
   return list + bevel;
 }

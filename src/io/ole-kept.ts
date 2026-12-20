@@ -48,8 +48,17 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedId
   const ids = new Map<number, number>(), bonds = new Map<number, number>();
   // (multicentre points after the atoms they stand for)
   const atoms = [...src.atoms.values()];
+  // (an atom's 3-D depth, Atom.depth, in drawing units, grows or shrinks with the drawing as it is
+  // resized, about the drawing's middle depth: by the change of its area's side, the mean of the
+  // two scales when it was stretched one way more than the other)
+  const o = map({ x: 0, y: 0 }), ex = map({ x: 1, y: 0 }), ey = map({ x: 0, y: 1 });
+  const k = Math.sqrt(Math.abs((ex.x - o.x) * (ey.y - o.y) - (ex.y - o.y) * (ey.x - o.x)));
+  const deep = atoms.filter((x) => typeof x.depth === 'number' && Number.isFinite(x.depth));
+  const mid = deep.length ? deep.reduce((t, x) => t + x.depth!, 0) / deep.length : 0;
+  const scaleDepth = Number.isFinite(k) && k > 0 && Math.abs(k - 1) > 1e-9;
   for (const a of [...atoms.filter((x) => !x.multi), ...atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
+    if (scaleDepth && typeof rest.depth === 'number' && Number.isFinite(rest.depth)) rest.depth = mid + (rest.depth - mid) * k;
     if (rest.multi) rest.multi = rest.multi.map((m) => ids.get(m)).filter((m): m is number => m !== undefined);
     if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo.group ??= 1;
     const p = map(a);

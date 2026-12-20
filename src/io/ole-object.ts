@@ -18,19 +18,25 @@ export const PACKAGE_REL = 'http://schemas.openxmlformats.org/officeDocument/200
 /** The content type of an OLE object's part (embeddings/oleObject1.bin). */
 export const OLE_TYPE = 'application/vnd.openxmlformats-officedocument.oleObject';
 
+/**
+ * A table looked up by a name from a file (an extension, a program's name, a class id): with no
+ * prototype, so "constructor" or "toString" finds nothing.
+ */
+const fileKeyed = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
+
 /** Office files Word embeds as parts of their own: their program's name for them, Word's name for the part, and the content type. */
-const OFFICE: Record<string, { prog: string; part: string; type: string; kind: string }> = {
+const OFFICE: Record<string, { prog: string; part: string; type: string; kind: string }> = fileKeyed({
   xlsx: { prog: 'Excel.Sheet.12', part: 'Microsoft_Excel_Worksheet', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', kind: 'Excel worksheet' },
   xlsm: { prog: 'Excel.SheetMacroEnabled.12', part: 'Microsoft_Excel_Macro-Enabled_Worksheet', type: 'application/vnd.ms-excel.sheet.macroEnabled.12', kind: 'Excel worksheet' },
   docx: { prog: 'Word.Document.12', part: 'Microsoft_Word_Document', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', kind: 'Word document' },
   docm: { prog: 'Word.DocumentMacroEnabled.12', part: 'Microsoft_Word_Macro-Enabled_Document', type: 'application/vnd.ms-word.document.macroEnabled.12', kind: 'Word document' },
   pptx: { prog: 'PowerPoint.Show.12', part: 'Microsoft_PowerPoint_Presentation', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', kind: 'PowerPoint presentation' },
   pptm: { prog: 'PowerPoint.ShowMacroEnabled.12', part: 'Microsoft_PowerPoint_Macro-Enabled_Presentation', type: 'application/vnd.ms-powerpoint.presentation.macroEnabled.12', kind: 'PowerPoint presentation' },
-};
+});
 /** Older Office objects whose whole compound file is the program's own file (an .xls, .doc or .ppt). */
-const BINARY: Record<string, string> = { 'Excel.Sheet.8': 'xls', 'Excel.Sheet.5': 'xls', 'Word.Document.8': 'doc', 'Word.Document.6': 'doc', 'PowerPoint.Show.8': 'ppt' };
+const BINARY: Record<string, string> = fileKeyed({ 'Excel.Sheet.8': 'xls', 'Excel.Sheet.5': 'xls', 'Word.Document.8': 'doc', 'Word.Document.6': 'doc', 'PowerPoint.Show.8': 'ppt' });
 /** Class ids of common objects, for compound files that don't name their program. */
-const CLASSES: Record<string, string> = {
+const CLASSES: Record<string, string> = fileKeyed({
   '{0003000C-0000-0000-C000-000000000046}': 'Package',
   '{00020830-0000-0000-C000-000000000046}': 'Excel.Sheet.12',
   '{00020820-0000-0000-C000-000000000046}': 'Excel.Sheet.8',
@@ -38,7 +44,7 @@ const CLASSES: Record<string, string> = {
   '{00020906-0000-0000-C000-000000000046}': 'Word.Document.8',
   '{CF4F55F4-8F87-4D47-80BB-5808164BB3F8}': 'PowerPoint.Show.12',
   '{64818D10-4F9B-11CF-86EA-00AA00B929E8}': 'PowerPoint.Show.8',
-};
+});
 const PACKAGE_CLASS = '{0003000C-0000-0000-C000-000000000046}';
 
 /** The extension of a file name, in lower case ("" if none). */
@@ -237,7 +243,11 @@ function readNative(s: Uint8Array): { name: string; bytes: Uint8Array } | null {
   // name then, which has one)
   const base = (t: string) => t.split(/[\\/]/).pop() ?? '';
   const typed = (t: string) => /\.[A-Za-z0-9]{1,10}$/.test(base(t));
-  const name = base([label, path].find(typed) ?? (label || path)) || 'Embedded file';
+  // (control characters taken out: a line break in a made-up name could make the question asked
+  // before the file is opened say something else)
+  // eslint-disable-next-line no-control-regex
+  const [shown, from] = [label, path].map((t) => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, ''));
+  const name = base([shown, from].find(typed) ?? (shown || from)).trim() || 'Embedded file';
   return { name, bytes: s.slice(at, at + size) };
 }
 
