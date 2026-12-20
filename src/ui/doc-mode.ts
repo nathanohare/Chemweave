@@ -56,7 +56,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { countText, documentText, rangeText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -396,7 +396,7 @@ export class DocumentMode {
     | { kind: 'figure'; geo?: string; from: { x: number; y: number }; to: { x: number; y: number } }
     | { kind: 'shape'; id: number; w0: number; h0: number; from: { x: number; y: number }; /** A step of Undo made for this drag already (the moves after it join it). */ stepped?: boolean }
     | { kind: 'offer' }
-    | { kind: 'frame'; id: number; frame: FigureFrame; k: number; min: { w: number; h: number }; from: { x: number; y: number } }
+    | { kind: 'frame'; id: number; frame: FigureFrame; k: number; min: { w: number; h: number }; from: { x: number; y: number }; /** A step of Undo made for this drag already (the moves after it join it). */ stepped?: boolean }
     | null = null;
   /** Making a document's structures figures: the offer when it opens, and the preview of the figures. */
   private readonly figureOffer: FigureOffer;
@@ -1906,15 +1906,17 @@ export class DocumentMode {
       entry(label, () => { if (!this.run(name)) this.host.command(name); }, title, { cmd: name, ...(checked === undefined ? {} : { checked }) });
     const cmd = (label: string, name: string, title?: string) => { items.push(command(label, name, title)); };
     if (issue) {
-      item(`${issue.message}: Change to ${issue.fixed}`, () => ed.fix(issue.edits, 'fix'));
+      // (a fix found in the text as it reads, over text tracked as deleted: the deletion stays)
+      item(`${issue.message}: Change to ${issue.fixed}`, () => ed.fix(keepDeleted(ed.t.runs, issue.edits), 'fix'));
       item('Leave as Written', () => { ignored.add(ed.text.slice(issue.start, issue.end).toLowerCase()); this.checkCache.clear(); this.checked = null; this.redraw(); });
     }
     if (word) {
       if (issue) line();
       const [a, b] = word;
-      const text = ed.text.slice(a, b);
+      // (the word as it reads, without text tracked as deleted in it, which a suggestion leaves as it is)
+      const text = rt.plainText(proofedRuns(rt.sliceRuns(ed.t.runs, a, b)).runs);
       const sugg = this.speller?.suggestions(text) ?? [];
-      for (const w of sugg) item(w, () => ed.fix([{ start: a, end: b, text: w }], 'spell'));
+      for (const w of sugg) item(w, () => ed.fix(keepDeleted(ed.t.runs, [{ start: a, end: b, text: w }]), 'spell'));
       if (!sugg.length) item('No Suggestions', null);
       line();
       item('Add to Dictionary', () => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, text] }), 'Accept this word from now on (Edit ▸ Typing and Spelling lists your words)');
@@ -3699,8 +3701,11 @@ export class DocumentMode {
       const cur = f.t.objects[d.id];
       if (cur?.kind !== 'drawing') return;
       const r = (x: number) => Math.round(x * 100) / 100;
-      const moved = cur.frame!.w !== d.frame.w || cur.frame!.h !== d.frame.h;
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, frame: { ...d.frame, w: r(w), h: r(h) } } } } as DocText, moved ? null : 'Resize Figure');
+      // (one step of Undo for the drag: told by the drag itself, as a move that leaves the size as it
+      // was, or one back to the first size, would otherwise start a step again)
+      if (cur.frame?.w === r(w) && cur.frame?.h === r(h)) return;
+      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, frame: { ...d.frame, w: r(w), h: r(h) } } } } as DocText, d.stepped ? null : 'Resize Figure');
+      d.stepped = true;
       return;
     }
     if (d.kind === 'resize') {
@@ -6788,14 +6793,15 @@ export class DocumentMode {
     const size = r.querySelector<HTMLInputElement>('#doc-size')!;
     const colour = r.querySelector<HTMLInputElement>('#doc-colour')!;
     const go = (el: HTMLInputElement, f: () => void) => {
-      // (the value when the box was clicked into: Escape puts it back before leaving, so the change event
-      // leaving it fires is not sent and nothing typed is applied)
+      // (the value when the box was clicked into, or last applied: Escape puts it back before leaving,
+      // and a change event with the box as it was applies nothing, so neither what was typed nor the
+      // shown value is put on the selection then, and Enter applies once)
       let before = el.value;
       el.addEventListener('focus', () => { before = el.value; });
-      el.addEventListener('change', () => { f(); this.focus(); });
+      el.addEventListener('change', () => { if (el.value !== before) { before = el.value; f(); } this.focus(); });
       el.addEventListener('keydown', (e) => {
         e.stopPropagation();
-        if (e.key === 'Enter') { e.preventDefault(); f(); before = el.value; this.focus(); }
+        if (e.key === 'Enter') { e.preventDefault(); before = el.value; f(); this.focus(); }
         if (e.key === 'Escape') { e.preventDefault(); el.value = before; this.focus(); }
       });
     };

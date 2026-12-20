@@ -105,11 +105,13 @@ export class DocArrangeUI {
   }
 
   private async turnBy(id: number): Promise<void> {
-    const o = this.host.file()?.t.objects[id];
+    const f = this.host.file();
+    const o = f?.t.objects[id];
     if (o?.kind !== 'picture' && o?.kind !== 'drawing') return;
     const got = await ask('Rotation', [{ name: 'deg', label: 'Rotation (degrees, clockwise)', value: String(o.rot ?? 0), type: 'number' }], { ok: 'Rotate' });
     const deg = Number(got?.deg);
-    if (got && Number.isFinite(deg)) this.turn(id, deg);
+    // (another document shown while the window was open: its figure with the same number is not turned)
+    if (got && Number.isFinite(deg) && this.host.file() === f) this.turn(id, deg);
   }
 
   /** Bring Forward or Send Backward (and to the front or back), for a floating figure. */

@@ -7,7 +7,7 @@
 import * as rt from '../richtext';
 import type { DocFile } from '../document/doc-file';
 import { countDocument } from '../document/word-count';
-import { editsAroundDeleted, parseRev, proofedPlace, proofedRuns } from '../document/revisions';
+import { keepDeleted, parseRev, proofedPlace, proofedRuns } from '../document/revisions';
 import type { Issue } from '../text/chemtext';
 import { grammarIssues } from '../text/grammar';
 import type { Speller } from '../text/spelling';
@@ -378,18 +378,10 @@ export class DocProofingUI {
     this.keyedIn = { t: f.t, text };
   }
 
-  /**
-   * The edits, with text tracked as deleted inside one left as it is (a fix is found in the text as it
-   * reads, without it): only the text round it is replaced, so the deletion stays tracked.
-   */
-  private keepDeleted<E extends { start: number; end: number; text?: string }>(f: DocFile, edits: E[]): (E | { start: number; end: number; text: string })[] {
-    return edits.flatMap((e): (E | { start: number; end: number; text: string })[] => (e.text === undefined ? [e] : editsAroundDeleted(f.t.runs, e.start, e.end, e.text).map((x, i) => (i === 0 ? { ...e, ...x } : x))));
-  }
-
   private change(p: ProofProblem, to: string | undefined): void {
     const f = this.host.file();
     if (!f || to === undefined || !this.stillThere(p)) return;
-    const edits = this.keepDeleted(f, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, rt.plainText(f.t.runs).slice(p.start, p.end)) : to }]);
+    const edits = keepDeleted(f.t.runs, p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, rt.plainText(f.t.runs).slice(p.start, p.end)) : to }]);
     const shift = this.shiftFor(f, edits);
     f.ed.fix(edits, p.issue ? 'fix' : 'spell');
     this.moveSkipped(shift);
@@ -404,7 +396,7 @@ export class DocProofingUI {
     const text = rt.plainText(f.t.runs);
     const word = text.slice(p.start, p.end);
     const same = this.problems().filter((q) => q.kind === p.kind && text.slice(q.start, q.end) === word && q.message === p.message);
-    const edits = this.keepDeleted(f, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
+    const edits = keepDeleted(f.t.runs, same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })));
     const shift = this.shiftFor(f, edits);
     f.ed.fix(edits, 'spell');
     this.moveSkipped(shift);

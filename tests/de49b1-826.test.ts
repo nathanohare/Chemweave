@@ -8,9 +8,11 @@ import { describe, it, expect, vi, beforeAll } from 'vitest';
 // (the app's windows: what each was asked, answered from a queue)
 const asked = vi.hoisted(() => [] as { title: string; fields: { name: string; value?: string }[]; opts: { ok?: string } }[]);
 const answers = vi.hoisted(() => [] as (Record<string, string> | null)[]);
+// (what happens while a window is open, such as another document shown: run as it is asked)
+const whileAsked = vi.hoisted(() => [] as (() => void)[]);
 vi.mock('../src/ui/ask', async (orig) => ({
   ...(await orig<object>()),
-  ask: async (title: string, fields: { name: string; value?: string }[], opts: { ok?: string } = {}) => { asked.push({ title, fields, opts }); return answers.shift() ?? null; },
+  ask: async (title: string, fields: { name: string; value?: string }[], opts: { ok?: string } = {}) => { asked.push({ title, fields, opts }); whileAsked.shift()?.(); return answers.shift() ?? null; },
 }));
 // (Zotero's commands: run here by the test, through the document's calls)
 const zoteroDoes = vi.hoisted(() => [] as ((h: { change(t: unknown): void; insert(o: unknown, sup: boolean): number }) => void)[]);
@@ -104,6 +106,60 @@ describe('a window open while another document is shown', () => {
     expect(rt.plainText(other.t.runs)).toBe('Other document');
     expect(Object.keys(other.t.objects)).toHaveLength(0);
   }, 60000);
+
+  it('More Rotation Options does not turn the other document\'s figure', async () => {
+    const pic = { kind: 'picture', src: PIC, w: 20, h: 20 };
+    const { dm, f } = await docMode({ runs: [{ text: 'A ' }, objectRun(1, {})], paras: [{}], objects: { 1: pic } as never });
+    const { DocFile } = await import('../src/document/doc-file');
+    const other = new DocFile({ ...newDocument(), runs: [{ text: 'B ' }, objectRun(1, {})], paras: [{}], objects: { 1: pic } } as never as DocText);
+    const arrange = (dm as never as { arranging: { turnBy(id: number): Promise<void>; host: { file(): DocFile | null } } }).arranging;
+    let shown: DocFile = f;
+    const host = arrange.host;
+    const realFile = host.file;
+    host.file = () => shown;
+    answers.push({ deg: '90' });
+    whileAsked.push(() => { shown = other; });
+    try { await arrange.turnBy(1); } finally { host.file = realFile; }
+    expect(asked[asked.length - 1].title).toBe('Rotation');
+    expect((other.t.objects[1] as { rot?: number }).rot).toBeUndefined();
+  }, 60000);
+
+  it('a reply to a comment, while the reviewer\'s name is asked for, is not put on the other document\'s comment', async () => {
+    const thread = { author: 'Researcher', date: '2026-12-16T10:00:00Z', text: 'Check this' };
+    const runs = [{ text: 'Benzene', comment: [1] }];
+    const { dm, f } = await docMode({ runs, paras: [{}], comments: { 1: thread } } as never);
+    const { DocFile } = await import('../src/document/doc-file');
+    const other = new DocFile({ ...newDocument(), runs, paras: [{}], comments: { 1: thread } } as never as DocText);
+    const c = (dm as never as { comments: { h: { file(): DocFile | null; askName(): Promise<boolean> }; actions(id: number): { reply(text: string): Promise<void> } } }).comments;
+    let shown: DocFile = f;
+    const realFile = c.h.file, realAsk = c.h.askName;
+    c.h.file = () => shown;
+    c.h.askName = async () => { shown = other; return true; };
+    try {
+      await c.actions(1).reply('Agreed');
+    } finally {
+      c.h.file = realFile;
+      c.h.askName = realAsk;
+    }
+    expect(other.t.comments?.[1]?.replies).toBeUndefined();
+  }, 60000);
+
+  it('SI Reference does not put one document\'s SI fields into the other one', async () => {
+    const view: SiView = { title: 'Example SI', targets: [{ key: 'c1', kind: 'compound', label: '1', caption: 'Aspirin', mark: 'cmp1' }], pages: new Map([['c1', 'S6']]), data: new Map() };
+    const { dm, f } = await docMode({ runs: [{ text: 'See ' }], paras: [{}] });
+    f.ed.setCaret(4);
+    const { DocFile } = await import('../src/document/doc-file');
+    const other = new DocFile({ ...newDocument(), runs: [{ text: 'Other document' }] } as DocText);
+    const si = (dm as never as { siUi: { view: unknown; insertReference(): Promise<void> } }).siUi;
+    si.view = async () => ({ link: { path: 'si', title: 'Example SI' }, view });
+    answers.push({ key: 'c1', what: 'label' });
+    // (the other document's tab shown while the window is open)
+    whileAsked.push(() => dm.show({ id: 2, mode: 'document', name: 'Other', document: other, sheetState: null } as never));
+    await si.insertReference();
+    expect(asked[asked.length - 1].title).toBe('SI Reference');
+    expect(rt.plainText(other.t.runs)).toBe('Other document');
+    expect(Object.keys(other.t.objects)).toHaveLength(0);
+  }, 60000);
 });
 
 describe('Escape in the ribbon\'s font, size, indent and spacing boxes', () => {
@@ -123,6 +179,27 @@ describe('Escape in the ribbon\'s font, size, indent and spacing boxes', () => {
     expect(f.t.runs[0].size).toBe(11);
     expect(f.t.paras[0]?.spaceAfter).toBeUndefined();
     void dm;
+  }, 60000);
+
+  it('applies nothing when a change event comes after Escape anyway, or after Enter', async () => {
+    // two sizes chosen: the box shows the first one's, which is not to be put on the other
+    const { dm, f } = await docMode({ runs: [{ text: 'Benzene', size: 11 }, { text: ' ring', size: 14 }], paras: [{}] });
+    f.ed.select(0, 12);
+    const el = document.querySelector<HTMLInputElement>('#doc-size')!;
+    el.dispatchEvent(new Event('focus'));
+    el.value = '30';
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    el.dispatchEvent(new Event('change'));
+    expect(f.t.runs.map((r) => r.size)).toEqual([11, 14]);
+    // Enter applies once: the change event on leaving the box makes no second step
+    f.ed.select(0, 12);
+    el.dispatchEvent(new Event('focus'));
+    el.value = '20';
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    el.dispatchEvent(new Event('change'));
+    expect(f.t.runs.every((r) => r.size === 20)).toBe(true);
+    dm.run('undo');
+    expect(f.t.runs.map((r) => r.size)).toEqual([11, 14]);
   }, 60000);
 });
 
@@ -146,6 +223,28 @@ describe('resizing a shape whose height is left to its text', () => {
   }, 60000);
 });
 
+describe('resizing a structure\'s frame', () => {
+  it('is one step of Undo, even when the drag goes back to its first size on the way', async () => {
+    const frame = { x: 0, y: 0, w: 100, h: 60 };
+    const { dm, f } = await sized({ runs: [{ text: 'Text before. ' }, objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'drawing', contents: ETHANE, frame } } as never });
+    f.ed.setCaret(0);
+    f.ed.type('!');
+    const typed = rt.plainText(f.t.runs);
+    const d = priv(dm);
+    (d as unknown as { dragging: unknown }).dragging = { kind: 'frame', id: 1, frame, k: 1, min: { w: 18, h: 18 }, from: { x: 0, y: 0 } };
+    const v = viewOf(dm);
+    // (a first move that changes nothing, one that makes it bigger, one back to its first size, and on)
+    for (const k of [0, 1, 0, 2, 3]) { const s = v.toScreen(10 * k, 10 * k); (d.pointerMove as (e: unknown) => void).call(dm, { clientX: s.x, clientY: s.y, buttons: 1 }); }
+    expect((f.t.objects[1] as { frame: { w: number } }).frame.w).toBe(130);
+    dm.run('undo');
+    expect((f.t.objects[1] as { frame: { w: number; h: number } }).frame).toMatchObject({ w: 100, h: 60 });
+    expect(rt.plainText(f.t.runs)).toBe(typed);
+    // (the next Undo is the typing's: no step of the drag is left that seems to do nothing)
+    dm.run('undo');
+    expect(rt.plainText(f.t.runs)).not.toBe(typed);
+  }, 60000);
+});
+
 describe('a grammar fix over text tracked as deleted', () => {
   it('keeps the deletion, with changes not tracked', async () => {
     // "the [big ]the cat": the doubled word reads as "the the cat" without the deleted word
@@ -161,6 +260,24 @@ describe('a grammar fix over text tracked as deleted', () => {
     expect(f.t.runs.some((r) => r.text.includes('big') && r.rev && /del/.test(r.rev))).toBe(true);
     const kept = rt.plainText(f.t.runs.filter((r) => !(r.rev && /del/.test(r.rev))));
     expect(kept).toBe('We saw the cat.');
+  }, 60000);
+
+  it('keeps the deletion for a spelling suggestion from the right-click menu', async () => {
+    // "te[xx]h" reads as "teh" without the deleted letters, and "the" is suggested for it
+    const { dm, f } = await docMode({ runs: [{ text: 'See te' }, { text: 'xx', rev: rev('del') }, { text: 'h cat.' }], paras: [{}] });
+    const fake = {
+      misspelled: (text: string): [number, number][] => { const i = text.indexOf('teh'); return i < 0 ? [] : [[i, i + 3]]; },
+      suggestions: (w: string) => (w === 'teh' ? ['the'] : []),
+      setPersonal: () => undefined, ignore: () => undefined,
+    };
+    (dm as never as { speller: unknown }).speller = fake;
+    f.ed.setCaret(0);
+    (priv(dm).contextMenu as (o: number, x: number, y: number) => boolean).call(dm, 5, 10, 10);
+    const b = [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find((x) => x.textContent?.trim() === 'the');
+    expect(b, 'the suggestion is offered').toBeTruthy();
+    b!.click();
+    expect(f.t.runs.some((r) => r.text === 'xx' && r.rev && /del/.test(r.rev))).toBe(true);
+    expect(rt.plainText(f.t.runs.filter((r) => !(r.rev && /del/.test(r.rev))))).toBe('See the cat.');
   }, 60000);
 });
 
@@ -348,6 +465,8 @@ describe('the equation check', () => {
     expect(mathProblems('\\left\\langle x \\right\\rangle').unknown).toEqual([]);
     // (alone they are still not known: the reader shows them as typed)
     expect(mathProblems('\\langle x').unknown).toEqual(['\\langle']);
+    // (after a \right that closes no \left, the reader shows \rangle as typed, so it is still not known)
+    expect(mathProblems('x \\right\\rangle').unknown).toEqual(['\\rangle']);
   });
 });
 
@@ -365,6 +484,14 @@ describe('a heading carried on after a line break (Shift+Enter)', () => {
   it('is one entry in the table of contents, at its first line', () => {
     const t = { ...newDocument(), runs: [{ text: 'Synthesis of\nAspirin\nBody' }], paras: [{ style: 'Heading1' }, { style: 'Heading1', soft: true }, {}] } as DocText;
     expect(tocEntries(t)).toEqual([{ level: 1, text: 'Synthesis of Aspirin', para: 0 }]);
+  });
+
+  it('keeps the number of a numbered heading whose first line is empty', () => {
+    const t = { ...newDocument(), runs: [{ text: '\nAspirin\nBody' }], paras: [{ style: 'Heading1', list: 'number' }, { style: 'Heading1', list: 'number', cont: true, soft: true }, {}] } as DocText;
+    const got = tocEntries(t);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ level: 1, text: 'Aspirin', para: 0 });
+    expect(got[0].num).toBeTruthy();
   });
 });
 

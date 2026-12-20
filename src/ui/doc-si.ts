@@ -293,8 +293,9 @@ export class DocSiUI {
 
   /** References ▸ SI Reference: a table's, figure's or scheme's label in the SI, or the SI page it or a compound is on. */
   async insertReference(): Promise<void> {
+    const f0 = this.f;
     const got = await this.view();
-    if (!got) return;
+    if (!got || this.f !== f0) return;
     const targets = got.view.targets;
     const labelled = targets.filter((x) => x.kind !== 'compound');
     const options = [
@@ -308,10 +309,11 @@ export class DocSiUI {
     ], { ok: 'Insert', note: 'Labels and pages come from the SI as compiled now, and follow it when it changes. A compound’s label is its ID.' });
     this.host.focus();
     const target = targets.find((x) => x.key === pick?.key);
-    if (!target || !pick) return;
+    // (another document shown while the window was open: the fields made from this one's SI are not put into it)
+    if (!target || !pick || this.f !== f0) return;
     if (pick.what === 'page' && !got.view.pages.has(target.key)) { this.host.flash(`${target.label} isn’t printed in the SI yet, so it has no page.`); return; }
     if (pick.what === 'page') { this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference'); return; }
-    const f = this.f;
+    const f = f0;
     if (!f) return;
     const bold = target.kind === 'compound';
     // the label, ", page " and the page are one step of Undo, and the typing after them is as before (a compound's ID is bold, the text after it not)

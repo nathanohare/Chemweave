@@ -223,7 +223,7 @@ export interface WorkspaceHooks {
 }
 
 /** File types AutoSave leaves alone: they keep only the values of one sheet, so saving loses the rest. */
-// (RTF and OpenDocument keep a document's structures only as pictures, and its fields and comments as text)
+// (RTF and OpenDocument keep a document's structures only as pictures, and its fields as text, and leave its comments out)
 const NO_AUTOSAVE = new Set(['csv', 'tsv', 'txt', 'sdf', 'sd', 'mol', 'rxn', 'mrv', 'ket', 'cml', 'json', 'rtf', 'odt']);
 
 /** What each kind of tab saves as (the first is the default). */

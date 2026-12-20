@@ -213,7 +213,8 @@ export class FigureOffer {
     const n = ps.filter((p) => p.on).length;
     const t = await makeFigures(f, ps);
     this.close();
-    // (another document shown, or this one's text changed, while the figures were made: not put over it)
+    // (another document shown while the figures were made: not put into it; makeFigures reads the
+    // text they go into only once what it waits for has loaded)
     if (this.hooks.file && this.hooks.file() !== f) return;
     if (n) this.hooks.apply(t, n === 1 ? 'Convert Structure to Figure' : 'Convert Structures to Figures');
   }

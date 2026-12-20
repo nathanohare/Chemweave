@@ -1012,14 +1012,20 @@ export function mathProblems(src: string): { unknown: string[]; braces: boolean 
   // the matrix environments begun and not yet ended, innermost last
   const open: string[] = [];
   let depth = 0, braces = false;
+  // (the \left brackets not yet closed, and whether the last \right closed one)
+  let lefts = 0, closedLeft = false;
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
     if (t.k === 'cmd') {
       const name = t.v;
-      // (\langle and \rangle are known only as the bracket right after \left or \right, as the
-      // reader takes them there)
+      // (\langle and \rangle are known only as the bracket right after \left, or after a \right that
+      // closes one, as the reader takes them there: a stray \right is read as nothing, and what
+      // follows it as typed)
       const prev = toks[i - 1];
-      const bracket = (name === 'langle' || name === 'rangle') && prev?.k === 'cmd' && (prev.v === 'left' || prev.v === 'right');
+      const bracket = (name === 'langle' || name === 'rangle') && prev?.k === 'cmd' && (prev.v === 'left' || (prev.v === 'right' && closedLeft));
+      if (name === 'left') lefts++;
+      closedLeft = name === 'right' && lefts > 0;
+      if (closedLeft) lefts--;
       if (!known.has(name) && !bracket) unknown.add(`\\${shown(name)}`);
       if (RAW_ARGS.has(name)) {
         // the reader takes the very next token as \text's argument (no spaces skipped: \text {x}

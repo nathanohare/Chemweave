@@ -269,7 +269,10 @@ export class DocComments {
         this.h.focus();
       },
       reply: async (text, runs) => {
+        const f = this.file;
         if (!reviewAuthor() && !(await this.h.askName())) return;
+        // (another document shown while the name was asked for: the reply is not put on its comment)
+        if (this.file !== f) return;
         this.setThread(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment');
         this.active = id;
         this.update();

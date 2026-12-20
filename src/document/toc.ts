@@ -47,10 +47,10 @@ export function tocEntries(t: DocText, levels = 3): TocEntry[] {
     if (!anythingShown(text)) return;
     const last = out[out.length - 1];
     if (head[p] !== p && last?.para === head[p]) { last.text = `${last.text} ${text}`; return; }
-    if (head[p] !== p) { out.push({ level, text, para: head[p] }); return; }
-    // a numbered heading's number comes too
-    const num = ps.list === 'number' ? (lists ??= listInfo(paras))[p]?.marker : null;
-    out.push({ level, text, para: p, ...(num ? { num } : {}) });
+    // a numbered heading's number comes too (its first line's: an empty first line still has it)
+    const first = head[p];
+    const num = paras[first]?.list === 'number' ? (lists ??= listInfo(paras))[first]?.marker : null;
+    out.push({ level, text, para: first, ...(num ? { num } : {}) });
   });
   return out;
 }

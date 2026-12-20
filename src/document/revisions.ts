@@ -108,6 +108,15 @@ export function editsAroundDeleted(runs: TextRun[], start: number, end: number, 
   return kept.map(([a, b], i) => ({ start: a, end: b, text: i === 0 ? text : '' }));
 }
 
+/**
+ * The edits, with text tracked as deleted inside one left as it is (a fix is found in the text as it
+ * reads, without it): only the text round it is replaced, so the deletion stays tracked. Edits with
+ * no text (a change of look only) are as given.
+ */
+export function keepDeleted<E extends { start: number; end: number; text?: string }>(runs: TextRun[], edits: E[]): (E | { start: number; end: number; text: string })[] {
+  return edits.flatMap((e): (E | { start: number; end: number; text: string })[] => (e.text === undefined ? [e] : editsAroundDeleted(runs, e.start, e.end, e.text).map((x, i) => (i === 0 ? { ...e, ...x } : x))));
+}
+
 /** Every change, in order: where it is, what kind, who and when, and its text. Neighbouring runs with the same mark are one change. */
 export interface Change { kind: RevKind | 'fmt'; author: string; date: string; start: number; end: number; text: string }
 
