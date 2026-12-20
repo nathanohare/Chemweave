@@ -286,6 +286,13 @@ const oAttr = (el: Element, name: string) => el.getAttributeNS(OFFICE, name);
  */
 export const REPEATED_CELLS = 2_000_000;
 
+/**
+ * The most copies of merges an .ods file's repeated rows make, beyond each row's first, all its runs
+ * together: a merge across the columns of a repeated row is in each copy read, and a small file of
+ * such rows would otherwise make millions of merges (review of PR #1300).
+ */
+export const REPEATED_MERGES = 10_000;
+
 /** Open an OpenDocument spreadsheet. */
 export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[] } {
   spacesCut = 0;
@@ -322,7 +329,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.autoChem = false;
   const warnings: string[] = [];
   if (stylesLost) warnings.push('The styles of this file were damaged and were left out; the values were read.');
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, repeatBudget = REPEATED_CELLS;
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
   book.build(() => {
@@ -402,9 +409,13 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
             const shown = style && Object.keys(style).length ? style : undefined;
             // (one with a look of its own is kept as before, so its look isn't lost on a long run)
             const input = got && got.text === '' && !got.numFmt && !shown ? undefined : got;
-            if (input !== undefined || (shown && cn <= 256)) lastUsed = Math.max(lastUsed, at + cn - 1);
+            // (a look alone is made for a cell of at most 256 columns, the whole cell as the file
+            // wrote it, not each piece: an empty row ending at the sheet's edge under a formatted
+            // column makes nothing, as before the split; review of PR #1300)
+            const narrow = all <= 256;
+            if (input !== undefined || (shown && narrow)) lastUsed = Math.max(lastUsed, at + cn - 1);
             // (`first`: the piece the cell starts with, which alone holds its merge)
-            return { cell, at, cn, input, shown, first: j === 0 };
+            return { cell, at, cn, input, shown, narrow, first: j === 0 };
           });
         });
         const h = styles.rowHeights.get(tAttr(row, 'style-name') ?? '');
@@ -413,24 +424,31 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // repeated rows come to no more than REPEATED_CELLS cells in all (the rest of a run is left
         // out, and said); a look on cells that hold nothing in the first 1000
         const holds = read.some((x) => x.input !== undefined);
-        const looks = read.some((x) => x.shown && x.input === undefined && x.cn <= 256);
+        const looks = read.some((x) => x.shown && x.input === undefined && x.narrow);
         // (a cell of a row the file doesn't repeat, repeated across the columns, counts against the
         // same budget: a small file of 16,384-column rows would make billions of cells)
         // (and so do cells with a look alone, and a repeated row's cells once the budget hasn't room
         // for even one copy of it: its copies are counted below, but the first is always kept)
         // (values from the values' budget, looks alone from the looks')
-        const made = (x: (typeof read)[number]) => x.input !== undefined || (!!x.shown && x.cn <= 256);
-        const lookAlone = (x: (typeof read)[number]) => x.input === undefined && !!x.shown && x.cn <= 256;
+        const made = (x: (typeof read)[number]) => x.input !== undefined || (!!x.shown && x.narrow);
+        const lookAlone = (x: (typeof read)[number]) => x.input === undefined && !!x.shown && x.narrow;
         // (a repeated row's values are charged for every copy below, so they are cut and charged here
         // only when they themselves are more than the room left, not when only the looks are)
         const valuesOver = rn === 1 || read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0) > repeatBudget;
         if (valuesOver || read.reduce((n, x) => n + (lookAlone(x) ? x.cn : 0), 0) > lookBudget) {
+          // (one cell of each XML cell is always kept, free; a cell cut into pieces at the columns'
+          // looks is charged for every other cell of every piece, so the pieces can't get past the
+          // budget: review of PR #1300)
+          const freeTaken = new Set<Element>();
           for (const x of read) {
-            if (x.cn <= 1 || !made(x)) continue;
+            if (!made(x)) continue;
+            const free = freeTaken.has(x.cell) ? 0 : 1;
+            freeTaken.add(x.cell);
+            if (x.cn <= free) continue;
             const value = x.input !== undefined;
             if (value && !valuesOver) continue;
-            const keep = Math.min(x.cn, 1 + (value ? repeatBudget : lookBudget));
-            if (value) repeatBudget -= keep - 1; else lookBudget -= keep - 1;
+            const keep = Math.min(x.cn, free + (value ? repeatBudget : lookBudget));
+            if (value) repeatBudget -= keep - free; else lookBudget -= keep - free;
             if (keep < x.cn) { if (value) cutCols += x.cn - keep; else cutLookCols += x.cn - keep; x.cn = keep; }
           }
         }
@@ -467,8 +485,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // the row's cells, made once: those that hold something in every copy, a look alone in the first 1000
         const full: { col: number; cell: { input?: string; style?: CellStyle } }[] = [];
         const lookOnly: typeof full = [];
-        for (const { input, shown, at, cn } of read) {
-          if (input === undefined && (!shown || cn > 256)) continue;
+        for (const { input, shown, at, cn, narrow } of read) {
+          if (input === undefined && (!shown || !narrow)) continue;
           const fmt = input?.numFmt;
           const cell = { input: input?.text || undefined, style: fmt ? { ...shown, numFmt: fmt } : shown };
           for (let j = 0; j < (input !== undefined ? cn : Math.min(cn, 256)); j++) (input !== undefined ? full : lookOnly).push({ col: at + j, cell });
@@ -489,9 +507,13 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           // (whole numbers of at least 1, kept inside the sheet: a damaged span can't reach past its edge; review of PR #1085)
           const cs = Math.min(repeats(tAttr(cell, 'number-columns-spanned')), MAX_COLS - at), rs = Math.min(repeats(tAttr(cell, 'number-rows-spanned')), MAX_ROWS - r);
           if (cell.localName !== 'table-cell' || (cs <= 1 && rs <= 1)) continue;
-          // (a merge across the columns of a repeated row is in each copy of the row, as many as are read;
-          // one down the rows only in the first, as the rows below it are covered)
-          const times = rs === 1 ? Math.max(1, holds ? copies : Math.min(rn, 1000)) : 1;
+          // (a merge across the columns of a repeated row is in each copy of the row, as many as are read
+          // and the merge budget allows, the first always; one down the rows only in the first, as the
+          // rows below it are covered)
+          const want = rs === 1 ? Math.max(1, holds ? copies : lookCopies) : 1;
+          const times = Math.min(want, 1 + mergeBudget);
+          mergeBudget -= times - 1;
+          cutMerges += want - times;
           for (let k = 0; k < times; k++) merges.push({ r1: r + k, c1: at, r2: r + k + rs - 1, c2: at + cs - 1 });
         }
         r += rn;
@@ -517,6 +539,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // (rows of formatting alone said apart from rows of values; review of PR #1085)
   if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cells) ${cutLookRows > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
+  if (cutMerges) warnings.push(`${cutMerges.toLocaleString('en-US')} merge${cutMerges > 1 ? 's' : ''} in repeated rows ${cutMerges > 1 ? 'were' : 'was'} left out: merges the file repeats are read up to ${REPEATED_MERGES.toLocaleString('en-US')} in all, besides each row's first.`);
   if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: ${VALUES}`);
   if (cutLookCols) warnings.push(`${cutLookCols.toLocaleString('en-US')} repeated cell${cutLookCols > 1 ? 's' : ''} with formatting only ${cutLookCols > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (spacesCut) warnings.push(`${spacesCut.toLocaleString('en-US')} run${spacesCut > 1 ? 's' : ''} of spaces ${spacesCut > 1 ? 'were' : 'was'} shortened to fit a cell's 32,767 characters.`);

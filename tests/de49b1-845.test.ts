@@ -15,7 +15,8 @@ import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { readObjects } from '../src/io/xlsx-print';
 import { readDxfs } from '../src/io/xlsx-format';
 import { shownNotes } from '../src/io/xlsx-notes';
-import { readOds, excelFromOpenFormula } from '../src/io/ods';
+import { readOds, excelFromOpenFormula, REPEATED_CELLS, REPEATED_MERGES } from '../src/io/ods';
+import { sourceKey, sourceName } from '../src/sheet/dashboard';
 import { newTable } from '../src/sheet/table-styles';
 import { SPARK_DEFAULTS } from '../src/sheet/sparklines';
 import { captureView } from '../src/sheet/views';
@@ -85,6 +86,31 @@ describe("a table's filter after Excel inserts a column before it", () => {
   });
 });
 
+describe("a table's own colors after Excel inserts a column before it", () => {
+  it('are kept, the table being found where it moved', async () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    wb.edit('t', () => {
+      s.setInput(0, 0, 'Name'); s.setInput(0, 1, 'Value');
+      s.setInput(1, 0, 'a'); s.setInput(1, 1, '1');
+      s.setTables([{ ...newTable({ r1: 0, c1: 0, r2: 1, c2: 1 }, []), name: 'Runs', custom: { header: '#336699' } }]);
+      s.setFilter({ range: { r1: 0, c1: 0, r2: 1, c2: 1 }, conditions: {} });
+    });
+    const saved = await writeXlsx(wb, pictures);
+    const grid = /Data!\$A:\$A,Data!\$B:\$B/;
+    expect(part(saved, 'xl/workbook.xml')).toMatch(grid);
+    // Excel's Insert Sheet Columns at A, as in the filter's test above
+    const moved = edit(saved, {
+      'xl/workbook.xml': (x) => x.replace(grid, 'Data!$B:$B,Data!$C:$C'),
+      'xl/tables/table1.xml': (x) => x.replace(/A1:B2/g, 'B1:C2'),
+      'xl/worksheets/sheet1.xml': (x) => x.replace(/r="B(\d)"/g, 'r="C$1"').replace(/r="A(\d)"/g, 'r="B$1"').replace('A1:B2', 'B1:C2'),
+    });
+    const back = (await readXlsx(moved)).book.sheets[0];
+    expect(back.tables[0].range).toEqual({ r1: 0, c1: 1, r2: 1, c2: 2 });
+    expect(back.tables[0].custom).toEqual({ header: '#336699' });
+  });
+});
+
 describe("a chart's categories typed as text that read as numbers", () => {
   it('are cached as labels, not as numbers the cells do not hold', async () => {
     const wb = new Workbook(['Data']);
@@ -128,6 +154,30 @@ describe('repeated OpenDocument cells with no style of their own', () => {
     expect(s.cell(0, 1)?.style?.fill).toBe('#0000ff');
     expect(s.cell(0, 1)?.input).toBe('1');
   });
+  // (review of PR #1300: one cell cut into a piece per column look is charged for every cell it
+  // makes, so a small file can't get past the repeat budget)
+  const alternating = '<table:table-column table:default-cell-style-name="red"/><table:table-column table:default-cell-style-name="blue"/>';
+  it('keep to the repeat budget when the columns\' looks change at every column', () => {
+    const auto = '<style:style style:name="red" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>' +
+      '<style:style style:name="blue" style:family="table-cell"><style:table-cell-properties fo:background-color="#0000ff"/></style:style>';
+    // 130 rows of a number repeated across 16,384 columns: 2,129,920 cells, more than the 2,000,000 read
+    const row = '<table:table-row><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/></table:table-row>';
+    const got = readOds(ods(alternating.repeat(8192), row.repeat(130), auto));
+    const s = got.book.sheets[0];
+    expect(got.warnings.join(' ')).toMatch(/repeated cells of values were left out/);
+    // (the budget, and the one cell each XML cell always keeps)
+    expect(s.cells.size).toBeLessThanOrEqual(REPEATED_CELLS + 130);
+  }, 120000);
+  it('make no formatted rows of an empty row repeated to the foot of the sheet under a formatted column', () => {
+    const auto = '<style:style style:name="red" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    // as LibreOffice ends a sheet with column A formatted: one row of data, then empty rows to the foot
+    const cols = '<table:table-column table:default-cell-style-name="red"/><table:table-column table:number-columns-repeated="16383"/>';
+    const rows = '<table:table-row><table:table-cell office:value-type="float" office:value="1"/></table:table-row>' +
+      '<table:table-row table:number-rows-repeated="1048575"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>';
+    const s = readOds(ods(cols, rows, auto)).book.sheets[0];
+    expect(s.cell(0, 0)?.input).toBe('1');
+    expect(s.lastRow).toBe(0);
+  }, 60000);
 });
 
 describe('a reference to a sheet named like a chemistry function', () => {
@@ -151,6 +201,21 @@ describe("a chart series' fill colour", () => {
     // a theme fill with a border of a set colour (DrawingML shape properties, ECMA-376 Part 1, 20.1.2.2.35)
     const x = chartXml(c, chartData(wb, s, c)).replace(/(<c:ser>[\s\S]*?)<c:spPr>[\s\S]*?<\/c:spPr>/,
       '$1<c:spPr><a:solidFill><a:schemeClr val="accent2"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>');
+    const got = readChartXml(parse(x), c.at, c.w, c.h, 7)!;
+    expect(got.chart.series[0].color).not.toBe('#ff0000');
+    expect(got.chart.series[0].scheme).toContain('accent2');
+  });
+  it("and a line series' marker color is its fill's, not its border's", () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    wb.edit('t', () => { s.setInput(0, 0, 'a'); s.setInput(0, 1, '1'); s.setInput(1, 0, 'b'); s.setInput(1, 1, '2'); });
+    const c = chartFromRange(s, { r1: 0, c1: 0, r2: 1, c2: 1 }, 'line');
+    // a series with no shape properties of its own, and a marker with a theme fill and a border of a
+    // set colour (c:marker, ECMA-376 Part 1, 21.2.2.105, its c:spPr, 20.1.2.2.35)
+    const x = chartXml(c, chartData(wb, s, c)).replace(/(<c:ser>[\s\S]*?)<c:spPr>[\s\S]*?<\/c:spPr>/, '$1')
+      .replace(/<c:marker>[\s\S]*?<\/c:marker>/, '')
+      .replace(/(<c:ser>[\s\S]*?)(<c:cat>|<c:val>)/, '$1<c:marker><c:symbol val="circle"/><c:spPr><a:solidFill><a:schemeClr val="accent2"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr></c:marker>$2');
+    expect(x).toContain('<a:schemeClr val="accent2"/>');
     const got = readChartXml(parse(x), c.at, c.w, c.h, 7)!;
     expect(got.chart.series[0].color).not.toBe('#ff0000');
     expect(got.chart.series[0].scheme).toContain('accent2');
@@ -185,6 +250,14 @@ describe('a sparkline charting another sheet with $ in its name', () => {
     });
     const back = (await readXlsx(await writeXlsx(wb, pictures))).book;
     expect(back.sheets[0].sparklines[0].items[0].data).toBe("'Costs ($)'!B2:F2");
+  });
+});
+
+describe('a dashboard source on a sheet with $ in its name', () => {
+  it('keeps the sheet name in its title and key, taking the $ off the cells only', () => {
+    expect(sourceName({ range: "='Costs ($)'!$A$1:$B$2" })).toBe("'Costs ($)'!A1:B2");
+    expect(sourceKey({ range: "'Costs ($)'!A1:B2" })).not.toBe(sourceKey({ range: "'Costs ()'!A1:B2" }));
+    expect(sourceKey({ range: "'Costs ($)'!$A$1:B2" })).toBe(sourceKey({ range: "'costs ($)'!A1:B2" }));
   });
 });
 
@@ -264,6 +337,19 @@ describe('an OpenDocument merge across the columns of a repeated row', () => {
       { r1: 2, c1: 0, r2: 2, c2: 1 },
     ]);
   });
+  // (review of PR #1300: copies of merges are made only for rows that are read, and up to a budget)
+  it('is only in the first copy of a repeated row that holds nothing', () => {
+    const row = '<table:table-row table:number-rows-repeated="1000"><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell/></table:table-row>';
+    const s = readOds(ods('<table:table-column table:number-columns-repeated="2"/>', row.repeat(50))).book.sheets[0];
+    expect(s.merges.length).toBe(50);
+    expect(s.merges[1]).toEqual({ r1: 1000, c1: 0, r2: 1000, c2: 1 });
+  });
+  it('is copied up to a budget, and what is left out is said', () => {
+    const row = '<table:table-row table:number-rows-repeated="1000000"><table:table-cell office:value-type="string" table:number-columns-spanned="2"><text:p>Title</text:p></table:table-cell><table:covered-table-cell/></table:table-row>';
+    const got = readOds(ods('<table:table-column table:number-columns-repeated="2"/>', row));
+    expect(got.book.sheets[0].merges.length).toBe(REPEATED_MERGES + 1);
+    expect(got.warnings.join(' ')).toMatch(/merges in repeated rows were left out/i);
+  }, 60000);
 });
 
 describe('an OpenFormula array constant', () => {

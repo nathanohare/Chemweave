@@ -645,8 +645,11 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
     if (sym) s.marker = MARKER_FROM[sym] ?? 'circle';
     const size = numVal(m, 'size');
     if (size && size !== 5) s.markerSize = Math.round(size / 0.75);
-    if (!s.color) s.color = colourIn(kid(m, 'spPr'));
-    if (!s.color) s.scheme = schemeIn(ln) ?? schemeIn(kid(m, 'spPr'));
+    // (the marker's fill colour where it has a fill, as for the series: a theme fill with a border of
+    // a set colour is not that border's colour; review of PR #1300)
+    const mSp = kid(m, 'spPr');
+    if (!s.color) s.color = kid(mSp, 'solidFill') ? colourIn(kid(mSp, 'solidFill')) : colourIn(mSp);
+    if (!s.color) s.scheme = schemeIn(ln) ?? schemeIn(mSp);
     if (bool(ser, 'smooth')) s.smooth = true;
   } else if (fillColour && kind !== 'pie') s.color = fillColour;
   else if (kind !== 'pie') s.scheme = schemeIn(sp);

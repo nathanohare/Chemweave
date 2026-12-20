@@ -2649,7 +2649,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (queryHolds(got.table, tableColumnNames(heads))) keptQueries.add(r.target);
           else delete got.table.query;
         }
-        const match = ms?.tables?.find((t) => t.name === got.table.name && sameRange(t.range, got.table.range) && t.range.r2 === got.table.range.r2);
+        // (our table where Excel moved it, as for the filter below: columns or rows put in before it)
+        const moved = (x: Range): Range => {
+          const r1 = mover.row(x.r1), c1 = mover.col(x.c1), r2 = mover.row(x.r2), c2 = mover.col(x.c2);
+          return r1 === null || c1 === null || r2 === null || c2 === null ? x : { r1, c1, r2, c2 };
+        };
+        const match = ms?.tables?.find((t) => { const at = moved(t.range); return t.name === got.table.name && sameRange(at, got.table.range) && at.r2 === got.table.range.r2; });
         // (a second table saved with an id already taken, on another sheet say, keeps what our copy
         // says of it but is given a new id, as a table of Excel's is)
         const dup = !!match && ourTableIds.has(match.id);
