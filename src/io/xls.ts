@@ -467,7 +467,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       // text, and the value Excel last calculated is shown by it, as for an .xlsx file (keepFileValues keeps it only
       // where the formula is an error here)
       const keepValue = (r: number, c: number, _input: string, fv: FileValue | undefined) => {
-        if (!fv) return;
+        // (nor for a column past XFD: its number would name a cell of the next row)
+        if (!fv || c >= MAX_COLS) return;
         let list = fileVals.get(s);
         if (!list) fileVals.set(s, (list = new Map()));
         list.set(keyOf(r, c), fv);
@@ -485,7 +486,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const d = rec.data;
         const r = u16(d, 0), c = u16(d, 2), xf = u16(d, 4);
         switch (rec.id) {
-          case R.LABELSST: put(r, c, xf, textInput(sst[u32(d, 6)] ?? '')); break;
+          case R.LABELSST: if (d.length >= 10) put(r, c, xf, textInput(sst[u32(d, 6)] ?? '')); break;
           case R.LABEL: case R.RSTRING: put(r, c, xf, textInput(xlString(d, 6, biff8, ansi, rec.breaks))); break;
           // (a record too short for its value is from a damaged file: skipped, not read from the bytes after it)
           case R.NUMBER: if (d.length >= 14) put(r, c, xf, num(f64(d, 6), xf)); break;
@@ -505,7 +506,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             for (let k = 0; k < n && c + k <= last; k++) put(r, c + k, u16(d, 4 + 2 * k), undefined);
             break;
           }
-          case R.BOOLERR: put(r, c, xf, d[7] ? ERRORS[d[6]] ?? '#N/A' : d[6] ? 'TRUE' : 'FALSE'); break;
+          case R.BOOLERR: if (d.length >= 8) put(r, c, xf, d[7] ? ERRORS[d[6]] ?? '#N/A' : d[6] ? 'TRUE' : 'FALSE'); break;
           case R.FORMULA: {
             if (d.length < 22) break;
             // the value it last worked out: a number, or (marked by FFFF at the top) text, TRUE/FALSE or an error

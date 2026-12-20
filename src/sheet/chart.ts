@@ -288,10 +288,12 @@ export const newChartId = (): number => nextChartId++;
  */
 export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => string = (f) => f?.kind ?? ''): boolean {
   // a chart of levels goes to Excel as bars of the same cells (xlsx-chart.ts): Excel draws no
-  // Sankey chart or decomposition tree, and can't drill into a treemap; bars turned into columns
-  // (or columns into bars) in Excel are Excel's edit, and its chart is taken
-  const kindOf = (k: ChartKind) => (hasLevels(k) ? 'bar' : k);
-  if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
+  // Sankey chart or decomposition tree, and can't drill into a treemap; its stand-in bars turned into
+  // columns there leave it ours. Other bars turned into columns (or columns into bars) in Excel are
+  // Excel's edit, and its chart is taken
+  const standsIn = (k: ChartKind, other: ChartKind) => hasLevels(k) && (other === 'bar' || other === 'column' || hasLevels(other));
+  const sameKind = a.kind === b.kind || standsIn(a.kind, b.kind) || standsIn(b.kind, a.kind);
+  if (!sameKind || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
   // (and the same category levels: an outer level added or taken away in Excel is Excel's edit)
   // (levels only where the kind shows them: an x-y chart, a histogram and a box and whisker chart have none)

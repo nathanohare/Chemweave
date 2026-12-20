@@ -16,6 +16,7 @@ import { readCondFormats } from '../src/io/xlsx-format';
 import { readChartXml } from '../src/io/xlsx-chart';
 import { sameChartData, type Chart } from '../src/sheet/chart';
 import { newValidation } from '../src/sheet/validation';
+import { newCondFormat } from '../src/sheet/conditional';
 import { keyOf, colOf, MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
 import type { KeptSheetOle } from '../src/io/xlsx-ole';
 
@@ -136,6 +137,19 @@ describe('kept file values', () => {
     expect(fileValues(wb)(a, k)).toBe(2);
     wb.build(() => c.setInput(0, 0, '5'));
     expect(fileValues(wb)(a, k)).toBeUndefined();
+  });
+
+  it('follow a 3-D reference typed backwards or unquoted, as Excel writes it', () => {
+    for (const ref of ["'C:B'!A1", 'B:C!A1']) {
+      const wb = new Workbook(['A', 'B', 'C']);
+      const [a, b, c] = wb.sheets;
+      wb.build(() => { b.setInput(0, 0, '1'); c.setInput(0, 0, '1'); a.setInput(0, 0, `=LENB(SUM(${ref}))`); });
+      const k = keyOf(0, 0);
+      keepFileValues(wb, new Map([[a, new Map([[k, { v: 2 }]])]]));
+      expect(fileValues(wb)(a, k)).toBe(2);
+      wb.build(() => (ref.startsWith("'C") ? b : c).setInput(0, 0, '5'));
+      expect(fileValues(wb)(a, k)).toBeUndefined();
+    }
   });
 
   it('follow the whole block of a spill reference (A1#)', () => {
@@ -301,5 +315,74 @@ describe('a column chart turned into a bar chart in Excel', () => {
     expect(sameChartData(column, bar)).toBe(false);
     expect(sameChartData(column, { ...column })).toBe(true);
     expect(sameChartData(bar, { ...bar })).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- review round
+
+/** A BIFF8 FORMULA record ([MS-XLS] 2.4.127): its cached value's 8 bytes, then the parsed formula. */
+const FORMULA = (r: number, c: number, value: number[], rgce: number[]) => rec(0x0006, [...u16(r), ...u16(c), ...u16(0), ...value, ...u16(0), ...u32(0), ...u16(rgce.length), ...rgce]);
+
+describe('an XLS formula record past column XFD', () => {
+  it('gives no saved value to the cell of the next row its number would name', () => {
+    // =#N/A at A2 (ptgErr 0x1C, #N/A is 0x2A: [MS-XLS] 2.5.198.42, 2.5.97), its cached value the error
+    const errAt = FORMULA(1, 0, [2, 0, 0x2a, 0, 0, 0, 0xff, 0xff], [0x1c, 0x2a]);
+    // =7 (ptgInt 0x1E) at column 16384, one past XFD, cached as 99
+    const past = FORMULA(0, MAX_COLS, f64(99), [0x1e, ...u16(7)]);
+    const { book } = readXls(xls([...errAt, ...past]));
+    expect(fileValues(book)(book.sheet, keyOf(1, 0))).not.toBe(99);
+  });
+});
+
+describe('XLS text and TRUE/FALSE records cut short', () => {
+  it('fill no cell', () => {
+    // a LABELSST (2.4.149) and a BOOLERR (2.4.24) holding only the cell's row, column and format
+    const shortSst = rec(0x00fd, [...u16(0), ...u16(0), ...u16(0)]);
+    const shortBool = rec(0x0205, [...u16(1), ...u16(0), ...u16(0)]);
+    const { book } = readXls(xls([...shortSst, ...shortBool]));
+    expect(book.sheet.cell(0, 0)).toBeUndefined();
+    expect(book.sheet.cell(1, 0)).toBeUndefined();
+  });
+});
+
+describe("a kept Excel chart's text caches in a workbook counting from 1904", () => {
+  it("hold a saved date as the workbook holds it, as its number caches do", () => {
+    const wb = new Workbook(['S']);
+    const s = wb.sheets[0];
+    wb.date1904 = true;
+    wb.build(() => s.setCell(0, 0, { input: '=LENB(1)', style: { numFmt: 'yyyy-mm-dd' } }));
+    // 45000 counted from 1900; the 1904 system counts 1462 days fewer (ECMA-376 Part 1, 18.17.4.1)
+    const got = cacheValues(wb, s, 'S!$A$1', true, (sh, k) => (sh === s && k === keyOf(0, 0) ? 45000 : undefined));
+    expect(got).toEqual([String(45000 - 1462)]);
+  });
+});
+
+describe('a Sankey chart saved to Excel as bars', () => {
+  it('is still taken for the same chart when its bars were turned into columns there', () => {
+    const base = { id: 1, at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 400, h: 300, x: {}, y: {}, series: [{ y: '=S!$B$1:$B$3', x: '=S!$A$1:$A$3' }] };
+    const sankey = { ...base, kind: 'sankey' } as unknown as Chart;
+    expect(sameChartData(sankey, { ...base, kind: 'bar' } as unknown as Chart)).toBe(true);
+    expect(sameChartData(sankey, { ...base, kind: 'column' } as unknown as Chart)).toBe(true);
+    expect(sameChartData({ ...base, kind: 'column' } as unknown as Chart, sankey)).toBe(true);
+  });
+});
+
+describe('chemistry rules and validations naming a sheet renamed in Excel', () => {
+  it('name the sheet as it is now', async () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    const look = { fill: '#ffc7ce' };
+    wb.build(() => {
+      s.setInput(0, 1, '2');
+      s.setCondFormats([newCondFormat([{ r1: 0, c1: 0, r2: 2, c2: 0 }], { kind: 'formula', formula: '=Data!$B$1>MW("H2O")', look })]);
+      s.setValidations([newValidation([{ r1: 0, c1: 0, r2: 2, c2: 0 }], { kind: 'custom', value1: '=A1<MW("H2O")*Data!$B$1' })]);
+    });
+    const f = await saved(wb);
+    f['xl/workbook.xml'] = strToU8(text(f, 'xl/workbook.xml').replace('name="Data"', 'name="Raw"').replace(/\bData!/g, 'Raw!'));
+    const { book } = await reopen(f);
+    const t = book.sheets[0];
+    expect(t.name).toBe('Raw');
+    expect(t.condFormats[0].rule).toMatchObject({ kind: 'formula', formula: '=Raw!$B$1>MW("H2O")' });
+    expect(t.validations[0].value1).toBe('=A1<MW("H2O")*Raw!$B$1');
   });
 });

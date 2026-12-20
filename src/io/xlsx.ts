@@ -2322,6 +2322,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     cells: ms.cells.map((x) => (typeof x.formula === 'string' ? { ...x, formula: withNames(x.formula) } : x)),
     defs: (ms.defs ?? []).map((d) => (typeof d.def?.formula === 'string' ? { ...d, def: { ...d.def, formula: withNames(d.def.formula) } } : d)),
   };
+  // (and the rules and validations kept out of Excel's copy for their chemistry: a custom rule's formula may lack its =)
+  const renamedRule = (cf: CondFormat): CondFormat => (!renamed.size || cf.rule.kind !== 'formula' ? cf : { ...cf, rule: { ...cf.rule, formula: withNames(cf.rule.formula) } });
+  const renamedValidation = (v: Validation): Validation => {
+    if (!renamed.size) return v;
+    const name = (t: string | undefined) => (t && (t.trim().startsWith('=') || v.kind === 'custom') ? (t.trim().startsWith('=') ? withNames(t.trim()) : withNames('=' + t.trim()).slice(1)) : t);
+    const value1 = name(v.value1), value2 = name(v.value2);
+    return { ...v, ...(value1 !== undefined ? { value1 } : {}), ...(value2 !== undefined ? { value2 } : {}) };
+  };
   book.build(() => {
     sheetEls.forEach((el, si) => {
       const s = book.sheets[si];
@@ -2637,7 +2645,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // the rules left out of Excel's copy for their chemistry, back in their places
         ms.condFormats.forEach((x, i) => {
           if (!cfOut.has(x.id)) return;
-          const back = movedCondFormat(x, s.name, full);
+          const back = movedCondFormat(renamedRule(x), s.name, full);
           if (back) rules.splice(Math.min(i, rules.length), 0, back);
         });
         for (const x of rules) seenCondFormatId(x.id);
@@ -2921,7 +2929,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
       // (each in its place among the rules, as near as Excel's copy allows)
       (ms?.validationsLeftOut ?? []).forEach((v, i) => {
-        const back = movedValidation(v, s.name, full);
+        const back = movedValidation(renamedValidation(v), s.name, full);
         const at = ms?.validationsLeftOutAt?.[i];
         if (back) dv.splice(typeof at === 'number' && at >= 0 ? Math.min(at, dv.length) : dv.length, 0, back);
       });
@@ -3138,7 +3146,7 @@ export function cacheValues(book: Workbook, home: Sheet, ref: string, text: bool
     if (isError(v)) { if (work) work.cells = out.length + 1; return null; }
     // (a workbook counting from 1904 holds its dates 1462 lower than they are held here, as its cells are written)
     const n = typeof v === 'number' && book.date1904 && holdsDate(sheet.styleAt(r, c)?.numFmt, v) ? v - DAYS_1900_TO_1904 : v;
-    out.push(n === null ? null : !text ? (typeof n === 'number' ? n : null) : had !== undefined ? String(v) : sheet.shownText(r, c));
+    out.push(n === null ? null : !text ? (typeof n === 'number' ? n : null) : had !== undefined ? String(n) : sheet.shownText(r, c));
   }
   return out;
 }
