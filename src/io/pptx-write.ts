@@ -305,7 +305,8 @@ function highlightSpot(doc: Doc, h: Selection): { x: number; y: number; bond?: t
 
 /** A picture of part of a slide (structures, schemes): SVG and PNG, and the area it shows, in points. */
 /** `emf`: the same picture as an EMF, for a ChemDraw object to show until it is opened. */
-export interface DrawingPicture { svg: string; png: Uint8Array; box: Rect; emf?: Uint8Array }
+/** `note`: what the saved file should say about the picture (each note once), such as a cropped picture kept whole in the drawing for editing. */
+export interface DrawingPicture { svg: string; png: Uint8Array; box: Rect; emf?: Uint8Array; note?: string }
 
 export interface PptxOptions {
   /** A picture of a drawing (made by the app, which can draw). Null when there is nothing to show. */
@@ -846,16 +847,22 @@ class Writer {
   /** A picture from the writer's own `picture` option; null when the option has nothing to show, and undefined when it throws (never an aborted save); the caller says so. */
   private async drawn(...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>> | undefined> {
     try {
-      return await this.opts.picture(...args);
+      return this.noted(await this.opts.picture(...args));
     } catch {
       return undefined;
     }
   }
 
+  /** A drawn picture, its note (if any) said once in `notes`, each time it is used (a picture kept from before says it again, once). */
+  private noted<T extends DrawingPicture | null | undefined>(pic: T): T {
+    if (pic?.note) this.pictureLost(pic.note);
+    return pic;
+  }
+
   /** `drawn`, kept for `key` while it gives a picture (null: not kept, drawn each time). */
   private async drawnOnce(key: string | null, ...args: Parameters<PptxOptions['picture']>): Promise<Awaited<ReturnType<PptxOptions['picture']>> | undefined> {
     try {
-      return await this.pictureOfCdxml.get(key, () => this.opts.picture(...args));
+      return this.noted(await this.pictureOfCdxml.get(key, () => this.opts.picture(...args)));
     } catch {
       return undefined;
     }

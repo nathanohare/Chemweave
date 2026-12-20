@@ -82,6 +82,10 @@ export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were 
 const MAX_DEPTH = 64;
 /** How many times blocks past MAX_DEPTH can be read flat inside one another (a table in flat text holds more). */
 const MAX_FLAT = 4;
+/** Said when drawn shapes in the text (other than pictures and text boxes) are left out of an OpenDocument file. */
+export const ODT_SHAPES_NOTE = 'Drawn shapes were left out (their pictures and text boxes were read).';
+/** What a draw: element can hold that is not a shape of its own (ODF 1.3 Part 3, 10.3 and 10.6): not said as a shape left out. */
+const DRAW_PARTS = new Set(['glue-point', 'enhanced-geometry', 'equation', 'handle', 'param', 'image-map', 'contour-polygon', 'contour-path']);
 /** Said when styles.xml could not be read. */
 const DAMAGED_STYLES = 'The styles of this file were damaged and were left out; the text was read.';
 const DAMAGED_META = 'A part of this file that holds its properties was damaged and was left out; the text was read.';
@@ -828,9 +832,10 @@ class OdtReader {
       }
       if (n.nodeType !== 1) continue;
       const c = n as Element;
-      // (a drawing's shape in the text other than a frame, draw:custom-shape, draw:rect and the like, ODF 1.3 Part 3, 10.3: its text is
-      // the shape's, not the paragraph's, and is left out with the shape, as between paragraphs; a link round a frame, draw:a, is followed)
-      if (c.namespaceURI === NS.draw && c.localName !== 'frame' && c.localName !== 'a') continue;
+      // (a drawing's shape in the text, ODF 1.3 Part 3, 10.3: a frame is a picture or a text box; a group, draw:g, and a link
+      // round shapes, draw:a (10.4.12), are looked into for their frames; any other shape, draw:custom-shape, draw:rect and the
+      // like, is left out with its own text, which is the shape's, not the paragraph's, and said so, as for Word files)
+      if (c.namespaceURI === NS.draw && c.localName !== 'frame') { this.drawShapes(c, look, out, link, cell); continue; }
       switch (c.localName) {
         case 'span': this.inline(c, { ...look, ...cleanText(this.resolved(attr(c, 'text', 'style-name'), 'text').text) }, out, link, cell); break;
         case 'a': this.inline(c, look, out, attr(c, 'xlink', 'href') ?? undefined, cell); break;
@@ -870,6 +875,29 @@ class OdtReader {
           // fields (page numbers, dates, references) and anything else: the text they show
           this.inline(c, look, out, link, cell);
       }
+    }
+  }
+
+  /**
+   * A drawing's shape met in a paragraph's text other than a frame (ODF 1.3 Part 3, 10.3): a group (draw:g, 10.3.15) or a
+   * link (draw:a, 10.4.12) is looked into, at any depth, for the frames in it, which are read as pictures and text boxes in
+   * the paragraph, in the order of the text; any other shape is left out (said once). Walked with a list of what is left,
+   * not by calling itself, so deep groups in a damaged file can't overflow the stack.
+   */
+  private drawShapes(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell: boolean): void {
+    const todo: [Element, string | undefined][] = [[el, link]];
+    for (let next = todo.pop(); next; next = todo.pop()) {
+      const [c, at] = next;
+      if (c.namespaceURI !== NS.draw) continue;
+      if (c.localName === 'frame') { this.frame(c, look, out, cell, at); continue; }
+      if (c.localName === 'g' || c.localName === 'a') {
+        const to = c.localName === 'a' ? attr(c, 'xlink', 'href') ?? at : at;
+        for (let k = c.lastElementChild; k; k = k.previousElementSibling) todo.push([k, to]);
+        continue;
+      }
+      // (what a shape holds of its own, not a shape: its glue points, its outline's geometry and the like)
+      if (DRAW_PARTS.has(c.localName)) continue;
+      this.warnings.add(ODT_SHAPES_NOTE);
     }
   }
 

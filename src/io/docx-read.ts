@@ -156,6 +156,7 @@ const WARN = {
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
   damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
   damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
+  damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
   cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
@@ -801,7 +802,7 @@ class DocxReader {
   }
 
   private readTheme(): void {
-    const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedStyles');
+    const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedTheme');
     if (!th) return;
     const fs = th.getElementsByTagNameNS('*', 'fontScheme')[0];
     this.theme.major = kid(kid(fs, 'majorFont'), 'latin')?.getAttribute('typeface') ?? '';

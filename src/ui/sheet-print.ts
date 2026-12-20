@@ -144,8 +144,20 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
         // (a flipped box mirrors where the part kept sits in it)
         const dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
         const moved: SheetObject = { ...next, at: { ...o.at, dx: o.at.dx + dx, dy: o.at.dy + dy }, w: d.dw, h: d.dh };
+        // (its Crop to Shape is already worked into the cut picture, in the whole box, and its outline is the whole box's: neither is drawn
+        // again round the smaller one, but the outline is drawn where it was, round the whole box and its shape, on its own)
         delete moved.crop;
+        delete moved.clip;
+        delete moved.clipAdj;
+        delete moved.line;
+        delete moved.lineW;
         out.push(moved);
+        if (objectLook(o).line !== 'none') {
+          const frame: SheetObject = { ...o };
+          delete frame.src;
+          delete frame.crop;
+          out.push(frame);
+        }
         continue;
       }
     } else delete next.crop;

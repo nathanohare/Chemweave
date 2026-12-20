@@ -11,7 +11,7 @@ export function isOds(bytes: Uint8Array): boolean {
   return head.startsWith('mimetypeapplication/vnd.oasis.opendocument.spreadsheet');
 }
 
-/** What is said of an OpenDocument file with a password, as readOdt and readOds say it. */
+/** What is said of an OpenDocument file with a password whatever its name, as readOds and readOdt say it, but "This file" for either (they say "This spreadsheet" and "This document"). */
 export const ODF_PASSWORD_NOTE = 'This file is protected with a password. Open it in LibreOffice, take the password off, and save it again.';
 
 /** Is this an old Excel workbook (a compound file with a workbook stream)? */

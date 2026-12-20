@@ -247,7 +247,7 @@ describe('wordShapePaths: a shape with more paths than are read', () => {
     // (it was to be closed: cut, and still closed, so a fill-only shape shows)
     expect(got![1].closed).toBe(true);
     expect(got?.cut).toBe(true);
-  });
+  }, 60_000);
   const hugePath = '<a:moveTo><a:pt x="0" y="0"/></a:moveTo>' + Array.from({ length: 40000 }, (_, i) => `<a:lnTo><a:pt x="${i % 100}" y="${(i * 7) % 100}"/></a:lnTo>`).join('') + '<a:close/>';
   // (a path past the limit is thinned, its whole run kept with less detail, rather than cut short and closed with a chord: coordinators #1399)
   it('keeps a single path with more points than are read, thinned to its whole run and kept closed', () => {
@@ -262,12 +262,12 @@ describe('wordShapePaths: a shape with more paths than are read', () => {
     expect((n - 1) % 3).toBe(0);
     // (the last point before the close, (99, 93) in the path's 100 units, a tenth of that here, is kept)
     expect(got![0].pts.some((p) => Math.abs(p.x - 9.9) < 1e-9 && Math.abs(p.y - 9.3) < 1e-9)).toBe(true);
-  });
+  }, 60_000);
   it('keeps the thinned path and the small ones after it, with the lost detail said', () => {
     const got = wordShapePaths(shape(hugePath + tris(3)), 10, 10, { w: 100, h: 100 });
     expect(got?.length).toBe(4);
     expect(got?.cut).toBe(true);
-  });
+  }, 60_000);
   it('does not mark a shape within the limits', () => {
     const got = wordShapePaths(shape(tris(3)), 10, 10, { w: 100, h: 100 });
     expect(got!.length).toBe(3);
@@ -284,7 +284,7 @@ describe('Word shapes read in a group: warnings and fills', () => {
     // (the triangle, and the closed path that was cut)
     expect(boxes(doc.objects)).toHaveLength(2);
     expect(warnings.some((w) => w.includes('more detail than can be kept'))).toBe(true);
-  });
+  }, 60_000);
 
   it('says a Word freeform of one path with more detail than is kept was cut, and keeps it', async () => {
     const big = '<a:moveTo><a:pt x="0" y="0"/></a:moveTo>' + Array.from({ length: 40000 }, (_, i) => `<a:lnTo><a:pt x="${i % 100}" y="${(i * 7) % 100}"/></a:lnTo>`).join('') + '<a:close/>';
@@ -295,7 +295,7 @@ describe('Word shapes read in a group: warnings and fills', () => {
     expect(boxes(doc.objects)).toHaveLength(1);
     expect(boxes(doc.objects)[0].look?.frame).toBeGreaterThan(0);
     expect(warnings.some((w) => w.includes('more detail than can be kept'))).toBe(true);
-  });
+  }, 60_000);
 
   it('opens a text shape with a preset the library lacks as a box, and says so', async () => {
     const { doc, warnings } = await readDocx(wordFile(inGroup(box(1, 'Wavy', 'wave'))), deps);

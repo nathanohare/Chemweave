@@ -102,6 +102,11 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
     const sx = pw > 0 ? w / pw : 0, sy = ph > 0 ? h / ph : 0;
     const filled = path.getAttribute('fill') !== 'none';
     let cur: WordPath | null = null;
+    // (a path thinned as it is read: only each `stride`th segment's end is kept, joined by a straight edge, so its points stay evenly spread
+    // however long it is; `seen`, the segments read since the last end kept; `held`, the end of the last one read and not kept, kept at its end)
+    let stride = 1, seen = 0;
+    let held: Vec | null = null;
+    const keepHeld = () => { if (cur && held) lineTo(cur.pts, held); held = null; };
     const steps = kids(path);
     let at = 0;
     // (whether the sub-path being read goes on to a close step before the next one begins)
@@ -115,6 +120,8 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
     };
     // (a path past the limit is cut at the end of the last whole segment that fits, closed if it was to be closed, rather than left out)
     const done = (mid = false) => {
+      keepHeld();
+      stride = 1; seen = 0;
       if (cur && cur.pts.length >= 4) {
         if (out.length >= MAX_PATHS) cutOff = true;
         else {
@@ -141,7 +148,10 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
       if (n === 'moveTo' && p[0]) { done(); cur = { pts: [p[0]], closed: false, filled }; continue; }
       if (!cur) continue;
       const c: WordPath = cur;
+      // (the end of a segment read and not kept goes in before the path is closed: a close joins the outline's true last point to its start)
+      if (n === 'close') keepHeld();
       const last = c.pts[c.pts.length - 1];
+      const before = c.pts.length;
       if (n === 'lnTo' && p[0]) lineTo(c.pts, p[0]);
       else if (n === 'cubicBezTo' && p.length === 3) c.pts.push(p[0], p[1], p[2]);
       else if (n === 'quadBezTo' && p.length === 2) {
@@ -182,12 +192,25 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         if (Math.hypot(first.x - end.x, first.y - end.y) > 1e-6) lineTo(c.pts, { ...first });
         c.closed = true;
         done();
+        continue;
       }
-      // (a path that is itself past the limit: thinned, each other segment's end kept and joined by straight edges, so its whole outline, and
-      // a fill's true shape, are kept with less detail, said as a cut is; with little room left, cut there, and no more read of it)
-      const now = cur as WordPath | null;
-      if (now && total + now.pts.length > MAX_PATH_POINTS) {
-        if (MAX_PATH_POINTS - total >= MIN_THIN_ROOM) { thin(now.pts); thinned = true; } else done(true);
+      // (a path being thinned: of the segments just read, only each stride-th's end is kept, the others' ends held till then)
+      if (stride > 1 && c.pts.length > before) {
+        const added = c.pts.splice(before);
+        for (let k = 2; k < added.length; k += 3) {
+          if (++seen >= stride) { lineTo(c.pts, added[k]); seen = 0; held = null; } else held = added[k];
+        }
+      }
+      // (a path that is itself past the limit: thinned, each other segment's end kept and joined by straight edges, and what is read of it
+      // after kept as sparsely, so its whole outline, and a fill's true shape, are kept with less detail, said as a cut is; thinned as often
+      // as it takes to fit the room left, with room kept for the held end and a close's edge, so it is never cut short at its end. With no
+      // room for two segments, it is left out and no more is read: a path of one segment is no outline, and a closed one would be a chord)
+      const room = MAX_PATH_POINTS - total - 6;
+      if (c.pts.length > room) {
+        if (room < 7) { cur = null; held = null; cutOff = true; continue; }
+        while (c.pts.length > room) { thin(c.pts); stride *= 2; }
+        seen = 0;
+        thinned = true;
       }
     }
     done();
@@ -197,9 +220,6 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
   // (nothing left after a cut is no shape to draw, and said so by the caller, rather than not read)
   return out.length || cutOff ? out : null;
 }
-
-/** The least room, in points, left under MAX_PATH_POINTS for a path past it to be thinned (customPaths) rather than cut. */
-const MIN_THIN_ROOM = 1000;
 
 /**
  * A path's points (a start, then three to each segment) with every other segment's end kept, the last always, each joined to the one

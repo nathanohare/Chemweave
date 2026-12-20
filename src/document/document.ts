@@ -1469,11 +1469,13 @@ function headingResets(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<DocTe
   // (where the last number of each name was: a heading after it starts the count again)
   const seen = new Map<string, number>();
   return (id, o) => {
+    // (one that repeats the number before it, \c, starts nothing again: it shows that number, as Word does; one set to a number, \r, is that number)
+    if (o.switches !== undefined && /\\c\b/i.test(o.switches)) return false;
     const p = at.get(id) ?? 0;
     const before = seen.get(o.name);
     seen.set(o.name, p);
     const lv = o.switches === undefined ? null : /\\s\s*(\d)/i.exec(o.switches);
-    if (!lv) return false;
+    if (!lv || /\\r\s*\d/i.test(o.switches!)) return false;
     const h = lastHead(Math.max(1, Number(lv[1])), p);
     return h >= 0 && (before === undefined || h > before);
   };

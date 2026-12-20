@@ -20,6 +20,7 @@ import { readDocumentFile } from '../src/io/doc-files';
 import { readSheetFile } from '../src/io/sheet-files';
 import { readDocx as readSiDocx } from '../src/si/ms-read';
 import { htmlToRich } from '../src/text/html';
+import * as rt from '../src/richtext';
 import { listInfo } from '../src/text/paragraphs';
 import type { ParaStyle, TableData } from '../src/model';
 import { cropSheetPictures } from '../src/ui/sheet-print';
@@ -97,6 +98,45 @@ describe('index entries and marked citations in table cells', () => {
     const { doc } = readRtf(new TextEncoder().encode(rtf));
     expect(cellXe(doc)).toEqual([{ main: 'benzene' }]);
   });
+  it('Table ▸ Convert to Text keeps a cell\'s entry and citation on its text, and Convert Text to Table puts them back in the cell', async () => {
+    const { tableToText, textToTable } = await import('../src/document/table-convert');
+    for (const sep of ['tab', 'para'] as const) {
+      const flat = tableToText(marked(), 1, sep)!.t;
+      const para = flat.paras.findIndex((q) => q?.xe);
+      expect(rt.plainText(flat.runs).split('\n')[para]).toBe('Benzene');
+      expect(flat.paras[para]).toMatchObject({ xe: [{ main: 'benzene' }], ta: [{ short: 'Example Act' }] });
+      expect(indexItems(flat, () => '1').map((i) => i.text)).toEqual(['benzene']);
+      const back = textToTable(flat, para, para, { sep, width: 200 }).t;
+      expect(cellXe(back)).toEqual([{ main: 'benzene' }]);
+      // (each once: not on the table's own paragraph too)
+      expect(indexItems(back, () => '1').flatMap((i) => i.pages)).toHaveLength(1);
+    }
+  });
+  it('References ▸ Mark Entry and Mark Citation in a cell list its marks and remove them, in one step of Undo', async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
+    const { DocFile } = await import('../src/document/doc-file');
+    const { DocIndexUI } = await import('../src/ui/doc-index-ui');
+    const file = new DocFile(marked());
+    const said: string[] = [];
+    const ui = new DocIndexUI({ file: () => file, flash: (m) => { said.push(m); }, focus() {}, insertObject: () => 0 });
+    const cellTa = (d: DocText) => Object.values(d.objects).flatMap((o) => (o.kind === 'table' ? o.table.rows.flatMap((r) => r.flatMap((c) => (c.paras ?? []).flatMap((q) => q?.ta ?? []))) : []));
+    file.editCell(1, 0, 0);
+    for (const [run, gone] of [[() => ui.markEntry(), cellXe], [() => ui.markCitation(), cellTa]] as const) {
+      const done = run();
+      await Promise.resolve();
+      const dialog = [...document.querySelectorAll<HTMLDialogElement>('dialog.ask')].pop()!;
+      expect(dialog.querySelector('[data-field="remove"] .info-icon')?.getAttribute('data-tip')).toMatch(/benzene|Example Act/);
+      dialog.querySelector<HTMLFormElement>('form')!.requestSubmit();
+      await done;
+      expect(gone(file.t)).toEqual([]);
+    }
+    expect(said.join(' ')).toMatch(/removed from this paragraph/);
+    file.endBox();
+    file.ed.undo();
+    expect(cellXe(file.t)).toEqual([{ main: 'benzene' }]);
+    expect(cellTa(file.t)).toHaveLength(1);
+  });
 });
 
 describe('a Word group opened beside a kept group numbered near the limit', () => {
@@ -148,7 +188,7 @@ describe('damaged optional parts of a Word or OpenDocument text', () => {
       'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W}><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`),
     });
   }
-  it.each([['styles', 'styles.xml', /styles of this file were damaged/], ['numbering', 'numbering.xml', /list numbering of this file was damaged/], ['theme', 'theme/theme1.xml', /styles of this file were damaged/]] as const)('reads the text of a Word file whose %s part is damaged, and says so', async (part, target, note) => {
+  it.each([['styles', 'styles.xml', /styles of this file were damaged/], ['numbering', 'numbering.xml', /list numbering of this file was damaged/], ['theme', 'theme/theme1.xml', /theme of this file \(its theme fonts and colors\) was damaged/]] as const)('reads the text of a Word file whose %s part is damaged, and says so', async (part, target, note) => {
     const { doc, warnings } = await readDocx(wordWith(part, target));
     expect(doc.runs.map((r) => r.text).join('')).toContain('Hello');
     expect(warnings.join(' ')).toMatch(note);
@@ -204,6 +244,33 @@ describe('ODT reader ▸ a drawn shape inside a paragraph', () => {
     expect(text).toContain('Before');
     expect(text).toContain('after');
     expect(text).not.toContain('Shape text');
+  });
+  // (a 1×1 PNG: PNG Specification, 2nd ed., 5.2 signature, 11.2 IHDR, IDAT, IEND)
+  const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+  const odtWith = (body: string) => zipSync({
+    mimetype: strToU8('application/vnd.oasis.opendocument.text'),
+    'content.xml': strToU8(`<?xml version="1.0"?><office:document-content xmlns:office="${ODF}:office:1.0" xmlns:text="${ODF}:text:1.0" xmlns:draw="${ODF}:drawing:1.0" xmlns:svg="${ODF}:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:text>${body}</office:text></office:body></office:document-content>`),
+    'Pictures/a.png': PNG,
+  });
+  // (ODF 1.3 Part 3, 10.3.15 draw:g: a group of shapes, here frames, 10.4.2, a picture and a text box, nested once more)
+  const picture = '<draw:frame svg:width="2cm" svg:height="1cm"><draw:image xlink:href="Pictures/a.png"/></draw:frame>';
+  const box = '<draw:frame svg:width="3cm" svg:height="1cm"><draw:text-box><text:p>Boxed words</text:p></draw:text-box></draw:frame>';
+  it('reads the pictures and text boxes of a group in a paragraph, nested too, and says the other shapes were left out', () => {
+    const { doc, warnings } = readOdt(odtWith(`<text:p>A <draw:g text:anchor-type="as-char">${picture}<draw:g>${box}${shape}</draw:g></draw:g> B</text:p>`));
+    const kinds = doc.runs.filter((r) => r.obj !== undefined).map((r) => doc.objects[r.obj!]?.kind);
+    expect(kinds).toEqual(['picture', 'textbox']);
+    const text = doc.runs.map((r) => r.text).join('');
+    expect(text).toContain('A ');
+    expect(text).toContain(' B');
+    expect(text).not.toContain('Shape text');
+    expect(JSON.stringify(doc.objects)).toContain('Boxed words');
+    expect(warnings.join(' ')).toMatch(/Drawn shapes were left out/);
+  });
+  it('keeps the link of a drawing\'s link round a picture (draw:a, ODF 1.3 Part 3, 10.4.12)', () => {
+    const { doc } = readOdt(odtWith(`<text:p><draw:a xlink:type="simple" xlink:href="https://example.org/a">${picture}</draw:a></text:p>`));
+    const run = doc.runs.find((r) => r.obj !== undefined);
+    expect(doc.objects[run!.obj!]?.kind).toBe('picture');
+    expect(run!.link).toBe('https://example.org/a');
   });
   it('leaves it out of a paragraph nested past the inline limit too', () => {
     const n = 70;
@@ -295,6 +362,14 @@ describe('Document ▸ a hidden caption number that starts again at each heading
     const results = [...xml.matchAll(/SEQ Figure \\s 1 [^]*?<w:fldChar w:fldCharType="separate"\/><\/w:r>[^]*?<w:t[^>]*>([^<]*)<\/w:t>/g)].map((m) => m[1]);
     expect(results).toEqual(['1', '2', '1']);
   });
+  it('a number that repeats the one before it (\\c) after the second heading shows that number, not 0', () => {
+    // (SEQ's \c: "repeats the closest preceding sequence number"; Microsoft Support, Field codes: SEQ field)
+    const t = chapters();
+    t.objects[3] = { kind: 'seq', name: 'Figure', switches: '\\c \\s 1', text: '' };
+    const numbers = new Map<number, number>();
+    fieldTexts(t, undefined, undefined, undefined, numbers);
+    expect(numbers.get(3)).toBe(2);
+  });
 });
 
 describe('File ▸ Print of a sheet picture cut on one side and inset far on the other', () => {
@@ -320,16 +395,28 @@ describe('File ▸ Print of a sheet picture cut on one side and inset far on the
     const turned = await cropSheetPictures([picture(far, { rot: 30 })], async () => ({ w: W, h: W, rgba }));
     expect(turned.missed).toBe(1);
   });
+  it('draws its Crop to Shape and outline round the whole box as shown, not again round the smaller part', async () => {
+    const cut = await cropSheetPictures([picture(far, { clip: 'ellipse', line: '#ff0000', lineW: 2 })], async () => ({ w: W, h: W, rgba }));
+    expect(cut.missed).toBe(0);
+    const [pic, frame] = cut.objects;
+    expect(pic.src).toBeTruthy();
+    expect(pic.clip).toBeUndefined();
+    expect(pic.line).toBeUndefined();
+    // (the outline on its own, the whole box and its shape, with no picture)
+    expect(frame).toMatchObject({ clip: 'ellipse', line: '#ff0000', lineW: 2, w: 300, h: 40, at: { dx: 10 } });
+    expect(frame.src).toBeUndefined();
+  });
 });
 
 describe('File ▸ Print says how far cutting many cropped pictures has got', () => {
   const W = 40, rgba = new Uint8Array(W * W * 4).fill(255);
   const SRC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
-  it('tells each page with a cropped picture as it is cut, and the end, for slides and documents', async () => {
+  it('tells how many cropped pictures are cut, page by page, and the end, for slides and documents', async () => {
     const pic = (x: number): Item => ({ kind: 'image', x, y: 0, w: 20, h: 40, src: SRC, crop: { l: 0.5, t: 0, r: 0, b: 0 } } as Item);
     const told: [number, number][] = [];
-    await cropPagesForSvg([{ items: [pic(0)] }, { items: [] }, { items: [pic(5)] }], async () => ({ w: W, h: W, rgba }), (d, t) => told.push([d, t]));
-    expect(told).toEqual([[0, 2], [1, 2], [2, 2]]);
+    // (counted in pictures, as the note says, not in pages: two on the first page)
+    await cropPagesForSvg([{ items: [pic(0), pic(30)] }, { items: [] }, { items: [pic(5)] }], async () => ({ w: W, h: W, rgba }), (d, t) => told.push([d, t]));
+    expect(told).toEqual([[0, 3], [2, 3], [3, 3]]);
   });
   it('tells each cropped picture of a sheet as it is cut, and the end', async () => {
     const pic = (id: number, crop?: SheetObject['crop']): SheetObject => ({ id, kind: 'picture', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 80, h: 40, src: SRC, crop });
@@ -392,7 +479,40 @@ describe('Word ▸ a closed freeform with more points than are read keeps its wh
     // (a point of the circle near 330°, where the first 100,000 points read, a little over a quarter of the way round, never reach)
     const want = { x: 50 + 40 * Math.cos((330 * Math.PI) / 180), y: 50 + 40 * Math.sin((330 * Math.PI) / 180) };
     expect(paths![0].pts.reduce((m, p) => Math.min(m, Math.hypot(p.x - want.x, p.y - want.y)), Infinity)).toBeLessThan(0.5);
-  }, 30_000);
+  }, 60_000);
+  const circle = (n: number, r: number) => {
+    let pts = '';
+    for (let i = 1; i <= n; i++) {
+      const a = (2 * Math.PI * i) / n;
+      pts += `<a:lnTo><a:pt x="${Math.round(50000 + r * Math.cos(a))}" y="${Math.round(50000 + r * Math.sin(a))}"/></a:lnTo>`;
+    }
+    return `<a:moveTo><a:pt x="${50000 + r}" y="50000"/></a:moveTo>${pts}<a:close/>`;
+  };
+  const shapeOf = (paths: string) => parse(`<wps:spPr xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:a="${NS.a}"><a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>`
+    + `<a:path w="100000" h="100000">${paths}</a:path></a:pathLst></a:custGeom></wps:spPr>`).documentElement;
+  // (the longest straight edge between the ends of a path's segments: a start, then three points to each)
+  const longest = (pts: { x: number; y: number }[]) => { let m = 0; for (let i = 3; i < pts.length; i += 3) m = Math.max(m, Math.hypot(pts[i].x - pts[i - 3].x, pts[i].y - pts[i - 3].y)); return m; };
+  it('thins a circle of 250,000 points evenly, its start no coarser than its end', () => {
+    const got = wordShapePaths(shapeOf(circle(250000, 40000)), 100, 100, { w: 100000, h: 100000 })!;
+    expect(got.cut).toBe(true);
+    const pts = got[0].pts;
+    expect(pts.length).toBeLessThanOrEqual(100000);
+    // (250,000 segments round a circle of radius 40 kept as at least 25,000 even ones: no edge longer than a 25,000-gon's, 2π·40 / 25,000 ≈ 0.01)
+    expect(longest(pts)).toBeLessThan(0.02);
+  }, 60_000);
+  it('thins a later closed path to the little room left, rather than cutting it with a chord', () => {
+    // (a first path of 33,166 straight segments, 99,499 points, then a circle of 10,000 points: about 500 points of room for it)
+    const first = '<a:moveTo><a:pt x="0" y="0"/></a:moveTo>' + Array.from({ length: 33166 }, (_, i) => `<a:lnTo><a:pt x="${(i % 2) * 100}" y="${i}"/></a:lnTo>`).join('');
+    const got = wordShapePaths(shapeOf(first + circle(10000, 40000)), 100, 100, { w: 100000, h: 100000 })!;
+    expect(got.cut).toBe(true);
+    expect(got).toHaveLength(2);
+    expect(got[0].pts.length + got[1].pts.length).toBeLessThanOrEqual(100000);
+    expect(got[1].closed).toBe(true);
+    // (the circle's whole run is kept: a point near 330°, past where a cut 500 points in would end, is near one kept)
+    const want = { x: 50 + 40 * Math.cos((330 * Math.PI) / 180), y: 50 + 40 * Math.sin((330 * Math.PI) / 180) };
+    expect(got[1].pts.reduce((m, p) => Math.min(m, Math.hypot(p.x - want.x, p.y - want.y)), Infinity)).toBeLessThan(1);
+    expect(longest(got[1].pts)).toBeLessThan(2);
+  }, 60_000);
 });
 
 describe('Cropped pictures in drawings saved for PowerPoint and Word', () => {
@@ -422,5 +542,29 @@ describe('Cropped pictures in drawings saved for PowerPoint and Word', () => {
     expect(got!.svg).not.toContain(SRC);
     const kept = await docxDepsWith(deps(async () => null)).picture(d.contents(), d.style);
     expect(kept!.svg).toContain(SRC);
+  });
+  it('says, when saved, that the drawing kept for editing still holds the whole picture, or that one could not be cut', async () => {
+    const { pptxOptionsWith, docxDepsWith, CROP_KEPT_NOTE, CROP_MISSED_NOTE } = await import('../src/io/office-options');
+    const d = await cropped();
+    expect((await pptxOptionsWith(deps(four)).picture(d))!.note).toBe(CROP_KEPT_NOTE);
+    expect((await pptxOptionsWith(deps(async () => null)).picture(d))!.note).toBe(CROP_MISSED_NOTE);
+    // (a Word file: the figure's note is passed on to the save's notes)
+    const base = newDocument();
+    const n = runStyleOf(base.styles.Normal);
+    const t: DocText = { ...base, drawingStyle: { ...d.style }, runs: [objectRun(1, n)], paras: [paraFromStyle(base.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents: d.contents() } } };
+    const said: string[] = [];
+    await writeDocx(t, { ...docxDepsWith(deps(four)), warn: (w) => { said.push(w); } });
+    expect(said).toContain(CROP_KEPT_NOTE);
+    // (a deck: a drawing's note is said once in the save's notes, however often the picture is used)
+    const { writePptx } = await import('../src/io/pptx-write');
+    const { defaultMaster, WIDE } = await import('../src/deck/deck');
+    const { Doc } = await import('../src/model');
+    const notes: string[] = [];
+    const slide = () => { const s = new Doc(); s.edit('a', () => s.addAtom(10, 10)); return s; };
+    await writePptx({ size: WIDE, master: defaultMaster(), slides: [{ layout: 'blank', doc: slide(), notes: '' }, { layout: 'blank', doc: slide(), notes: '' }] }, {
+      async picture() { return { svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', png: new Uint8Array([1]), box: { x1: 0, y1: 0, x2: 20, y2: 20 }, note: CROP_KEPT_NOTE }; },
+      async svgToPng() { return new Uint8Array([1]); }, notes,
+    });
+    expect(notes.filter((x) => x === CROP_KEPT_NOTE)).toHaveLength(1);
   });
 });

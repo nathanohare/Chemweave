@@ -75,7 +75,7 @@ import { stackOrder } from '../document/arrange';
 export interface DocxDeps {
   /** A drawing's picture for Word: PNG bytes, an SVG Word shows instead when it can, and its own size in points. */
   /** A drawing's picture: just round what is drawn, or a figure's whole area (`frame`, never cut short of what is drawn). */
-  picture(contents: Contents, style: DocStyle, frame?: FigureFrame): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array } | null>;
+  picture(contents: Contents, style: DocStyle, frame?: FigureFrame): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array; /** What the saved file should say about it (`warn`), such as a cropped picture kept whole in the drawing for editing. */ note?: string } | null>;
   /** A PNG of an SVG picture, for Word versions that can't show SVG (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
@@ -1882,7 +1882,7 @@ class DocxWriter {
       // that failed is not kept: it is asked for again)
       pic = (await this.drawn.get(drawingKey(o.contents, o.frame), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame))) ?? null;
     } catch { pic = null; }
-    if (pic) return pic;
+    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return pic; }
     // (a figure still waiting for its structures has nothing to show)
     if (emptyContents(o.contents)) return null;
     this.deps.warn?.(PICTURE_STANDIN_NOTE);
@@ -2918,7 +2918,7 @@ function tableRun(r: TextRun, font: string, size: number, para?: readonly TextRu
   const parts: string[] = [fontsXml(r.font ?? font)];
   if (r.bold) parts.push('<w:b/><w:bCs/>');
   if (r.italic) parts.push('<w:i/><w:iCs/>');
-  // (capitals and the colour behind the text too, which a cell Word changed comes back with: its runs are read as Word has them;
+  // (capitals and the color behind the text too, which a cell Word changed comes back with: its runs are read as Word has them;
   // in CT_RPr's order, ECMA-376 Part 1, 17.3.2.28)
   if (r.allCaps) parts.push('<w:caps/>');
   if (r.smallCaps) parts.push('<w:smallCaps/>');
