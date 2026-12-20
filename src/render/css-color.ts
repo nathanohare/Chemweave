@@ -52,12 +52,13 @@ const COLOR_WORDS = new Set([
  * first part a hue (a number or an angle, deg, grad, rad or turn) and its other two percentages
  * (or, with spaces, numbers too). An angle's unit goes on hsl()'s hue only.
  */
-// (written out whole, as a literal. Its parts: a number, N, [+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?,
-// read whole and one way only, its digits, then a point and digits after it, then an exponent; a
+// (written out whole, as a literal. Its parts: a number, N, [+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?,
+// read whole and one way only, its digits, then a point and digits after it (at least one: "1." is
+// no number in CSS, CSS Syntax 3, "consume a number"), then an exponent; a
 // percentage or not, N%?; a hue, N(?:deg|grad|rad|turn)?; or none in the space form; space or tab
 // between the parts, [ \t], never a line break. Each part has its own separator, so the parts
 // can't be split another way and a long text fails at once.)
-const FUNCTION = /^(?:rgba?(?:\([ \t]*(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t]*\/[ \t]*(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t]*\)|\([ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?(?:[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t]*\))|hsla?(?:\([ \t]*(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t]*\/[ \t]*(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t]*\)|\([ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%(?:[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t]*\)))$/i;
+const FUNCTION = /^(?:rgba?(?:\([ \t]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t]*\/[ \t]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t]*\)|\([ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?(?:[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t]*\))|hsla?(?:\([ \t]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t]*\/[ \t]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t]*\)|\([ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%(?:[ \t]*,[ \t]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t]*\)))$/i;
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
 /** Whether `t` (trimmed, no longer than a color can be) is a CSS color as written. */
@@ -101,5 +102,7 @@ export function colorChannels(c: string | undefined | null): [number, number, nu
     const k = (n + h / 30) % 12;
     return (light - sat * Math.min(light, 1 - light) * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255;
   };
-  return [f(0), f(8), f(4), a];
+  const out: [number, number, number, number] = [f(0), f(8), f(4), a];
+  // (a hue past what a number holds, hsl(1e999 100% 50%), is no hue: no channel can be had from it)
+  return out.every(Number.isFinite) ? out : null;
 }

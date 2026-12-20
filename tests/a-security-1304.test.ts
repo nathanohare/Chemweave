@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unzipSync } from 'fflate';
 import { safeColor } from '../src/render/css-string';
 import { isColour } from '../src/preflight';
+import { hexOf } from '../src/accessibility';
 import { allowedLink } from '../src/text/own-copy';
 import { followLink, setLinkHost } from '../src/ui/links-ui';
 import { MemoryFolder } from '../src/si/folder';
@@ -61,10 +62,35 @@ describe('the journal check reads rgb() and hsl() as CSS does', () => {
   });
 });
 
+describe('colors past what CSS writes or what a number holds', () => {
+  it('takes no number that ends in a point: CSS writes digits after one (CSS Syntax 3, "consume a number")', () => {
+    for (const t of ['rgb(1. 2 3)', 'rgb(1, 2., 3)', 'hsl(1.deg 50% 50%)']) expect(safeColor(t), t).toBeNull();
+    expect(safeColor('rgb(1.5 2 3)')).toBe('rgb(1.5 2 3)');
+  });
+
+  it('reads no channels from a hue past what a number holds', () => {
+    expect(isColour('hsl(1e999 100% 50%)')).toBe(false);
+  });
+});
+
+// (CSS Color Module Level 4, §7.1: hsl(120 100% 25%) is green, #008000 in §6.1 "Named Colors"; and
+// hsl(0 0% 100%) is white)
+describe('Check Accessibility reads a color as the figure check does', () => {
+  it('reads hsl() and #rgba, and still leaves out a see-through color', () => {
+    expect(hexOf('hsl(120 100% 25%)')).toBe('#008000');
+    expect(hexOf('hsl(0, 0%, 100%)')).toBe('#ffffff');
+    expect(hexOf('#f00f')).toBe('#ff0000');
+    expect(hexOf('hsl(0 0% 100% / 0.5)')).toBeNull();
+    expect(hexOf('rgb(1, 2 3)')).toBeNull();
+  });
+});
+
 describe('a link with a character that shows as nothing before another program\'s address', () => {
   // (U+034F COMBINING GRAPHEME JOINER and U+3164 HANGUL FILLER: Default_Ignorable_Code_Point,
   // Unicode's DerivedCoreProperties.txt, though neither is a format character)
-  const LEADS = ['\u034f', '\u3164', '\ufe0f'];
+  // (and, judged the same way when kept and when followed: U+3000 IDEOGRAPHIC SPACE (Zs), U+2028
+  // LINE SEPARATOR (Zl), U+2029 PARAGRAPH SEPARATOR (Zp), U+2800 BRAILLE PATTERN BLANK, drawn blank)
+  const LEADS = ['\u034f', '\u3164', '\ufe0f', '\u3000', '\u2028', '\u2029', '\u2800'];
 
   it('is not kept as a link from a copied file', () => {
     for (const l of LEADS) {
@@ -108,24 +134,63 @@ describe('an SI project whose build/ and snapshots/ folders are stored with capi
     expect(names.some((n) => /(^|\/)project\.json$/.test(n))).toBe(true);
     expect(names.some((n) => /(^|\/)build\//i.test(n))).toBe(false);
   });
-});
 
-describe('undoing a write over a file that reads as absent though it is there (a link, never read through)', () => {
-  /** A folder in memory where `notes/linked.txt` is there but reads as absent, as the desktop app reads a link below the project folder. */
-  class LinkFolder extends MemoryFolder {
-    async readBytes(rel: string): Promise<Uint8Array | null> { return rel === 'notes/linked.txt' ? null : super.readBytes(rel); }
+  // (on a disk that tells case apart, or the web's folder in memory, a Build/ beside build/ is the
+  // person's own folder, and a file named BUILD or Snapshots is a file: they are kept)
+  async function beside(): Promise<[SiProject, MemoryFolder]> {
+    const f = new MemoryFolder('P');
+    const p = await SiProject.create(f, 'P');
+    f.files.set('build/undo.json', new TextEncoder().encode('{}'));
+    f.files.set('Build/notes.txt', new TextEncoder().encode('own'));
+    f.files.set('snapshots/2026-01-01_1200_old.zip', new Uint8Array([1, 2, 3]));
+    f.files.set('Snapshots/list.txt', new TextEncoder().encode('own'));
+    f.files.set('BUILD', new TextEncoder().encode('a file'));
+    return [p, f];
   }
 
-  it('leaves the file in its place', async () => {
+  it('keeps a Build/ or Snapshots/ folder that sits beside build/ or snapshots/, and a file named BUILD, in a snapshot', async () => {
+    const [p] = await beside();
+    const got = await snapshotFiles(p);
+    expect(got).toEqual(expect.arrayContaining(['Build/notes.txt', 'Snapshots/list.txt', 'BUILD']));
+    expect(got.some((x) => /^(build|snapshots)\//.test(x))).toBe(false);
+  });
+
+  it('keeps them in the project file', async () => {
+    const [, f] = await beside();
+    const names = Object.keys(unzipSync(packMemory(f)));
+    expect(names).toEqual(expect.arrayContaining(['Build/notes.txt', 'BUILD']));
+    expect(names.some((n) => /^build\//.test(n))).toBe(false);
+  });
+
+  it('keeps a file named BUILD when there is no build/ at all', async () => {
+    const f = new MemoryFolder('P');
+    await SiProject.create(f, 'P');
+    f.files.set('BUILD', new TextEncoder().encode('a file'));
+    const names = Object.keys(unzipSync(packMemory(f)));
+    expect(names).toContain('BUILD');
+  });
+});
+
+describe('undoing a write over a file in a linked folder (read as absent, never read through)', () => {
+  /**
+   * A folder in memory whose `linked/` folder is a link to a folder elsewhere, as the desktop app
+   * reads one below the project folder: what is in it is there (exists, and a write goes through
+   * the link to the file it leads to) but reads as absent (folder.ts DiskFolder.readBytes).
+   */
+  class LinkFolder extends MemoryFolder {
+    async readBytes(rel: string): Promise<Uint8Array | null> { return rel.startsWith('linked/') ? null : super.readBytes(rel); }
+  }
+
+  it('leaves the file the link leads to in its place', async () => {
     const f = new LinkFolder('P');
-    f.files.set('notes/linked.txt', new TextEncoder().encode('elsewhere'));
+    f.files.set('linked/notes.txt', new TextEncoder().encode('elsewhere'));
     const j = new JournalFolder(f);
     await j.step('Save', async () => {
       await j.writeText('notes/own.txt', 'own');
-      await j.writeText('notes/linked.txt', 'new');
+      await j.writeText('linked/notes.txt', 'new');
     });
     expect(await j.undo()).toBe('Save');
     expect(f.files.has('notes/own.txt')).toBe(false);
-    expect(f.files.has('notes/linked.txt')).toBe(true);
+    expect(f.files.has('linked/notes.txt')).toBe(true);
   });
 });

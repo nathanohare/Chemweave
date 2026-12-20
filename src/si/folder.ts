@@ -39,13 +39,35 @@ export interface SiFolder {
 export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; link?: boolean; appData?: boolean }
 
 /**
- * Whether a name at the project folder's top is one of its special folders (`build`, `snapshots`),
- * in any letter case: on a disk that doesn't tell case apart (Windows, macOS as set up out of the
- * box) a folder stored as Build is the one Chemweave writes build/ into, so it is left out of the
- * project's copies as build/ is; the same everywhere, so a project packed on one computer holds
- * what it holds on another.
+ * The name at the project folder's top that is its special folder `folder` (`build`, `snapshots`),
+ * among the names there (`top`): the one by that very name, or, when there is none, a folder by it
+ * in other (ASCII) letter case: on a disk that doesn't tell case apart (Windows, macOS as set up out
+ * of the box) a folder stored as Build is the one Chemweave writes build/ into, so it is left out of
+ * the project's copies as build/ is. Where a build/ sits beside it (a disk that tells case apart,
+ * or the web's folder in memory, once Chemweave has written there), a Build/ is the person's own and
+ * is kept, as is a file named BUILD; as trash.ts listTrash reads a Trash folder. Null when there is
+ * none.
  */
-export const isTopFolder = (name: string, folder: 'build' | 'snapshots'): boolean => name.toLowerCase() === folder;
+export function topFolderName(top: Iterable<{ name: string; folder: boolean }>, folder: 'build' | 'snapshots'): string | null {
+  let other: string | null = null;
+  for (const e of top) {
+    if (e.name === folder) return e.name;
+    // (ASCII letters only, tested before lower-casing: "\u212a" (KELVIN SIGN) lower-cases to "k")
+    if (other === null && e.folder && /^[a-z]+$/i.test(e.name) && e.name.toLowerCase() === folder) other = e.name;
+  }
+  return other;
+}
+
+/** The names at the top of the folder in memory or the project file that `paths` makes up, each a folder when a path goes on inside it. */
+export function topEntriesOf(paths: Iterable<string>): { name: string; folder: boolean }[] {
+  const seen = new Map<string, boolean>();
+  for (const p of paths) {
+    const cut = p.indexOf('/');
+    const name = cut < 0 ? p : p.slice(0, cut);
+    seen.set(name, (seen.get(name) ?? false) || cut >= 0);
+  }
+  return [...seen].map(([name, folder]) => ({ name, folder })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
 
 /** Changes that are never held up: the lock itself, and Chemweave's own working files in build/. */
 const unguarded = (rel: string): boolean => /^(\.lock$|build(\/|$))/.test(rel);

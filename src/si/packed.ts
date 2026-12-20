@@ -41,7 +41,7 @@ export function asSiFile(path: string): string {
  */
 export function unsavedChange(rel: string): boolean {
   const r = rel.replace(/\\/g, '/').replace(/^\/+/, '');
-  return !/^(\.lock$|build(\/|$)|manuscript\/check\.json$)/i.test(r) && !isSnapshotDocx(r);
+  return !/^(\.lock$|build(\/|$)|manuscript\/check\.json$)/.test(r) && !isSnapshotDocx(r);
 }
 
 /** What the project file leaves out of the names at the project folder's top: the Word snapshot (made again from the project). */

@@ -326,8 +326,10 @@ export class JournalFolder implements SiFolder {
           if (c.to.startsWith('trash/')) await this.prune(parentOf(c.to), back);
         } else if (c.before) {
           // (a file that is there but can't be read: what it holds is not known, so the step that reverses this can't put it back, and must not take it away as a file that was not there)
+          // (nor one read as absent though it is there, as wroteNow reads it)
           let unreadable = false;
-          const before = await this.inner.readBytes(c.path).catch(async () => { unreadable = await this.inner.exists(c.path).catch(() => false); return null; });
+          const before = await this.inner.readBytes(c.path).catch(() => null);
+          if (before === null) unreadable = await this.inner.exists(c.path).catch(() => false);
           await this.inner.writeBytes(c.path, c.before);
           if (!unreadable) back.changes.push({ kind: 'write', path: c.path, before, after: fingerprint(c.before) });
         } else await this.takeAway(c.path, back);
@@ -419,9 +421,11 @@ export class JournalFolder implements SiFolder {
   private async wroteNow(path: string, bytes: Uint8Array, write: () => Promise<void>): Promise<void> {
     // (read every time: the step may end while the file is being written, and the next step then needs what the file held)
     // (a file that is there but can't be read: what it held is not known, so the step can't put it back, and must not take it away)
-    // (nor one read as if it weren't there though it is: a link below the project folder, which is
-    // never read through (folder.ts DiskFolder.readBytes); taking it away would lose the link,
-    // and what it held isn't known either)
+    // (nor one read as if it weren't there though it is: a file in a folder that is a link below the
+    // project folder, never read through (folder.ts DiskFolder.readBytes); the write goes to the
+    // file the link leads to, outside the project, which taking it away would take away too, and
+    // what it held isn't known either. A file that is a link itself is written over by a file of
+    // the project's own (the write puts its temporary file in its place), so the link is gone either way)
     let unreadable = false;
     const before = await this.inner.readBytes(path).catch(() => null);
     if (before === null) unreadable = await this.inner.exists(path).catch(() => false);
