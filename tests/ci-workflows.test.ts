@@ -392,7 +392,10 @@ describe('the ECMA-376 schemas come from the cache before Ecma (ci.yml, ooxml-sc
   // four tries while the other parts of the same run downloaded at once), and a pull request's run
   // can only read caches of its own branch and the one it goes into.
   const cacheSteps = (src: string) => [...src.matchAll(/uses: actions\/cache(\/\w+)?@v\d+\n((?: {8,}.*\n)+)/g)].map((m) => ({ kind: m[1] ?? '', body: m[2] }));
-  const field = (body: string, name: string) => new RegExp(`^ +${name}: (.+)$`, 'm').exec(body)?.[1];
+  const field = (body: string, name: string) => {
+    const line = body.split('\n').map((l) => l.trim()).find((l) => l.startsWith(`${name}: `));
+    return line?.slice(name.length + 2);
+  };
 
   it('staging and main keep a copy in the cache, under the key and path the tests job reads', () => {
     const warm = text('ooxml-schemas.yml');
