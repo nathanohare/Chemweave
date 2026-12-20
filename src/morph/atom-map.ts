@@ -78,17 +78,18 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     // structure on that side that is not the same molecule as the one next to it (a second
     // starting material beside a redrawn one) is one more starting material or product.
     const turns: { i: number; back: boolean; nmap: NodeMap }[] = [];
-    const sideOf = (from: number, step: number) => {
+    const sideOf = (from: number, back: boolean) => {
       const own = [...plan.groups[from]];
-      for (let i = step < 0 ? from - 1 : from; step < 0 ? i >= 0 : i < plan.kinds.length; i += step) {
-        if (plan.kinds[i] !== 'turn') break;
+      for (let j = 0; j < plan.kinds.length; j++) {
+        const i = back ? from - 1 - j : from + j;
+        if (i < 0 || i >= plan.kinds.length || plan.kinds[i] !== 'turn') break;
         const nmap = sameMolecule(doc, plan, i, r, nums);
-        if (nmap) turns.push({ i, back: step < 0, nmap });
-        else own.push(...plan.groups[step < 0 ? i : i + 1]);
+        if (nmap) turns.push({ i, back, nmap });
+        else own.push(...plan.groups[back ? i : i + 1]);
       }
       return own;
     };
-    const start = sideOf(k, -1), end = sideOf(k + 1, 1);
+    const start = sideOf(k, true), end = sideOf(k + 1, false);
     const A = sceneOf(doc, start, r, nums), B = sceneOf(doc, end, r, nums);
     let cfg = configOf(doc.arrows.get(arrow)?.morph, A, B);
     let hint: NodeMap;
