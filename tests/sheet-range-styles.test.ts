@@ -148,7 +148,7 @@ describe('saving a large formatted block to .xlsx', () => {
     // and saved again the same way
     const again = part(await writeXlsx(book, pictures), 'xl/worksheets/sheet1.xml');
     expect(again.match(/<c /g)?.length).toBe(xml.match(/<c /g)?.length);
-  });
+  }, 30_000); // (up to 3.4 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('a few formatted empty cells read as cells, as before', async () => {
     const wb = new Workbook();

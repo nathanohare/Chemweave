@@ -392,7 +392,7 @@ describe('#218 SVG export cuts a cropped picture down to the part shown', () => 
     expect(got?.svg).not.toContain('base64,AAAA');
     expect(got?.svg).toContain('data:image/png;base64,');
     expect(got?.svg).not.toContain('clipPath');
-  });
+  }, 30_000); // (up to 5.0 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('leaves out a cropped picture it can\'t read rather than writing it whole', async () => {
     const item: ImageItem = { kind: 'image', src: 'data:image/png;base64,AAAA', x: 0, y: 0, w: 20, h: 10, crop: { l: 0.25, t: 0, r: 0, b: 0 } };

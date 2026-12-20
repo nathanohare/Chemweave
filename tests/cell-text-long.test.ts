@@ -47,7 +47,7 @@ describe('a long text cell as chemistry', () => {
       while (text.length < 1500) text += PHRASES[Math.floor(rand() * PHRASES.length)];
       expect(chemPieces(text), `text ${k}`).toEqual(wholeText(text));
     }
-  });
+  }, 30_000); // (up to 2.4 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('a 16,000-character characterisation paragraph saves quickly', async () => {
     const wb = new Workbook();
