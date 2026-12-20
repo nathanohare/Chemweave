@@ -1,7 +1,7 @@
 // The stand-in picture the writers (Word, PowerPoint) put where a drawing's picture could not be made, so the drawing
 // stays in the file at its place and size, with its editable chemistry (see picture-note.ts for the note they give).
 
-import { zlibSync } from 'fflate';
+import { unzlibSync, zlibSync } from 'fflate';
 import { crc32 } from '../render/emf-read';
 import type { Contents } from '../model';
 
@@ -59,6 +59,57 @@ let placeholderBytes: Uint8Array | null = null;
 export function placeholderPng(): Uint8Array {
   // (a copy each time: what a writer does with the bytes can't change the next one's)
   return (placeholderBytes ??= makePng()).slice();
+}
+
+/**
+ * Whether a PNG is the stand-in: one light gray pixel (#eeeeee, opaque), however it is encoded, so a stand-in that
+ * another program wrote again (PowerPoint's Compress Pictures, as gray, palette or RGBA) is still known for one.
+ * Read from the file's own chunks (PNG, ISO/IEC 15948, 11.2: IHDR, PLTE, IDAT, tRNS); anything else is not the stand-in.
+ */
+export function isPlaceholderPng(png: Uint8Array): boolean {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (png.length < 33 || png.length > 4096 || sig.some((b, i) => png[i] !== b)) return false;
+  const v = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  let ihdr: Uint8Array | null = null, plte: Uint8Array | null = null, trns: Uint8Array | null = null;
+  const idat: Uint8Array[] = [];
+  // bounded: each chunk moves on by at least its 12 bytes of length, type and check, in a file of at most 4,096 bytes
+  for (let at = 8; at + 12 <= png.length;) {
+    const len = v.getUint32(at);
+    if (at + 12 + len > png.length) return false;
+    const type = String.fromCharCode(png[at + 4], png[at + 5], png[at + 6], png[at + 7]);
+    const data = png.subarray(at + 8, at + 8 + len);
+    if (type === 'IHDR') ihdr = data;
+    else if (type === 'PLTE') plte = data;
+    else if (type === 'tRNS') trns = data;
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    at += 12 + len;
+  }
+  if (!ihdr || ihdr.length < 13 || !idat.length) return false;
+  const h = new DataView(ihdr.buffer, ihdr.byteOffset, 13);
+  // (one pixel, 8 bits a sample, not interlaced)
+  if (h.getUint32(0) !== 1 || h.getUint32(4) !== 1 || ihdr[8] !== 8 || ihdr[12] !== 0) return false;
+  let raw: Uint8Array;
+  try {
+    const all = new Uint8Array(idat.reduce((n, d) => n + d.length, 0));
+    let k = 0;
+    for (const d of idat) { all.set(d, k); k += d.length; }
+    raw = unzlibSync(all);
+  } catch { return false; }
+  // (one row of one pixel: its filter byte, then the pixel; with nothing left of it or above it, every filter leaves the pixel as it is)
+  const px = raw.subarray(1);
+  const gray = (r: number, g: number, b: number, a = 255) => r === 0xee && g === 0xee && b === 0xee && a === 255;
+  switch (ihdr[9]) {
+    case 0: return px.length >= 1 && gray(px[0], px[0], px[0], trns && trns.length >= 2 && trns[1] === px[0] ? 0 : 255);
+    case 2: return px.length >= 3 && gray(px[0], px[1], px[2], trns && trns.length >= 6 && trns[1] === px[0] && trns[3] === px[1] && trns[5] === px[2] ? 0 : 255);
+    case 3: {
+      const i = px[0];
+      return px.length >= 1 && !!plte && plte.length >= 3 * i + 3 && gray(plte[3 * i], plte[3 * i + 1], plte[3 * i + 2], trns && i < trns.length ? trns[i] : 255);
+    }
+    case 4: return px.length >= 2 && gray(px[0], px[0], px[0], px[1]);
+    case 6: return px.length >= 4 && gray(px[0], px[1], px[2], px[3]);
+    default: return false;
+  }
 }
 
 function makePng(): Uint8Array {

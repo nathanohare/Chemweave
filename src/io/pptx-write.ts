@@ -58,7 +58,7 @@ import {
   Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
-import { sameBackground, type Background } from '../deck/background';
+import { isPatternId, sameBackground, type Background } from '../deck/background';
 import type { ArtIds, MasterPrint } from './pptx-read';
 import { bgXml, shapeIdsInXml, slideSettingsPrint, type BlipIds } from './pptx-background';
 import { addChart, keptCopy, C_NS } from './office-chart';
@@ -432,7 +432,7 @@ import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep'
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
 import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
-import { placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
+import { isPlaceholderPng, placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
 
@@ -1448,7 +1448,7 @@ class Writer {
     const obj = was && !was.plain ? was : undefined;
     const keptOle = obj && this.deck.oleKept?.get(obj.id);
     // (a preview that is the gray box of an earlier save is never kept: the object is drawn again)
-    if (obj && keptOle && !sameBytes(keptOle.picture, placeholderPng()) && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
+    if (obj && keptOle && !isPlaceholderPng(keptOle.picture) && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
       const now = olePrint(d, sel);
       if (now.print === keptOle.print) {
         const id = next();
@@ -1473,7 +1473,9 @@ class Writer {
     // (with an EMF for a ChemDraw object's preview, whatever the setting: one from the file stays one)
     // (a structure used again, its CDXML the same and no highlight of its own moving, is drawn once for this save, each use
     // still given its own picture part; one that couldn't be drawn is not kept, and is asked for again)
-    const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
+    // (from a copy that keeps each part's own Hide: `part` shows every part of an object hidden part by part, for its picture)
+    const hideTaken = [...part.captions.values()].some((c) => !c.hidden && d.captions.get(c.id)?.hidden) || [...part.shapes.values()].some((x) => !x.hidden && d.shapes.get(x.id)?.hidden);
+    const cdxml = writeCdxml(hideTaken ? withOwnHides(part, d) : part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
     const key = moving.length || cdxml.length > 2_000_000 ? null : textKey(`${prog ? 'emf' : 'png'}|${cdxml}`);
     let pic = kept ?? await this.drawnOnce(key, bare, prog ? { emf: true } : undefined);
     if (!pic) {
@@ -2529,7 +2531,22 @@ function picXml(id: number, name: string, blipId: string, svgId: string | null, 
  * out); the object's frame is what is hidden. An object every part of which has a Hide of its own as
  * well (a text-only object hidden part by part before it was hidden as a whole) is drawn with them
  * shown, so it still has a picture and is saved; in one with anything else, a part's own Hide stays.
+ * (withOwnHides gives the copy the CDXML tag and ChemDraw object are made from, each part's own Hide put back.)
  */
+/** A copy of shownOle's drawing with each text's and shape's own Hide as it is in `src` (the slide), for the CDXML tag and ChemDraw object. */
+function withOwnHides(part: Doc, src: Doc): Doc {
+  const out = new Doc();
+  out.style = { ...part.style };
+  out.background = part.background;
+  out.restoreContents(part.contents());
+  // (what the CDXML writer also reads from the copy: ChemDraw's kept objects and the stereo labels, ids being the same)
+  out.kept = structuredClone(part.kept);
+  out.stereo = part.stereo;
+  for (const c of out.captions.values()) if (src.captions.get(c.id)?.hidden) c.hidden = true;
+  for (const x of out.shapes.values()) if (src.shapes.get(x.id)?.hidden) x.hidden = true;
+  return out;
+}
+
 function shownOle(d: Doc): Doc {
   type Part = { ole?: OleMark; hidden?: boolean };
   const parts: Part[] = [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()];
@@ -2600,12 +2617,15 @@ const PPT_PATTERN: Record<Pattern, string> = {
  * over a gradient, so a pattern goes over the gradient's first colour.
  */
 function patternOrGradient(s: Shape, fc: string, alpha: string, clr: ColourXml = srgbXml): string | null {
-  if (s.pattern) {
+  // (ours by PowerPoint's nearest; a PowerPoint preset kept as it was read, as a Format Favorite carries one, by its own
+  // name, ECMA-376 ST_PresetPatternVal; any other word is no pattern, never prst="undefined")
+  const prst = !s.pattern ? null : Object.hasOwn(PPT_PATTERN, s.pattern) ? PPT_PATTERN[s.pattern] : isPatternId(s.pattern) ? s.pattern : null;
+  if (prst) {
     const fg = hex6(patternInk(s));
     const pc = patternClear(s);
     const fgAlpha = pc ? `<a:alpha val="${Math.round((1 - pc) * 100000)}"/>` : '';
     const bg = s.filled ? (s.fill === 'faded' ? srgbXml(tint('#' + fc, FADE), alpha) : clr(fc, alpha)) : '<a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr>';
-    return `<a:pattFill prst="${PPT_PATTERN[s.pattern]}"><a:fgClr>${clr(fg, fgAlpha)}</a:fgClr><a:bgClr>${bg}</a:bgClr></a:pattFill>`;
+    return `<a:pattFill prst="${prst}"><a:fgClr>${clr(fg, fgAlpha)}</a:fgClr><a:bgClr>${bg}</a:bgClr></a:pattFill>`;
   }
   if (s.filled && s.fill === 'gradient') {
     const to = hex6(s.fill2 ?? '#ffffff');

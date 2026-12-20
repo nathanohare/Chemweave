@@ -1,0 +1,10 @@
+Fixed: Slides: a shape with one of PowerPoint's own fill patterns (kept from a PowerPoint file) is saved to PowerPoint with that pattern, and a pattern name Chemweave doesn't know is saved as the plain fill, never as a broken pattern.
+Fixed: Slides: opening a PowerPoint file keeps line breaks that another program wrote inside the text of a run as line breaks.
+Fixed: Slides: text beside a very wide equation in a PowerPoint file leaves room as wide as the equation, so the two no longer overlap.
+Fixed: Slides: text nested very deep in a PowerPoint file's alternative content is handled the same way when the text is read and when it is placed beside an equation.
+Fixed: Slides: the gray stand-in picture Chemweave writes where a structure's picture couldn't be made is still recognized after PowerPoint's Compress Pictures saves it again, so the structure is drawn again on the next save.
+Fixed: Slides: opening a PowerPoint file now says when picture, gradient or pattern fills in table cells were left out, and when a placeholder's picture fill from its layout was left out.
+Fixed: Slides: a tiled background picture that PowerPoint crops keeps its crop when the file is saved again, and opening it says that it shows uncropped in Chemweave.
+Fixed: Slides: a ChemDraw object whose parts were hidden one by one and then hidden as a whole opens again with each part still hidden.
+Fixed: Slides: a PowerPoint slide with something that can't be read no longer stops the whole file from opening: the rest of the deck opens, with as much of that slide as could be read, and a note says so.
+Under the hood: the wording check now also checks the User Guide for "worked out" (use "calculated"), and the guide's lines that said it are reworded.

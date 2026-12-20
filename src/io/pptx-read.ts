@@ -25,7 +25,7 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes } from './ooxml';
+import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes } from './ooxml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
@@ -60,7 +60,7 @@ import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objec
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
-import { placeholderPng } from './picture-placeholder';
+import { isPlaceholderPng } from './picture-placeholder';
 import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { readMasterHF } from '../deck/notes-pages';
@@ -232,6 +232,22 @@ function deepGroupShapes(group: Element): DeepShape[] {
   return out;
 }
 const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
+const CELL_PIC_FILL_WARNING = 'Picture fills in table cells were left out.';
+const CELL_FILL_WARNING = 'Gradient and pattern fills in table cells came in as no fill.';
+
+/** DrawingML's fills (ECMA-376 Part 1, 20.1.8: EG_FillProperties). */
+const FILL_KINDS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill']);
+/**
+ * The fill a placeholder shows: its own, else the one of the nearest placeholder it takes after (its layout's, then
+ * its master's, whose properties it takes where it has none of its own), else none.
+ */
+function shownFill(spPr: Element | null, from: Element[]): Element | null {
+  for (const holder of [spPr, ...from.map((e) => kid(e, 'spPr'))]) {
+    const f = kids(holder).find((k) => FILL_KINDS.has(k.localName));
+    if (f) return f;
+  }
+  return null;
+}
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
@@ -276,19 +292,32 @@ function hexToRgb(h: string): [number, number, number] {
 }
 const rgbHex = (r: number, g: number, b: number) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 
+/** How many mc:AlternateContent inside one another, round a paragraph or round a run in it, unwrapAlt reads into (deeper ones are not read, and inChosen says so). */
+const ALT_LEVELS = 9;
+
 /**
  * Elements as the program that reads them shows them, with each mc:AlternateContent (markup
  * compatibility, ECMA-376 part 3) replaced by what it chooses: the choice that holds an equation
  * (a14:m), else the fallback, else the first choice. PowerPoint wraps a paragraph with an equation
  * in one (and so can a run's place in a paragraph).
  */
-function unwrapAlt(list: Element[], depth = 0): Element[] {
+export function unwrapAlt(list: Element[], depth = 0): Element[] {
   const out: Element[] = [];
   for (const k of list) {
-    if (k.localName !== 'AlternateContent' || depth > 8) { out.push(k); continue; }
+    if (k.localName !== 'AlternateContent' || depth >= ALT_LEVELS) { out.push(k); continue; }
     out.push(...unwrapAlt(kids(altBranch(k)), depth + 1));
   }
   return out;
+}
+
+/**
+ * A run's text (its a:t) as PowerPoint shows it: a line break written as _x000B_ (a vertical tab, which XML can't
+ * hold, in the _xHHHH_ escape Office uses for such characters, ECMA-376 Part 1, 22.9.2.19 ST_Xstring) is a line
+ * break, and _x005F_ before an escape is a typed underscore ("_x005F_x000B_" is the text "_x000B_").
+ */
+function runText(r: Element | null): string {
+  const t = kid(r, 't')?.textContent ?? '';
+  return t.includes('_x') ? t.replace(/_x005F_(?=x[0-9A-Fa-f]{4}_)|_x000[Bb]_/g, (m) => (m === '_x005F_' ? '_' : '\n')) : t;
 }
 
 /**
@@ -325,15 +354,18 @@ function altBranch(k: Element): Element {
  * one's, not text there is. The mc:Choice of an equation's paragraph, an empty one, and a Fallback beside
  * a Choice with no equation (the only text there is) are all as unwrapAlt takes them.
  */
-function inChosen(el: Element): boolean {
-  const chain: Array<[Element, Element]> = [];
+export function inChosen(el: Element): boolean {
+  // (the choices between it and its paragraph, then between the paragraph and its text body: unwrapAlt reads each
+  // stretch on its own, ALT_LEVELS deep, so one deeper than that in either is not read, whichever branch it is in)
+  let stretch: Array<[Element, Element]> = [];
+  const stretches = [stretch];
   let child: Element = el;
   for (let p = el.parentElement, n = 0; p && n < 10000; child = p, p = p.parentElement, n++) {
-    if (p.localName === 'AlternateContent' && (child.localName === 'Choice' || child.localName === 'Fallback')) chain.push([p, child]);
+    if (p.localName === 'txBody') break;
+    if (p.localName === 'p' && p.namespaceURI === NS.a) { stretches.push(stretch = []); continue; }
+    if (p.localName === 'AlternateContent' && (child.localName === 'Choice' || child.localName === 'Fallback')) stretch.push([p, child]);
   }
-  // (outermost first: unwrapAlt picks a branch for the first nine levels, and leaves deeper ones as they are)
-  chain.reverse();
-  return chain.every(([ac, branch], i) => i > 8 || altBranch(ac) === branch);
+  return stretches.every((st) => st.length <= ALT_LEVELS && st.every(([ac, branch]) => altBranch(ac) === branch));
 }
 
 /**
@@ -629,7 +661,7 @@ class Reader {
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
     }
     this.slidePaths = slidePaths;
-    let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slide(p)); });
+    let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slideOrWhatWasRead(p)); });
     this.slideAt = -1;
     this.unusedLayouts();
     this.finishArt();
@@ -943,7 +975,7 @@ class Reader {
 
   /** The text of a shape as plain text (paragraphs on lines of their own). */
   private plain(sp: Element): string {
-    return paragraphsOf(kid(sp, 'txBody')).map((p) => unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br').map((k) => (k.localName === 'br' ? '\n' : kid(k, 't')?.textContent ?? '')).join('')).join('\n');
+    return paragraphsOf(kid(sp, 'txBody')).map((p) => unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br').map((k) => (k.localName === 'br' ? '\n' : runText(k))).join('')).join('\n');
   }
 
   // ---------------------------------------------------------------- the template's artwork
@@ -1217,7 +1249,36 @@ class Reader {
 
   // ---------------------------------------------------------------- slides
 
-  private slide(path: string): PptxSlide {
+  /**
+   * A slide, or as much of it as was read when something in it could not be (a damaged part no check here foresaw):
+   * the pictures, shapes and text read before that, on a blank slide, with a note, so one slide never costs the
+   * whole deck. A file this reader refuses (with a reason of its own: too deep, too big, damaged) is still refused.
+   */
+  private slideOrWhatWasRead(path: string): PptxSlide {
+    const doc = new Doc();
+    try {
+      return this.slide(path, doc);
+    } catch (e) {
+      if (!(e instanceof Error) || e.constructor === Error || e instanceof PackageError) throw e;
+      // (what reading one slide sets for the time being, back as it is between slides)
+      this.clrMap = { ...this.masterClrMap };
+      this.spidTargets = null;
+      this.inlineMath = null;
+      this.inCell = false;
+      this.mirrored = false;
+      this.groupDepth = 0;
+      this.zoomBack = null;
+      this.zoomSummary = false;
+      this.picPending.splice(0);
+      this.warnings.add(`Part of slide ${this.slideAt + 1} could not be read; the rest of it came in.`);
+      // (and its notes, when they can be read)
+      let notes: ReturnType<Reader['notes']> = { notes: '' };
+      try { notes = this.notes(path); } catch { /* none */ }
+      return { layout: hasLayout(this.masterOut, 'blank') ? 'blank' : 'title-content', contents: doc.contents(), ...notes };
+    }
+  }
+
+  private slide(path: string, doc: Doc): PptxSlide {
     const s = this.part(path)!;
     const layoutPath = this.r.relOfType(path, REL.slideLayout);
     const layout = this.part(layoutPath);
@@ -1233,7 +1294,6 @@ class Reader {
       return b ? bytesHash(b) : '';
     }));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
-    const doc = new Doc();
     doc.style = { ...this.masterOut.drawing };
     // a slide saved here: read with ids of its own, each thing given the id it was saved with
     // once the slide is read (so it saves with the same ids again, and what its tags name by id
@@ -1553,7 +1613,7 @@ class Reader {
         const r = kid(k, 'rPr');
         const on = (a: string) => r?.getAttribute(a) === '1' || r?.getAttribute(a) === 'true';
         const u = r?.getAttribute('u'), st = r?.getAttribute('strike');
-        add(kid(k, 't')?.textContent ?? '', cleanLook({ bold: on('b') || undefined, italic: on('i') || undefined, underline: (u && u !== 'none') || undefined, strike: (st && st !== 'noStrike') || undefined }));
+        add(runText(k), cleanLook({ bold: on('b') || undefined, italic: on('i') || undefined, underline: (u && u !== 'none') || undefined, strike: (st && st !== 'noStrike') || undefined }));
       }
     });
     return { text, looks };
@@ -2052,7 +2112,7 @@ class Reader {
     this.noteMirror(doc, from, UNFLIPPED);
     const preview = this.olePreview(s.path, el);
     // (the gray stand-in a save wrote where a picture could not be made is never kept as the object's preview: the next save draws it again)
-    if (preview && bin && !sameBytes(preview.picture, placeholderPng())) {
+    if (preview && bin && !isPlaceholderPng(preview.picture)) {
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
@@ -2476,7 +2536,7 @@ class Reader {
     const png = target && /\.png$/i.test(target) ? this.r.bytes(target) : null;
     if (!svg || !png) return;
     // (the gray stand-in a save wrote where a picture could not be made is never kept: the next save draws the structure again)
-    if (sameBytes(png, placeholderPng())) return;
+    if (isPlaceholderPng(png)) return;
     const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((x) => x.id >= mark).map((x) => x.id));
     this.picPending.push({ sel: { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, svg, png, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 } });
   }
@@ -2656,8 +2716,7 @@ class Reader {
     // an empty picture placeholder isn't text (it is saved again with its layout's picture placeholders)
     // (one with a picture fill has none kept: said, as for another placeholder below)
     if (ph?.type === 'pic' && !this.plain(sp).trim()) {
-      const fill = kid(sp, 'spPr');
-      if (kid(fill, 'blipFill') && !kid(fill, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
+      if (shownFill(kid(sp, 'spPr'), this.inherited(layout, ph))?.localName === 'blipFill') this.warnings.add(PIC_FILL_WARNING);
       return;
     }
     // reference lines saved here are made again from the references
@@ -2694,8 +2753,8 @@ class Reader {
     if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst) && !PLAIN_PRST.has(prst)) this.warnings.add(FLIP_WARNING);
     const hasText = !!this.plain(sp).trim();
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
-    // (a placeholder keeps no picture fill: said, as for a shape)
-    if (ph && kid(spPr, 'blipFill') && !kid(spPr, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
+    // (a placeholder keeps no picture fill: said, as for a shape, also for one it has from its layout or master)
+    if (ph && shownFill(spPr, from)?.localName === 'blipFill') this.warnings.add(PIC_FILL_WARNING);
     if (!ph) {
       const look = this.look(sp, spPr);
       // (a picture fill that is not kept above: the shape comes in without it, as a pattern comes in as a color, and that is said)
@@ -3133,6 +3192,9 @@ class Reader {
         if (down > 1) cell.rowSpan = down;
         const fill = this.color(kid(tcPr, 'solidFill'));
         if (fill) cell.fill = fill;
+        // (a cell's fill of another kind, which a:tcPr can hold, is left out, and said)
+        else if (kid(tcPr, 'blipFill')) this.warnings.add(CELL_PIC_FILL_WARNING);
+        else if (kid(tcPr, 'gradFill') || kid(tcPr, 'pattFill')) this.warnings.add(CELL_FILL_WARNING);
         if (cap?.paras) cell.paras = cap.paras;
         // (a cell with no algn is left aligned, PowerPoint's default, ECMA-376 part 1, 21.1.2.2.7;
         // which columns that makes is worked out below)
@@ -3442,7 +3504,7 @@ class Reader {
       for (const k of unwrapAlt(kids(p))) {
         if (k.localName === 'br') { at++; continue; }
         if (k.localName !== 'r' && k.localName !== 'fld') continue;
-        const n = (kid(k, 't')?.textContent ?? '').length;
+        const n = runText(k).length;
         const click = kid(k, 'rPr', 'hlinkClick');
         const link = this.hlinkOf(click);
         if (link && click && n) {
@@ -3809,12 +3871,16 @@ class Reader {
           const i = this.inlineMath!.list.findIndex((e) => e.m === k);
           if (i < 0) continue;
           mathAt.push({ at: runs.reduce((n, r) => n + r.text.length, 0), i });
-          runs.push({ text: '\u2002'.repeat(Math.min(10000, Math.max(1, Math.ceil(this.inlineMath!.list[i].w / (size / 2))))), size });
+          // (at most 10,000 of them: an equation wider than that many en spaces of the text's size gets wider ones, so the
+          // room is still as wide as it, ECMA-376 Part 1, 21.1.2.3.9 sz going up to 4,000 points)
+          const w = this.inlineMath!.list[i].w;
+          const room = Number.isFinite(w) && w > 0 ? Math.max(size, Math.min(4000, Math.ceil((w / 5000) * 10) / 10)) : size;
+          runs.push({ text: '\u2002'.repeat(Math.min(10000, Math.max(1, Math.ceil(w / (room / 2))))), size: room });
           continue;
         }
         const rPr = mathTex !== null ? k.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(k, 'rPr');
         const get = (a: string) => inherit(rPr, chain, lvl, (e) => e.getAttribute(a), true);
-        const r: TextRun = { text: mathTex !== null ? mathText(mathTex) : kid(k, 't')?.textContent ?? '' };
+        const r: TextRun = { text: mathTex !== null ? mathText(mathTex) : runText(k) };
         // a slide number or date field stays one (PowerPoint fills it in again)
         const ftype = k.localName === 'fld' ? k.getAttribute('type') ?? '' : '';
         if (/^(slidenum|datetime\d*)$/.test(ftype)) r.field = ftype;
@@ -3870,6 +3936,14 @@ class Reader {
         // what PowerPoint has that isn't read here (a gradient, glow, a double underline, a theme font...)
         const keptRun = readRunKept(rPr);
         if (keptRun) r.pfx = JSON.stringify(keptRun);
+        // (a line break inside the run's text, _x000B_: a line of the same paragraph, as an a:br is above)
+        if (mathTex === null && r.text.includes('\n')) {
+          r.text.split('\n').forEach((piece, j) => {
+            if (j) { runs.push({ text: '\n' }); paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true }); }
+            if (piece) runs.push({ ...r, text: piece });
+          });
+          continue;
+        }
         runs.push(r);
       }
     });

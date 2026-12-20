@@ -42,7 +42,7 @@ export type Background =
      */
     fit: 'stretch' | 'fill' | 'fit' | 'tile';
     transparency?: number;
-    /** Stretch: the part of the picture used (fractions cut off each side). */
+    /** Stretch: the part of the picture used (fractions cut off each side). Tile: a crop PowerPoint had, kept for saving (not shown here). */
     crop?: Sides;
     /** Stretch: how far in from each edge of the slide the picture stops (fractions; negative goes past the edge). */
     offsets?: Sides;
