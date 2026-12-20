@@ -811,10 +811,27 @@ function nearlyHexagon(doc: Doc, ring: number[]): boolean {
  * itself is not touched). Null when there are none. A substituent that is itself a shaped ring
  * keeps its drawing.
  */
-export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
+export function flatStandIn(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<number, Face>> = new Map()): RingLayout | null {
   // (most structures have no ring drawn other than as a regular hexagon: found at once, without
   // looking for rings, which takes long in a large lattice)
   if (onHexGrid(doc, atoms)) return null;
+  // (which way round the ring's atoms go on the page: a face read for one order of the ring is
+  // the other face for the other order)
+  const pageTurn = (vr: ViewRing) => Math.sign(normalOf(vr.ring.map((id): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; }))[2]) || 1;
+  // a ring drawn as a chair or boat, read where it is drawn: its view ring and its groups' faces
+  // (null where it isn't one; 'kept' where it is fused or bridged)
+  const readRing = (r: number[]): { vr: ViewRing; faces: Map<number, Face> } | 'kept' | null => {
+    // (quick looks first, at the ring's own atoms and bonds: almost every ring is drawn flat,
+    // and finding a ring's substituents walks the rest of its structure)
+    if (!ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1) || nearlyHexagon(doc, r)) return null;
+    const rough = fitView(doc, { ring: r, subs: [] });
+    if (rough.view === 'flat' || rough.misfit >= FITS) return null;
+    const got = viewRingOf(doc, r, { allowVariableAttachment: true });
+    if (!('ring' in got)) return 'kept';
+    const fit = fitView(doc, got.ring);
+    if (fit.view === 'flat' || fit.misfit >= FITS) return null;
+    return { vr: got.ring, faces: facesOf(doc, got.ring, fit) };
+  };
   let out: RingLayout | null = null;
   // (atoms of the rings redrawn flat)
   const flat = new Set<number>();
@@ -838,18 +855,25 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
         const key = [...r].sort((x, y) => x - y).join(',');
         if (done.has(key)) continue;
         done.add(key);
-        if (out && r.some((x) => out!.moves.has(x))) { later = true; continue; }
-        // (quick looks first, at the ring's own atoms and bonds: almost every ring is drawn flat,
-        // and finding a ring's substituents walks the rest of its structure)
-        if (!ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1) || nearlyHexagon(doc, r)) continue;
-        const rough = fitView(doc, { ring: r, subs: [] });
-        if (rough.view === 'flat' || rough.misfit >= FITS) continue;
-        const got = viewRingOf(doc, r, { allowVariableAttachment: true });
-        if (!('ring' in got)) { kept.push(r); continue; }
-        const vr = got.ring;
-        const fit = fitView(doc, vr);
-        if (fit.view === 'flat' || fit.misfit >= FITS) continue;
-        const faces = facesOf(doc, vr, fit);
+        if (out && r.some((x) => out!.moves.has(x))) {
+          later = true;
+          // (a ring the first rings' redrawing moves, as a sugar further along a chain of chairs, is
+          // read below from a copy with those rings flat, where it is turned with its branch; a chair
+          // turned on the page can read as its mirror image (fitView), so its faces are read here,
+          // where it is drawn, and kept by the page's faces: otherwise which configuration it showed
+          // would hang on the ring the reading started from)
+          if (!asDrawn.has(key)) {
+            const g = readRing(r);
+            if (g && g !== 'kept') { const t = pageTurn(g.vr); asDrawn.set(key, new Map([...g.faces].map(([k, f]) => [k, (f * t) as Face]))); }
+          }
+          continue;
+        }
+        const g = readRing(r);
+        if (!g) continue;
+        if (g === 'kept') { kept.push(r); continue; }
+        const vr = g.vr;
+        const drawnFaces = asDrawn.get(key);
+        const faces = drawnFaces ? new Map([...drawnFaces].map(([k, f]) => [k, (f * pageTurn(vr)) as Face])) : g.faces;
         if (![...faces.values()].some((f) => f !== 0)) continue;
         const ats = vr.ring.map((x) => doc.atoms.get(x)!);
         const centre = { x: ats.reduce((t, p) => t + p.x, 0) / 6, y: ats.reduce((t, p) => t + p.y, 0) / 6 };
@@ -885,7 +909,7 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
       for (const b of doc.bonds.values()) if (keep.has(b.a1) && keep.has(b.a2)) copy.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
       applyLayout(copy, out!);
     });
-    const more = flatStandIn(copy, atoms);
+    const more = flatStandIn(copy, atoms, asDrawn);
     if (more) {
       for (const [k, v] of more.moves) out.moves.set(k, v);
       for (const [k, v] of more.bonds) out.bonds.set(k, v);
