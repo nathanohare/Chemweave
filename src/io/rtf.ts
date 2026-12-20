@@ -2,7 +2,7 @@
 // mode. Text with its fonts, sizes, bold and italic, underline, strikethrough, sub- and
 // superscripts and colours; paragraphs with their alignment, indents, spacing and headings;
 // page breaks, tabs, tables, pictures (PNG and JPEG), footnotes and the page's size and margins.
-// What RTF can't hold of ours (live fields, citations, comments) is saved as the text it shows.
+// What RTF can't hold of ours (live fields, citations) is saved as the text it shows; comments are left out.
 
 import { addUnique } from './add-unique';
 import { PICTURE_STANDIN_FLAT_NOTE } from './picture-note';

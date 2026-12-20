@@ -44,6 +44,16 @@ const COLUMN = 280;
  */
 export interface ColumnCard { el: HTMLElement; y: number; width: number }
 
+/**
+ * How much of a card fixed on the window (an original picture's) is cut off at the top and bottom
+ * so it shows only over the document's pane, never over the ribbon or the status bar when the page
+ * is scrolled; null when none of it is in the pane (it is hidden then).
+ */
+export function clipToPane(top: number, height: number, pane: { top: number; bottom: number }): { top: number; bottom: number } | null {
+  if (top >= pane.bottom || top + height <= pane.top) return null;
+  return { top: Math.max(0, pane.top - top), bottom: Math.max(0, top + height - pane.bottom) };
+}
+
 export class DocComments {
   /** Review > Show Comments. */
   shown = true;
@@ -198,6 +208,10 @@ export class DocComments {
           c.style.top = '0px';
           c.style.translate = `0 ${host.top + tops[k]}px`;
           c.style.left = `${host.left + col.left}px`;
+          // (cut to the pane: scrolled up or down, it does not lie over the ribbon or the status bar)
+          const cut = clipToPane(host.top + tops[k], col.heights[i], host);
+          c.hidden = !cut;
+          c.style.clipPath = cut && (cut.top || cut.bottom) ? `inset(${cut.top}px 0 ${cut.bottom}px 0)` : '';
           return;
         }
         // (moved by translate, not top, so a card gliding to its place never lays the page out again: S92)
@@ -274,6 +288,8 @@ export class DocComments {
     const f = this.file;
     if (!f) return;
     if (!reviewAuthor() && !(await this.h.askName())) return;
+    // (another document shown while the name was asked for: the comment is not put into this one's text there)
+    if (this.file !== f) return;
     const ed = f.ed;
     const span = commentSpan(plainText(ed.t.runs), ed.start, ed.end);
     if (!span) { this.h.flash('Select some text first: a comment attaches to the selected text.'); return; }

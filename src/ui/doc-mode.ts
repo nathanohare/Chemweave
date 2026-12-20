@@ -394,7 +394,7 @@ export class DocumentMode {
     | { kind: 'inline'; id: number; from: { x: number; y: number }; to: number | null }
     | { kind: 'paint'; drag: PaintDrag }
     | { kind: 'figure'; geo?: string; from: { x: number; y: number }; to: { x: number; y: number } }
-    | { kind: 'shape'; id: number; w0: number; h0: number; from: { x: number; y: number } }
+    | { kind: 'shape'; id: number; w0: number; h0: number; from: { x: number; y: number }; /** A step of Undo made for this drag already (the moves after it join it). */ stepped?: boolean }
     | { kind: 'offer' }
     | { kind: 'frame'; id: number; frame: FigureFrame; k: number; min: { w: number; h: number }; from: { x: number; y: number } }
     | null = null;
@@ -517,6 +517,7 @@ export class DocumentMode {
       view: () => this.view,
       views: () => this.views,
       apply: (t, kind) => { this.file?.ed.update(t, kind); this.focus(); },
+      file: () => this.file,
       redraw: () => this.redraw(),
       flash: (msg) => this.host.flash(msg),
       allowed: () => this.host.offerFigures?.() ?? true,
@@ -939,8 +940,8 @@ export class DocumentMode {
           break;
         }
         this.stopBox();
-        const at = objectOffsets(f.t.runs).get(id);
-        if (at !== undefined) { f.ed.select(at, at + 1); f.ed.replaceSelection([], undefined, 'Delete Table'); }
+        // (out of the text, or out of the text box or note that holds it)
+        if (!this.deleteFigure(f, id, 'Delete Table') && !f.t.protect) this.host.flash('This table can\'t be deleted from here: click just before it and press Delete.');
         break;
       }
       case 'table-select': this.stopBox(true); break;
@@ -2060,7 +2061,7 @@ export class DocumentMode {
     // what you would want on text: its font, a link, a structure (UI audit U13)
     if (picked === null) {
       cmd('Font…', 'font-box', 'Font, size, style, color and effects');
-      if (!this.file?.ed.collapsed) cmd('Raise Charge Digits', 'doc-raise-charges', 'The digits before a final + or − go up with the sign (Fe₃⁺ → Fe³⁺, SO₄₂⁻ → SO₄²⁻)');
+      if (this.file && !this.ed.collapsed) cmd('Raise Charge Digits', 'doc-raise-charges', 'The digits before a final + or − go up with the sign (Fe₃⁺ → Fe³⁺, SO₄₂⁻ → SO₄²⁻)');
       if (!linkHere) cmd('Link…', 'insert-link', 'A link on the text chosen: a web address, a place in this document or an e-mail address');
       cmd('Insert Structure', 'insert-structure', 'Draw a structure or a scheme here');
       line();
@@ -3239,7 +3240,7 @@ export class DocumentMode {
       { name: 'name', label: 'Bookmark name', value: here?.name ?? '', placeholder: 'Results', suggestions: marks.map((b) => b.name),
         help: 'Names the paragraph the cursor is in, so a link (Insert ▸ Link ▸ Place in this document) can go to it. Type a name already used to go to it or delete it.' },
       { name: 'what', label: 'Action', value: 'add', options: [{ value: 'add', label: 'Add here' }, { value: 'go', label: 'Go to' }, { value: 'delete', label: 'Delete' }] },
-    ], { ok: 'Apply', className: 'bookmark-ask' });
+    ], { ok: 'OK', className: 'bookmark-ask' });
     this.focus();
     if (!got || this.file !== f) return;
     const name = bookmarkName(got.name);
@@ -3527,7 +3528,9 @@ export class DocumentMode {
       if (o && other && (other.left || other.top)) {
         const obj = f.t.objects[picked];
         if (obj.kind === 'drawing') {
-          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, scale0: pictureScale(obj.scale), x0: other.left ? o.x + o.w : o.x, ...other, ...(obj.float ? { float: obj.float } : {}) };
+          // (from a left corner the figure's left edge moves: one lined up in the margins moves from where that put it, no longer lined up)
+          const fl = obj.float && other.left ? unaligned(obj.float, o.w, this.objectPage(picked)) : obj.float;
+          this.dragging = { kind: 'resize', id: picked, w0: o.w, h0: o.h, scale0: pictureScale(obj.scale), x0: other.left ? o.x + o.w : o.x, ...other, ...(fl ? { float: fl } : {}) };
           s.setPointerCapture(e.pointerId);
           return;
         }
@@ -3609,7 +3612,7 @@ export class DocumentMode {
         const fl = floatOf(obj);
         // (a group moves together; Alt-drag moves one of it on its own, as a Canvas label is)
         // (one lined up in the margins moves from where that put it)
-        const free = (x: number, g: Float): Float => unaligned(g, f.layout().sizes.get(x)?.w ?? 0, f.t.page);
+        const free = (x: number, g: Float): Float => unaligned(g, f.layout().sizes.get(x)?.w ?? 0, this.objectPage(x));
         if (fl) { this.dragging = { kind: 'move', id, from: p, float: free(id, fl), moved: false, others: e.altKey ? [] : groupOf(f.t, id).filter((x) => x !== id).map((x) => [x, free(x, floatOf(f.t.objects[x])!)]) }; s.setPointerCapture(e.pointerId); }
         // one in line with the text is dragged to another place in the text, as in Word
         else if (obj?.kind !== 'table' && !f.box) { this.dragging = { kind: 'inline', id, from: p, to: null }; s.setPointerCapture(e.pointerId); }
@@ -3685,8 +3688,10 @@ export class DocumentMode {
       if (cur?.kind !== 'textbox') return;
       const r = (x: number) => Math.round(x * 100) / 100;
       const w = r(Math.max(6, d.w0 + p.x - d.from.x)), h = r(Math.max(6, d.h0 + p.y - d.from.y));
-      const first = cur.w === d.w0 && (cur.h ?? 0) === d.h0;
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, w, h } } } as DocText, first ? 'Resize Shape' : null);
+      // (one step of Undo for the drag: told by the drag itself, as a shape's height left to its text, h unset, is never its laid-out height)
+      if (cur.w === w && cur.h === h) return;
+      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, w, h } } } as DocText, d.stepped ? null : 'Resize Shape');
+      d.stepped = true;
       return;
     }
     if (d.kind === 'frame') {
@@ -3799,8 +3804,8 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- figures
 
-  /** Put an object into the text at the caret (in place of the selection), and pick it. */
-  insertObject(o: DocObject, kind = 'Insert', look: Partial<rt.RunStyle> = {}): number {
+  /** Put an object into the text at the caret (in place of the selection), and pick it (kind null: part of the step of Undo before). */
+  insertObject(o: DocObject, kind: string | null = 'Insert', look: Partial<rt.RunStyle> = {}): number {
     const f = this.file!;
     const b = f.box?.cell || f.box?.hf ? f.box : null;
     if (b && (o.kind === 'table' || o.kind === 'textbox' || o.kind === 'bib' || o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' || (b.hf && (o.kind === 'note' || o.kind === 'cite' || o.kind === 'math')))) this.stopBox();
@@ -4485,8 +4490,12 @@ export class DocumentMode {
       case 'nav-pane': this.nav.toggle(); this.updateRibbon(); break;
       // Home > Show/Hide ¶: marks for spaces, tabs and paragraph ends, on screen only
       case 'show-marks':
-        this.view.showMarks = !this.view.showMarks;
-        if (this.split) this.split.view.showMarks = this.view.showMarks;
+        {
+          // (every pane: with the split pane worked in, this.view is that pane, and the upper one changes too)
+          const on = !this.view.showMarks;
+          for (const v of this.views) v.showMarks = on;
+          if (this.split) this.split.view.showMarks = on;
+        }
         this.updateRibbon();
         this.redraw();
         return true;
@@ -4780,6 +4789,14 @@ export class DocumentMode {
     return sectionAt(this.sections.secs, paraAt(f.ed.text, f.ed.focus));
   }
   private sections: { t: DocText; secs: Section[] } | null = null;
+
+  /** The page setup of the section an object's character is in (the first section's for one not in the body's text). */
+  private objectPage(id: number): PageSetup {
+    const f = this.file!;
+    if (this.sections?.t !== f.t) this.sections = { t: f.t, secs: sectionsOf(f.t) };
+    const at = objectOffsets(f.t.runs).get(id);
+    return (at === undefined ? this.sections.secs[0] : sectionAt(this.sections.secs, paraAt(f.ed.text, at))).page;
+  }
 
   /**
    * Change the section the caret is in. A patch built from the section's settings is passed as a
@@ -5707,7 +5724,8 @@ export class DocumentMode {
     // (the object holds another file now: this one is out of date, and must not put its file over that one)
     if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return; }
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
-    if (!pic || !pic.px) delete (next as { px?: unknown }).px;
+    // (shown as its icon, no new picture: the icon keeps its own pixel size)
+    if (pic && !pic.px) delete (next as { px?: unknown }).px;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object');
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
@@ -5992,7 +6010,7 @@ export class DocumentMode {
       insert: (o, sup) => {
         // (the text typed in: the table cell's, when it is being typed in)
         const before = f.textEd.typingStyle();
-        const id = this.insertObject(o, kind() ?? 'Zotero', { sup: (sup ?? citeSuper(formatOf(f.t))) || undefined, sub: undefined });
+        const id = this.insertObject(o, kind(), { sup: (sup ?? citeSuper(formatOf(f.t))) || undefined, sub: undefined });
         f.textEd.setStyle({ sup: before.sup });
         return id;
       },
@@ -6770,11 +6788,15 @@ export class DocumentMode {
     const size = r.querySelector<HTMLInputElement>('#doc-size')!;
     const colour = r.querySelector<HTMLInputElement>('#doc-colour')!;
     const go = (el: HTMLInputElement, f: () => void) => {
+      // (the value when the box was clicked into: Escape puts it back before leaving, so the change event
+      // leaving it fires is not sent and nothing typed is applied)
+      let before = el.value;
+      el.addEventListener('focus', () => { before = el.value; });
       el.addEventListener('change', () => { f(); this.focus(); });
       el.addEventListener('keydown', (e) => {
         e.stopPropagation();
-        if (e.key === 'Enter') { e.preventDefault(); f(); this.focus(); }
-        if (e.key === 'Escape') { e.preventDefault(); this.focus(); }
+        if (e.key === 'Enter') { e.preventDefault(); f(); before = el.value; this.focus(); }
+        if (e.key === 'Escape') { e.preventDefault(); el.value = before; this.focus(); }
       });
     };
     go(font, () => { if (font.value.trim() && this.file) this.setTextStyle({ font: font.value.trim() }); });

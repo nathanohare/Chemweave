@@ -311,11 +311,21 @@ export class DocSiUI {
     if (!target || !pick) return;
     if (pick.what === 'page' && !got.view.pages.has(target.key)) { this.host.flash(`${target.label} isn’t printed in the SI yet, so it has no page.`); return; }
     if (pick.what === 'page') { this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference'); return; }
-    this.host.insertObject(siField(target.kind === 'compound' ? 'id' : 'label', target, got.view), 'Insert SI Reference', target.kind === 'compound' ? { bold: true } : {});
-    if (pick.what === 'both' && got.view.pages.has(target.key)) {
-      this.host.ed().type(', page ');
-      this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference');
-    }
+    const f = this.f;
+    if (!f) return;
+    const bold = target.kind === 'compound';
+    // the label, ", page " and the page are one step of Undo, and the typing after them is as before (a compound's ID is bold, the text after it not)
+    f.ed.together(() => {
+      const style = this.host.ed().typingStyle();
+      this.host.insertObject(siField(bold ? 'id' : 'label', target, got.view), 'Insert SI Reference', bold ? { bold: true } : {});
+      // (the editor typed into after it: in a table cell, putting the field in starts the cell's typing again with a new one)
+      if (bold) this.host.ed().setStyle({ bold: style.bold });
+      if (pick.what === 'both' && got.view.pages.has(target.key)) {
+        this.host.ed().type(', page ');
+        this.host.cellAgain?.();
+        this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference');
+      }
+    });
   }
 
   /** References ▸ Check Against SI: the findings, with the SI's value offered for a table's. */
@@ -409,6 +419,8 @@ export class DocSiUI {
 /** One row of the panel: an SI compound the manuscript mentions, or a compound the SI doesn't have. */
 /** A yield as printed, with its % sign. */
 const pc = (v: string, what: string): string => (what === 'yield' && /^\d+(\.\d+)?$/.test(v.trim()) ? v.trim() + '%' : v);
+/** The Use SI Value button's label: the SI's value as the panel shows it (a yield's % added only to a bare number: "85%" or "quant." stay as they are). */
+export const useSiLabel = (x: { si: string; what: string }): string => `Use ${pc(x.si, x.what)} Here`;
 
 /** A finding in a few words, for a row of the panel. */
 function shortFinding(x: SiFinding): string {
@@ -528,7 +540,7 @@ export class DocSiPanel {
         const box = el('div', 'msi-finding');
         box.append(el('div', 'muted', `${cur.id}${x.where ? ' · ' + x.where : ''}`), el('div', '', x.message));
         const btns = el('div', 'msi-btns');
-        if (x.at) btns.append(button(`Use ${x.si}${x.what === 'yield' ? '%' : ''} Here`, 'Put the SI’s value in the manuscript', () => { if (this.ui.useSiValue(x)) this.refresh(); }));
+        if (x.at) btns.append(button(useSiLabel(x), 'Put the SI’s value in the manuscript', () => { if (this.ui.useSiValue(x)) this.refresh(); }));
         if (x.what === 'id') btns.append(button('Renumber SI', 'Give the SI’s compounds the manuscript’s IDs', () => void this.ui.renumberSi().then(() => this.refresh())));
         if (x.key) btns.append(button('Open in SI', 'Show the compound’s page in the SI', () => si.openCompound(link, x.key)));
         if (btns.childElementCount) box.append(btns);

@@ -253,7 +253,8 @@ export class DocArrangeUI {
     const f = this.host.file();
     if (!f || !floatOf(f.t.objects[id])) return;
     const got = await ask('Rename', [{ name: 'name', label: 'Name', value: objectName(f.t, id) }], { ok: 'Rename' });
-    if (!got) return;
+    // (another document shown, or the figure gone or put in line, while the window was open: nothing to rename)
+    if (!got || this.host.file() !== f || !floatOf(f.t.objects[id])) return;
     const name = got.name.trim();
     const own = name && name !== objectName({ objects: { [id]: { ...f.t.objects[id], float: { ...floatOf(f.t.objects[id])!, name: undefined } } as DocObject } }, id) ? name : undefined;
     this.update(withFloats(f.t, [[id, { name: own } as Partial<Float>]]), 'Rename');

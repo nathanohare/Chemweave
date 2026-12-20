@@ -84,6 +84,30 @@ export function proofedPlace(at: number[] | null, start: number, end: number): [
   return at ? [at[start], end > start ? at[end - 1] + 1 : at[start]] : [start, end];
 }
 
+/**
+ * A replacement of [start, end) by `text` that leaves the text tracked as deleted in it as it is: the
+ * kept stretches round it are replaced, the first by `text` and the others by nothing (a grammar fix
+ * found in the text as it reads, `proofedRuns`, over a word deleted with changes tracked). One edit,
+ * as given, when nothing in it is deleted.
+ */
+export function editsAroundDeleted(runs: TextRun[], start: number, end: number, text: string): { start: number; end: number; text: string }[] {
+  const kept: [number, number][] = [];
+  let at = 0, deleted = false;
+  for (const r of runs) {
+    const a = Math.max(start, at), b = Math.min(end, at + r.text.length);
+    at += r.text.length;
+    if (b <= a) continue;
+    if (parseRev(r.rev)?.kind === 'del') { deleted = true; continue; }
+    const last = kept[kept.length - 1];
+    if (last && last[1] === a) last[1] = b;
+    else kept.push([a, b]);
+  }
+  if (!deleted) return [{ start, end, text }];
+  // (all of it deleted: the new text goes in before it)
+  if (!kept.length) return [{ start, end: start, text }];
+  return kept.map(([a, b], i) => ({ start: a, end: b, text: i === 0 ? text : '' }));
+}
+
 /** Every change, in order: where it is, what kind, who and when, and its text. Neighbouring runs with the same mark are one change. */
 export interface Change { kind: RevKind | 'fmt'; author: string; date: string; start: number; end: number; text: string }
 

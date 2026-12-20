@@ -74,12 +74,13 @@ const round = (x: number) => Math.round(x * 100) / 100;
  * the first one's place; the others leave the text.
  */
 export async function makeFigures(f: DocFile, ps: Proposal[]): Promise<DocText> {
+  // (loaded first: the text is read after it, so what was typed while it loaded is in the figures' document)
+  const { insertDrawing } = await import('../io/clipboard');
   const t = f.t;
   const lay = f.layout();
   const style = t.drawingStyle;
   const objects = { ...t.objects };
   const gone: number[] = [];
-  const { insertDrawing } = await import('../io/clipboard');
   for (const p of ps) {
     if (!p.on || !p.ids.length) continue;
     const first = objects[p.ids[0]];
@@ -148,6 +149,8 @@ export class FigureOffer {
     views?(): DocView[];
     /** Settings ▸ Preferences: offer on opening a document at all (true unless turned off). */
     allowed?(): boolean;
+    /** The document shown now (apply changes it). */
+    file?(): DocFile | null;
   }) {
     this.bar = document.createElement('div');
     this.bar.className = 'figure-offer';
@@ -210,6 +213,8 @@ export class FigureOffer {
     const n = ps.filter((p) => p.on).length;
     const t = await makeFigures(f, ps);
     this.close();
+    // (another document shown, or this one's text changed, while the figures were made: not put over it)
+    if (this.hooks.file && this.hooks.file() !== f) return;
     if (n) this.hooks.apply(t, n === 1 ? 'Convert Structure to Figure' : 'Convert Structures to Figures');
   }
 

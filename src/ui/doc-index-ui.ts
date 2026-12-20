@@ -7,7 +7,7 @@ import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { paraAt, paraRange } from '../text/paragraphs';
 import { wordEnd, wordStart } from '../text/editing';
-import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, type DocObject, type DocText, type FormType } from '../document/document';
+import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, usedObjects, type DocObject, type DocText, type FormType } from '../document/document';
 import { sectionAt, sectionsOf } from '../document/sections';
 import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
 import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
@@ -75,7 +75,8 @@ export class DocIndexUI {
     if (!got || this.host.file() !== f) return;
     if (got.pw !== got.pw2) { this.host.flash('The passwords don\'t match. The document is not protected.', 6000); return; }
     const edit = got.edit as ProtectKind;
-    if (edit === 'forms' && !Object.values(f.t.objects).some((o) => o.kind === 'form')) {
+    // (form fields in the text: one deleted is still in the objects until saved, and can't be filled in)
+    if (edit === 'forms' && ![...usedObjects(f.t)].some((id) => f.t.objects[id]?.kind === 'form')) {
       this.host.flash('There are no form fields to fill in yet: add them with Review ▸ Text Field, Check Box or Drop-Down first. The document is not protected.', 8000);
       return;
     }
@@ -138,6 +139,8 @@ export class DocIndexUI {
     const f = this.host.file();
     const o = f?.t.objects[id];
     if (!f || o?.kind !== 'form') return;
+    // (only protection for filling in forms lets a field be filled in: under any other, what was typed would be turned away)
+    if (f.t.protect && f.t.protect.edit !== 'forms') { this.refused(f); return; }
     let next: FormObject | null = null;
     if (o.type === 'check') next = { ...o, checked: !o.checked || undefined };
     else {

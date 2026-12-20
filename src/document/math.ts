@@ -1016,7 +1016,11 @@ export function mathProblems(src: string): { unknown: string[]; braces: boolean 
     const t = toks[i];
     if (t.k === 'cmd') {
       const name = t.v;
-      if (!known.has(name)) unknown.add(`\\${shown(name)}`);
+      // (\langle and \rangle are known only as the bracket right after \left or \right, as the
+      // reader takes them there)
+      const prev = toks[i - 1];
+      const bracket = (name === 'langle' || name === 'rangle') && prev?.k === 'cmd' && (prev.v === 'left' || prev.v === 'right');
+      if (!known.has(name) && !bracket) unknown.add(`\\${shown(name)}`);
       if (RAW_ARGS.has(name)) {
         // the reader takes the very next token as \text's argument (no spaces skipped: \text {x}
         // is the text " " and then {x} as math), a braced group as typed text: no commands in
