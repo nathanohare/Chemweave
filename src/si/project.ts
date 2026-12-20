@@ -491,8 +491,12 @@ export class SiProject {
     }
     const refs = await this.readJson(REFERENCES_FILE);
     if (!refs.ok) this.warnings.push(`${REFERENCES_FILE} ${refs.why}; the reference list is shown empty and is not saved over.`);
+    // (a file that holds something other than a list, one reference on its own, is kept as it is too:
+    // adding a reference would otherwise write a list over it)
+    const notList = refs.ok && refs.data !== undefined && refs.data !== null && !Array.isArray(refs.data);
+    if (notList) this.warnings.push(`${REFERENCES_FILE} is not a list of references; the reference list is shown empty and is not saved over.`);
     this.references = refs.ok && Array.isArray(refs.data) ? refs.data.filter(isObj) : [];
-    this.refsUnread = !refs.ok;
+    this.refsUnread = !refs.ok || notList;
     const flagText = await this.folder.readText(FLAGS_FILE).catch(() => undefined);
     const flagFile = flagText === undefined ? null : parseFlagFile(flagText);
     this.flagFile = flagFile ?? emptyFlagFile();
@@ -1551,6 +1555,13 @@ export class SiProject {
     const mark = `!${kind}{${id}}`;
     const at = lines.findIndex((l) => l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark));
     const line = at >= 0 ? lines[at] : '';
+    // (a paragraph copied, so the figure or table shows in two places: only this use goes, and its
+    // record and file stay for the other)
+    if (at >= 0 && lines.some((l, i) => i !== at && l.replace(/^!align\{[^}]*\}\s*/, '').startsWith(mark))) {
+      lines.splice(at, 1);
+      await this.writeSectionText(s, lines.join('\n'));
+      return;
+    }
     const align = /^!align\{([^}]*)\}/.exec(line)?.[1] ?? '';
     const figs = isObj(s.data.figures) ? s.data.figures : {};
     const fig = kind === 'figure' && Object.hasOwn(figs, id) && isObj(figs[id]) ? (figs[id] as Json) : {};
@@ -1903,7 +1914,7 @@ export class SiProject {
           // (the flags of a field taken off the page on purpose are set aside with it: not counted, nor printed as comments, until it is added back)
           const off = offPage(c);
           for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r && !off.has(key)) add(compoundAnchor(c.id, key), r); }
-          for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && at.kind === 'compound' && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
+          for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && (at.kind === 'compound' || at.kind === 'note') && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
         }
         walk(s.children);
       }

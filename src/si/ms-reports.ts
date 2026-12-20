@@ -364,13 +364,14 @@ function scanPeaks(mzIn: ArrayLike<number>, intIn: ArrayLike<number>, profile: b
   else {
     const top = maxOf(inten);
     if (top > 0) {
-      const keep = inten.map((v, i) => [v, i] as const).filter(([v]) => v >= MIN_REL_INTENSITY * top).map(([, i]) => i);
+      // (a peak of no intensity is no peak, whatever the others')
+      const keep = inten.map((v, i) => [v, i] as const).filter(([v]) => v > 0 && v >= MIN_REL_INTENSITY * top).map(([, i]) => i);
       mz = keep.map((i) => mz[i]); inten = keep.map((i) => inten[i]);
       if (mz.length > MAX_PEAKS_PER_SCAN) {
         const topIdx = argsort(inten).slice(-MAX_PEAKS_PER_SCAN);
         mz = topIdx.map((i) => mz[i]); inten = topIdx.map((i) => inten[i]);
       }
-    }
+    } else { mz = []; inten = []; }
   }
   return [mz, inten, isProfile];
 }
@@ -727,9 +728,11 @@ export function readJcamp(text: string): ReportData {
       if (['MSLEVEL', 'PRECURSORMZ', 'PRECURSORMASS', 'PEPMASS', 'PRECURSORCHARGE', 'CHARGE'].includes(letters)) ms[letters] = value;
       continue;
     }
-    if (mode === 'pairs') append(rows, numbersIn(s));
-    else if (mode === 'xydata' && s) {
-      const [values, endsDif] = ASDF_CHARS.test(s) ? decodeAsdfLine(s) : [numbersIn(s), false];
+    // (a comment after the data on a line, "$$ …", is not data)
+    const data = s.split('$$')[0].trim();
+    if (mode === 'pairs') append(rows, numbersIn(data));
+    else if (mode === 'xydata' && data) {
+      const [values, endsDif] = ASDF_CHARS.test(data) ? decodeAsdfLine(data) : [numbersIn(data), false];
       if (!values.length) continue;
       xsFirst.push(values[0]);
       let ys = values.slice(1);

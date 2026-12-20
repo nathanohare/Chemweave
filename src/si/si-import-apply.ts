@@ -527,7 +527,9 @@ async function setStructure(project: SiProject, comp: SiCompound, c: ImportedCom
   }
   try {
     await project.setStructure(comp, c.structure);
-  } catch {
+  } catch (e) {
+    // (said, so a compound made without its structure isn't taken for one made whole)
+    notes.push(`${c.cid || compoundName(comp) || 'A compound'}: the structure could not be saved (${e instanceof Error ? e.message : String(e)}), so it was not imported. Draw or paste it on the compound's page.`);
     return false;
   }
   const picture = opts.pictureFor && c.structure_picture ? await opts.pictureFor(c.structure_picture).catch(() => null) : null;

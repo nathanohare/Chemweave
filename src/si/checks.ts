@@ -407,6 +407,8 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
 const NMR_RATIOS: Record<string, number> = { '13C': 0.2515, '19F': 0.9408, '31P': 0.4048, '11B': 0.3209, '15N': 0.1014, '29Si': 0.1987, '2H': 0.1535 };
 const MASS_TO_MG: Record<string, number> = { mg: 1, g: 1000, 'µg': 0.001, ug: 0.001 };
 const AMOUNT_TO_MMOL: Record<string, number> = { mmol: 1, mol: 1000, 'µmol': 0.001, umol: 0.001 };
+/** A unit as the tables above spell it: the Greek mu typed (μ, U+03BC) as the micro sign (µ, U+00B5), as Import SI reads it. */
+const unitKey = (u: string): string => u.trim().replace(/\u03bc/g, '\u00b5');
 
 const reportText = (r: Json): string => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
 
@@ -469,7 +471,7 @@ function parseScale(text: string): [string, string] | null {
   if (n.startsWith('.')) n = '0' + n;
   return [n, unit];
 }
-const scaleMmol = (v: string, unit: string): number | null => { const n = Number(v.replace(',', '.')); return Number.isFinite(n) && v.trim() ? n * (TO_MMOL[unit || 'mmol'] ?? 1) : null; };
+const scaleMmol = (v: string, unit: string): number | null => { const n = Number(v.replace(',', '.')); return Number.isFinite(n) && v.trim() ? n * (AMOUNT_TO_MMOL[unitKey(unit) || 'mmol'] ?? 1) : null; };
 
 /** The {scale} box and the Reaction scale field disagree ('' when they agree or either is empty). */
 function scaleConflict(c: SiCompound, gp: Json): string {
@@ -691,7 +693,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const pct = parseNumber(y.percent), mass = parseNumber(y.mass), scale = parseNumber(s.value);
     const massUnit = partText(y.mass_unit) || 'mg', scaleUnit = partText(s.unit) || 'mmol';
     if (pct !== null && mass && scale) {
-      const expected = ((mass * (MASS_TO_MG[massUnit] ?? 1)) / (scale * (AMOUNT_TO_MMOL[scaleUnit] ?? 1) * info.mw)) * 100;
+      const expected = ((mass * (MASS_TO_MG[unitKey(massUnit)] ?? 1)) / (scale * (AMOUNT_TO_MMOL[unitKey(scaleUnit)] ?? 1) * info.mw)) * 100;
       if (Math.abs(expected - pct) > 1) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${expected.toFixed(1)}%, not ${pyG(pct)}%. (If the yield is based on a different reagent or stoichiometry, dismiss this warning.)`, 'yield', later(y, s, smiles)));
     }
   }

@@ -213,7 +213,7 @@ export function pictureDpi(b: Uint8Array, mime: string): number | null {
     for (let i = 8; i + 12 <= b.length;) {
       const len = dv.getUint32(i);
       const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
-      if (type === 'pHYs' && len >= 9 && b[i + 16] === 1) return dv.getUint32(i + 8) * 0.0254;
+      if (type === 'pHYs' && len >= 9 && b[i + 16] === 1) { const ppm = dv.getUint32(i + 8); return ppm > 0 ? ppm * 0.0254 : null; }
       if (type === 'IDAT' || type === 'IEND') break;
       i += 12 + len;
     }
@@ -232,7 +232,8 @@ function pictureObject(name: string, bytes: Uint8Array, room: { w: number; h: nu
   if (!mime || !['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/bmp', 'image/webp'].includes(mime)) return null;
   const px = imageSize(bytes, mime);
   if (!px || px.w <= 0 || px.h <= 0) return null;
-  const dpi = mime === 'image/svg+xml' ? 72 : pictureDpi(bytes, mime) ?? 96;
+  // (an SVG's size is in CSS pixels, 96 to the inch: imageSize)
+  const dpi = mime === 'image/svg+xml' ? 96 : pictureDpi(bytes, mime) ?? 96;
   let w = (px.w / dpi) * PT, h = (px.h / dpi) * PT;
   if (widthPt) { h *= widthPt / w; w = widthPt; }
   const k = Math.min(1, room.w / w, room.h / h);
@@ -674,6 +675,9 @@ class Compiler {
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
     const got = await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
+    // (a picture that couldn't be used is said in the notes, and its caption is left out with it, as for
+    // a compound's figures and an attachment's)
+    if (got === false) return;
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     // (the caption the figure keeps; an older project's, on its line in the text, until it is moved)
     const own = p.figure && owner && Object.hasOwn(owner.figures, p.figure) ? owner.figures[p.figure] : null;

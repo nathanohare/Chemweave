@@ -71,13 +71,30 @@ export class SiXrayPage {
 
   /** Save a change to the section; false when it could not be (said to the person). */
   private async save(change: Json, redraw = false): Promise<boolean> {
-    for (const [k, v] of Object.entries(change)) { if (v === undefined) delete this.data[k]; else this.data[k] = v; }
+    // (nothing is changed in a project open read-only, not even the section as it is held here)
+    if (this.readOnly()) { if (redraw) this.host.redraw(); return false; }
+    const data = this.data;
+    const before = Object.fromEntries(Object.keys(change).map((k) => [k, Object.hasOwn(data, k) ? data[k] : undefined]));
+    const set = (to: Json): void => { for (const [k, v] of Object.entries(to)) { if (v === undefined) delete data[k]; else data[k] = v; } };
+    set(change);
     const s = this.s;
     const write = (): Promise<void> => this.host.project.saveSection(s);
     let ok = true;
-    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) { ok = false; this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) {
+      ok = false;
+      // (as it was, so the page shows what is saved)
+      set(before);
+      this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
+    }
     if (redraw) this.host.redraw();
     return ok;
+  }
+
+  /** Whether the project is open read-only (said to the person when it is). */
+  private readOnly(): boolean {
+    if (!this.host.project.readOnly) return false;
+    this.host.flash('This SI project is open read-only.');
+    return true;
   }
 
   private async build(): Promise<void> {
@@ -268,7 +285,7 @@ export class SiXrayPage {
 
   /** The ribbon's Crystal Structure commands. */
   async command(cmd: string): Promise<void> {
-    if (cmd === 'choose-cif') return this.chooseCif();
+    if (cmd === 'choose-cif') { if (this.readOnly()) return; return this.chooseCif(); }
     if (cmd === 'copy-table') return this.copyTable();
     if (!this.drawn) { this.host.flash(str(this.data.file) ? 'The structure can’t be drawn, so there is nothing to show.' : 'Choose the CIF file first (Crystal Structure ▸ Choose CIF).'); return; }
     if (cmd === 'edit') return this.edit();
@@ -335,14 +352,17 @@ export class SiXrayPage {
       copy: (text, html) => this.host.copyRich(text, html),
     });
     if (!got?.crystal) return;
+    // (the window can be looked at and copied from; nothing it changed is kept in a project open read-only)
+    if (this.readOnly()) return;
     const c = got.crystal;
+    let block: string | undefined;
     if (picked) {
       const file = picked as { name: string; text: string; bytes: Uint8Array };
       try { await this.host.project.attachSectionFile(this.s, file.name, file.bytes); } catch (e) { this.host.flash(`The CIF could not be used: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
       const first = readCif(file.text).filter((b) => b.rows('_atom_site_label').length)[0]?.name ?? '';
-      if (c.name !== first) this.data.block = c.name;
-    } else if (c.name && c.name !== (this.block.name ?? '')) this.data.block = c.name;
-    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)) }, true);
+      if (c.name !== first) block = c.name;
+    } else if (c.name && c.name !== (this.block.name ?? '')) block = c.name;
+    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)), ...(block !== undefined ? { block } : {}) }, true);
   }
 }
 

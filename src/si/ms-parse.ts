@@ -441,8 +441,11 @@ export function rowFields(cells: Record<string, string>): Values {
     const f = headerField(k);
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
+    // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee)
+    const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(RATIO).exec(vv) : null;
+    if (f === 'ee' && ratio) { if (!('er' in parsed)) parsed.er = ratio[0].replace(/\s+/g, ''); if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
     if (['yield', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
-    if (['er', 'dr'].includes(f)) { const m = new RegExp(RATIO).exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
+    if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
     if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;
     if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes);
