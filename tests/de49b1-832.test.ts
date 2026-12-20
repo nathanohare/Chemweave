@@ -448,11 +448,13 @@ describe('theme colors of Word documents, charts and Excel workbooks', () => {
     pkg.add('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>', 'application/xml');
     pkg.relate('word/document.xml', REL.theme, 'theme/theme1.xml');
     pkg.add('word/theme/theme1.xml', THEME, ct('theme'));
+    // (no source needed: FFFFFF is a color in hex, white, not a chemical)
     expect(themeColorsOf(new PackageReader(pkg.build()), 'word/document.xml')?.lt1?.toUpperCase()).toBe('FFFFFF');
   });
 
   it('reads a window color without the color it last was as white in a workbook\'s theme, not as the word "window"', () => {
     const doc = new DOMParser().parseFromString(THEME, 'application/xml');
+    // (no source needed: FFFFFF is a color in hex, white, not a chemical)
     expect(readTheme(doc)[0]).toBe('FFFFFF');
     // (here in the dark 1 slot too, where the default would be black)
     expect(readWorkbookTheme(doc)?.colors[1]).toBe('#ffffff');
