@@ -30,7 +30,7 @@ const rtfBytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff
 const rtfText = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join('');
 const partOf = (files: Record<string, Uint8Array>, name: string) => strFromU8(files[name]);
 const measure = (t: string, size: number) => t.length * size * 0.5;
-const odtPlain = (xml: string) => xml.replace(/<text:s\/>/g, ' ').replace(/<[^>]+>/g, '');
+const odtPlain = (xml: string) => { let s = xml.replace(/<text:s\/>/g, ' '); for (let was = ''; was !== s; ) { was = s; s = s.replace(/<[^>]*>/g, ''); } return s; };
 const rtfPlain = (s: string) => s.replace(/\\[a-z]+-?\d* ?/gi, '').replace(/[{}]/g, '');
 const layouter = () => new DocLayouter({ measure, drawingSize: () => ({ w: 200, h: 100 }) });
 
