@@ -48,14 +48,13 @@ jobs:
       # Ecma's site doesn't answer some Checks machines at all (four tries on one machine all fail,
       # while the other parts of the same run download at once), so the copy is taken from the cache
       # first: Schemas cache (ooxml-schemas.yml) keeps one on staging and main, which every pull
-      # request into them can read, and an older key is fine because the script checks the copy's
-      # SHA-256 and downloads again when it doesn't match.
+      # request into them can read. Only the exact key: a copy made by an earlier version of the
+      # script is not taken (tests/shell-lows-1363.test.ts).
       - id: schemas
         uses: actions/cache/restore@v6
         with:
           path: .cache/ooxml-schemas
           key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
-          restore-keys: ooxml-schemas-
       - run: node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs
       # saved as soon as it is downloaded, not at the end of the job, so a re-run of a part whose
       # tests failed reads it from the cache instead of asking Ecma again

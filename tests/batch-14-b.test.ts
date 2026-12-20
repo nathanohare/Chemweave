@@ -217,7 +217,7 @@ describe('drawing text kept in a PowerPoint file is held to the 32 MiB cap (coor
     const svg = enc(`<svg xmlns="http://www.w3.org/2000/svg"><metadata><ci:drawing xmlns:ci="urn:chem-illustrator:drawing" box="0 0 1 1">${big}</ci:drawing></metadata></svg>`);
     expect(drawingInSvgKept(svg)).toBeNull();
     expect(drawingInSvgKept(enc(`<svg xmlns="http://www.w3.org/2000/svg"><metadata><ci:drawing xmlns:ci="urn:chem-illustrator:drawing" box="0 0 1 1">&lt;CDXML&gt;&lt;/CDXML&gt;</ci:drawing></metadata></svg>`))?.cdxml).toBe('<CDXML></CDXML>');
-  }, 30_000); // (up to 5.3 s on a slow Checks machine, near the 5 s default; only the time limit changed)
+  }, 15_000); // (up to 5.3 s on a slow Checks machine, near the 5 s default; kept at 15 s, as the limit is this test's only check that the work stays bounded)
 });
 
 // ---------------------------------------------------------------- E1

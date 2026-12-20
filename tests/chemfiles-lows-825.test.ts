@@ -547,7 +547,7 @@ describe('Objects nested deeply in a CDX file', () => {
     expect(got).toBeInstanceOf(Error);
     expect((got as Error).constructor).toBe(Error);
     expect((got as Error).message).toMatch(/cannot be read/);
-  }, 30_000); // (up to 5.5 s on a slow Checks machine, near the 5 s default; only the time limit changed)
+  }, 15_000); // (up to 5.5 s on a slow Checks machine, near the 5 s default; kept at 15 s, as the limit is this test's only check that the work stays bounded)
 });
 
 // ---------------------------------------------------------------- clipboard

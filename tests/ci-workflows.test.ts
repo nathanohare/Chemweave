@@ -412,11 +412,14 @@ describe('the ECMA-376 schemas come from the cache before Ecma (ci.yml, ooxml-sc
     expect(warm).toContain('node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs');
   });
 
-  it('the tests job takes an older copy too and saves a new download before the tests run', () => {
+  it('the tests job saves a new download before the tests run', () => {
     const src = text('ci.yml');
     const steps = cacheSteps(src).filter((c) => field(c.body, 'path') === '.cache/ooxml-schemas');
     expect(steps.map((c) => c.kind)).toEqual(['/restore', '/save']);
-    expect(field(steps[0].body, 'restore-keys')).toBe('ooxml-schemas-');
+    // (only the exact key: tests/shell-lows-1363.test.ts)
+    expect(field(steps[0].body, 'restore-keys')).toBeUndefined();
+    // the save runs only when the exact key wasn't restored
+    expect(src).toMatch(/- if: steps\.schemas\.outputs\.cache-hit != 'true'\n +uses: actions\/cache\/save@/);
     // (the order in the file is the order the steps run)
     const fetchAt = src.indexOf('node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs');
     expect(src.indexOf('actions/cache/restore@')).toBeLessThan(fetchAt);

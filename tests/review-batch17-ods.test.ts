@@ -90,7 +90,7 @@ describe('runs to the foot of the sheet (F120, F579)', () => {
       expect(s.cells.size).toBe(cols * kept);
       expect(got.warnings.join(' ')).toContain(`${(1048576 - kept).toLocaleString('en-US')} repeated rows`);
     }
-  }, 30_000); // (up to 3.9 s on a slow Checks machine, near the 5 s default; only the time limit changed)
+  }, 15_000); // (up to 3.9 s on a slow Checks machine, near the 5 s default; kept at 15 s, as the limit is this test's only check that the work stays bounded)
   it('counts every run of the file together, keeping at least the first row of each', () => {
     const run = (v: number) => `<table:table-row table:number-rows-repeated="300000"><table:table-cell office:value-type="float" office:value="${v}" table:number-columns-repeated="3"/></table:table-row>`;
     const got = readOds(ods(run(1) + run(2) + run(3) + run(4)));

@@ -157,7 +157,7 @@ describe('damaged or hostile OpenDocument spreadsheets (#769, #864)', () => {
     expect(s.cell(0, 16383)?.input).toBe('1');
     expect(s.cell(199, 16383)).toBeUndefined();
     expect(got.warnings.join(' ')).toMatch(/repeated cells of values were left out/);
-  }, 30_000); // (up to 2.5 s on a slow Checks machine, near the 5 s default; only the time limit changed)
+  }, 15_000); // (up to 2.5 s on a slow Checks machine, near the 5 s default; kept at 15 s, as the limit is this test's only check that the work stays bounded)
   it('and in rows the file repeats, however few times', () => {
     const row = '<table:table-row table:number-rows-repeated="2"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/></table:table-row>';
     const s = readOds(ods([row.repeat(130)])).book.sheets[0];

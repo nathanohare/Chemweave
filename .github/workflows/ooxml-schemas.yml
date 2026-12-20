@@ -5,7 +5,8 @@ name: Schemas cache
 # but Checks (ci.yml) runs only on pull requests, so without this every new pull request downloaded
 # the schemas again in each of its four test parts, and a part failed whenever its machine was one
 # Ecma's site doesn't answer. Runs on each merge into staging or main (a few seconds when the cache
-# is already there), each Monday so the cache isn't dropped after a quiet week, by hand, and on a
+# is already there), each Monday so main's copy isn't dropped after a quiet week (a schedule runs
+# only on main; pull requests into staging can read main's copy too), by hand, and on a
 # pull request that changes this workflow or the script, to try the change before the merge.
 on:
   push:
@@ -29,13 +30,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      # the same path and key as the tests job in ci.yml (tests/ci-workflows.test.ts checks they agree)
+      # the same path and key as the tests job in ci.yml (tests/ci-workflows.test.ts checks they agree);
+      # a full restore rather than a lookup, so the Monday run reads the copy and keeps it from expiring
       - id: schemas
         uses: actions/cache/restore@v6
         with:
           path: .cache/ooxml-schemas
           key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
-          lookup-only: true
       - if: steps.schemas.outputs.cache-hit != 'true'
         uses: actions/setup-node@v7
         with:
