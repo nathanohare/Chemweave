@@ -44,12 +44,25 @@ jobs:
       # also makes the icon data and copies RDKit (package.json's postinstall)
       - run: npm ci
       # the ECMA-376 schemas the Office samplers' files are checked against (tests/ooxml-schema.ts),
-      # downloaded from Ecma rather than kept in the repository (scripts/fetch-ooxml-schemas.mjs)
-      - uses: actions/cache@v6
+      # downloaded from Ecma rather than kept in the repository (scripts/fetch-ooxml-schemas.mjs).
+      # Ecma's site doesn't answer some Checks machines at all (four tries on one machine all fail,
+      # while the other parts of the same run download at once), so the copy is taken from the cache
+      # first: Schemas cache (ooxml-schemas.yml) keeps one on staging and main, which every pull
+      # request into them can read. Only the exact key: a copy made by an earlier version of the
+      # script is not taken (tests/shell-lows-1363.test.ts).
+      - id: schemas
+        uses: actions/cache/restore@v6
         with:
           path: .cache/ooxml-schemas
           key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
       - run: node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs
+      # saved as soon as it is downloaded, not at the end of the job, so a re-run of a part whose
+      # tests failed reads it from the cache instead of asking Ecma again
+      - if: steps.schemas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/ooxml-schemas
+          key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
       # with the schemas required, a missing download fails here instead of skipping the check
       # (the count of parts comes from the matrix, so the two can't disagree and leave files out)
       - run: npx vitest run --shard=${{ matrix.part }}/${{ strategy.job-total }}

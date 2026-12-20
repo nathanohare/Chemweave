@@ -178,7 +178,7 @@ describe('the single-column File view sections (src/ui/file-view-pages.ts)', () 
     const count = (cmd: string) => all.flatMap((r) => r.cmds).filter((c) => c === cmd).length;
     expect(count('send-feedback')).toBe(1);
     expect(count('export-settings')).toBe(1);
-  });
+  }, 30_000); // (up to 4.2 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('shows each kind of tab its own Print commands', async () => {
     const doc = await page();
@@ -206,7 +206,7 @@ describe('the single-column File view sections (src/ui/file-view-pages.ts)', () 
     expect(shown).not.toContain('print');
     expect(shown).toContain('new');
     expect(fileViewSections({ developer: false }).filter((s) => sectionShows(s, { mode: 'sheet', root })).map((s) => s.id)).toContain('print');
-  });
+  }, 30_000); // (up to 3.2 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('shows a command\'s shortcut and tick from the menu bar\'s own button', async () => {
     const root = await page();
