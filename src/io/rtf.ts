@@ -172,7 +172,7 @@ interface Field {
   /** In the instruction of another field (or in that field's result): what it shows belongs to that instruction, not to the text. */
   inCode?: boolean;
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
-  page?: { code: 'page' | 'numpages'; placed: boolean };
+  page?: { code: 'page' | 'numpages'; placed: boolean; /** Its result is hidden text (\\v), so it shows nothing. */ hid?: boolean };
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
   seq?: { name: string; placed: boolean; /** Counted but shown as nothing (a \\h field, or one whose result is hidden text). */ hid?: boolean; /** The number the hidden result cached, which a later \\s or \\r reads. */ cache?: string; /** The switches as written. */ switches: string; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
@@ -539,7 +539,7 @@ class RtfReader {
     if (this.note && this.stack.length === this.note.depth) this.endNote();
     if (this.field && this.stack.length === this.field.depth) {
       // (a page number field with no result text: in the look round it)
-      if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
+      if (this.field.page && !this.field.page.placed && !this.field.page.hid && !this.st.hidden) this.pageField(this.field.page.code);
       // (a caption number with no result text: in the look round it)
       if (this.field.seq && !this.field.seq.placed) this.place(this.seqObject(this.field.seq, !!this.st.hidden), this.look());
       // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its paragraph, a cell's too (the index
@@ -668,7 +668,7 @@ class RtfReader {
     }
     if (d === 'fldinst') { if (this.field) this.field.inst += t; return; }
     // (hidden text isn't shown; a caption number whose result is hidden still counts, shown as nothing, as Word counts it)
-    if (this.st.hidden) { const hs = this.field?.seq; if (hs) { hs.hid = true; hs.cache = (hs.cache ?? '') + t; } return; }
+    if (this.st.hidden) { if (this.field?.page) this.field.page.hid = true; const hs = this.field?.seq; if (hs) { hs.hid = true; hs.cache = (hs.cache ?? '') + t; } return; }
     const pg = this.field?.page;
     if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code); } return; }
     const sq = this.field?.seq;
@@ -705,12 +705,17 @@ class RtfReader {
     return sq.kept ?? { kind: 'seq', name: sq.name };
   }
 
+  /** The link a field's result is in, except in a note or text box that stands in the link: the link is its mark's or the box's, not its text's. */
+  private fieldLink(f: Field | null | undefined = this.field): string | undefined {
+    return f && !(this.note && f.depth < this.note.depth) ? f.link : undefined;
+  }
+
   private look(): rt.RunStyle {
     const s = this.st;
     const font = this.fonts.get(s.font ?? this.defaultFont);
     return rt.cleanStyle({
       bold: s.bold, italic: s.italic, underline: s.underline, strike: s.strike, sub: s.sub, sup: s.sup, smallCaps: s.smallCaps, allCaps: s.allCaps,
-      font: font || 'Times New Roman', size: s.size ?? 12, color: s.color ? this.colors[s.color] : undefined, highlight: s.highlight ? this.colors[s.highlight] : undefined, link: this.field?.link,
+      font: font || 'Times New Roman', size: s.size ?? 12, color: s.color ? this.colors[s.color] : undefined, highlight: s.highlight ? this.colors[s.highlight] : undefined, link: this.fieldLink(),
       // text deleted or inserted while changes were tracked: kept as the tracked change it is, as Word's own files are read (docx-read.ts, w:del and w:ins)
       rev: s.deleted ? revText({ kind: 'del', author: this.authors[s.authDel ?? 0] ?? '', date: dttmDate(s.dttmDel) })
         : s.revised ? revText({ kind: 'ins', author: this.authors[s.auth ?? 0] ?? '', date: dttmDate(s.dttm) }) : undefined,
@@ -1022,7 +1027,7 @@ class RtfReader {
           if (fmt) this.sec.pageSwitch ??= fmt;
           return;
         }
-        if (this.field) this.field.link = hyperlinkOf(this.field.inst) ?? this.field.outer?.link;
+        if (this.field) this.field.link = hyperlinkOf(this.field.inst) ?? this.fieldLink(this.field.outer);
         // a caption's or a compound's number (SEQ, as docx-read reads Word's): this program's own number, not the text it showed;
         // one that starts again (\r, \s), repeats the last (\c), is not in arabic numbers or has a numeric
         // picture (\#) is kept as Word had it, showing that text and still counting in its sequence;
@@ -1037,7 +1042,7 @@ class RtfReader {
         return;
       }
       // the page number in a header or footer, the old way (RTF 1.9.1, Special Characters: \chpgn)
-      case 'chpgn': if (this.note?.hf) this.pageField('page'); return;
+      case 'chpgn': if (this.note?.hf && !st.hidden) this.pageField('page'); return;
       // a header or footer: its text kept apart, as a note's; the first section's only (each section may have its own)
       case 'header': case 'headerr': case 'headerl': case 'headerf': case 'footer': case 'footerr': case 'footerl': case 'footerf': {
         const kind = w.startsWith('header') ? 'header' : 'footer', which = w.slice(6);
@@ -1604,6 +1609,10 @@ class RtfReader {
     const bodies: NonNullable<HeaderFooter['bodies']> = {};
     const first: HfZones = { header: ['', '', ''], footer: ['', '', ''] }, even: HfZones = { header: ['', '', ''], footer: ['', '', ''] };
     let firstUsed = false, evenUsed = false, numberedFirst = false;
+    // (a later section whose even pages have the same header and footer as its others has no even ones of its own: how a section
+    // without Different Odd & Even Pages is written in a document where another has it, as docx-read reads Word's)
+    const same = (a?: HfBody, b?: HfBody) => (!a || bodyEmpty(a) ? !b || bodyEmpty(b) : !!b && this.hfPrint(a) === this.hfPrint(b));
+    const evens = this.facing && !(sec !== this.first && same(got.get('header'), got.get('evenHeader')) && same(got.get('footer'), got.get('evenFooter')));
     const places = ['left', 'center', 'right'] as const;
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
@@ -1630,7 +1639,7 @@ class RtfReader {
           if (p.zones.some((z) => z)) firstUsed = true;
         } else if (!bodyEmpty(fb)) { bodies[`first${Kind}`] = fb; firstUsed = true; }
       }
-      const eb = this.facing ? got.get(`even${Kind}`) : undefined;
+      const eb = evens ? got.get(`even${Kind}`) : undefined;
       if (eb) {
         evenUsed = true;
         const p = this.plainHf(eb, kind === 'footer');
@@ -1648,6 +1657,11 @@ class RtfReader {
     if (evenUsed) { hf.oddEven = true; hf.even = even; }
     if (Object.keys(bodies).length) hf.bodies = bodies;
     return hf;
+  }
+
+  /** What a header or footer holds, its objects by what they are and not their numbers, to tell two apart. */
+  private hfPrint(b: HfBody): string {
+    return JSON.stringify([rt.normalizeRuns(b.runs), b.paras ?? []], (k, v) => (k === 'obj' && typeof v === 'number' ? this.b.objects[v] ?? v : v));
   }
 
   private endNote(): void {
@@ -1718,7 +1732,7 @@ class RtfReader {
     const s = this.src;
     const at = this.noRowIn;
     if (at && this.i >= at.from && this.i < at.to) return false;
-    const r = rowAheadIn(s, this.i, this.lookWork);
+    const r = rowAheadIn(s, this.i, this.lookWork, SKIP);
     if (r.found) return true;
     this.noRowIn = { from: this.i, to: Math.min(s.length, r.end) + 1 };
     return false;
@@ -2722,7 +2736,7 @@ class RtfWriter {
     const start = Number.isFinite(hf.start) && hf.start !== 1 ? `\\pgnstarts${Math.round(hf.start)}\\pgnrestart` : '';
     const fmt = t.numFormat && t.numFormat !== 'decimal' ? `\\${PGN_WORDS[t.numFormat]}` : '';
     // (Different Odd & Even Pages is the document's in RTF: on when any section has it)
-    const facing = hf.oddEven || t.paras.some((p) => p.section?.hf?.oddEven);
+    const facing = this.facing;
     return `${facing ? '\\facingp' : ''}\\sectd\\headery${twip(t.page.header ?? 36)}\\footery${twip(t.page.footer ?? 36)}${start}${fmt}${titlepg ? '\\titlepg' : ''}${groups.length ? '\n' : ''}${groups.join('\n')}`;
   }
 
@@ -2773,7 +2787,10 @@ class RtfWriter {
     const groups: string[] = [];
     // (a first page's empty header still goes in: it is a first page without one)
     const put = async (word: string, b: HfBody | null, always = false) => { if (b || always) groups.push(`{\\${word} ${await this.hfBody(b ?? { runs: [{ text: '' }] })}}`); };
-    for (const kind of ['header', 'footer'] as const) await put(hf.oddEven ? `${kind}r` : kind, bodyOf(kind), own);
+    // (a section without Different Odd & Even Pages in a document where another has it: its own on even pages too, or the
+    // even ones of the section before would show there, as docx-write has it)
+    const sameEven = own && !hf.oddEven && this.facing;
+    for (const kind of ['header', 'footer'] as const) await put(hf.oddEven || sameEven ? `${kind}r` : kind, bodyOf(kind), own);
     let titlepg = false;
     if (hf.firstPage) {
       titlepg = true;
@@ -2789,8 +2806,12 @@ class RtfWriter {
       }
     }
     if (hf.oddEven) for (const kind of ['header', 'footer'] as const) await put(`${kind}l`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'), own);
+    if (sameEven) for (const kind of ['header', 'footer'] as const) await put(`${kind}l`, bodyOf(kind), own);
     return { groups, titlepg };
   }
+
+  /** Different Odd & Even Pages is the document's in RTF (\\facingp): on when any section has it. */
+  private get facing(): boolean { return !!this.t.hf.oddEven || this.t.paras.some((p) => p.section?.hf?.oddEven); }
 
   /** A header's or footer's paragraphs (and tables), each ended. */
   private async hfBody(b: HfBody): Promise<string> {
