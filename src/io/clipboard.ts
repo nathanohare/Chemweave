@@ -416,6 +416,7 @@ export function ownDrawing(cdxml: string): Doc {
     const d = new Doc();
     d.style = { ...lastPart.style };
     d.background = lastPart.background;
+    d.textStyles = lastPart.textStyles;
     d.restoreContents(lastPart.contents());
     d.kept = structuredClone(lastPart.kept);
     ownRead.set(d, copyStamp);
@@ -435,7 +436,7 @@ export function withoutBooks(c: Contents): Contents {
 
 /** A drawing as the NATIVE_FORMAT's text. */
 export function nativeDrawingText(part: Doc): string {
-  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents: withoutBooks(part.contents()), ...(part.kept.length ? { kept: part.kept } : {}) });
+  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, ...(part.textStyles?.body?.size !== undefined ? { shapeText: part.textStyles.body.size } : {}), contents: withoutBooks(part.contents()), ...(part.kept.length ? { kept: part.kept } : {}) });
 }
 
 /**
@@ -449,7 +450,7 @@ export function nativeDrawingText(part: Doc): string {
  */
 export function nativeDrawing(text: string): Doc | null {
   try {
-    const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown>; kept?: unknown };
+    const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown>; kept?: unknown; shapeText?: unknown };
     if (j?.app !== 'Chemweave' || !Number.isInteger(j.v) || (j.v as number) < 1 || (j.v as number) > NATIVE_VERSION) return null;
     if (!j.contents || typeof j.contents !== 'object') return null;
     const sound = soundContents(j.contents);
@@ -460,6 +461,8 @@ export function nativeDrawing(text: string): Doc | null {
     // (style settings only where they have the type and range a fresh drawing's have)
     if (j.style && typeof j.style === 'object' && !Array.isArray(j.style)) Object.assign(d.style, soundStyle(j.style as Obj, d.style as unknown as Obj));
     if (typeof j.background === 'string') d.background = j.background;
+    // (copied from a slide: the size its shape text without one of its own had)
+    if (typeof j.shapeText === 'number' && j.shapeText >= 0.01 && j.shapeText <= 4000) d.textStyles = { body: { size: j.shapeText } };
     d.restoreContents(contents);
     // (the kept ChemDraw objects: text and names as text, anything else left out)
     if (Array.isArray(j.kept)) d.kept = j.kept.filter((k): k is Doc['kept'][number] => !!k && typeof k === 'object' && typeof k.xml === 'string'

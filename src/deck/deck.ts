@@ -1085,6 +1085,8 @@ function scaleTableGeometry(t: TableData, k: number): TableData {
   };
 }
 
+export { scaleEnergy };
+
 /** The links in a slide's text and shapes pointed somewhere else by `f` (null: no link). Call inside a change. */
 function relinkSlides(d: Doc, f: (link: string) => string | null): void {
   for (const c of [...d.captions.values()]) {

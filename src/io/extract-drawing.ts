@@ -15,6 +15,8 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
   const out = new Doc();
   out.style = { ...doc.style };
   out.background = doc.background;
+  // (a slide's text styles: shape text with no size of its own is in the body text's size there, in the copy's picture too)
+  out.textStyles = doc.textStyles;
   const { atoms, bonds } = ids;
   let maxId = 0;
   const seen = (id: number) => { if (id > maxId) maxId = id; };

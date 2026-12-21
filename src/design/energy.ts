@@ -4,7 +4,7 @@
 // two routes can be drawn on one diagram. Everything is drawn as ordinary lines, curves and
 // text inside an invisible frame that keeps the numbers; editing the numbers draws it again.
 
-import { Doc, type Arrow, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
+import { Doc, ELEMENT_WITH_H, type Arrow, type Atom, type Bond, type Caption, type Contents, type Entity, type Frame, type Shape } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import type { Rect, Vec } from '../geom';
 import { sweepThrough } from '../objects';
@@ -18,6 +18,8 @@ import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS
 import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
 import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import type { QmAtom } from '../chem/qm-output';
+import { SYMBOLS } from '../chem/elements';
+import { plainText } from '../richtext';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
 import { maxOf, minOf } from '../io/min-max';
@@ -1219,6 +1221,37 @@ const lookOf = (sh: Shape): string => {
   return JSON.stringify(sorted(o));
 };
 
+/** What an atom or bond says of its drawing rather than of how it looks: where it is, its numbers and groups, and what names other atoms or bonds. */
+const NOT_LOOKS = new Set(['id', 'x', 'y', 'a1', 'a2', 'grp', 'grpPath', 'grpName', 'piece', 'ole', 'multi', 'ringOf', 'turnMorph', 'crossing']);
+/** What an atom says of its label as a file wrote it. */
+const LABEL_FIELDS = new Set(['label', 'fileLabel', 'hByRule', 'just', 'fixedDir', 'centred', 'stacked', 'stackedLoose', 'cdxInner', 'labelMarks']);
+
+/** Whether an atom's label only writes out the element and hydrogens it shows without one (a file may write OH for an oxygen left unlabeled). */
+const labelFromFile = (live: Atom, was: Atom): boolean => !was.label && !!live.label && live.z === was.z && ELEMENT_WITH_H.exec(live.label)?.[1] === SYMBOLS[live.z];
+
+/** The fields of an atom's or bond's look, less those that say nothing (no color, a size of 1). */
+function looks(o: Atom | Bond, leave: (k: string) => boolean = () => false): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(structuredClone(o)).filter(([k, v]) => !NOT_LOOKS.has(k) && !leave(k) && v !== undefined && v !== null && v !== false && v !== 0 && v !== '' && !(k === 's' && v === 1)));
+}
+
+const sameLooks = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {
+  const text = (o: Record<string, unknown>) => JSON.stringify(Object.entries(o).sort(([p], [q]) => (p < q ? -1 : 1)));
+  return text(a) === text(b);
+};
+
+/**
+ * A stored atom with everything the diagram's copy of it says of its look (its label, color, size, charge…), or
+ * the stored one itself when that is as it was. It keeps its own place.
+ */
+function atomAsShown(was: Atom, live: Atom): Atom {
+  const own = labelFromFile(live, was);
+  const leave = (k: string) => own && LABEL_FIELDS.has(k);
+  if (sameLooks(looks(was, leave), looks(live, leave))) return was;
+  const kept = Object.fromEntries(Object.entries(was).filter(([k]) => NOT_LOOKS.has(k) || leave(k)));
+  const now = Object.fromEntries(Object.entries(structuredClone(live)).filter(([k, v]) => !NOT_LOOKS.has(k) && !leave(k) && v !== undefined));
+  return { ...now, ...kept } as unknown as Atom;
+}
+
 /**
  * Draw a diagram in a frame of its own, with the plot's top left at `at`, or draw the diagram
  * in frame `id` again with new numbers (what it drew before goes; structures and pictures put
@@ -1230,9 +1263,11 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
   frameRedrawn(doc, old);
   const was = readLabels(doc, old);
   const kept: Pick<Frame, 'atoms' | 'shapes'> = { atoms: [], shapes: [] };
+  // (its texts as they were, those of the species' structures among them)
+  const texts: Caption[] = [];
   if (old?.frame) {
     const f = old.frame;
-    for (const c of f.captions) doc.removeCaption(c);
+    for (const c of f.captions) { const cap = doc.captions.get(c); if (cap) texts.push(cap); doc.removeCaption(c); }
     for (const r of f.arrows) doc.removeArrow(r);
     for (const s of f.shapes) {
       const sh = doc.shapes.get(s);
@@ -1398,20 +1433,27 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const atomGrp = new Map<number, number>();
       const atoms = byAtoms ? atomsAsEdited(doc, c, toDrawn, off, atomGrp) : c.atoms.map((a) => {
         const live = fromDrawn.has(a.id) ? doc.atoms.get(fromDrawn.get(a.id)!) : undefined;
-        if (!live || (live.charge === a.charge && !!live.hideCharge === !!a.hideCharge && live.radical === a.radical && (live.isotope ?? 0) === (a.isotope ?? 0))) return a;
-        changed = true;
-        const { hideCharge: _h, radical: _r, ...was } = a;
-        return { ...was, charge: live.charge, isotope: live.isotope, ...(live.hideCharge ? { hideCharge: true } : {}), ...(live.radical ? { radical: live.radical } : {}) };
+        const now = live ? atomAsShown(a, live) : a;
+        if (now !== a) changed = true;
+        return now;
       });
       let bonds = c.bonds;
-      if (edited) {
+      // (a bond's color, width, dashes or second line changed by hand)
+      const bondsRestyled = () => {
+        const was = new Map<string, Bond>(c.bonds.flatMap((b) => [[`${b.a1},${b.a2}`, b], [`${b.a2},${b.a1}`, b]] as const));
+        return found.some((g) => g.bonds.some((bd) => {
+          const had = was.get(`${toDrawn.get(bd.a1)},${toDrawn.get(bd.a2)}`);
+          return !!had && !sameLooks(looks(had), looks(bd));
+        }));
+      };
+      if (edited || bondsRestyled()) {
         let next = Math.max(0, ...c.bonds.map((b) => b.id)) + 1;
         const hadAt = new Map<string, Bond>();
         for (const b of c.bonds) for (const key of [`${b.a1},${b.a2}`, `${b.a2},${b.a1}`]) if (!hadAt.has(key)) hadAt.set(key, b);
         bonds = found.flatMap((g) => g.bonds).filter((bd) => toDrawn.has(bd.a1) && toDrawn.has(bd.a2)).map((bd) => {
           const a1 = toDrawn.get(bd.a1)!, a2 = toDrawn.get(bd.a2)!;
           const had = hadAt.get(`${a1},${a2}`);
-          const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(bd);
+          const { id: _id, a1: _a1, a2: _a2, crossing: _c, ...rest } = structuredClone(bd);
           return { ...rest, id: had?.id ?? next++, a1, a2 };
         });
         changed = true;
@@ -1480,9 +1522,16 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const now = new Set(atoms.map((a) => a.id));
       const gone = left.filter((sh) => sh.pin!.ref.slice(0, sh.pin!.on === 'atom' ? 1 : 2).every((x) => placedAt.has(x)) || (!!byAtoms && !sh.pin!.ref.every((x) => now.has(x))));
       if (gone.length) changed = true;
+      // (a text of the structure typed over where it is; its looks alone are kept with the diagram's other labels, keepLabels)
+      const captions = c.captions.map((t) => {
+        const live = texts.find((x) => Math.abs(x.x - t.x - off.x) < 0.05 && Math.abs(x.y - t.y - off.y) < 0.05);
+        if (!live || plainText(live.runs) === plainText(t.runs)) return t;
+        changed = true;
+        return { ...t, runs: structuredClone(live.runs) };
+      });
       if (changed) {
         const ownSet = new Set(own);
-        fresh.set(q, { ...c, atoms, bonds, shapes: [...c.shapes.filter((sh) => !ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh))), ...signs] });
+        fresh.set(q, { ...c, atoms, bonds, captions, shapes: [...c.shapes.filter((sh) => !ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh))), ...signs] });
       }
     }
     if (fresh.size) {
@@ -2104,8 +2153,7 @@ function atomsAsEdited(doc: Doc, c: Contents, toDrawn: Map<number, number>, off:
     const live = doc.atoms.get(x);
     if (!live) return [];
     const a = was.get(id);
-    if (a && a.z === live.z && near(a.x + off.x, live.x) && near(a.y + off.y, live.y) && (a.label ?? '') === (live.label ?? '') && (a.charge ?? 0) === (live.charge ?? 0)
-      && !!a.hideCharge === !!live.hideCharge && (a.radical ?? '') === (live.radical ?? '') && (a.isotope ?? 0) === (live.isotope ?? 0)) return [a];
+    if (a && a.z === live.z && near(a.x + off.x, live.x) && near(a.y + off.y, live.y) && atomAsShown(a, live) === a) return [a];
     const { id: _id, turnMorph: _t, grp, ...rest } = structuredClone(live);
     const multi = ids(rest.multi), ringOf = ids(rest.ringOf);
     return [{ ...rest, id, x: live.x - off.x, y: live.y - off.y, ...(multi ? { multi } : {}), ...(ringOf ? { ringOf } : {}), ...(grp !== undefined ? { grp: grpOf(grp) } : {}), ...(a?.turnMorph ? { turnMorph: a.turnMorph } : {}) } as Contents['atoms'][number]];
