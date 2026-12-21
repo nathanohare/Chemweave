@@ -13,7 +13,10 @@ import { createRequire } from 'node:module';
 import { Molecule, Resources } from 'openchemlib';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildModel, putBackIons, searchModel, type Model3d } from '../src/chem/model3d-build';
+import { toMolfile } from '../src/chem/molfile';
 import { gaussianInput, orcaInput, type QmOptions } from '../src/chem/qm-input';
+import { addMolfile } from '../src/io/chem-formats';
+import { Doc } from '../src/model';
 import { SpectrumWindow } from '../src/ui/nmr-spectrum';
 import { molfile3d, Viewer3d } from '../src/ui/viewer3d';
 
@@ -58,6 +61,22 @@ const ETHYL = flat(['C', 'C'], [[1, 2, 1]], ['M  RAD  1   1   2']);
 const smilesOf = (molblock: string): string => {
   const m = RDKit.get_mol(molblock, JSON.stringify({ removeHs: true }));
   try { return m.get_smiles(); } finally { m.delete(); }
+};
+
+/** PtCl2 with two pyridines, and ammonia-borane, each donor's bond drawn dative. */
+const pyridines = (): Doc => {
+  const doc = new Doc(), m = RDKit.get_mol('Cl[Pt](Cl)(<-n1ccccc1)<-n1ccccc1');
+  doc.bulk(() => addMolfile(doc, m.get_molblock(), 200, 200));
+  m.delete();
+  return doc;
+};
+const ammoniaBorane = (): Doc => {
+  const doc = new Doc();
+  doc.bulk(() => {
+    addMolfile(doc, flat(['N', 'B'], [[1, 2, 1]]), 200, 200);
+    for (const b of doc.bonds.values()) doc.updateBond(b.id, { display: 'dative' });
+  });
+  return doc;
 };
 
 /** A platinum atom with a nitrogen's lone pair on it (order 0), the metal first in the bond. */
@@ -133,6 +152,29 @@ describe('1544: a coordination bond in the 3-D molfile', () => {
     expect(mol.match(/^M {2}V30 \d+ 9 [13] 2$/gm)).toHaveLength(2);
     expect(mol).not.toMatch(/^M {2}V30 \d+ 0 \d+ \d+$/m);
     expect(smilesOf(mol)).toMatch(/->|<-/);
+  });
+  it('a ligand drawn with a dative bond stays on its metal or boron', () => {
+    // (hydrogens by hand: two pyridines, 10; ammonia-borane, H3N→BH3, 6)
+    for (const [drawn, coordinated, hydrogens] of [[pyridines, 2, 10], [ammoniaBorane, 1, 6]] as const) {
+      const doc = drawn();
+      expect([...doc.bonds.values()].filter((b) => b.display === 'dative')).toHaveLength(coordinated);
+      const model = buildModel(toMolfile(doc, doc.atoms.keys(), '', { coordination: true }).molblock, 1, 1)!;
+      expect(model.atoms.filter((a) => a.z === 1)).toHaveLength(hydrogens);
+      const nine = [...molfile3d(model, 0).matchAll(/^M {2}V30 \d+ 9 (\d+) (\d+)$/gm)];
+      expect(nine).toHaveLength(coordinated);
+      // (from the nitrogen, at a bond's length rather than apart)
+      for (const [, a, b] of nine) {
+        expect(model.atoms[Number(a) - 1].z).toBe(7);
+        const xyz = model.conformers[0].xyz, at = (k: number, c: number) => xyz[3 * (k - 1) + c];
+        expect(Math.hypot(...[0, 1, 2].map((c) => at(Number(a), c) - at(Number(b), c)))).toBeLessThan(3);
+      }
+    }
+  });
+  it('3-D Model asks for the drawn dative bonds, and the chemistry engine still gets none', () => {
+    const main = readFileSync('src/main.ts', 'utf8'), at = main.indexOf('async function show3dModel()');
+    expect(main.slice(at, at + 700)).toContain("toMolfile(doc, ids, '', { coordination: true })");
+    const doc = ammoniaBorane();
+    expect(toMolfile(doc, doc.atoms.keys(), '').molblock).not.toMatch(/^ {2}[12] {2}[12] {2}9/m);
   });
   it('a structure with none stays V2000', () => {
     expect(molfile3d(buildModel(ETHYL, 1, 1)!, 0).split('\n')[3]).toMatch(/V2000$/);

@@ -112,6 +112,11 @@ export interface MolfileOptions {
    * collections, so a SMILES made from it keeps them as CXSMILES (`files` always writes them).
    */
   enhanced?: boolean;
+  /**
+   * Keep drawn dative bonds as coordination bonds (type 9), as `files` does, in the engine's molfile: for a
+   * 3-D model, whose ligands would otherwise be separate molecules, away from their metal.
+   */
+  coordination?: boolean;
   /** Write each attachment point's kind as its "*" atom's isotope (src/chem/attach-codes.ts), for Hammett's reference position. */
   attachKinds?: boolean;
   /**
@@ -1446,7 +1451,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // engine gets none; a file keeps it as a coordination bond from the donor (a1), and a
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
       if (outsideValence(b)) {
-        if (files && (b.display === 'dative' || b.display === 'hydrogen')) bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 });
+        if ((files && b.display === 'hydrogen') || ((files || opts.coordination) && b.display === 'dative')) bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 });
         // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
         // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
         else if (b.display === 'ionic') ionicLeft++;
