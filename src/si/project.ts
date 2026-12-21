@@ -2536,6 +2536,7 @@ export class SiProject {
     this.checkWritable();
     if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`);
     const doi = str(ref.doi).trim().toLowerCase();
+    // duplicate-ok: what tells two references apart, not every field a reference has (its note and typed text are compared below)
     const details = (r: Json): string => JSON.stringify(['type', 'authors', 'title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'].map((k) => (Array.isArray(r[k]) ? (r[k] as unknown[]) : [r[k]]).map((x) => String(x ?? '').trim())));
     // (a note or a text of one's own that the one there doesn't have makes it another entry)
     const own = (r: Json): boolean => ['note', 'typed'].every((k) => !str(ref[k]).trim() || str(ref[k]).trim() === str(r[k]).trim());
