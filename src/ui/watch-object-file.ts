@@ -61,10 +61,14 @@ export function watchObjectFile(o: {
   let pending = '';
   // (how many looks in a row have found the stamp `pending`)
   let looks = 0;
+  // (one look at a time: on a network share that has stopped answering, looks would pile up)
+  let looking = false;
   const until = Date.now() + WATCH_FOR_MS;
   const stop = () => clearInterval(timer);
   const timer = setInterval(() => {
     if (Date.now() > until || !o.alive()) { stop(); return; }
+    if (looking) return;
+    looking = true;
     void o.stamp().then(async (now) => {
       if (!now || now === seen) { pending = ''; looks = 0; return; }
       // wait for one more look at the same stamp: the program may still be writing
@@ -76,7 +80,7 @@ export function watchObjectFile(o: {
       seen = now;
       pending = '';
       o.changed(bytes);
-    });
+    }).finally(() => { looking = false; });
   }, WATCH_EVERY_MS);
   return stop;
 }

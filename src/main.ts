@@ -425,7 +425,7 @@ import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDr
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
-import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
+import { keepStore, keptWritten, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
@@ -16507,7 +16507,7 @@ const updates = new UpdateUI({
       const lost = (await keepForRestart(ws, keepStore(), restartHooks, made)).filter((n) => !agreed.has(n));
       if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
       closingForUpdate = true;
-      await keeper.end(); await diagnostics.end(); await releaseSiProjects();
+      await keeper.end(); await diagnostics.end(); await keptWritten([library.flush()]); await releaseSiProjects();
     } catch (err) {
       unblockUpdate?.();
       unblockUpdate = null;
@@ -18006,6 +18006,8 @@ if (isTauri()) {
           await flushSettings().catch(() => {});
           await keeper.end();
           await diagnostics.end();
+          // (a version of a file saved just now, or the library, still being written is finished first)
+          await keptWritten([library.flush()]);
           // (each SI project's Word snapshot, if it changed: waited for a while, then the window goes anyway)
           // (none of a project whose changes Don't Save threw away)
           await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});

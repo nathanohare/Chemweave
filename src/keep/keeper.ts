@@ -117,6 +117,10 @@ export class Keeper {
   private checking = false;
   private timer = 0;
   private ended = false;
+  /** Lock files being written now, each giving its path once it is there (null: it isn't this app's). */
+  private lockWrites = new Set<Promise<string | null>>();
+  /** The last thing asked of each lock file: the shell's file work isn't done in the order it is asked for. */
+  private lockTurns = new Map<string, Promise<unknown>>();
 
   constructor(private host: KeeperHost, store: KeepStore = keepStore()) {
     this.recovery = new Recovery(store);
@@ -218,7 +222,9 @@ export class Keeper {
     if (this.ended) return;
     this.ended = true;
     clearInterval(this.timer);
-    await Promise.all([...new Set(this.locks.values())].map((p) => this.removeLock(p, this.recovery.session)));
+    // (a lock still being written, on a slow share, goes too once it is there)
+    const late = (await Promise.all([...this.lockWrites])).filter((p): p is string => p !== null);
+    await Promise.all([...new Set([...this.locks.values(), ...late])].map((p) => this.removeLock(p, this.recovery.session)));
     this.locks.clear();
     await this.recovery.end().catch(() => {});
   }
@@ -689,9 +695,28 @@ export class Keeper {
   }
 
   /** Put this app's lock file beside `path`. False: someone else's is there (it is left as it is). */
-  private async writeLock(path: string): Promise<boolean> {
+  private writeLock(path: string): Promise<boolean> {
+    const lock = lockPath(path);
+    const made = this.lockTurn(lock, () => this.makeLock(lock));
+    const under = made.then((ours) => (ours ? lock : null), () => null);
+    this.lockWrites.add(under);
+    void under.then(() => this.lockWrites.delete(under));
+    return made;
+  }
+
+  /** Work on one lock file at a time, in the order asked: a file closed and opened again keeps its new lock. */
+  private lockTurn<T>(lock: string, f: () => Promise<T>): Promise<T> {
+    const was = this.lockTurns.get(lock);
+    const turn = was ? was.then(f) : f();
+    const done = turn.then(() => {}, () => {});
+    this.lockTurns.set(lock, done);
+    void done.then(() => { if (this.lockTurns.get(lock) === done) this.lockTurns.delete(lock); });
+    return turn;
+  }
+
+  private async makeLock(lock: string): Promise<boolean> {
     try {
-      await invoke('write_lock_file', { path: lockPath(path), contents: lockText(this.me, this.recovery.session) });
+      await invoke('write_lock_file', { path: lock, contents: lockText(this.me, this.recovery.session) });
       return true;
     } catch (e) {
       const held = lockAlreadyHeld(e, this.recovery.session);
@@ -813,11 +838,13 @@ export class Keeper {
    * can't be read here is left to the desktop shell, which reads it again and removes it only when
    * it is that session's.
    */
-  private async removeLock(path: string, session: string): Promise<void> {
-    let owner: string | null | undefined;
-    try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
-    if (owner !== undefined && owner !== session) return;
-    await invoke('remove_lock_file', { path, session }).catch(() => {});
+  private removeLock(path: string, session: string): Promise<void> {
+    return this.lockTurn(path, async () => {
+      let owner: string | null | undefined;
+      try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
+      if (owner !== undefined && owner !== session) return;
+      await invoke('remove_lock_file', { path, session }).catch(() => {});
+    });
   }
 
   private hasLock(path: string): boolean {

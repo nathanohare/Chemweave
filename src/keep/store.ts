@@ -51,8 +51,57 @@ export function putText(store: KeepStore, key: string, text: string): Promise<vo
   return store.put(key, new TextEncoder().encode(text));
 }
 
+/** A store whose changes to one key are made in the order they were asked for. */
+export interface OrderedStore extends KeepStore {
+  /** Everything asked for so far (and what that led to straight away) is done, or has failed. */
+  settled(): Promise<void>;
+}
+
+/** Whether two keys are the same place, or one is a folder the other is in. */
+const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
+
+/**
+ * `store`, with each call waiting for the earlier ones it could cross: a write or a delete waits for
+ * everything asked before it for the same key (or a folder it is in), and a read for the writes.
+ * The desktop app does its file work on several threads, where two calls made one after the other
+ * could otherwise finish the other way round: an older copy over a newer one, or a copy written
+ * again after it was deleted. A call with nothing before it is passed on at once.
+ */
+export function inOrder(store: KeepStore): OrderedStore {
+  interface Under { key: string; changes: boolean; done: Promise<unknown> }
+  const under = new Set<Under>();
+  const before = (key: string, changes: boolean) => [...under].filter((u) => (changes || u.changes) && overlaps(u.key, key)).map((u) => u.done);
+  const run = <T>(key: string, changes: boolean, f: () => Promise<T>): Promise<T> => {
+    const wait = before(key, changes);
+    const answer = wait.length ? Promise.all(wait).then(f) : f();
+    const u: Under = { key, changes, done: answer.then(() => {}, () => {}) };
+    under.add(u);
+    void u.done.then(() => under.delete(u));
+    return answer;
+  };
+  return {
+    put(key, data) {
+      // (a copy that has to wait is of the bytes as they are now)
+      const bytes = before(key, true).length ? data.slice() : data;
+      return run(key, true, () => store.put(key, bytes));
+    },
+    get: (key) => run(key, false, () => store.get(key)),
+    getChecked: (key) => run(key, false, () => getChecked(store, key)),
+    list: (folder) => run(folder, false, () => store.list(folder)),
+    remove: (key) => run(key, true, () => store.remove(key)),
+    where: () => store.where(),
+    async settled() {
+      while (under.size) {
+        await Promise.all([...under].map((u) => u.done));
+        // (whoever was waiting for those may ask for the next step now: a version's list after its copy)
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    },
+  };
+}
+
 /** The desktop app: files in the app's data folder. */
-export const desktopStore: KeepStore = {
+export const desktopStore: OrderedStore = inOrder({
   put: (key, data) => invoke('keep_put', data, { headers: { key } }),
   async get(key) {
     try { return new Uint8Array(await invoke<ArrayBuffer>('keep_get', { key })); } catch { return null; }
@@ -66,7 +115,22 @@ export const desktopStore: KeepStore = {
   list: (folder) => invoke<KeptEntry[]>('keep_list', { key: folder }),
   remove: (key) => invoke('keep_remove', { key }),
   where: () => invoke<string>('keep_folder'),
-};
+});
+
+/** The longest closing the window waits for kept copies still being written. */
+export const KEPT_CLOSE_MS = 10_000;
+
+/**
+ * Before the window closes (or the app restarts): the kept copies still being written are finished,
+ * and `also` with them, but never waiting longer than `ms`. (Each is written whole or not at all, so
+ * one cut off leaves what was kept before it.)
+ */
+export async function keptWritten(also: Promise<unknown>[] = [], ms = KEPT_CLOSE_MS, store: OrderedStore = desktopStore): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((r) => { timer = setTimeout(r, ms); });
+  await Promise.race([Promise.allSettled(also).then(() => store.settled()), late]);
+  clearTimeout(timer);
+}
 
 /** Copies kept in memory (tests, and browsers that block storage). */
 export function memoryStore(clock: () => number = Date.now): KeepStore & { files: Map<string, { data: Uint8Array; modified: number }> } {

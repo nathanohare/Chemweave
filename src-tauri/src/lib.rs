@@ -46,7 +46,7 @@ fn selftest_report(app: tauri::AppHandle, report: String, ok: bool) {
     app.exit(if ok { 0 } else { 1 });
 }
 
-/// Read a file the user chose in an Open dialog. (The four file commands here run off the main
+/// Read a file the user chose in an Open dialog. (The file commands here run off the main
 /// thread, `async`: a big file, a slow or network disk or a sync program holding the file up
 /// would otherwise freeze the whole window until it is done.)
 #[tauri::command(async)]
@@ -65,7 +65,7 @@ fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Res
 }
 
 /// Whether a file is there already (File > Save Workspace, so it doesn't write over one).
-#[tauri::command]
+#[tauri::command(async)]
 fn path_exists(path: String) -> bool {
     // (on Windows a device's name, "aux.cdxml", is "there" in every folder: it is no file, and saving
     // under it fails, so it is not there; an SI project renamed as it was unpacked asks too)
@@ -75,7 +75,7 @@ fn path_exists(path: String) -> bool {
 /// Whether a file is there, as path_exists, but a place that can't be looked at (a network
 /// share gone, a folder it may not read) is an error, not "not there": Library Location copies
 /// a library's PDFs, and must not take one it can't reach for one that was never there.
-#[tauri::command]
+#[tauri::command(async)]
 fn path_found(path: String) -> Result<bool, String> {
     found(std::path::Path::new(&path))
 }
@@ -133,7 +133,7 @@ fn si_read_file(app: tauri::AppHandle, root: String, path: String) -> Result<tau
 /// The size of a file dropped on the page, for a drop zone to judge before it reads it (as it does
 /// a page drop's files), refused as `read_user_file` would refuse it: a folder, a pipe, a device,
 /// or a file too large to read.
-#[tauri::command]
+#[tauri::command(async)]
 fn dropped_file_size(app: tauri::AppHandle, path: String) -> Result<u64, String> {
     ai::guard_key_file(&app, &path)?;
     user_file_size(std::path::Path::new(&path), MAX_READ)

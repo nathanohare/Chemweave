@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+//
+// The desktop app's file commands run on several threads now (coordinators #1485), so the page keeps
+// the order: two writes to one kept copy, a copy then its delete, a lock file made then taken away.
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+/** The shell's answers, held back until a test lets each go, in any order. */
+interface Call { cmd: string; key: string; go: () => void; fail: () => void }
+const calls: Call[] = [];
+const kept = new Map<string, Uint8Array>();
+const locks = new Map<string, string>();
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: () => true,
+  invoke: (cmd: string, a: unknown, o?: { headers: { key: string } }) => {
+    if (cmd === 'who_am_i') return Promise.resolve({ user: 'jdoe', host: 'example-lab' });
+    if (cmd === 'file_held') return Promise.resolve(false);
+    const args = a as { key?: string; path?: string; contents?: string };
+    const key = o?.headers.key ?? args.key ?? args.path ?? '';
+    if (cmd === 'path_found') return Promise.resolve(locks.has(key));
+    if (cmd === 'read_binary_file') return locks.has(key) ? Promise.resolve(new TextEncoder().encode(locks.get(key)).buffer) : Promise.reject(new Error('not found'));
+    const bytes = cmd === 'keep_put' ? (a as Uint8Array) : null;
+    return new Promise((resolve, reject) => {
+      calls.push({ cmd, key, fail: () => reject(new Error('disk full')), go: () => {
+        if (bytes) kept.set(key, bytes.slice());
+        if (cmd === 'keep_remove') for (const k of [...kept.keys()]) if (k === key || k.startsWith(`${key}/`)) kept.delete(k);
+        if (cmd === 'write_lock_file') locks.set(key, args.contents!);
+        if (cmd === 'remove_lock_file') locks.delete(key);
+        if (cmd === 'keep_get') { const b = kept.get(key); if (b) resolve(b.slice().buffer); else reject(`not kept: ${key}`); } else resolve(cmd === 'keep_list' ? [] : undefined);
+      } });
+    });
+  },
+}));
+
+import { desktopStore, keptWritten, putText, getText } from '../src/keep/store';
+import { Keeper } from '../src/keep/keeper';
+import { DEFAULT_KEEP } from '../src/keep/prefs';
+import { memoryStore } from '../src/keep/store';
+import { lockPath } from '../src/keep/shared';
+import type { Tab, Workspace } from '../src/workspace';
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const names = () => calls.map((c) => `${c.cmd} ${c.key}`);
+/** Let every held call go, newest first (the worst order), until none are left. */
+async function letAllGo() {
+  for (await tick(); calls.length; await tick()) calls.pop()!.go();
+}
+
+beforeEach(() => { calls.length = 0; kept.clear(); locks.clear(); });
+afterEach(letAllGo);
+
+describe('kept copies, with the shell working on several threads', () => {
+  it('two writes to one key: the second waits for the first, with the bytes as they were when asked', async () => {
+    const data = new Uint8Array([2]);
+    const a = desktopStore.put('recovery/s/tab-1.cdxml', new Uint8Array([1]));
+    const b = desktopStore.put('recovery/s/tab-1.cdxml', data);
+    data[0] = 9;
+    expect(calls).toHaveLength(1);
+    await letAllGo();
+    await Promise.all([a, b]);
+    expect([...kept.get('recovery/s/tab-1.cdxml')!]).toEqual([2]);
+  });
+
+  it('a copy, then its folder deleted: the copy is not written again after the delete', async () => {
+    const all = [putText(desktopStore, 'recovery/s/tab-1.cdxml', 'x'), putText(desktopStore, 'recovery/s/session.json', '{}'), desktopStore.remove('recovery/s')];
+    await tick();
+    expect(names()).toEqual(['keep_put recovery/s/tab-1.cdxml', 'keep_put recovery/s/session.json']);
+    await letAllGo();
+    await Promise.all(all);
+    expect(kept.size).toBe(0);
+  });
+
+  it('a read sees the write asked for before it; other keys and other reads do not wait', async () => {
+    const put = putText(desktopStore, 'library/library.json', 'new');
+    const got = getText(desktopStore, 'library/library.json');
+    const other = desktopStore.list('library2');
+    const more = desktopStore.list('versions');
+    expect(names()).toEqual(['keep_put library/library.json', 'keep_list library2', 'keep_list versions']);
+    await letAllGo();
+    await Promise.all([put, other, more]);
+    expect(await got).toBe('new');
+  });
+
+  it('a write that fails says so, and the next one still runs', async () => {
+    const a = putText(desktopStore, 'kb/x.json', '1');
+    const failed = expect(a).rejects.toThrow('disk full');
+    const b = putText(desktopStore, 'kb/x.json', '2');
+    calls.pop()!.fail();
+    await failed;
+    await letAllGo();
+    await b;
+    expect(new TextDecoder().decode(kept.get('kb/x.json'))).toBe('2');
+  });
+
+  it('closing waits for the copies being written and what follows them, but not for ever', async () => {
+    // (a version: its file, then the list of versions)
+    void putText(desktopStore, 'versions/a/1.cdxml', 'x').then(() => putText(desktopStore, 'versions/a/index.json', '[]'));
+    let closed = false;
+    const close = keptWritten().then(() => { closed = true; });
+    await tick();
+    expect(closed).toBe(false);
+    calls.pop()!.go();
+    await tick(); await tick();
+    expect(names()).toEqual(['keep_put versions/a/index.json']);
+    expect(closed).toBe(false);
+    await letAllGo();
+    await close;
+    expect([...kept.keys()]).toEqual(['versions/a/1.cdxml', 'versions/a/index.json']);
+    // one that never finishes
+    void putText(desktopStore, 'versions/b/1.cdxml', 'x');
+    await keptWritten([new Promise(() => {})], 20);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe('lock files, with the shell working on several threads', () => {
+  const make = () => {
+    const tab = { id: 1, name: 'a.cdxml', ref: { kind: 'path', path: '/w/a.cdxml' } } as unknown as Tab;
+    const ws = { tabs: [tab], fileTabs: [tab] } as unknown as Workspace;
+    const prefs = { ...DEFAULT_KEEP, lockFiles: true };
+    return { tab, keeper: new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore()) };
+  };
+
+  it('a lock still being written as the app closes is taken away', async () => {
+    const { tab, keeper } = make();
+    const lock = keeper.lockFor(tab, '/w/a.cdxml');
+    await tick();
+    expect(names()).toEqual([`write_lock_file ${lockPath('/w/a.cdxml')}`]);
+    const end = keeper.end();
+    await letAllGo();
+    await Promise.all([lock, end]);
+    expect(locks.size).toBe(0);
+  });
+
+  it('a file closed and opened again straight away keeps its new lock', async () => {
+    const { tab, keeper } = make();
+    const first = keeper.lockFor(tab, '/w/a.cdxml');
+    await letAllGo();
+    await first;
+    const off = keeper.unlockFor(tab, '/w/a.cdxml');
+    const on = keeper.lockFor(tab, '/w/a.cdxml');
+    await letAllGo();
+    await Promise.all([off, on]);
+    expect([...locks.keys()]).toEqual([lockPath('/w/a.cdxml')]);
+  });
+});
