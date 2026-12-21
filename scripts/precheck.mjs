@@ -147,6 +147,11 @@ export function main(argv = process.argv.slice(2)) {
   ];
   const changeDiff = git('diff', `${base}...HEAD`, '--', 'changes/');
   if (addsFixed(changeDiff)) {
+    // (the fix tests run against where the branch left the base: a base fetched but not merged in
+    // would test each fix against older code than the pull request merges into)
+    let inBase = true;
+    try { execFileSync('git', ['merge-base', '--is-ancestor', base, 'HEAD'], { stdio: 'ignore' }); } catch { inBase = false; }
+    if (!inBase) { console.error(`\nThe branch doesn't hold the newest ${base}: merge or rebase it in, so the fix tests run against the code the pull request merges into.`); failed.push('fix tests: base merged in'); }
     const PR_BODY = body ? readFileSync(body, 'utf8') : (process.env.PR_BODY ?? '');
     if (!body && !process.env.PR_BODY) console.log('\n(No --body: the fix-tests check reads no "## Fix tests" section, as for a pull request without one.)');
     failed.push(step('fix tests: plan', 'node', ['scripts/fix-tests.mjs', 'plan', base], { PR_BODY }));

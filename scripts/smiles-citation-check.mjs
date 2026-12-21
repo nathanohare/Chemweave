@@ -134,25 +134,51 @@ export function chemistryValue(line, above = []) {
 }
 
 /** Where the code that works out chemistry values lives: a test's expected value made by calling it is the code checking itself. */
-const CHEM_SOURCE = /^\.\.\/src\/(?:chem\/|kb\/|si\/(?:chem|ms-|nmr)|text\/chemtext|sheet\/isotopes)/;
+const CHEM_SOURCE = /^(?:\.\.\/)+src\/(?:chem\/|kb\/|si\/(?:chem|ms-|nmr)|text\/chemtext|sheet\/isotopes)/;
 
-/** The names a test file imports from the chemistry code (CHEM_SOURCE). */
+/** The names a test file imports from the chemistry code (CHEM_SOURCE); a namespace import `* as c` adds "c.*". */
 export function chemImports(text) {
   const out = new Set();
-  const re = /^import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/gm;
+  const re = /^import\s+(type\s+)?(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\{([^}]*)\}|\*\s*as\s+([A-Za-z_$][\w$]*))?\s*from\s*['"]([^'"]+)['"]/gm;
   let m;
   while ((m = re.exec(text))) {
-    if (!CHEM_SOURCE.test(m[2]) || /^\s*type\b/.test(m[0].slice(6))) continue;
-    for (const part of m[1].split(',')) { const name = part.trim().replace(/^type\s+/, '').split(/\s+as\s+/).pop(); if (name) out.add(name); }
+    if (m[1] || !CHEM_SOURCE.test(m[5])) continue;
+    if (m[2]) out.add(m[2]);
+    if (m[4]) out.add(`${m[4]}.*`);
+    for (const part of (m[3] ?? '').split(',')) { const name = part.trim().replace(/^type\s+/, '').split(/\s+as\s+/).pop(); if (name && !/^type\s/.test(part.trim())) out.add(name); }
   }
   return out;
+}
+
+const STRINGS = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\$]|\\.)*`/g;
+const isChem = (name, names) => names.has(name) || (name.includes('.') && names.has(`${name.split('.')[0]}.*`));
+
+/**
+ * The chemistry function `text` starts by calling on inputs that are all written out (literals, an
+ * object of literals, and calls of the chemistry code on such inputs), past a wrapper that only
+ * reshapes the value ([…], +, Math.round(…), Number(…)); or null.
+ */
+export function writtenOutCall(text, names) {
+  const t = text.replace(/^\s*(?:await\s+)?(?:\[\s*|[+-]\s*|(?:Math\.\w+|Number|String|BigInt)\s*\(\s*)*/, '');
+  const call = /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(/.exec(t);
+  if (!call || !isChem(call[1], names)) return null;
+  // (the call's inputs, up to its closing parenthesis)
+  let depth = 0, end = -1;
+  const start = call[0].length - 1;
+  for (let k = start; k < t.length; k++) { const ch = t[k]; if (ch === '(') depth++; else if (ch === ')' && --depth === 0) { end = k; break; } }
+  const args = t.slice(start + 1, end < 0 ? undefined : end).replace(STRINGS, "''");
+  const bare = args.replace(/\b(?:true|false|null|undefined)\b/g, '')
+    .replace(/[A-Za-z_$][\w$]*\s*:(?!:)/g, '') // (an option's name: { charge: 1 })
+    .replace(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?(?=\s*\()/g, (n) => (isChem(n, names) ? '' : n));
+  return /[A-Za-z_$]/.test(bare.replace(/''/g, '')) ? null : call[1];
 }
 
 /**
  * Whether a line's expected value is made by the chemistry code itself from a fixed input:
  * expect(x).toBe(exactMass('C6H6')) or const expected = writeSmiles(parse('CCO')). Comparing two
- * results of the code (expect(mass(turned)).toBe(mass(drawn))) is a test that it doesn't change, and
- * is not counted; only a call whose inputs are all written out is.
+ * spellings the code reads alike (expect(f('P 2_1/c')).toBe(f('P 21/c'))) is a test that it treats
+ * them the same, and comparing results for inputs that aren't written out (mass(turned), mass(drawn))
+ * a test that it doesn't change; neither is counted.
  */
 export function selfReference(line, names) {
   if (!names.size) return null;
@@ -163,25 +189,14 @@ export function selfReference(line, names) {
   const matcher = /\)\s*(?:\.\s*(?:not|resolves|rejects)\s*)*\.\s*to(?:Be|Equal|StrictEqual|BeCloseTo|Contain|Match)\s*\(/.exec(code);
   const open = /\bexpect\s*\(/.exec(code);
   if (matcher && open) {
-    // (expect(f('P 2_1/c')).toBe(f('P 21/c')): two spellings read alike, a test that the code treats them the same)
-    const given = code.slice(open.index, matcher.index);
-    if ([...given.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].some((m) => names.has(m[1]))) return null;
+    if (writtenOutCall(raw.slice(open.index + open[0].length, matcher.index + 1), names)) return null;
     value = raw.slice(matcher.index + matcher[0].length);
   }
   const decl = /\b(?:const|let)\s+(?:expected|want|wants|expect\w*)\s*(?::[^=]+)?=\s*(.*)$/.exec(code);
   if (!value && decl) value = raw.slice(decl.index + decl[0].length - decl[1].length);
   if (!value) return null;
-  const call = /^\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(/.exec(value);
-  if (!call || !names.has(call[1])) return null;
-  // (the call's inputs, up to its closing parenthesis)
-  let depth = 0, end = -1;
-  const start = value.indexOf('(', call.index);
-  for (let k = start; k < value.length; k++) { const ch = value[k]; if (ch === '(') depth++; else if (ch === ')' && --depth === 0) { end = k; break; } }
-  const args = value.slice(start + 1, end < 0 ? undefined : end).replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\$]|\\.)*`/g, "''");
-  // (inputs written out: literals, and calls of the chemistry code on literals, nothing else)
-  const bare = args.replace(/\b(?:true|false|null|undefined)\b/g, '').replace(/[A-Za-z_$][\w$]*(?=\s*\()/g, (n) => (names.has(n) ? '' : n));
-  if (/[A-Za-z_$]/.test(bare.replace(/''/g, ''))) return null;
-  return `an expected value made by ${call[1]}() itself`;
+  const name = writtenOutCall(value, names);
+  return name ? `an expected value made by ${name}() itself` : null;
 }
 
 /** Whether line `i` (0-based) of `lines` has a source on it or within the eight lines above. */

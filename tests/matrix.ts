@@ -102,15 +102,20 @@ export class CaseFoldingFolder extends MemoryFolder {
   async exists(rel: string) { return super.exists(this.spelled(rel)); }
   async list(rel: string, extensions: readonly string[]) { return super.list(this.spelled(rel), extensions); }
   async entries(rel: string, opts?: { hidden?: boolean }) { return super.entries(this.spelled(rel), opts); }
+  async remove(rel: string) { return super.remove(this.spelled(rel)); }
+  async removeTrash(rel: string) { return super.removeTrash(this.spelled(rel)); }
+  async keepHiddenCopy(from: string, to: string) { return super.keepHiddenCopy(this.spelled(from), this.spelled(to)); }
   async move(from: string, to: string) {
     const f = this.spelled(from), t = this.spelled(to);
-    // (renaming a name to itself in other letters is allowed, as on such a disk)
-    if (f === t) {
-      const dest = to.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-      for (const k of [...this.files.keys()]) if (k === f || k.startsWith(f + '/')) { this.files.set(dest + k.slice(f.length), this.files.get(k)!); this.files.delete(k); }
-      return;
-    }
-    return super.move(f, t);
+    if (f !== t) return super.move(f, t);
+    // renaming a name to itself in other letters, as such a disk allows: the files and the kept
+    // hidden copies take the new spelling, and the project is asked first, as for any move
+    const dest = to.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (dest === f) return;
+    if (this.beforeChange) await this.beforeChange(f);
+    if (!(await this.exists(f))) throw new Error(`${f} is not there (it may have been moved or deleted).`);
+    for (const k of [...this.files.keys()]) if (k === f || k.startsWith(f + '/')) { this.files.set(dest + k.slice(f.length), this.files.get(k)!); this.files.delete(k); }
+    for (const k of [...this.keptHidden]) if (k === f || k.startsWith(f + '/')) { this.keptHidden.delete(k); this.keptHidden.add(dest + k.slice(f.length)); }
   }
 }
 

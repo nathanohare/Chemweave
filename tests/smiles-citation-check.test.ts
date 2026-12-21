@@ -108,6 +108,16 @@ describe('an expected value the chemistry code works out itself', () => {
     expect(selfReference("expect(x).toBe(readCdxml('<a/>'));", names)).toBeNull();
   });
 
+  it('reads imports from a subfolder, a default and a namespace import, and wrapped or optioned calls', () => {
+    const more = chemImports("import { exactMass } from '../../src/chem/mass';\nimport smiles, { readSmiles } from '../src/chem/smiles';\nimport * as nmr from '../src/chem/nmr/shifts';\nimport type { Atom } from '../src/chem/atom';\n");
+    expect([...more].sort()).toEqual(['exactMass', 'nmr.*', 'readSmiles', 'smiles']);
+    expect(selfReference("expect(m).toBe(exactMass('C6H6', { charge: 1 }));", more)).toBe('an expected value made by exactMass() itself');
+    expect(selfReference("expect(m).toBe(Math.round(exactMass('C6H6')));", more)).toBe('an expected value made by exactMass() itself');
+    expect(selfReference("expect(ms).toEqual([exactMass('CO')]);", more)).toBe('an expected value made by exactMass() itself');
+    expect(selfReference("expect(s).toBe(nmr.shiftOf('CCO'));", more)).toBe('an expected value made by nmr.shiftOf() itself');
+    expect(selfReference("expect(exactMass(drawn)).toBe(exactMass('C6H6'));", more)).toBe('an expected value made by exactMass() itself');
+  });
+
   it('counts in problems() and takes a stated source', () => {
     // no source needed: inputs to the check
     const file = `${text}it('x', () => {\n  expect(m).toBe(exactMass('C6H6'));\n  // no source needed: the same function's output for a second input, compared as text\n  expect(n).toBe(exactMass('C6H5'));\n});\n`;

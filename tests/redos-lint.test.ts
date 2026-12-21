@@ -133,9 +133,8 @@ export function parsePattern(src: string, flags = ''): Item[][] {
     let negate = false;
     if (src[i] === '^') { negate = true; i++; }
     let c = none();
-    let first = true;
-    while (i < src.length && (src[i] !== ']' || first)) {
-      first = false;
+    // (in JavaScript a ] right after [ or [^ closes the class: [] takes nothing, [^] anything)
+    while (i < src.length && src[i] !== ']') {
       let lo: CharSet | number;
       if (src[i] === '\\') { i++; const e = escapeSet(true); lo = e === 'assert' || e === 'backref' ? none() : e; }
       else lo = src.charCodeAt(i++);
@@ -218,6 +217,8 @@ function charsOf(it: Item): CharSet {
 }
 
 const unbounded = (it: Item) => it.q.max === Infinity;
+/** A group repeated often enough that the ways to split its text multiply: without bound, or ten times or more ({1,20}). */
+const repeated = (it: Item) => it.q.max >= 10;
 
 /** The characters a sequence can start with. */
 function firstOfSeq(seq: Item[]): CharSet {
@@ -268,15 +269,20 @@ export function backtracks(alts: Item[][]): string | null {
       const it = items[k];
       if (it.kind === 'group') {
         // a repeat inside a repeat that can take the same text: (\w+\s?)+, (\w+\d)+, (a|a)*
-        if (unbounded(it) && !it.look && failsAfter(items, k, tail)) {
+        if (repeated(it) && !it.look && failsAfter(items, k, tail)) {
           if (it.alts.some((a) => ambiguousPass(a, []))) found = 'a repeat inside a repeat that can take the same text';
+          // a pass that ends in a repeat the next pass can start with: (\w+\s+\w+)+, (\d+,\d+)+
+          else if (it.alts.some((a) => { const last = [...a].reverse().find((x) => !canBeEmpty(x) || unbounded(x)); return !!last && last !== a[0] && unbounded(last) && overlaps(firstOfSeq(a), charsOf(last)); })) found = 'a repeat whose passes can split their text in more than one way';
           // two options of plain characters where one can be read as the other, or as the other and the start of another: (a|a)*, (a|aa)+
           const plain = it.alts.filter((a) => a.length > 0 && a.every((x) => x.kind === 'char' && x.q === ONCE)).map((a) => a.map(charsOf));
           for (let x = 0; x < plain.length && !found; x++) {
             for (let y = 0; y < plain.length; y++) {
               const [s, l] = [plain[x], plain[y]];
               if (x === y || s.length > l.length || (s.length === l.length && x > y)) continue;
-              if (s.every((c, n) => overlaps(c, l[n])) && (s.length === l.length || overlaps(l[s.length], s[0]))) { found = 'a repeated choice whose options can take the same text'; break; }
+              if (!s.every((c, n) => overlaps(c, l[n]))) continue;
+              // (the same text, or the shorter and then the start of an option, or the shorter and then another option whole: (a|b|ab)+)
+              const rest = l.slice(s.length);
+              if (!rest.length || plain.some((t) => overlaps(rest[0], t[0]))) { found = 'a repeated choice whose options can take the same text'; break; }
             }
           }
         }
@@ -308,7 +314,8 @@ export function backtrackingPatterns(path: string, code: string): number[] {
       const text = node.getText(sf);
       const end = text.lastIndexOf('/');
       let why: string | null;
-      try { why = backtracks(parsePattern(text.slice(1, end), text.slice(end + 1))); } catch { why = null; }
+      // (a pattern this reader can't read is counted too, so a new one is looked at)
+      try { why = backtracks(parsePattern(text.slice(1, end), text.slice(end + 1))); } catch { why = 'a pattern this check cannot read'; }
       if (why) {
         const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
         const said = /\/\/.*\bredos-ok:/.test(lines[line]) || /\/\/.*\bredos-ok:/.test(lines[line - 1] ?? '');
@@ -366,6 +373,13 @@ describe('regular expressions that can backtrack on a long line say why that is 
     expect(flagged(/((?:\d+)+)\b/)).toBe(true);
     expect(flagged(/A+a+b/i)).toBe(true);
     expect(flagged(/.*.*=/)).toBe(true);
+    // (passes that can split their text, options that join into another, and a repeat bounded at 10 or more)
+    expect(flagged(/^(\w+\s+\w+)+$/)).toBe(true);
+    expect(flagged(/^(?:\d+,\d+)+$/)).toBe(true);
+    expect(flagged(/^(?:a|b|ab)+$/)).toBe(true);
+    expect(flagged(/(?:x+){1,50}y/)).toBe(true);
+    expect(flagged(/^(?:\w+\s*){1,20}$/)).toBe(true);
+    expect(flagged(/[^]+[^]*x/)).toBe(true);
     expect(flagged(/\s*\u00a0+x/)).toBe(true);
     expect(flagged(/^\s*<[\w:]+[^>]*?\sid=/)).toBe(true);
   });
@@ -378,11 +392,15 @@ describe('regular expressions that can backtrack on a long line say why that is 
     expect(flagged(/A+a+b/)).toBe(false);
     expect(flagged(/\n ?-{5,}[^\n]*/g)).toBe(false);
     expect(flagged(/\s*[\r\n]+\s*/g)).toBe(true);
-    expect(flagged(/\s*[\r\n]+\s*/g)).toBe(true);
     expect(flagged(/(a+)+/)).toBe(false);
     expect(flagged(/(?:[^"\\]|\\.)*/)).toBe(false);
     expect(flagged(/<[^>]*>/g)).toBe(false);
     expect(flagged(/(ab|cd)+/)).toBe(false);
+    expect(flagged(/^(?:,\s*\w+)+$/)).toBe(false);
+    expect(flagged(/^(?:\w+\s?){1,3}$/)).toBe(false);
+    expect(flagged(/^(?:ab|cd|abcd)+$/)).toBe(true);
+    expect(flagged(/^(?:ab|cd|ef)+$/)).toBe(false);
+    expect(flagged(/[]x|[^]/)).toBe(false);
     expect(flagged(/[^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*>/)).toBe(false);
     expect(flagged(/^[\w-]+(\.[\w-]+)+$/)).toBe(false);
     expect(flagged(/[.!?]["'”’)]*\s+/)).toBe(false);

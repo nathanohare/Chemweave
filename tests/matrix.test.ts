@@ -58,6 +58,14 @@ describe('heteroatoms, multiple bonds and letter case', () => {
     expect((await f.entries('BUILD')).map((e) => e.name)).toEqual(['new.json', 'undo.json']);
     await f.move('Build/new.json', 'Build/New.json');
     expect([...f.files.keys()].sort()).toEqual(['Build/New.json', 'Build/undo.json']);
+    f.files.set('.lock', new Uint8Array());
+    await f.remove('.LOCK');
+    expect(f.files.has('.lock')).toBe(false);
+    let asked = '';
+    f.beforeChange = async (rel) => { asked = rel; };
+    await f.move('build', 'BUILD');
+    expect(asked).toBe('Build');
+    expect([...f.files.keys()].sort()).toEqual(['BUILD/New.json', 'BUILD/undo.json']);
   });
 });
 

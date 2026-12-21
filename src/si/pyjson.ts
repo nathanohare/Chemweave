@@ -7,6 +7,7 @@
 // ".0" back, also when the value there has been changed since.
 
 import { withoutBom } from '../text/bom';
+
 /** Values read as decimals: the objects and arrays they are in, and their keys ("*" in a list: every number in it). */
 const floats = new WeakMap<object, Set<string>>();
 

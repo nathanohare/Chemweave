@@ -13,11 +13,15 @@ import ts from 'typescript';
 
 const ROOT = join(__dirname, '..');
 
+/** Where the readers are. */
+const SCOPE = ['io', 'sheet', 'si'];
+
 /** Counts from the file with no cap, per file, when the check began. */
 export const KNOWN: Record<string, number> = {
   'src/io/cdx.ts': 1,
   'src/io/cfb.ts': 2,
   'src/io/chem-formats.ts': 2,
+  'src/io/clipboard.ts': 1,
   'src/io/doc-binary.ts': 1,
   'src/io/font-embed.ts': 5,
   'src/io/office-chart.ts': 2,
@@ -27,13 +31,19 @@ export const KNOWN: Record<string, number> = {
   'src/io/pptx-write.ts': 1,
   'src/io/xls.ts': 2,
   'src/io/xlsx-chart.ts': 1,
-  'src/io/xlsx.ts': 2,
+  'src/io/xlsx.ts': 3,
+  'src/sheet/numfmt.ts': 1,
+  'src/sheet/solver.ts': 1,
+  'src/si/ms-reports.ts': 5,
+  'src/si/pyjson.ts': 2,
+  'src/si/si-import-refs.ts': 1,
+  'src/si/si-import.ts': 1,
 };
 
 /** Text that reads a number out of the file. */
 const FROM_FILE = /\.getAttribute(?:NS)?\(|\b(?:attr|val|numVal|intAttr|numAttr|xmlAttr)\(|\bparse(?:Int|Float)\(|\bNumber\(|\.get(?:Uint|Int|Float)(?:8|16|32|64)\(|\bu(?:8|16|32)\(|\bread(?:U?Int|Uint|Float)\w*\(/;
 /** Text that caps a number. */
-const CAPPED = /Math\.min\(|\bclamp\w*\(|\bMAX_\w*|\b\w*LIMIT\w*\b|\b\w*BUDGET\w*\b|\b[A-Z_]*CAP\b|\bbudget\b|\bcap\w*\(/;
+const CAPPED = /Math\.min\(|\bclamp\w*\(|\bMAX_\w*|\b\w*LIMIT\w*\b|\b\w*BUDGET\w*\b|\b[A-Z_]*CAP\b|\bbudget\b|\bcap\(/;
 
 /** The text an expression stands for: identifiers it reads replaced by their declarations' values, a few levels deep. */
 function expand(e: ts.Node, scope: ts.Node, sf: ts.SourceFile, depth = 0): string {
@@ -66,9 +76,46 @@ function countOf(n: ts.Node): ts.Expression | null {
     const len = n.arguments[0].properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === 'length');
     if (len && ts.isPropertyAssignment(len)) return len.initializer;
   }
-  if (ts.isForStatement(n) && n.condition && ts.isBinaryExpression(n.condition)
-    && (n.condition.operatorToken.kind === ts.SyntaxKind.LessThanToken || n.condition.operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken)) return n.condition.right;
+  if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && /^pad(?:Start|End)$/.test(n.expression.name.text) && n.arguments.length >= 1) return n.arguments[0];
+  if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && /^(?:Shared)?ArrayBuffer$/.test(n.expression.text) && n.arguments?.length) return n.arguments[0];
+  // list.length = n
+  if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'length') return n.right;
+  // for (…; i < n; …), for (…; n > i; …), for (let i = n; i > 0; i--), while (i < n), while (n-- > 0)
+  const cond = ts.isForStatement(n) ? n.condition : ts.isWhileStatement(n) ? n.expression : undefined;
+  if (cond && ts.isBinaryExpression(cond)) {
+    const k = cond.operatorToken.kind;
+    if (k === ts.SyntaxKind.LessThanToken || k === ts.SyntaxKind.LessThanEqualsToken) return ts.isWhileStatement(n) && !ts.isIdentifier(cond.left) ? null : cond.right;
+    if (k === ts.SyntaxKind.GreaterThanToken || k === ts.SyntaxKind.GreaterThanEqualsToken) {
+      if (!ts.isNumericLiteral(cond.right)) return cond.left;
+      // counting down to a number: the count is where it starts
+      if (ts.isPostfixUnaryExpression(cond.left)) return cond.left.operand;
+      if (ts.isForStatement(n) && n.initializer && ts.isVariableDeclarationList(n.initializer)) return n.initializer.declarations[0]?.initializer ?? null;
+    }
+  }
   return null;
+}
+
+/**
+ * Whether a count reads a number from the file that nothing caps. Each part of it is looked at on
+ * its own: a call that reads from the file, or a name whose value does (followed to its
+ * declarations), with no cap in that part's own text, so a Math.min on another part doesn't hide
+ * it; a list's .length is bounded by what was read and doesn't count.
+ */
+function fromFileUncapped(count: ts.Expression, scope: ts.Node, sf: ts.SourceFile): boolean {
+  if (CAPPED.test(count.getText(sf))) return false;
+  let found = false;
+  const look = (n: ts.Node): void => {
+    if (found) return;
+    if (ts.isPropertyAccessExpression(n) && n.name.text === 'length') return;
+    if (ts.isCallExpression(n) && FROM_FILE.test(n.getText(sf))) { found = true; return; }
+    if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
+      const text = expand(n, scope, sf);
+      if (FROM_FILE.test(text) && !CAPPED.test(text)) { found = true; return; }
+    }
+    ts.forEachChild(n, look);
+  };
+  look(count);
+  return found;
 }
 
 /** The places in `code` that make as many things as a number from the file asks, with no cap and no stated budget, as line numbers. */
@@ -79,13 +126,10 @@ export function uncappedCounts(path: string, code: string): number[] {
   const out: number[] = [];
   const visit = (node: ts.Node): void => {
     const count = countOf(node);
-    if (count && !ts.isNumericLiteral(count)) {
-      const text = expand(count, scopeOf(node), sf);
-      if (FROM_FILE.test(text) && !CAPPED.test(text) && !/\.length\b/.test(count.getText(sf))) {
-        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
-        const said = /\/\/.*\bbudget:/.test(lines[line]) || /\/\/.*\bbudget:/.test(lines[line - 1] ?? '');
-        if (!said) out.push(line + 1);
-      }
+    if (count && !ts.isNumericLiteral(count) && fromFileUncapped(count, scopeOf(node), sf)) {
+      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+      const said = /\/\/.*\bbudget:/.test(lines[line]) || /\/\/.*\bbudget:/.test(lines[line - 1] ?? '');
+      if (!said) out.push(line + 1);
     }
     ts.forEachChild(node, visit);
   };
@@ -105,7 +149,8 @@ function walk(dir: string, out: string[] = []): string[] {
 describe('readers cap what a number in the file can make', () => {
   it('no reader gains an uncapped count, and the known list only shrinks', () => {
     const found: Record<string, number[]> = {};
-    for (const p of walk(join(ROOT, 'src', 'io'))) {
+    // (the file readers: src/io, and the spreadsheet's and SI project's own readers)
+    for (const p of SCOPE.flatMap((d) => walk(join(ROOT, 'src', d)))) {
       const path = relative(ROOT, p).replace(/\\/g, '/');
       const lines = uncappedCounts(path, readFileSync(p, 'utf8'));
       if (lines.length) found[path] = lines;
@@ -132,7 +177,14 @@ describe('readers cap what a number in the file can make', () => {
       'function f(xs: string[]) { for (let i = 0; i < xs.length; i++) g(xs[i]); }',
       'function g(w: number) { return new Float32Array(w * 4); }',
       'function h(el: Element) { const n = Number(el.getAttribute("n")); return new Uint8Array(n); }',
+      'function i(el: Element, rows: string[]) { const n = Number(el.getAttribute("n")); return new Array(n * rows.length); }',
+      'function j(el: Element) { const n = Number(el.getAttribute("n")), m = Math.min(Number(el.getAttribute("m")), MAX_COLS); return new Array(n * m); }',
+      'function k(v: DataView) { let n = v.getUint16(0); const out = []; while (n-- > 0) out.push(0); return out; }',
+      'function l(v: DataView) { const out = []; for (let i = v.getUint32(0); i > 0; i--) out.push(i); return out; }',
+      'function m(el: Element) { return "".padEnd(Number(el.getAttribute("w"))); }',
+      'function o(v: DataView, xs: number[]) { xs.length = v.getUint32(4); return new ArrayBuffer(v.getUint32(0)); }',
+      'function p(el: Element, rows: string[]) { return new Array(rows.length * 2); }',
     ].join('\n');
-    expect(uncappedCounts('a.ts', code)).toEqual([1, 2, 3, 8]);
+    expect(uncappedCounts('a.ts', code)).toEqual([1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 14]);
   });
 });

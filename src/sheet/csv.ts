@@ -3,6 +3,7 @@
 // is put in double quotes, with its quotes doubled.
 
 import { withoutBom } from '../text/bom';
+
 /** Split text into rows of fields. `sep` 'auto' looks at the first lines to choose tab, comma or semicolon. */
 export function parseDelimited(text: string, sep: ',' | '\t' | ';' | 'auto' = 'auto'): string[][] {
   text = withoutBom(text);

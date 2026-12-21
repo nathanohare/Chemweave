@@ -26,6 +26,14 @@ describe('the duplicate-code check', () => {
     expect(out).toEqual([expect.stringMatching(/^src\/b\.ts:2: clipRect is \d+% the same as cropBox at src\/a\.ts:2/)]);
   });
 
+  it('finds a copy with a guard left out, and two new copies of each other (naming the later)', () => {
+    const old = pieces('src/a.ts', helper('cropBox'));
+    const unguarded = pieces('src/b.ts', helper('clipRect', 'true'));
+    expect(problems([old, unguarded], new Map([['src/b.ts', all(9)]]))).toEqual([expect.stringMatching(/^src\/b\.ts:2: clipRect is \d+% the same as cropBox/)]);
+    const both = problems([pieces('src/a.ts', helper('cropBox')), pieces('src/b.ts', helper('clipRect'))], new Map([['src/a.ts', all(9)], ['src/b.ts', all(9)]]));
+    expect(both).toEqual([expect.stringMatching(/^src\/b\.ts:2: clipRect is \d+% the same as cropBox at src\/a\.ts:2/)]);
+  });
+
   it('leaves a copy said to be meant, and code that was there before', () => {
     const old = pieces('src/a.ts', helper('cropBox'));
     const meant = pieces('src/b.ts', `// duplicate-ok: the PDF reader's own, which must not change with the canvas one${helper('clipRect')}`);
@@ -35,9 +43,13 @@ describe('the duplicate-code check', () => {
   });
 
   it('finds a new word list that repeats most of one already there', () => {
-    const old = pieces('src/a.ts', "export const REF = ['References', 'Bibliography', 'Literature Cited', 'Notes and References', 'Works Cited'];");
-    const copy = pieces('src/b.ts', "const HEADS = ['References', 'Bibliography', 'Works Cited', 'Literature Cited', 'Sources'];");
-    expect(problems([old, copy], new Map([['src/b.ts', all(1)]]))).toEqual([expect.stringContaining('src/b.ts:1: a list of 5 words, 4 of them already in the list at src/a.ts:1')]);
+    const old = pieces('src/a.ts', "export const REF = ['References', 'Bibliography', 'Literature Cited', 'Notes and References', 'Works Cited', 'Notes', 'Sources', 'Citations', 'Endnotes', 'Footnotes'];");
+    const copy = pieces('src/b.ts', "const HEADS = ['References', 'Bibliography', 'Works Cited', 'Literature Cited', 'Sources', 'Notes', 'Citations', 'Endnotes', 'Further Reading'];");
+    expect(problems([old, copy], new Map([['src/b.ts', all(1)]]))).toEqual([expect.stringContaining('src/b.ts:1: a list of 9 words, 8 of them already in the list at src/a.ts:1')]);
+    // (a short list of common words, such as sides or element symbols, is not a copy)
+    const sides = pieces('src/c.ts', "const S = ['top', 'bottom', 'left', 'right', 'between'];");
+    const sides2 = pieces('src/d.ts', "const T = ['top', 'bottom', 'left', 'right', 'center'];");
+    expect(problems([sides, sides2], new Map([['src/d.ts', all(1)]]))).toEqual([]);
   });
 
   it('takes a piece as new when most of its lines were added', () => {

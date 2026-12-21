@@ -286,6 +286,7 @@ describe('wording of an entry', () => {
     expect(wordingProblems('Slides: the pen keeps its color. the eraser too.', 'Fixed')).toEqual(['start each sentence with a capital letter ("the")']);
     expect(wordingProblems('Slides: opening a slide with many shapes is much faster.', 'Fixed')).toEqual(['a speed-up on its own is "Changed:", not "Fixed:"']);
     expect(wordingProblems('Files: a null reference list opens.', 'Fixed')).toEqual(['"null" is a word from the code; say what people see']);
+    expect(wordingProblems('the duplicate check sees async calls.', 'Under the hood')).toEqual([]);
     expect(wordingProblems('Canvas: the energy arrow keeps its label.', 'Fixed')).toEqual(['call it "Energy Axis", as the app does']);
     expect(wordingProblems('Settings: the sidebar keeps its accent.', 'Changed')).toEqual(['call it "Side Panel", as the app does']);
   });
@@ -299,6 +300,7 @@ describe('wording of an entry', () => {
       'Canvas: a stereocenter with an undefined group gets no R/S label.',
       'Files: very large Chem4Word structures no longer fail, and open much faster.',
       'Slides: the slide show is now much faster.',
+      'Files: 1.0 equiv. of base and approx. five drops are read as amounts.',
     ]) expect(wordingProblems(ok, ok.endsWith('faster.') && !ok.includes('no longer') ? 'Changed' : 'Fixed'), ok).toEqual([]);
   });
 });

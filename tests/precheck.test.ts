@@ -48,6 +48,11 @@ describe('frozen prints are only ever added to', () => {
     expect(lostFrozen(before, before.replace("'1.abc'", "'1.xyz'"))).toEqual(['1.abc']);
     expect(lostFrozen(before, before.replace("'2.def', ", ''))).toEqual(['2.def']);
   });
+  it('reads a value that holds brackets of its own', () => {
+    const sig = `frozen: ['["bullet",1,18,false,"•","","ctr"]'],`;
+    expect(lostFrozen(sig, sig)).toEqual([]);
+    expect(lostFrozen(sig, sig.replace('18', '20'))).toEqual(['["bullet",1,18,false,"•","","ctr"]']);
+  });
   it('reads a value written over more than one line', () => {
     expect(lostFrozen("frozen: [\n  'x1',\n  'x2',\n]", "frozen: ['x1']")).toEqual(['x2']);
   });

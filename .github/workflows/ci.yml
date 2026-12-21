@@ -123,7 +123,8 @@ jobs:
       - run: npm run typecheck:tests
       # no function or word list the pull request adds under src/ copies one already there
       # (scripts/duplicate-check.mjs; `// duplicate-ok: <why>` where the copy is meant)
-      - if: github.event_name == 'pull_request'
+      # (not on the staging-to-main pull request: each piece was checked when it came into staging)
+      - if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
         run: node scripts/duplicate-check.mjs HEAD^1
       - run: npx vite build
       # the built scripts must be readable by the oldest engine the app runs on (docs/developers.md)

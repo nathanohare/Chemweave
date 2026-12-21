@@ -6,9 +6,12 @@
 // lists a branch adds under src/ and fails when one closely matches one already in src/:
 //   - a function (or method, or arrow function) of at least MIN_TOKENS tokens whose token shingles
 //     (names and literals made alike, so a renamed copy still matches) overlap another's by
-//     SAME_CODE or more;
+//     SAME_CODE or more of both together, or lie SAME_PART or more inside it when the two are near
+//     in size (a copy with a guard left out, or one added);
 //   - a list of at least MIN_WORDS string literals (an array, or a Set made from one) that shares
-//     SAME_WORDS or more of its strings, and at least MIN_SHARED of them, with another list.
+//     at least MIN_SHARED of its strings with another list, and SAME_WORDS or more of the two
+//     lists' strings together.
+// Two new pieces that copy each other count too (the later one is named).
 // Use or extend the one that is there. Where the copy is meant (a reader for another format that
 // must not change with the first), say so on the line or the line above: `// duplicate-ok: <why>`.
 //   node scripts/duplicate-check.mjs [<base>]      (base: origin/staging; run by npm run precheck)
@@ -23,9 +26,11 @@ import { addedLines } from './smiles-citation-check.mjs';
 export const MIN_TOKENS = 60;
 export const SHINGLE = 12;
 export const SAME_CODE = 0.8;
+export const SAME_PART = 0.9;
+export const NEAR_SIZE = 0.7;
 export const MIN_WORDS = 5;
 export const SAME_WORDS = 0.6;
-export const MIN_SHARED = 4;
+export const MIN_SHARED = 8;
 const OK = /\/\/\s*duplicate-ok:\s*\S/;
 
 /** A function's body as tokens: names, strings and numbers made alike, keywords and punctuation kept. */
@@ -104,6 +109,8 @@ export function problems(all, addedByFile) {
   // (an index from shingle to the functions that have it, so each new one is compared only with those that share something)
   const index = new Map();
   fns.forEach((f, i) => { for (const s of f.sh) { let a = index.get(s); if (!a) index.set(s, (a = [])); a.push(i); } });
+  // (a function and one inside it are not copies of each other)
+  const nested = (a, b) => a.path === b.path && ((a.line <= b.line && a.end >= b.end) || (b.line <= a.line && b.end >= a.end));
   fns.forEach((f, i) => {
     if (f.ok || !newOf(f)) return;
     const shared = new Map();
@@ -111,23 +118,26 @@ export function problems(all, addedByFile) {
     let best = null;
     for (const [j, n] of shared) {
       const g = fns[j];
-      if (newOf(g)) continue;
+      // (two new pieces: only the later one is named, once)
+      if ((newOf(g) && j > i) || nested(f, g)) continue;
       const jac = n / (f.sh.size + g.sh.size - n);
-      if (jac >= SAME_CODE && (!best || jac > best.jac)) best = { g, jac };
+      const small = Math.min(f.sh.size, g.sh.size), part = n / small;
+      const score = jac >= SAME_CODE ? jac : part >= SAME_PART && small / Math.max(f.sh.size, g.sh.size) >= NEAR_SIZE ? part : 0;
+      if (score && (!best || score > best.score)) best = { g, score };
     }
-    if (best) out.push(`${f.path}:${f.line}: ${f.name} is ${Math.round(best.jac * 100)}% the same as ${best.g.name} at ${best.g.path}:${best.g.line}: use or extend that one (or say why not: // duplicate-ok: <why>)`);
+    if (best) out.push(`${f.path}:${f.line}: ${f.name} is ${Math.round(best.score * 100)}% the same as ${best.g.name} at ${best.g.path}:${best.g.line}: use or extend that one (or say why not: // duplicate-ok: <why>)`);
   });
-  for (const l of lists) {
-    if (l.ok || !newOf(l)) continue;
+  lists.forEach((l, i) => {
+    if (l.ok || !newOf(l)) return;
     let best = null;
-    for (const m of lists) {
-      if (m === l || newOf(m)) continue;
+    lists.forEach((m, j) => {
+      if (m === l || (newOf(m) && j > i)) return;
       let n = 0;
       for (const w of l.words) if (m.words.has(w)) n++;
-      if (n >= MIN_SHARED && n / l.words.size >= SAME_WORDS && (!best || n > best.n)) best = { m, n };
-    }
+      if (n >= MIN_SHARED && n / (l.words.size + m.words.size - n) >= SAME_WORDS && (!best || n > best.n)) best = { m, n };
+    });
     if (best) out.push(`${l.path}:${l.line}: a list of ${l.words.size} words, ${best.n} of them already in the list at ${best.m.path}:${best.m.line}: use or extend that one (or say why not: // duplicate-ok: <why>)`);
-  }
+  });
   return out;
 }
 
