@@ -12,7 +12,6 @@ import { readDocx } from '../src/io/docx-read';
 import { readOffice } from '../src/cli/office';
 import { chemdrawObject, OLE_REL } from '../src/io/ole-object';
 import { cdxmlToCdx } from '../src/io/cdx';
-import { ObjectNotes, readChemdrawObject } from '../src/io/chemdraw-object';
 import { chemdrawObjectDrawing, pastedElementListNote } from '../src/io/clipboard';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { deckOfObjects, PNG } from './powerpoint-deck';
@@ -63,26 +62,31 @@ describe('notes about ChemDraw objects in a PowerPoint deck', () => {
 });
 
 describe('notes about ChemDraw objects in a Word document', () => {
-  it('are said on opening where the objects are made drawings, added up over the document', async () => {
-    const { doc, warnings } = await readDocx(docxOf([object(LIST), object(LIST), object(LOST), object(REF)]), {
-      convertChemDraw: true, chemdraw: (cdx, _s, notes) => readChemdrawObject(cdx, notes).doc.contents(), drawingSize: () => ({ w: 60, h: 30 }),
-    });
-    expect(Object.values(doc.objects).filter((o) => o.kind === 'drawing')).toHaveLength(4);
+  // (the command line makes them drawings on opening, as the app does when one is opened to be changed)
+  const read = async (objects: Uint8Array[]) => {
+    const warnings: string[] = [];
+    const got = await readOffice('a.docx', docxOf(objects), 'a', warnings);
+    return { got, warnings };
+  };
+  const cdx = (cdxml: string) => chemdrawObject(cdxmlToCdx(cdxml), PROG);
+
+  it('are said when the objects become structures, added up over the document', async () => {
+    const { got, warnings } = await read([cdx(LIST), cdx(LIST), cdx(LOST), cdx(LOST)]);
+    expect(got.filter((d) => d?.doc.atoms.size === 2)).toHaveLength(4);
     expect(warnings.some((w) => w.startsWith('2 element lists in the ChemDraw objects are'))).toBe(true);
-    expect(warnings.some((w) => w.includes('“Xq”'))).toBe(true);
+    expect(warnings.filter((w) => w.includes('“Xq”'))).toHaveLength(1);
+  });
+
+  it('reads an object that holds CDXML text, not CDX, with what isn\'t shown yet said', async () => {
+    const { got, warnings } = await read([object(REF)]);
+    expect(got.map((d) => d?.doc.atoms.size)).toEqual([2]);
     expect(warnings).toContain('Not shown yet from the ChemDraw objects: 1 cross-reference.');
   });
 
   it('are not said for an object that stays Word\'s picture', async () => {
-    const { warnings } = await readDocx(docxOf([object(LIST)]), { convertChemDraw: true, chemdraw: (cdx, _s, notes) => { readChemdrawObject(cdx, notes); return null; } });
+    const { readChemdrawObject } = await import('../src/io/chemdraw-object');
+    const { warnings } = await readDocx(docxOf([object(LIST)]), { convertChemDraw: true, chemdraw: (data, _s, notes) => { readChemdrawObject(data, notes); return null; } });
     expect(warnings.some((w) => /element list/i.test(w))).toBe(false);
-  });
-
-  it('are given by the command line, which reads an object holding CDXML text as well as CDX', async () => {
-    const warnings: string[] = [];
-    const got = await readOffice('a.docx', docxOf([object(LOST), chemdrawObject(cdxmlToCdx(LOST), PROG)]), 'a', warnings);
-    expect(got.filter((d) => d?.doc.atoms.size === 2)).toHaveLength(2);
-    expect(warnings.filter((w) => w.includes('“Xq”'))).toHaveLength(1);
   });
 });
 
@@ -96,7 +100,8 @@ describe('notes about a ChemDraw object pasted from an Office program', () => {
 });
 
 describe('notes added up over objects', () => {
-  it('say nothing for none, and are not changed by a kind named like an object\'s own key', () => {
+  it('say nothing for none, and are not changed by a kind named like an object\'s own key', async () => {
+    const { ObjectNotes } = await import('../src/io/chemdraw-object');
     const n = new ObjectNotes();
     expect(n.texts()).toEqual([]);
     n.add({ skipped: { constructor: 1, __proto__: 2 } as never });
