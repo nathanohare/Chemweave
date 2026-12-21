@@ -1996,6 +1996,7 @@ function mergeCells(rows: TableCell[][], defs: (CellDef | undefined)[][], spans:
     for (let c = 0; c < row.length; c++) {
       if (!spans[r][c] || defs[r][c]?.across !== 'first') continue;
       let to = c + spans[r][c];
+      // bounded: each cell taken in stands over one column at least, so `to` grows to the row's end
       while (to < row.length && spans[r][to] && defs[r][to]?.across === 'more') { const s = spans[r][to]; spans[r][to] = 0; to += s; }
       spans[r][c] = to - c;
     }
