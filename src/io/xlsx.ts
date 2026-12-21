@@ -22,7 +22,7 @@ import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
-import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
@@ -1503,7 +1503,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       pivotCaches.push(`<pivotCache cacheId="${pivotNo}" r:id="${pkg.relate('xl/workbook.xml', PIVOT_REL.cache, `pivotCache/pivotCacheDefinition${pivotNo}.xml`)}"/>`);
     }
     const tableParts = tableIds.length ? `<tableParts count="${tableIds.length}">${tableIds.map((id) => `<tablePart r:id="${id}"/>`).join('')}</tableParts>` : '';
-    const merges = s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}"/>`).join('')}</mergeCells>` : '';
+    // (never one that reaches into a table: Excel says such a file is damaged, and its repair takes the table out)
+    const freeMerges = mergesOffTables(s.merges, s.tables);
+    const merges = freeMerges.length ? `<mergeCells count="${freeMerges.length}">${freeMerges.map((m) => `<mergeCell ref="${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}"/>`).join('')}</mergeCells>` : '';
     // charts: Excel's own chart parts, anchored at their corner cell
     for (const ch of s.charts) {
       chartNo++;
@@ -2735,7 +2737,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // (Excel's, with our substructure tests on the columns Excel still has them on)
         if (pick) filters.push({ s, f: ours && tf ? tf : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
-      if (tables.length) s.setTables(tables);
+      if (tables.length) {
+        s.setTables(tables);
+        // merged cells in a table, as files saved here before could have: the table is kept, its cells unmerged
+        const free = mergesOffTables(s.merges, tables);
+        if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
+      }
       // data tables and PivotTables: our own copy where it says the same as Excel's
       if (dataTables.length) {
         const saved = new Map<string, DataTable>();

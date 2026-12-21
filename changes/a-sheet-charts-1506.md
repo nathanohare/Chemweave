@@ -4,3 +4,4 @@ Fixed: Charts: long category labels and long legend entries are cut short with â
 Fixed: Charts: data labels of negative columns and bars are now past the end of the bar, not on it, also with the axis in reverse order; an automatic axis leaves room for them.
 Fixed: Charts: a treemap's totals are written only in boxes they fit, instead of over the next box.
 Fixed: Spreadsheet: a chart series renamed in Excel shows its new name when the .xlsx is opened here again.
+Fixed: Spreadsheet: a table made over merged cells is no longer saved as a file Excel reports as damaged: Format as Table unmerges the cells in it, Merge and Center is refused in a table, and a file that already has both opens with its table kept and those cells unmerged.

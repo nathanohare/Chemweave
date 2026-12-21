@@ -238,3 +238,95 @@ describe('1506 ▸ a series renamed in Excel', () => {
     expect([back.kind, back.series[0].name]).toEqual(['treemap', 'New']);
   });
 });
+
+describe('1527 ▸ tables and merged cells', () => {
+  vi.setConfig({ testTimeout: 60000 });
+  beforeEach(() => { stubBrowser(); asked.answer = null; });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  // the commands that menus and keys reach, which the classes keep to themselves
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const priv = (m: unknown): any => m;
+  const ROWS = [['Run', 'Yield', 'Note'], ['a', '40', 'x'], ['b', '65', ''], ['c', '92', 'z']];
+  const sheetXml = async (wb: Workbook) => strFromU8((await saved(wb))['xl/worksheets/sheet1.xml']);
+
+  it('Format as Table unmerges the cells in it, in the same step, and leaves the others merged', async () => {
+    for (const header of ['true', 'false']) {
+      const { mode, wb, flashes } = rig();
+      const s = wb.sheet;
+      wb.edit('Type', () => { put(s, ROWS); s.merge(R(2, 1, 2, 2)); s.merge(R(8, 0, 8, 1)); });
+      asked.answer = { range: 'A1:C4', header };
+      mode.view.selectCell(1, 0);
+      await priv(mode).formatting.formatAsTable('TableStyleMedium2');
+      expect(s.tables).toHaveLength(1);
+      const down = header === 'true' ? 0 : 1;
+      expect(s.merges).toEqual([R(8 + down, 0, 8 + down, 1)]);
+      expect(flashes.at(-1)).toMatch(/unmerged/);
+      expect(await sheetXml(wb)).toContain('<mergeCells count="1">');
+      wb.undo();
+      expect([s.tables.length, s.merges.length]).toEqual([0, 2]);
+      wb.redo();
+      expect([s.tables.length, s.merges.length]).toEqual([1, 1]);
+    }
+  });
+  it('Merge and Center is refused where it touches a table, and works beside it', () => {
+    const { mode, wb, flashes } = rig();
+    const s = wb.sheet;
+    wb.edit('Table', () => { put(s, ROWS); s.setTables([newTable(R(0, 0, 3, 2), [])]); });
+    const merge = (r1: number, c1: number, r2: number, c2: number) => { mode.view.select(R(r1, c1, r2, c2)); priv(mode).mergeCells(); };
+    merge(3, 1, 4, 1);
+    expect(s.merges).toEqual([]);
+    expect(s.value(3, 1)).toBe(92);
+    expect(flashes.at(-1)).toMatch(/table can't be merged/);
+    merge(4, 0, 4, 1);
+    expect(s.merges).toEqual([R(4, 0, 4, 1)]);
+  });
+  it('a table that grows by a data column moves merged cells beside it along', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheet;
+    wb.edit('Table', () => {
+      s.setInput(0, 0, 'Name');
+      for (const r of [1, 2]) s.setCompound(r, 0, { cid: 702, name: 'Ethanol', fields: { Name: 'Ethanol', Formula: 'C2H6O' } });
+      s.setTables([newTable(R(0, 0, 2, 0), [])]);
+      s.merge(R(1, 1, 2, 2));
+    });
+    mode.view.selectCell(1, 0);
+    priv(mode).compounds.insertData('Formula');
+    expect(s.tables[0].range).toEqual(R(0, 0, 2, 1));
+    expect(s.merges).toEqual([R(1, 2, 2, 3)]);
+  });
+  it('query results are refused over merged cells, and put-in or deleted rows never bring the two together', () => {
+    const wb = new Workbook(), s = wb.sheet;
+    s.merge(R(5, 0, 6, 1));
+    expect(loadProblem(s, R(0, 0, 5, 1), null)).toMatch(/merged cells/);
+    writeResult(s, { row: 0, col: 0 }, { cols: ['Run', 'Yield'], types: ['text', 'whole'], rows: [['a', 1], ['b', 2]] }, null, { id: 1, name: 'Q', source: { kind: 'text', file: 'q.csv', delimiter: 'auto' }, steps: [], table: null } as Query);
+    const apart = () => { const t = s.tables[0].range; return s.merges.every((m) => m.r1 > t.r2 || m.r2 < t.r1); };
+    s.deleteRows(2, 4); expect(apart()).toBe(true);
+    s.insertRows(1, 3); expect(apart()).toBe(true);
+    s.deleteRows(1, 4); expect(apart()).toBe(true);
+  });
+  it('a workbook with both is saved with the table and without the merged cells in it', async () => {
+    const wb = new Workbook(), s = wb.sheet;
+    put(s, ROWS);
+    s.setMerges([R(2, 1, 2, 2), R(8, 0, 8, 1)]);
+    s.setTables([newTable(R(0, 0, 3, 2), [])]);
+    const x = await sheetXml(wb);
+    expect(x).toContain('<mergeCells count="1"><mergeCell ref="A9:B9"/></mergeCells>');
+    expect(x).toContain('<tablePart ');
+  });
+  it('a file with both, as saved here before, opens with the table, says so, and saves clean', async () => {
+    const wb = new Workbook(), s = wb.sheet;
+    put(s, ROWS);
+    s.setMerges([R(8, 0, 8, 1)]);
+    s.setTables([newTable(R(0, 0, 3, 2), [])]);
+    const f = await saved(wb);
+    const clean = await reopen(f);
+    expect(clean.warnings.join(' ')).not.toMatch(/merged/);
+    expect(clean.book.sheet.merges).toEqual([R(8, 0, 8, 1)]);
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace('<mergeCells count="1">', '<mergeCells count="4"><mergeCell ref="B3:C3"/><mergeCell ref="nonsense"/><mergeCell/>'));
+    const got = await reopen(f);
+    expect(got.book.sheet.tables).toHaveLength(1);
+    expect(got.book.sheet.merges).toEqual([R(8, 0, 8, 1)]);
+    expect(got.warnings.join(' ')).toMatch(/merged cells in tables/);
+    expect(await sheetXml(got.book)).not.toContain('B3:C3');
+  });
+});

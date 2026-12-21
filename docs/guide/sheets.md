@@ -135,7 +135,7 @@ Select some numbers and open **Home** tab ▸ **Conditional Formatting**. Choose
 
 ### Table styles
 
-Click in your data and choose **Home** tab ▸ **Format as Table** (or **Insert** tab ▸ **Table**). The **Table Design** tab then offers the table's name, **Header Row**, **Totals Row**, **Banded Rows**, first and last column, banded columns, the **Table Style**, its colors, and **Convert to Range** to make it plain cells again.
+Click in your data and choose **Home** tab ▸ **Format as Table** (or **Insert** tab ▸ **Table**). The **Table Design** tab then offers the table's name, **Header Row**, **Totals Row**, **Banded Rows**, first and last column, banded columns, the **Table Style**, its colors, and **Convert to Range** to make it plain cells again. A table can't have merged cells, as in Excel: making one unmerges the cells in it, and **Merge** is refused inside one.
 
 ### Sparklines
 
