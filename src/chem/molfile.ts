@@ -28,6 +28,12 @@ export interface MolExport {
   molblock: string;
   /** Molfile atom index (0-based) → drawn atom id, or −1 for atoms expanded from a label. */
   map: number[];
+  /**
+   * Drawn bond id → the molfile atoms (0-based) its ends were written on, a1's and then a2's: for a
+   * bond to a label, the label's atom it meets (BeginAttach, EndAttach), not always the first. A bond
+   * the molfile leaves out (a dative or ionic bond, for the engine) is not here.
+   */
+  bondAt: Map<number, [number, number]>;
   /** Labels that could not be interpreted (shown as warnings). */
   unknownLabels: string[];
   /** Molfile atoms that belong to multi-atom labels (positions made up, so no stereo label for them). */
@@ -1457,6 +1463,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // the file too, and dppf is bonded by both P. The engine gets them free, as it gets a drawn dative bond)
   // (species given with only their text read as a label's are)
   for (const sp of opts.species ?? []) pushWritten((files && (sp.drawn ?? (sp.text && ligandsAsFiled(sp.text, sp.graph)))) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+  const bondAt = new Map<number, [number, number]>();
   const seen = new Set<number>();
   for (const id of ids) {
     for (const bid of doc.adj.get(id) ?? []) {
@@ -1479,13 +1486,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // engine gets none; a file keeps it as a coordination bond from the donor (a1), and a
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
       if (outsideValence(b)) {
-        if (files && (b.display === 'dative' || b.display === 'hydrogen')) bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 });
+        if (files && (b.display === 'dative' || b.display === 'hydrogen')) { bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]); bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 }); }
         // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
         // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
         else if (b.display === 'ionic') ionicLeft++;
         else if (b.display !== 'dative' && b.display !== 'hydrogen') partialLeft++;
         continue;
       }
+      bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]);
       if (dative.has(b.id)) {
         // from the atom giving the bond to the metal (V2000 bond type 9, a coordination bond)
         const donor = isMetalAtom(doc.atoms.get(b.a1)) ? b.a2 : b.a1;
@@ -1560,7 +1568,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // the same way (review of #795)
   keepDepthDoubles(doc, inSet, atoms, bonds, attach);
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
-  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups);
+  if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
     for (const [i, label] of genericAt) {
@@ -1711,7 +1719,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
-  const out = { map, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
+  const out = { map, bondAt, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }
@@ -2140,7 +2148,7 @@ function hydridesAsAtoms(atoms: MAtom[], bonds: MBond[], map: number[], inLabel:
  * molfile's. A simple hydrogen is OpenChemLib's: plain H (no charge or isotope) with at most one
  * single bond, not to a metal other than aluminum; any other H keeps its place.
  */
-function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[] = []): void {
+function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[], bondAt: Map<number, [number, number]>): void {
   const n = atoms.length;
   const simple = atoms.map((a) => a.sym === 'H' && !a.charge && !a.iso && !a.alias);
   const degree = atoms.map(() => 0);
@@ -2164,5 +2172,6 @@ function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: n
   for (const b of bonds) { b.a = to[b.a]; b.b = to[b.b]; if (b.endpts) b.endpts = b.endpts.map((k) => to[k]); }
   for (let k = 0; k < inLabel.length; k++) inLabel[k] = to[inLabel[k]];
   for (const g of generic) g[0] = to[g[0]];
+  for (const [id, [p, q]] of bondAt) bondAt.set(id, [to[p], to[q]]);
   for (const g of sgroups) g.atoms = g.atoms.map((k) => to[k]);
 }

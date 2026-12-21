@@ -458,7 +458,7 @@ describe('the Analysis panel with a repeat group whose unit isn\'t weighed', () 
       return { a: a.id, b: b.id, c: c.id, ab: ab.id, bc: bc.id };
     });
     const g = { text: '3', count: 3, inner: [ids.b], crossing: [{ bond: ids.ab, inner: ids.b, outer: ids.a }, { bond: ids.bc, inner: ids.b, outer: ids.c }], spines: [], poly: [] } as unknown as RepeatGroup;
-    return { doc, g, ex: { molblock: '', map: [ids.a, ids.b, ids.c], left: [g] } };
+    return { doc, g, ex: { molblock: '', map: [ids.a, ids.b, ids.c], bondAt: new Map<number, [number, number]>([[ids.ab, [0, 1]], [ids.bc, [1, 2]]]), left: [g] } };
   };
   it('says the chemistry engine gave no answer when it didn\'t, not that the brackets are wrong', async () => {
     const { doc, g, ex } = propane();

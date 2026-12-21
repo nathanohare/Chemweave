@@ -365,9 +365,9 @@ export interface Token {
  * S or B (MeNBD is methylnorbornadiene, not MeN-B-D), and never in a metal's label (PtMe2COD is
  * cyclooctadiene on platinum).
  */
-function splitsAsFormula(out: readonly Token[], label: string, name: string): boolean {
+function splitsAsFormula(out: readonly Token[], hasMetal: () => boolean, name: string): boolean {
   const last = out[out.length - 1];
-  const noMetal = () => !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
+  const noMetal = () => !hasMetal();
   if (last?.kind === 'nick' && ['Ph', 'Me', 'Et', 'Bn', 'Bu', 'iPr', 'tBu'].includes(last.text)) return name.startsWith('C') && noMetal();
   if (!last || last.kind !== 'el' || isMetal(elementNumber(last.text) ?? 0)) return false;
   if (['C', 'H', 'O', 'N', 'S', 'B'].includes(last.text)) return true;
@@ -379,6 +379,14 @@ export function tokenize(label: string): Token[] {
   // (the last token that is not an H, kept as tokens are added: a rescan per token would be quadratic)
   let lastNotH: Token | undefined;
   let rDigits: Set<number> | undefined;
+  // (where the run of charge signs that ends the label starts: a sign is a charge only inside it.
+  // Found once, as a test of the rest of the label per sign was quadratic in a long run of signs)
+  let signTail = label.length;
+  while (signTail > 0 && '+-−'.includes(label[signTail - 1])) signTail--;
+  // (whether the label has a metal symbol in it, for splitsAsFormula: worked out at most once, as a
+  // scan of the whole label per name tried was quadratic in a long label)
+  let metal: boolean | undefined;
+  const hasMetal = () => (metal ??= (label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0)));
   let i = 0;
   while (i < label.length) {
     const rest = label.slice(i);
@@ -388,7 +396,7 @@ export function tokenize(label: string): Token[] {
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
     const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
-      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, label, n)));
+      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, hasMetal, n)));
     if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
@@ -415,7 +423,7 @@ export function tokenize(label: string): Token[] {
       const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
       // (alone in brackets of its own, (PtBu3) or [NiPr2], as isMetalLabel reads it: startsAsGroup)
       const bracketed = /^[([]$/.test(out[out.length - 1]?.text ?? '') && BRACKETED_GROUP.test(rest);
-      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
+      const phosphineP = (i === 0 && PHOSPHINE.test(label.slice(0, signTail))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest))
         || (bracketed && rest[0] === 'P');
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
@@ -438,7 +446,7 @@ export function tokenize(label: string): Token[] {
       // stray characters (parentheses, lowercase, punctuation) are kept as text
       const prev = out[out.length - 1];
       // a sign is a charge only at the end of the label ("N+", "CO2−"), not a hyphen ("(3,4)-MDP")
-      if (prev && /[+\-−]/.test(label[i]) && /^[+\-−]*$/.test(label.slice(i + 1))) {
+      if (prev && /[+\-−]/.test(label[i]) && i + 1 >= signTail) {
         let m = label[i];
         if (!prev.charge) prev.chargeAt = i;
         i++;
@@ -3262,23 +3270,6 @@ const standsFor = new Map<string, boolean>();
 
 /** The elements that give a lone pair in the ligands counted here: N, O, P, S, As, Se, Sb, Te. */
 export const DONOR_ELEMENTS: ReadonlySet<number> = new Set([7, 8, 15, 16, 33, 34, 51, 52]);
-
-/**
- * Whether a contracted label's group has the same donor atoms (the same elements, as many of each)
- * as the group its name stands for: a multidentate ligand's name over a larger or smaller drawing of
- * the same donor set (an iPr pincer under the label PNP, a dppm with other groups on its phosphorus)
- * still gives the same donor sites. False when the name has no such atom (Ind, COD: their sites are
- * a pi system, which the group alone doesn't tell), so those are read by the group they keep.
- */
-export function sameDonorAtoms(a: { label?: string | null; group?: string }): boolean {
-  if (!a.group || !a.label) return false;
-  const named = labelGraph(a.label);
-  const kept = atomLabelGraph(a, 0);
-  if (!named || !kept) return false;
-  const donors = (g: MiniGraph) => g.atoms.filter((x) => !x.dummy && DONOR_ELEMENTS.has(x.z)).map((x) => x.z).sort((p, q) => p - q).join(',');
-  const want = donors(named);
-  return want !== '' && want === donors(kept);
-}
 
 /** A CO label given to a metal is carbon monoxide, M←C⁻≡O⁺ to the chemistry engine, not a formyl group. */
 export const CARBONYL_LIGAND: MiniGraph = parseSmiles('[C-]#[O+]');
