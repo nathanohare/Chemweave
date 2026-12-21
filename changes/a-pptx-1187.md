@@ -18,8 +18,8 @@ Fixed: Document: a ChemDraw object that holds its drawing as CDXML text opens as
 Fixed: Copy and paste: pasting a ChemDraw object copied in PowerPoint or Word says what it has that isn't kept or shown.
 Fixed: Spreadsheet: a structure changed in ChemDraw from Excel says what its ChemDraw object has that isn't kept or shown.
 Fixed: SI Project: Import SI says when a ChemDraw drawing has something its structure doesn't keep, such as an abbreviation's stereochemistry.
-Fixed: Drawing: a design shape's dashed outline has dashes that suit its own width, so a thick one no longer looks almost solid.
-Fixed: Drawing: a bold dotted line shows its dots apart, not run together.
+Fixed: Slides: a design shape's dashed outline has dashes that suit its own width, so a thick one no longer looks almost solid.
+Fixed: Canvas: a bold dotted line shows its dots apart, not run together.
 Fixed: Document: damaged line spacing in a Word file (negative, or larger than Word allows) no longer spreads the text out of sight.
 Fixed: Document: damaged line spacing in an OpenDocument file (negative, or larger than Word allows) no longer spreads the text out of sight.
 Fixed: Document: damaged line spacing in an RTF file (larger than Word allows) no longer spreads the text out of sight.
