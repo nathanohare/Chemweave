@@ -203,17 +203,21 @@ export function placedComments(runs: TextRun[], comments: Record<number, Comment
 
 /**
  * What a new comment goes on: the selection, or with nothing selected the word at the caret (as
- * Word does), else the character before it. Null when there is no text to put it on.
+ * Word does), else the character before it (a whole one, also one of two code units: an emoji, a
+ * math italic letter). Null when there is no text to put it on.
  */
 export function commentSpan(text: string, start: number, end: number): [number, number] | null {
   if (end > start) return [start, end];
   const isWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_'’-]/u.test(ch);
+  const after = (i: number) => (i >= 0 && i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '');
+  const before = (i: number) => { const two = after(i - 2); return two.length === 2 ? two : text.slice(Math.max(0, i - 1), i); };
   let a = start, b = start;
-  while (a > 0 && isWord(text[a - 1])) a--;
-  while (b < text.length && isWord(text[b])) b++;
+  while (isWord(before(a))) a -= before(a).length;
+  while (isWord(after(b))) b += after(b).length;
   if (b > a) return [a, b];
-  if (start > 0 && text[start - 1] !== '\n') return [start - 1, start];
-  if (start < text.length && text[start] !== '\n') return [start, start + 1];
+  const left = before(start), right = after(start);
+  if (left && left !== '\n') return [start - left.length, start];
+  if (right && right !== '\n') return [start, start + right.length];
   return null;
 }
 

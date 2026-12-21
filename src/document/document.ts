@@ -902,7 +902,7 @@ export function setParaStyles(t: DocText, pick: (para: number, ps: ParaStyle) =>
   return { ...t, runs, paras: paras.map((p, i) => { const s = to[i]; return s ? paraFromStyle(s, p, from[i]) : p; }) };
 }
 
-/** Change a named style: every paragraph in it changes too (except what was formatted by hand). */
+/** Change a named style: every paragraph in it changes too (except what was formatted by hand), in table cells, text boxes, notes, headers and footers as in the text. */
 export function modifyStyle(t: DocText, s: NamedStyle): DocText {
   const old = t.styles[s.id];
   const styles = { ...t.styles, [s.id]: s };
@@ -910,7 +910,91 @@ export function modifyStyle(t: DocText, s: NamedStyle): DocText {
   const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
   const mine = paras.map((p) => (p.style ?? 'Normal') === s.id);
   const runs = mapParagraphRuns(t.runs, (r, p) => (mine[p] ? restyleRun(r, old, s) : r));
-  return { ...t, styles, runs, paras: paras.map((p, i) => (mine[i] ? restylePara(p, old, s) : p)) };
+  const out: DocText = { ...t, styles, runs, paras: paras.map((p, i) => (mine[i] ? restylePara(p, old, s) : p)) };
+  // the text in table cells, text boxes, notes, headers and footers too
+  const wasNote = noteStyle(t), nowNote = noteStyle(out);
+  // (the notes' text follows Normal where the document has no style of its own for it)
+  const notes = t.styles.FootnoteText ? s.id === 'FootnoteText' : s.id === 'Normal';
+  return mapInnerTexts(out, (x, where) => {
+    const n = paraCount(rt.plainText(x.runs));
+    const ps = fitParas(x.paras, n);
+    const from = ps.map((p) => (where === 'note' && !p.style ? (notes ? wasNote : null) : (p.style ?? 'Normal') === s.id ? old : null));
+    if (!from.some(Boolean)) return x;
+    const to = (i: number) => (from[i] === wasNote ? nowNote : s);
+    const next = mapInnerRuns(x.runs, (r, i) => (from[i] ? restyleInnerRun(r, from[i]!, to(i), where === 'header' && !ps[i]?.style) : r));
+    const restyled = ps.map((p, i) => (from[i] ? restyleInnerPara(p, from[i]!, to(i), where) : p));
+    return { ...x, runs: next, ...(x.paras || restyled.some((p) => Object.keys(p).length) ? { paras: restyled } : {}) };
+  });
+}
+
+/** Where text inside a document's objects is: a table cell, a text box, a footnote or endnote, a header or footer. */
+type InnerPlace = 'cell' | 'box' | 'note' | 'header';
+interface InnerText { runs: TextRun[]; paras?: ParaStyle[] }
+
+/** The document with `f` made of each text its objects hold (table cells, text boxes, notes) and of its and its sections' formatted headers and footers. What `f` gives back as it was stays the same object. */
+function mapInnerTexts(t: DocText, f: <X extends InnerText>(x: X, where: InnerPlace) => X): DocText {
+  let changed = false;
+  const objects: DocText['objects'] = { ...t.objects };
+  for (const [k, o] of Object.entries(t.objects)) {
+    let next: DocObject = o;
+    if (o.kind === 'textbox') next = f(o, 'box');
+    else if (o.kind === 'note') next = f(o, 'note');
+    else if (o.kind === 'table') {
+      const rows = o.table.rows.map((row) => { const cells = row.map((c) => f(c, 'cell')); return cells.some((c, i) => c !== row[i]) ? cells : row; });
+      if (rows.some((row, i) => row !== o.table.rows[i])) next = { ...o, table: { ...o.table, rows } };
+    }
+    if (next !== o) { objects[Number(k)] = next; changed = true; }
+  }
+  const hfOf = (hf: HeaderFooter): HeaderFooter => {
+    const bodies = { ...hf.bodies };
+    let any = false;
+    for (const [k, b] of Object.entries(hf.bodies ?? {}) as [HfKey, HfBody | undefined][]) {
+      const next = b && f(b, 'header');
+      if (next !== b) { bodies[k] = next; any = true; }
+    }
+    return any ? { ...hf, bodies } : hf;
+  };
+  const hf = hfOf(t.hf);
+  let paras = t.paras;
+  t.paras.forEach((p, i) => {
+    const was = p?.section?.hf;
+    const now = was && hfOf(was);
+    if (now === was) return;
+    if (paras === t.paras) paras = [...t.paras];
+    paras[i] = { ...p, section: { ...p.section!, hf: now } };
+  });
+  return changed || hf !== t.hf || paras !== t.paras ? { ...t, objects: changed ? objects : t.objects, hf, paras } : t;
+}
+
+/** As mapParagraphRuns; an empty cell, box or note keeps its run with no text, which has the look typing starts in. */
+const mapInnerRuns = (runs: TextRun[], f: (r: TextRun, para: number) => TextRun): TextRun[] => (runs.some((r) => r.text) ? mapParagraphRuns(runs, f) : runs.map((r) => f(r, 0)));
+
+/**
+ * A run in a table cell, text box, note, header or footer after its paragraph's style changed, by
+ * the same rule as the body text (restyleRun). A font or size left out is the style's as it is
+ * drawn, so it stays left out.
+ * `header`: text as plain headers are drawn (Normal's font, 10 pt at most) stays that way.
+ */
+function restyleInnerRun(r: TextRun, from: NamedStyle, to: NamedStyle, header: boolean): TextRun {
+  const small = (s: NamedStyle) => Math.min(10, s.size);
+  const out = header && r.font === from.font && r.size === small(from) && !r.bold && !r.italic && !r.color
+    ? { ...r, font: to.font, size: small(to) }
+    : restyleRun(r, from, to);
+  if (r.font === undefined) delete out.font;
+  if (r.size === undefined) delete out.size;
+  return out;
+}
+
+/**
+ * A paragraph in a table cell, text box, note, header or footer after its style changed, by the
+ * same rule as the body text (restylePara). One with no spacing or indents of its own and no style
+ * named, as these texts start out, keeps none: it never had Normal's. In a cell, a paragraph with
+ * no alignment of its own keeps its column's.
+ */
+function restyleInnerPara(p: ParaStyle, from: NamedStyle, to: NamedStyle, where: InnerPlace): ParaStyle {
+  const align = p.align === undefined && where === 'cell' ? undefined : paraValue(p, 'align') === from.align ? to.align : p.align;
+  if (!p.style && !PARA_KEYS.some((k) => k !== 'align' && p[k] !== undefined)) return p.align === undefined || align === p.align ? p : cleanPara({ ...p, align });
+  return cleanPara({ ...restylePara(p, from, to), style: p.style, align: where !== 'cell' && align === 'left' ? undefined : align });
 }
 
 /** The standard paragraph styles' ids (they can be changed but not deleted). */
@@ -943,19 +1027,26 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
   const s: NamedStyle = {
     ...from, id, name: name.trim() || id, custom: true, outline: undefined, link: undefined, basedOn: undefined, wnum: undefined,
     font: look.font ?? from.font, size: look.size ?? from.size, bold: !!look.bold, italic: !!look.italic, color: look.color,
-    align: p.align ?? 'left', spaceBefore: p.spaceBefore ?? 0, spaceAfter: p.spaceAfter ?? 0, line: p.line ?? 1,
+    keepLines: p.keepLines, noWidow: p.noWidow, rtl: p.rtl, align: p.align ?? 'left', spaceBefore: p.spaceBefore ?? 0, spaceAfter: p.spaceAfter ?? 0, line: p.line ?? 1,
     indent: p.indent ?? 0, firstLine: p.firstLine ?? 0, keepNext: !!p.keepNext, next: undefined,
     // (the paragraph's lines and shading, as it shows)
     border: cleanBorders(p.border), shade: p.shade,
   };
-  const withIt = { ...t, styles: { ...t.styles, [id]: s } };
-  return { t: setParaStyle(withIt, para, para, id), id };
+  const made = setParaStyle({ ...t, styles: { ...t.styles, [id]: s } }, para, para, id);
+  // (its right indent and its spacing in points, which a style here doesn't hold, stay its own)
+  const { indentRight, linePt, lineRule } = p;
+  return { t: { ...made, paras: made.paras.map((q, i) => (i === para ? cleanPara({ ...q, indentRight, linePt, lineRule }) : q)) }, id };
 }
 
 /** Delete a style made here: its paragraphs go back to Normal (and its text to the paragraph's look). */
 export function deleteStyle(t: DocText, id: string): DocText {
   if (t.styles[id] && !STANDARD_STYLES.has(id)) {
-    const out = setParaStyles(t, (_p, ps) => (ps.style === id ? 'Normal' : null));
+    const from = t.styles[id], N = styleOf(t, undefined);
+    const out = mapInnerTexts(setParaStyles(t, (_p, ps) => (ps.style === id ? 'Normal' : null)), (x) => {
+      if (!x.paras?.some((p) => p?.style === id)) return x;
+      const mine = x.paras.map((p) => p?.style === id);
+      return { ...x, runs: mapInnerRuns(x.runs, (r, i) => (mine[i] ? restyleInnerRun(r, from, N, false) : r)), paras: x.paras.map((p, i) => (mine[i] ? paraFromStyle(N, p, from) : p)) };
+    });
     const { [id]: _, ...rest } = out.styles;
     // (those based on it: on Normal)
     const styles = Object.fromEntries(Object.entries(rest).map(([k, s]) => [k, s.basedOn === id ? { ...s, basedOn: undefined } : s]));
@@ -964,7 +1055,8 @@ export function deleteStyle(t: DocText, id: string): DocText {
   const cs = t.charStyles?.[id];
   if (cs?.custom) {
     const { [id]: _, ...charStyles } = t.charStyles!;
-    return { ...clearCharStyle(t, 0, rt.plainText(t.runs).length, id), charStyles };
+    const out = clearCharStyle(t, 0, rt.plainText(t.runs).length, id);
+    return { ...mapInnerTexts(out, (x, where) => (x.runs.some((r) => r.cstyle === id) ? { ...x, runs: withoutCharStyle(t, x.runs, x.paras, 0, Infinity, id, where === 'note' ? noteStyle(t) : undefined) } : x)), charStyles };
   }
   return t;
 }
@@ -1009,17 +1101,22 @@ export function applyCharStyle(t: DocText, start: number, end: number, id: strin
  * goes back to the look of the paragraph's style.
  */
 export function clearCharStyle(t: DocText, start: number, end: number, id?: string): DocText {
+  return { ...t, runs: withoutCharStyle(t, t.runs, t.paras, start, end, id) };
+}
+
+/** The runs of the text, or of a text inside an object (`plain`: the look of its paragraphs that name no style), taken out of a character style between two offsets. */
+function withoutCharStyle(t: DocText, runs: TextRun[], ps: ParaStyle[] | undefined, start: number, end: number, id?: string, plain?: NamedStyle): TextRun[] {
   const all = charStylesOf(t);
-  const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+  const paras = fitParas(ps, paraCount(rt.plainText(runs)));
   let at = 0, p = 0;
   const out: TextRun[] = [];
-  for (const r of t.runs) {
+  for (const r of runs) {
     for (const piece of r.text.split(/(\n)/)) {
       if (!piece) continue;
       const a = Math.max(start, at), b = Math.min(end, at + piece.length);
       const cs = r.cstyle ? all[r.cstyle] : undefined;
       if (b > a && r.cstyle && (!id || r.cstyle === id)) {
-        const back = runStyleOf(styleOf(t, paras[p]));
+        const back = runStyleOf(plain && !paras[p]?.style ? plain : styleOf(t, paras[p]));
         const patch: Partial<rt.RunStyle> = { cstyle: undefined };
         for (const k of CHAR_KEYS) if (cs && cs[k] !== undefined) (patch as Record<string, unknown>)[k] = back[k];
         const fixed = rt.applyStyle([{ ...r, text: piece }], a - at, b - at, patch);
@@ -1029,7 +1126,7 @@ export function clearCharStyle(t: DocText, start: number, end: number, id?: stri
       at += piece.length;
     }
   }
-  return { ...t, runs: rt.normalizeRuns(out) };
+  return rt.normalizeRuns(out);
 }
 
 /** Change a character style: text in it changes too, where it still looked the way the style did. */
@@ -1037,7 +1134,7 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
   const old = charStylesOf(t)[s.id];
   const charStyles = { ...(t.charStyles ?? {}), [s.id]: s };
   if (!old) return { ...t, charStyles };
-  const runs = t.runs.map((r) => {
+  const styled = (runs: TextRun[]): TextRun[] => rt.normalizeRuns(runs.map((r) => {
     if (r.cstyle !== s.id) return r;
     const out: Record<string, unknown> = { ...r };
     for (const k of CHAR_KEYS) {
@@ -1046,8 +1143,8 @@ export function modifyCharStyle(t: DocText, s: CharStyle): DocText {
       if (old[k] === undefined || (r[k] ?? undefined) === (old[k] || undefined)) out[k] = s[k] === false ? undefined : s[k];
     }
     return out as unknown as TextRun;
-  });
-  return { ...t, charStyles, runs: rt.normalizeRuns(runs) };
+  }));
+  return mapInnerTexts({ ...t, charStyles, runs: styled(t.runs) }, (x) => (x.runs.some((r) => r.cstyle === s.id) ? { ...x, runs: styled(x.runs) } : x));
 }
 
 /** Styles pane > New Style (character): a character style with the look of the selected text, given to it. */

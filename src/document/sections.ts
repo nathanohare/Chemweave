@@ -8,7 +8,7 @@
 
 import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
-import { fitParas, paraCount } from '../text/paragraphs';
+import { continuesLine, fitParas, paraCount, reorderedParas } from '../text/paragraphs';
 import { noteLabel, type BreakKind, type DocText, type HeaderFooter, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
 
 /** A section as laid out: its paragraphs and its settings, with those it takes from the section before filled in. */
@@ -66,14 +66,28 @@ export function sectionsOf(t: Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'> & 
 }
 
 /**
- * Paragraph settings after paragraphs were moved (`moved`, in their new order), with the section
- * breaks left where they were (`was`, the order before): a section starts at the same paragraph
- * place as before, as Word keeps a section's start where it is (and as Sort does). Without this a
- * break moved to the first paragraph would be lost (the first section's settings are the document's).
+ * Paragraph settings after paragraphs were moved (`order` gives each one's old place), with the
+ * section breaks left where they were: a section starts at the same paragraph place as before, as
+ * Word keeps a section's start where it is (and as Sort does). Without this a break moved to the
+ * first paragraph would be lost (the first section's settings are the document's).
  */
-export function sectionsInPlace(was: ParaStyle[], moved: ParaStyle[]): ParaStyle[] {
-  return moved.map((p, i) => {
+export function parasInOrder(was: ParaStyle[], order: number[]): ParaStyle[] {
+  const moved = reorderedParas(was, order);
+  // (a break that would come between a paragraph's lines, after a line break in it, goes before them,
+  // or after them where they are the first: a section never starts inside a paragraph)
+  const at = new Map<number, ParaStyle['section']>();
+  for (let i = 0; i < moved.length; i++) {
     const s = was[i]?.section;
+    if (!s) continue;
+    const bare = (k: number): ParaStyle => ({ ...moved[k], section: undefined });
+    const joins = (k: number) => k > 0 && k < moved.length && continuesLine(bare(k - 1), bare(k));
+    let k = i;
+    while (joins(k)) k--;
+    if (k !== i && (k === 0 || at.has(k))) for (k = i; joins(k);) k++;
+    at.set(k < moved.length && !at.has(k) ? k : i, s);
+  }
+  return moved.map((p, i) => {
+    const s = at.get(i);
     if (p?.section === s) return p;
     const { section: _s, ...rest } = p ?? {};
     return s ? { ...rest, section: s } : rest;

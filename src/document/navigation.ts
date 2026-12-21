@@ -6,9 +6,10 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { coveringCell } from '../table';
-import { cellHolding, objectOffsets, styleOf, type DocText } from './document';
-import { subtreeEnd } from './doc-views';
-import { sectionsInPlace } from './sections';
+import { styleOf, type DocText } from './document';
+import { outlineLevels, subtreeEnd } from './doc-views';
+import { parasInOrder } from './sections';
+import { placesInText } from './goto';
 import { findIn, type FindOptions } from './find';
 
 export interface NavHeading {
@@ -71,7 +72,8 @@ export function shownHeadings(heads: NavHeading[], folded: Set<number>): NavHead
  * or not move. Gives the new text and where the heading now is.
  */
 export function moveHeading(t: DocText, from: number, to: number): { t: DocText; para: number } | null {
-  const levels = levelsOf(t);
+  // (a heading's lines after a line break go with it)
+  const levels = outlineLevels(t);
   const n = levels.length;
   const end = subtreeEnd(levels, from);
   if (to >= from && to <= end) return null;
@@ -105,13 +107,15 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
     if (i < order.length - 1) runs.push(brk(p));
   });
   // (section breaks stay at their places: one moved to the top would be lost)
-  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: sectionsInPlace(paras, order.map((p) => paras[p])) }, para: order.indexOf(from) };
+  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: parasInOrder(paras, order) }, para: order.indexOf(from) };
 }
 
-/** Where a search found something: in the text, or in a table cell. */
+/** Where a search found something: in the text, a table cell, a text box, a footnote or an endnote. */
 export interface NavHit {
-  /** In the text (`cell` left out), or in this cell of this table. */
+  /** In the text (`cell` and `box` left out), or in this cell of this table. */
   cell?: { id: number; r: number; c: number };
+  /** In this text box, footnote or endnote. */
+  box?: { id: number; kind: 'textbox' | 'footnote' | 'endnote' };
   start: number;
   end: number;
   /** Words before the find, the find itself and words after it (to show in the list). */
@@ -134,28 +138,26 @@ function snip(text: string, a: number, b: number): Pick<NavHit, 'before' | 'matc
   return { before: (s > lineStart ? '…' : '') + clean(text.slice(s, a)), match: clean(text.slice(a, b)), after: clean(text.slice(b, e)) + (e < lineEnd ? '…' : '') };
 }
 
-/** Every place the words are found, in the text and in its tables' cells, in the order they come. */
+/** Every place the words are found, in the text, its tables' cells, its text boxes and its notes, in the order they come. */
 export function searchDocument(t: DocText, query: string, opts: FindOptions = {}): NavHit[] {
   if (!query.trim()) return [];
   const text = rt.plainText(t.runs);
-  const offs = objectOffsets(t.runs);
   const keyed: { key: number; sub: number; hit: NavHit }[] = [];
   for (const [a, b] of findIn(t.runs, text, query, opts)) keyed.push({ key: a, sub: 0, hit: { start: a, end: b, ...snip(text, a, b) } });
-  // a cell's finds come where its table is in the text (a table in a cell, where the outer one is)
-  const placeOf = (id: number, seen = new Set<number>()): number => {
-    const at = offs.get(id);
-    if (at !== undefined) return at;
-    if (seen.has(id)) return Infinity;
-    seen.add(id);
-    const holder = cellHolding(t, id);
-    return holder ? placeOf(holder.id, seen) : Infinity;
-  };
+  // a cell's finds come where its table is in the text (a table in a cell, where the outer one is),
+  // and a text box's or note's where that is
+  const places = placesInText(t);
   let sub = 0;
   for (const [k, o] of Object.entries(t.objects)) {
-    if (o.kind !== 'table') continue;
     const id = Number(k);
-    const key = placeOf(id);
-    if (key === Infinity) continue;
+    const key = places.get(id);
+    if (key === undefined) continue;
+    if (o.kind === 'textbox' || o.kind === 'note') {
+      const kind = o.kind === 'textbox' ? 'textbox' : o.end ? 'endnote' : 'footnote';
+      const bt = rt.plainText(o.runs);
+      for (const [a, b] of findIn(o.runs, bt, query, opts)) keyed.push({ key, sub: ++sub, hit: { box: { id, kind }, start: a, end: b, ...snip(bt, a, b) } });
+    }
+    if (o.kind !== 'table') continue;
     o.table.rows.forEach((row, r) => row.forEach((cell, c) => {
       const own = coveringCell(o.table, r, c);
       if (own.r !== r || own.c !== c) return;

@@ -35,7 +35,7 @@ import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } fr
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs, wholeParas } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
   PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
@@ -48,6 +48,8 @@ import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { findIn } from '../document/find';
+import { canFold, outlineLevels } from '../document/doc-views';
+import type { NavHit } from '../document/navigation';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
@@ -508,6 +510,7 @@ export class DocumentMode {
       run: (cmd) => this.run(cmd),
       focus: () => this.focus(),
       hfChange: (change) => this.hfChange(change),
+      styleChange: (change) => this.styleChange(change),
       editFigure: (id) => this.editFigure(id),
       picked: () => this.pickedObject() ?? (this.file?.box && !this.file.box.cell ? this.file.box.id : null),
       setScale: (id, k) => this.setScale(id, k),
@@ -1108,11 +1111,14 @@ export class DocumentMode {
   }
 
   /** Go to a place the Navigation pane's search found (in the text, or in a table cell). */
-  private goToHit(hit: { cell?: { id: number; r: number; c: number }; start: number; end: number }): void {
+  private goToHit(hit: NavHit): void {
     const f = this.file;
     if (!f) return;
     if (hit.cell) {
       if (!this.startCell(hit.cell.id, hit.cell.r, hit.cell.c, 'start')) return;
+      f.box?.ed.select(hit.start, hit.end);
+    } else if (hit.box) {
+      if (!this.startBox(hit.box.id)) return;
       f.box?.ed.select(hit.start, hit.end);
     } else {
       this.stopBox();
@@ -1550,7 +1556,7 @@ export class DocumentMode {
     this.stopBox();
     const ed = f.ed;
     const paras = fitParas(f.t.paras, paraCount(ed.text));
-    const ranges = similarRanges(f.t.runs, ed.start, (p) => { const st = styleOf(f.t, paras[p]); return { font: st.font, size: st.size }; });
+    const ranges = similarRanges(f.t.runs, ed.start, (p) => { const st = styleOf(f.t, paras[p]); return { font: st.font, size: st.size }; }, !ed.collapsed);
     if (!ranges.length) { this.host.flash('There is no text here to match.'); return; }
     ed.select(ranges[0][0], ranges[0][1]);
     this.similar = { t: f.t, ranges, at: [ed.start, ed.end] };
@@ -3071,22 +3077,20 @@ export class DocumentMode {
   }
 
   private levels(): number[] {
-    const t = this.file!.t;
-    return fitParas(t.paras, paraCount(rt.plainText(t.runs))).map((ps) => outlineLevel(t, ps));
+    return outlineLevels(this.file!.t);
   }
 
   /** A click on a heading's mark: the heading and everything under it picked; on body text, its paragraph. */
   private pickOutline(p: number): void {
     const f = this.file!;
     const text = f.ed.text;
-    const last = Math.max(p, subtreeEnd(this.levels(), p) - 1);
+    const last = Math.max(wholeParas(f.t.paras, p, p)[1], subtreeEnd(this.levels(), p) - 1);
     f.ed.select(paraRange(text, p).start, paraRange(text, last).end);
   }
 
   /** A double-click on a heading's mark: fold it, or unfold it. */
   private outlineFold(p: number): void {
-    const levels = this.levels();
-    if (!levels[p] || subtreeEnd(levels, p) <= p + 1) return;
+    if (!canFold(this.file!.t, p)) return;
     const text = this.file!.ed.text;
     this.file!.ed.setCaret(paraRange(text, p).end);
     this.setOutline(toggleFold(this.outline(), p));
@@ -3096,7 +3100,7 @@ export class DocumentMode {
   private setOutlineLevel(L: number): void {
     const f = this.file;
     if (!f) return;
-    const [a, b] = this.ed.selectedParas();
+    const [a, b] = wholeParas(f.t.paras, ...this.ed.selectedParas());
     const id = L ? `Heading${L}` : 'Normal';
     this.ed.update(setParaStyle(withHeadings(f.t), a, b, id), 'Outline Level');
   }
@@ -4894,6 +4898,21 @@ export class DocumentMode {
     f.endBox();
     change();
     this.startHf(Math.min(at.page, f.layout().pages.length - 1), at.kind);
+  }
+
+  /**
+   * A change to a style while a table cell, text box, note or header is typed into: its typing is
+   * finished, as the change reaches its text too, and goes on in the changed text where it was.
+   */
+  private styleChange(change: () => void): void {
+    const f = this.file!;
+    const b = f.box;
+    if (!b || b.hf) { this.hfChange(change); return; }
+    const { id, cell } = b;
+    const { anchor, focus } = b.ed;
+    f.endBox();
+    change();
+    if (cell ? this.startCell(id, cell.r, cell.c) : this.startBox(id)) f.box?.ed.select(anchor, focus);
   }
 
   /** Header & Footer > Previous, Next: the header or footer before or after this one that is another (another section's, or the first page's). */
@@ -6703,7 +6722,7 @@ export class DocumentMode {
     if (s.allCaps) next.allCaps = true;
     if (s.strike) next.strike = true;
     if (got.colorOn === 'true') next.color = got.color;
-    f.ed.update(modifyCharStyle(f.t, next), 'Change Style');
+    this.styleChange(() => f.ed.update(modifyCharStyle(f.t, next), 'Change Style'));
   }
 
   /** Styles pane > Delete (only styles made here). */
@@ -6712,7 +6731,7 @@ export class DocumentMode {
     if (!f) return;
     const next = deleteStyle(f.t, id);
     if (next === f.t) { this.host.flash('Only styles you made can be deleted (the standard ones can be changed with Modify).'); return; }
-    f.ed.update(next, 'Delete Style');
+    this.styleChange(() => f.ed.update(deleteStyle(f.t, id), 'Delete Style'));
   }
 
   // ---------------------------------------------------------------- the ribbon

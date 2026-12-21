@@ -8665,6 +8665,7 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
   return objectPicture(name, bytes, icon, {
     readBook: async (b) => (await (await import('./io/sheet-files')).readSheetFile(b, name, sheetFiles)).book,
     pdfPage: (b) => import('./render/pdf-page').then((m) => m.pdfFirstPage(b)),
+    measure: measureText,
   });
 }
 
