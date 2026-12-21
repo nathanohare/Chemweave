@@ -4,7 +4,7 @@
 // made here is the same as one saved from the app.
 
 import { sdTitle } from '../io/sd-text';
-import { Doc, type Atom, type Contents } from '../model';
+import { Doc, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
