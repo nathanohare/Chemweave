@@ -331,6 +331,23 @@ describe('a placeholder\'s fill and outline', () => {
   });
 });
 
+describe('the room for a structure in a table saved here', () => {
+  const fig = { w: 60, h: 70 };
+  const t: TableData = { cols: [90, 60], rows: [[{ runs: [{ text: 'product' }] }, { runs: [{ text: 'yield' }] }], [{ runs: [], fig }, { runs: [{ text: '45' }] }]], head: 1, lines: 'grid' };
+
+  it('is kept when a cell\'s words are changed in PowerPoint', async () => {
+    const got = tableOf(readPptx(withSlide(await saveTable(t), (x) => x.replace('<a:t>45</a:t>', '<a:t>54</a:t>'))));
+    expect(got.rows[1][1].runs[0].text).toBe('54');
+    expect(got.rows[1][0].fig).toEqual(fig);
+  });
+
+  it('is kept when a cell\'s fill is changed there', async () => {
+    const got = tableOf(readPptx(withSlide(await saveTable(t), (x) => x.replace(/<a:noFill\/><\/a:tcPr>/, `${solid('FFFF00')}</a:tcPr>`))));
+    expect(got.rows[0][0].fill?.toLowerCase()).toBe('#ffff00');
+    expect(got.rows[1][0].fig).toEqual(fig);
+  });
+});
+
 describe('an outline that takes its width from the theme', () => {
   // 20.1.4.2.19 lnRef: its idx names one of the theme's lines (20.1.4.1.21 lnStyleLst), counted from 1
   const fmt = `<a:lnStyleLst><a:ln w="6350">${solid('000000')}<a:prstDash val="solid"/></a:ln><a:ln w="19050">${solid('000000')}<a:prstDash val="dash"/></a:ln><a:ln>${solid('000000')}</a:ln></a:lnStyleLst>`;
