@@ -14,7 +14,8 @@ import { ALL_FIELDS } from '../src/si/fields';
 import { molFacts } from '../src/si/chem';
 import { allWarnings } from '../src/si/checks';
 import { compileSi, labelKey, objectLabelSets, type CompileHost } from '../src/si/compile-doc';
-import { readableStart } from '../src/io/cdxml';
+import { readableStart, readCdxml } from '../src/io/cdxml';
+import { cases, scalesLinearly } from './matrix';
 import { cdxmlToCdx } from '../src/io/cdx';
 import { readScene, sceneToDoc } from '../src/io/chem-formats';
 import { clipboardDrawing, OWN_FORMAT } from '../src/io/clipboard';
@@ -29,7 +30,7 @@ import { checkAgainstSi, type SiView } from '../src/si/manuscript';
 import { DocBuilder } from '../src/io/doc-build';
 import { insertText } from '../src/si/custom-text';
 import { FORMAT_KEY, merge, pastedCells } from '../src/si/tables';
-import { addFormat, applyPreviewFormats } from '../src/si/preview-format';
+import { addFormat, applyPreviewFormats, clearFormats, clearRaised, type PreviewFormat } from '../src/si/preview-format';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
 import { SiMode } from '../src/ui/si-mode';
 import { SiRichBox } from '../src/ui/si-rich';
@@ -40,7 +41,7 @@ import { addManuscriptFile } from '../src/si/ms-check';
 import { dashboardGrid } from '../src/ui/si-dashboard';
 import { projectScope } from '../src/si/dashboard';
 import { readList } from '../src/si/si-import-refs';
-import { askImport } from '../src/ui/si-import-dialog';
+import { askImport, importSummary } from '../src/ui/si-import-dialog';
 import type { DocText } from '../src/document/document';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -236,11 +237,30 @@ describe('ChemDraw element lists', () => {
 });
 
 describe('A damaged ChemDraw file', () => {
-  it('with many unclosed comments is read quickly', () => {
-    const text = `<?xml version="1.0"?><CDXML><page id="1">${'<!-- '.repeat(60000)}`;
-    const t0 = performance.now();
-    expect(readableStart(text)).toContain('<CDXML');
-    expect(performance.now() - t0).toBeLessThan(1500);
+  const head = '<?xml version="1.0"?><CDXML><page id="1">';
+  /** The least of three runs (a shared machine pauses now and then), at least a millisecond. */
+  const cost = (f: () => unknown): number => { let ms = Infinity; for (let i = 0; i < 3; i++) { const t0 = performance.now(); f(); ms = Math.min(ms, performance.now() - t0); } return Math.max(1, ms); };
+
+  it.each([
+    ['unfinished tags', (n: number) => head + '<a '.repeat(n)],
+    ['quotes never closed', (n: number) => head + '<a b="'.repeat(n / 4)],
+    ['one name without an end', (n: number) => head + '<a' + 'a'.repeat(n)],
+    ['unclosed comments', (n: number) => head + '<!-- '.repeat(n)],
+  ])('with %s takes time in step with its length', (_name, make) => {
+    // (eight times as long: 64 times the work when each unfinished one is read to the end of the file)
+    const r = scalesLinearly((n) => cost(() => { expect(readableStart(make(n))).toBe(`${head}</page></CDXML>`); }), 5000, 40000, 2.5);
+    expect(r.ok, `${r.ratio}`).toBe(true);
+  });
+
+  it('opens what can be read of one with many unfinished tags', () => {
+    const got = readCdxml(`${head}<fragment id="2"><n id="3" p="10 10"/><n id="4" p="24 10"/><b id="5" B="3" E="4"/></fragment>${'<a '.repeat(2000)}`, { damaged: 'open' });
+    expect(got.stats.damaged).toBe(true);
+    expect([...got.doc.bonds.values()]).toHaveLength(1);
+  });
+
+  it('nested deep is closed level by level, without a list of its levels kept for each tag', () => {
+    const n = 60000;
+    expect(readableStart(`${head}${'<n>'.repeat(n)}<n`)).toBe(`${head}${'<n>'.repeat(n)}${'</n>'.repeat(n)}</page></CDXML>`);
   });
 });
 
@@ -260,6 +280,64 @@ describe('Moving a compound that can’t be saved', () => {
     const again = await SiProject.open(f);
     expect(again.section(a.id).items.map((x) => x.id)).toEqual([c.id]);
     expect(again.section(b.id).items).toEqual([]);
+  });
+
+  /** A scheme page's compound (drawn), moved to section Reagents while the saves and moves `fail` names are refused. */
+  const failing = async (fail: (rel: string, nth: number, at: { b: string; k: string }) => boolean, failMove?: (from: string, at: { b: string }) => boolean) => {
+    const f = new FailingFolder('P');
+    const p = await SiProject.create(f, 'P');
+    const a = await p.addSection('data', 'Products'), b = await p.addSection('data', 'Reagents');
+    const k = await p.addScheme(a.id);
+    const c = await p.addCompound(a.id, undefined, 'Benzyl alcohol');
+    await p.setStructure(c, ETHANE);
+    await p.moveCompound(c.id, a.id, 0, k.id);
+    await E.linkCompound(p, k, String(E.editorData(k).steps[0].products[0].id), c.id);
+    expect(c.schemeId).toBe(k.id);
+    const seen = new Map<string, number>();
+    f.fail = (rel) => { const n = (seen.get(rel) ?? 0) + 1; seen.set(rel, n); return fail(rel, n, { b: b.folder, k: k.folder }); };
+    f.failMove = (from) => !!failMove?.(from, { b: b.folder });
+    const message = await p.moveCompound(c.id, b.id, 0).then(() => '', (e: Error) => e.message);
+    f.fail = f.failMove = null;
+    /** What the project says now, and what it says opened again from its files. */
+    const state = (q: SiProject) => ({ in: q.sections.filter((s) => s.type === 'data' && s.items.some((i) => (i.kind === 'scheme' ? i.children : [i]).some((x) => x.id === c.id))).map((s) => s.name), folder: q.compound(c.id).folder });
+    /** The files the scheme's boxes name, on disk. */
+    const named = async (): Promise<boolean[]> => {
+      const d = JSON.parse((await f.readText(`${k.folder}/scheme.json`))!) as { editor: { steps: { products: Json[] }[] } };
+      return Promise.all(d.editor.steps.flatMap((s) => s.products).flatMap((x) => [x.structure, x.picture]).filter(Boolean).map((x) => f.exists(`${k.folder}/${String(x)}`)));
+    };
+    return { f, p, a, b, k, c, message, state, named };
+  };
+
+  it('and whose scheme page can’t be saved again keeps the files that page still names', async () => {
+    const r = await failing((rel, nth, at) => rel === `${at.b}/section.json` || (rel === `${at.k}/scheme.json` && nth > 1));
+    expect(r.message).toMatch(/was not moved .*still in the scheme page .*could not be saved again/s);
+    expect(r.state(r.p)).toEqual({ in: ['Products'], folder: r.c.folder });
+    expect(r.c.schemeId).toBe(r.k.id);
+    expect(E.editorData(r.k).steps[0].products[0].compound).toBe(r.c.id);
+    // (scheme.json on disk was saved without the compound: the copy its box names is still there)
+    const files = await r.named();
+    expect(files.length).toBeGreaterThan(0);
+    expect(files).not.toContain(false);
+    expect(r.state(await SiProject.open(r.f)).in).toEqual(['Products']);
+    // (the next save of the page puts it right)
+    await r.p.saveScheme(r.k);
+    expect((await SiProject.open(r.f)).compound(r.c.id).schemeId).toBe(r.k.id);
+  });
+
+  it.each([
+    ['the new section can’t be saved', (rel: string, _n: number, at: { b: string; k: string }) => rel === `${at.b}/section.json`],
+    ['the scheme page can’t be saved', (rel: string, _n: number, at: { b: string; k: string }) => rel === `${at.k}/scheme.json`],
+    ['the copy for its box can’t be written', (rel: string) => rel.endsWith('.mol')],
+  ])('and whose folder can’t come back is shown where its files are: %s', async (_name, fail) => {
+    const r = await failing(fail, (from, at) => from.startsWith(`${at.b}/compounds/`));
+    expect(r.message).toMatch(/is in “Reagents” now/);
+    expect(r.state(r.p).in).toEqual(['Reagents']);
+    expect(r.c.sectionId).toBe(r.b.id);
+    expect(r.c.schemeId).toBeNull();
+    expect(r.c.folder.startsWith(`${r.b.folder}/`)).toBe(true);
+    expect(await r.f.exists(`${r.c.folder}/compound.json`)).toBe(true);
+    expect(await r.named()).not.toContain(false);
+    expect(r.state(await SiProject.open(r.f))).toEqual(r.state(r.p));
   });
 });
 
@@ -283,6 +361,22 @@ describe('Old files that can’t go to the Trash', () => {
     await mode.change(p, 'Add Box', () => E.addBox(p, k, E.START));
     await tick(20);
     expect(said).toEqual([]);
+  });
+
+  it('are said with the command’s own message, and not after a step that failed', async () => {
+    const p = await SiProject.create(new JournalFolder(new MemoryFolder('P')), 'P');
+    const { mode, said } = openMode(p, { kind: 'references' });
+    const host = (mode as unknown as { host: { flash(m: string): void } }).host;
+    await mode.change(p, 'Remove Step', async () => { p.leftUndone.push('Old files stay.'); });
+    host.flash('Step removed.');
+    await tick(20);
+    expect(said).toEqual(['Step removed. Old files stay.']);
+    said.length = 0;
+    await mode.change(p, 'Remove Step', async () => { p.leftUndone.push('Old files stay.'); throw new Error('no'); }).catch(() => {});
+    await (mode as unknown as { act(f: () => Promise<void>): Promise<void> }).act(async () => { p.leftUndone.push('Old files stay.'); throw new SiProjectError('Not saved.'); });
+    await mode.change(p, 'Other', async () => {});
+    await tick(20);
+    expect(said).toEqual(['Not saved.']);
   });
 });
 
@@ -325,6 +419,27 @@ describe('A structure kept as a PDF picture', () => {
     document.body.append(page.el);
     await until(() => page.el.querySelector('.si-spectra-struct'));
     expect(page.el.querySelector<HTMLImageElement>('.si-spectra-struct img')?.src).toContain('STRUCT');
+  });
+
+  it('is drawn once for the Spectra page, and again when the file has changed', async () => {
+    const p = await pdfStructureProject();
+    const c = p.compounds.find((x) => x.id === 'c-26c39a99')!;
+    let drawn = 0;
+    const open = async (): Promise<void> => {
+      const page = new SiSpectraPage({
+        project: p, compound: c, section: null, flash: () => {}, idOf: () => '2a', contentsOf: () => null, sizeOf: () => null, pictureOf: () => null,
+        pdfPages: async (b: Uint8Array) => { if (new TextDecoder().decode(b).includes('structure')) drawn++; return pdfPages(b); }, contentBox: async () => null, inkMap: async () => null,
+        act: async (g: () => Promise<unknown>) => { await g(); }, chosen: () => {}, openSection: () => {}, openData: () => {},
+      } as never);
+      document.body.replaceChildren(page.el);
+      await until(() => page.el.querySelector('.si-spectra-struct img'));
+    };
+    await open();
+    await open();
+    expect(drawn).toBe(1);
+    await p.folder.writeText(`${c.folder}/structure.pdf`, '%PDF structure, drawn again');
+    await open();
+    expect(drawn).toBe(2);
   });
 });
 
@@ -390,6 +505,18 @@ describe('Import SI', () => {
     expect(names).toEqual(['media/new.png']);
   });
 
+  it('leaves out a ChemDraw object deleted or moved away, and the second copy of one in a text box', () => {
+    const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml"';
+    const ole = (id: string) => `<w:r><w:object><v:shape id="s${id}"/><o:OLEObject ProgID="ChemDraw.Document.6.0" ShapeID="s${id}" ObjectID="${id}"/></w:object></w:r>`;
+    const count = (inner: string): number => Rd.readSiDocx('si.docx', zipSync({ 'word/document.xml': strToU8(`<w:document ${ns}><w:body><w:p><w:r><w:t>Words</w:t></w:r>${inner}</w:p></w:body></w:document>`) })).paras.reduce((n, x) => n + x.objects.filter((o) => o.kind !== 'picture').length, 0);
+    const alt = (choice: string, fallback: string) => `<w:r><mc:AlternateContent><mc:Choice Requires="wps">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent></w:r>`;
+    expect(count(ole('1') + ole('2'))).toBe(2);
+    expect(count(`<w:del>${ole('1')}</w:del><w:moveFrom>${ole('1')}</w:moveFrom>${ole('2')}`)).toBe(1);
+    expect(count(alt(`<w:p>${ole('1')}</w:p>`, `<w:p>${ole('1')}</w:p>`))).toBe(1);
+    // (the only copy is read)
+    expect(count(alt('<w:p/>', `<w:p>${ole('1')}</w:p>`))).toBe(1);
+  });
+
   it('shows a WebP picture found in the document as one', async () => {
     const URLs = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
     const types: string[] = [];
@@ -408,6 +535,55 @@ describe('Import SI', () => {
       await until(() => types.length);
       expect(types).toContain('image/webp');
     } finally { [URLs.createObjectURL, URLs.revokeObjectURL] = kept; }
+  });
+});
+
+describe('Import SI: a picture that can’t be read, and citations', () => {
+  it('says so when the picture of a drawing with an element list can’t be read', async () => {
+    const make = async (pictureFor?: (b: Uint8Array) => Promise<never>) => {
+      const plan = I.analyse([]);
+      const c = I.newCompound('3a', 'Listed');
+      c.structure_picture = strToU8('emf');
+      plan.compounds = [c];
+      plan.own_objects = [[]];
+      const got = await applyPlan(await SiProject.create(new MemoryFolder('P'), 'P'), plan, 'si.docx', { pictureFor });
+      return { notes: got.notes, lines: importSummary(got, plan).join('\n') };
+    };
+    for (const got of [await make(), await make(async () => null as never)]) {
+      expect(got.notes.join('\n')).toMatch(/3a: the picture of its structure could not be read/);
+      expect(got.lines).toContain('1 have no structure yet');
+    }
+    const ok = await make(async () => [pngHeader(30, 20), '.png', null, ''] as never);
+    expect(ok.notes).toEqual([]);
+    expect(ok.lines).toContain('1 got only the picture of their ChemDraw drawing');
+    expect(ok.lines).not.toContain('no structure yet');
+  });
+
+  it('numbers the references by the printed text, not by the order of a procedure’s blanks', async () => {
+    const p = await SiProject.create(new MemoryFolder('P'), 'P');
+    const plan = I.analyse([
+      Rd.newPara([Rd.R('General Procedure A: Reduction', true)]),
+      Rd.newPara([Rd.R('To a solution of the ketone (1.0 equiv) in MeOH was added NaBH4 (1.5 equiv).')]),
+    ]);
+    const c = I.newCompound('3a', '1-Phenylethanol');
+    c.gp_key = plan.gps[0].key;
+    c.gp_values = { 'starting material': 'acetophenone[2]', reagent: 'NaBH4[1]' };
+    plan.compounds = [c];
+    plan.own_objects = [[]];
+    plan.references = [...readList(['(1) Smith, J. Org. Synth. 1950, 1, 1.', '(2) Doe, J. Org. Synth. 1951, 2, 2.'])];
+    const got = await applyPlan(p, plan, 'si.docx');
+    const made = p.compound(got.created[0]);
+    const printed = async (text: string): Promise<string[]> => {
+      await p.writeCompoundText(made, 'procedure', text);
+      const doc = (await compileSi(p, compileHost)).doc;
+      return doc.runs.flatMap((r) => { const o = r.obj === undefined ? null : doc.objects[r.obj]; return o?.kind === 'cite' ? o.refs : []; });
+    };
+    const v = (valuesOf(made).procedure as { values: Record<string, string> }).values;
+    const [doe, smith] = [v['starting material'], v.reagent].map((x) => /@cite\{([^}]*)\}/.exec(x)![1]);
+    expect(p.references.map((r) => r.id)).toEqual([smith, doe]);
+    // (the citations stay where their words are, so their order in the text numbers them)
+    expect((await printed(`From ${v['starting material']} and ${v.reagent}.`)).slice(-2)).toEqual([doe, smith]);
+    expect((await printed(`With ${v.reagent} from ${v['starting material']}.`)).slice(-2)).toEqual([smith, doe]);
   });
 });
 
@@ -435,6 +611,12 @@ describe('Tables of a Custom section', () => {
     const w: Json = { id: 't-3', header_rows: 0, columns: [], footnotes: [], rows: [[{ text: 'A' }, { text: 'B', colspan: 2, [FORMAT_KEY]: { borders: { right: line } } }, null]] };
     merge(w, { r: 0, c: 0, rows: 1, cols: 3 });
     expect((((w.rows as Json[][])[0][0][FORMAT_KEY] as Json | undefined)?.borders as Json | undefined)?.right).toEqual(line);
+    // rows 1 and 2 of column 1 merged, the table's outside borders put on after, then the whole table merged:
+    // the bottom line is the merged first cell's own
+    const sides = (...on: string[]): Json => ({ [FORMAT_KEY]: { borders: Object.fromEntries(on.map((x) => [x, line])) } });
+    const x: Json = { id: 't-4', header_rows: 0, columns: [], footnotes: [], rows: [[{ text: 'A', rowspan: 2, ...sides('top', 'left', 'bottom') }, { text: 'B', ...sides('top', 'right') }], [null, { text: 'C', ...sides('bottom', 'right') }]] };
+    merge(x, { r: 0, c: 0, rows: 2, cols: 2 });
+    expect(((x.rows as Json[][])[0][0][FORMAT_KEY] as Json).borders).toEqual({ top: line, left: line, bottom: line, right: line });
   });
 
   it('take a pasted cell that starts with spaces and “##” as those words', () => {
@@ -453,6 +635,42 @@ describe('Live Preview formatting', () => {
     const got = applyPreviewFormats(doc, [{ start: 0, end: 3, src }], [], items);
     expect(got.runs.some((r) => r.sup || r.sub)).toBe(false);
   });
+
+  // Superscript and Subscript put on, then turned off, over any two stretches of "abcdef": worked out
+  // here letter by letter as Word does it (one takes the other's place, off leaves plain text)
+  const src = 's:s1|text', word = 'abcdef';
+  type Step = [number, number, 'sup' | 'sub', boolean];
+  const shown = (items: PreviewFormat[], base: DocText['runs'] = [{ text: word }]): string => applyPreviewFormats({ runs: base, paras: [{}], objects: {} } as unknown as DocText, [{ start: 0, end: 6, src }], [], items)
+    .runs.map((r) => (r.sup ? '^' : r.sub ? '_' : '.').repeat(r.text.length)).join('');
+  const run = (steps: Step[]): PreviewFormat[] => steps.reduce<PreviewFormat[]>((items, [a, b, k, on]) => addFormat(items, src, word, a, b, { [k]: on }), []);
+  const spans: [number, number][] = [[0, 6], [2, 4], [0, 2], [1, 4], [3, 6]];
+
+  it('Superscript and Subscript over parts of each other turn off to plain text', () => {
+    for (const { first, one, two, off } of cases({ first: ['sup', 'sub'] as const, one: spans, two: spans, off: spans })) {
+      const other = first === 'sup' ? 'sub' : 'sup';
+      const steps: Step[] = [[one[0], one[1], first, true], [two[0], two[1], other, true], [off[0], off[1], other, false]];
+      const want = [...word].map(() => '.');
+      for (const [a, b, k, on] of steps) for (let i = a; i < b; i++) { const mark = k === 'sup' ? '^' : '_'; if (on) want[i] = mark; else if (want[i] === mark) want[i] = '.'; }
+      expect(shown(run(steps)), JSON.stringify(steps)).toBe(want.join(''));
+      // (put on again, it is back)
+      for (let i = off[0]; i < off[1]; i++) want[i] = other === 'sup' ? '^' : '_';
+      expect(shown(run([...steps, [off[0], off[1], other, true]])), JSON.stringify(steps)).toBe(want.join(''));
+    }
+  });
+
+  it('Clear All Formatting takes a subscript off with what it left, and the text’s own look is back', () => {
+    const base = [{ text: 'ab' }, { text: 'cd', sup: true }, { text: 'ef' }] as DocText['runs'];
+    const items = run([[2, 4, 'sub', true]]);
+    expect(shown(items, base)).toBe('..__..');
+    expect(clearFormats(items, src, word, 0, 6)).toEqual([]);
+    expect(shown(clearFormats(items, src, word, 0, 6), base)).toBe('..^^..');
+  });
+
+  it('Subscript put in the field itself takes the place of a superscript kept beside it', () => {
+    const items = run([[0, 6, 'sup', true]]);
+    expect(shown(clearRaised(items, src, word, 2, 4, { sub: true }))).toBe('^^..^^');
+    expect(shown(clearRaised(items, src, word, 2, 4, { sup: true }))).toBe('^^^^^^');
+  });
 });
 
 describe('Manuscript Check', () => {
@@ -464,6 +682,43 @@ describe('Manuscript Check', () => {
     const src = readDocx('ms.docx', zipSync({ 'word/document.xml': strToU8(xml) }));
     expect(src.error ?? '').toBe('');
     expect(JSON.stringify(src).split('94').length - 1).toBe(JSON.stringify(readDocx('ms.docx', zipSync({ 'word/document.xml': strToU8(xml.replace(/<mc:Fallback>.*<\/mc:Fallback>/, '')) }))).split('94').length - 1);
+  });
+
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const word = (body: string) => {
+    const files: Record<string, Uint8Array> = { 'word/document.xml': strToU8(`<w:document ${NS}><w:body>${body}</w:body></w:document>`) };
+    files['word/_rels/document.xml.rels'] = strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${['r1', 'r2'].map((x) => `<Relationship Id="${x}" Type="image" Target="media/${x}.png"/>`).join('')}</Relationships>`);
+    const figures: string[] = [];
+    const src = readDocx('ms.docx', zipSync(files), (m) => { figures.push(m); });
+    return { src, figures: figures.length };
+  };
+  const r = (x: string) => `<w:r>${x}</w:r>`, t = (x: string) => r(`<w:t xml:space="preserve">${x}</w:t>`), para = (x: string) => `<w:p>${x}</w:p>`;
+  const box = (x: string) => `<w:drawing><w:txbxContent>${x}</w:txbxContent></w:drawing>`, vbox = (x: string) => `<w:pict><w:txbxContent>${x}</w:txbxContent></w:pict>`;
+  const alt = (choice: string, fallback: string) => r(`<mc:AlternateContent><mc:Choice Requires="wps">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`);
+  const blip = (id: string) => `<w:drawing><a:blip r:embed="${id}"/></w:drawing>`, vml = (id: string) => `<w:pict><v:imagedata r:id="${id}"/></w:pict>`;
+  const yields = (x: { src: { records: unknown[] } }) => x.src.records.map((q) => `${String((q as Json).id)}: ${String((q as Json).yield)}`);
+
+  it('reads words that only the copy for older programs holds', () => {
+    const said = para(t('We obtained compound 2a in 94% yield.'));
+    const want = yields(word(para(t('We obtained compound 2a in 94% yield.'))));
+    expect(want).toEqual(['2a: 94']);
+    for (const choice of ['', box(''), box(para(t(' '))), box(para(`<w:moveFrom>${t('old')}</w:moveFrom>`)), blip('r1')]) expect(yields(word(para(alt(choice, vbox(said))))), choice).toEqual(want);
+    expect(yields(word(para(alt(box(said), vbox(said)))))).toEqual(want);
+  });
+
+  it('counts a drawing once, and none that Track Changes deleted or moved away', () => {
+    expect(word(para(r(blip('r1')))).figures).toBe(1);
+    expect(word(para(alt(blip('r1'), vml('r2')))).figures).toBe(1);
+    expect(word(para(alt(box(para(t('words'))), vml('r2')))).figures).toBe(1);
+    expect(word(para(`<w:del>${r(blip('r1'))}</w:del>${r(blip('r2'))}`)).figures).toBe(1);
+    expect(word(para(`<w:moveFrom>${r(vml('r1'))}</w:moveFrom>`)).figures).toBe(0);
+  });
+
+  it('does not run a text box’s words into the paragraph’s, nor part a word at the box', () => {
+    // ("compound" of the paragraph and "2a" of the box; the box is anchored inside "obtained")
+    const got = word(para(`${t('We obt')}${alt(box(para(t('scheme')) + para(t('yields'))), '')}${t('ained compound 2a')}`)).src.tokens;
+    expect(got).toContain('2a');
+    expect(word(para(`${t('made 2a')}${alt(box(para(t('compound 3b'))), '')}`)).src.tokens).toEqual(expect.arrayContaining(['2a', '3b']));
   });
 
   it('Remove File that failed is not said to be done', async () => {
@@ -500,6 +755,86 @@ describe('A damaged project file', () => {
   });
 });
 
+describe('A damaged section record', () => {
+  /** A Custom section with a table and a figure whose record names `file`. */
+  const withFigure = async (file: string) => {
+    const f = new MemoryFolder('P');
+    const p = await SiProject.create(f, 'P');
+    const s = await p.addSection('text', 'Methods');
+    await p.addTextTable(s, { id: 'TT', header_rows: 0, columns: [], rows: [[{ text: 'A' }]], footnotes: [] });
+    s.data.figures = { 'f-1': { file } };
+    await p.saveSection(s);
+    await p.writeSectionText(s, 'Words\n!figure{f-1}\n!table{TT}');
+    return { f, p, s };
+  };
+
+  it.each(['', '.', '..', './', '../', 'section.json', 'Section.JSON', 'section.json. ', 'content.txt', 'tables', 'tables/TT.json', 'Tables\\TT.json', './tables/TT.json', 'images/..'])('deleting a figure whose record names “%s” takes only the record', async (file) => {
+    const { f, p, s } = await withFigure(file);
+    const before = [...f.files.keys()].sort();
+    await p.deleteTextObject(s, 'figure', 'f-1');
+    expect([...f.files.keys()].sort()).toEqual(before);
+    expect(s.data.figures ?? {}).toEqual({});
+    expect(await p.readTable(s, 'TT')).not.toBeNull();
+  });
+
+  it.each(['images/photo', 'photo', 'images/photo.png'])('a figure’s file “%s” goes to the Trash with its record', async (file) => {
+    const { p, s } = await withFigure(file);
+    await p.folder.writeText(`${s.folder}/${file}`, 'a picture');
+    await p.deleteTextObject(s, 'figure', 'f-1');
+    expect(await p.folder.exists(`${s.folder}/${file}`)).toBe(false);
+    expect((await listTrash(p)).map((x) => x.kind)).toEqual(['figure']);
+  });
+
+  it.each(['..', '.', 'section.json'])('a new file for a section that names “%s” leaves the project’s folders where they are', async (file) => {
+    const p = await SiProject.create(new MemoryFolder('P'), 'P');
+    const s = await p.addSection('xray', 'Crystal');
+    s.data.file = file;
+    await p.saveSection(s);
+    expect(await p.attachSectionFile(s, 'a.cif', strToU8('data_a'))).toBe('a.cif');
+    expect(await listTrash(p)).toHaveLength(0);
+    expect((await SiProject.open(p.folder)).sections.map((x) => x.name)).toContain('Crystal');
+  });
+
+  it('a scheme’s box that names the scheme’s own file or folder is removed alone', async () => {
+    for (const file of ['.', '..', 'scheme.json']) {
+      const p = await SiProject.create(new MemoryFolder('P'), 'P');
+      const s = await p.addSection('data', 'Products');
+      const k = await p.addScheme(s.id);
+      const box = E.editorData(k).steps[0].products[0];
+      box.structure = file;
+      await p.saveScheme(k);
+      await E.removeBox(p, k, String(box.id));
+      expect(await p.folder.exists(`${k.folder}/scheme.json`), file).toBe(true);
+      expect(await listTrash(p)).toHaveLength(0);
+    }
+  });
+});
+
+describe('Cite from My Library', () => {
+  it('that could not be saved is not said to be added', async () => {
+    const f = new FailingFolder('P');
+    const p = await SiProject.create(new JournalFolder(f), 'P');
+    const { mode, said } = openMode(p, { kind: 'references' });
+    (mode as unknown as { host: Json }).host.library = async () => ({ now: { references: [{ id: 'r1', type: 'article', authors: ['Smith, J.'], title: 'A reduction', journal: 'Org. Synth.', year: '1950' }] } });
+    const cite = async (): Promise<void> => {
+      const done = (mode as unknown as { citeFromLibrary(c: null): Promise<void> }).citeFromLibrary(null);
+      await until(() => document.querySelector('dialog[open] input[type="checkbox"]'));
+      document.querySelector<HTMLInputElement>('dialog[open] input[type="checkbox"]')!.click();
+      const d = document.querySelector<HTMLDialogElement>('dialog[open]')!;
+      d.returnValue = 'ok';
+      d.dispatchEvent(new Event('close'));
+      await done;
+    };
+    f.fail = (rel) => rel.endsWith('references.json');
+    await cite();
+    expect(said.join(' ')).toContain('could not write');
+    expect(said.join(' ')).not.toContain('added');
+    f.fail = null;
+    await cite();
+    expect(said.join(' ')).toContain('added to the project');
+  });
+});
+
 describe('Captions', () => {
   it('keep a mentioned compound’s ID in what a document’s cross-reference shows', async () => {
     const p = await SiProject.open(exampleFolder());
@@ -527,6 +862,21 @@ describe('The menu of compounds after “@”', () => {
     item.click();
     expect(box.el.textContent!.trim()).toBe('Made from 2a');
     expect(saved.at(-1)).toMatch(/^Made from @\{?c-1/);
+  });
+
+  it('changes nothing when what was typed is no longer there', () => {
+    const box = new SiRichBox('', { label: () => '2a', mentionable: () => [{ id: 'c-1', label: '2a', text: '1-Phenylethanol' }], changed: () => {} });
+    document.body.append(box.el);
+    box.el.textContent = 'Made from @2a';
+    const node = box.el.firstChild!;
+    getSelection()!.collapse(node, 13);
+    Range.prototype.getBoundingClientRect ??= () => ({ left: 0, top: 0, bottom: 0, right: 0, width: 0, height: 0 }) as DOMRect;
+    box.el.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    const item = document.querySelector<HTMLButtonElement>('.si-mention-menu button')!;
+    node.textContent = 'Made from benzaldehyde';
+    item.click();
+    expect(box.el.textContent).toBe('Made from benzaldehyde');
+    expect(document.querySelector('.si-mention-menu')).toBeNull();
   });
 });
 
