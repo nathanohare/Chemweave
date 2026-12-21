@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // Seven chart problems found by using the app in a browser (issue 1579): each test failed before its fix.
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { chartData, chartFromRange, type Chart, type ChartKind } from '../src/sheet/chart';
 import { drawChart, hitPart, type ChartHits } from '../src/render/chart-draw';
 import { VectorContext, type Item } from '../src/render/vector';
+import { rig, settleFrames, stubBrowser } from './review-batch12-harness';
 
 /** A sheet of typed cells and a chart of all of them. */
 function charted(rows: string[][], kind: ChartKind, look: (c: Chart) => Chart = (c) => c): { wb: Workbook; sheet: Sheet; chart: Chart } {
@@ -72,5 +73,47 @@ describe('L5-02 ▸ data labels of stacked columns and bars', () => {
     expect(cut.texts.some((x) => x.t === '13')).toBe(false);
     // (a piece cut off by the axis: its label in the middle of what shows)
     centered(cut.texts.find((x) => x.t === '71')!, cut.fills.filter((f) => f.color === BLUE && f.w > 12)[0]);
+  });
+});
+
+describe('L5-05 ▸ settings opened while the side panel is closed', () => {
+  beforeEach(() => stubBrowser());
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  /** A sheet with a chart picked, and a side panel that is closed until it is asked to open. */
+  function closed() {
+    const panel = { open: false };
+    const r = rig(['Sheet1'], { openPanel: () => { panel.open = true; } });
+    const { chart } = charted(SOLVENTS, 'column');
+    r.wb.edit('x', () => { SOLVENTS.forEach((row, i) => row.forEach((t, j) => r.wb.sheet.setInput(i, j, t))); r.wb.sheet.setCharts([chart]); });
+    r.mode.view.pickChart(chart.id);
+    settleFrames();
+    return { ...r, panel };
+  }
+  const inPanel = () => !!document.activeElement?.closest('#cell-body');
+
+  it('All Settings opens the panel and goes to its first box', () => {
+    const { mode, panel } = closed();
+    mode.run('chart-edit');
+    expect(panel.open).toBe(true);
+    expect(inPanel()).toBe(true);
+  });
+  it('double-clicking a chart opens the panel', () => {
+    const { mode, panel } = closed();
+    (mode.view as unknown as { host: { editChart(): void } }).host.editChart();
+    expect(panel.open).toBe(true);
+    expect(inPanel()).toBe(true);
+  });
+  it('Format Cells opens the panel at the number format', () => {
+    const { mode, panel } = closed();
+    mode.view.pickChart(null);
+    mode.run('format-cells');
+    expect(panel.open).toBe(true);
+    expect(inPanel()).toBe(true);
+  });
+  it('a dashboard tile\'s settings open the panel', () => {
+    const { priv, panel } = closed();
+    priv.dashUi.focusPanel();
+    expect(panel.open).toBe(true);
   });
 });

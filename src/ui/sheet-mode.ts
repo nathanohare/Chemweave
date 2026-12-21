@@ -148,6 +148,8 @@ export interface SheetModeHost {
   pickPicture?(): Promise<{ bytes: Uint8Array; mime: string; name: string } | null>;
   /** File > Print, for the Print button in Print Preview. */
   print?(): void;
+  /** Open the side panel, when it is folded away, with the Cell section showing (before one of its boxes is given the keys). */
+  openPanel?(): void;
 }
 
 const OWN_KIND = 'chem-illustrator-cells';
@@ -281,6 +283,7 @@ export class SheetMode {
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
+      openPanel: () => this.host.openPanel?.(),
     });
     this.chartGallery = new ChartGallery(() => this.view, (k) => this.run(`chart-${k}`), (p) => {
       if (this.view.sheet?.dashboard) { this.host.flash('Insert a chart template on a sheet: a dashboard shows charts of data kept on a sheet.', 5000); return; }
@@ -334,7 +337,7 @@ export class SheetMode {
     this.outline = new SheetOutline({ ...basic, edit: (label, fn, after) => this.edit(label, fn, after), table: (at) => (this.view.sheet ? this.tableAt(at) : null) });
     this.sparks = new SheetSparklines(basic);
     this.views = new SheetViews({ ...basic, formulaBar: () => { this.showFormulaBar(); this.showRibbonState(); } });
-    this.dashUi = new DashboardUi({ view: this.view, charts: this.charts, flash: (m, ms) => this.host.flash(m, ms) });
+    this.dashUi = new DashboardUi({ view: this.view, charts: this.charts, flash: (m, ms) => this.host.flash(m, ms), openPanel: () => this.host.openPanel?.() });
     this.wireFormulaBar();
     this.wireRibbon();
   }
@@ -1548,6 +1551,7 @@ export class SheetMode {
 
   /** Ctrl+1: the number format box in the panel. */
   private focusFormat(): void {
+    this.host.openPanel?.();
     this.renderPanel();
     const box = this.panel.querySelector<HTMLInputElement>('.cp-format');
     box?.focus();

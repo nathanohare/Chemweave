@@ -11245,6 +11245,7 @@ function loadSheetMode(): Promise<SheetMode> {
       askName: () => askReviewName(() => storeSettings()),
       pickPicture: () => pickPicture(),
       print: () => void printNow(),
+      openPanel: () => { if (sideIsFolded() || sideHiddenEmpty()) command('fold-side'); sideSections.show('cell-section'); },
     }, sheetChem);
     modeLoaded('sheet');
     return sheetMode;

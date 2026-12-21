@@ -28,6 +28,8 @@ export interface ChartHost {
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): void;
   flash(msg: string, ms?: number): void;
+  /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
+  openPanel?(): void;
 }
 
 type MenuItem = [string, () => void, boolean?] | null;
@@ -503,6 +505,7 @@ export class SheetCharts {
   }
 
   focusPanel(): void {
+    this.host.openPanel?.();
     document.querySelector<HTMLElement>('#cell-body input, #cell-body select')?.focus();
   }
 
