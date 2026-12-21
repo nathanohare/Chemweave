@@ -15,7 +15,7 @@ import {
   DIAGRAM_BY_ID, diagramStructureLines, readDiagramStructures, type DiagramData,
 } from '../design/diagrams';
 import {
-  fromRows, rowIcon, rowLane, rowsOf, setRowIcon, usesHierarchy, type DiagramRow,
+  fromRows, readRow, rowIcon, rowLane, rowsOf, rowWithParts, usesHierarchy, type DiagramRow, type RowParts,
 } from '../design/diagram-rows';
 import {
   MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS,
@@ -177,23 +177,19 @@ function outlineRowDisplay(row: DiagramRow, layout: string): string {
   return row.label;
 }
 
-function applyOutlineRowText(prev: DiagramRow, rawText: string, layout: string): DiagramRow {
+/** The row with the text typed in its box; `held`: its pieces when the box was entered (an icon list's icon, not read again as its words are typed). */
+function applyOutlineRowText(prev: DiagramRow, rawText: string, layout: string, held: RowParts): DiagramRow {
   const trimmed = rawText.trim();
   if (!trimmed) {
     if (layout === 'icon-list' && prev.level === 0) {
-      const ic = rowIcon(prev).icon;
+      const ic = held.icon;
       return ic ? { level: prev.level, label: `[${ic}]` } : { level: prev.level, label: '[]' };
     }
     return { level: prev.level, label: '[]' };
   }
   if (layout === 'icon-list' && prev.level === 0) {
-    const ic = rowIcon(prev).icon;
-    const base: DiagramRow = {
-      level: prev.level,
-      label: rawText,
-      ...(prev.rich && labelParts(rawText, prev.rich) === prev.rich ? { rich: prev.rich } : {}),
-    };
-    return setRowIcon(base, ic);
+    const rich = held.wordsRich && labelParts(rawText, held.wordsRich) === held.wordsRich ? held.wordsRich : undefined;
+    return rowWithParts({ ...prev, parts: held }, { words: rawText, wordsRich: rich }, layout);
   }
   return {
     level: prev.level,
@@ -1128,12 +1124,19 @@ export class DiagramPane {
         inp.placeholder = `Item ${i + 1}`;
         inp.setAttribute('aria-label', `Item ${i + 1}`);
 
+        let held = readRow(row, d0.layout);
+        const readHeld = (): DiagramRow | null => {
+          const cur = this.hooks.doc().shapes.get(id)?.diagram;
+          const now = cur?.layout === d0.layout ? rowsOf(cur)[i] : undefined;
+          if (now) held = readRow(now, d0.layout);
+          return now ?? null;
+        };
         const commitText = () => {
           const cur = this.hooks.doc().shapes.get(id)?.diagram;
           if (!cur) return;
           const curRows = rowsOf(cur);
           if (i >= curRows.length) return;
-          curRows[i] = applyOutlineRowText(curRows[i], inp.value, cur.layout);
+          curRows[i] = applyOutlineRowText(curRows[i], inp.value, cur.layout, held);
           const next = fromRows(curRows, cur.layout);
           if (next.text !== cur.text || JSON.stringify(next.rich) !== JSON.stringify(cur.rich)) {
             this.hooks.restyleDiagram(id, { text: next.text, rich: next.rich });
@@ -1142,6 +1145,13 @@ export class DiagramPane {
 
         inp.addEventListener('input', commitText);
         inp.addEventListener('change', commitText);
+        inp.addEventListener('focus', readHeld);
+        // (left: an icon typed in brackets is the item's icon now, not its words; not when only the window loses the focus)
+        inp.addEventListener('blur', () => {
+          if (document.activeElement === inp || !inp.isConnected) return;
+          const now = readHeld();
+          if (now) inp.value = outlineRowDisplay(now, d0.layout);
+        });
         inp.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
@@ -1150,6 +1160,10 @@ export class DiagramPane {
           }
           if (e.key === 'Tab') {
             if (hier) {
+              // (an item that can go no further down or up lets the key move on, so the keyboard isn't held here)
+              const cur = this.hooks.doc().shapes.get(id)?.diagram;
+              const levels = cur ? rowsOf(cur).map((r) => r.level) : [];
+              if (e.shiftKey ? !levels[i] : (levels[i] ?? 0) > (levels[i - 1] ?? -1)) return;
               e.preventDefault();
               commitText();
               changeLevel(e.shiftKey ? -1 : 1);

@@ -3,34 +3,46 @@
 // (DiagramData.rich), keyed by the item's line number and kept only while they spell its words.
 // Also pure contextual helpers for Icon List ([icon]), Swimlane (Lane: step & flowchart node kinds),
 // Dated Timeline / Gantt (Task: date), and top-level block reordering / mirroring.
+//
+// A line's words are read for a lane, a date or an icon once, when its card is drawn or left
+// (settleRow). While someone types, the pieces are kept apart (DiagramRow.parts) and the line is put
+// together from them (rowWithWords, rowWithParts): reading it again at each key would take the
+// person's own words for a lane or a date.
 
 import { chemRuns } from '../text/chemtext';
 import { labelFromParts, labelParts, type LabelPart } from './energy';
-import { laneSplit, lineParts, readsIcons, shownText, type DiagramData } from './diagrams';
+import { DIAGRAM_BY_ID, laneSplit, lineParts, readsIcons, shownText, type DiagramData } from './diagrams';
 import { parseTaskLine } from './timescale';
 import { minOf } from '../io/min-max';
 
 /** One row of the window: how far down the outline it is, its words (an icon in [ ] in front kept as typed), and their pieces when they hold looks. */
-export interface DiagramRow { level: number; label: string; rich?: LabelPart[] }
+export interface DiagramRow {
+  level: number;
+  label: string;
+  rich?: LabelPart[];
+  /** What its card holds, apart (settleRow); left out, they are read from the label. Never saved. */
+  parts?: RowParts;
+}
 
 /** Flowchart / swimlane step shape kinds matching `diagrams.ts` (`box`, `fcDecision`, `fcTerminator`). */
 export type FlowNodeKind = 'step' | 'decision' | 'terminal';
 
-const HIERARCHY_LAYOUTS = new Set([
-  'org',
-  'tree-h',
-  'radial',
-  'ring',
-  'matrix',
-  'vertical-list',
-  'horizontal-list',
-  'blocks',
-  'gantt',
-]);
+/** An item's own words, and what the boxes and buttons beside them in its card say. */
+export interface RowParts {
+  words: string;
+  wordsRich?: LabelPart[];
+  /** The icon list's icon, without its brackets. */
+  icon: string | null;
+  /** A name in brackets the words themselves began with when read ("[beaker] [Pd] catalyst"): not a newly typed icon. */
+  tag: string | null;
+  lane: string;
+  date: string;
+  kind: FlowNodeKind;
+}
 
-/** Whether indentation represents genuine hierarchy or nested sub-lists in `layout` (false for linear/flat layouts). */
+/** Whether lines under an item are drawn in `layout`, so its items can be indented: every layout of the gallery draws them. */
 export function usesHierarchy(layout: string): boolean {
-  return HIERARCHY_LAYOUTS.has(layout);
+  return DIAGRAM_BY_ID.has(layout);
 }
 
 const TERMINAL_RE = /^(start|begin|end|finish|stop|done)$/i;
@@ -211,23 +223,22 @@ export function rowIcon(row: DiagramRow): { icon: string | null; words: string; 
   return { icon, words: stripped.label, ...(wordsRich ? { wordsRich } : {}) };
 }
 
-/** Set or clear `[icon] ` at the start of `row.label` while preserving `row.rich` alignment on `words`. */
+/** `words` with `[icon] ` put in front (after a bullet typed there); the words are not read. */
+function withIcon(level: number, words: string, wordsRich: LabelPart[] | undefined, icon: string | null): DiagramRow {
+  const tag = cleanIconTag(icon);
+  const bulletMatch = /^[•\-*–·▪◦]\s+/.exec(words);
+  if (!tag) return composeRow(level, '', words, '', wordsRich);
+  if (!bulletMatch) return composeRow(level, words ? `[${tag}] ` : `[${tag}]`, words, '', wordsRich);
+  const bLen = bulletMatch[0].length;
+  const afterBullet = words.slice(bLen);
+  const afterRich = wordsRich ? extractWordsRich({ level, label: words, rich: wordsRich }, bLen, words.length) : undefined;
+  return composeRow(level, `${bulletMatch[0]}[${tag}]${afterBullet ? ' ' : ''}`, afterBullet, '', afterRich);
+}
+
+/** Set or clear `[icon] ` at the start of a whole row's label, in place of one there, keeping `row.rich` on its words. */
 export function setRowIcon(row: DiagramRow, icon: string | null): DiagramRow {
   const cur = rowIcon(row);
-  const tag = cleanIconTag(icon);
-  const bulletMatch = /^[•\-*–·▪◦]\s+/.exec(cur.words);
-  if (!tag) return composeRow(row.level, '', cur.words, '', cur.wordsRich);
-  if (!bulletMatch) {
-    const leadRaw = cur.words ? `[${tag}] ` : `[${tag}]`;
-    return composeRow(row.level, leadRaw, cur.words, '', cur.wordsRich);
-  }
-  const bLen = bulletMatch[0].length;
-  const afterBullet = cur.words.slice(bLen);
-  const afterRich = cur.wordsRich
-    ? extractWordsRich({ level: row.level, label: cur.words, rich: cur.wordsRich }, bLen, cur.words.length)
-    : undefined;
-  const leadRaw = `${bulletMatch[0]}[${tag}]${afterBullet ? ' ' : ''}`;
-  return composeRow(row.level, leadRaw, afterBullet, '', afterRich);
+  return withIcon(row.level, cur.words, cur.wordsRich, icon);
 }
 
 /** Split a `swimlane` row into its `Lane` name (empty when continuing the previous lane) and step words. */
@@ -247,13 +258,16 @@ export function rowLane(row: DiagramRow): { lane: string; words: string; wordsRi
   return { lane: said.lane, words, ...(wordsRich ? { wordsRich } : {}) };
 }
 
-/** Set or clear `Lane: ` on a `swimlane` row while preserving `row.rich` alignment on `words`. */
+/** `words` with `Lane: ` put in front; the words are not read, so a colon in them stays. */
+function withLane(level: number, words: string, wordsRich: LabelPart[] | undefined, lane: string): DiagramRow {
+  const clean = lane.replace(/:/g, '').trim().slice(0, 40).trim();
+  return composeRow(level, !clean ? '' : words ? `${clean}: ` : `${clean}:`, words, '', wordsRich);
+}
+
+/** Set or clear `Lane: ` on a whole `swimlane` row, in place of the lane it names, keeping `row.rich` on its words. */
 export function setRowLane(row: DiagramRow, lane: string): DiagramRow {
   const cur = rowLane(row);
-  const clean = lane.replace(/:/g, '').trim().slice(0, 40);
-  if (!clean) return composeRow(row.level, '', cur.words, '', cur.wordsRich);
-  const leadRaw = cur.words ? `${clean}: ` : `${clean}:`;
-  return composeRow(row.level, leadRaw, cur.words, '', cur.wordsRich);
+  return withLane(row.level, cur.words, cur.wordsRich, lane);
 }
 
 const isDatedLayout = (layout: string): boolean => layout === 'dated-timeline' || layout === 'gantt';
@@ -279,14 +293,17 @@ export function rowDate(row: DiagramRow, layout: string): { date: string; words:
   return { date: '', words: row.label, ...(wordsRich ? { wordsRich } : {}) };
 }
 
-/** Set or clear `: date` on a `dated-timeline` or `gantt` row while preserving `row.rich` on `words`. */
-export function setRowDate(row: DiagramRow, layout: string, date: string): DiagramRow {
-  if (!isDatedLayout(layout)) return { ...row, ...(row.rich ? { rich: row.rich.map((p) => ({ ...p })) } : {}) };
-  const cur = rowDate(row, layout);
+/** `words` with `: date` put after them; the words are not read, so a date or ratio in them stays. */
+function withDate(level: number, words: string, wordsRich: LabelPart[] | undefined, date: string): DiagramRow {
   const clean = date.trim();
-  if (!clean) return composeRow(row.level, '', cur.words, '', cur.wordsRich);
-  if (!cur.words) return { level: row.level, label: `: ${clean}` };
-  return composeRow(row.level, '', cur.words, `: ${clean}`, cur.wordsRich);
+  return composeRow(level, '', words, clean ? `: ${clean}` : '', wordsRich);
+}
+
+/** Set or clear `: date` on a whole `dated-timeline` or `gantt` row, in place of its date, keeping `row.rich` on its words. */
+export function setRowDate(row: DiagramRow, layout: string, date: string): DiagramRow {
+  if (!isDatedLayout(layout)) return cloneRow(row);
+  const cur = rowDate(row, layout);
+  return withDate(row.level, cur.words, cur.wordsRich, date);
 }
 
 /** Recognize flowchart / swimlane node kind (`step`, `decision` ending in `?`, or `terminal` Start/End) and clean words. */
@@ -299,32 +316,21 @@ export function rowFlowKind(row: DiagramRow): { kind: FlowNodeKind; words: strin
     const wordsRich = extractWordsRich(row, 0, rawTo);
     return { kind: 'decision', words, ...(wordsRich ? { wordsRich } : {}) };
   }
-  const stepPart = laneSplit(row.label)?.step ?? row.label;
-  const stepShown = shownText(stepPart).trim();
-  // Also recognize parenthesized `(Start)` / `(End)` if passed, while matching `diagrams.ts` Start/Begin/End/Finish/Stop/Done
-  const parenMatch = /^\(\s*(.+?)\s*\)$/.exec(stepPart);
-  if (TERMINAL_RE.test(stepShown)) {
-    const wordsRich = extractWordsRich(row, 0, row.label.length);
-    return { kind: 'terminal', words: row.label, ...(wordsRich ? { wordsRich } : {}) };
-  }
-  if (parenMatch && !laneSplit(row.label) && TERMINAL_RE.test(shownText(parenMatch[1]).trim())) {
-    const inner = parenMatch[1];
-    const from = row.label.indexOf(inner);
-    const wordsRich = extractWordsRich(row, from, from + inner.length);
-    return { kind: 'terminal', words: inner, ...(wordsRich ? { wordsRich } : {}) };
-  }
+  const stepShown = shownText(laneSplit(row.label)?.step ?? row.label).trim();
   const wordsRich = extractWordsRich(row, 0, row.label.length);
-  return { kind: 'step', words: row.label, ...(wordsRich ? { wordsRich } : {}) };
+  return { kind: TERMINAL_RE.test(stepShown) ? 'terminal' : 'step', words: row.label, ...(wordsRich ? { wordsRich } : {}) };
 }
 
-/** Set flowchart / swimlane node kind (`step` | `decision` | `terminal`) matching `diagrams.ts` grammar. */
+/** Set a whole row's flowchart / swimlane node kind (`step` | `decision` | `terminal`) matching `diagrams.ts` grammar, keeping its lane. */
 export function setRowFlowKind(row: DiagramRow, kind: FlowNodeKind): DiagramRow {
-  const hasLane = laneSplit(row.label);
-  if (hasLane) {
-    const { lane, words, wordsRich } = rowLane(row);
-    const inner = setRowFlowKind({ level: row.level, label: words, ...(wordsRich ? { rich: wordsRich } : {}) }, kind);
-    return setRowLane(inner, lane);
-  }
+  if (!laneSplit(row.label)) return withKind(row, kind);
+  const { lane, words, wordsRich } = rowLane(row);
+  const step = withKind({ level: row.level, label: words, ...(wordsRich ? { rich: wordsRich } : {}) }, kind);
+  return withLane(row.level, step.label, step.rich, lane);
+}
+
+/** A step without its lane, made this kind; a colon in its words names no lane. */
+function withKind(row: DiagramRow, kind: FlowNodeKind): DiagramRow {
   // Strip any trailing `?` first
   const qMatch = /\s*\?+\s*$/.exec(row.label);
   const rawTo = qMatch ? qMatch.index : row.label.length;
@@ -349,10 +355,85 @@ export function setRowFlowKind(row: DiagramRow, kind: FlowNodeKind): DiagramRow 
   return composeRow(row.level, '', baseWords, '', baseRich);
 }
 
+// ---------------------------------------------------------------- a card's pieces, apart
+
+/** What stands beside an item's words in `layout` at this level ('' for the words alone). */
+function readsBeside(layout: string, level: number): 'icon' | 'lane' | 'kind' | 'date' | '' {
+  if (layout === 'gantt') return 'date';
+  if (level > 0) return '';
+  return layout === 'dated-timeline' ? 'date' : layout === 'icon-list' ? 'icon' : layout === 'swimlane' ? 'lane' : layout === 'flowchart' ? 'kind' : '';
+}
+
+const typedTag = (words: string): string | null => ICON_ROW_RE.exec(words)?.[2].toLowerCase() ?? null;
+
+/** A row's pieces as its label reads. */
+export function readRow(row: DiagramRow, layout: string): RowParts {
+  const none: RowParts = { words: row.label, icon: null, tag: null, lane: '', date: '', kind: 'step' };
+  if (/^\[\s*\]$/.test(row.label.trim())) return { ...none, words: '' };
+  switch (readsBeside(layout, row.level)) {
+    case 'icon': { const r = rowIcon(row); return { ...none, ...r, tag: typedTag(r.words) }; }
+    case 'lane': {
+      const { lane, words, wordsRich } = rowLane(row);
+      // (a step that has its lane is read without one, as the layout does: "Facility: Check: Start" is no terminator)
+      const colon = lane && laneSplit(words);
+      const kind = rowFlowKind({ level: row.level, label: words, ...(wordsRich ? { rich: wordsRich } : {}) });
+      return { ...none, ...kind, lane, ...(colon && kind.kind === 'terminal' ? { kind: 'step' as const } : {}) };
+    }
+    case 'kind': return { ...none, ...rowFlowKind(row) };
+    case 'date': return { ...none, ...rowDate(row, layout) };
+    default: return { ...none, ...(row.rich ? { wordsRich: row.rich } : {}) };
+  }
+}
+
+/** The row put together from its pieces, which it keeps: the words go in as they are, never read again. */
+function rowOfParts(p: RowParts, level: number, layout: string): DiagramRow {
+  const beside = readsBeside(layout, level);
+  let row: DiagramRow;
+  if (beside === 'icon') {
+    // (an icon newly typed in front of the words wins over the one chosen before)
+    const typed = typedTag(p.words);
+    row = withIcon(level, p.words, p.wordsRich, typed && typed !== p.tag ? null : p.icon);
+  } else if (beside === 'date') {
+    row = withDate(level, p.words, p.wordsRich, p.date);
+  } else {
+    row = { level, label: p.words, ...(p.wordsRich ? { rich: p.wordsRich } : {}) };
+    if ((beside === 'lane' || beside === 'kind') && p.kind === 'decision') row = withKind(row, 'decision');
+    if (beside === 'lane') row = withLane(level, row.label, row.rich, p.lane);
+  }
+  return { ...row, parts: p };
+}
+
+/**
+ * The row with its pieces read from its label, for a card drawn or just left: a lane, date or icon
+ * typed among the words goes to its own box. What the date box holds stays there even when it is no
+ * date (yet), so it can be put right.
+ */
+export function settleRow(row: DiagramRow, layout: string): DiagramRow {
+  const p = row.parts;
+  if (p?.date.trim() && readsBeside(layout, row.level) === 'date' && withDate(row.level, p.words, p.wordsRich, p.date).label === row.label) return row;
+  return { level: row.level, label: row.label, ...(row.rich ? { rich: row.rich } : {}), parts: readRow(row, layout) };
+}
+
+/** The row with some of its pieces changed (its lane or date box typed in), the others as they were. */
+export function rowWithParts(row: DiagramRow, change: Partial<RowParts>, layout: string): DiagramRow {
+  return rowOfParts({ ...(row.parts ?? readRow(row, layout)), ...change }, row.level, layout);
+}
+
+/**
+ * The row with other words, and what stands beside them as it was. Moved to a level where that
+ * isn't read (a step made a line under another), the whole line stays as its words, so moving it
+ * back loses nothing.
+ */
+export function rowWithWords(row: DiagramRow, words: { label: string; rich?: LabelPart[] }, level: number, layout: string): DiagramRow {
+  const made = rowWithParts(row, { words: words.label, wordsRich: words.rich }, layout);
+  if (readsBeside(layout, level) === readsBeside(layout, row.level)) return { ...made, level };
+  return { level, label: made.label, ...(made.rich ? { rich: made.rich } : {}) };
+}
+
 // ---------------------------------------------------------------- block reordering & mirroring
 
 function cloneRow(r: DiagramRow): DiagramRow {
-  return { level: r.level, label: r.label, ...(r.rich ? { rich: r.rich.map((p) => ({ ...p })) } : {}) };
+  return { level: r.level, label: r.label, ...(r.rich ? { rich: r.rich.map((p) => ({ ...p })) } : {}), ...(r.parts ? { parts: r.parts } : {}) };
 }
 
 function splitTopBlocks(rows: DiagramRow[]): DiagramRow[][] {

@@ -7188,7 +7188,8 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-text-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .diagram-studio .dg-text-title { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); }
 .diagram-studio .dg-rows { flex: 1; min-height: 120px; max-height: 265px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: color-mix(in srgb, var(--text) 2.5%, var(--panel)); }
-.diagram-studio .dg-card { display: flex; align-items: center; gap: 4px; margin-left: calc(var(--dg-level, 0) * 14px); padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); transition: border-color var(--m-short), background-color var(--m-short); }
+/* (a card with a lane, shape or date box puts its last buttons on a second line, not past its edge) */
+.diagram-studio .dg-card { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: calc(var(--dg-level, 0) * 14px); padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); transition: border-color var(--m-short), background-color var(--m-short); }
 .diagram-studio .dg-card.is-focused { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
 .diagram-studio .dg-card.is-dragging { opacity: 0.45; }
 .diagram-studio .dg-card.is-drop-target { border-color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
@@ -7205,7 +7206,7 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-date-chip { width: 78px; }
 .diagram-studio .dg-card .dg-row { flex: 1; min-width: 60px; margin: 0 !important; border: 0; background: transparent; padding: 1px 3px; min-height: 20px; }
 .diagram-studio .dg-card .dg-row:focus { box-shadow: none; }
-.diagram-studio .dg-del { flex: none; min-height: 0; width: 18px; height: 19px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.diagram-studio .dg-del { flex: none; margin-left: auto; min-height: 0; width: 18px; height: 19px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .diagram-studio .dg-del:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .diagram-studio .dg-outline-foot { display: grid; gap: 3px; }
 .diagram-studio .dg-outline-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }

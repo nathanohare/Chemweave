@@ -98,7 +98,8 @@ export function parseTaskLine(text: string): { name: string; when: string } | nu
   let i = text.lastIndexOf(':');
   while (i > 0) {
     const when = text.slice(i + 1).trim();
-    if (when && readWhen(when)) return { name: text.slice(0, i).trim(), when };
+    // (a ratio written close, "Ligand 3:1", is part of the name, not step 1)
+    if (when && !/\d:\d+(?:\.\d+)?\s*$/.test(text.slice(i - 1)) && readWhen(when)) return { name: text.slice(0, i).trim(), when };
     i = text.lastIndexOf(':', i - 1);
   }
   return null;
