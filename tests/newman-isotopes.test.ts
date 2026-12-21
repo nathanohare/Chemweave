@@ -127,6 +127,7 @@ describe('isotopes on a sawhorse projection', () => {
       const rd = RDKit.get_mol(ex.molblock);
       const mw = rd ? JSON.parse(rd.get_descriptors()).exactmw as number : NaN;
       rd?.delete();
+      // (no source needed: 0.002 u is how close RDKit's mass must be to the NIST one)
       const why = ex.generic.length ? 'a label can’t be read' : JSON.stringify(want) !== JSON.stringify(got) ? `atoms ${JSON.stringify(got)}` : Math.abs(mw - monoisotopic(want)) > 0.002 ? `mass ${mw}` : '';
       // (saved as a ChemDraw file and opened again it is the same)
       const again = readCdxml(writeCdxml(doc)).doc, back = drawnNuclides(toMolfile(again, again.atoms.keys()).molblock);
@@ -232,6 +233,7 @@ describe('groups with no isotope', () => {
     };
     for (const [k, text] of Object.entries(want)) expect(groupLabel(molecule(GROUPS[k]), 2, 0), k).toBe(text);
     for (const k of ['CH3', 'Ph', 'iPr', 'CO2Me', 'CO2−', 'NO2', 'tolyl', 'TBSO']) expect(groupSmiles(molecule(GROUPS[k]), 2, 0), k).toBeUndefined();
+    // (no source needed: tetramethylammonium's NMe3 part, spelled out atom by atom; the same as the code before gave)
     expect(groupSmiles(molecule(GROUPS['NMe3+']), 2, 0)).toBe('[N+]([CH3])([CH3])[CH3]');
   });
 });
