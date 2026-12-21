@@ -10,15 +10,13 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { valueInput } from '../sheet/workbook';
 import { MAX_ROWS, MAX_COLS, rangeName } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
-import type { Value } from '../sheet/values';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource,
   PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
-import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange } from '../sheet/pivot-sheet';
+import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange, writeDetails } from '../sheet/pivot-sheet';
 
 export interface PivotUiHost {
   readonly view: SheetView;
@@ -446,7 +444,7 @@ export class SheetPivots {
     const items = fieldItems(src, field);
     const hid = new Set(hiddenItems(c.pt, field));
     if (items.length > 200) { this.host.flash(`${field} has ${items.length} different items: too many to list. Filter the source instead.`); return; }
-    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.text, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
+    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.label, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
     if (!got) return;
     const hidden = items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.text);
     if (hidden.length === items.length) { this.host.flash('Keep at least one item checked.'); return; }
@@ -589,10 +587,7 @@ export class SheetPivots {
     let sheet: Sheet;
     this.wb.edit('Show Details', () => {
       sheet = this.wb.addSheet(this.wb.newSheetName(), this.wb.sheets.indexOf(b.sheet));
-      rows.forEach((row, r) => row.forEach((v: Value, c) => {
-        const input = v === null ? undefined : valueInput(v);
-        if (input || r === 0) sheet.setCell(r, c, { input: input || undefined, style: r === 0 ? { bold: true, fill: '#dde6f4' } : undefined });
-      }));
+      writeDetails(sheet, rows, src.formats);
     }, this.view.place());
     this.view.goSheet(this.wb.sheets.indexOf(sheet!));
     this.view.select({ r1: 0, c1: 0, r2: rows.length - 1, c2: rows[0].length - 1 });
