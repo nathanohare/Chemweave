@@ -7220,7 +7220,7 @@ export class Editor {
     const stations = this.selectedStructures();
     const capacity = spec.loops[0].stations.length;
     if (stations.length > capacity) {
-      this.onNotice(`This cycle has room for ${capacity} selected structures. Select fewer structures or choose a blank cycle.`);
+      this.onNotice(`The first loop has room for ${capacity} selected structures. Select fewer structures or use the Catalytic Cycle layout.`);
       return;
     }
     let smart: number | null = null;

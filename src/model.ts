@@ -2828,8 +2828,8 @@ export class Doc {
    * changes the bond's E or Z, as the picture shows. Depths kept from a turn, or from a chair or
    * boat beside it, would still say the old one where the molfile reads E or Z from depths (the
    * bond seen nearly edge-on, or beside a chair or boat: keepDepthDoubles), so the moved neighbour's
-   * depth is set to agree with the picture in 3-D too. A shallow view can require a change
-   * of more than two bond lengths to put it back into the alkene's plane. Review of #795.
+   * depth is set to agree with the picture in 3-D too, or dropped with its 3-D position when
+   * no depth within reach agrees. Review of #795.
    */
   private recheckDepthDoubles(doubles: { bond: number; four: number[]; was: [number, number, number][] }[], moved: Set<number>): void {
     // cis (1) or trans (−1) as the picture shows it: the two neighbours on one side of the bond's line or not
@@ -2860,9 +2860,12 @@ export class Doc {
       const zs = [flat, z0];
       for (let j = 1; j <= 40; j++) zs.push(z0 + j * L / 20, z0 - j * L / 20);
       const near = zs.filter((z) => Math.abs(z - z0) <= 2 * L).sort((p, q) => Math.abs(p - flat) - Math.abs(q - flat));
-      if (Number.isFinite(flat) && !near.includes(flat)) near.push(flat);
+      // A foreshortened bond can need a larger change to reach its plane. Nearly edge-on,
+      // the intersection can be arbitrarily far away, so bound this last try as well.
+      if (Number.isFinite(flat) && Math.abs(flat - z0) <= 8 * L && !near.includes(flat)) near.push(flat);
       const best = near.find((z) => read(now.map((v, i) => (i === k ? [v[0], v[1], z] as [number, number, number] : v))) === want);
-      if (best !== undefined && best !== z0) {
+      if (best === undefined) this.updateAtom(four[k], { depth: undefined, xyz: undefined });
+      else if (best !== z0) {
         const a = at[k]!;
         this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [a.x, a.y, -best] as [number, number, number] } : {}) });
       }

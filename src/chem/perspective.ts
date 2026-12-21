@@ -298,9 +298,10 @@ export function cisTrans3d(p: V3, q: V3, r: V3, t: V3, clear = CIS_TRANS_CLEAR):
   };
   const [u, du] = off(r, p), [w, dw] = off(t, q);
   const lu = Math.hypot(...u), lw = Math.hypot(...w);
-  // (a neighbour in line with the bond, as one drawn straight on is: after a turn it is off the
-  // line only by a rounding residue, which says nothing; review of #795)
-  if (!(lu > 1e-6 * du) || !(lw > 1e-6 * dw)) return '';
+  // A straight bond can be slightly off the line after rounding to four molfile decimals.
+  // Even perfect agreement on the plane gives no reliable side at that scale.
+  const L = Math.sqrt(ll);
+  if (!(lu > 1e-3 * Math.max(L, du)) || !(lw > 1e-3 * Math.max(L, dw))) return '';
   const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (lu * lw);
   // A drag across a foreshortened bond can leave a long, shallow angle in the alkene's
   // plane. Only accept such a shallow angle when the two sides agree on that plane.

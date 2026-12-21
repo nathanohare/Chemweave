@@ -355,6 +355,12 @@ describe('Insert Catalytic Cycle with selected structures', () => {
     editor.onNotice = notice;
     editor.insertCycle(blankCycle(3), { names: 'none', reagentArrows: false }, { x: 400, y: 400 });
     expect(notice).toHaveBeenCalled();
+    const message = 'The first loop has room for 3 selected structures. Select fewer structures or use the Catalytic Cycle layout.';
+    expect(notice).toHaveBeenCalledWith(message);
+    notice.mockClear();
+    const pair = CYCLE_PRESETS.find((p) => p.id === 'ch-two')!.spec;
+    editor.insertCycle(pair, { names: 'none', reagentArrows: false }, { x: 400, y: 400 });
+    expect(notice).toHaveBeenCalledWith(message);
     expect(doc.arrows.size).toBe(0);
     expect(doc.atoms.size).toBe(4);
     expect(editor.sel.atoms).toEqual(new Set(ids));
