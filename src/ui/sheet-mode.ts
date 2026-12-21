@@ -536,7 +536,7 @@ export class SheetMode {
       this.bar.readOnly = true;
       this.bar.title = '';
     } else {
-      this.bar.value = s.effectiveInput(r, c) ?? '';
+      this.bar.value = s.editInput(r, c) ?? '';
       this.bar.placeholder = '';
       this.bar.readOnly = false;
       this.bar.title = '';

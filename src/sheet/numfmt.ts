@@ -5,7 +5,7 @@
 import { CellError, Value, isError } from './values';
 import { roundTo } from './evaluate';
 import { unitOfFormat } from './units';
-import { serialParts } from './dates';
+import { readDateTime, serialParts } from './dates';
 
 export interface Shown {
   text: string;
@@ -250,6 +250,26 @@ export const DAYS_1900_TO_1904 = 1462;
 export function holdsDate(code: string | undefined, v: number): boolean {
   const k = dateKind(code);
   return k === 'date' || (k === 'time' && v >= DAYS_1900_TO_1904 + 1);
+}
+
+/**
+ * A date or time as it is edited (the formula bar, the box in the cell, Find), as Excel writes
+ * it: 1/5/2025, 2:30:00 PM or 1/5/2025 2:30:00 PM whatever its format, or, where its format puts
+ * the year first, 2025-01-05. Always text that typing reads back as the same date (`readDateTime`),
+ * to the second. Null for a format that shows no date, and a number that is no date.
+ */
+export function dateToEdit(v: number, code: string | undefined): string | null {
+  const kind = dateKind(code);
+  if (!kind || !(v >= 0)) return null;
+  const p = serialParts(v), n2 = (n: number) => String(n).padStart(2, '0');
+  const yearFirst = kind === 'date' && /^\s*y/i.test(code!.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''));
+  const h = Math.floor(p.secs / 3600), rest = `${n2(Math.floor(p.secs / 60) % 60)}:${n2(p.secs % 60)}`;
+  const time = yearFirst ? `${n2(h)}:${rest}` : `${h % 12 || 12}:${rest} ${h < 12 ? 'AM' : 'PM'}`;
+  const date = yearFirst ? `${p.y}-${n2(p.m)}-${n2(p.d)}` : `${p.m}/${p.d}/${p.y}`;
+  // (under one day there is a time and no date: Excel's 0 January 1900 can't be typed)
+  const text = v < 1 && p.d === 0 ? time : p.secs ? `${date} ${time}` : date;
+  const back = readDateTime(text, true);
+  return back && Math.abs(back.value - v) < 0.6 / 86400 ? text : null;
 }
 
 /** Show a value in a format. Undefined or "General" shows it as Excel's General does. */

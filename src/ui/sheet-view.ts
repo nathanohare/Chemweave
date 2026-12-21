@@ -2898,7 +2898,7 @@ export class SheetView {
       this.host.editStructure(r, c);
       return;
     }
-    const original = s.effectiveInput(r, c) ?? '';
+    const original = s.editInput(r, c) ?? '';
     const runs = runsOf(cell);
     this.editing = { r, c, mode: text === undefined ? 'edit' : 'enter', original, runs, sheet: s };
     this.input.setText(text ?? original, text === undefined ? looksForInput(original, runs) : undefined);
@@ -2921,7 +2921,7 @@ export class SheetView {
       const r = m?.r1 ?? active.r, c = m?.c1 ?? active.c;
       if (s.cell(r, c)?.structure) return;
       const runs = runsOf(s.cell(r, c));
-      this.editing = { r, c, mode: 'edit', original: s.effectiveInput(r, c) ?? '', runs, sheet: s };
+      this.editing = { r, c, mode: 'edit', original: s.editInput(r, c) ?? '', runs, sheet: s };
       this.input.setText(this.editing.original, looksForInput(this.editing.original, runs));
       this.input.hidden = false;
       this.placeInput();
@@ -3036,6 +3036,8 @@ export class SheetView {
       wb.edit('Typing', () => {
         if (allSelected) {
           // the same typing in every selected cell, in every block (formulas move with each cell)
+          // (a date left as it was goes in whole, with the part of a second its text leaves out)
+          const raw = changed ? text : s.effectiveInput(e.r, e.c) ?? '', fmt = raw !== text ? s.styleAt(e.r, e.c)?.numFmt : undefined;
           const block = { rows: 1, cols: 1, cells: [[{ input: text }]], origin: { row: e.r, col: e.c } };
           for (const { sel, lastR, lastC } of filled) {
             // (only the merged blocks that reach this block are looked at, not every merge for every cell)
@@ -3050,7 +3052,10 @@ export class SheetView {
               const def = changed ? null : s.defAt(r, c);
               if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
-              else s.typeInput(r, c, text, runs);
+              else {
+                s.typeInput(r, c, raw, runs);
+                if (fmt && !s.styleAt(r, c)?.numFmt) s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { numFmt: fmt });
+              }
             }
           }
         } else {

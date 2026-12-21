@@ -3,6 +3,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { showTemplateWindow } from '../src/ui/template-window';
+import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import { findCells, replaceCell } from '../src/sheet/data-tools';
+import { Workbook } from '../src/sheet/workbook';
+import type { Tab } from '../src/workspace';
 import { rig, settleFrames, stubBrowser, type Rig } from './review-batch12-harness';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
@@ -120,5 +124,68 @@ describe('1579 ▸ the bottom of a cell\'s text', () => {
     const big = texts.find((x) => x.text === 'big')!;
     expect(big.y - px(big.font) * 0.75).toBeGreaterThanOrEqual(big.clip!.y);
     expect(big.y + px(big.font) * 0.25).toBeLessThanOrEqual(big.clip!.y + big.clip!.h);
+  });
+});
+
+describe('1579 ▸ dates in an opened Excel file', () => {
+  // (day numbers by the 1900 date system, ECMA-376 Part 1 §18.17.4.1: 1 January 2025 is 45658)
+  const AT = 45662 + (14 * 3600 + 30 * 60 + 15.25) / 86400;
+  const CELLS: [number, string, string][] = [
+    [45662, 'yyyy-mm-dd', '2025-01-05'],
+    [45662, 'd-mmm-yy', '1/5/2025'],
+    [45662, 'dd/mm/yyyy', '1/5/2025'],
+    [AT, 'm/d/yyyy h:mm', '1/5/2025 2:30:15 PM'],
+    [AT, 'yyyy-mm-dd hh:mm', '2025-01-05 14:30:15'],
+    [0.25, 'h:mm', '6:00:00 AM'],
+    [1.0625, '[h]:mm', '1/1/1900 1:30:00 AM'],
+    [45662, '0.00', '45662'],
+    [45662, '"day "0', '45662'],
+    [-3, 'yyyy-mm-dd', '-3'],
+    [9e9, 'yyyy-mm-dd', '9000000000'],
+  ];
+  async function opened(date1904 = false): Promise<Workbook> {
+    const wb = new Workbook();
+    wb.date1904 = date1904;
+    wb.edit('Type', () => CELLS.forEach(([v, numFmt], r) => { wb.sheet.setInput(r, 0, String(v)); wb.sheet.patchStyle({ r1: r, c1: 0, r2: r, c2: 0 }, { numFmt }); }));
+    return (await readXlsx(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => null }))).book;
+  }
+
+  it.each([['1900', false], ['1904', true]])('are edited as dates, and keep their value when nothing is changed (%s)', async (_, date1904) => {
+    const book = await opened(date1904);
+    const r = rig();
+    r.mode.show({ book } as unknown as Tab);
+    const v = r.mode.view, bar = r.priv.bar as HTMLTextAreaElement;
+    CELLS.forEach(([value, , text], row) => {
+      const edits = book.edits;
+      v.select({ r1: row, c1: 0, r2: row, c2: 0 }, { r: row, c: 0 });
+      expect(bar.value).toBe(text);
+      v.editCell();
+      expect(v.commitEdit(1)).toBe(true);
+      expect(book.edits).toBe(edits);
+      expect(book.sheet.value(row, 0)).toBe(value);
+      // typed again, it is the same date
+      book.edit('Type', () => book.sheet.typeInput(row, 0, text));
+      expect(Math.abs(Number(book.sheet.value(row, 0)) - value)).toBeLessThan(1 / 86400);
+    });
+  });
+
+  it('go into every selected cell with Ctrl+Enter, whole', async () => {
+    const book = await opened();
+    const r = rig();
+    r.mode.show({ book } as unknown as Tab);
+    const v = r.mode.view;
+    v.select({ r1: 3, c1: 0, r2: 3, c2: 2 }, { r: 3, c: 0 });
+    v.editCell();
+    v.commitEdit(0, 0, true);
+    expect([0, 1, 2].map((c) => book.sheet.value(3, c))).toEqual([AT, AT, AT]);
+    expect(book.sheet.shownText(3, 2)).toBe('1/5/2025 14:30');
+  });
+
+  it('are found and replaced by date', async () => {
+    const book = await opened(), s = book.sheet;
+    expect(findCells(s, { text: '2025-01-05' }).map((h) => h.r)).toEqual([0, 4]);
+    expect(findCells(s, { text: '1/5/2025' }).map((h) => h.r)).toEqual([1, 2, 3]);
+    book.edit('Replace', () => expect(replaceCell(s, 1, 0, { text: '2025' }, '2026')).toBe(true));
+    expect(s.shownText(1, 0)).toBe('5-Jan-26');
   });
 });
