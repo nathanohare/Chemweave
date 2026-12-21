@@ -489,7 +489,7 @@ describe('Draw Next Intermediate ▸ the lone pair an arrow starts from is found
       const tail = [...doc.arrows.values()][0].tail;
       arrowGaps.start = null;
       expect(pushEndAt(doc, plainMeasure(doc), tail).kind).toBe('point');
-      expect(pushEndAt(doc, plainMeasure(doc), tail, true)).toEqual({ kind: 'pair', id: pair });
+      expect(pushEndAt(doc, plainMeasure(doc), tail, 'tail')).toEqual({ kind: 'pair', id: pair });
     } finally { arrowGaps.start = was; }
   });
 });

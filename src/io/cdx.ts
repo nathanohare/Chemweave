@@ -17,7 +17,8 @@
 // (CDX_KEEP), and written back from it, so a CDX file opened and saved as CDX keeps them.
 // A CDXML file leaves these attributes out (withoutCdxOnly): they mean nothing to ChemDraw there.
 
-import { withoutDoctype, MAX_NESTING, MAX_OBJECT_ID } from './xml';
+import { withoutDoctype, MAX_NESTING } from './xml';
+import { pushAll } from './min-max';
 
 // ---------------------------------------------------------------- objects
 
@@ -709,43 +710,6 @@ const kids = (e: Element) => {
   return out;
 };
 
-/** Update the object references declared by the CDX property table, including counted lists. */
-export function remapObjectRefs(e: Element, renamed: ReadonlyMap<string, string>): void {
-  for (const a of Array.from(e.attributes)) {
-    const kind = P[a.name]?.kind;
-    if (kind !== 'id' && kind !== 'ids' && kind !== 'idsCounted' && !(e.nodeName === 'represent' && a.name === 'object')) continue;
-    const ids = a.value.trim().split(/\s+/);
-    if (ids.some((id) => renamed.has(id))) a.value = ids.map((id) => renamed.get(id) ?? id).join(' ');
-  }
-}
-
-/** Allocate unused UINT32 ids for objects added after the file's highest possible id. */
-export function fitCdxIds(root: Element): Map<string, string> {
-  const all = [root];
-  const used = new Set<number>();
-  const renamed = new Map<string, string>();
-  for (const e of all) {
-    for (const child of kids(e)) all.push(child);
-    if (e.nodeName === 'font') continue;
-    const id = e.getAttribute('id');
-    if (id && Number(id) > MAX_OBJECT_ID) renamed.set(id, '');
-    else if (id) used.add(Number(id));
-  }
-  if (!renamed.size) return renamed;
-  let next = 1;
-  for (const id of renamed.keys()) {
-    while (next <= MAX_OBJECT_ID && used.has(next)) next++;
-    if (next > MAX_OBJECT_ID) throw new Error('The drawing has too many objects for a ChemDraw file.');
-    renamed.set(id, String(next++));
-  }
-  for (const e of all) {
-    const id = e.getAttribute('id');
-    if (id && e.nodeName !== 'font' && renamed.has(id)) e.setAttribute('id', renamed.get(id)!);
-    remapObjectRefs(e, renamed);
-  }
-  return renamed;
-}
-
 /** A font style: font id, face bits, size in twentieths of a point, colour index. */
 function fontStyle(font: string | null, face: string | null, size: string | null, color: string | null): Uint8Array {
   const b = new Bytes();
@@ -864,8 +828,6 @@ export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
   clamped = 0;
   const root = new DOMParser().parseFromString(withoutDoctype(xml), 'application/xml').documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('not a CDXML document');
-  // Also cover CDXML supplied directly, without going through the drawing writer.
-  if (/\d{10}/.test(xml)) fitCdxIds(root);
   const out = new Bytes(1 << 16);
   out.bytes(HEADER);
   // the document's own properties follow the header directly
@@ -1055,7 +1017,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
       const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx, depth + 1);
       // an object of a kind not known here: what it holds is kept, in its place
       if (child.name) node.children.push(child);
-      else node.children.push(...child.children.filter((c) => c.name !== 'represent'));
+      else pushAll(node.children, child.children.filter((c) => c.name !== 'represent'));
       continue;
     }
     let len = r.u16();

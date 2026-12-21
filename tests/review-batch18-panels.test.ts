@@ -318,6 +318,18 @@ describe('F711: the Rows box shows the rows the columns really make', () => {
 });
 
 describe('F739: Cancel while the name is being read stops the insert', () => {
+  it('passes a multiline molfile with its blank title intact, #1425', async () => {
+    // BIOVIA CTfile Formats, V2000 header and empty connection table.
+    const mb = '\nExample\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END';
+    const convert = vi.fn(async (_text: string, _closed: () => boolean) => null);
+    new NameDialog(convert, () => false).open();
+    const input = document.querySelector<HTMLTextAreaElement>('dialog.name-dialog textarea')!;
+    input.value = mb + '\n';
+    input.form!.requestSubmit();
+    await tick();
+    expect(convert).toHaveBeenCalledWith(mb, expect.any(Function));
+  });
+
   it('tells the converter the window was closed', async () => {
     let release!: () => void;
     const inserted = vi.fn();

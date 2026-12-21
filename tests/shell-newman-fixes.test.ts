@@ -113,8 +113,9 @@ describe('a Newman projection recalculated after its structure changed', () => {
   it('is checked against the structure again after the wait, before it is stamped with the structure key', () => {
     const b = fn('async function redoNewman(');
     const wait = b.indexOf('await w.drawn(false)');
-    const check = b.indexOf('structureKey(doc, w.ids) !== worked');
-    expect(b.indexOf('const worked = structureKey(doc, w.ids)')).toBeGreaterThan(-1);
+    // (the whole structure as it is now: an atom bonded to it meanwhile counts too)
+    const check = b.indexOf('fragmentKey(doc, front) !== worked');
+    expect(b.indexOf('const worked = fragmentKey(doc, front)')).toBeGreaterThan(-1);
     expect(b.indexOf('const worked')).toBeLessThan(wait);
     expect(check).toBeGreaterThan(wait);
     expect(check).toBeLessThan(b.indexOf('editor.putNewmanProjection('));

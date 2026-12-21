@@ -29,16 +29,7 @@ export function withCompoundParts(doc: Doc, sel: Selection): Selection {
     for (const a of diagramContents(doc, f)) for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
     // (and what goes when its structures go: the text linked to them, and marks and arrows stuck
     // to them, lone pairs, charges, orbitals, so a cut copies all it deletes)
-    if (mem.atoms.size) {
-      const on = (p: Pin | undefined) => !!p && p.ref.slice(0, p.on === 'atom' ? 1 : 2).every((x) => mem.atoms.has(x)) && p.ref.length > 0;
-      // (text linked to a structure outside it as well stays, with that structure)
-      for (const c of doc.captions.values()) {
-        const at = c.attach?.atoms.filter((a) => doc.atoms.has(a));
-        if (at?.length && at.every((a) => mem.atoms.has(a))) mem.captions.add(c.id);
-      }
-      for (const s of doc.shapes.values()) if (on(s.pin)) mem.shapes.add(s.id);
-      for (const r of doc.arrows.values()) if (on(r.pin?.tail) || on(r.pin?.head)) mem.arrows.add(r.id);
-    }
+    addStructureParts(doc, mem);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) {
       if (all[k].has(id)) continue;
       all[k].add(id);
@@ -48,4 +39,34 @@ export function withCompoundParts(doc: Doc, sel: Selection): Selection {
     }
   }
   return all;
+}
+
+/**
+ * The marks and arrows stuck to the atoms `atoms` (or to their bonds): a circled charge sign, lone
+ * pair, radical dot or orbital, and an arrow with an end pinned there. They go with those atoms.
+ */
+export function pinnedTo(doc: Doc, atoms: ReadonlySet<number>): { shapes: Set<number>; arrows: Set<number> } {
+  const on = (p: Pin | undefined) => !!p && p.ref.length > 0 && p.ref.slice(0, p.on === 'atom' ? 1 : 2).every((x) => atoms.has(x));
+  const shapes = new Set<number>(), arrows = new Set<number>();
+  if (!atoms.size) return { shapes, arrows };
+  for (const s of doc.shapes.values()) if (on(s.pin)) shapes.add(s.id);
+  for (const r of doc.arrows.values()) if (on(r.pin?.tail) || on(r.pin?.head)) arrows.add(r.id);
+  return { shapes, arrows };
+}
+
+/**
+ * Add to `mem` what goes with its structures (its atoms): the text linked to them, and marks and
+ * arrows stuck to them (pinnedTo), lone pairs, charges, orbitals. Cut, Copy and Delete take them so,
+ * and Rotate, Flip, Align and Distribute with a diagram (arrange.ts heldBy).
+ */
+export function addStructureParts(doc: Doc, mem: Selection): void {
+  if (!mem.atoms.size) return;
+  // (text linked to a structure outside it as well stays, with that structure)
+  for (const c of doc.captions.values()) {
+    const at = c.attach?.atoms.filter((a) => doc.atoms.has(a));
+    if (at?.length && at.every((a) => mem.atoms.has(a))) mem.captions.add(c.id);
+  }
+  const pinned = pinnedTo(doc, mem.atoms);
+  for (const id of pinned.shapes) mem.shapes.add(id);
+  for (const id of pinned.arrows) mem.arrows.add(id);
 }

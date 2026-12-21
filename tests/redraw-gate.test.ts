@@ -29,6 +29,19 @@ describe('redraw check (standing rule R6)', () => {
     expect(redrawVerdict(at(4, 70), [{ one: 4, many: 72 }, { one: 30, many: 140 }]).fail).toBe(false);
   });
 
+  it('passes the slowest Checks machines with no change, and still catches 40% on a fast one', () => {
+    // (2026-12-09 to 2026-12-18: one structure took 2.8 to 8.8 ms on the base branch, the slow machines as slow on both sides)
+    expect(redrawVerdict([{ one: 8.8, many: 94 }], [{ one: 10.0, many: 94 }]).fail).toBe(false);
+    expect(redrawVerdict([{ one: 8.8, many: 94 }], [{ one: REDRAW_BUDGETS.one + 0.5, many: 94 }]).fail).toBe(true);
+    expect(redrawVerdict([{ one: 2.8, many: 42 }], [{ one: 5.8, many: 42 }]).fail).toBe(true);
+  });
+
+  it('fails a redraw that gave no number rather than passing it', () => {
+    expect(redrawVerdict([{ one: 4, many: 70 }], [{ one: NaN, many: 70 }]).fail).toBe(true);
+    expect(redrawVerdict([{ one: NaN, many: 70 }], [{ one: 4, many: 70 }]).fail).toBe(true);
+    expect(redrawVerdict([], [{ one: 4, many: 70 }]).fail).toBe(true);
+  });
+
   it('runs on every pull request that changes code', () => {
     expect(readFileSync('.github/workflows/ci.yml', 'utf8')).toContain('node scripts/redraw-gate.mjs http://localhost:4174/ http://localhost:4173/');
   });

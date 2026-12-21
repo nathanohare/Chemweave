@@ -54,7 +54,7 @@ describe('StepCache (G5-28)', () => {
     expect(main).toContain('const { m, items, steps } = stepCache.get(doc, () => editor.measure());');
     expect(main).toContain('if (lazy && !stepCache.fresh(doc)) return null;');
     expect(main).toContain("paintCanRun(sub.querySelectorAll<HTMLButtonElement>(':scope > button[data-cmd]'), 'cmd', (c) => whyCannotRun(c));");
-    expect(main).toContain("paintCanRun(shown, 'cmd', (c) => whyDrawingCannotRun(c, true));");
+    expect(main).toContain("paintCanRun(shown, 'cmd', (c) => whyCannotRun(c, true));");
   });
   it('a menu opening asks lazily in drawing, slides and design, and in full in a sheet (F5b-R05)', () => {
     for (const mode of ['drawing', 'slides', 'design', 'document']) expect(menuAsksLazily(mode)).toBe(true);

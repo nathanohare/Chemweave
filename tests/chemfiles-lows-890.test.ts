@@ -279,6 +279,44 @@ describe('Import Review ▸ Place while a row is re-checked', () => {
 });
 
 describe('Import Review ▸ a check or reading that fails', () => {
+  it('places only the other row after a failed reread', async () => {
+    vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
+    const { o, placed } = review({
+      alt: { name: 'Model', sends: false, read: async () => { throw new Error('offline'); } },
+    });
+    o.found.push({ ...o.found[0], where: 'Page 2' });
+    const typed = vi.spyOn(o, 'typed');
+    openReview(o);
+    await tick(10);
+    const d = document.querySelector('dialog.import-review')!;
+    buttons(d).find((b) => b.textContent === 'Read with Model')!.click();
+    await tick(10);
+    buttons(d).find((b) => /^Place/.test(b.textContent ?? ''))!.click();
+    await tick(10);
+    expect(typed).not.toHaveBeenCalled();
+    expect(placed).toHaveLength(1);
+    expect(placed[0]).toHaveLength(1);
+  });
+
+  it('checks the SMILES left in the box again when Enter is pressed after a failed reread', async () => {
+    vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
+    const { o } = review({
+      alt: { name: 'Model', sends: false, read: async () => { throw new Error('offline'); } },
+    });
+    const typed = vi.spyOn(o, 'typed');
+    openReview(o);
+    await tick(10);
+    const d = document.querySelector('dialog.import-review')!;
+    const box = d.querySelector<HTMLInputElement>('.import-smiles')!;
+    buttons(d).find((b) => b.textContent === 'Read with Model')!.click();
+    await tick(10);
+    expect(box.value).toBe('read');
+    key(box, 'Enter');
+    await tick(10);
+    expect(typed).toHaveBeenCalledWith('read');
+    expect(d.querySelector<HTMLInputElement>('.import-row input[type=checkbox]')!.checked).toBe(true);
+  });
+
   it('never places the previous structure when the check of a typed SMILES fails', async () => {
     vi.stubGlobal('ImageData', class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
     const { o, placed } = review({

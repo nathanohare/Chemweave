@@ -107,7 +107,52 @@ export function sniffPicture(b: Uint8Array): string | null {
   return null;
 }
 
-/** A picture's type when read from a part named `name`: by its extension, else by its first bytes. */
-export function pictureTypeOf(name: string, bytes: Uint8Array): string | null {
-  return EXT_PICTURE[name.split('.').pop()?.toLowerCase() ?? ''] ?? sniffPicture(bytes);
+/**
+ * A picture's type when read from a part named `name`: as the package's [Content_Types].xml gives it
+ * when that is a picture type this table knows (`declared`: how PowerPoint's reader types a part),
+ * else by its extension, else by its first bytes, else by its extension among the other kinds Office files
+ * hold (ICO, HD Photo).
+ */
+export function pictureTypeOf(name: string, bytes: Uint8Array, declared?: string | null): string | null {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  // (the package's own content type for the part wins over its name, and only a kind this table knows counts: any image/* is not a picture)
+  const type = declared ? canonicalPicture(declared) : '';
+  const known = type && (PICTURE_EXT[type] || OTHER_EXT[type]) ? type : null;
+  return known ?? EXT_PICTURE[ext] ?? sniffPicture(bytes) ?? EXT_OTHER[ext] ?? null;
+}
+
+/**
+ * A packed DIB (a bitmap with its BITMAPINFOHEADER and no BITMAPFILEHEADER, as Windows holds one on
+ * the clipboard and Office files save a .dib) as a BMP file: the 14-byte file header put in front, so a page
+ * can show it (MS-WMF 2.2.2.3, 2.1.1.2 BitCount; the pixels start after the header, its color table and any masks).
+ * Null for bytes that are not one.
+ */
+export function dibAsBmp(b: Uint8Array): Uint8Array | null {
+  if (b.length < 16) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const size = dv.getUint32(0, true);
+  // (the header's size says which kind it is: the 12 byte core header, or the info headers of 40 to 124 bytes)
+  if (![12, 40, 52, 56, 64, 108, 124].includes(size) || size > b.length) return null;
+  let colors = 0, bits: number, masks = 0;
+  if (size === 12) {
+    bits = dv.getUint16(10, true);
+    colors = bits <= 8 ? 1 << bits : 0;
+  } else {
+    bits = dv.getUint16(14, true);
+    const used = dv.getUint32(32, true), compression = dv.getUint32(16, true);
+    colors = used || (bits <= 8 ? 1 << bits : 0);
+    // (bit fields: three masks after a 40 byte header; larger headers hold them)
+    if (size === 40 && compression === 3) masks = 12;
+    else if (size === 40 && compression === 6) masks = 16;
+  }
+  const w = size === 12 ? dv.getUint16(4, true) : dv.getInt32(4, true);
+  if (!(w > 0) || ![1, 4, 8, 16, 24, 32].includes(bits) || colors > 256) return null;
+  const offset = 14 + size + masks + colors * (size === 12 ? 3 : 4);
+  if (offset > b.length + 14) return null;
+  const out = new Uint8Array(14 + b.length);
+  out[0] = 0x42; out[1] = 0x4d;
+  new DataView(out.buffer).setUint32(2, out.length, true);
+  new DataView(out.buffer).setUint32(10, offset, true);
+  out.set(b, 14);
+  return out;
 }

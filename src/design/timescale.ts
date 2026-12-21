@@ -7,6 +7,8 @@
 // range runs from the start of its first point to the end of its last, and a single point is a
 // milestone. All the lines go on one axis: in days when the first dated line is on the calendar,
 // in steps when it is counted.
+import { maxOf, minOf } from '../io/min-max';
+
 
 const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -160,7 +162,7 @@ export function placeOnAxis(whens: (string | null)[]): { spans: (TimeSpan | null
   });
   const ends = spans.flatMap((s) => (s ? [s.from, s.to] : []));
   if (!ends.length) return { spans, axis: null };
-  let lo = Math.min(...ends), hi = Math.max(...ends);
+  let lo = minOf(ends), hi = maxOf(ends);
   if (hi - lo < 1) { lo -= 1; hi += 1; }
   return { spans, axis: { unit: onCalendar ? 'day' : 'step', showYear: years.length > 0, stepWord, lo, hi } };
 }

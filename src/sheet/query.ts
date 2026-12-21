@@ -7,6 +7,7 @@
 import { CellError, ERR, Value, compareValues, isError, numberText, readTyped, maxOf } from './values';
 import { readDateTime } from './dates';
 import { parseDelimited } from './csv';
+import { withoutBom } from '../text/bom';
 
 /** What a column holds, as Power Query's data types (any: left as it came). */
 export type ColType = 'any' | 'text' | 'number' | 'whole' | 'percent' | 'date' | 'datetime' | 'logical';
@@ -138,7 +139,7 @@ export function textTable(text: string, delimiter: string): QTable {
 
 /** Text split at any other character (quotes still keep a field whole). */
 function splitText(text: string, sep: string): string[][] {
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  text = withoutBom(text);
   if (!sep) return text.split(/\r\n|\r|\n/).map((l) => [l]);
   // one pass over the whole text, so a quoted field can hold a line break
   const rows: string[][] = [];
@@ -207,7 +208,7 @@ function flatten(o: Record<string, unknown>, into: Map<string, unknown>, prefix 
 
 /** The records at a place in some JSON, as a table: objects give named columns, arrays give rows. */
 export function jsonTable(text: string, path = ''): QTable {
-  const data = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as unknown;
+  const data = JSON.parse(withoutBom(text)) as unknown;
   let v = atPath(data, path);
   if (v === undefined) throw new Error(`The JSON has nothing at "${path}".`);
   if (!Array.isArray(v)) v = [v];

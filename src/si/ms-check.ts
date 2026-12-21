@@ -18,7 +18,7 @@
 // (manuscript/dismissed.json, readable) and comes back when the values change. What was read is
 // kept in manuscript/check.json, file by file, and read again when a file changes.
 
-import { avoidDeviceName } from './ids';
+import { avoidDeviceName, newId } from './ids';
 import { genericAtoms, type MolFacts } from './chem';
 import { parseSmiles } from '../chem/labels';
 import { eeWithUnit, partText } from './fields';
@@ -30,6 +30,8 @@ import { dumpPyJson, parsePyJson } from './pyjson';
 import { fp } from './pyrepr';
 import { allBoxes } from './scheme-edit';
 import { compoundsOf, printedName, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject } from './project';
+import { oneSpace } from '../text/space-runs';
+import { withoutBom } from '../text/bom';
 
 export const MANUSCRIPT_DIR = 'manuscript';
 export const CACHE_FILE = 'check.json';
@@ -143,8 +145,8 @@ const safeName = (name: string): string => {
 /**
  * Copy a file into manuscript/ (a second file of the same name gets " (2)"). `replace`: a file of
  * that name already there is the same document as it was before (an open document added again):
- * it is moved to the project Trash (restorable) and this one takes its place, so the check does
- * not read both. The name it was stored under.
+ * once this one is written, it is moved to the project Trash (restorable) and this one takes its
+ * place, so the check does not read both. The name it was stored under.
  */
 export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8Array, replace = false): Promise<string> {
   if (p.readOnly) throw new Error('This SI project is open read-only.');
@@ -153,11 +155,34 @@ export async function addManuscriptFile(p: SiProject, name: string, bytes: Uint8
   const dot = base.lastIndexOf('.');
   const stem = dot > 0 ? base.slice(0, dot) : base, ext = dot > 0 ? base.slice(dot) : '';
   let pick = base;
+  let trashed: string | null = null;
   if (replace && !OWN_FILES.includes(pick) && (await p.folder.exists(join(MANUSCRIPT_DIR, pick)))) {
-    await p.trashFiles([join(MANUSCRIPT_DIR, pick)], 'manuscript_file', pick, {});
+    // (the new one is written first, under a hidden name the check never reads: when it can't be,
+    // the old one stays where it was; only then does the old one go to the Trash)
+    const passing = join(MANUSCRIPT_DIR, `.incoming-${newId('t').slice(2)}`);
+    await p.folder.writeBytes(passing, bytes);
+    try {
+      trashed = await p.trashFiles([join(MANUSCRIPT_DIR, pick)], 'manuscript_file', pick, {});
+    } catch (e) {
+      await p.setAside(passing).catch(() => {});
+      throw e;
+    }
+    try {
+      await p.folder.move(passing, join(MANUSCRIPT_DIR, pick));
+      return pick;
+    } catch {
+      // (written again below, by name)
+      await p.setAside(passing).catch(() => {});
+    }
   }
   for (let n = 2; OWN_FILES.includes(pick) || (await p.folder.exists(join(MANUSCRIPT_DIR, pick))); n++) pick = `${stem} (${n})${ext}`;
-  await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
+  try {
+    await p.folder.writeBytes(join(MANUSCRIPT_DIR, pick), bytes);
+  } catch (e) {
+    // (the old one, sent to the Trash for it, comes back: the manuscript keeps the file it had)
+    if (trashed) await p.untrash(trashed, join(MANUSCRIPT_DIR, base)).catch(() => false);
+    throw e;
+  }
   return pick;
 }
 
@@ -282,7 +307,7 @@ async function loadDismissed(p: SiProject): Promise<Json | null> {
   const text = await p.folder.readText(join(MANUSCRIPT_DIR, DISMISSED_FILE));
   if (text === null) return {};
   try {
-    const v = parsePyJson(text.replace(/^﻿/, ''));
+    const v = parsePyJson(withoutBom(text));
     return isObj(v) ? v : null;
   } catch { return null; }
 }
@@ -420,13 +445,14 @@ function siPart(c: SiCompound, key: string): string {
 
 const NUMBER = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?)/;
 
+// (numberOf, ratioOf and drRange read runs of spaces as one: their patterns would retry from each space of a long run)
 function numberOf(text: string): [string, number] | null {
-  const m = NUMBER.exec(P.normalize(str(text)));
+  const m = NUMBER.exec(oneSpace(P.normalize(str(text))));
   return m ? [m[1], parseFloat(m[2].replace(',', '.'))] : null;
 }
 
 function ratioOf(text: string): [string, number, number] | null {
-  const m = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(P.normalize(str(text)));
+  const m = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(oneSpace(P.normalize(str(text))));
   return m ? [m[1], parseFloat(m[2].replace(',', '.')), parseFloat(m[3].replace(',', '.'))] : null;
 }
 
@@ -446,7 +472,9 @@ export function sameYield(a: string, b: string): boolean {
 const pct = (value: string): string => (/\d/.test(String(value)) ? `${value}%` : String(value));
 
 /** (sign, ee, converted) from "94% ee", "94", ">99% ee" or "97:3 er" (converted); "rac" is 0% ee. */
-export function eeValue(text: string): [string, number, boolean] | null {
+export function eeValue(textIn: string): [string, number, boolean] | null {
+  // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
+  const text = oneSpace(textIn);
   if (P.isRacemic(text)) return ['', 0, false];
   const r = ratioOf(text);
   if (r) {
@@ -459,13 +487,17 @@ export function eeValue(text: string): [string, number, boolean] | null {
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {
-  if (a[2] || b[2]) return Math.abs(a[1] - b[1]) <= 0.5; // an er converted: equal to the precision printed
+  // (an er converted: equal to the precision printed, with a sign the same way: never a bound above
+  // beside one below, ">97:3" beside "<94% ee", nor a bound beside a plain value, ">95:5 er" beside
+  // "90% ee"; ">" and "≥" count as the same way)
+  const dir = (sign: string): number => (sign === '>' || sign === '≥' ? 1 : sign === '<' || sign === '≤' ? -1 : 0);
+  if (a[2] || b[2]) return dir(a[0]) === dir(b[0]) && Math.abs(a[1] - b[1]) <= 0.5;
   return a[0] === b[0] && a[1] === b[1];
 }
 
 /** The range of major:minor ratios a printed dr stands for, at the precision printed. */
 function drRange(text: string): [number, number] {
-  const m = /(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(P.normalize(text))!;
+  const m = /(\d+(?:[.,]\d+)?)\s*:\s*(\d+(?:[.,]\d+)?)/.exec(oneSpace(P.normalize(text)))!;
   const as = m[1].replace(',', '.'), bs = m[2].replace(',', '.');
   const half = (s: string): number => 0.5 * 10 ** -(s.includes('.') ? s.split('.')[1].length : 0);
   const a = parseFloat(as), b = parseFloat(bs), ha = half(as), hb = half(bs);
@@ -680,9 +712,33 @@ export async function compareStructures(facts: FactsOf | undefined, msSmiles: st
   const mixture = ra.mixture || rb.mixture;
   const [x, y] = mixture ? [a.whole, b.whole] : [ma.key, mb.key];
   if (!mixture && x === y) return [ra.ions === rb.ions ? 'solvent' : 'salt', f, ...formulas(false)];
-  if (x.slice(0, 14) === y.slice(0, 14)) return [x.slice(15, 23) === y.slice(15, 23) ? 'charge' : 'stereo', f, ...formulas(mixture)];
+  if (x.slice(0, 14) === y.slice(0, 14)) {
+    if (x.slice(15, 23) === y.slice(15, 23)) return ['charge', f, ...formulas(mixture)];
+    // (the key's second block holds isotopes as well as stereochemistry: the same once the isotope labels go is an isotope difference)
+    const sa = mixture ? a.pieces.flatMap((p) => p.copies).join('.') : ma.smiles, sb = mixture ? b.pieces.flatMap((p) => p.copies).join('.') : mb.smiles;
+    if (ISOTOPE_LABEL.test(sa) || ISOTOPE_LABEL.test(sb)) {
+      const [ua, ub] = [await keysOf(facts, unlabelled(sa)), await keysOf(facts, unlabelled(sb))];
+      if (ua?.whole && ua.whole === ub?.whole) {
+        // (other labels, or the same labels on other atoms, "[2H]CCO" and "CC([2H])O": an isotope difference; the same
+        // labels in the same places differ only in stereochemistry, also at a centre that is one only by its label)
+        if (isotopeLabels(sa) !== isotopeLabels(sb)) return ['isotope', f, ...formulas(mixture)];
+        const [na, nb] = [await keysOf(facts, unstereo(sa)), await keysOf(facts, unstereo(sb))];
+        if (na?.whole && nb?.whole && na.whole !== nb.whole) return ['isotope', f, ...formulas(mixture)];
+      }
+    }
+    return ['stereo', f, ...formulas(mixture)];
+  }
   return ['different', f, ...formulas(mixture)];
 }
+
+/** An isotope label in a SMILES ("[2H]", "[13CH3]"). */
+const ISOTOPE_LABEL = /\[\d+[A-Za-z*]/;
+/** The isotope labels of a SMILES, sorted: "13C.2H.2H". */
+const isotopeLabels = (smiles: string): string => (smiles.match(/\[\d+(?:[A-Z][a-z]?|[a-z*])/g) ?? []).map((l) => l.slice(1)).sort().join('.');
+/** A SMILES without its isotope labels. */
+const unlabelled = (smiles: string): string => smiles.replace(/\[\d+(?=[A-Za-z*])/g, '[');
+/** A SMILES without its stereochemistry (tetrahedral and double-bond marks). */
+const unstereo = (smiles: string): string => smiles.replace(/@+/g, '').replace(/[/\\]/g, '');
 
 // ---------------------------------------------------------------- merging
 
@@ -899,6 +955,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
         else if (status === 'salt') add('structure', `${label}: the structure agrees once the counter-ion is omitted (compared by the largest piece, ${bF}).`, OK, aF, bF, where);
         else if (status === 'solvent') add('structure', `${label}: the structure agrees; only the water or solvent of crystallization drawn with it differs (${bF}).`, OK, aF, bF, where);
         else if (status === 'stereo') add('structure', `${label}: ${where} and the SI have the same compound with different stereochemistry (wedges, E/Z or R/S).`, PROBLEM, `${aF}, other stereo`, bF, where, key, f);
+        else if (status === 'isotope') add('structure', `${label}: ${where} and the SI have the same compound with different isotope labels (such as D for H, or ¹³C).`, PROBLEM, `${aF}, other isotopes`, bF, where, key, f);
         else if (status === 'charge') add('structure', `${label}: ${where} and the SI have the same compound with a different charge or protonation.`, PROBLEM, aF, bF, where, key, f);
         else if (status === 'different') add('structure', `${label}: the structure in ${where} (${aF}) is not the SI structure (${bF}).`, PROBLEM, aF, bF, where, key, f);
       }

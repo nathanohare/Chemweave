@@ -44,6 +44,24 @@ describe('what a link goes to', () => {
     expect(typedLink('www')).toBeNull();
   });
 
+  it('follows the whole calculated address, never its first literal alone', async () => {
+    const { Workbook } = await import('../src/sheet/workbook');
+    const { SheetView } = await import('../src/ui/sheet-view');
+    const book = new Workbook();
+    const s = book.sheet;
+    const formula = '=HYPERLINK("https://example.org/"&A1,"Open")';
+    expect(linkOfFormula(formula)).toBeNull();
+    book.edit('Type', () => {
+      s.setInput(0, 0, 'first');
+      s.setInput(0, 1, formula);
+    });
+    const view = Object.create(SheetView.prototype) as InstanceType<typeof SheetView>;
+    Object.defineProperty(view, 'sheet', { value: s });
+    expect(view.linkOf(0, 1)).toBe('https://example.org/first');
+    book.edit('Type', () => s.setInput(0, 0, 'second'));
+    expect(view.linkOf(0, 1)).toBe('https://example.org/second');
+  });
+
   it('reads cell places and HYPERLINK formulas, and makes bookmark names Word takes', () => {
     expect(cellOfLink('#Sheet1!B4')).toEqual({ sheet: 'Sheet1', cell: 'B4' });
     expect(cellOfLink("#'My runs'!$c$12")).toEqual({ sheet: 'My runs', cell: 'C12' });

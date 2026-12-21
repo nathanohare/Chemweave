@@ -12,7 +12,7 @@
 // differ from the standard ones).
 
 import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, pageFlagKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
-import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, requiredParts, type FieldDef, type FieldEntry } from './fields';
+import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, reportNucleus, requiredParts, type FieldDef, type FieldEntry } from './fields';
 import { parseMarkup } from './markup';
 
 export type CellState = 'filled' | 'empty' | 'missing' | 'not_used';
@@ -120,7 +120,7 @@ const byOrder = (f: (x: string) => [number, string]) => (a: string, b: string): 
 export function nmrNuclei(scope: Scope): string[] {
   const found = new Set<string>(DEFAULT_NMR_NUCLEI);
   // (a compound's reports only while its NMR field is on its page; its spectra likewise)
-  for (const c of scope.compounds) for (const r of fieldsOf(c).some((e) => e.key === 'nmr') ? items(valuesOf(c).nmr) : []) { const n = partText(r.nucleus); if (n) found.add(n); }
+  for (const c of scope.compounds) for (const r of fieldsOf(c).some((e) => e.key === 'nmr') ? items(valuesOf(c).nmr) : []) { const n = reportNucleus(partText(r.nucleus)); if (n) found.add(n); }
   return [...found].sort(byOrder(nucleusOrder));
 }
 
@@ -353,7 +353,7 @@ function splitCell(c: SiCompound, key: string, defs: Map<string, FieldDef>, requ
   const parent = cells.get(base);
   if (!defs.has(base) || !parent) return { state: 'not_used', summary: '', flag: null, warnings: [] };
   const { flag, warnings } = parent;
-  const reports = defs.has('nmr') ? items(valuesOf(c).nmr).filter((r) => partText(r.nucleus) === sub) : [];
+  const reports = defs.has('nmr') ? items(valuesOf(c).nmr).filter((r) => reportNucleus(partText(r.nucleus)) === sub) : [];
   if (base === 'nmr') {
     if (!reports.length) return { state: 'not_used', summary: '', flag, warnings };
     const done = reports.filter((r) => partText(r.text).trim());

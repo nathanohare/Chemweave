@@ -24,7 +24,8 @@ import { addMolfile } from '../src/io/chem-formats';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { plainMeasure } from '../src/chem/reaction';
-import { cleanUpOptions, ringBondTest } from '../src/chem/cleanup';
+import { cleanUpOptions } from '../src/chem/cleanup';
+import { ringBondIds } from '../src/chem/stereo';
 
 window.requestAnimationFrame = () => 0;
 
@@ -204,8 +205,8 @@ describe('ring bonds, found once for a drawing', () => {
     // decalin: two six-membered rings sharing a bond, 11 bonds; ethanol: none
     for (const [smi, rings] of [['Cc1ccc(-c2ccccc2)cc1', 12], ['C1CCC2CCCCC2C1', 11], ['CCO', 0]] as const) {
       const { doc } = drawn(smi);
-      const inRing = ringBondTest(doc);
-      expect([...doc.bonds.values()].filter((b) => inRing(b)).length, smi).toBe(rings);
+      const inRing = ringBondIds(doc);
+      expect([...doc.bonds.values()].filter((b) => inRing.has(b.id)).length, smi).toBe(rings);
     }
   });
 });

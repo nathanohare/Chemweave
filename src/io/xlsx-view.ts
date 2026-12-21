@@ -141,7 +141,9 @@ export function readSparklines(ws: Element, sheet: string, theme: (el: Element |
       // the sparkline's own sheet needs no name
       const bang = f.lastIndexOf('!');
       const own = bang > 0 && f.slice(0, bang).replace(/^'(.*)'$/, '$1').replace(/''/g, "'").toLowerCase() === sheet.toLowerCase();
-      return [{ row: Number(m[2]) - 1, col: c - 1, data: (own ? f.slice(bang + 1) : f).replace(/\$/g, '') }];
+      // (the $ signs off the cells, not out of another sheet's name: 'Costs ($)'!B2:F2)
+      const cells = f.slice(bang + 1).replace(/\$/g, '');
+      return [{ row: Number(m[2]) - 1, col: c - 1, data: own || bang <= 0 ? cells : f.slice(0, bang + 1) + cells }];
     });
     if (!items.length) continue;
     // (absent, it is zero: the schema's default, [MS-XLSX] 2.6.47 CT_SparklineGroup)
@@ -176,7 +178,7 @@ const sheetIdOf = (wb: Workbook, name: string) => Math.max(1, wb.sheets.findInde
 /** The workbook's list of custom views (goes after calcPr). */
 export function customWorkbookViewsXml(wb: Workbook): string {
   if (!wb.customViews.length) return '';
-  return `<customWorkbookViews>${wb.customViews.map((v) => `<customWorkbookView name="${xmlAttr(v.name)}" guid="${v.guid}"${v.printSettings ? '' : ' includePrintSettings="0"'}${v.hiddenAndFilters ? '' : ' includeHiddenRowCol="0"'} windowWidth="1280" windowHeight="800" activeSheetId="${sheetIdOf(wb, v.activeSheet)}"/>`).join('')}</customWorkbookViews>`;
+  return `<customWorkbookViews>${wb.customViews.map((v) => `<customWorkbookView name="${xmlAttr(v.name)}" guid="${xmlAttr(v.guid)}"${v.printSettings ? '' : ' includePrintSettings="0"'}${v.hiddenAndFilters ? '' : ' includeHiddenRowCol="0"'} windowWidth="1280" windowHeight="800" activeSheetId="${sheetIdOf(wb, v.activeSheet)}"/>`).join('')}</customWorkbookViews>`;
 }
 
 /** A sheet's part of each custom view (goes before mergeCells). Print settings and hidden rows are kept in our own part. */
@@ -186,7 +188,7 @@ export function customSheetViewsXml(wb: Workbook, s: Sheet): string {
   return `<customSheetViews>${mine.map(({ v, x }) => {
     const o = x.view;
     const a = x.active ?? [0, 0];
-    return `<customSheetView guid="${v.guid}"${o?.zoom && o.zoom !== 100 ? ` scale="${Math.round(o.zoom)}"` : ''}${o?.gridlines === false ? ' showGridLines="0"' : ''}${o?.headings === false ? ' showRowCol="0"' : ''}` +
+    return `<customSheetView guid="${xmlAttr(v.guid)}"${o?.zoom && o.zoom !== 100 ? ` scale="${Math.round(o.zoom)}"` : ''}${o?.gridlines === false ? ' showGridLines="0"' : ''}${o?.headings === false ? ' showRowCol="0"' : ''}` +
       `${o?.outlineSymbols === false ? ' outlineSymbols="0"' : ''}${o?.zeros === false ? ' zeroValues="0"' : ''}${o?.layout ? ` view="${o.layout}"` : ''}` +
       `${x.hiddenRows.length ? ' hiddenRows="1"' : ''}${x.hiddenCols.length ? ' hiddenColumns="1"' : ''}${x.filter ? ' filter="1"' : ''}>` +
       `<selection activeCell="${cellName(a[0], a[1])}" sqref="${cellName(a[0], a[1])}"/></customSheetView>`;
@@ -252,13 +254,22 @@ export function themeXml(t: WorkbookTheme): string {
     `</a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
 }
 
+/**
+ * A theme color's rrggbb from its color element: an RGB color's value, a system color's last color, or
+ * without one the window's white and black for the rest (as PowerPoint's reader has them), not its name.
+ */
+export function themeSlotHex(c: Element): string | undefined {
+  if (c.localName === 'sysClr') return c.getAttribute('lastClr') ?? (c.getAttribute('val') === 'window' ? 'FFFFFF' : '000000');
+  return c.getAttribute('val') ?? undefined;
+}
+
 /** A workbook's theme from its theme part (null when it is Excel's default, or there is none). */
 export function readWorkbookTheme(doc: Document | null): WorkbookTheme | null {
   if (!doc) return null;
   const scheme = doc.getElementsByTagNameNS(DML, 'clrScheme')[0];
   const colours = SCHEME_ELEMENTS.map((n) => {
     const c = scheme ? kid(scheme, n)?.firstElementChild : null;
-    return c?.getAttribute('lastClr') ?? c?.getAttribute('val') ?? undefined;
+    return c ? themeSlotHex(c) : undefined;
   });
   const font = (which: string) => doc.getElementsByTagNameNS(DML, which)[0]?.getElementsByTagNameNS(DML, 'latin')[0]?.getAttribute('typeface') ?? undefined;
   const t = readThemeParts(colours, font('majorFont'), font('minorFont'), doc.documentElement.getAttribute('name') ?? undefined);

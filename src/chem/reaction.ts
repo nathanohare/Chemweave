@@ -33,8 +33,6 @@ export interface Item {
   caption?: number;
   /** A caption that is an arrow's Results line (yield, ee): it can sit further from the arrow. */
   results?: boolean;
-  /** Kept for a file, but excluded when inferring a visible arrow's roles. */
-  hidden?: boolean;
   shape?: number;
 }
 
@@ -47,21 +45,19 @@ export interface Item {
 export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = {}): Item[] {
   const out: Item[] = [];
   const all = !!o.keepHidden;
-  const held = figureHeld(doc).hidden;
+  const held = all ? { captions: new Set<number>() } : figureHeld(doc).hidden;
   for (const f of all ? doc.fragments() : shownFragments(doc)) {
     const atoms = [...f];
-    const hidden = all && atoms.some((id) => held.atoms.has(id) || isHidden(doc.atoms.get(id)!));
-    out.push({ ref: 'a' + Math.min(...atoms), box: atomsBox(doc, atoms, m), plus: false, atoms, ...(hidden ? { hidden } : {}) });
+    out.push({ ref: 'a' + Math.min(...atoms), box: atomsBox(doc, atoms, m), plus: false, atoms });
   }
   for (const c of doc.captions.values()) {
     const text = plainText(c.runs).trim();
-    const hidden = isHidden(c) || held.captions.has(c.id);
-    if (!text || c.ph || (!all && hidden)) continue;
-    out.push({ ref: 'c' + c.id, box: m.captionBox(c), plus: isPlus(text), atoms: [], caption: c.id, ...(c.results ? { results: true } : {}), ...(hidden ? { hidden } : {}) });
+    if (!text || c.ph || (!all && isHidden(c)) || held.captions.has(c.id)) continue;
+    out.push({ ref: 'c' + c.id, box: m.captionBox(c), plus: isPlus(text), atoms: [], caption: c.id, ...(c.results ? { results: true } : {}) });
   }
   for (const s of doc.shapes.values()) {
     if ((s.kind === 'picture' || s.kind === 'table' || s.holder) && (all || !isHidden(s))) {
-      out.push({ ref: 's' + s.id, box: { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }, plus: false, atoms: [], shape: s.id, ...(isHidden(s) ? { hidden: true } : {}) });
+      out.push({ ref: 's' + s.id, box: { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }, plus: false, atoms: [], shape: s.id });
     }
   }
   return out;
@@ -69,12 +65,29 @@ export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = 
 
 /**
  * Move a scheme item's shape (a picture, table or holder) by `d`, with its outline points if it has them
- * (a ring fill's corners) and the place it was stuck at if it is stuck to atoms (so it is not taken as
- * moved by hand, as shiftDrawing has it). Call inside an edit.
+ * (a ring fill's corners) and, if it is stuck to atoms that move by `d` with it (`moved`, those of the
+ * change), the place it was stuck at (so it is not taken as moved by hand, as shiftDrawing has it). Moved
+ * on its own, with its atoms staying, it is moved by hand: it stays stuck where it now is, or comes loose.
+ * Call inside an edit.
  */
-export function moveItemShape(doc: Doc, id: number, d: Vec): void {
+export function moveItemShape(doc: Doc, id: number, d: Vec, moved: ReadonlySet<number> = NO_ATOMS): void {
   const s = doc.shapes.get(id);
-  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d) } : {}) });
+  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) });
+}
+const NO_ATOMS: ReadonlySet<number> = new Set();
+
+/** The atoms of items that are all moved by the same distance (what moveItemShape is given as `moved`). */
+export function atomsOf(items: Iterable<Item>): Set<number> {
+  const out = new Set<number>();
+  for (const it of items) for (const id of it.atoms) out.add(id);
+  return out;
+}
+
+/** The atoms of the items a plan's shifts move by `d` (as far as a shape moved by `d` in the same plan: see moveItemShape). */
+export function atomsShiftedBy(find: (ref: string) => Item | undefined, shifts: ReadonlyMap<string, Vec>, d: Vec): Set<number> {
+  const out = new Set<number>();
+  for (const [ref, e] of shifts) if (Math.hypot(e.x - d.x, e.y - d.y) < 1e-9) for (const id of find(ref)?.atoms ?? []) out.add(id);
+  return out;
 }
 
 const isPlus = (t: string) => t === '+' || t === '＋';
@@ -349,9 +362,7 @@ function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, fi
   // (each arrow's species worked out once for these items, so a drawing's steps read each other in
   // linear time, not once per arrow per arrow)
   // (kept while the drawing's arrows are the same objects: an edited arrow is a new one)
-  const held = figureHeld(doc).hidden.arrows;
-  const hidden = (a: Arrow) => isHidden(a) || held.has(a.id);
-  const arrows = [...doc.arrows.values()].filter((a) => hidden(a) === hidden(doc.arrows.get(id)!));
+  const arrows = [...doc.arrows.values()];
   let per = speciesCache.get(items);
   if (!per || per.doc !== doc || per.arrows.length !== arrows.length || per.arrows.some((a, i) => a !== arrows[i])) {
     per = { doc, arrows, by: new Map() };
@@ -431,29 +442,25 @@ export function chartArrow(doc: Doc, arrowId: number): boolean {
 
 /** A reaction arrow (isReactionArrow) that is not part of a chart drawn in a frame (chartArrow): one that can be a reaction step. */
 export function isStepArrow(doc: Doc, r: Arrow): boolean {
-  return isReactionArrow(r) && !chartArrow(doc, r.id);
+  return isStepArrowAmong(r, doc.chartArrowIds());
+}
+
+/** isStepArrow with the chart arrows given: an arrow as it was, with the charts' arrows as they were (a file's, as read). */
+export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): boolean {
+  return isReactionArrow(r) && !chartArrowIds.has(r.id);
 }
 
 /**
  * Every reaction arrow in the drawing, with its roles (a row's first arrow continuing from the row above).
  * `o.keepHidden`: hidden arrows too, for a file written or copied (schemeItems).
- * `o.includeIncomplete`: also return arrows without a complete step, for updating a CDXML file.
  */
-export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean; includeIncomplete?: boolean } = {}): { arrow: Arrow; roles: StepRoles }[] {
+export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean } = {}): { arrow: Arrow; roles: StepRoles }[] {
   const all: { arrow: Arrow; roles: StepRoles }[] = [];
-  const held = figureHeld(doc).hidden.arrows;
-  const hidden = (r: Arrow) => isHidden(r) || held.has(r.id);
-  const shown = items.some((it) => it.hidden) ? items.filter((it) => !it.hidden) : items;
-  for (const r of doc.arrows.values()) {
-    if (!isStepArrow(doc, r)) continue;
-    const hide = hidden(r);
-    if (hide && !o.keepHidden) continue;
-    all.push({ arrow: r, roles: rolesOf(r, hide ? items : shown, doc.style.bondLength, doc) });
-  }
-  // A hidden row cannot supply the preceding product for a visible row.
-  linkRows(all.filter(({ arrow }) => !hidden(arrow)), shown, doc.style.bondLength);
-  if (o.keepHidden) linkRows(all.filter(({ arrow }) => hidden(arrow)), items, doc.style.bondLength);
-  return o.includeIncomplete ? all : all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
+  const held = o.keepHidden ? new Set<number>() : figureHeld(doc).hidden.arrows;
+  // (not an arrow hidden in the Selection Pane, which isn't drawn, unless for a file)
+  for (const r of doc.arrows.values()) if (isStepArrow(doc, r) && (o.keepHidden || !isHidden(r)) && !held.has(r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
+  linkRows(all, items, doc.style.bondLength);
+  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
 }
 
 /**

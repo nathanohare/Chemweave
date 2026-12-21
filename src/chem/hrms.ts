@@ -112,11 +112,14 @@ export function parseAdduct(text: string): Adduct {
   const m = /^\[?(\d*)M((?:[+-]\d*(?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)*)\]?(\d*)([+-]?)$/.exec(s);
   if (!m) throw new Error(`“${text}” is not an adduct Chemweave can read. Write it like “[M+H]+”, “[M+Na]+” or “[M-H]-”.`);
   const n = m[1] ? Number(m[1]) : 1;
+  // (no M at all, [0M+H]+, is no ion of the compound: refused rather than printed as M)
+  if (n === 0) throw new Error(`In “${text}”, the number of M can't be 0. Write it like “[M+H]+” or “[2M+Na]+”.`);
   const parts: Adduct['parts'] = [];
   let ionCharge = 0;
   for (const p of m[2].matchAll(/([+-])(\d*)((?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)/g)) {
     const sign = p[1] === '+' ? 1 : -1;
     const count = p[2] ? Number(p[2]) : 1;
+    if (count === 0) throw new Error(`In “${text}”, “${p[1]}${p[2]}${p[3]}” adds or takes away none: leave it out, or write how many.`);
     // (TFA added, as in [M+TFA−H]−, is the acid; taken away from a TFA salt, its anion CF3CO2⁻)
     const formula = p[3] === 'TFA' && sign < 0 ? 'CF3CO2' : p[3];
     const mass = formulaMass(formula);

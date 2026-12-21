@@ -6,9 +6,9 @@
 
 import type { Sheet, Workbook } from './workbook';
 import { valueInput } from './workbook';
-import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, sameRange } from './refs';
+import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, sameRange, rowOf, colOf } from './refs';
 import { isError, type Value } from './values';
-import { mapRefs } from './formula';
+import { mapRefs, shiftFormula } from './formula';
 import { cellHoldsContent } from './cell-holds';
 import { newTable, DEFAULT_TABLE_STYLE, type TableDef } from './table-styles';
 import { tableNameFor, type QTable, type Query } from './query';
@@ -122,6 +122,46 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
     if (c < R.c1 || c > R.c2 || (own && c >= own.range.c1 && c <= own.range.c2 && d.firstRow <= own.range.r2)) continue;
     if (d.firstRow <= R.r2 && Math.max(d.firstRow, R.r1) <= s.lastDataRow) return true;
   }
+  // and the cells an array spills into (from a formula outside the results, or inside them but
+  // spilling out: only its own cell holds anything)
+  for (const sp of s.spills.values()) if (rangesOverlap(sp, R) && !(own && within(sp, own.range))) return true;
+  return false;
+}
+
+/** Is block `a` inside block `b`? */
+const within = (a: Range, b: Range): boolean => a.r1 >= b.r1 && a.r2 <= b.r2 && a.c1 >= b.c1 && a.c2 <= b.c2;
+
+/** Would refreshing a shorter result drop hand-added data in columns added to `own` by hand? */
+export function wouldTrimAdded(s: Sheet, own: TableDef | null, t: QTable, q: Query): boolean {
+  if (!own) return false;
+  const oldDataEnd = own.totals ? own.range.r2 - 1 : own.range.r2;
+  const newDataEnd = own.range.r1 + Math.max(1, t.rows.length);
+  if (newDataEnd >= oldDataEnd) return false;
+  const added = addedColumns(s, own, t, q);
+  if (!added.length) return false;
+  const last = Math.min(oldDataEnd, s.lastRow);
+  for (const { col } of added) {
+    // a formula filled down the column (the same as the first record's, moved to its row) is
+    // worked out again for the rows that stay: only what was typed or drawn there is lost
+    let first: { row: number; text: string } | null = null;
+    for (let r = own.range.r1 + 1; r <= newDataEnd && !first; r++) {
+      const inp = s.cell(r, col)?.input;
+      if (inp?.startsWith('=')) first = { row: r, text: inp };
+    }
+    for (let r = newDataEnd + 1; r <= last; r++) {
+      const c = s.cell(r, col);
+      if (!cellHoldsContent(c)) continue;
+      const filled = !!first && !!c!.input?.startsWith('=') && shiftFormula(first.text, r - first.row, 0) === c!.input;
+      if (!filled || cellHoldsContent({ ...c!, input: undefined })) return true;
+    }
+  }
+  if (s.notes.size) {
+    const cols = new Set(added.map((a) => a.col));
+    for (const k of s.notes.keys()) {
+      const r = rowOf(k);
+      if (r > newDataEnd && r <= oldDataEnd && cols.has(colOf(k))) return true;
+    }
+  }
   return false;
 }
 
@@ -203,7 +243,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   for (const k of kept) if (k.def) s.setColDef(k.from, undefined);
   for (const k of kept) {
     if (k.from !== k.to) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all');
-    s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null });
+    s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null, from: k.block.from });
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
   }
   for (const k of kept) if (k.def) s.setColDef(k.to, { ...k.def, firstRow: k.def.firstRow + R.r1 - own!.range.r1 });
@@ -236,7 +276,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   t.types.forEach((k, j) => {
     if (!t.rows.length) return;
     if (k !== 'date' && k !== 'datetime' && k !== 'percent') {
-      const was = prior.get(headKey(cols[j]));
+      const was = prior.get(oldHeads.get(place[j]) ?? '') ?? prior.get(headKey(cols[j]));
       if (!was) return;
       const fmt = FORMAT_OF[was];
       let from = -1;

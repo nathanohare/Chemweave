@@ -10,8 +10,16 @@ export interface ReactionParts<T> {
 
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
-  const t = text.trim().replace(/\s+\|.*\|$/, '');
-  if (!t || /\s/.test(t)) return false;
+  // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
+  // ending in \|$, which is tried again from each space before a bar, " | | | …")
+  let t = text.trim();
+  const sp = t.search(/\s/);
+  if (sp >= 0) {
+    const extras = t.slice(sp).trimStart();
+    if (!(extras.length >= 2 && extras.startsWith('|') && extras.endsWith('|') && !/[\n\r\u2028\u2029]/.test(extras))) return false;
+    t = t.slice(0, sp);
+  }
+  if (!t) return false;
   const parts = t.split('>');
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
 }
@@ -182,7 +190,6 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
   const v30Raw = molblock.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.startsWith('M  V30 '));
   const indent = v30Indent(v30Raw);
   const v30 = v30Raw
-    .map((l) => l.trimEnd())
     .reduce<string[]>((out, l) => { if (out.length && out[out.length - 1].endsWith('-')) out[out.length - 1] = out[out.length - 1].slice(0, -1) + v30Continued(l, indent); else out.push(l.slice(7)); return out; }, [])
     .map((l) => l.trim());
   const xy: [number, number][] = [];
@@ -351,15 +358,6 @@ export const v30Continued = (l: string, indent: number): string => {
 /** A V3000 keyword line's words, one space apart ("BEGIN REACTANT"). */
 export const v30Words = (l: string): string | null => v30Line(l)?.trim().split(/\s+/).join(' ') ?? null;
 
-/** The reactant, product and optional agent counts in an RXN V3000 header. */
-export function rxnV3000Counts(line: string): number[] | null {
-  const words = v30Words(line)?.split(' ');
-  if (!words || words[0] !== 'COUNTS' || words.length < 3 || words.length > 4) return null;
-  const fields = words.slice(1);
-  if (!fields.every((s) => /^\d+$/.test(s) && Number.isSafeInteger(Number(s)))) return null;
-  return [Number(fields[0]), Number(fields[1]), Number(fields[2] ?? 0)];
-}
-
 /**
  * The molfiles (V3000) of an RXN V3000 file, or null when it can't be read (BIOVIA CTfile Formats,
  * V3000 Rxnfile: the `$RXN V3000` line, the reaction's name, the program line and a comment, then on
@@ -367,8 +365,10 @@ export function rxnV3000Counts(line: string): number[] | null {
  * connection tables between `M  V30 BEGIN REACTANT` and `M  V30 END REACTANT`, and so on).
  */
 function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | null {
-  const n = rxnV3000Counts(lines[at + 4] ?? '');
-  if (!n) return null;
+  const counts = v30Words(lines[at + 4] ?? '');
+  if (!counts?.startsWith('COUNTS ')) return null;
+  const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
+  if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
   const ours = lines[at + 2]?.trim() === 'Chemweave';
   const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
@@ -377,10 +377,9 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
     const w = v30Words(lines[i]);
     if (w === null) continue;
     const [verb, what] = w.split(' ');
-    if (verb === 'BEGIN' && Object.hasOwn(blocks, what)) into = blocks[what];
-    else if (verb === 'END' && Object.hasOwn(blocks, what)) into = null;
-    else if (w === 'BEGIN CTAB') {
-      if (!into) return null;
+    if (verb === 'BEGIN' && what in blocks) into = blocks[what];
+    else if (verb === 'END' && what in blocks) into = null;
+    else if (into && w === 'BEGIN CTAB') {
       let j = i;
       while (j < lines.length && v30Words(lines[j]) !== 'END CTAB') j++;
       if (j >= lines.length) return null;
@@ -428,13 +427,12 @@ export function parseRxn(text: string): ReactionParts<string> | null {
   while (i < lines.length) {
     if (!lines[i].startsWith('$MOL')) { i++; continue; }
     const start = ++i;
-    i += 4; // A title, program line or comment can itself begin with M  END.
     while (i < lines.length && !lines[i].startsWith('M  END')) i++;
     if (i >= lines.length) return null;
     mols.push(lines.slice(start, i + 1).join('\n') + '\n');
     i++;
   }
-  // The counts must account for every molecule, including agents.
-  if (mols.length !== nr + np + na) return null;
+  // (every species the counts line names, agents too: a file cut short is not read as a smaller reaction)
+  if (mols.length < nr + np + na) return null;
   return { reactants: mols.slice(0, nr), products: mols.slice(nr, nr + np), agents: mols.slice(nr + np, nr + np + na) };
 }

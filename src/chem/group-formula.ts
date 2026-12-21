@@ -8,7 +8,7 @@ import { kekulize, type MiniGraph } from './labels';
 export function groupFormula(g: MiniGraph, ext = 1): string {
   const bonds = kekulize(g);
   const used = g.atoms.map(() => 0);
-  for (const b of bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+  for (const b of bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
   used[0] += ext;
   const counts: Record<string, number> = {};
   let charge = 0;

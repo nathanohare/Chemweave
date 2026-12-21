@@ -1,4 +1,21 @@
-// The note the writers (Word, PowerPoint) give when a picture can't be made for the file and is left out.
+// The notes the writers (Word, PowerPoint, Excel, RTF, OpenDocument) give when a picture can't be made for the file.
 
 /** Said when a picture can't be made for the file and is left out; the rest of the file is saved. */
 export const PICTURE_LOST_NOTE = 'A picture that could not be drawn was left out.';
+
+/** Said when a drawing's picture can't be made: a light gray box stands in its place, and the drawing's chemistry is kept in the file (Word, PowerPoint). */
+export const PICTURE_STANDIN_NOTE = 'A picture that could not be drawn was saved as a gray box; its chemistry is kept.';
+
+/** The same where the file holds no chemistry (RTF, OpenDocument): only the gray box is saved. */
+export const PICTURE_STANDIN_FLAT_NOTE = 'A picture that could not be drawn was saved as a gray box.';
+
+/** Said when an embedded object's picture can't be made: a light gray box stands in for it, and the object's own data is kept, to open in its program (Word, PowerPoint). */
+export const PICTURE_STANDIN_OBJECT_NOTE = "An embedded object's picture could not be drawn, so it was saved as a gray box; the object itself is kept.";
+
+/** Said when an embedded object's own data can't be read (damaged): only the picture it shows is saved, as a plain picture (Word, PowerPoint). */
+export const OBJECT_LOST_NOTE = "An embedded object's own data could not be read, so only its picture was saved; the object itself was not kept.";
+
+/** Whether a note a writer gave is one of these (the save is then told to the person once, AutoSave too, as a picture or object that was not kept). */
+export function isPictureNote(note: string): boolean {
+  return note === PICTURE_LOST_NOTE || note === PICTURE_STANDIN_NOTE || note === PICTURE_STANDIN_FLAT_NOTE || note === PICTURE_STANDIN_OBJECT_NOTE || note === OBJECT_LOST_NOTE;
+}

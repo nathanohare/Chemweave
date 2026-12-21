@@ -227,7 +227,9 @@ function richText(el: Element | null): string {
 export function shownNotes(vml: string | null): Set<number> {
   const out = new Set<number>();
   if (!vml) return out;
-  for (const m of vml.matchAll(/<v:shape\b([^>]*)>([\s\S]*?)<\/v:shape>/g)) {
+  // (a self-closing shape is one on its own, not the start of the next shape's text, as xlsx-ole.ts reads them)
+  for (const m of vml.matchAll(/<v:shape\b[^>]*?\/>|<v:shape\b([^>]*)>([\s\S]*?)<\/v:shape>/g)) {
+    if (m[2] === undefined) continue;
     const row = /<x:Row>\s*(\d+)\s*<\/x:Row>/.exec(m[2]), col = /<x:Column>\s*(\d+)\s*<\/x:Column>/.exec(m[2]);
     if (!row || !col) continue;
     if (/<x:Visible\s*\/?>/.test(m[2]) || /visibility:\s*visible/.test(m[1])) out.add(keyOf(Number(row[1]), Number(col[1])));
@@ -368,7 +370,8 @@ export function validationsXml(list: Validation[], fn: (f: string) => string, lo
 export function readLimit(kind: ValidationKind, f: string | null | undefined, dateShift = 0): string | undefined {
   if (f === null || f === undefined) return undefined;
   // (in this program's spelling: Excel's _xlfn., _xlws. and _xlpm. prefixes off)
-  const t = readFileFormula(f.trim()).slice(1);
+  // (with no leading = of its own, which some writers add: Excel writes none)
+  const t = readFileFormula(f.trim().replace(/^=/, '')).slice(1);
   if (kind === 'list') {
     const lit = /^"((?:[^"]|"")*)"$/.exec(t);
     return lit ? fromExcelTypedList(lit[1].replace(/""/g, '"')) : '=' + t;

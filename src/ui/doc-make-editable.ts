@@ -23,6 +23,7 @@ import { fxPng, hasFx, hidesPart } from '../render/picture-fx';
 import { cropFraction } from '../render/crop';
 import { drawnPixels, isDrawnPicture } from './drawn-pixels';
 import { decodePicture } from './import-structures';
+import { pictureScale } from '../document/picture-scale';
 
 type Picture = Extract<DocObject, { kind: 'picture' }>;
 type Drawing = Extract<DocObject, { kind: 'drawing' }>;
@@ -62,7 +63,7 @@ export async function pictureForReading(o: Picture): Promise<{ p: Pixels; ptPerP
   // (only the part the crop leaves showing: what it hides is never read)
   p = shownPart(p, o.crop);
   if (!p) return null;
-  return { p, ptPerPx: (o.w * (o.scale ?? 1)) / p.width };
+  return { p, ptPerPx: (o.w * pictureScale(o.scale)) / p.width };
 }
 
 /** A drawn picture (SVG, or EMF shown as SVG) as pixels, at 300 dpi of its size on the page, the longer side at most `most`. */
