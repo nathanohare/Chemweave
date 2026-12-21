@@ -1086,9 +1086,9 @@ export class DocLayouter {
     // endnotes after the text, in the order of their numbers, each kept whole on a page (in the
     // views without pages, the footnotes too, before them), under a short line
     // (a note whose number a tracked change took out of this view is left out, as at the foot of a page)
-    // (nor one numbered in a paragraph Outline leaves out)
+    // (nor one numbered in a paragraph Outline leaves out, while any of the text shows)
     const outOfView = only?.hidden;
-    const viewRuns = outOfView?.size ? splitParagraphs(t.runs).filter((_r, p) => !outOfView.has(p)).flat() : t.runs;
+    const viewRuns = outOfView?.size && outOfView.size < n ? splitParagraphs(t.runs).filter((_r, p) => !outOfView.has(p)).flat() : t.runs;
     const inText = objectsInText(viewRuns.filter((r) => !goneInView(r, this.review)));
     const tail = (end: boolean) => inText.filter((id, i) => { const o = t.objects[id]; return o?.kind === 'note' && !!o.end === end && inText.indexOf(id) === i; });
     const lastLine = Math.max(0, lines.length - 1);
