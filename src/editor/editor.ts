@@ -957,8 +957,9 @@ export class Editor {
     // (with objects in an order of their own, a link under a shape or text put in front of it is covered: issue #406's rule)
     const rank = this.stackRank();
     let front: Hit | undefined, cover: number | undefined;
+    const held = figureHeld(this.doc).locked.captions;
     for (const c of this.doc.captions.values()) {
-      if (c.hidden || oleHidden(c) || !c.runs.some((r) => r.link)) continue;
+      if (c.hidden || oleHidden(c) || held.has(c.id) || !c.runs.some((r) => r.link)) continue;
       if (rank) {
         // (the hit test a pointer move has just made, kept)
         if (front === undefined) front = this.hitTest(p);
@@ -1063,6 +1064,8 @@ export class Editor {
     const sh = this.structureAt(p);
     if (sh) found.push(sh);
     let room: Hit = null;
+    // (the boxes of the text hit in its blank room, not on its words)
+    const blank = new Map<number, Rect>();
     // (the text and arrows of a hidden or locked figure go with it: clicks pass through them)
     const held = figureHeld(doc).locked;
     for (const c of doc.captions.values()) {
@@ -1072,6 +1075,7 @@ export class Editor {
       if (q.x >= r.x1 - 1 && q.x <= r.x2 + 1 && q.y >= r.y1 - 1 && q.y <= r.y2 + 1) {
         if (c.ph && !this.overText(c, p)) { room ??= { kind: 'caption', id: c.id }; continue; }
         found.push({ kind: 'caption', id: c.id });
+        if (!this.overText(c, p)) blank.set(c.id, r);
       }
     }
     const at = this.tol(5);
@@ -1081,11 +1085,19 @@ export class Editor {
       if (h.kind === 'bond') { const b = doc.bonds.get(h.id); return 'a' + (b?.a1 ?? -1); }
       return ({ atom: 'a', caption: 'c', arrow: 'r', shape: 's' } as Record<string, string>)[h.kind] + h.id;
     };
-    let best: Hit = null, br = -Infinity;
-    for (const h of found) {
-      const k = rank.get(key(h!)) ?? -1;
-      if (k > br) { br = k; best = h; }
-    }
+    const front = (list: Hit[]): Hit => {
+      let best: Hit = null, br = -Infinity;
+      for (const h of list) {
+        const k = rank.get(key(h!)) ?? -1;
+        if (k > br) { br = k; best = h; }
+      }
+      return best;
+    };
+    const best = front(found);
+    // a text box's blank room (left for an equation set in its line) gives way to a picture or
+    // shape within the box, whichever is in front, as in restAt
+    const box = best?.kind === 'caption' ? blank.get(best.id) : undefined;
+    if (box) return front(found.filter((h) => h?.kind === 'shape' && this.withinBox(shapeBox(doc.shapes.get(h.id)!), box))) ?? best;
     return best ?? room;
   }
 
@@ -1249,7 +1261,8 @@ export class Editor {
    */
   textBoxes(): number[] {
     if (!this.textFirst || this.layoutPreview) return [];
-    const ok = (id: number) => { const c = this.doc.captions.get(id); return !!c && !c.hidden && !oleHidden(c); };
+    const held = figureHeld(this.doc).locked.captions;
+    const ok = (id: number) => { const c = this.doc.captions.get(id); return !!c && !c.hidden && !oleHidden(c) && !held.has(id); };
     if (this.captionEd?.isOpen) return this.captionEdId !== null && ok(this.captionEdId) ? [this.captionEdId] : [];
     if (this.tool.kind !== 'select') return [];
     const s = this.sel;
@@ -1274,8 +1287,10 @@ export class Editor {
   private textBorderAt(p: Vec): number | null {
     if (!this.textFirst || this.tool.kind !== 'select') return null;
     const out = this.tol(5), inside = this.tol(3);
+    // (not the text of a hidden or locked figure, which a drag would move: figureHeld)
+    const held = figureHeld(this.doc).locked.captions;
     for (const c of [...this.doc.captions.values()].reverse()) {
-      if (c.hidden || oleHidden(c)) continue;
+      if (c.hidden || oleHidden(c) || held.has(c.id)) continue;
       const f = this.textBoxFrame(c.id)!;
       // (turned text: the point turned back, against the box's own sides)
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
@@ -3821,6 +3836,8 @@ export class Editor {
           ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)) }
           : { tail, head, sweep: -r.sweep };
         if (pin) patch.pin = pin;
+        // the shapes its ends are stuck to change ends with them
+        if (r.from || r.to) Object.assign(patch, { from: r.to, to: r.from });
         // (one stuck to atoms keeps the line it was given, as one bent by hand does: rerouting leaves it be)
         if (r.pin) patch.bent = true;
         // a half head keeps its barb on the outside of the (new) last bend
