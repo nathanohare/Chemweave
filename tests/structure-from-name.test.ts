@@ -13,6 +13,26 @@ const contents = { atoms: [], bonds: [], arrows: [], captions: [], shapes: [] } 
 const style = {} as never;
 
 describe('askStructureFromName', () => {
+  it('keeps an empty molfile title and its following lines, #1425', async () => {
+    // BIOVIA CTfile Formats, V2000 header and empty connection table.
+    const mb = '\nExample\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END';
+    answers.push({ text: mb + '\n' });
+    const toStructure = vi.fn(async () => ({ contents, notes: [] }));
+    await askStructureFromName({ toStructure, style, flash: vi.fn(), ok: 'Insert', where: '' });
+    expect(toStructure).toHaveBeenCalledWith(mb, style);
+    expect(vi.mocked(ask).mock.calls[0][1][0]).toMatchObject({ type: 'textarea' });
+  });
+
+  it('reads a SMILES that wrapped where it was copied as one line, and sends on Enter, #1425 review', async () => {
+    // (benzene, Kekulé SMILES C1=CC=CC=C1, PubChem CID 241, broken in two by a line break as a
+    // narrow column wraps it)
+    answers.push({ text: 'C1=CC=C\nC=C1\n' });
+    const toStructure = vi.fn(async () => ({ contents, notes: [] }));
+    await askStructureFromName({ toStructure, style, flash: vi.fn(), ok: 'Insert', where: '' });
+    expect(toStructure).toHaveBeenCalledWith('C1=CC=CC=C1', style);
+    expect(vi.mocked(ask).mock.lastCall![1][0]).toMatchObject({ type: 'textarea', enterSubmits: true });
+  });
+
   it('asks in the one window, and gives the structure the reader made', async () => {
     answers.push({ text: '  caffeine ' });
     const toStructure = vi.fn(async () => ({ contents, notes: [] }));

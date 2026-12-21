@@ -646,6 +646,14 @@ export function structureKey(doc: Doc, ids: Iterable<number>): string {
   return atoms.join(',') + '|' + bonds.sort().join(',');
 }
 
+/**
+ * The key of the whole structure an atom belongs to as it is now. A key taken over a list of atoms made
+ * earlier does not see an atom bonded to them since; this one does.
+ */
+export function fragmentKey(doc: Doc, atom: number): string {
+  return structureKey(doc, doc.fragmentOf(atom));
+}
+
 /** Draw a projection's viewing mark at the bond as it is now drawn (the old one goes). Returns the mark. Call inside an edit. */
 export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mark'] {
   if (d.mark) {

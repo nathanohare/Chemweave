@@ -76,6 +76,37 @@ export function parseChangeFile(text, name = 'change file') {
   return { entries, errors };
 }
 
+/** Words from the code that people reading What's New don't know; say what they see instead. */
+export const CODE_WORDS = ['null', 'callback', 'regex', 'regexp', 'boolean', 'enum', 'async', 'await', 'stdout', 'stderr', 'refactor', 'refactored'];
+/** Abbreviations written with a full stop in the middle of a sentence. */
+export const ABBREVIATIONS = new Set(['equiv', 'approx', 'conc', 'temp', 'resp', 'anhyd', 'cryst', 'calcd', 'satd', 'soln', 'vols', 'refl', 'ppm', 'anal', 'mins', 'hrs', 'incl', 'excl', 'ibid']);
+/** Names the app gives things, for the names people tend to write instead. */
+export const APP_NAMES = [[/\benergy arrows?\b/i, 'Energy Axis'], [/\bside ?bar\b/i, 'Side Panel']];
+
+/**
+ * Wording problems in one entry, the ones the same week's reviews kept finding by hand: a hyphen
+ * for a minus sign, a sentence that starts with a small letter, a speed-up filed as a fix, a word
+ * from the code, and a name the app doesn't use. What is quoted ("...", `...`) is the file's or the
+ * app's own text and is left alone. Checked for the change files a pull request adds or changes.
+ */
+export function wordingProblems(text, type = '') {
+  const out = [];
+  const said = text.replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, '""');
+  if (/(?:^|[\s(])-\d/.test(said)) out.push('write a minus sign as "−" (U+2212), not a hyphen');
+  // (a full stop after an abbreviation chemists write mid-sentence is no sentence end: 1.0 equiv. of base)
+  const small = [...said.matchAll(/([a-z]{4}[a-z)]*)\.\s+([a-z]{2,})\b/g)].find((m) => !ABBREVIATIONS.has(m[1].replace(/\)$/, '')));
+  if (small) small[1] = small[2];
+  if (small) out.push(`start each sentence with a capital letter ("${small[1]}")`);
+  if (/^fixed$/i.test(type) && said.length < 160 && !/\b(?:no longer|again|instead|still)\b|,/.test(said)
+    && /\b(?:much |many times |far |\d+ times )?(?:faster|quicker)\b|\bspeeds? up\b|\bsped up\b/i.test(said)) out.push('a speed-up on its own is "Changed:", not "Fixed:"');
+  const words = new Set(said.toLowerCase().split(/[^\w-]+/));
+  // (an Under the hood line is for developers, who know these words)
+  const word = /^under the hood$/i.test(type) ? undefined : CODE_WORDS.find((w) => words.has(w));
+  if (word) out.push(`"${word}" is a word from the code; say what people see`);
+  for (const [re, name] of APP_NAMES) if (re.test(said)) out.push(`call it "${name}", as the app does`);
+  return out;
+}
+
 /** Issue numbers mentioned in an entry ("Fixes #123", "reported in #45"). */
 export function issuesIn(text) {
   return [...text.matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => +m[1]);
@@ -350,7 +381,14 @@ function check(base, labels = '') {
   const added = changeFiles(diff('A'));
   const touched = changeFiles(diff('AM'));
   const errors = [];
-  for (const f of touched) errors.push(...parseChangeFile(readFileSync(f, 'utf8'), f).errors);
+  for (const f of touched) {
+    const { entries, errors: bad } = parseChangeFile(readFileSync(f, 'utf8'), f);
+    errors.push(...bad);
+    // (only the lines this branch adds or changes: an older line in the same file stays as it is)
+    const added = git('diff', '-U0', `${base}...HEAD`, '--', f).split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1));
+    const isNewLine = (e) => !added.length || added.some((l) => l.includes(e.text));
+    for (const e of entries.filter(isNewLine)) for (const w of wordingProblems(e.text, e.type)) errors.push(`${f}: ${e.type}: "${e.text.slice(0, 60)}…": ${w}`);
+  }
   if (diff('AM').includes('CHANGELOG.md') && !mainsOwnChangelog()) errors.push('CHANGELOG.md is made on main each time a version is published; change the files in changes/ instead.');
   // a change file that a release already holds stays (CHANGELOG.md is made from it); one not
   // released yet can still be taken out

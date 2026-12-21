@@ -13,7 +13,7 @@ export function descriptorLetters(inner: string, bareLower = false): number[] {
   const out: number[] = [];
   let from = 0;
   for (const item of inner.split(',')) {
-    const t = item.replace(/\s+$/, '');
+    const t = item.trimEnd();
     let i = t.length - 1;
     if (t[i] === '*') i--;
     const c = t[i] ?? '';

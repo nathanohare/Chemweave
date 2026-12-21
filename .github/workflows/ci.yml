@@ -44,12 +44,25 @@ jobs:
       # also makes the icon data and copies RDKit (package.json's postinstall)
       - run: npm ci
       # the ECMA-376 schemas the Office samplers' files are checked against (tests/ooxml-schema.ts),
-      # downloaded from Ecma rather than kept in the repository (scripts/fetch-ooxml-schemas.mjs)
-      - uses: actions/cache@v6
+      # downloaded from Ecma rather than kept in the repository (scripts/fetch-ooxml-schemas.mjs).
+      # Ecma's site doesn't answer some Checks machines at all (four tries on one machine all fail,
+      # while the other parts of the same run download at once), so the copy is taken from the cache
+      # first: Schemas cache (ooxml-schemas.yml) keeps one on staging and main, which every pull
+      # request into them can read. Only the exact key: a copy made by an earlier version of the
+      # script is not taken (tests/shell-lows-1363.test.ts).
+      - id: schemas
+        uses: actions/cache/restore@v6
         with:
           path: .cache/ooxml-schemas
           key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
       - run: node scripts/retry.mjs -- node scripts/fetch-ooxml-schemas.mjs
+      # saved as soon as it is downloaded, not at the end of the job, so a re-run of a part whose
+      # tests failed reads it from the cache instead of asking Ecma again
+      - if: steps.schemas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/ooxml-schemas
+          key: ooxml-schemas-${{ hashFiles('scripts/fetch-ooxml-schemas.mjs') }}
       # with the schemas required, a missing download fails here instead of skipping the check
       # (the count of parts comes from the matrix, so the two can't disagree and leave files out)
       - run: npx vitest run --shard=${{ matrix.part }}/${{ strategy.job-total }}
@@ -90,7 +103,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # (the pull request merged into its base, and the base, HEAD^1, for the duplicate check)
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -105,6 +121,11 @@ jobs:
       # `npm run build` does as well; the build step below is then only Vite's
       - run: npm run typecheck:strict
       - run: npm run typecheck:tests
+      # no function or word list the pull request adds under src/ copies one already there
+      # (scripts/duplicate-check.mjs; `// duplicate-ok: <why>` where the copy is meant)
+      # (not on the staging-to-main pull request: each piece was checked when it came into staging)
+      - if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
+        run: node scripts/duplicate-check.mjs HEAD^1
       - run: npx vite build
       # the built scripts must be readable by the oldest engine the app runs on (docs/developers.md)
       - run: node scripts/check-old-webkit.mjs
@@ -141,6 +162,26 @@ jobs:
         with:
           fetch-depth: 2
       - run: node scripts/smiles-citation-check.mjs HEAD^1
+      # the frozen prints (tests/frozen-prints.test.ts) are only ever added to: they are what
+      # people's saved files hold (scripts/frozen-check.mjs)
+      - run: node scripts/frozen-check.mjs HEAD^1
+
+  # every commit the pull request brings in names a real address for its author, committer and each
+  # Co-authored-by line (scripts/commit-identity-check.mjs): GitHub credits a commit to whichever
+  # account lists its address, and a squash merge keeps a branch's authors as Co-authored-by lines,
+  # so a throwaway "x <x@x>" or a computer's user@<name>.local put a stranger on the Contributors list.
+  # Also on the staging-to-main pull request, which can carry merge commits made on staging.
+  commit-identities:
+    name: commit identities
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # the pull request merged into its base: HEAD^1 is the base, HEAD^2 the branch
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: node scripts/commit-identity-check.mjs HEAD^1 HEAD^2
 
   # the essentials sweep of the smoke test (scripts/smoke-essentials.mjs: the controls nobody can do
   # without, at every window size, with Touch Mode, and on a screen at 250%), on pull requests into
@@ -181,7 +222,8 @@ jobs:
         run: npm run smoke:essentials
 
   # the work behind each mode (bench/core.bench.ts), timed for this pull request and for the branch
-  # it merges into on the same machine: fails when a measure gets more than 40% slower. Skipped
+  # it merges into on the same machine: fails when a measure gets more than 40% slower, or more than
+  # 40% over its typical time scaled to the machine (scripts/bench-gate.mjs TYPICAL_MS). Skipped
   # when the pull request changes only the guide, tests or other text that can't change the timings.
   # Start-up and redraw are timed by the speed-startup job below, on a machine of its own, side by
   # side with this one; each compares both versions on its own machine.

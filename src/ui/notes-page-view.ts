@@ -7,6 +7,7 @@ import type { Deck, Master, NotesHF } from '../deck/deck';
 import { defaultNotesHF, DATE_FORMATS } from '../deck/deck';
 import { HANDOUT_COUNTS, defaultHandout, notesLayout, pageTexts, type Box, type HandoutSetup, type NotesPageSetup } from '../deck/notes-pages';
 import { paintSlide } from '../deck/slide-view';
+import { paintFewAtATime, repaintWhenPictures } from '../render/images';
 import { notesCharLooks, notesLookOf } from '../deck/notes-look';
 import { spliceLooks } from '../sheet/rich-text';
 import { ask } from './ask';
@@ -31,7 +32,7 @@ export class NotesPageView {
   }
 
   show(on: boolean): void {
-    if (!on) { this.flush(); this.round++; }
+    if (!on) { this.flush(); this.round++; this.unwatch?.(); this.unwatch = undefined; }
     this.shown = on;
     this.el.hidden = !on;
     if (on) this.rebuild();
@@ -111,15 +112,12 @@ export class NotesPageView {
       this.el.append(label, page);
     });
     this.el.scrollTop = scroll;
-    const paintSome = () => {
-      if (round !== this.round) return;
-      const t0 = performance.now();
-      while (todo.length && performance.now() - t0 < 30) {
-        try { todo.shift()!(); } catch { /* left blank */ }
-      }
-      if (todo.length) setTimeout(paintSome, 0);
-    };
-    paintSome();
+    // (a few at a time, and again once pictures still loading, drawn grey at first, are in: until the pages are drawn anew or put away)
+    const live = () => round === this.round;
+    // (the last pages' watch is let go first: it would otherwise wait on, holding their pictures, until a picture loads)
+    this.unwatch?.();
+    this.unwatch = repaintWhenPictures(live, () => paintFewAtATime(todo, live));
+    paintFewAtATime(todo, live);
   }
 
   /**
@@ -143,6 +141,8 @@ export class NotesPageView {
 
   /** Which building of the pages is current (the pictures of an older one stop being painted when a newer begins). */
   private round = 0;
+  /** Stops the pages' wait for pictures still loading (repaintWhenPictures). */
+  private unwatch?: () => void;
 
   /** Bring the current slide's page into view. */
   reveal(i: number): void {

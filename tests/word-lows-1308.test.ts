@@ -173,14 +173,14 @@ describe('DOCX reader: a drop-down form field\'s selected entry is counted in th
   it('picks the entry at w:result when an empty entry comes before it', async () => {
     const f = await formOf(field(['', 'Alpha', 'Beta'], 1, 'Alpha'));
     expect(f.value).toBe('Alpha');
-    expect(f.items).toEqual(['Alpha', 'Beta']);
+    expect(f.items).toEqual(['', 'Alpha', 'Beta']);
   });
   it('picks the last entry when w:result is the last index of the list as written', async () => {
     const f = await formOf(field(['Alpha', '', 'Beta'], 2, 'Beta'));
     expect(f.value).toBe('Beta');
   });
-  it('has no value when the selected entry is itself empty, and the first entry without a result', async () => {
-    expect((await formOf(field(['Alpha', '', 'Beta'], 1, ''))).value).toBeUndefined();
+  it('has an empty value when the selected entry is itself empty, and the first entry without a result', async () => {
+    expect((await formOf(field(['Alpha', '', 'Beta'], 1, ''))).value).toBe('');
     expect((await formOf(field(['Alpha', 'Beta'], null, 'Alpha'))).value).toBe('Alpha');
   });
 });
@@ -495,6 +495,7 @@ describe('Review ▸ Compare: the file pickers offer the files the app opens', (
 
 describe('a picture that cannot be made is left out with a note, never an aborted save', () => {
   const NOTE = 'A picture that could not be drawn was left out.';
+  const STANDIN = 'A picture that could not be drawn was saved as a gray box; its chemistry is kept.';
   const SVG = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')}`;
   const PNG_URL = `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`;
   const boom = async (): Promise<never> => { throw new Error('cannot draw'); };
@@ -512,7 +513,7 @@ describe('a picture that cannot be made is left out with a note, never an aborte
       for (const chemdrawObjects of [false, true]) {
         const notes: string[] = [];
         const out = await writeDocx(drawing(), { ...deps, picture: boom, chemdrawObjects, cdx: () => new Uint8Array([1]), warn: (n) => notes.push(n) } as never);
-        expect(notes).toContain(NOTE);
+        expect(notes).toContain(STANDIN);
         expect(plain((await readDocx(out)).doc)).toContain('Before');
       }
     });
@@ -527,8 +528,10 @@ describe('a picture that cannot be made is left out with a note, never an aborte
     it('says so for an embedded object whose picture can\'t be made, and a picture converter that throws at once', async () => {
       const embed = { prog: 'Package', part: 'ole', ext: 'bin', data: `data:application/octet-stream;base64,AAAA`, name: 'x.bin' };
       const notes: string[] = [];
-      await writeDocx(picture(SVG, { embed }), { picture: boom, warn: (n) => notes.push(n) } as never);
-      expect(notes).toEqual([NOTE]);
+      const saved = await writeDocx(picture(SVG, { embed }), { picture: boom, warn: (n) => notes.push(n) } as never);
+      // (the object is kept, under a gray box: its own data still opens in its program)
+      expect(notes).toEqual(["An embedded object's picture could not be drawn, so it was saved as a gray box; the object itself is kept."]);
+      expect(Object.keys(unzipSync(saved)).some((k) => k.startsWith('word/embeddings/'))).toBe(true);
       const webp = 'data:image/webp;base64,AAAA';
       const notes2: string[] = [];
       const out = await writeDocx(picture(webp), { picture: boom, pictureToPng: (() => { throw new Error('sync'); }) as never, warn: (n) => notes2.push(n) } as never);
@@ -580,14 +583,14 @@ describe('a picture that cannot be made is left out with a note, never an aborte
       const doc = new Doc();
       doc.edit('structure', () => { const a = doc.addAtom(300, 300), b = doc.addAtom(330, 300); doc.addBond(a.id, b.id); });
       const { out, notes } = await write(doc, { picture: boom });
-      expect(notes).toEqual([NOTE]);
+      expect(notes).toEqual([STANDIN]);
       expect(unzipSync(out)['ppt/slides/slide1.xml']).toBeTruthy();
     });
-    it('says nothing when there is simply nothing to show (the option gives null)', async () => {
+    it('says so, and keeps the structure under a gray box, when the option gives no picture for a structure with parts', async () => {
       const doc = new Doc();
       doc.edit('structure', () => { const a = doc.addAtom(300, 300), b = doc.addAtom(330, 300); doc.addBond(a.id, b.id); });
       const { notes } = await write(doc, { async picture() { return null; } });
-      expect(notes).toEqual([]);
+      expect(notes).toEqual([STANDIN]);
     });
   });
 });
@@ -649,7 +652,7 @@ describe('writers: converters that throw at once (not only reject) never abort a
 });
 
 describe('DOCX writer: a converter that gives no picture for a drawing with something in it says so', () => {
-  const NOTE = 'A picture that could not be drawn was left out.';
+  const NOTE = 'A picture that could not be drawn was saved as a gray box; its chemistry is kept.';
   const make = (contents: object): DocText => {
     const d = newDocument();
     const N = runStyleOf(d.styles.Normal);

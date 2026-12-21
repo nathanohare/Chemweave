@@ -8,6 +8,7 @@ import { chemRuns } from '../text/chemtext';
 import { labelFromParts, labelParts, type LabelPart } from './energy';
 import { laneSplit, lineParts, readsIcons, shownText, type DiagramData } from './diagrams';
 import { parseTaskLine } from './timescale';
+import { minOf } from '../io/min-max';
 
 /** One row of the window: how far down the outline it is, its words (an icon in [ ] in front kept as typed), and their pieces when they hold looks. */
 export interface DiagramRow { level: number; label: string; rich?: LabelPart[] }
@@ -356,7 +357,7 @@ function cloneRow(r: DiagramRow): DiagramRow {
 
 function splitTopBlocks(rows: DiagramRow[]): DiagramRow[][] {
   if (!rows.length) return [];
-  const top = Math.min(...rows.map((r) => r.level));
+  const top = minOf(rows.map((r) => r.level));
   const blocks: DiagramRow[][] = [];
   for (const r of rows) {
     if (!blocks.length || r.level <= top) blocks.push([cloneRow(r)]);

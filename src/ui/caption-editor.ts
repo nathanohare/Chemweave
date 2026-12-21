@@ -22,7 +22,7 @@ import { touchOn } from './touch-ui';
 import { placeTextMenu } from './text-menu';
 import { buildTextBar, type TextBar } from './text-bar';
 import { applyFormat } from '../text/format';
-import { copyWasRefused } from '../io/clipboard';
+import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 
 /** What the editor needs from the drawing it sits on. */
 export interface EditorHost {
@@ -757,7 +757,9 @@ export class CaptionEditor {
       return;
     }
     const text = data.getData('text/plain');
-    if (text) this.ed.pastePlain(text);
+    if (text) { this.ed.pastePlain(text); return; }
+    // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, read from the clipboard)
+    if (pasteLacksText(data)) void nativeText().catch(() => '').then((t) => { if (t && !this.closed) this.ed.pastePlain(t); });
   }
 
   // ------------------------------------------------------------------ the bar

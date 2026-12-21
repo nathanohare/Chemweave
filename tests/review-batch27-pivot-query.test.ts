@@ -422,3 +422,27 @@ describe('Get Data: File Origin', () => {
     expect([sheet.value(1, 0), sheet.value(1, 1)]).toEqual(['Kořen', 1]);
   });
 });
+
+describe('Batch 1377 outside review: results loaded from the Query Editor', () => {
+  it('keep a refresh of the source as it was from writing over them', async () => {
+    const { wb, ui } = queryBook();
+    await loadCsv(ui, 'a.csv', CSV_A);
+    const sheet = wb.sheets.find((s) => s.tables.length)!;
+    const t = sheet.tables[0];
+    wb.edit('note', () => sheet.setInput(t.range.r2 + 1, t.range.c1, 'keep me'));
+    // a refresh of the older file, held at its question about the cell under the table
+    await replaceFile(ui, 'a.csv', CSV_A_GROWN);
+    const done = ui.refresh(wb.queries[0]);
+    await wait(30);
+    const question = lastDialog();
+    expect(question.querySelector('h2')!.textContent).toBe('Replace the cells?');
+    // meanwhile the Query Editor loads a newer file of the same name
+    ui.editor(wb.queries[0], { bytes: bytesOf('Entry,Yield\n1,99\n2,98\n') }, false);
+    await submit(ToolWindow.open!.d);
+    expect(sheet.value(t.range.r1 + 1, t.range.c1 + 1)).toBe(99);
+    buttonOf(question, 'Replace').click();
+    expect(await done).toMatch(/refreshed again/);
+    expect(sheet.value(t.range.r1 + 1, t.range.c1 + 1)).toBe(99);
+    expect(sheet.cell(t.range.r2 + 1, t.range.c1)?.input).toBe('keep me');
+  });
+});

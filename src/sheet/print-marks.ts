@@ -13,6 +13,7 @@ const col = (v: string | undefined): string => safeColor(v) ?? '#000000';
 
 /** An icon of an icon set (level 0 the lowest, 2 the highest) with its left edge at x and its middle at cy. */
 function iconSvg(set: string, level: number, x: number, cy: number, size: number): string {
+  if (size <= 0) return '';
   const fill = ICON_COLOURS[level] ?? ICON_COLOURS[1];
   const r = size / 2, cx = x + r;
   const pts = (list: [number, number][]) => list.map(([a, b]) => `${n(cx + a)},${n(cy + b)}`).join(' ');
@@ -81,7 +82,7 @@ export function cellMarks(s: Sheet, r: number, c: number, w: number, h: number):
     if (bar.gradient) out.push(`<linearGradient id="${id}" x1="${bar.negative ? 1 : 0}" x2="${bar.negative ? 0 : 1}"><stop offset="0" stop-color="${barCol}"/><stop offset="1" stop-color="#fff"/></linearGradient>`);
     out.push(`<rect x="${n(bx)}" y="${by}" width="${n(bw)}" height="${bh}" fill="${bar.gradient ? `url(#${id})` : barCol}" stroke="${barCol}" stroke-width="1"/>`);
   }
-  if (look?.icon) out.push(iconSvg(look.icon.set, look.icon.level, 3, h / 2, Math.min(14, h - 4)));
+  if (look?.icon) { const svg = iconSvg(look.icon.set, look.icon.level, 3, h / 2, Math.min(14, h - 4)); if (svg) out.push(svg); }
   const sp = s.sparklines.length ? sparklineAt(s.sparklines, r, c) : null;
   if (sp) out.push(sparklineSvg(s, sp.group, sp.item, w, h));
   return out.join('');

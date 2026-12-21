@@ -28,5 +28,8 @@ export function pickBlock(block: CellBlock, R: Range, rows: number[], cols: numb
   if (notes) out.notes = notes;
   if (block.colStyles) out.colStyles = cs.map((j) => block.colStyles![j]);
   if (block.rowStyles) out.rowStyles = rs.map((i) => block.rowStyles![i]);
+  // (where the block was copied from, which is not enumerable and so not copied with the rest: a picture in a cell
+  // goes along only within its own workbook)
+  if (block.from) Object.defineProperty(out, 'from', { value: block.from, enumerable: false });
   return out;
 }

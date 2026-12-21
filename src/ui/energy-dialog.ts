@@ -19,6 +19,8 @@ import {
   ENERGY_PRESETS,
   PATH_COLOURS,
   isTsLabel,
+  isTsParts,
+  nextTsName,
   withoutTsMarks,
   type EnergyBracket,
   type EnergyDash,
@@ -32,6 +34,7 @@ import {
   type GeomLook,
   type GeomView,
   type LabelPart,
+  noValueMark,
 } from '../design/energy';
 import { askGeomView } from './geom-view-dialog';
 import { HARTREE, isExcitedEnergy, pickEnergy, readQmOutput, speciesName, type QmAtom, type QmResult } from '../chem/qm-output';
@@ -41,6 +44,7 @@ import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { nameFromField } from './rich-names';
 import { ask } from './ask';
+import { typedChemistryText } from '../chem/text-molfile';
 import { bindSizeInputs } from './size-units';
 import { isCellBlock } from './paste-cells';
 
@@ -49,7 +53,17 @@ let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'yLabel'
 
 /** A cell of the table: what is typed, and what came from a Gaussian or ORCA file. */
 /** `key`: the species' own number while the window is open, so a structure looked up for it finds it again after the table changes. */
-interface Cell { key?: number; label: string; rich?: LabelPart[]; g: string; typedUnit?: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView }
+interface Cell {
+  key?: number; label: string; rich?: LabelPart[]; g: string; eh?: number; geom?: QmAtom[]; ehs?: EnergyPoint['ehs']; flat?: EnergyPoint['flat']; drawn?: Contents; view?: GeomView;
+  /**
+   * The value as typed with its own unit ("52 kJ/mol", `from`) that a change of unit turned into `g`
+   * (the text it wrote, `g`): the next change works from it while the cell still holds that text, and
+   * not once anything else (typing, the inspector, a drag, a paste) has changed it.
+   */
+  typed?: { from: string; g: string };
+  /** The level of theory of the file the energy was read from, while the window is open: for the caption and the mixed-theory note. */
+  theory?: string;
+}
 
 /** Drawing a species' structure from the window: in the drawing area, from the clipboard, from a name or SMILES, and a small picture of one. */
 export interface EnergyStructureHooks {
@@ -73,15 +87,19 @@ export function isDecimalCommaNumber(s: string): boolean {
   return /^[+\-−–]?\d+,\d+(?:[eE][+\-−–]?\d+)?$/.test(s);
 }
 
+// (a table's mark for a cell with no value, "-" or "n/a": design/energy.ts, which the command line reads with too)
+export { noValueMark };
+
 /** Text made only of digits, separators and spaces, optionally signed (plus, hyphen, minus sign, en dash). */
 export function looksNumeric(s: string): boolean {
-  return /^[+\-−–]?[\d.,\s]+$/.test(s);
+  // (with a power of ten after it, as a program or a spreadsheet writes a small or large value: "1e-3", "2.5E+4")
+  return /^[+\-−–]?[\d.,\s]+(?:[eE][+\-−–]?\d+)?$/.test(s);
 }
 
 /**
  * Whether a piece of a pasted line is one energy written with a decimal comma that nothing else in it
  * could be read differently: a digit on each side of the one comma, and either a unit after the number
- * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol") or thousands
+ * (the window's or one it does not read, as copied tables write it: "0,1 Eh", "0,1 kJ/mol", "0,1 a.u.", "0,1kT", "0,1cm-1"), an exponent ("1,5e-3") or thousands
  * marks before the comma ("1.234,5", "1 234,5"). A bare "1,5" is no such value here (it may be two cells:
  * "12,15" after a name), and "1,234.5" and "1,234,567" write their commas as thousands marks.
  */
@@ -92,11 +110,153 @@ function commaValue(s: string): boolean {
   if (!bare) return false;
   let text = bare.text, unit = bare.unit !== undefined;
   if (!unit) {
-    const m = /^([+\-−–]?[\d.,\s]*\d)\s*[A-Za-zµμ°][A-Za-zµμ°/·\s^\-−–⁻¹0-9]*$/.exec(text);
+    // (after a space, or one of the units tables write against the number: "0,1kJ"; a letter right after
+    // the digits is no unit, as in "1,2a", a compound's number)
+    const m = /^([+\-−–]?[\d.,\s]*\d(?:[eE][+\-−–]?\d+)?)(?:\s+|(?=(?:kJ|kcal|cal|J|Ha|au|a\.u\.|kT|cm-1|cm⁻¹)(?![A-Za-z])))[A-Za-zµμ°][A-Za-zµμ°/·.\s^\-−–⁻¹0-9]*$/.exec(text);
     if (m) { text = m[1]; unit = true; }
   }
+  // (an exponent is written only by a number: "1,5e-3" is one energy)
+  if (!unit && /^[+\-−–]?\d+,\d+e[+\-−–]?\d+$/i.test(text)) return true;
   if ((text.match(/,/g) ?? []).length !== 1 || !/\d,\d/.test(text) || text.lastIndexOf(',') < text.lastIndexOf('.') || energyNumber(text) === null) return false;
   return unit || text.includes('.') || /\d[ \u00a0\u202f]\d{3},/.test(text);
+}
+
+/** Private-use marks that stand in for a quoted cell while the rest of its line is split (never in a pasted line, which is then left alone). */
+const OPEN = '\uE000', CLOSE = '\uE001';
+
+/**
+ * A line read as a table of comma-separated values writes a cell with a comma in it between double quotes
+ * ("\"1,2-diol\",0.0"); a doubled quote inside stands for one. Null when no cell opens with a quote (a
+ * quote in the middle of a cell, as in 2",3"-diol, is part of its text). Each quoted cell is set aside and
+ * the whole line split once as any other, so what is not quoted splits as it would on its own ("\"a\",12,15"
+ * is three cells, "SM,TS,\"1,2-diol\"" three), and the quoted cells are put back.
+ */
+function quotedCells(line: string): string[] | null {
+  if (!line.includes('"') || line.includes(OPEN) || line.includes(CLOSE)) return null;
+  const held: string[] = [];
+  let masked = '', atStart = true;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"' && atStart) {
+      let cell = '';
+      i++;
+      for (; i < line.length; i++) {
+        if (line[i] !== '"') cell += line[i];
+        else if (line[i + 1] === '"') { cell += '"'; i++; } else break;
+      }
+      // (text after the closing quote, up to the comma, stays with the cell)
+      for (i++; i < line.length && line[i] !== ','; i++) cell += line[i];
+      masked += OPEN + held.length + CLOSE;
+      held.push(cell.trim());
+      if (i < line.length) { masked += ','; atStart = true; }
+      continue;
+    }
+    masked += ch;
+    if (ch === ',') atStart = true; else if (!/\s/.test(ch)) atStart = false;
+  }
+  if (!held.length) return null;
+  const back = (cell: string): string => {
+    let out = cell;
+    for (let k = 0; k < held.length; k++) out = out.split(OPEN + k + CLOSE).join(held[k]);
+    return out;
+  };
+  // (a line with a quoted cell is a table of comma-separated values: with no number in it to tell, it splits on every comma)
+  const split = splitPasteLine(masked.trim());
+  return (split.length === 1 && split[0].includes(',') ? split[0].split(',').map((c) => c.trim()) : split).map(back);
+}
+
+/** The marks that stand for a prime after a locant: ' " ′ ″ ’. */
+const isPrime = (c: string | undefined): boolean => c === "'" || c === '"' || c === '\u2032' || c === '\u2033' || c === '\u2019';
+/** The number of a piece that is a locant alone ("2", "2'", "2\"", "2′"), else null. */
+const locantOf = (t: string): number | null => {
+  let n = 0;
+  while (n < t.length && t[n] >= '0' && t[n] <= '9') n++;
+  if (n === 0) return null;
+  for (let k = n; k < t.length; k++) if (!isPrime(t[k])) return null;
+  return Number(t.slice(0, n));
+};
+/** Stereo and position descriptors a name starts with, written as capitals or single letters ("E-2", "N-1", "p-1"). */
+const DESCRIPTORS = new Set(['E', 'Z', 'R', 'S', 'N', 'o', 'm', 'p', 'n']);
+/**
+ * The number of a piece that ends in a locant after a descriptor and a hyphen ("cis-1", "rac-2", "E-2"), else null.
+ * The word is a lowercase one (cis, trans, rac, meso, endo, exo, syn, anti, sec, tert, iso) or one of the single
+ * letters in DESCRIPTORS, so a species label such as "TS-1" or "Int-1" is not a prefix.
+ */
+const prefixedLocant = (t: string): number | null => {
+  const at = t.lastIndexOf('-');
+  if (at < 1) return null;
+  const word = t.slice(0, at);
+  if (!DESCRIPTORS.has(word) && !/^[a-z][a-z ]+$/.test(word)) return null;
+  return locantOf(t.slice(at + 1));
+};
+/** A piece that is a locant, a hyphen and the start of a name ("2-diol", "2'-bipyridine"). */
+const startsName = (t: string): number | null => {
+  const at = t.indexOf('-');
+  if (at < 1 || !/[A-Za-z]/.test(t[at + 1] ?? '')) return null;
+  return locantOf(t.slice(0, at));
+};
+
+/**
+ * Pieces of a line split on its commas, with a name's own commas put back: locants before a name
+ * ("1,2-diol": the number pieces then "2-diol", in order and from 1 up, so an energy of 0 or a
+ * larger one before the name stays a cell of its own), a name with several sets ("1,2-dibromo-4,5-dimethyl...")
+ * or a word before the first ("cis-1,2-diol"), a repeated atom or locant ("N,N-DMF", "N,N'-DCC": "N" then
+ * "N'-DCC"), and a number then a piece that starts with a hyphen and a letter ("2,-methyl"). `merged` says
+ * whether any was put back.
+ */
+function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
+  const cells: string[] = [];
+  let merged = false;
+  for (let i = 0; i < pieces.length;) {
+    const first = locantOf(pieces[i]) ?? prefixedLocant(pieces[i]);
+    if (first !== null) {
+      // (the run of locants, found once: the pieces of a long run of numbers are looked at once each)
+      let j = i + 1;
+      while (j < pieces.length && locantOf(pieces[j]) !== null) j++;
+      const name = pieces[j];
+      const named = name === undefined ? null : startsName(name);
+      if (name !== undefined && (named !== null || (/^-[A-Za-z]/.test(name) && j > i))) {
+        // (the locants in step with the name's own: each from 1 up and no more than the next)
+        let k = j, bound = named ?? Infinity;
+        while (k > i) {
+          const v = locantOf(pieces[k - 1]) ?? prefixedLocant(pieces[k - 1]);
+          if (v === null || v < 1 || v > bound) break;
+          bound = v;
+          k--;
+        }
+        if (k < j) {
+          for (let x = i; x < k; x++) cells.push(pieces[x]);
+          let end = j;
+          // (more sets: "1,2-dibromo-4,5-dimethylbenzene")
+          while (end + 1 < pieces.length && /[A-Za-z]-\d+['"\u2032\u2033\u2019]*$/.test(pieces[end])) {
+            let m = end + 1;
+            while (m < pieces.length && locantOf(pieces[m]) !== null) m++;
+            if (m < pieces.length && startsName(pieces[m]) !== null) end = m; else break;
+          }
+          cells.push(pieces.slice(k, end + 1).join(','));
+          merged = true;
+          i = end + 1;
+          continue;
+        }
+      }
+      for (let x = i; x < j; x++) cells.push(pieces[x]);
+      i = j;
+      continue;
+    }
+    // (a repeated atom or locant: "N" then "N-DMF" or "N'-DCC")
+    const base = pieces[i], next = pieces[i + 1];
+    if (base && next !== undefined && /^[A-Za-z]{1,2}['"\u2032\u2033\u2019]?$/.test(base)) {
+      const plain = isPrime(base[base.length - 1]) ? base.slice(0, -1) : base;
+      let k = plain.length;
+      if (next.startsWith(plain)) {
+        while (isPrime(next[k])) k++;
+        if (next[k] === '-') { cells.push(base + ',' + next); merged = true; i += 2; continue; }
+      }
+    }
+    cells.push(pieces[i]);
+    i++;
+  }
+  return { cells, merged };
 }
 
 /**
@@ -110,22 +270,55 @@ export function splitPasteLine(ln: string): string[] {
   if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
   const clean = ln.trim();
   if (!clean.includes(',')) return [clean];
+  const quoted = quotedCells(clean);
+  if (quoted) return quoted;
   // (one number with a decimal comma and a unit or footnote mark after it, "0,1 Eh" or "-1,5 kcal/mol*", is one cell too)
-  const bare = numberText(clean)?.text;
-  if (isDecimalCommaNumber(clean) || (bare && isDecimalCommaNumber(bare)) || commaValue(clean)) return [clean];
+  const whole = (p: string): boolean => {
+    const bare = numberText(p)?.text;
+    return isDecimalCommaNumber(p) || !!(bare && isDecimalCommaNumber(bare)) || commaValue(p);
+  };
+  if (whole(clean)) return [clean];
   const isValue = (p: string) => energyNumber(p) !== null || commaValue(p);
-  // (a comma and a space between cells: the commas inside a cell are decimal commas)
+  // (a comma and a space between cells: a decimal comma in a cell stays, and any other comma in one
+  // ends a cell, as it does in a line with no comma and space: "TS,12, 15" is three cells)
   if (/,\s/.test(clean)) {
     const parts = clean.split(/,\s+/).map((s) => s.trim());
-    if (parts.length >= 2 && parts.some(isValue)) return parts;
+    // (a cell marked as having no value, "-" or "n/a", is an energy's cell too: "TS, -" is a name and an empty energy)
+    if (parts.length >= 2 && parts.some((p) => isValue(p) || noValueMark(p))) {
+      return parts.flatMap((p) => {
+        // (a part that is a number as it stands, "1,234.5" with thousands marks, stays whole)
+        if (!p.includes(',') || whole(p) || energyNumber(p) !== null) return [p];
+        // (a name with a comma in it, "1,2-diol" or "N,N-DMF", stays whole: a part is split on its commas only
+        // when it ends in a number, as "TS,12" does)
+        const joined = joinNames(p.split(',').map((c) => c.trim()));
+        if (joined.merged && joined.cells.length === 1) return [p];
+        const pieces = joined.cells;
+        // (a name put back with an energy cell beside it: "SM,0,1,2-diol" is the name, 0 and the name)
+        if (joined.merged && pieces.length > 1 && pieces.some((c) => energyNumber(c) !== null)) return pieces;
+        const last = pieces[pieces.length - 1];
+        const nameEnd = !!last && energyNumber(last) === null && !commaValue(last);
+        // (a name with commas put back that ends in a name stays whole; "SM,0,TS" has no name in it, so its commas split)
+        if (joined.merged && nameEnd) return [p];
+        const cells = splitPasteLine(p);
+        if (cells.length > 1) return cells;
+        return joined.merged || !nameEnd ? pieces : [p];
+      });
+    }
   }
   // (a name, then a value that can only be one number: its own comma is a decimal comma, "SM,1,0 kcal/mol";
   // with no unit or thousands marks "TS,12,15" is three cells, as it always was)
   const at = clean.indexOf(',');
   const head = clean.slice(0, at).trim(), rest = clean.slice(at + 1).trim();
   if (head && !isValue(head) && rest && commaValue(rest)) return [head, rest];
-  const parts = clean.split(',').map((s) => s.trim());
-  if (parts.length >= 2 && parts.some((p) => energyNumber(p) !== null)) return parts;
+  const joined = joinNames(clean.split(',').map((s) => s.trim()));
+  const parts = joined.cells;
+  // (a name with its commas put back makes a cell of its own, whatever else is in the line)
+  if (parts.length >= 2 && (joined.merged || parts.some((p) => energyNumber(p) !== null || noValueMark(p)))) {
+    // (a name put back, then a decimal-comma energy with no space before it: "1,2-diol,1,5e-3 a.u.")
+    const n = parts.length;
+    if (joined.merged && n >= 3 && commaValue(parts[n - 2] + ',' + parts[n - 1])) return [...parts.slice(0, n - 2), parts[n - 2] + ',' + parts[n - 1]];
+    return parts;
+  }
   return [clean];
 }
 
@@ -184,6 +377,20 @@ export function convertTypedUnit(t: string, to: string): string | null {
 }
 
 /**
+ * An energy as typed, in `unit`: a value typed with another of the units the window reads ("52 kJ/mol"
+ * in a diagram in kcal/mol) is converted, so that it is drawn and kept rather than dropped; null for
+ * what is no number.
+ */
+export function energyIn(t: string, unit: string): number | null {
+  const bare = numberText(t);
+  if (bare?.unit && bare.unit !== unit) {
+    const v = energyNumber(t), from = PER_HARTREE[bare.unit], to = PER_HARTREE[unit];
+    return v !== null && from && to ? v * (to / from) : null;
+  }
+  return energyNumber(t, unit);
+}
+
+/**
  * A number as typed in the window, or null: a minus written − or – counts, a decimal comma
  * ("1,5" is 1.5), and thousands written with commas or spaces beside a decimal point ("1,234.5",
  * "1 234.5"; and "1.234,5" or "1 234,5" with a decimal comma). A footnote mark after it (*, ‡, †)
@@ -206,7 +413,7 @@ export function energyNumber(t: string, unit?: string): number | null {
   } else s = s.replace(',', '.');
   // (the whole text must be the number, so "12abc" or "1.2.3" is no number rather than 12 or 1.2:
   // a sign, digits with a decimal point, and an exponent, 1.5e-3, which may also be written with −)
-  if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return null;
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i.test(s)) return null;
   const v = Number(s);
   return isFinite(v) ? v : null;
 }
@@ -230,8 +437,8 @@ const DASH_OPTIONS: readonly [EnergyDash, string][] = [
 export type LayoutFn = (molblock: string) => Promise<[number, number][] | null>;
 
 /** A geometry's 2-D layout, one entry per atom (null where an atom is left out of the drawing). */
-export async function flatFor(geom: QmAtom[], label: string, layout: LayoutFn): Promise<([number, number] | null)[] | null> {
-  const bonds = qmBonds(geom, isTsLabel(label));
+export async function flatFor(geom: QmAtom[], label: string, layout: LayoutFn, rich?: LabelPart[]): Promise<([number, number] | null)[] | null> {
+  const bonds = qmBonds(geom, isTsLabel(label, rich));
   const { molblock, index } = skeletonMolfile(geom, bonds);
   const xy = await layout(molblock).catch(() => null);
   if (!xy || xy.length !== index.length) return null;
@@ -459,6 +666,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     // (a unit typed after a number must be the diagram's: see energyNumber)
     const num = (t: string): number | null => energyNumber(t, form.querySelector<HTMLSelectElement>('select[name=unit]')?.value);
+    // (an energy typed with another unit the window reads is converted to the diagram's: see energyIn)
+    const energy = (t: string): number | null => energyIn(t, form.querySelector<HTMLSelectElement>('select[name=unit]')?.value ?? 'kcal/mol');
     let brackets: EnergyBracket[] = editing?.brackets ? editing.brackets.map((b) => ({ ...b })) : [];
     let barrierX: number | undefined = editing?.barrierX;
     let overallX: number | undefined = editing?.overallX;
@@ -470,6 +679,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     let lastName: { i: number; j: number } | null = null;
     let lastJ = 0;
     let activeCol = 0;
+    /**
+     * The pathway each set of calculation files being read is for, followed while they are read: a pathway
+     * taken away before it moves the number along, and the one asked for taken away (or the table filled
+     * from a preset) leaves none (null), so the files go nowhere rather than into another pathway.
+     */
+    const importsFor = new Set<{ j: number | null }>();
     let spanMode = false;
     let spanFrom: number | null = null;
     /** What the banner says while a span is being picked: the step it is at (the starting state, then the target) and the axis quantity as chosen now. */
@@ -498,7 +713,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           rows[activeCol][lastJ].label = n.label;
           if (n.rich) rows[activeCol][lastJ].rich = n.rich; else delete rows[activeCol][lastJ].rich;
         }
-        const isTs = isTsLabel(n.label);
+        const isTs = isTsLabel(n.label, n.rich);
         ddaggerBtn.setAttribute('aria-pressed', String(isTs));
         ddaggerBtn.classList.toggle('active', isTs);
         renderSpanChips();
@@ -576,6 +791,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (paths.length <= 1) return;
       paths.splice(j, 1);
       for (const r of rows) r.splice(j, 1);
+      for (const w of importsFor) w.j = w.j === null || w.j === j ? null : w.j > j ? w.j - 1 : w.j;
       lastJ = lastJ === j ? 0 : lastJ > j ? lastJ - 1 : lastJ;
       if (lastName) lastName = lastName.j === j ? null : { ...lastName, j: lastName.j > j ? lastName.j - 1 : lastName.j };
       brackets = brackets.filter((b) => b.path !== j).map((b) => (b.path > j ? { ...b, path: b.path - 1 } : b));
@@ -607,13 +823,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           const cell: Cell = { label: n.label, ...(n.rich ? { rich: n.rich } : {}), g: gi?.value ?? '' };
           if (was?.geom) cell.geom = was.geom;
           if (was?.ehs) cell.ehs = was.ehs;
+          if (was?.theory) cell.theory = was.theory;
           if (was?.flat) cell.flat = was.flat;
           if (was?.drawn) cell.drawn = was.drawn;
           if (was?.view) cell.view = was.view;
           if (was?.key !== undefined) cell.key = was.key;
+          // (a value a change of unit wrote keeps what it was worked out from, while the cell holds the text it wrote: see Cell.typed)
+          if (was?.typed !== undefined) cell.typed = was.typed;
           // an energy typed over is the one wanted, not the file's
           if (was?.eh !== undefined && gi && gi.value === gi.dataset.v) cell.eh = was.eh;
-          if (was?.typedUnit !== undefined && gi && gi.value === gi.dataset.v) cell.typedUnit = was.typedUnit;
           return cell;
         }));
       }
@@ -621,7 +839,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (selEnergyInput.dataset.synced !== undefined && selEnergyInput.value !== selEnergyInput.dataset.synced && rows[activeCol]?.[lastJ]) {
         rows[activeCol][lastJ].g = selEnergyInput.value;
         delete rows[activeCol][lastJ].eh;
-        delete rows[activeCol][lastJ].typedUnit;
         selEnergyInput.dataset.synced = selEnergyInput.value;
         const gi = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLInputElement>(`input[data-g="${lastJ}"]`);
         if (gi) gi.value = selEnergyInput.value;
@@ -699,7 +916,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const look = (sv === '2d' ? '2d' : sv.startsWith('3d-') ? sv.slice(3) : 'ball') as GeomLook | '2d';
         const was = dialogChanged(d);
         d.close();
-        const got = await askGeomView(who, cell.geom, qmBonds(cell.geom, isTsLabel(cell.label)), cell.view ?? {}, look);
+        const got = await askGeomView(who, cell.geom, qmBonds(cell.geom, isTsLabel(cell.label, cell.rich)), cell.view ?? {}, look);
         d.showModal();
         if (was || got) markDialogChanged(d);
         if (!got) return;
@@ -727,8 +944,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           ['Paste Structure', async () => { const key = keyOf(); const got = await structure!.paste(); if ('error' in got) note(got.error); else set(got, key); }],
           ['From Name or SMILES…', async () => {
             const key = keyOf();
-            const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES or CAS number for ${who}`, value: '' }], { ok: 'Draw', note: `A name, SMILES or CAS number for ${who}.` });
-            const text = typed?.text.trim();
+            const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES, CAS RN, or molfile for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }], { ok: 'Draw', note: `Enter a name, SMILES, or CAS RN for ${who}, or paste a molfile.` });
+            const text = typedChemistryText(typed?.text ?? '');
             if (!text) return;
             const got = await structure!.fromText(text);
             if ('error' in got) note(got.error); else set(got, key);
@@ -841,7 +1058,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             syncingMirror = true;
             try {
               if (document.activeElement !== selNameField.el) selNameField.setParts(f.parts());
-              const isTs = isTsLabel(f.text());
+              const isTs = isTsParts(f.parts());
               ddaggerBtn.setAttribute('aria-pressed', String(isTs));
               ddaggerBtn.classList.toggle('active', isTs);
             } finally {
@@ -874,7 +1091,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     const formatSpanLabel = (b: EnergyBracket): string => {
       const name = (k: number, j: number) => rows[k]?.[j]?.label || rows[k]?.find((c) => c.label)?.label || `species ${k + 1}`;
-      const g = (k: number) => num(rows[k]?.[b.path]?.g ?? '');
+      const g = (k: number) => energy(rows[k]?.[b.path]?.g ?? '');
       const a = g(b.from), z = g(b.to);
       if (a === null || z === null || b.from === b.to) return 'Select two species with energies';
       const digits = Math.max(0, Math.min(3, Math.round(Number($<HTMLInputElement>('input[name=digits]').value)) || 0));
@@ -933,7 +1150,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           read();
           lastJ = j;
           if (rows[activeCol]?.[j]?.g === '') {
-            const firstFinite = rows.findIndex((r) => num(r[j]?.g ?? '') !== null);
+            const firstFinite = rows.findIndex((r) => energy(r[j]?.g ?? '') !== null);
             if (firstFinite >= 0) activeCol = firstFinite;
           }
           lastName = { i: activeCol, j: lastJ };
@@ -993,7 +1210,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         selXInput.value = xs[activeCol] ?? '';
       }
       selXInput.dataset.synced = xs[activeCol] ?? '';
-      const isTs = isTsLabel(cell?.label ?? '');
+      const isTs = isTsLabel(cell?.label ?? '', cell?.rich);
       ddaggerBtn.setAttribute('aria-pressed', String(isTs));
       ddaggerBtn.classList.toggle('active', isTs);
       if (structure) {
@@ -1033,12 +1250,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       lastJ = 0;
       activeCol = 0;
       unitNote(false);
-      for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, isTsLabel(q.label));
+      for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, isTsLabel(q.label, q.rich));
+      for (const w of importsFor) w.j = null;
       paths = ps.map((p) => ({ name: p.name, ...(p.nameRich ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}) }));
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
         const q = p.points[i];
-        return { label: q?.label ?? '', ...(q?.rich ? { rich: q.rich } : {}), g: q?.g === null || q === undefined ? '' : String(q.g), ...(q?.eh !== undefined ? { eh: q.eh } : {}), ...(q?.geom ? { geom: q.geom } : {}), ...(q?.ehs ? { ehs: q.ehs } : {}), ...(q?.flat ? { flat: q.flat } : {}), ...(q?.drawn ? { drawn: q.drawn } : {}), ...(q?.view ? { view: q.view } : {}) };
+        return { label: q?.label ?? '', ...(q?.rich ? { rich: q.rich } : {}), g: q?.g === null || q === undefined ? '' : String(q.g), ...(q?.eh !== undefined ? { eh: q.eh } : {}), ...(q?.geom ? { geom: q.geom } : {}), ...(q?.ehs ? { ehs: q.ehs } : {}), ...(q?.flat ? { flat: q.flat } : {}), ...(q?.drawn ? { drawn: q.drawn } : {}), ...(q?.view ? { view: q.view } : {}), ...(typeof q?.theory === 'string' && q.theory ? { theory: q.theory } : {}) };
       }));
       draw();
     };
@@ -1114,6 +1332,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     $<HTMLInputElement>('input[name=distances]').checked = !!editing?.distances;
     $<HTMLSelectElement>('select[name=place]').value = editing?.place ?? 'above';
     $<HTMLInputElement>('input[name=theory]').value = editing?.theory ?? '';
+    /** What an import put in the Level of theory field (null when none has); compared with the field, so one typed in since is kept. Kept with the diagram (theoryAuto). */
+    let autoTheory: string | null = editing?.theoryAuto === true && editing.theory ? editing.theory : null;
 
     const sizeBox = bindSizeInputs(
       $<HTMLInputElement>('input[name=w]'),
@@ -1203,7 +1423,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (!cell) return;
       cell.g = selEnergyInput.value;
       delete cell.eh;
-      delete cell.typedUnit;
+      // (typed over by hand, even with the same text: what a change of unit worked from is no longer wanted)
+      delete cell.typed;
       selEnergyInput.dataset.synced = selEnergyInput.value;
       selEnergyInput.title = 'Energy of the selected state';
       const gi = table.tBodies[0]?.rows[activeCol]?.querySelector<HTMLInputElement>(`input[data-g="${lastJ}"]`);
@@ -1215,7 +1436,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     selEnergyInput.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        const curVal = num(selEnergyInput.value) ?? 0;
+        const curVal = energy(selEnergyInput.value) ?? 0;
         const step = e.shiftKey ? 0.1 : 0.5;
         const nextVal = Math.round((curVal + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
         selEnergyInput.value = String(nextVal);
@@ -1276,13 +1497,14 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         points: rows.map((r) => ({
           label: (r[j]?.label ?? '').trim(),
           ...(r[j]?.rich && (r[j]?.label ?? '').trim() ? { rich: r[j].rich } : {}),
-          g: num(r[j]?.g ?? ''),
+          g: energy(r[j]?.g ?? ''),
           ...(r[j]?.eh !== undefined ? { eh: r[j].eh } : {}),
           ...(r[j]?.geom ? { geom: r[j].geom } : {}),
           ...(r[j]?.ehs ? { ehs: r[j].ehs } : {}),
           ...(r[j]?.flat ? { flat: r[j].flat } : {}),
           ...(r[j]?.drawn ? { drawn: r[j].drawn } : {}),
           ...(r[j]?.view && Object.keys(r[j].view!).length ? { view: r[j].view } : {}),
+          ...(r[j]?.theory ? { theory: r[j].theory } : {}),
         })),
       })),
       quantity: $<HTMLSelectElement>('select[name=quantity]').value,
@@ -1302,6 +1524,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       place: $<HTMLSelectElement>('select[name=place]').value as EnergyData['place'],
       brackets: brackets.filter((b) => b.from !== b.to && b.path < paths.length && b.from < rows.length && b.to < rows.length).map((b) => ({ ...b })),
       theory: $<HTMLInputElement>('input[name=theory]').value.trim(),
+      // (kept with the diagram, so an import after it is closed and opened again still replaces it)
+      ...(autoTheory !== null && $<HTMLInputElement>('input[name=theory]').value === autoTheory && autoTheory.trim() ? { theoryAuto: true } : {}),
       ...sizeBox.getPt(),
       ...(editing?.margins ? { margins: editing.margins } : {}),
       ...xsOf(),
@@ -1316,11 +1540,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     // Smart ghost + insertion along reaction coordinate
     const nextStateLabel = (pathIdx: number, suggestTs: boolean, atEnd: boolean): string => {
       const existing = new Set(rows.map((r) => (r[pathIdx]?.label ?? '').trim()).filter(Boolean));
-      if (suggestTs) {
-        if (!existing.has('TS‡') && ![...existing].some((s) => /^TS\d*‡$/.test(s))) return 'TS‡';
-        for (let k = 1; k <= 99; k++) if (!existing.has(`TS${k}‡`)) return `TS${k}‡`;
-        return 'TS‡';
-      }
+      if (suggestTs) return nextTsName(existing);
       if (atEnd && !existing.has('P')) return 'P';
       if (!existing.has('Int') && ![...existing].some((s) => /^Int\d+$/.test(s))) return 'Int';
       for (let k = 1; k <= 99; k++) if (!existing.has(`Int${k}`)) return `Int${k}`;
@@ -1589,7 +1809,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             const nextG = Math.round((pt.g + (e.key === 'ArrowUp' ? step : -step)) * 1000) / 1000;
             rows[pt.col][pt.path].g = String(nextG);
             delete rows[pt.col][pt.path].eh;
-            delete rows[pt.col][pt.path].typedUnit;
             const gi = table.tBodies[0]?.rows[pt.col]?.querySelector<HTMLInputElement>(`input[data-g="${pt.path}"]`);
             if (gi) gi.value = String(nextG);
             syncPathBar();
@@ -1769,7 +1988,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (!cell) return;
       cell.g = String(newG);
       delete cell.eh;
-      delete cell.typedUnit;
       const gi = table.tBodies[0]?.rows[dragState.col]?.querySelector<HTMLInputElement>(`input[data-g="${dragState.path}"]`);
       if (gi) gi.value = String(newG);
       selEnergyInput.value = String(newG);
@@ -1840,15 +2058,18 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         rows.push(paths.map(() => ({ label: '', g: '' })));
         xs.push('');
       }
-      const isNumericCell = (s: string) => s === '' || (num(s) !== null && looksNumeric(numberText(s)?.text ?? s));
+      // (a number, or a cell with none: empty or a no-value mark, "-" or "n/a", as the diagram leaves out without a
+      // note, so a row "12.5<tab>-<tab>3.1" pasted is three energies, not a name and two energies)
+      const isNumber = (s: string) => energy(s) !== null && looksNumeric(numberText(s)?.text ?? s);
+      const isNumericCell = (s: string) => s === '' || noValueMark(s) || isNumber(s);
       grid.forEach((cols, rOff) => {
         const rIdx = startRow + rOff;
         if (cols.length === 1) {
           const v = cols[0];
-          if (fieldKind === 'g' || (isNumericCell(v) && v !== '')) {
+          if (fieldKind === 'g' || isNumber(v)) {
             rows[rIdx][startPath].g = v;
             delete rows[rIdx][startPath].eh;
-            delete rows[rIdx][startPath].typedUnit;
+            delete rows[rIdx][startPath].typed;
           } else {
             rows[rIdx][startPath].label = v;
             delete rows[rIdx][startPath].rich;
@@ -1859,7 +2080,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             if (pIdx < paths.length) {
               rows[rIdx][pIdx].g = v;
               delete rows[rIdx][pIdx].eh;
-              delete rows[rIdx][pIdx].typedUnit;
+              delete rows[rIdx][pIdx].typed;
             }
           });
         } else {
@@ -1879,12 +2100,18 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             if (gVal !== undefined) {
               rows[rIdx][pIdx].g = gVal;
               delete rows[rIdx][pIdx].eh;
-              delete rows[rIdx][pIdx].typedUnit;
+              delete rows[rIdx][pIdx].typed;
             }
           }
         }
       });
       markDialogChanged(d);
+      // (the inspector leaves a focused box's text alone, so it shows the pasted value now: else
+      // the next read, which laying out structures runs at once, takes the old text for an edit
+      // and writes it back over the paste)
+      clampSelection();
+      selEnergyInput.value = rows[activeCol]?.[lastJ]?.g ?? '';
+      selEnergyInput.dataset.synced = selEnergyInput.value;
       draw();
       void ensureFlat().then(redraw);
       redraw();
@@ -1981,6 +2208,14 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const t = e.target as HTMLElement;
       if (t.closest?.('.energy-table')) {
         read();
+        // (an energy typed over by hand, even with the text a change of unit wrote, is the one wanted: the
+        // value that change worked from is not brought back by the next one)
+        const gj = (t as HTMLInputElement).dataset?.g;
+        if (gj !== undefined) {
+          const tr = t.closest('tr');
+          const i = tr ? [...(table.tBodies[0]?.rows ?? [])].indexOf(tr as HTMLTableRowElement) : -1;
+          if (i >= 0) delete rows[i]?.[Number(gj)]?.typed;
+        }
         syncPathBar();
         syncInspector();
         renderSpanChips();
@@ -2045,7 +2280,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
       let nextParts: LabelPart[];
       // the same test the button's pressed state uses: a mark anywhere (TS‡ (syn)) is taken out, but not a ‡ inside a name (a‡b)
-      if (isTsLabel(plain)) {
+      if (isTsParts(curParts)) {
         nextParts = withoutTsMarks(curParts);
         // (a label that was only marks, "‡", keeps a name rather than going blank)
         if (!nextParts.some((p) => p.text.trim())) nextParts = [{ text: 'TS' }];
@@ -2067,7 +2302,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       } finally {
         syncingMirror = false;
       }
-      const isTs = isTsLabel(updated.label);
+      const isTs = isTsLabel(updated.label, updated.rich);
       ddaggerBtn.setAttribute('aria-pressed', String(isTs));
       ddaggerBtn.classList.toggle('active', isTs);
       renderSpanChips();
@@ -2086,29 +2321,26 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const kind = kinds.find((x) => rows.some((r) => r[j]?.eh !== undefined && r[j]?.ehs?.[x] === r[j]?.eh)) ?? axis;
         const ref = rows.map((r) => r[j]?.eh ?? r[j]?.ehs?.[kind]).find((v) => v !== undefined);
         if (ref === undefined) return;
-        for (const r of rows) {
-          if (r[j]?.eh !== undefined) {
-            r[j].g = String(Math.round((r[j].eh! - ref) * k * 1000) / 1000);
-            delete r[j].typedUnit;
-          }
-        }
+        for (const r of rows) if (r[j]?.eh !== undefined) r[j].g = String(Math.round((r[j].eh! - ref) * k * 1000) / 1000);
       });
     };
 
     $<HTMLSelectElement>('select[name=unit]').addEventListener('change', () => {
       read();
-      // a value typed with its own unit ("52 kJ/mol") is converted into the new unit, not blanked because it no longer reads
-      // (calculated from the value as typed on that cell, not from a shared text map, so distinct values that round alike stay distinct)
+      // a value typed with its own unit ("52 kJ/mol") is turned into the new unit, not blanked because it no longer reads
+      // (worked out from the value as typed, not from the last conversion, so going through other units and back gives it exactly;
+      // kept with its own cell, so two values that come out the same in the new unit each keep their own)
       const to = $<HTMLSelectElement>('select[name=unit]').value;
       for (const c of rows.flat()) {
         if (!c) continue;
-        const from = c.typedUnit ?? c.g;
+        // (only while the cell still holds the text that change wrote: an energy changed since, by typing,
+        // the inspector, a drag, a paste or a file's value, is converted from what it is now)
+        const from = c.typed && c.typed.g === c.g ? c.typed.from : c.g;
         const v = convertTypedUnit(from, to) ?? (from !== c.g && numberText(from)?.unit === to ? from : null);
-        if (v === null) continue;
+        if (v === null) { delete c.typed; continue; }
         c.g = v;
         delete c.eh;
-        if (v !== from) c.typedUnit = from;
-        else delete c.typedUnit;
+        if (v !== from) c.typed = { from, g: v }; else delete c.typed;
       }
       relative();
       draw();
@@ -2124,29 +2356,43 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const list = reactionOrder([...(files.files ?? [])]);
       files.value = '';
       if (!list.length) return;
+      // (the pathway chosen when the files were picked: one clicked while they are read doesn't take them,
+      // and one taken away before it while they are read is followed: see importsFor)
+      const asked: { j: number | null } = { j: lastPath() };
+      // (a new diagram's one pathway is filled afresh, decided when the files are picked: a pathway taken away
+      // while they are read leaves one, but the table, its x positions and brackets, stays as it is)
+      const oneAtPick = !editing && paths.length === 1;
+      importsFor.add(asked);
       const parsed: QmResult[] = [], skipped: string[] = [];
       const inOrder: (QmResult | null)[] = [];
-      for (const f of list) {
-        const r = readQmOutput(await f.text(), f.name);
-        const e = r && (r.free ?? r.scf);
-        if (r && e !== null) parsed.push(r); else skipped.push(f.name);
-        inOrder.push(r && e !== null ? r : null);
+      try {
+        for (const f of list) {
+          const r = readQmOutput(await f.text(), f.name);
+          const e = r && (r.free ?? r.scf);
+          if (r && e !== null) parsed.push(r); else skipped.push(f.name);
+          inOrder.push(r && e !== null ? r : null);
+        }
+      } finally {
+        importsFor.delete(asked);
       }
       const note = $<HTMLParagraphElement>('.energy-import-note');
       note.hidden = false;
       unitNote(false);
+      const pathAsked = asked.j;
+      if (pathAsked === null) { note.textContent = 'Not added: the pathway these files were read for was taken out of the table while they were read.'; return; }
       if (!parsed.length) { note.textContent = `Nothing read: ${skipped.join(', ')} ${skipped.length > 1 ? 'are not' : 'is not'} Gaussian or ORCA output with an energy.`; return; }
       read();
       const pick = pickEnergy(parsed);
       const got = parsed.filter((r) => r[pick.kind] !== null);
       const missingEnergy = parsed.filter((r) => r[pick.kind] === null).map((r) => r.name);
-      const j = Math.min(lastPath(), paths.length - 1);
+      const j = Math.min(pathAsked, paths.length - 1);
       const cellOf = (r: QmResult): Cell => ({
         label: speciesName(r), g: '', eh: pick.kind === 'free' ? r.free! : r.scf!,
         ehs: { ...(r.free !== null ? { G: r.free } : {}), ...(r.enthalpy !== null ? { H: r.enthalpy } : {}), ...(r.scf !== null ? { E: r.scf } : {}) },
         ...(r.atoms.length ? { geom: r.atoms.map((a) => ({ el: a.el, x: +a.x.toFixed(3), y: +a.y.toFixed(3), z: +a.z.toFixed(3) })) } : {}),
+        ...(r.theory ? { theory: r.theory } : {}),
       });
-      const fresh = !editing && paths.length === 1;
+      const fresh = oneAtPick && paths.length === 1;
       // (as they were, to go back to when the files can't be put beside what is there)
       const before = rows.map((r) => r.map((c) => (c ? { ...c } : c)));
       if (fresh) { rows = got.map((r) => [cellOf(r)]); xs = []; brackets = []; barrierX = undefined; overallX = undefined; lastName = null; lastJ = 0; activeCol = 0; }
@@ -2178,9 +2424,22 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       relative();
       draw();
       const missing = got.filter((r) => r.missing);
-      const theory = missing.some((r) => !r.theory) ? '' : (got.find((r) => r.theory)?.theory ?? '');
+      // (of every energy now read from a file, on every pathway: not only this batch's, and not a pathway's
+      // files that these replaced)
+      const theories = new Set([...got.map((r) => r.theory), ...rows.flatMap((r) => r.map((c) => (c?.ehs && c.eh !== undefined ? c.theory : undefined)))].filter(Boolean));
+      const theory = missing.some((r) => !r.theory) ? '' : theories.size > 1 ? (got.find((r) => r.theory)?.theory ?? '') : ([...theories][0] ?? '');
       const t = $<HTMLInputElement>('input[name=theory]');
-      if (!t.value.trim() && theory) t.value = theory + (kind === 'E' ? ' (electronic energies)' : '');
+      // (filled when empty, or when it still holds what an earlier import put there, so a pathway replaced by other
+      // files doesn't keep the old level of theory in the caption; one typed by hand is kept. Files with
+      // different levels of theory leave an earlier import's alone while energies in the diagram still use it,
+      // and otherwise put the first new one there: the note below says they differ)
+      const auto = theory ? theory + (kind === 'E' ? ' (electronic energies)' : '') : '';
+      const ownWas = autoTheory !== null && t.value === autoTheory;
+      // (an energy still in the diagram read with the caption's level of theory: a file of this import
+      // whose level of theory couldn't be read doesn't take that caption away from another pathway)
+      const stillUsed = ownWas && [...theories].some((x) => autoTheory === x || autoTheory === `${x} (electronic energies)`);
+      if (!t.value.trim() && auto) { t.value = auto; autoTheory = auto; }
+      else if (ownWas && (theories.size <= 1 || !stillUsed) && (auto || !stillUsed)) { t.value = auto; autoTheory = auto || null; }
       const st = $<HTMLSelectElement>('select[name=structures]');
       if (got.some((r) => r.atoms.length) && !st.value) st.value = '3d';
       if (got.some((r) => r.imaginary === 1 && r.atoms.length)) $<HTMLInputElement>('input[name=distances]').checked = true;
@@ -2191,7 +2450,6 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const noFreqJob = noFree.length > 0 || !got.some((r) => r.free === null);
       const ts = got.filter((r) => r.imaginary === 1).length;
       const odd = got.filter((r) => (r.imaginary ?? 0) > 1).map((r) => r.name);
-      const theories = new Set(got.map((r) => r.theory).filter(Boolean));
       note.textContent = [
         `Read ${got.length} file${got.length > 1 ? 's' : ''} (${[...new Set(got.map((r) => r.program))].join(', ')}): ${kind === 'G' ? 'free energies' : kind === 'H' ? 'enthalpies' : `electronic energies${!noFreqJob ? '' : ` (no frequency job${noFree.length && noFree.every(isExcitedEnergy) ? ' on the excited state' : ''} in every file${fresh ? '' : ' of every pathway'})`}`}, relative to ${got[0].name}.${got.every((r) => r.enthalpy !== null) ? ' Choose ΔH on the axis for the enthalpies.' : ''}`,
         ts ? `${ts} transition state${ts > 1 ? 's' : ''} (one imaginary frequency) marked ‡.` : '',
@@ -2208,13 +2466,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     const layouts = new WeakMap<QmAtom[], Map<boolean, { run: Promise<void>; flat: NonNullable<Cell['flat']> | null }>>();
     const layoutOf = (c: Cell) => {
-      const geom = c.geom!, ts = isTsLabel(c.label);
+      const geom = c.geom!, ts = isTsLabel(c.label, c.rich);
       const own = layouts.get(geom) ?? new Map();
       layouts.set(geom, own);
       let e = own.get(ts);
       if (!e) {
         const made = { run: Promise.resolve(), flat: null as NonNullable<Cell['flat']> | null };
-        made.run = flatFor(geom, c.label, layout!).then((f) => { made.flat = f; if (!f) own.delete(ts); });
+        made.run = flatFor(geom, c.label, layout!, c.rich).then((f) => { made.flat = f; if (!f) own.delete(ts); });
         own.set(ts, made);
         e = made;
       }
@@ -2223,12 +2481,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const ensureFlat = async () => {
       if (!layout) return;
       const all2d = $<HTMLSelectElement>('select[name=structures]').value === '2d';
-      const stale = (c: Cell) => !c.flat || (flatTs.has(c.flat) && flatTs.get(c.flat) !== isTsLabel(c.label));
+      const stale = (c: Cell) => !c.flat || (flatTs.has(c.flat) && flatTs.get(c.flat) !== isTsLabel(c.label, c.rich));
       const wanted = (c: Cell) => c.geom?.length && stale(c) && (c.view?.style ? c.view.style === '2d' : all2d);
       read();
       for (const c of rows.flat().filter(wanted)) await layoutOf(c).run;
       read();
-      for (const c of rows.flat()) if (wanted(c)) { const ts = isTsLabel(c.label); const f = layouts.get(c.geom!)?.get(ts)?.flat; if (f) { c.flat = f; flatTs.set(f, ts); } }
+      for (const c of rows.flat()) if (wanted(c)) { const ts = isTsLabel(c.label, c.rich); const f = layouts.get(c.geom!)?.get(ts)?.flat; if (f) { c.flat = f; flatTs.set(f, ts); } }
     };
     $<HTMLSelectElement>('select[name=structures]').addEventListener('change', () => { void ensureFlat().then(() => { syncInspector(); redraw(); }); });
 
@@ -2243,6 +2501,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       ro.observe(stageWrap);
     }
 
+    /** The unreadable energies the last click of Insert warned about (a second click with the same ones draws without them). */
+    let unreadWarned = '';
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       await ensureFlat();
@@ -2253,6 +2513,20 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         n.setAttribute('role', 'status');
         n.textContent = 'Type an energy for at least one species to draw the diagram.';
         selEnergyInput.focus();
+        return;
+      }
+      // an energy typed that can't be read would be left out of the diagram: said once, and a second
+      // click draws it without them (a warning, not a stop)
+      // (a cell marked as having no value, "-", "—", "n/a" or "n.d.", as tables mark one, is left out as an empty one is, without a note)
+      const unread = [...new Set(rows.flat().map((c) => (c?.g ?? '').trim()).filter((t) => t && !noValueMark(t) && energy(t) === null))];
+      const key = unread.join('\n');
+      if (unread.length && key !== unreadWarned) {
+        unreadWarned = key;
+        const n = $<HTMLParagraphElement>('.energy-import-note');
+        n.hidden = false;
+        n.setAttribute('role', 'status');
+        const shown = unread.slice(0, 3).map((t) => `“${t.length > 20 ? `${t.slice(0, 20)}…` : t}”`).join(', ') + (unread.length > 3 ? ` and ${unread.length - 3} more` : '');
+        n.textContent = `${unread.length === 1 ? 'An energy isn\'t a number' : 'Some energies aren\'t numbers'} (${shown}), so ${unread.length === 1 ? 'that species is' : 'those species are'} left out. Correct ${unread.length === 1 ? 'it' : 'them'}, or click ${editing ? 'Redraw' : 'Insert'} again to draw without ${unread.length === 1 ? 'it' : 'them'}.`;
         return;
       }
       const { style, values, digits, axis, yLabel, xLabel, barrier, overall, quantity, unit } = out;

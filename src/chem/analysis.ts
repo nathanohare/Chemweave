@@ -91,7 +91,7 @@ function adductChange(adduct: Adduct): Map<string, number> | null {
   return net;
 }
 
-/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is.
+/** The elements of an ion such as [M+Na]+ of a molecule with these counts. Null when an adduct takes away more than there is, or every atom.
  *  What the adduct takes away, over all its parts ([M-H2O+H]+ loses one H), comes from the element's
  *  unlabeled atoms first, then its labeled ones (D, then [3H], for H): C[18OH] losing water loses
  *  its 18O. (Which atoms really leave is not known: this is a rule of thumb, right when the element
@@ -104,11 +104,18 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
   if (!change) return null;
   const net = new Map<string, number>();
   for (const [k, n] of change) { const el = hydrogenLabelKey(k); net.set(el, (net.get(el) ?? 0) + n); }
-  for (const [el, n] of net) {
+  // (losses before gains, so a loss never takes an atom the adduct itself brings: [M-H+D]- of CT4
+  // is CT3D; and among the losses, the atoms it names with their label, D or [13C], before the
+  // plain element's, which would take them: [M-H-D]2- and [M-D-H]2- are the same ion)
+  const rank = ([x, n]: [string, number]): number => (n < 0 ? (labelElement(x) ? 0 : 1) : 2);
+  const order = [...net].sort((x, y) => rank(x) - rank(y));
+  for (const [el, n] of order) {
     let d = n;
     if (d < 0) {
       const own = Math.max(0, out.get(el) ?? 0);
-      for (const k of [...out.keys()].filter((x) => labelElement(x) === el).sort((x, y) => (x === 'D' ? -1 : y === 'D' ? 1 : 0))) {
+      // (only labeled atoms there are: a D the adduct's own loss of D already took, so it is short, is none, and the
+      // ion is then none, [M-H-D]2- of CT4; outside review of PR #1250)
+      for (const k of [...out.keys()].filter((x) => labelElement(x) === el && (out.get(x) ?? 0) > 0).sort((x, y) => (x === 'D' ? -1 : y === 'D' ? 1 : 0))) {
         const short = -d - own;
         if (short <= 0) break;
         const take = Math.min(short, out.get(k)!);
@@ -122,28 +129,41 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
     if (n < 0) return null;
     if (n === 0) out.delete(el);
   }
-  return out;
+  // (no atoms left is no ion: it has no m/z, only an electron's mass, and no pattern)
+  return out.size ? out : null;
 }
 
 /** How much heavier (u) the atoms an ion loses are than if they were all unlabeled: those it takes
  *  from labeled atoms ([18O] for O, D for H), as ionCounts takes them. 0 when it loses no labeled atom.
  *  `adduct`: those the adduct itself names labeled ([M+H-H2[18O]]+) are already weighed as labeled in
- *  its mass (ionMz), so they add nothing here. */
-export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, n: number, adduct?: Adduct): number {
+ *  its mass (ionMz), so they add nothing here. Null when it loses an atom of a label the table has no mass for. */
+export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, n: number, adduct?: Adduct): number | null {
   const named = new Map<string, number>();
+  // (and the labeled atoms the adduct adds, weighed as labeled in its mass too: they are in the ion besides the
+  // molecule's, so [M-H+D]- of CD4, whose H lost is a D and whose D added puts one back, loses a D, not none;
+  // outside review of PR #1250)
+  const added = new Map<string, number>();
   for (const [k, c] of (adduct && adductChange(adduct)) ?? []) {
     const key = hydrogenLabelKey(k);
     if (c < 0 && labelElement(key)) named.set(key, (named.get(key) ?? 0) - c);
+    if (c > 0 && labelElement(key)) added.set(key, (added.get(key) ?? 0) + c);
   }
+  // (the molecule's counts under one key for each label, D, [2H] and 2H alike, as ionCounts has them, so the ion's
+  // are found under it)
+  const have = new Map<string, number>();
+  for (const [k, c] of mol) { const key = hydrogenLabelKey(k); have.set(key, (have.get(key) ?? 0) + c); }
   let extra = 0;
-  for (const [k, have] of mol) {
-    const el = labelElement(k);
-    const key = hydrogenLabelKey(k);
-    const lost = have * n - (ion.get(k) ?? 0) - (named.get(key) ?? 0);
-    if (named.has(key)) named.set(key, Math.max(0, named.get(key)! - (have * n - (ion.get(k) ?? 0))));
+  for (const [key, c] of have) {
+    const el = labelElement(key);
+    const gone = c * n + (added.get(key) ?? 0) - (ion.get(key) ?? 0);
+    added.delete(key);
+    const lost = gone - (named.get(key) ?? 0);
+    if (named.has(key)) named.set(key, Math.max(0, named.get(key)! - gone));
     if (!el || lost <= 0) continue;
-    const own = (k === 'D' ? ISOTOPES.D : isotopesOf(k))?.[0][0], plain = ISOTOPES[el]?.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
-    if (own !== undefined && plain !== undefined) extra += lost * (own - plain);
+    const own = (key === 'D' ? ISOTOPES.D : isotopesOf(key))?.[0][0], plain = ISOTOPES[el]?.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    // (a label the table has no mass for, a radionuclide, can't be weighed: null, not none)
+    if (own === undefined || plain === undefined) return null;
+    extra += lost * (own - plain);
   }
   return extra;
 }
@@ -168,7 +188,9 @@ export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: st
     // loses no carbon, so its m/z stands)
     const marked = smiles ? labeledElements(smiles) : null;
     const loses = [...(adductChange(adduct) ?? [])].some(([el, n]) => n < 0 && (!marked || marked.has(el)));
-    return { counts: null, loss: loses ? null : 0 };
+    // (a D that the loss takes, with no H left, weighs more than the H its mass is worked out with)
+    const kept = loses ? null : ionCounts(base, adduct);
+    return { counts: null, loss: kept ? labeledLoss(base, kept, adduct.n, adduct) : null };
   }
   const ion = ionCounts(placed, adduct);
   return ion ? { counts: ion, loss: labeledLoss(placed, ion, adduct.n, adduct) } : null;
@@ -177,6 +199,8 @@ export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: st
 /**
  * Isotopes of every element that has a representative isotopic composition (all but those with
  * no stable isotope, such as Tc, Pm and Po), with D as its own element: [mass (u), abundance (%)].
+ * Masses: AME2020 (M. Wang et al., Chinese Physics C 2021, 45, 030003), as NIST's "Atomic Weights
+ * and Isotopic Compositions" lists them.
  */
 export const ISOTOPES: Record<string, [number, number][]> = {
   H: [[1.00782503223, 99.9885], [2.01410177812, 0.0115]],
@@ -479,6 +503,8 @@ export function tooManyForPattern(counts: Map<string, number>): boolean {
 function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] | null {
   patternCells = 0;
   if (tooManyForPattern(counts)) return null;
+  // (no atoms left, [M-H2O]+ of water: no ion, so no peak, and no m/z of minus an electron's mass)
+  if (![...counts.values()].some((n) => n > 0)) return null;
   let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0), off: 0 };
   for (const [el, n] of counts) {
     const iso = isotopesOf(el);
@@ -753,7 +779,8 @@ export function joback(json: string): JobackResult {
         continue;
       }
       const tN = nb[a].find(([b, bo]) => bo === 3 && z[b] === 7 && terminal(b));
-      if (tN && hs[a] === 0) { add('-CN', a, tN[0]); continue; }
+      // (a protonated or charged nitrile is no nitrile: it falls to the charged-atom check below)
+      if (tN && hs[a] === 0 && hs[tN[0]] === 0 && !chg[a] && !chg[tN[0]]) { add('-CN', a, tN[0]); continue; }
     }
     if (z[a] === 7) {
       // (its two O have no H, one is N=O, and its third atom is a carbon: N(OH)2 and nitric acid

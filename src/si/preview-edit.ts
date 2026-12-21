@@ -78,8 +78,9 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
     if (n) {
       head = head.slice(0, -1);
       tail = tail.slice(0, n) + '\\' + tail.slice(n);
-      // (italics left with nothing in them go: "*tert*-butyl" with "tert" replaced by a backslash is "\-butyl")
-      if (head.endsWith('*') && !head.endsWith('\\*')) { head = head.slice(0, -1); tail = tail.slice(1); dropped = 2; }
+      // (italics left with nothing in them go: "*tert*-butyl" with "tert" replaced by a backslash is "\-butyl"; only
+      // when the asterisk before is an italic one of the name, not the stereo asterisk of (1R*) left just before it)
+      if (head.length <= ra && stars.has(head.length - 1)) { head = head.slice(0, -1); tail = tail.slice(1); dropped = 2; }
     }
   }
   let out = head + tail;
@@ -93,10 +94,13 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
     }
     for (const j of was.reverse()) if (out[j] === '*' && !isStereoStar(out, j)) out = out.slice(0, j) + '\\' + out.slice(j);
   }
-  // (italics left with nothing in them go: "*tert*-butyl" with "tert" taken out is "-butyl")
-  if (toggles && !put) {
-    for (let i = Math.max(0, ra - 1); i <= ra + kept.length && i < out.length - 1;) {
-      if (out[i] === '*' && out[i + 1] === '*' && out[i - 1] !== '\\') { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
+  // (italics left with nothing in them go: "*tert*-butyl" with "tert" taken out is "-butyl", and with ")-*tert*" of
+  // "(1R*)-*tert*-butyl" replaced by a backslash, "(1R\*\-butyl". Only two italic asterisks of the name side by side,
+  // near the edit: not an escaped one or a stereo asterisk, and not an empty ** further off, which turns automatic italics off)
+  if (toggles) {
+    for (let i = Math.max(0, ra - 2); i <= ra + put.length + kept.length + 2 && i < out.length - 1;) {
+      const st = out[i] === '*' && out[i + 1] === '*' ? nameItalicStars(out) : undefined;
+      if (st?.has(i) && st.has(i + 1)) { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
     }
   }
   // (a name with no italics typed: taking out the ")" or "," after the stereo asterisk of (1R*) would make

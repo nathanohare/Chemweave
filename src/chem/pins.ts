@@ -338,7 +338,7 @@ const atomPin = (doc: Doc, id: number, c: Vec): Pin => { const a = doc.atoms.get
 function flagHome(doc: Doc, s: Shape, c: Vec): number | undefined {
   const reach = FLAG_REACH * doc.style.bondLength;
   const owned = new Set<number>();
-  for (const o of doc.shapes.values()) if (o !== s && isFlag(o) && o.pin?.on === 'atom' && doc.atoms.has(o.pin.ref[0])) for (const k of doc.fragmentOf(o.pin.ref[0])) owned.add(k);
+  for (const o of doc.shapes.values()) if (o !== s && !o.hidden && !o.ole?.hidden && isFlag(o) && o.pin?.on === 'atom' && doc.atoms.has(o.pin.ref[0])) for (const k of doc.fragmentOf(o.pin.ref[0])) owned.add(k);
   let best: number | undefined, bestD = Infinity;
   for (const a of doc.atomsNear(c, reach)) { const d = dist(a, c); if (!a.multi && atomPickable(doc, a.id) && !owned.has(a.id) && d <= reach && d < bestD) { bestD = d; best = a.id; } }
   return best;

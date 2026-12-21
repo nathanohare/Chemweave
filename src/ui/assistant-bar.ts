@@ -439,6 +439,14 @@ export class AssistantBar {
       // Not when something was (a failure after the structure was drawn): a second Accept would draw it twice.
       if (!/^(Replaced|Drew|Added)/.test(said)) {
         if (this.samePosition(start, this.position())) accept.disabled = reject.disabled = false;
+        // (the drawing changed meanwhile, by this or by the person: Accept stays off, so the host's message, which may say to try again, is
+        // replaced rather than added to; Reject is usable, so the card can be dismissed)
+        else {
+          // (a failure that says what went wrong, "Could not: …", is kept: it was not a refusal, and says what part failed)
+          const off = 'The drawing changed while this was being applied, so Accept is off for it: ask again if you still want it.';
+          status.textContent = said.startsWith('Could not') ? `${said} ${off}` : off;
+          reject.disabled = false;
+        }
         return;
       }
       const after = this.position();

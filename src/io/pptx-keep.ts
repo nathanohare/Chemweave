@@ -56,7 +56,11 @@ const NS_DML = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 function xmlAsA(el: Element): string {
   if (el.namespaceURI !== NS_DML) return elementXml(el);
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  const attrs = Array.from(el.attributes).filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:')).map((a) => ` ${a.name}="${esc(a.value)}"`).join('');
+  // (an attribute in another namespace is left out: the prefix the file declared for it isn't
+  // declared where this is written, which would make the slide unreadable; DrawingML's own goes with a:,
+  // and xml: needs no declaration)
+  const attrs = Array.from(el.attributes).filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:') && (!a.prefix || a.prefix === 'xml' || a.namespaceURI === NS_DML))
+    .map((a) => ` ${a.prefix && a.prefix !== 'xml' ? `a:${a.localName}` : a.name}="${esc(a.value)}"`).join('');
   const inner = Array.from(el.childNodes).map((n) => (n.nodeType === 1 ? xmlAsA(n as Element) : n.nodeType === 3 ? esc(n.textContent ?? '').replace(/>/g, '&gt;') : '')).join('');
   return inner ? `<a:${el.localName}${attrs}>${inner}</a:${el.localName}>` : `<a:${el.localName}${attrs}/>`;
 }
@@ -210,9 +214,25 @@ export function readParaKept(pPr: Element | null, list: boolean): ParaKept | nul
   return Object.keys(k).length ? k : null;
 }
 
-/** The settings of a paragraph its kept margins and level go with. */
+/**
+ * The settings of a paragraph its kept margins and level go with. Whether the line goes on in its item
+ * (`cont`) is not one of them (a line break inside a list item has the item's own kept
+ * settings on every line, so its lines compare as one paragraph when saved). The slot it had stays, always
+ * false, and sameSig leaves it out when comparing, as a signature saved by an earlier build has it true on a
+ * line that goes on.
+ */
 export function paraSig(ps: ParaStyle, justify: string): string {
-  return JSON.stringify([ps.list ?? '', ps.level ?? 0, ps.indent ?? 0, !!ps.cont, ps.bullet ?? '', ps.numType ?? '', ps.align ?? justify]);
+  return JSON.stringify([ps.list ?? '', ps.level ?? 0, ps.indent ?? 0, false, ps.bullet ?? '', ps.numType ?? '', ps.align ?? justify]);
+}
+
+/** Whether two signatures are of the same settings, whatever either holds in the slot cont had. */
+export function sameSig(a: unknown, b: string): boolean {
+  if (typeof a !== 'string') return false;
+  try {
+    const x: unknown = JSON.parse(a), y: unknown = JSON.parse(b);
+    if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
+    return x.every((v, i) => i === 3 || v === y[i]);
+  } catch { return false; }
 }
 
 export function finishParaKept(ps: ParaStyle, justify: string): ParaStyle {
@@ -226,7 +246,7 @@ export function paraKept(ps: ParaStyle, justify: string): { k: ParaKept | null; 
   if (!ps.ppx) return { k: null, same: false };
   try {
     const k = JSON.parse(ps.ppx) as ParaKept;
-    return { k, same: k.sig === paraSig(ps, justify) };
+    return { k, same: sameSig(k.sig, paraSig(ps, justify)) };
   } catch { return { k: null, same: false }; }
 }
 

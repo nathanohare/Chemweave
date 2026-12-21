@@ -138,7 +138,9 @@ export function sameFormula(a: Counts, b: Counts): boolean {
 }
 
 /** A MolInfo for a formula without a structure (one typed for M). */
-export function infoFromCounts(counts: Counts, charge = 0): MolInfo {
+export function infoFromCounts(counts0: Counts, charge = 0): MolInfo {
+  // (an element with no atoms, "C0" or a count that came to zero, is not in it: not in its elements or its formula)
+  const counts: Counts = new Map([...counts0].filter(([, n]) => n !== 0));
   let mw = 0;
   for (const [k, n] of counts) { const [s, i] = splitKey(k); mw += (i || s === 'D' || s === 'T' ? atomMass(s, i) : averageWeight(s)) * n; }
   return { formula: hillFormula(counts), mw, exact: countsMass(counts), charge, elements: new Set([...counts.keys()].map((k) => { const s = splitKey(k)[0]; return s === 'D' || s === 'T' ? 'H' : s; })), smiles: '', counts: new Map(counts) };
@@ -157,6 +159,7 @@ export function parseFormula(text: string): Counts {
   for (const m of text.matchAll(/([A-Z][a-z]?)(\d*)/g)) {
     const sym = m[1];
     if (sym !== 'D' && sym !== 'T' && elementNumber(sym) === undefined) throw new ChemError(`Unknown element “${sym}” in “${text}”.`);
+    if (m[2] && Number(m[2]) === 0) throw new ChemError(`“${text}” has the count 0 for ${sym}: leave the element out, or type how many there are.`);
     counts.set(sym, (counts.get(sym) ?? 0) + (m[2] ? Number(m[2]) : 1));
   }
   return counts;
@@ -173,10 +176,16 @@ export function labeledFormula(text: string): Counts {
   const re = /\[(\d+)([A-Z][a-z]?)\](\d*)/g;
   for (const m of text.matchAll(re)) {
     const k = isotopeKey(m[2], Number(m[1]));
+    if (m[3] && Number(m[3]) === 0) throw new ChemError(`“${text}” has the count 0 for [${m[1]}${m[2]}]: leave it out, or type how many there are.`);
     counts.set(k, (counts.get(k) ?? 0) + (m[3] ? Number(m[3]) : 1));
   }
   const rest = text.replace(re, '');
-  if (rest) for (const [k, n] of parseFormula(rest)) counts.set(k, (counts.get(k) ?? 0) + n);
+  if (rest) {
+    let plain: Counts;
+    // (a count of 0 in the unlabeled part is told with the whole formula typed, not only that part)
+    try { plain = parseFormula(rest); } catch (e) { throw e instanceof ChemError && / has the count 0 /.test(e.message) ? new ChemError(e.message.replace(`“${rest}”`, `“${text}”`)) : e; }
+    for (const [k, n] of plain) counts.set(k, (counts.get(k) ?? 0) + n);
+  }
   return counts;
 }
 
@@ -365,6 +374,7 @@ export function parseAdduct(label: string): Adduct {
   if (multimer === 0) throw new ChemError(`“${label}”: the number of M can't be 0 (use “[M+H]+” or “[2M+Na]+”).`);
   const delta: Counts = new Map();
   for (const p of pieces) {
+    if (p[2] && Number(p[2]) === 0) throw new ChemError(`“${label}”: “${p[0]}” adds or takes away none. Leave it out, or write how many.`);
     const n = (p[2] ? Number(p[2]) : 1) * (p[1] === '+' ? 1 : -1);
     // (TFA added, as in [M+TFA−H]−, is the acid; taken away, the anion of a TFA salt)
     const abbr = p[3] === 'TFA' && p[1] === '+' ? 'C2HF3O2' : Object.hasOwn(ADDUCT_ABBREVIATIONS, p[3]) ? ADDUCT_ABBREVIATIONS[p[3]] : p[3];
@@ -399,8 +409,10 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
   for (const [k, n] of a.delta) delta.set(dtKey(k), (delta.get(dtKey(k)) ?? 0) + n);
   // (losses first, from the structure's own atoms, then what the adduct adds: the result doesn't
   // depend on the order the adduct's parts were written in, and a loss never takes an atom the
-  // adduct itself brings)
-  const steps = [...delta].sort((p, q) => (p[1] < 0 ? 0 : 1) - (q[1] < 0 ? 0 : 1));
+  // adduct itself brings; among the losses, those of a labeled atom (D, T, 13C) before the plain
+  // element's, which would take it: [M−H−D]²⁻ and [M−D−H]²⁻ are the same ion)
+  const rank = ([k, n]: [string, number]): number => (n < 0 ? (splitKey(k)[1] || k === 'D' || k === 'T' ? 0 : 1) : 2);
+  const steps = [...delta].sort((p, q) => rank(p) - rank(q));
   for (const [k, n] of steps) {
     let d = n;
     // a loss takes an element's unlabeled atoms first, then its labeled ones (D and T for H): the
@@ -423,6 +435,8 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
   }
   if ([...out.values()].some((n) => n < 0)) throw new ChemError(`${a.label} removes atoms the structure does not have.`);
   for (const [k, n] of out) if (!n) out.delete(k);
+  // (no atoms left is no ion: it has no m/z, only an electron's mass, and no pattern)
+  if (!out.size) throw new ChemError(`${a.label} removes every atom of the structure.`);
   return out;
 }
 
@@ -568,7 +582,13 @@ function computePattern(info: MolInfo, adductLabel: string, minPercent: number, 
 
 export const nearestPeak = (peaks: Peak[], found: number): Peak => peaks.reduce((a, b) => (Math.abs(b.mz - found) < Math.abs(a.mz - found) ? b : a));
 
-const logFactorial = (n: number): number => { let s = 0; for (let k = 2; k <= n; k++) s += Math.log(k); return s; };
+const logFactorial = (n: number): number => {
+  // (Stirling's series past a few hundred, so a typo such as C1000000000 doesn't loop a billion times; to 1e-12 there)
+  if (n > 256) return n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n) + 1 / (12 * n) - 1 / (360 * n ** 3);
+  let s = 0;
+  for (let k = 2; k <= n; k++) s += Math.log(k);
+  return s;
+};
 
 /** The all-most-common-isotope peak, its abundance worked out directly (a big pattern of many Br/Sn may not list it). */
 export function monoisotopicPeak(info: MolInfo, adductLabel: string): Peak {
@@ -580,13 +600,25 @@ export function monoisotopicPeak(info: MolInfo, adductLabel: string): Peak {
     const fr = naturalIsotopes(s).map((x) => x[2]);
     if (fr.length > 1) logRatio += n * Math.log(fr[0]) - logMostLikely(fr, n);
   }
-  return { mz: ion.mz, abundance: 100 * Math.exp(logRatio), formula: ion.formula, mono: true };
+  const abundance = 100 * Math.exp(logRatio);
+  // (a count so large, C1e306 say, that its mass or ln n! is past the largest number has no peak to give: said, not
+  // shown as a NaN ppm that a check passes; outside review of #1304)
+  if (!Number.isFinite(ion.mz) || !Number.isFinite(abundance)) throw new ChemError('The formula has too many atoms to calculate its peaks.');
+  return { mz: ion.mz, abundance, formula: ion.formula, mono: true };
 }
 
 /** ln of the probability of the most likely spread of n atoms over the isotopes (the multinomial's mode). */
 function logMostLikely(fr: number[], n: number): number {
-  const counts = fr.map(() => 0);
-  for (let a = 0; a < n; a++) {
+  // (the mode lies above n·p − 1 for each isotope (Finucan, 1964), so it starts a little under n·p and adds the few
+  // atoms left one at a time, taking at most a step per isotope: not a step per atom, which a typo such as
+  // C1000000000 would make a billion of)
+  const total = fr.reduce((t, f) => t + f, 0) || 1;
+  const counts = fr.map((f) => Math.max(0, Math.floor((n * f) / total) - fr.length));
+  const start = counts.reduce((t, x) => t + x, 0);
+  // (counted by a step counter, not by the atoms: past 2^53 atoms a + 1 is a again, and the loop would never end;
+  // at most L(L + 1) atoms are left for L isotopes, as each count starts at most L + 1 under n·p, which also
+  // bounds a count of atoms so large that n − start is itself a rounding error)
+  for (let i = 0, steps = Math.min(Math.ceil(n - start), fr.length * (fr.length + 1)); i < steps; i++) {
     let best = 0, gain = -1;
     fr.forEach((f, k) => { const g = f / (counts[k] + 1); if (g > gain) { gain = g; best = k; } });
     counts[best]++;

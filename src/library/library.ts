@@ -148,9 +148,30 @@ export function stableId(prefix: string, raw: unknown): string {
   return `${prefix}-${a.toString(16).padStart(8, '0')}${b.toString(16).padStart(8, '0')}`;
 }
 
-/** Tags typed as "a, b; c" (commas or semicolons), tidied: no blanks, no repeats. */
+/**
+ * Quote tags that contain separators so they survive an edit, including a collection-only edit (a
+ * tag that begins with a curly quote too, which would otherwise be read as quoted). Inside the
+ * quotes a " is written twice, as in a CSV file; a backslash is just a backslash.
+ */
+export function formatTags(tags: readonly string[]): string {
+  // (a line break in a tag, which only an edited file can give, is written as a space: the one-line
+  // Tags box and an SD file's data item can't hold one)
+  return tags.map((raw) => raw.replace(/\r\n?|\n/g, ' ')).map((t) => /[,;"]/.test(t) || t.trim() !== t || t.startsWith('“') ? `"${t.replace(/"/g, '""')}"` : t).join(', ');
+}
+
+/**
+ * Commas, semicolons and newlines (Windows' too) separate tags outside quoted text. Curly quotes
+ * (“1,2-addition”, as text pasted from a word processor has them) quote a tag as straight ones do.
+ */
 export function parseTags(text: string): string[] {
-  return uniq(text.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean));
+  const fields = text.replace(/\r\n?/g, '\n').match(/[ \t]*(?:"(?:[^"]|"")*"|“[^“”]*”)[ \t]*(?=[,;\n]|$)|[^,;\n]+/g) ?? [];
+  return uniq(fields.map((field) => {
+    const t = field.trim();
+    if (t.startsWith('“') && t.endsWith('”') && t.length > 1) return t.slice(1, -1);
+    // (an unfinished quoted tag is kept as typed)
+    if (/^"(?:[^"]|"")*"$/.test(t)) return t.slice(1, -1).replace(/""/g, '"');
+    return t;
+  }).filter(Boolean));
 }
 
 /** A library reference from anything (a damaged file, a reference from a document). */
