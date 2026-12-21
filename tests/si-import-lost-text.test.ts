@@ -2,11 +2,11 @@
 // Import SI keeps what the SI says: text pages taken for spectra, captions, two reference lists,
 // citations, and values in forms it misread. The compounds are textbook ones; numbers are placeholders.
 import { describe, expect, it } from 'vitest';
-import { analyse, gpHeading, citations, compoundHeading, newCompound, newPlan, parseData, parseEe, parseHrms, parseMp, type ImportedCompound } from '../src/si/si-import';
-import { isSpectrumPage, newPara, R, toLines, type DocObject, type Line, type Para } from '../src/si/si-import-read';
+import { analyse, citesGp, gpHeading, citations, compoundHeading, newCompound, newPlan, parseData, parseEe, parseHrms, parseMp, type ImportedCompound } from '../src/si/si-import';
+import { isSpectrumPage, newPara, R, readSiPdf, toLines, type DocObject, type Line, type Para } from '../src/si/si-import-read';
 import type { Span } from '../src/si/ms-parse';
 import type { Run } from '../src/si/markup';
-import type { ImportedSection } from '../src/si/si-import-text';
+import { outline, type ImportedSection } from '../src/si/si-import-text';
 import { splitEntries, type ImportedReference } from '../src/si/si-import-refs';
 import { pdfSpectra } from '../src/si/si-import-spectra';
 import type { PdfPages } from '../src/si/si-import-pdf';
@@ -38,6 +38,43 @@ describe('Import SI: which PDF pages are spectra', () => {
     expect(isSpectrumPage(page(['1H NMR (500 MHz, CDCl3) δ 7.95 (d, J = 7.5 Hz, 2H)'], axis, ['f1 (ppm)']))).toBe(true);
     // (a chromatogram's short table of peaks)
     expect(isSpectrumPage(page(['HPLC of rac-4'], ['1  8.21  120.4  50.1', true], ['2  9.90  119.9  49.9', true]))).toBe(true);
+  });
+  it('data written without δ, and other kinds of data, are text too', () => {
+    for (const rows of [
+      ['13C NMR (126 MHz, CDCl3) 198.1, 137.1, 133.1, 128.6,', '128.3, 26.6.'], ['19F NMR (376 MHz, CDCl3) −62.8 (s, 3F).'],
+      ['13C NMR (126 MHz, CDCl3)', 'Anal. Calcd for C8H8O: C 79.97, H 6.71. Found: C 79.9, H 6.7.'],
+      ['13C NMR (126 MHz, CDCl3)', 'IR (neat) 1685 cm-1'], ['13C NMR (126 MHz, CDCl3)', 'mp 20 °C'],
+    ]) expect(isSpectrumPage(page(...rows.map((t): [string] => [t]))), rows.join(' / ')).toBe(false);
+  });
+  it('a spectrum with its peaks listed on the page is still a spectrum', () => {
+    const peaks = Array.from({ length: 10 }, (_, i) => [`${i + 1}  ${7.9 - i / 2}  ${100 + i}.5  1.0`, true] as [string, boolean]);
+    const list = '1H NMR (500 MHz, CDCl3) δ 7.95 (d, J = 7.5 Hz, 2H)';
+    for (const axis of ['10  9  8  7  6  5  4  3  2  1  0  f1 (ppm)', 'δ  10  9  8  7  6  5  4  3  2  1  0', '8  6  4  2']) expect(isSpectrumPage(page([list], [axis, true], ['ppm'])), axis).toBe(true);
+    expect(isSpectrumPage(page(['1H NMR (500 MHz, CDCl3)'], ['δ  10  9  8  7  6  5  4  3  2  1  0', true], ['f1 (ppm)']))).toBe(true);
+    expect(isSpectrumPage(page(['1H NMR (500 MHz, CDCl3)'], ...peaks, ['10  8  6  4  2  0', true], ['ppm']))).toBe(true);
+    expect(isSpectrumPage(page(['HPLC of rac-4 (peak, min, area, %)'], ...peaks))).toBe(true);
+    // (a table's column heads, 1 2 3 4, are no axis)
+    expect(isSpectrumPage(page(['13C NMR (ppm)'], ['1  2  3  4', true], ...shifts))).toBe(false);
+    // (an axis taken off as a running foot, on every page of full-page spectra; and a spectrum that is a picture)
+    expect(isSpectrumPage(page([list]), { all: page([list], ['10  8  6  4  2  0', true]) })).toBe(true);
+    expect(isSpectrumPage(page([list], ['2a']), { drawn: true })).toBe(true);
+    expect(isSpectrumPage(page([list], ['2a']))).toBe(false);
+  });
+  it('a curve of many points on the page is a spectrum, a structure’s few lines are not', async () => {
+    const pdfOf = (points: number): Uint8Array => {
+      const text = ['1H NMR (500 MHz, CDCl3) d 7.95 (d, J = 7.5 Hz, 2H)', '2a'].map((t, i) => `BT /F1 11 Tf 72 ${700 - 20 * i} Td (${t}) Tj ET`).join('\n');
+      const content = `${text}\n72 300 m ${Array.from({ length: points }, (_, i) => `${72 + i} ${300 + (i % 7)} l`).join(' ')} S`;
+      const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+        `<< /Length ${content.length} >>\nstream\n${content}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+      let out = '%PDF-1.4\n';
+      const at = objects.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return p; });
+      const xref = out.length;
+      out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+      return new TextEncoder().encode(out);
+    };
+    expect((await readSiPdf('spectrum.pdf', pdfOf(2000))).spectrum_pages).toEqual([1]);
+    expect((await readSiPdf('data.pdf', pdfOf(30))).spectrum_pages).toEqual([]);
   });
 });
 
@@ -79,10 +116,31 @@ describe('Import SI: a PDF’s spectra', () => {
     expect(await got([['1H NMR (500 MHz, CDCl3)', 40], ['(S)-2a', 200], H1], '2a', '2b')).toEqual(['2a']);
   });
 
+  it('a compound’s number at the head of a page is its label, a page number there is not', async () => {
+    const got = async (pages: [string, number, boolean?][][], ...ids: string[]): Promise<string[]> => (await pdfSpectra(pdf(pages).pdf, plan(...ids), pages.map((_, i) => i + 1))).map((s) => s.cid);
+    const nmr: [string, number, boolean?][] = [['1H NMR (500 MHz, CDCl3)', 100], H1];
+    expect(await got([[['S3', 40], ...nmr]], 'S1', 'S3')).toEqual(['S3']);
+    expect(await got([[['12', 40], ...nmr, ['S40', 795]], [['13', 40], ...nmr, ['S41', 795]]], '12', '13')).toEqual(['12', '13']);
+    expect(await got([[['12', 40], ...nmr], [['13', 40], ...nmr]], '12', '13')).toEqual(['', '']);
+    expect(await got([[['3 in CDCl3', 200], ...nmr]], '1', '3')).toEqual(['3']);
+  });
+
+  it('a tick of the other axis, or a repeated ppm axis, is no footer', async () => {
+    const tick = pdf([[['2a 1H NMR (500 MHz, CDCl3)', 40], ['0', 750], H1]]);
+    await pdfSpectra(tick.pdf, plan('2a'), [1]);
+    expect(tick.cuts[0][3]).toBeGreaterThan(771);
+    const delta: [string, number, boolean?][] = [['2a 1H NMR (500 MHz, CDCl3)', 40], ['δ  8  7  6  5  4  3  2  1  0', 782, true]];
+    const two = pdf([delta, delta]);
+    await pdfSpectra(two.pdf, plan('2a'), [1, 2]);
+    for (const c of two.cuts) expect(c[3]).toBeGreaterThan(783);
+  });
+
   it('with no header, the ppm axis tells the nucleus', async () => {
     const type = async (...lines: [string, number, boolean?][]): Promise<string[]> => (await pdfSpectra(pdf([lines]).pdf, plan('2a'), [1])).map((s) => s.type);
     expect(await type(['2a', 40], ['10  8  6  4  2  0', 700, true], ['f1 (ppm)', 715])).toEqual(['1H']);
     expect(await type(['2a', 40], ['200  150  100  50  0', 700, true], ['ppm', 715])).toEqual(['13C']);
+    // (a 2D spectrum has two)
+    expect(await type(['2a', 40], ['f1 (ppm)', 300], ['10  8  6  4  2  0', 700, true], ['f2 (ppm)', 715])).toEqual(['Other NMR']);
     // (minutes are no shifts)
     expect(await type(['2a', 40], ['0  5  10  15', 700, true], ['min', 715])).toEqual(['Other NMR']);
   });
@@ -96,6 +154,39 @@ describe('Import SI: reference lists', () => {
     expect(splitEntries([list.join(' ')])).toEqual(want);
     const square = list.map((t) => t.replace(/\((\d)\)/g, '[$1]'));
     expect(splitEntries(square)).toEqual(square.map((t, i) => [String(i + 1), t.slice(4)]));
+  });
+
+  it('an issue number that starts a line, and an entry that starts with a number', () => {
+    expect(splitEntries(['(1) Smith, A. J. Org. Chem. 2010, 75', '(2), 123-130.', '(2) Doe, B. Org. Lett. 2012.'])).toEqual([['1', 'Smith, A. J. Org. Chem. 2010, 75 (2), 123-130.'], ['2', 'Doe, B. Org. Lett. 2012.']]);
+    expect(splitEntries(['(1) Smith, A. Book; Wiley, 2000 (2) 1,3-Dipolar Cycloaddition; Wiley, 1984 (3) Roe, C.']).map(([n]) => n)).toEqual(['1', '2', '3']);
+    expect(splitEntries(['(1) Smith, A. J. Org. Chem. 2010, 75 (2) 123.'])).toHaveLength(1);
+  });
+
+  it('a long list in one paragraph is read quickly', () => {
+    const n = 900;
+    const list = Array.from({ length: n }, (_, i) => `(${i + 1}) Smith, A. J. Org. Chem. 2010, 75, 123.`).join(' ');
+    const t0 = performance.now();
+    expect(splitEntries([list])).toHaveLength(n);
+    // (tens of milliseconds; it was over a second)
+    expect(performance.now() - t0).toBeLessThan(700);
+  });
+
+  it('a reference left out of the import is not replaced by the other list’s of that number', async () => {
+    const plan = analyse(paras);
+    (plan.references as ImportedReference[])[0].keep = false;
+    const p = await SiProject.create(new MemoryFolder('P'), 'P');
+    await applyPlan(p, plan, 'Example.docx');
+    expect(await p.readSectionText(p.sections.find((s) => s.name === 'Synthetic Procedures')!)).toBe('The route was reported before.^{1}');
+  });
+
+  it('the same paper in both lists stays in both when the outline is made again', () => {
+    const plan = analyse([...paras, text('(2) Smith, A. J. Org. Chem. 2010, 75, 123.')].map((q) => (q === paras[8] ? text('(1) Smith, A. J. Org. Chem. 2010, 75, 123.') : q)));
+    const lists = (): unknown[] => (plan.references as ImportedReference[]).map((r) => [r.list, r.number]);
+    const before = lists();
+    expect(before).toEqual([[0, '1'], [0, '2'], [1, '1'], [1, '2']]);
+    outline(plan, plan.body_size);
+    expect(lists()).toEqual(before);
+    expect(new Set(plan.references).size).toBe(4);
   });
 
   const heading = (t: string): Para => newPara([R(t, true)], { heading: 1 });
@@ -134,6 +225,15 @@ describe('Import SI: a literature sentence’s citations', () => {
     expect(citations('Data matched the literature.3,4')).toEqual(['Data matched the literature.', ['3', '4']]);
     expect(citations('Data matched the literature. 3')).toEqual(['Data matched the literature.', ['3']]);
     expect(citations('Data matched the literature [3-5].')).toEqual(['Data matched the literature.', ['3', '4', '5']]);
+    // (after a compound's number or a year, and with a PDF's space before a superscript)
+    expect(citations('Data matched those reported for compound 12 [3].')).toEqual(['Data matched those reported for compound 12.', ['3']]);
+    expect(citations('Data matched those reported in 2010 [5].')).toEqual(['Data matched those reported in 2010.', ['5']]);
+    expect(citations('Data matched the literature 3,4.')).toEqual(['Data matched the literature.', ['3', '4']]);
+    expect(citations('Data matched those reported by Smith et al. 3')).toEqual(['Data matched those reported by Smith et al.', ['3']]);
+  });
+  it('the count at the end of a formula is no citation', () => {
+    for (const t of ['Data matched those reported in CDCl3.', 'Data matched those of Pd(PPh3)4.', 'Data matched those in DMSO-d6.', 'Data matched those in Org. Synth. coll. vol. 7.']) expect(citations(t)).toEqual([t, []]);
+    expect(citations('Data matched those reported in CDCl3.4')).toEqual(['Data matched those reported in CDCl3.', ['4']]);
   });
   it('a number with no reference in the list stays in the sentence', async () => {
     const c = newCompound('2a', 'Acetophenone');
@@ -166,6 +266,30 @@ describe('Import SI: captions', () => {
     expect(placed(section(say('Figure S1. Setup'), say('', picture(1)), say('Figure S2. Curve'), say('', picture(2))))).toEqual([[1, 'Figure S1', 'Setup'], [2, 'Figure S2', 'Curve']]);
   });
 
+  it('a caption above the next figure leaves the figure before its own', () => {
+    const own = [1, 'Figure S1', 'Setup.'];
+    expect(placed(section(say('Figure S1. Setup.'), say('', picture(1)), say('Figure S2. Curve.'), say('Conditions: 298 K.'), say('', picture(2))))[0]).toEqual(own);
+    expect(placed(section(say('Figure S1. Setup.'), say('', picture(1)), say('Figure S2. Curve.'), say('Its data are in a file.')))).toEqual([own]);
+    expect(placed(section(say('Figure S1. Setup.'), say('(a) first run'), say('', picture(1)), say('Figure S2. Curve.'), say('(a) second run'), say('', picture(2))))[0]).toEqual(own);
+  });
+
+  it('a caption in lower case is a caption, a sentence with its verb is not', () => {
+    for (const t of ['Figure S1 cyclic voltammogram of 2a', 'Figure S10 in situ IR spectra', 'Figure S2, related to Figure 1. Kinetics']) expect(placed(section(say('', picture(1)), say(t)))[0][1], t).toMatch(/^Figure S\d+$/);
+    for (const t of ['Figure S2a–c show the curves.', 'Figure S2 – S4 show the data.', 'Figure S2 a shows the curve.', 'Figure S2 clearly shows the curve.', 'Figure S2 plots the rate.']) expect(placed(section(say('', picture(1)), say(t))), t).toEqual([[1, '', '']]);
+  });
+
+  it('a small drawing in a caption’s line leaves the caption to the picture above', () => {
+    const small: DocObject = { ...picture(2), kind: 'object', width_in: 0.5 };
+    expect(placed(section(say('', picture(1)), say('Figure S1. Curve of', small)))).toEqual([[1, 'Figure S1', 'Curve of'], [2, '', '']]);
+  });
+
+  it('a sentence about the next figure stays text above a PDF’s figure', () => {
+    const at = (t: string, top: number): Para => newPara([R(t)], { page: 1, top, bottom: top + 12, size: 10 });
+    const s = section(at('Figure S1. Setup.', 100), at('Figure S2 shows the rate curve.', 130), at('Figure S2. Curve.', 400));
+    expect(s.text).toContain('Figure S2 shows the rate curve.');
+    expect([...s.figures.values()][1].top).toBeGreaterThan(141);
+  });
+
   it('the caption right below a picture is its own, not one waiting above', () => {
     const s = section(say('Figure S1. Data are in the next part.'), say('Some text.'), say('', picture(1)), say('Figure S2. Curve.'), say('More text.'));
     expect(placed(s)).toEqual([[1, 'Figure S2', 'Curve.']]);
@@ -182,11 +306,21 @@ describe('Import SI: captions', () => {
 describe('Import SI: headings and values', () => {
   it('"GPC Analysis" is no general procedure', () => {
     expect(gpHeading('GPC Analysis')).toBeNull();
-    expect(gpHeading('GPC')).toBeNull();
+    for (const t of ['GPC', 'GPC-MALS Analysis', 'GPC – Molecular Weight Data', 'GPC. Analysis']) expect(gpHeading(t), t).toBeNull();
     for (const [t, want] of [['GP1', '1'], ['GP-A', 'A'], ['GP A', 'A'], ['GPA', 'A'], ['GPC: Amide Coupling', 'C'], ['General Procedure C', 'C']] as const) expect(gpHeading(t)![0]).toBe(want);
     const plan = analyse([newPara([R('GPC Analysis', true)], { heading: 1 }), newPara([R('Samples were dissolved in THF.')])]);
     expect(plan.gps).toEqual([]);
     expect(compoundHeading('GPC Analysis')).toBeNull();
+  });
+
+  it('"purified by GPC" cites no general procedure, unless the SI calls one GPC', () => {
+    const gp = (title: string): boolean => {
+      const plan = analyse([newPara([R(title, true)]), newPara([R('The ketone was stirred with the amine.')]), newPara([R('Acetanilide (2a)', true)]), newPara([R('The residue was purified by GPC.')])]);
+      expect(plan.gps.map((g) => g.label)).toEqual(['C']);
+      return citesGp('The residue was purified by GPC.', plan.gps[0], false);
+    };
+    expect(gp('General Procedure C')).toBe(false);
+    expect(gp('GPC: Amide Coupling')).toBe(true);
   });
 
   const read = (t: string): ImportedCompound => { const c = newCompound('2a', ''); parseData(t, c); return c; };
@@ -198,6 +332,15 @@ describe('Import SI: headings and values', () => {
     expect(read('97:3 er; HPLC (Chiralcel OD-H) tR (major) = 8.2 min').values.ee).toMatchObject({ value: '97:3 er', t_major: '8.2' });
     expect(read('Colorless oil (45 mg, 90%, 97:3 er).').values.ee).toEqual({ value: '97:3 er' });
     expect(read('Colorless oil (45 mg, 90%, >99% ee).').values.ee).toEqual({ value: '>99% ee' });
+  });
+  it('reads an er in the yield brackets, and the HPLC line after it', () => {
+    for (const er of ['er = 97:3', 'er 97:3', '97:3 e.r.']) expect(read(`Colorless oil (45 mg, 90%, ${er}).`).values.ee, er).toEqual({ value: '97:3 er' });
+    const c = read('Colorless oil (45 mg, 90%, 97:3 er). HPLC (Chiralcel OD-H) tR (major) = 8.2 min, tR (minor) = 9.1 min; 97:3 er.');
+    expect(c.values.ee).toMatchObject({ value: '97:3 er', method: 'HPLC', t_major: '8.2', t_minor: '9.1' });
+    expect(c.unrecognised).toEqual([]);
+    // (another value is another measurement)
+    expect(read('Colorless oil (45 mg, 90%, 97:3 er). HPLC tR (major) = 8.2 min; 60:40 er.').values.ee).toEqual({ value: '97:3 er' });
+    expect(read('Colorless oil (45 mg, 90%, er not determined).').unrecognised).toEqual(['er not determined']);
   });
   it('shows an ee or er it could not read', () => {
     const c = read('HPLC (Chiralcel OD-H) tR (major) = 8.2 min, er not determined');
@@ -213,6 +356,9 @@ describe('Import SI: headings and values', () => {
     const c = read('mp 98-100 °C (lit. 99-101 °C)');
     expect(c.values.mp).toEqual({ value: '98–100' });
     expect(c.unrecognised).toEqual(['(lit. 99-101 °C)']);
+    expect(parseMp('mp >= 250 °C')).toEqual({ value: '≥250' });
+    expect(parseMp('mp 98-100 °C (CH2Cl2/hexane)')).toEqual({ value: '98–100', solvent: 'CH2Cl2/hexane' });
+    for (const lit of ['[lit. 89 °C]', ', lit. 89–91 °C', '(EtOAc) (lit. 89 °C)']) expect(read(`mp 88–90 °C ${lit}`).unrecognised.join(' '), lit).toContain('lit. 89');
   });
 
   it('m/z is no ionization method', () => {
@@ -223,6 +369,10 @@ describe('Import SI: headings and values', () => {
     expect(parseHrms(`HRMS (ESI, m/z)${rest}`)[0].ionization).toBe('ESI');
     expect(parseHrms(`HRMS-ESI (TOF)${rest}`)[0].ionization).toBe('ESI, TOF');
     expect(parseHrms(`HRMS (ESI-TOF) m/z${rest}`)[0].ionization).toBe('ESI-TOF');
+    for (const t of ['HRMS (M/Z)', 'HRMS (m / z)', 'HRMS (m/z, [M+H]+)', 'HRMS (m/z 121.0648)']) expect(parseHrms(t + rest)[0].ionization, t).toBeUndefined();
+    expect(parseHrms(`HRMS (m/z) (ESI)${rest}`)[0].ionization).toBe('ESI');
+    expect(parseHrms('HRMS (ESI) calcd for C8H9O 121.0648, found: m/z 121.0650')[0].found).toBe('121.0650');
+    expect(parseHrms('HRMS (ESI) calcd for C8H9O 121.0648, found [M+H]+ 121.0650')[0].found).toBe('121.0650');
     expect(parseHrms('HRMS (ESI) calcd for C8H9O 121.0648, found, 121.0650')[0].found).toBe('121.0650');
   });
 

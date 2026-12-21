@@ -329,8 +329,13 @@ export function outline(plan: ImportPlan, bodySize: number): void {
   for (const s of plan.sections as ImportedSection[]) oldSections.set(identity(s, plan.sections as ImportedSection[]), s);
   const oldFigures = new Map<string, ImportedFigure[]>();
   for (const s of plan.sections as ImportedSection[]) for (const f of s.figures.values()) { const k = figureIdentity(f); oldFigures.set(k, [...(oldFigures.get(k) ?? []), f]); }
-  const oldRefs = new Map<string, ReturnType<typeof readList>[number]>();
-  for (const r of plan.references as ReturnType<typeof readList>) oldRefs.set(`${r.number}\u0000${r.text}`, r);
+  const oldRefs = new Map<string, ReturnType<typeof readList>>();
+  for (const r of plan.references as ReturnType<typeof readList>) { const k = `${r.number}\u0000${r.text}`; oldRefs.set(k, [...(oldRefs.get(k) ?? []), r]); }
+  // (a reference read before, each taken once: the same paper can be in two lists)
+  const oldRef = (r: ReturnType<typeof readList>[number], list: number): ReturnType<typeof readList>[number] => {
+    const same = oldRefs.get(`${r.number}\u0000${r.text}`) ?? [];
+    return same.splice(Math.max(0, same.findIndex((o) => (o.list ?? 0) === list)), 1)[0] ?? r;
+  };
   const sections: ImportedSection[] = [];
   const references: ReturnType<typeof readList> = [];
   let counter = 0, list = 0;
@@ -363,7 +368,7 @@ export function outline(plan: ImportPlan, bodySize: number): void {
     if (!hasData && h && match(REFERENCES, name)) {
       // (a list for each part of the SI: the text up to a list cites that one, the text after the last list the last)
       // (a reference read before is kept as it is: its tick, and what Crossref filled in)
-      const found = readList(texts.filter((p) => paraText(p) && !levels.has(p)).map(paraText)).map((r) => Object.assign(oldRefs.get(`${r.number}\u0000${r.text}`) ?? r, { list }));
+      const found = readList(texts.filter((p) => paraText(p) && !levels.has(p)).map(paraText)).map((r) => Object.assign(oldRef(r, list), { list }));
       references.push(...found);
       plan.references = references;
       make('references', name, { heading: paraText(h), note: `${found.length} reference(s), listed under References.` });
@@ -444,8 +449,8 @@ class Builder {
     const where = new Map<Para, number>();
     items.forEach(([k, o], i) => { if (k === 'para') where.set(o as Para, i); });
     let pending: [string, string] | null = null;      // [label, caption] waiting for a figure
-    // the figures that took a waiting caption, and the place in `lines` of the line it was
-    const taken: { key: string; caption: [string, string]; at: number }[] = [];
+    // the figures that took a waiting caption, the place in `lines` of the line it was, and whether it was right above
+    const taken: { key: string; caption: [string, string]; at: number; near: boolean }[] = [];
     const pictured = (p: Para): boolean => p.objects.some((o) => o.kind !== 'mnova' && !!o.picture?.length && (!spectra || o.kind === 'picture'));
     // a paragraph's pictures and drawings, as figures
     const putObjects = (p: Para): void => {
@@ -459,10 +464,18 @@ class Builder {
           [fig.label, fig.caption] = pending;
           pending = null;
           // (the caption came first: its line becomes the figure's)
-          for (let k = lines.length - 1; k >= 0; k--) if (lines[k] === captionMarker(fig.label, fig.caption)) { lines.splice(k, 1); taken.push({ key: fig.key, caption: [fig.label, fig.caption], at: k }); break; }
+          for (let k = lines.length - 1; k >= 0; k--) if (lines[k] === captionMarker(fig.label, fig.caption)) { lines.splice(k, 1); taken.push({ key: fig.key, caption: [fig.label, fig.caption], at: k, near: k === lines.length }); break; }
         }
         lines.push(rstrip(`!figure{${fig.key}} ${fig.caption}`));
       }
+    };
+    // whether a picture follows from paragraph `k` before the next caption or heading
+    const pictureAhead = (k: number): boolean => {
+      for (; k < paras.length; k++) {
+        if (pictured(paras[k])) return true;
+        if (this.levels.get(paras[k]) || match(CAPTION, paraText(paras[k]))) return false;
+      }
+      return false;
     };
     let i = 0;
     while (i < paras.length) {
@@ -517,7 +530,11 @@ class Builder {
           lines.push(rstrip(`!figure{${fig.key}} ${caption}`));
           continue;
         }
-        if (pictured(p) && !isTableLabel(label)) {   // (the caption's own picture, above it by a line break or floating beside it)
+        // (a small drawing in the caption's own line, "A with structure …", under a picture that has no caption: the caption is the picture's)
+        const over = match(rx('!figure\\{(\\w+)\\}$'), strip(lines[lines.length - 1] ?? ''));
+        const overFig = over ? figures.get(over.group(1)!)! : null;
+        const inline = !!overFig && !overFig.label && overFig.width_cm !== null && p.objects.every((o) => o.width_in && o.width_in * 2.54 < overFig.width_cm! / 2);
+        if (pictured(p) && !isTableLabel(label) && !inline) {   // (the caption's own picture, above it by a line break or floating beside it)
           pending = null;
           putObjects(p);
           const own = [...figures.values()].pop()!;
@@ -528,10 +545,11 @@ class Builder {
         }
         const last = lines.length ? lines[lines.length - 1] : '';
         // (right below a picture that took a caption waiting above it: this one is the picture's when it has the same
-        // number, or no picture of its own follows; the other goes back to where it was, as text)
+        // number, or when text stood between the other and the picture and no picture of its own follows; the other goes
+        // back to where it was, as text)
         const lastTaken = taken[taken.length - 1];
         const above = lastTaken && !isTableLabel(label) && last === rstrip(`!figure{${lastTaken.key}} ${lastTaken.caption[1]}`) ? lastTaken : null;
-        if (above && (above.caption[0] === label || !(i < paras.length && pictured(paras[i])))) {
+        if (above && (above.caption[0] === label || (!above.near && !pictureAhead(i)))) {
           const fig = figures.get(above.key)!;
           fig.label = label;
           fig.caption = caption;
@@ -541,11 +559,13 @@ class Builder {
           continue;
         }
         const target = match(rx('!(figure|table)\\{(\\w+)\\}$'), strip(last));
-        if (target && !isTableLabel(label) && target.group(1) === 'figure') {
+        if (target && !isTableLabel(label) && target.group(1) === 'figure' && !figures.get(target.group(2)!)!.label) {
           const fig = figures.get(target.group(2)!)!;
           fig.label = label;
           fig.caption = caption;
           lines[lines.length - 1] = rstrip(`!figure{${fig.key}} ${caption}`);
+          pending = null;
+          putObjects(p);
           continue;
         }
         pending = [label, caption];
@@ -645,6 +665,9 @@ class Builder {
   }
 }
 
+// (a caption, or a sentence that starts with a figure's number: neither is drawn in a figure)
+const FIGURE_START = rx('(?:(?:Supplementary|Supporting)\\s+)?(?:Figure|Fig\\.|Scheme|Chart|Table|Graph)\\s+S?\\d');
+
 /** [where a PDF figure above its caption items[k] starts, the figure's own labels]. */
 function topAbove(items: SeqItem[], k: number, levels: Map<Para, number>): [number, Set<string>] {
   const cap = items[k][1] as Para;
@@ -658,7 +681,7 @@ function topAbove(items: SeqItem[], k: number, levels: Map<Para, number>): [numb
       continue;
     }
     if (q.page !== cap.page) break;
-    if (levels.get(q) || paraText(q).length >= 90 || match(CAPTION, paraText(q))) return [q.bottom + 4, labels];
+    if (levels.get(q) || paraText(q).length >= 90 || match(FIGURE_START, paraText(q))) return [q.bottom + 4, labels];
     labels.add(paraMarkup(q));
   }
   return [0, labels];                  // (from the top of the page's text)
@@ -671,7 +694,7 @@ function topBelow(items: SeqItem[], k: number, levels: Map<Para, number>): [numb
   for (const [kind, q] of items.slice(k + 1)) {
     if (kind === 'para') {
       if (q.page !== cap.page) return [0, labels];
-      if (levels.get(q) || paraText(q).length >= 90 || match(CAPTION, paraText(q))) return [q.top, labels];
+      if (levels.get(q) || paraText(q).length >= 90 || match(FIGURE_START, paraText(q))) return [q.top, labels];
       labels.push(paraMarkup(q));
       continue;
     }

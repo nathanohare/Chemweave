@@ -29,12 +29,12 @@ export interface ImportedReference {
 }
 
 const MARKERS: [string, string, RegExp][] = [
-  ['paren', '\\(\\s*{n}\\s*\\)', /^\(\s*(\d{1,3})\s*\)\s*\S/],
-  ['bracket', '\\[\\s*{n}\\s*\\]', /^\[\s*(\d{1,3})\s*\]\s*\S/],
+  ['paren', '\\(\\s*(\\d{1,3})\\s*\\)', /^\(\s*(\d{1,3})\s*\)\s*\S/],
+  ['bracket', '\\[\\s*(\\d{1,3})\\s*\\]', /^\[\s*(\d{1,3})\s*\]\s*\S/],
   // (a whole number, not the start of a longer one or of a decimal: "2" of "2010" or "2.5" is no entry's)
-  ['dot', '{n}\\.(?!\\d)', /^(\d{1,3})\.\s+\S/],
+  ['dot', '(\\d{1,3})\\.(?!\\d)', /^(\d{1,3})\.\s+\S/],
   // (any text may follow the number: "2 (a) B. Jones", "3 van der Waals", "4 “Title”")
-  ['plain', '{n}(?![\\d.,])', /^(\d{1,3})\s+[A-ZÀ-ɏa-z(“‘"']/],
+  ['plain', '(\\d{1,3})(?![\\d.,])', /^(\d{1,3})\s+[A-ZÀ-ɏa-z(“‘"']/],
 ];
 
 /** [the numbering style of a list starting with `first`, its first number]. */
@@ -57,34 +57,40 @@ export function splitEntries(textsIn: string[]): [string, string][] {
   const paraStarts = new Set<number>();
   let at = 1;
   for (const t of texts) { paraStarts.add(at); at += t.length + 1; }
+  // every place that could start an entry, by its number: a marker after a space (the end of the entry before)
   const pattern = MARKERS.find(([n]) => n === kind)![1];
+  const markers = new Map<number, Marker[]>();
+  for (const m of finditer(rx(pattern + '\\s*(?=\\S)', '', (m, t) => /\s/.test(t.charAt(m.index - 1))), joined)) {
+    const num = Number(m.group(1));
+    const list = markers.get(num) ?? [];
+    list.push({ index: m.index, end: m.end, para: paraStarts.has(m.index) });
+    markers.set(num, list);
+  }
   const starts: [number, number, number][] = [];
-  let pos = 0, n = first;
-  for (;;) {
-    // the next number, after a space (the end of the entry before)
-    const marker = rx(pattern.replace('{n}', String(n)) + '\\s*(?=\\S)', '', (m, t) => /\s$/.test(t.slice(0, m.index)));
-    let m = search(marker, joined, pos);
+  for (let n = first, pos = 0; ; n++) {
+    const all = (markers.get(n) ?? []).filter((m) => m.index >= pos);
+    const m = n === first ? all[0] : nextMarker(kind, joined, all, (at) => !!markers.get(n + 1)?.some((x) => x.index >= at));
     if (!m) break;
-    // (a marker at a paragraph's start before one inside a paragraph: the issue number of "2010, 75 (2), 123" is no entry's)
-    if (n > first && kind !== 'plain' && !paraStarts.has(m.index)) {
-      for (let later = search(marker, joined, m.end); later; later = search(marker, joined, later.end)) if (paraStarts.has(later.index)) { m = later; break; }
-      if (!paraStarts.has(m.index) && insideEntry(joined, m.index, m.end)) { pos = m.end; continue; }
-    }
-    if (n > first && (kind === 'plain' || kind === 'dot') && !search(rx('[.)\\]\\d/a-z]\\s*$'), joined.slice(0, m.index))) {
-      pos = m.end;          // ("… 100 159–185": a number inside an entry)
-      continue;
-    }
     starts.push([n, m.index, m.end]);
     pos = m.end;
-    n++;
   }
   if (!starts.length) return texts.map((t, i) => [String(i + 1), t]);
   return starts.flatMap(([num, , e], k) => parts(String(num), strip(joined.slice(e, k + 1 < starts.length ? starts[k + 1][1] : joined.length))));
 }
 
-/** Whether "(2)" at [from, to) of a reference list is an issue number inside an entry: punctuation after it, or a volume before it and a page after it. */
-function insideEntry(list: string, from: number, to: number): boolean {
-  return /[,;:.)]/.test(list.charAt(to)) || (/\d\s*$/.test(list.slice(Math.max(0, from - 4), from)) && /\d/.test(list.charAt(to)));
+interface Marker { index: number; end: number; para: boolean }
+
+/** Which of the places `all` with the next entry's number starts that entry. */
+function nextMarker(kind: string, list: string, all: Marker[], goesOn: (from: number) => boolean): Marker | undefined {
+  // (after the end of an entry: not a number inside one, "… 100 159–185")
+  const after = (m: Marker): boolean => /[.)\]\d/a-z]\s?$/.test(list.slice(Math.max(0, m.index - 2), m.index));
+  if (kind === 'plain') return all.find(after);
+  // (an issue number, "75 (2), 123": punctuation follows it, at a paragraph's start too when the line broke there)
+  const open = all.filter((m) => !/[,;:.)]/.test(list.charAt(m.end)) && (kind !== 'dot' || after(m)));
+  // (one that starts a paragraph before one inside a paragraph, and one with no volume before it and no page after it
+  // before "75 (2) 123"; that one only when it is the one there is and the list goes on after it)
+  const issue = (m: Marker): boolean => /\d\s?$/.test(list.slice(Math.max(0, m.index - 2), m.index)) && /\d/.test(list.charAt(m.end));
+  return open.find((m) => m.para) ?? open.find((m) => !issue(m)) ?? open.find((m) => goesOn(m.end));
 }
 
 /** An entry with parts "(a) …; (b) …" or "a) …; b) …" as one entry per part. */
@@ -305,7 +311,9 @@ export const readList = (texts: string[]): ImportedReference[] =>
 export function citationMapFor(found: ImportedReference[], ids: Map<number, string>, list: number): Map<string, string[]> {
   const pick = (k: number): Map<string, string[]> => citationMap(found, new Map([...ids].filter(([i]) => (found[i].list ?? 0) === k)));
   const out = pick(list);
-  for (const k of new Set(found.map((r) => r.list ?? 0))) if (k !== list) for (const [n, rids] of pick(k)) if (!out.has(n)) out.set(n, rids);
+  // (a number whose reference in this list was left out cites nothing, not another list's reference of that number)
+  const own = citationMap(found, new Map(found.flatMap((r, i): [number, string][] => ((r.list ?? 0) === list ? [[i, r.number]] : []))));
+  for (const k of new Set(found.map((r) => r.list ?? 0))) if (k !== list) for (const [n, rids] of pick(k)) if (!out.has(n) && !own.has(n)) out.set(n, rids);
   return out;
 }
 
