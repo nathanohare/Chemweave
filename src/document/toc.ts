@@ -7,7 +7,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
-import { fitParas, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
+import { continuesLine, fitParas, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
 import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { parseRev } from './revisions';
@@ -34,16 +34,23 @@ export function tocEntries(t: DocText, levels = 3): TocEntry[] {
   const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
   const out: TocEntry[] = [];
   let lists: ReturnType<typeof listInfo> | null = null;
+  // each paragraph's first line: a heading's line after a line break (Shift+Enter, `soft`) is one
+  // paragraph with it, as Word has it, so it goes in that heading's entry, which links to its first line
+  const head: number[] = [];
   paras.forEach((ps, p) => {
+    head[p] = p > 0 && continuesLine(paras[p - 1], ps) ? head[p - 1] : p;
     const level = styleOf(t, ps).outline;
     if (!level || level > levels) return;
     // figures and fields in a heading are left out, and so is text marked deleted (the heading as
     // it will read, as Word's update has it); a line break is a space
     const text = (runs[p] ?? []).filter((r) => r.obj === undefined && parseRev(r.rev)?.kind !== 'del').map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
     if (!anythingShown(text)) return;
-    // a numbered heading's number comes too
-    const num = ps.list === 'number' ? (lists ??= listInfo(paras))[p]?.marker : null;
-    out.push({ level, text, para: p, ...(num ? { num } : {}) });
+    const last = out[out.length - 1];
+    if (head[p] !== p && last?.para === head[p]) { last.text = `${last.text} ${text}`; return; }
+    // a numbered heading's number comes too (its first line's: an empty first line still has it)
+    const first = head[p];
+    const num = paras[first]?.list === 'number' ? (lists ??= listInfo(paras))[first]?.marker : null;
+    out.push({ level, text, para: first, ...(num ? { num } : {}) });
   });
   return out;
 }
