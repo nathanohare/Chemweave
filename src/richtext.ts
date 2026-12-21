@@ -241,6 +241,7 @@ export function toggleStyle(runs: TextRun[], start: number, end: number, key: To
  * The character formatting Clear Formatting takes off (links, comments and tracked changes stay):
  * the Font box's text effects too, and the Word and PowerPoint looks kept with the text.
  */
+// duplicate-ok: the part of KEYS that is formatting, not what the text is
 export const CLEARED: (keyof RunStyle)[] = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle',
   'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise', 'wfx', 'wrx', 'pfx'];
 

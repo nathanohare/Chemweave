@@ -19,6 +19,7 @@ import { paraAt, paraRange } from './text/paragraphs';
 /** What of a run is its look (not its words, figures, links, comments or tracked changes). */
 export const RUN_LOOK_KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle', 'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow'] as const;
 /** What of a paragraph is its look (not its breaks, section or bookmarks). */
+// duplicate-ok: what the brush copies, not what the SI preview's Format compares, which has other keys
 export const PARA_LOOK_KEYS = ['list', 'level', 'align', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'firstLine', 'line', 'keepNext', 'keepLines', 'noWidow', 'noHyphen', 'indentRight', 'linePt', 'lineRule', 'tabs', 'scheme', 'bullet', 'numType', 'border', 'shade'] as const;
 
 export type RunLook = Pick<TextRun, (typeof RUN_LOOK_KEYS)[number]>;
