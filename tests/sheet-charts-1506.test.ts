@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+//
+// Spreadsheet charts and tables (issues 1506 and 1527). Charts are drawn into a recording and their words and boxes
+// looked at; Excel files are written here and then changed the way Excel changes them (ECMA-376 Part 1). The numbers
+// are made up: no chemistry values.
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { rig, stubBrowser } from './review-batch12-harness';
+import { Workbook, type Sheet } from '../src/sheet/workbook';
+import { chartFromRange, type Chart, type ChartKind, type Series, type SeriesData } from '../src/sheet/chart';
+import { newTable } from '../src/sheet/table-styles';
+import { drawChart, numAxis } from '../src/render/chart-draw';
+import { VectorContext } from '../src/render/vector';
+import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { writeResult, loadProblem } from '../src/sheet/query-sheet';
+import type { Query } from '../src/sheet/query';
+
+const asked = vi.hoisted(() => ({ answer: null as Record<string, string> | null }));
+vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<typeof import('../src/ui/ask')>()), ask: async () => asked.answer }));
+
+const R = (r1: number, c1: number, r2: number, c2: number) => ({ r1, c1, r2, c2 });
+
+// ---------------------------------------------------------------- drawing
+
+const W = 420, H = 260, BLUE = '#4472c4';
+interface Word { t: string; left: number; right: number; base: number }
+interface Rect { x1: number; y1: number; x2: number; y2: number }
+
+/** A chart's words (each with its ends and baseline) and the filled boxes of its first series, in pixels. */
+function drawn(kind: ChartKind, series: { name?: string; ys: number[]; labels?: boolean; as?: Series }[], cats: string[], over: Partial<Chart> = {}): { words: Word[]; bars: Rect[]; plot: { x: number; y: number; w: number; h: number } } {
+  const chart = { id: 1, kind, at: { row: 0, col: 0, dx: 0, dy: 0 }, w: W, h: H, x: {}, y: {}, legend: 'none', series: series.map((s) => ({ y: '', ...(s.labels ? { labels: true } : {}), ...s.as })), ...over } as Chart;
+  const data: SeriesData[] = series.map((s, i) => ({ name: s.name ?? 'Series', xs: s.ys.map((_, j) => j + 1), cats, ys: s.ys, color: i ? '#ed7d31' : BLUE, index: i }));
+  const v = new VectorContext();
+  const { plot } = drawChart(v, chart, data, chart.w, chart.h);
+  const words: Word[] = [], bars: Rect[] = [];
+  for (const it of v.items) {
+    if (it.kind === 'text') {
+      const wide = it.widths.reduce((a, b) => a + b, 0);
+      words.push({ t: it.text, left: it.x, right: it.x + wide, base: it.y });
+    } else if (it.kind === 'path' && it.fill?.toLowerCase() === BLUE) {
+      const pts = it.segs.flatMap((s) => (s.k === 'M' || s.k === 'L' ? [s] : []));
+      const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+      bars.push({ x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) });
+    }
+  }
+  return { words, bars, plot };
+}
+const word = (words: Word[], t: string) => { const w = words.filter((x) => x.t === t); expect(w, `"${t}" is written once`).toHaveLength(1); return w[0]; };
+
+describe('1506 ▸ an axis with only one end set', () => {
+  it('still starts at zero for columns, bars and areas when only its maximum is set', () => {
+    for (const kind of ['column', 'bar', 'area'] as const) {
+      const { words } = drawn(kind, [{ ys: [40, 65, 92] }], ['A', 'B', 'C'], { [kind === 'bar' ? 'x' : 'y']: { max: 100 } });
+      expect(words.some((w) => w.t === '0'), kind).toBe(true);
+      expect(words.some((w) => w.t === '100'), kind).toBe(true);
+    }
+    // the bars are in proportion to their values
+    const { bars } = drawn('column', [{ ys: [40, 80] }], ['A', 'B'], { y: { max: 100 } });
+    expect((bars[1].y2 - bars[1].y1) / (bars[0].y2 - bars[0].y1)).toBeCloseTo(2, 5);
+  });
+  it('ends at zero for negative columns when only its minimum is set', () => {
+    const a = numAxis(-92, -40, { min: -100 }, 'always');
+    expect(a.min).toBe(-100);
+    expect(a.max).toBeCloseTo(0, 9);
+  });
+  it('keeps each end set by hand, and other charts\' numbers far from zero stay near them', () => {
+    expect(numAxis(40, 92, { min: 20, max: 100 }, 'always')).toMatchObject({ min: 20, max: 100 });
+    expect(numAxis(96, 99, { max: 100 }, 'auto').min).toBeGreaterThan(90);
+    expect(numAxis(10, 99, { max: 100 }, 'auto').min).toBe(0);
+  });
+  it('shows the data when the maximum set is no use, and stands bad numbers', () => {
+    const a = numAxis(40, 92, { max: -10 }, 'always');
+    expect(a.min).toBe(0);
+    expect(a.max).toBeGreaterThanOrEqual(92);
+    for (const [lo, hi, max] of [[NaN, NaN, 5], [Infinity, -Infinity, 0], [0, 0, 0], [40, 92, NaN]]) {
+      const b = numAxis(lo, hi, { max }, 'always');
+      expect(b.ticks.length).toBeLessThan(1001);
+    }
+  });
+});

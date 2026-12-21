@@ -265,13 +265,14 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
     max = a.max && a.max > min ? a.max : t.max > min ? t.max : min * 10;
     ticks = t.ticks.filter((v) => v >= min * (1 - 1e-9) && v <= max * (1 + 1e-9));
   } else {
-    if (a.min === undefined && a.max === undefined) {
-      if (zero === 'always' || (lo > 0 && (hi - lo) / hi > 1 / 6)) lo = Math.min(lo, 0);
-      if (zero === 'always' || (hi < 0 && (hi - lo) / -lo > 1 / 6)) hi = Math.max(hi, 0);
-    }
+    // (each end on its own: an automatic minimum still starts at zero when only the maximum is set, and the other way round)
+    const dataLo = lo, dataHi = hi;
     if (a.min !== undefined) lo = a.min;
+    else if (zero === 'always' || (dataLo > 0 && (dataHi - dataLo) / dataHi > 1 / 6)) lo = Math.min(dataLo, 0);
     if (a.max !== undefined) hi = a.max;
-    if (hi <= lo) hi = lo + (Math.abs(lo) || 1);
+    else if (zero === 'always' || (dataHi < 0 && (dataHi - dataLo) / -dataLo > 1 / 6)) hi = Math.max(dataHi, 0);
+    // (a set maximum at or below the minimum is no axis: up to the data's largest value instead, where that is above it)
+    if (hi <= lo) hi = dataHi > lo ? dataHi : lo + (Math.abs(lo) || 1);
     const t = niceTicks(lo, hi, want, a.step);
     min = a.min ?? t.min;
     // a set maximum at or below the minimum can't make an axis: the range is widened as above
