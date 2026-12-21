@@ -410,9 +410,9 @@ describe('the ribbon\'s Paste in a box in a browser (Claude review of the outsid
     const head = 'async function readDocPaste(';
     const body = main.slice(main.indexOf(head), main.indexOf('\n}\n', main.indexOf(head)));
     const web = body.slice(body.indexOf('const text = e ?'));
-    // (read from the browser when the HTML is asked for, and given back with the text)
+    // (read from the browser when the HTML is asked for, and given back with the text, to know the copy by)
     expect(web).toMatch(/const withHtml = !e && text && wantHtml \? p \?\? await readWebClipboard\(true\)/);
-    expect(web).toMatch(/if \(text\) return \{ text, \.\.\.\(withHtml\?\.kind === 'text' && withHtml\.html \? \{ html: withHtml\.html \}/);
+    expect(web).toMatch(/if \(text\) return \{ text, \.\.\.\(withHtml\?\.kind === 'text' && withHtml\.html \? \{ mark: withHtml\.html \}/);
     // and the document window's Paste asks for it
     expect(main).toContain('readPaste: (e, html) => readDocPaste(e, html)');
   });
