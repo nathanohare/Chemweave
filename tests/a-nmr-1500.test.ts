@@ -6,7 +6,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Resources } from 'openchemlib';
-import { readBoilingPoint } from '../src/chem/boiling-point';
 import { hammettSites } from '../src/chem/hammett-match';
 import { HAMMETT } from '../src/kb/hammett';
 import { buildModel, searchModel, type Model3d } from '../src/chem/model3d-build';
@@ -33,12 +32,16 @@ const molOf = (smiles: string): string => {
 };
 
 describe('a boiling point and its pressure', () => {
+  // read as the Analysis panel does, from the texts PubChem's sources give, for a structure without estimates of its own
+  const r = { formula: { C: 6, H: 14 }, charge: 0, mw: 86.18, exact: 86.1096, props: null } as unknown as FragmentResult;
+  const compound = (boilingPoint: string[]) => ({ density: [], meltingPoint: [], boilingPoint }) as unknown as Compound;
+  const read = (texts: string[]) => benchValues(r, compound(texts)).bp;
   it('takes the value at 760 mmHg, not one measured under vacuum before it', () => {
-    expect(readBoilingPoint(['118 °C at 10 mm Hg', '245 °C at 760 mm Hg'])).toEqual({ c: 245, estimate: false });
-    expect(readBoilingPoint(['118 °C at 10 mm Hg; 245 °C at 760 mm Hg'])).toEqual({ c: 245, estimate: false });
-    expect(readBoilingPoint(['118 °C at 10 mm Hg', '245 °C'])).toEqual({ c: 245, estimate: false });
-    expect(readBoilingPoint(['212 °F (100 °C) at 760 mm Hg'])).toEqual({ c: 100, estimate: false });
-    expect(readBoilingPoint(['100 °C at 1,013 hPa'])).toEqual({ c: 100, estimate: false });
+    expect(read(['118 °C at 10 mm Hg', '245 °C at 760 mm Hg'])).toEqual({ v: 245, measured: true });
+    expect(read(['118 °C at 10 mm Hg; 245 °C at 760 mm Hg'])).toEqual({ v: 245, measured: true });
+    expect(read(['118 °C at 10 mm Hg', '245 °C'])).toEqual({ v: 245, measured: true });
+    expect(read(['212 °F (100 °C) at 760 mm Hg'])).toEqual({ v: 100, measured: true });
+    expect(read(['100 °C at 1,013 hPa'])).toEqual({ v: 100, measured: true });
   });
 
   it('works out the value at 1 atm from one under vacuum, in any unit', () => {
@@ -46,26 +49,25 @@ describe('a boiling point and its pressure', () => {
     // Tb = 391.15 (1 + 4.3307/13.313) = 518.4 K = 245.2 °C (Trouton's rule and Clausius–Clapeyron).
     // 10 mmHg = 1.333 kPa = 13.33 hPa = 0.01316 atm (NIST SP 811, appendix B.8: 1 atm = 760 mmHg = 101.325 kPa).
     for (const p of ['10 mmHg', '10 mm Hg', '10 Torr', '13.33 mbar', '13.33 hPa', '1.333 kPa', '1333 Pa', '0.01316 atm', '0.01333 bar']) {
-      const got = readBoilingPoint([`118 °C at ${p}`])!;
-      expect(got.estimate, p).toBe(true);
-      expect(got.c, p).toBeCloseTo(245.2, 0);
+      const got = read([`118 °C at ${p}`])!;
+      expect(got.measured, p).toBe(false);
+      expect(got.v, p).toBeCloseTo(245.2, 0);
       expect(got.from, p).toEqual({ c: 118, pressure: p });
     }
     // a range: 118 °C goes with 10 mmHg, its first end
-    expect(readBoilingPoint(['118-122 °C at 10-12 mm Hg'])!.c).toBeCloseTo(245.2, 0);
-    expect(readBoilingPoint(['118 °C (10–10 Torr)'])!.c).toBeCloseTo(245.2, 0);
-    expect(readBoilingPoint(['At 10 mm Hg: 118 °C'])!.c).toBeCloseTo(245.2, 0);
+    expect(read(['118-122 °C at 10-12 mm Hg'])!.v).toBeCloseTo(245.2, 0);
+    expect(read(['118 °C (10–10 Torr)'])!.v).toBeCloseTo(245.2, 0);
+    expect(read(['At 10 mm Hg: 118 °C'])!.v).toBeCloseTo(245.2, 0);
     // of two under vacuum, the one nearer 1 atm
-    expect(readBoilingPoint(['80 °C at 1 mm Hg', '118 °C at 10 mm Hg'])!.from).toEqual({ c: 118, pressure: '10 mm Hg' });
+    expect(read(['80 °C at 1 mm Hg', '118 °C at 10 mm Hg'])!.from).toEqual({ c: 118, pressure: '10 mm Hg' });
   });
 
   it('gives no value it can\'t carry to 1 atm', () => {
-    for (const t of ['118 °C at 0.01 mm Hg', '118 °C at 1X10-3 mm Hg', '118 °C in vacuo', '118 °C at 10 mm Hg (decomposes)', '10 mm Hg at 25 °C', '78,5 °C', '']) expect(readBoilingPoint([t]), t).toBeNull();
+    for (const t of ['118 °C at 0.01 mm Hg', '118 °C at 1X10-3 mm Hg', '118 °C in vacuo', '118 °C at 10 mm Hg (decomposes)', '10 mm Hg at 25 °C', '78,5 °C', '']) expect(read([t]), t).toBeUndefined();
   });
 
   it('is shown in the panel as an estimate in italics, with the measurement in its tooltip', () => {
-    const r = { formula: { C: 6, H: 14 }, charge: 0, mw: 86.18, exact: 86.1096, props: null } as unknown as FragmentResult;
-    const c = { density: [], meltingPoint: [], boilingPoint: ['118 °C at 10 mm Hg'] } as unknown as Compound;
+    const c = compound(['118 °C at 10 mm Hg']);
     const bench = benchValues(r, c);
     expect(bench.bp).toMatchObject({ measured: false, from: { c: 118, pressure: '10 mm Hg' } });
     const html = analysisHtml(r, 0, '[M+H]+', { bench, prefs: DEFAULT_ANALYSIS });
