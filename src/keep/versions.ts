@@ -174,7 +174,7 @@ export class Versions {
   private async addNow(path: string, data: Uint8Array, how: VersionKind, opts: { keep: number; days: number; every?: number; ext: string }, live: () => boolean = () => true): Promise<boolean> {
     const idx = await this.index(path, true);
     const now = this.now();
-    const newest = idx.versions.reduce<Version | null>((a, v) => (!a || v.at > a.at ? v : a), null);
+    const newest = idx.versions.reduce<Version | null>((a, v) => (!a || v.at >= a.at ? v : a), null);
     const hash = contentHash(data);
     if (newest && newest.hash === hash) return false;
     // AutoSaves are spaced out from the last save kept (not from the file as it was before)
@@ -261,12 +261,14 @@ export class Versions {
 
   private async prune(idx: Index, opts: { keep: number; days: number }, live: () => boolean = () => true, state?: { listing: boolean }): Promise<void> {
     const now = this.now();
-    const sorted = idx.versions.slice().sort((a, b) => b.at - a.at);
+    // (newest first; of versions kept in the same moment, the latest kept first, as in list())
+    const sorted = idx.versions.map((v, i) => ({ v, i })).sort((a, b) => b.v.at - a.v.at || b.i - a.i).map((x) => x.v);
     const keep = sorted.filter((v, i) => i < opts.keep && (!opts.days || now - v.at <= opts.days * 86_400_000));
     const drop = sorted.filter((v) => !keep.includes(v));
     // (an operation that was given up on writes nothing: its list was read before later changes)
     if (!live()) throw new Error(TOO_LATE);
-    idx.versions = keep;
+    // (left in the order they were kept, which tells those of the same moment apart)
+    idx.versions = idx.versions.filter((v) => keep.includes(v));
     // (the list first, then the files: one that stops between leaves unlisted copies, which the tidy-up takes when it is set to a number of days, not a listed version without its file)
     if (state) state.listing = true;
     // (a write that failed outright landed nothing; one that is still going when the call is given up on may yet)
