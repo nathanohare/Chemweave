@@ -6,18 +6,22 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
-import { ProblemsPlace } from '../src/ui/problems-place';
 import { checkDrawings, type FileProblems } from '../src/ui/mode-problems';
 import { PreflightPane, type PreflightHost } from '../src/ui/preflight-pane';
+
+// (loaded when needed, so the rest of this file runs without it)
+const problemsPlaceAt = '../src/ui/problems-place';
 
 describe('the Problems box in a split screen', () => {
   const methane = new Doc();
   methane.edit('d', () => { methane.addAtom(0, 0); });
   let tab: { mode: string };
   let shown: (FileProblems | null)[];
-  let place: ProblemsPlace<{ mode: string }>;
+  let ProblemsPlace: typeof import('../src/ui/problems-place').ProblemsPlace;
+  let place: InstanceType<typeof ProblemsPlace<{ mode: string }>>;
   const button = document.createElement('button');
-  beforeEach(() => {
+  beforeEach(async () => {
+    ({ ProblemsPlace } = await import(/* @vite-ignore */ problemsPlaceAt) as typeof import('../src/ui/problems-place'));
     document.body.innerHTML = '<div id="canvas-end"></div><div id="doc-ribbon"><div class="rb-tabs"><button class="rb-gear"></button></div></div>';
     tab = { mode: 'document' };
     shown = [];
