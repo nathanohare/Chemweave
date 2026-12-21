@@ -32,10 +32,29 @@ function chlorotoluene() {
   return { doc, ...ids };
 }
 
+/**
+ * Toluene with the groups `subs` (atomic number, bond order) all bonded to one variable attachment
+ * on its ring: with Cl and Br, a bromochlorotoluene, C7H6BrCl (PubChem, 2-bromo-4-chlorotoluene).
+ */
+function toluenePoint(subs: [number, number][]) {
+  const doc = new Doc();
+  const ids = doc.edit('m', () => {
+    const ring = Array.from({ length: 6 }, (_, k) => doc.addAtom(40 + 14 * Math.cos((k * Math.PI) / 3), 14 * Math.sin((k * Math.PI) / 3)).id);
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], k % 2 ? 1 : 2));
+    const me = doc.addAtom(80, 0);
+    const methyl = doc.addBond(ring[0], me.id, 1).id;
+    const p = doc.addAtom(40, 0, 0, { multi: ring.slice(), variable: true, ringOf: ring.slice() });
+    const toSub = subs.map(([z, order], i) => doc.addBond(p.id, doc.addAtom(30 + 20 * i, 30, z).id, order).id);
+    return { ring, methyl, toSub };
+  });
+  return { doc, ...ids };
+}
+
 function pieces(doc: Doc, bondIds: number[]) {
   const frag = doc.fragmentOf(doc.bonds.get(bondIds[0])!.a1);
   const src = fragmentSource(doc, frag, bondIds);
-  if (src.ambiguous) return 'ambiguous';
+  if (src.refused === 'ring') return 'ambiguous';
+  if (src.refused) return src.refused;
   const f = massFragments(RDKit, src.ex.molblock, src.cuts, []);
   if ('error' in f) throw new Error(f.error);
   return f.map((x) => x.formula).sort();
@@ -59,6 +78,23 @@ describe('Mass Fragmentation with a variable attachment', () => {
     const b1 = doc.bondBetween(ring[1], ring[2])!.id, b2 = doc.bondBetween(ring[4], ring[5])!.id;
     expect(pieces(doc, [b1, b2])).toBe('ambiguous');
   });
+
+  it('cuts the right group when one variable attachment carries two', () => {
+    // C7H6BrCl less Cl: C7H6Br (a bromotolyl) and Cl; less both halogens: C7H6, Br and Cl
+    const { doc, toSub: [toCl, toBr], methyl } = toluenePoint([[17, 1], [35, 1]]);
+    expect(pieces(doc, [toCl])).toEqual(['C7H6Br', 'Cl']);
+    expect(pieces(doc, [toBr])).toEqual(['Br', 'C7H6Cl']);
+    expect(pieces(doc, [toCl, toBr])).toEqual(['Br', 'C7H6', 'Cl']);
+    // (C7H6BrCl less its methyl: C6H3BrCl and CH3)
+    expect(pieces(doc, [methyl])).toEqual(['C6H3BrCl', 'CH3']);
+  });
+
+  it('refuses, rather than leaving the group out, when no ring atom has a hydrogen left for it', () => {
+    // (=O on a benzene ring: each ring CH has one hydrogen, the group takes two; textbook valence)
+    const { doc, methyl, toSub: [toO] } = toluenePoint([[8, 2]]);
+    expect(pieces(doc, [methyl])).toBe('hydrogen');
+    expect(pieces(doc, [toO])).toBe('hydrogen');
+  });
 });
 
 describe('SI couplings written without "="', () => {
@@ -76,6 +112,15 @@ describe('SI couplings written without "="', () => {
     // (the written forms read as before)
     expect(couplings('7.26 (d, J = 7.5 Hz, 1H)').map((c) => c.value)).toEqual([7.5]);
     expect(couplings('7.26 (d, JH–F: 47.6 Hz, 1H)').map((c) => c.value)).toEqual([47.6]);
+  });
+
+  it('takes no next J\'s number or spectrometer frequency for a further value', () => {
+    expect(couplings('2J 12 Hz, 3J 7 Hz').map((c) => c.value)).toEqual([12, 7]);
+    expect(couplings('2J = 12 Hz, 3J = 7 Hz').map((c) => c.value)).toEqual([12, 7]);
+    expect(couplings('J 8.1 Hz, 400 MHz').map((c) => c.value)).toEqual([8.1]);
+    expect(couplings('J = 8.1 Hz, 400 MHz').map((c) => c.value)).toEqual([8.1]);
+    // (a list of values still reads whole)
+    expect(couplings('J = 8.0, 2.0 Hz').map((c) => c.value)).toEqual([8, 2]);
   });
 });
 
@@ -112,6 +157,14 @@ describe('Check NMR Data: a very long run of digits', () => {
     expect(c.peaks.map((p) => p.value)).toEqual([128.4, 77.2]);
     const h = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 12345678 (s, 1H), 7.26 (s, 1H)')[0];
     expect(h.peaks.map((p) => p.value)).toEqual([7.26]);
+  });
+
+  it('skips a too-long number\'s range whole, whichever dash it is written with', () => {
+    // (128.4, 77.2, 14.1: carbon shifts of a textbook list; the range with a 7-digit end is none)
+    for (const dash of ['-', '–', '—']) {
+      const c = parsePeakLists(`13C NMR (101 MHz, CDCl3) δ 128.4, 1234567${dash}77.2, 14.1`)[0];
+      expect(c.peaks.map((p) => p.value), dash).toEqual([128.4, 14.1]);
+    }
   });
 });
 

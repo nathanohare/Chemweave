@@ -126,14 +126,17 @@ export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<numb
  * molfile, with each group on a variable attachment bonded to one of its ring's atoms (the group's
  * atoms and one hydrogen fewer on the ring are in the ring's piece wherever it goes), and the
  * broken bonds as pairs of molfile atoms (a broken bond to the group's point is the group's bond
- * to that ring atom). `ambiguous` when a line through the group's ring leaves its atoms in more
- * than one piece: which piece the group is in then depends on where it is, which isn't drawn.
+ * to that ring atom). Refused (`refused: 'ring'`) when a line through the group's ring leaves its
+ * atoms in more than one piece: which piece the group is in then depends on where it is, which
+ * isn't drawn; and (`refused: 'hydrogen'`) when no atom of a group's ring has a hydrogen left for
+ * it, so the group would be weighed in no piece.
  */
-export function fragmentSource(doc: Doc, frag: ReadonlySet<number>, bondIds: readonly number[]): { ex: MolExport; cuts: [number, number][]; ambiguous?: false } | { ambiguous: true } {
+export function fragmentSource(doc: Doc, frag: ReadonlySet<number>, bondIds: readonly number[]): { ex: MolExport; cuts: [number, number][]; refused?: undefined } | { refused: 'ring' | 'hydrogen' } {
   const sites = genericSites(doc, frag);
   const broken = new Set(bondIds);
   const pick: GenericPick = sites.map(() => '');
-  const ringAtom = new Map<number, number>();
+  // (the ring atom each group goes on, by the group's bond to its point: one point can carry two groups)
+  const ringAtom = new Map<number, { ring: number; sub: number }>();
   if (sites.some((s) => s.kind === 'position')) {
     // the pieces of the drawing with the broken bonds and the bonds to multicentre points left out
     const piece = new Map<number, number>();
@@ -157,13 +160,14 @@ export function fragmentSource(doc: Doc, frag: ReadonlySet<number>, bondIds: rea
     const left = new Map<number, number>();
     for (const [i, s] of sites.entries()) {
       if (s.kind !== 'position') continue;
-      if (new Set(s.ring.map((m) => piece.get(m))).size > 1) return { ambiguous: true };
+      if (new Set(s.ring.map((m) => piece.get(m))).size > 1) return { refused: 'ring' };
       const k = s.ring.findIndex((m, j) => (left.get(m) ?? s.hydrogens[j]) >= s.order);
-      if (k < 0) continue;
+      // (a group with no ring hydrogen left to take the place of would be in no piece: said, not left out)
+      if (k < 0) return { refused: 'hydrogen' };
       const m = s.ring[k];
       left.set(m, (left.get(m) ?? s.hydrogens[k]) - s.order);
       pick[i] = m;
-      ringAtom.set(s.point, m);
+      ringAtom.set(s.bond, { ring: m, sub: s.sub });
     }
   }
   const src = ringAtom.size ? buildVariant(doc, frag, sites, pick) : doc;
@@ -175,7 +179,9 @@ export function fragmentSource(doc: Doc, frag: ReadonlySet<number>, bondIds: rea
   for (const bid of bondIds) {
     const b = doc.bonds.get(bid);
     if (!b) continue;
-    const p = index.get(ringAtom.get(b.a1) ?? b.a1), q = index.get(ringAtom.get(b.a2) ?? b.a2);
+    // (a group's bond to its point is its bond to its ring atom; any other bond, a hapto one, as drawn)
+    const site = ringAtom.get(bid);
+    const p = index.get(site ? site.ring : b.a1), q = index.get(site ? site.sub : b.a2);
     if (p !== undefined && q !== undefined && p !== q) cuts.push([p, q]);
   }
   return { ex, cuts };

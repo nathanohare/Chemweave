@@ -404,8 +404,9 @@ export function peaks(text: string): Peak[] {
 const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
 // With no sign, a label only as J_LABEL reads one and only when its values end in Hz ("J 7.5 Hz",
 // "J1,2 3.6 Hz", "JHF 47.6 Hz"), as Check NMR Data reads it (J_READ); tried first, so a "=" further
-// on ("J 7.5 Hz, dr = 3") is never read as this J's.
-const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,|and|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?)*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
+// on ("J 7.5 Hz, dr = 3") is never read as this J's. A later value is no J of this one's when a J
+// ("2J 12 Hz, 3J 7 Hz") or MHz ("J 8.1 Hz, 400 MHz") follows it.
+const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,|and|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?(?!${SP}(?:J|[kMG][Hh][Zz])))*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */

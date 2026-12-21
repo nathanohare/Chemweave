@@ -18022,7 +18022,12 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const bonds = bondIds.map((id) => doc.bonds.get(id)!).filter((b) => frag.has(b.a1));
   // (a group on a variable attachment weighed on one of its ring's atoms: in the ring's piece, wherever it goes)
   const src = fragmentSource(doc, frag, bonds.map((b) => b.id));
-  if (src.ambiguous) { flash('The line breaks the ring a variable attachment is on, so which piece its group is in isn’t drawn. Use Expand Generic Structure to draw the group in place first.', 8000); return; }
+  if (src.refused) {
+    flash(src.refused === 'ring'
+      ? 'The line breaks the ring a variable attachment is on, so which piece its group is in isn’t drawn. Use Expand Generic Structure to draw the group in place first.'
+      : 'A group on a variable attachment has no hydrogen left on its ring to take the place of, so the pieces’ formulas can’t be calculated. Check the group and its ring.', 8000);
+    return;
+  }
   const { ex, cuts } = src;
   // (the drawing's own molfile, to see that it hasn't changed while the engine worked)
   const drawn = toMolfile(doc, frag).molblock;
