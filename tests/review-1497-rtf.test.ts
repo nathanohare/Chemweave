@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { newDocument, type DocObject, type DocText } from '../src/document/document';
 import { readRtf, writeRtf } from '../src/io/rtf';
+import { itemsToEmf } from '../src/render/emf';
 import * as rt from '../src/richtext';
 import type { ParaStyle, TableData, TextRun } from '../src/model';
 
@@ -166,8 +167,8 @@ describe('RTF cells placed by their edges', () => {
     expect(t.cols.length).toBeLessThanOrEqual(63);
     const all = texts(t).flat();
     for (let i = 0; i < 200; i++) { expect(all).toContain(`a${i}`); expect(all).toContain(`b${i}`); }
-    // (fewer rows are lined up by their edges)
-    expect(tablesOf(read(`{\\rtf1 ${jagged.split('\n').slice(0, 10).join('\n')}}`).doc)[0].cols).toHaveLength(20);
+    // (fewer rows are lined up by their edges, those within 6 points of one another as one: steps of 41 twips, 2.05 points, go 3, 3, 3 and 1 together, twice)
+    expect(tablesOf(read(`{\\rtf1 ${jagged.split('\n').slice(0, 10).join('\n')}}`).doc)[0].cols).toHaveLength(8);
     const bad = tablesOf(read(`{\\rtf1 ${row('\\cellx2000\\cellx500\\cellx500\\cellx-9', ['a', 'b', 'c', 'd', 'e'])}${row('\\cellx2000', ['f'])}}`).doc)[0];
     expect(texts(bad)[0]).toEqual(['a', 'b', 'c', 'd', 'e']);
     expect(texts(bad)[1][0]).toBe('f');
@@ -259,5 +260,212 @@ describe('RTF tables inside table cells', () => {
     const { doc, warnings } = read(`{\\rtf1\\trowd\\cellx2000\\cellx4000 ${inner}\\pard\\intbl\\itap1 tail\\cell z\\cell\\row}`);
     expect(texts(tablesOf(doc)[0])).toEqual([['12\t34\t\ntail', 'z']]);
     expect(warnings).toEqual([expect.stringMatching(/table inside a table cell/i)]);
+  });
+});
+
+describe('RTF tables: shared and nearly equal edges', () => {
+  it('reads thousands of rows with one definition of thousands of cells in little time', () => {
+    const def = Array.from({ length: 14000 }, (_, i) => `\\cellx${(i + 1) * 200}`).join('');
+    const src = `{\\rtf1 \\trowd${def}${'\\pard\\intbl a\\cell\\row'.repeat(14000)}}`;
+    const t0 = performance.now();
+    const t = tablesOf(read(src).doc)[0];
+    expect(t.rows).toHaveLength(14000);
+    expect(t.lines).toBe('none');
+    expect(performance.now() - t0).toBeLessThan(8000);
+  }, 60000);
+
+  it('takes edges of different rows a few points apart as one column\'s, at its rows\' usual place', () => {
+    const { doc } = read(`{\\rtf1 ${row('\\trleft-108\\cellx2000\\cellx4000', ['a', 'b'])}${row('\\trleft0\\cellx2060\\cellx4000', ['c', 'd'])}${row('\\trleft-108\\cellx2000\\cellx4000', ['e', 'f'])}}`);
+    const t = tablesOf(doc)[0];
+    expect(texts(t)).toEqual([['a', 'b'], ['c', 'd'], ['e', 'f']]);
+    // (twips to points: 2108 / 20 and 2000 / 20)
+    expect(t.cols).toEqual([105.4, 100]);
+  });
+
+  it('keeps a narrow column of its own, without widening the table', () => {
+    const { doc } = read(`{\\rtf1 ${row('\\cellx2000\\cellx2080\\cellx4000', ['a', '', 'b'])}${row('\\cellx2040\\cellx4000', ['c', 'd'])}}`);
+    const t = tablesOf(doc)[0];
+    expect(t.cols).toEqual([100, 4, 96]);
+    expect(texts(t)).toEqual([['a', '', 'b'], ['c', 'd', '']]);
+  });
+
+  it('lines up cells more coarsely past 63 columns, and says so where that is not enough', () => {
+    const many = Array.from({ length: 40 }, (_, i) => row(`\\cellx${1000 + i * 141}\\cellx${12000 + i * 141}`, [`a${i}`, `b${i}`])).join('');
+    const got = read(`{\\rtf1 ${many}}`);
+    const t = tablesOf(got.doc)[0];
+    expect(t.cols.length).toBeLessThanOrEqual(63);
+    expect(t.cols.reduce((a, b) => a + b, 0)).toBeGreaterThan(500);
+    expect(got.warnings).toEqual([]);
+    // rows of 60 cells, each row's edges between those of the one before: no 63 columns hold them
+    const dense = (k: number) => row(Array.from({ length: 60 }, (_, i) => `\\cellx${400 + i * 20 + k * 1300}`).join(''), Array.from({ length: 60 }, (_, i) => `r${k}c${i}`));
+    const bad = read(`{\\rtf1 ${dense(0)}${dense(1)}${dense(2)}}`);
+    expect(bad.warnings).toEqual([expect.stringMatching(/side by side from the left/)]);
+    expect(texts(tablesOf(bad.doc)[0])[2][59]).toBe('r2c59');
+  });
+});
+
+describe('RTF metafile pictures', () => {
+  const hexOf = (b: Uint8Array | number[]) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  const bytesOf = (src: string) => Uint8Array.from(atob(src.split(',')[1]), (c) => c.charCodeAt(0));
+  const pics = (d: DocText) => Object.values(d.objects).flatMap((o) => (o.kind === 'picture' ? [o] : []));
+  // the smallest metafile: META_HEADER ([MS-WMF] 2.3.2.2: type 1, 9 words, version 300h, 12 words in all, no objects, largest record 3), then META_EOF
+  const WMF = [1, 0, 9, 0, 0, 3, 12, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0];
+  const emf = () => itemsToEmf([], { x1: 0, y1: 0, x2: 72, y2: 36 });
+  const object = (pict: string) => `{\\object\\objemb{\\*\\objdata 0105}{\\result{\\pard\\plain ${pict}}}}`;
+
+  it('shows an embedded object\'s EMF picture at its size', () => {
+    const { doc, warnings } = read(`{\\rtf1 A${object(`{\\pict\\emfblip\\picw2540\\pich1270\\picwgoal1440\\pichgoal720 ${hexOf(emf())}}`)}B\\par}`);
+    expect(rt.plainText(doc.runs)).toBe('A￼B');
+    expect(pics(doc)[0]).toMatchObject({ w: 72, h: 36 });
+    expect(pics(doc)[0].src).toMatch(/^data:image\/x-emf/);
+    expect(warnings).toEqual([expect.stringMatching(/picture they showed/)]);
+  });
+
+  it('keeps a WMF picture as a file with its size in it, and saves it back the same', async () => {
+    // (sizes in hundredths of a millimeter: 2540 is an inch, RTF 1.9.1, Pictures)
+    const { doc, warnings } = read(`{\\rtf1 ${object(`{\\pict\\wmetafile8\\picw2540\\pich1270 ${hexOf(WMF)}}`)}\\par}`);
+    const [p] = pics(doc);
+    expect(p).toMatchObject({ w: 72, h: 36 });
+    const file = bytesOf(p.src);
+    expect([...file.subarray(0, 4)]).toEqual([0xd7, 0xcd, 0xc6, 0x9a]);
+    expect([...file.subarray(22)]).toEqual(WMF);
+    // (its checksum: every word of the header, that one too, comes to 0 together)
+    const v = new DataView(file.buffer);
+    let sum = 0;
+    for (let k = 0; k < 22; k += 2) sum ^= v.getUint16(k, true);
+    expect(sum).toBe(0);
+    expect(warnings.some((w) => /Windows Metafile/.test(w))).toBe(true);
+    const saved = await writeRtf(doc);
+    expect(latin(saved)).toContain('\\wmetafile8\\picw2540\\pich1270\\picwgoal1440\\pichgoal720');
+    expect(pics(readRtf(saved).doc)[0]).toMatchObject({ w: 72, h: 36, src: p.src });
+  });
+
+  it('leaves out a metafile that is not one, and keeps the ones after it', () => {
+    for (const kind of ['emfblip', 'wmetafile8']) {
+      const { doc, warnings } = read(`{\\rtf1 A{\\pict\\${kind}\\picw99999999\\pich-4 0100}B{\\pict\\emfblip\\picw2540\\pich1270 ${hexOf(emf())}}\\par}`);
+      expect(rt.plainText(doc.runs)).toBe('AB￼');
+      expect(warnings).toHaveLength(1);
+    }
+  });
+
+  it('says that an object came in as text where that is what it showed', () => {
+    const { warnings } = read('{\\rtf1 {\\object\\objemb{\\result x + 1}}\\par}');
+    expect(warnings).toEqual([expect.stringMatching(/came in as the text they showed/)]);
+  });
+});
+
+describe('RTF nested table rows', () => {
+  const nested = (props: string) => read(`{\\rtf1\\trowd\\cellx2000\\cellx4000 \\pard\\intbl\\itap2 1\\nestcell 2\\nestcell${props}3\\nestcell 4\\nestcell${props}\\pard\\intbl\\itap1 end\\cell z\\cell\\row}`).doc;
+  it('puts each row of a nested table on a line of its own, once', () => {
+    const want = [['1\t2\t\n3\t4\t\nend', 'z']];
+    const def = '\\trowd\\cellx500\\nestrow';
+    expect(texts(tablesOf(nested(`{\\*\\nesttableprops${def}}`))[0])).toEqual(want);
+    expect(texts(tablesOf(nested(`{\\*\\nesttableprops${def}}{\\nonesttables\\par}`))[0])).toEqual(want);
+    expect(texts(tablesOf(nested('{\\nonesttables\\par}'))[0])).toEqual(want);
+  });
+
+  it('keeps the outer row\'s definition where the nested one is not marked optional', () => {
+    const t = tablesOf(nested('{\\nesttableprops\\trowd\\trhdr\\cellx500\\nestrow}'))[0];
+    expect(t.cols).toEqual([100, 100]);
+    expect(t.head).toBe(0);
+    expect(texts(t)).toEqual([['1\t2\t\n3\t4\t\nend', 'z']]);
+  });
+});
+
+describe('RTF colors that can\'t be read', () => {
+  it('writes no shading and no color for one', async () => {
+    const t = grid([['a']]);
+    t.rows[0][0] = { runs: [{ text: 'a', color: 'nonsense', highlight: 'x' }], fill: 'nonsense' };
+    const src = await save(t);
+    expect(src).not.toMatch(/\\clcbpat|\\chcbpat|\\cf\d/);
+  });
+});
+
+describe('RTF Symbol text in fields and lists', () => {
+  const FONTS = '{\\fonttbl{\\f0\\froman\\fcharset0 Times New Roman;}{\\f3\\ftech\\fcharset2 Symbol;}}';
+  const xeOf = (inst: string) => read(`{\\rtf1\\deff0${FONTS}x{\\field{\\*\\fldinst ${inst}}{\\fldrslt}}\\par}`).doc.paras[0].xe;
+  it('keeps the letters of an index entry in the Symbol font or a SYMBOL field', () => {
+    expect(xeOf('XE "{\\f3 a}-pinene"')).toEqual([{ main: 'α-pinene' }]);
+    expect(xeOf('{\\f3 XE "b"}')).toEqual([{ main: 'β' }]);
+    expect(xeOf('XE "{\\field{\\*\\fldinst SYMBOL 97 \\\\f "Symbol" \\\\s 12}{\\fldrslt{\\f3 a}}}-pinene"')).toEqual([{ main: 'α-pinene' }]);
+  });
+
+  it('reads a list number\'s letters once, in its own font', () => {
+    const { doc } = read(`{\\rtf1\\deff0${FONTS}\\pard\\ls9{\\f3{\\listtext\\pard\\plain\\f0 a)\\tab}b}\\par}`);
+    expect(rt.plainText(doc.runs)).toBe('a)\tβ');
+  });
+
+  it('takes no size of a SYMBOL field past Word\'s largest', () => {
+    expect(read(`{\\rtf1\\deff0${FONTS}{\\field{\\*\\fldinst SYMBOL 98 \\\\f "Symbol" \\\\s 9999}{\\fldrslt}}\\par}`).doc.runs[0].size).toBe(1638);
+  });
+});
+
+describe('RTF tables next to each other, and page breaks before tables', () => {
+  const T = (s: string): DocObject => ({ kind: 'table', table: grid([[s, 'x']]) });
+  const two = (more: ParaStyle = {}): DocText => make([{ text: '￼', obj: 1 }, { text: '\n' }, { text: '￼', obj: 2 }, { text: '\nEnd' }], [{}, more, {}], { 1: T('a'), 2: T('b') });
+  const shape = (d: DocText) => ({ text: rt.plainText(d.runs), tables: tablesOf(d).map((t) => texts(t)) });
+
+  it('keeps two tables next to each other two tables, the same after each save', async () => {
+    let d = two();
+    for (let k = 0; k < 3; k++) {
+      d = readRtf(await writeRtf(d)).doc;
+      expect(shape(d)).toEqual({ text: '￼\n￼\nEnd', tables: [[['a', 'x']], [['b', 'x']]] });
+    }
+  });
+
+  it('keeps two tables next to each other in a header', async () => {
+    let d: DocText = make([{ text: 'Body' }], [{}], { 1: T('a'), 2: T('b') });
+    d = { ...d, hf: { ...d.hf, bodies: { header: { runs: [{ text: '￼', obj: 1 }, { text: '\n' }, { text: '￼', obj: 2 }] } } } };
+    for (let k = 0; k < 3; k++) {
+      d = readRtf(await writeRtf(d)).doc;
+      expect(rt.plainText(d.hf.bodies!.header!.runs).trimEnd()).toBe('￼\n￼');
+      expect(tablesOf(d)).toHaveLength(2);
+    }
+  });
+
+  it('takes off only the small paragraph between two tables, not one of the text\'s own or a small one elsewhere', () => {
+    const one = row('\\cellx1000', ['a']), small = '\\pard\\sl-20\\slmult0\\fs2\\par ';
+    expect(rt.plainText(read(`{\\rtf1 ${one}${small}${one}\\pard\\fs24 e\\par}`).doc.runs)).toBe('￼\n￼\ne');
+    expect(rt.plainText(read(`{\\rtf1 ${one}\\pard\\par ${one}\\pard e\\par}`).doc.runs)).toBe('￼\n\n￼\ne');
+    expect(rt.plainText(read(`{\\rtf1 ${one}${small}\\pard\\fs24 e\\par}`).doc.runs)).toBe('￼\n\ne');
+    expect(rt.plainText(read(`{\\rtf1 ${one}${small}\\sect\\sectd ${one}\\pard e\\par}`).doc.runs).split('￼')).toHaveLength(3);
+  });
+
+  it('keeps a page break before a table', async () => {
+    let d: DocText = make([{ text: 'Up\n' }, { text: '￼', obj: 1 }, { text: '\nEnd' }], [{}, { pageBreak: true }, {}], { 1: T('a') });
+    for (let k = 0; k < 2; k++) {
+      const out = await writeRtf(d);
+      expect(latin(out)).toMatch(/\\intbl[^ ]*\\pagebb /);
+      d = readRtf(out).doc;
+      expect(d.paras.map((p) => !!p.pageBreak)).toEqual([false, true, false]);
+      expect(tablesOf(d)[0].rows[0][0].paras?.some((p) => p.pageBreak)).toBeFalsy();
+    }
+    const got = readRtf(await writeRtf(two({ pageBreak: true }))).doc;
+    expect(shape(got).tables).toHaveLength(2);
+    expect(got.paras[1].pageBreak).toBe(true);
+  });
+});
+
+describe('RTF note paragraphs', () => {
+  const noteOf = (d: DocText) => Object.values(d.objects).find((o) => o.kind === 'note') as Extract<DocObject, { kind: 'note' }>;
+  it('keeps a note\'s own indents, spacing, alignment, tabs and lists', async () => {
+    const paras: ParaStyle[] = [{ align: 'center', spaceAfter: 6 }, { indent: 18, firstLine: -9, tabs: [{ pos: 90, kind: 'left' }] }, { soft: true, indent: 18, firstLine: -9, tabs: [{ pos: 90, kind: 'left' }] }, { list: 'bullet', level: 0 }];
+    let d = make([{ text: 'See' }, { text: '￼', obj: 1 }], [{ align: 'right' }], { 1: { kind: 'note', runs: [{ text: 'One\nTwo\nmore\nItem' }], paras } });
+    for (let k = 0; k < 2; k++) {
+      d = readRtf(await writeRtf(d)).doc;
+      const n = noteOf(d);
+      expect(rt.plainText(n.runs)).toBe('One\nTwo\nmore\nItem');
+      expect(n.paras![0]).toMatchObject({ align: 'center', spaceAfter: 6 });
+      expect(n.paras![1]).toMatchObject({ indent: 18, firstLine: -9, tabs: [{ pos: 90, kind: 'left' }] });
+      expect(n.paras!.map((p) => !!p.soft)).toEqual([false, false, true, false]);
+      expect(n.paras![3].list).toBe('bullet');
+      expect(d.paras[0].align).toBe('right');
+    }
+  });
+
+  it('gives each of a note\'s paragraphs its own settings where blank ones start it', () => {
+    const n = noteOf(read('{\\rtf1 T{\\footnote \\pard\\qr\\par\\pard\\qc a\\par\\pard\\li360 b}\\par}').doc);
+    expect(rt.plainText(n.runs)).toBe('a\nb');
+    expect(n.paras).toEqual([{ align: 'center' }, { indent: 18 }]);
   });
 });

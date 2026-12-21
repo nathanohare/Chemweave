@@ -80,6 +80,14 @@ export class DocBuilder {
     this.open = false;
   }
 
+  /** Take off the last paragraph, an empty one just ended (it only kept two tables apart). */
+  dropPara(): void {
+    if (this.open || this.runs[this.runs.length - 1]?.text !== '\n') return;
+    this.runs.pop();
+    this.paras.pop();
+    this.length--;
+  }
+
   /** Bookmarks on a paragraph already ended (the first line of a paragraph read as lines: a mark that starts in a later line is the paragraph's, not that line's). */
   addMarks(at: number, marks: string[]): void {
     const p = this.paras[at];
