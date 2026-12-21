@@ -144,8 +144,8 @@ export class SlideList {
   private openedFor: { deck: Deck | null; slide: object | null } = { deck: null, slide: null };
   private grid: boolean;
   thumbW: number;
-  /** Canvas slides (by id) whose keyframes are folded away in the list. */
-  private keysFolded = new Set<number>();
+  /** Each presentation's canvas slides (by id, which every presentation counts from 1) whose keyframes are folded away in the list. */
+  private keysFolded = new WeakMap<Deck, Set<number>>();
   /** Each canvas slide's keyframe pictures (by slide index), when open. */
   private keyLists = new Map<number, HTMLDivElement>();
 
@@ -356,7 +356,7 @@ export class SlideList {
     canvas.style.height = `${h}px`;
     item.append(num, canvas);
     if (s.canvas && this.hooks.keyframe && !this.grid) {
-      const open = !this.keysFolded.has(s.id);
+      const open = !this.keysFolded.get(deck)?.has(s.id);
       const fold = document.createElement('button');
       fold.type = 'button';
       fold.className = 'sl-keys-fold';
@@ -365,7 +365,9 @@ export class SlideList {
       fold.setAttribute('aria-expanded', String(open));
       fold.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (open) this.keysFolded.add(s.id); else this.keysFolded.delete(s.id);
+        const folded = this.keysFolded.get(deck) ?? new Set<number>();
+        if (open) folded.add(s.id); else folded.delete(s.id);
+        this.keysFolded.set(deck, folded);
         this.rebuild();
       });
       item.classList.add('is-canvas');
@@ -398,7 +400,7 @@ export class SlideList {
   /** A canvas slide's keyframe pictures under its entry (none when folded, or not a canvas slide). */
   private keyList(deck: Deck, i: number): HTMLDivElement | null {
     const s = deck.slides[i], kf = this.hooks.keyframe;
-    if (!s.canvas || !kf || this.grid || this.keysFolded.has(s.id)) return null;
+    if (!s.canvas || !kf || this.grid || this.keysFolded.get(deck)?.has(s.id)) return null;
     const list = document.createElement('div');
     list.className = 'sl-keys';
     list.setAttribute('role', 'group');

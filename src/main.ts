@@ -7219,6 +7219,7 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
   askName: () => askReviewName(() => storeSettings()),
   flash,
   focus: () => $('#overlay').focus(),
+  closeMaster: () => closeMasterView(),
   // the Comments pane is in the side panel: a new comment's card needs it unfolded
   reveal: () => { if (sideIsFolded()) command('fold-side'); },
 });
@@ -9386,6 +9387,8 @@ const refsBox = new RefsBox({
   addWithZotero: () => void zoteroSlides('addEditCitation'),
   look: () => void slideReferences(),
 });
+// (Undo, Redo or going to another slide with the box open: its check marks follow)
+deckWatchers.push(() => refsBox.refresh());
 
 /** A box on the slide (slide points) in window pixels, for a popup beside it. */
 function slideBoxOnScreen(b: Rect): { left: number; top: number; bottom: number; width: number } {
@@ -13952,6 +13955,7 @@ const slideCompare = new SlideComparePane({
   deck: () => (ws.active.mode === 'slides' ? deckNow() : null),
   flash: (m, ms) => flash(m, ms),
   changed: () => { const d = deckNow(); if (d) deckChanged(d); },
+  closeMaster: () => closeMasterView(),
 });
 deckWatchers.push((d) => slideCompare.deckChanged(d));
 

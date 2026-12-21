@@ -9236,11 +9236,11 @@ export class Editor {
   }
 
   /** The text box settings of the first picked text box (or the one being typed in). */
-  textBoxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null {
+  textBoxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; gap?: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null {
     const id = this.captionEd ? this.captionEdId : [...this.sel.captions][0];
     const c = id !== null && id !== undefined ? this.doc.captions.get(id) : undefined;
     if (!c) return null;
-    return { dir: c.dir ?? 'horz', cols: c.cols ?? 1, fit: c.fit ?? 'grow', ph: !!c.ph };
+    return { dir: c.dir ?? 'horz', cols: c.cols ?? 1, ...(c.colGap !== undefined ? { gap: c.colGap } : {}), fit: c.fit ?? 'grow', ph: !!c.ph };
   }
 
   /** How the text the ribbon's Font and Paragraph buttons would change looks now (for showing which are on). */

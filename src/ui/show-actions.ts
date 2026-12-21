@@ -102,7 +102,7 @@ export class ShowActions {
           const to = zoom.to ? slideOfLink(zoom.to) : null;
           const until = to !== null ? d.slides.findIndex((s) => s.id === to) : i;
           this.returns.push({ slide: cur, rect: zoom.rect, from: i, until: until >= i ? until : i });
-        }
+        } else this.leaveReturns(i);
         this.player.zoom(i, zoom.rect);
         this.hooks.zoomed?.(i, zoom.rect, false);
       } else this.goTo(i);
@@ -138,8 +138,13 @@ export class ShowActions {
    * slides it zoomed into: the next click then goes on from where the link led, not back out.
    */
   private goTo(i: number): void {
-    this.returns = this.returns.filter((r) => i >= r.from && i <= r.until);
+    this.leaveReturns(i);
     this.hooks.go(i);
+  }
+
+  /** Forget the zooms to come back from whose slides don't include slide i (a link or a zoom that stays there goes to it). */
+  private leaveReturns(i: number): void {
+    this.returns = this.returns.filter((r) => i >= r.from && i <= r.until);
   }
 
   /** Whether the next click comes back out of a zoom (the zoom's last slide has all played). */
