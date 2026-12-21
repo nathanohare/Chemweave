@@ -62,6 +62,8 @@ export interface MolExport {
 }
 
 export interface MolfileOptions {
+  /** Only work out the η-bonded ligands' bonds and anions, hand them over and stop there: nothing is written (hapticReading). */
+  onHaptic?: (r: HapticReading) => void;
   /** Write the atoms in the order given, hydrogen atoms where they are (not moved last), so an SD record's atom numbers stay valid. */
   keepOrder?: boolean;
   /** Each structure's chiral flag, worked out once for a file of many records (chiral-flag.ts flagOwners; review F1c-R12). */
@@ -756,6 +758,28 @@ function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infin
   return g.bonds.map((gb) => gb.order === 2 && ends(gb.a) && ends(gb.b) && !inRing(gb) && !twin(gb.a, gb.b) && !twin(gb.b, gb.a));
 }
 
+/** An η-bonded ligand's bonds as toMolfile writes them out, by bond, and the carbon (or other atom) it writes as the anion. */
+export interface HapticReading { kekule: ReadonlyMap<number, number>; charged: ReadonlyMap<number, number> }
+const hapticReadings = new WeakMap<Doc, { version: number; restores: number; of: Map<number, HapticReading> }>();
+
+/**
+ * How toMolfile reads the odd π-systems bonded to a metal through their middles in an atom's
+ * structure (an η⁵-Cp, an η³-allyl), however their bonds are drawn, for a warning or tooltip about
+ * one of their atoms. Null for an atom in none.
+ */
+export function hapticReading(doc: Doc, id: number): HapticReading | null {
+  if (!doc.centresOf.get(id)?.length) return null;
+  let kept = hapticReadings.get(doc);
+  if (!kept || kept.version !== doc.version || kept.restores !== doc.restores) hapticReadings.set(doc, kept = { version: doc.version, restores: doc.restores, of: new Map() });
+  const known = kept.of.get(id);
+  if (known) return known;
+  let read: HapticReading | null = null;
+  const ids = doc.fragmentOf(id);
+  toMolfile(doc, ids, '', { onHaptic: (r) => { read = r; } });
+  if (read) for (const x of ids) kept.of.set(x, read);
+  return read;
+}
+
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
   const ids = [...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
@@ -1042,6 +1066,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const hapticWritten = new Set(kekule.keys());
   // (their orders as written, for a label on one of their atoms: shownValence)
   const hapticKekule = new Map(kekule);
+  if (opts.onHaptic) {
+    opts.onHaptic({ kekule: hapticKekule, charged });
+    return { molblock: '', map: [], unknownLabels: [], inLabel: [], generic: [], sgroups: [] };
+  }
   // 1½ bonds where no aromatic ring can be (in no ring, or a ring with no Kekulé structure, such
   // as a pyranose from an old file) are single bonds, as ChemDraw draws them
   const bonds15: number[] = [];

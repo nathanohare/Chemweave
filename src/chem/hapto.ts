@@ -8,6 +8,16 @@ import { isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment } from '../geom';
 import { ringsThroughBond } from './aromatic';
 
+/**
+ * Whether these atoms, bonded to a metal through their middle, are an allene drawn as such, C=C=C
+ * (its middle carbon has both double bonds): a neutral ligand, not an allyl anion, as the molfile
+ * writer leaves it.
+ */
+export function hapticAllene(doc: Doc, ids: readonly number[]): boolean {
+  if (ids.length !== 3 || ids.some((id) => doc.atoms.get(id)?.z !== 6)) return false;
+  return ids.some((mid) => ids.every((id) => id === mid || doc.bondBetween(mid, id)?.order === 2));
+}
+
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 
 /** ηⁿ, as written before a ligand's name or formula. */

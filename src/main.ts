@@ -5210,7 +5210,8 @@ async function numberCompounds(): Promise<void> {
  * the structure already has).
  */
 async function addTiedText(role: 'label' | 'caption'): Promise<void> {
-  const chosen = chosenStructures();
+  // (a salt's grouped ions are one compound: one label, whichever of its ions were picked)
+  const chosen = oneBySalt(chosenStructures(), (id) => saltFragment(doc, id));
   if (!chosen.length) { flash(WHY.structure); return; }
   const m = editor.measure();
   // copies already labelled keep their ID
@@ -5522,7 +5523,8 @@ async function expandLabel(full = false): Promise<void> {
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length) flash(`Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}`, 6000);
+  if (failed.length && !chem.ready) flash(engineDownText(''), 6000);
+  else if (failed.length) flash(`Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}`, 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
 }
 

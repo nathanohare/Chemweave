@@ -4,16 +4,16 @@
 // formats the same words SI Assistant does, so the two programs print a project alike.
 
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from '../text/formula-marks';
+import { formulaGroupNames } from '../chem/r-numbers';
 import { GuardedRegExp, guarded, notAfter, reflag } from '../regex-behind';
 
 // Element symbols: IUPAC Periodic Table of the Elements, plus D and T. Kept in step with
-// src/text/chemtext.ts (Pr and Ac are also propyl and acetyl, so they are in GROUPS).
+// src/text/chemtext.ts (Pr and Ac are also propyl and acetyl, read the same either way).
 const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
   + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
   + 'Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr D T').split(' ');
-const GROUPS = ['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', 'Boc',
-  'Cbz', 'Fmoc', 'Piv', 'Tol', 'Mes', 'TMS', 'TES'];
+const GROUPS = formulaGroupNames(ELEMENTS);
 // Ligands written in lower case: part of a formula inside brackets (Pd2(dba)3); "pin" also after B (B2pin2).
 const LIGANDS = ['dba', 'cod', 'nbd', 'bpy', 'bipy', 'dtbbpy', 'dtbpy', 'ppy', 'phen', 'py', 'acac',
   'pin', 'cat', 'dppf', 'dppe', 'dppp', 'dppb', 'tmeda'];
@@ -35,7 +35,7 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 const FORMULA_EXCEPTIONS = 'S[NE][12]|TS\\d+|IC\\d+|CC\\d+|[IL]D\\d+|PS[12]|OD\\d+|SI\\d+|NIH3T3|'
   + 'COVID\\d*|HCT\\d+|HT\\d+|PC\\d+|PI3K\\w*|CDK\\d+|CDC\\d+|CYP\\w+|CB\\d+|'
   + 'P2[XY]\\d+|INT\\d+|HSP\\d+|NS\\d+|HIV\\d*|NK\\d+|SH[23]|PDK\\d+|CK\\d+|TBK\\d+|'
-  + 'U2OS|UV\\d*|Ho2C';
+  + 'U2OS|UV\\d*|Ho2C|AdV\\d+|MEMO1|NsP\\d+';
 // Molecules of one element: also atom labels (H2 in "1H, H2"), so they need the words around them.
 const ALWAYS_MOLECULES = ['Cl2', 'Br2', 'I2', 'O3'];
 const CONTEXT_MOLECULES = ['H2', 'D2', 'N2', 'O2', 'F2'];

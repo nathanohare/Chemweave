@@ -5,7 +5,13 @@
 import { elementNumber } from './elements';
 
 /** How many groups an atom written before R groups carries besides its bond to the structure (N and P may carry three: an amine or phosphine on a metal, or an onium ion). */
-const R_ROOM: Record<string, number> = { C: 3, Si: 3, Ge: 3, Sn: 3, N: 3, P: 3, As: 3, B: 2, Al: 2, Ga: 2, O: 1, S: 1, Se: 1 };
+const R_ROOM: Record<string, number> = { C: 3, Si: 3, Ge: 3, Sn: 3, N: 3, P: 3, As: 3, B: 2, Al: 2, Ga: 2, O: 1, S: 1, Se: 1, Te: 1 };
+
+/** The groups an atom that isn't an onium's N, P or As takes once the ion's charge gives it one more: an oxonium's or sulfonium's three (OR3+, SR3+), a borate's or aluminate's four (BR4−, AlR4−) (IUPAC Gold Book, "onium ions"; Clayden, Organic Chemistry, 2nd ed., ch. 4, for BH4− and its like). */
+const ION_ROOM: Record<string, { sign: 1 | -1; room: number }> = {
+  O: { sign: 1, room: 3 }, S: { sign: 1, room: 3 }, Se: { sign: 1, room: 3 }, Te: { sign: 1, room: 3 },
+  B: { sign: -1, room: 4 }, Al: { sign: -1, room: 4 }, Ga: { sign: -1, room: 4 },
+};
 
 /** Text ending in a carbonyl, thiocarbonyl or sulfonyl written as a formula: CO, CS, C(O), C(=O), SO2, SO₂, S(O)2. */
 const AFTER_ACYL = /(?:C[OS]|C\(=?[OS]\)|S(?:O[2₂]|\(=?O\)[2₂]))$/;
@@ -16,6 +22,41 @@ const NAMED = ['Piv', 'Pv', 'Boc', 'Cbz', 'Fmoc', 'Troc', 'Alloc', 'Allyl', 'Tos
 const GROUPS = new Set(['Ar', 'Het', 'Ph', 'Me', 'Et', 'Pr', 'iPr', 'nPr', 'Bu', 'nBu', 'iBu', 'sBu', 'tBu', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', ...NAMED]);
 // (each of NAMED, a name before any shorter one it starts with: Trt before Tr, Allyl before Al)
 const GROUP_OR_ATOM = /TBDMS|TBDPS|Alloc|Allyl|Fmoc|MTPA|TIPS|Troc|Boc|Cbz|Tos|TMS|TES|TBS|PMB|MPM|MOM|MEM|SEM|THP|Trt|Mes|Tol|PMP|Piv|Pv|Ns|Np|Tr|Ad|Het|[nist]?(?:Pr|Bu)|[A-Z][a-z]?/g;
+
+/** The groups written as letters in a formula, for every reader of formulas in text (the digits lowered in captions and the SI, Raise Charge Digits), so one list serves them all. */
+export const FORMULA_GROUP_NAMES: readonly string[] = [...GROUPS, 'Cp'];
+
+/**
+ * Those of the names a formula pattern needs beside its element symbols: not one that is a symbol too
+ * (Pr, Ac, Ar), nor one readable as a run of other units (TBS is T, B and S; TIPS is T, I, P and S), as
+ * a long word could then take the matcher a long time, nor an alkyl group with an i, n, s or t in front, which the patterns read themselves.
+ */
+export function formulaGroupNames(elements: readonly string[]): string[] {
+  const units = new Set(elements);
+  const out: string[] = [];
+  for (const name of [...FORMULA_GROUP_NAMES].sort((a, b) => a.length - b.length)) {
+    if (units.has(name) || /^[nist](?:Pr|Bu)$/.test(name)) continue;
+    const ends = new Set([0]);
+    for (let i = 0; i < name.length; i++) if (ends.has(i)) for (let j = i + 1; j <= name.length; j++) if (units.has(name.slice(i, j))) ends.add(j);
+    if (!ends.has(name.length)) { units.add(name); out.push(name); }
+  }
+  return out;
+}
+
+const LONGEST_FIRST = [...FORMULA_GROUP_NAMES].sort((a, b) => b.length - a.length);
+
+/** The groups and element symbols of a formula, in order (a group before an element it starts with: Trt, not T), or null when it has anything but those, digits and brackets. */
+export function formulaSymbols(text: string): string[] | null {
+  const out: string[] = [];
+  for (let i = 0; i < text.length;) {
+    if (/[0-9()[\]]/.test(text[i])) { i++; continue; }
+    const s = LONGEST_FIRST.find((n) => text.startsWith(n, i)) ?? /^[A-Z][a-z]?/.exec(text.slice(i, i + 2))?.[0];
+    if (!s) return null;
+    out.push(s);
+    i += s.length;
+  }
+  return out;
+}
 
 export const rNumberPrefs = {
   /** Raise R numbers in atom labels and in text in formula style. */
@@ -75,8 +116,14 @@ export function rNumberDigits(text: string): number[] {
       const full = heavy === 'N' || heavy === 'P' || heavy === 'As';
       // (an onium, PhNHR2+ or PhPR3+, has the fourth bond the group took: R2 and R3 count again;
       // not a + joining another formula, PhNHR2+HCl; a salt's anion after it, PhPR3+Br-, is still one)
-      const onium = full && /^[+⁺](?:$|[^A-Za-z(]|[A-Z][a-z]?[-−⁻])/.test(text.slice(at + 1 + m[1].length));
-      const free = room - hs - groupsAfter - (full && before.every((a) => a === 'H') ? lead : 0) + (onium ? 1 : 0);
+      const rest = text.slice(at + 1 + m[1].length);
+      const positive = /^[+⁺](?:$|[^A-Za-z(]|[A-Z][a-z]?[-−⁻])/.test(rest);
+      const alone = before.every((a) => a === 'H');
+      // (an oxonium or sulfonium, OR3+ and PhSR2+, and a borate or aluminate, BR4− and HAlR3−, count
+      // every group on the atom; not a hyphen joining the next word, BR4-mediated)
+      const ion = alone && heavy !== undefined ? ION_ROOM[heavy] : undefined;
+      const charged = !!ion && (ion.sign > 0 ? positive : /^[-−⁻](?:$|[^A-Za-z0-9])/.test(rest));
+      const free = charged ? ion!.room - hs - groupsAfter - lead : room - hs - groupsAfter - (full && alone ? lead : 0) + (full && positive ? 1 : 0);
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;

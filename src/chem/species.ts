@@ -11,7 +11,7 @@ import { figureHeld } from '../editor/frames';
 import { atomCharge } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, maxValence, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -262,7 +262,7 @@ function readFormula(body: string, written: number): Species | null {
       g = chargedNitro(g);
       if (!g) return null;
     }
-  } else if (openValence(g)) {
+  } else if (openValence(g) || metalPair(g)) {
     // hydrogens written atom by atom leave the multiple bonds to be worked out (CH2CH2, HCCH)
     g = unsaturated(g);
     if (!g) return null;
@@ -299,6 +299,21 @@ function stillOverValent(g: MiniGraph, given: MiniGraph, over: readonly { atom: 
 /** A copy of a graph to change (the label reader keeps the ones it makes). */
 const copyGraph = (g: MiniGraph): MiniGraph => ({ atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) });
 
+/**
+ * How many bonds an aluminum or lead atom with its hydrogens written and a neighbor still has free,
+ * though the valence rule gives neither any hydrogens: a plumbylene's lead can pair with another
+ * (H2PbPbH2, diplumbene), as tin and silicon do.
+ */
+function metalFree(g: MiniGraph, i: number): number {
+  const a = g.atoms[i];
+  if (a.dummy || a.hCount === undefined || (a.z !== 13 && a.z !== 82)) return 0;
+  const used = g.bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
+  return used ? Math.max(0, (maxValence(a.z, a.charge) ?? 0) - used - a.hCount) : 0;
+}
+
+/** Whether two bonded aluminum or lead atoms both have a bond free (metalFree). */
+const metalPair = (g: MiniGraph): boolean => g.bonds.some((b) => b.order === 1 && metalFree(g, b.a) > 0 && metalFree(g, b.b) > 0);
+
 /** How many bonds each atom has free, counting the hydrogens written on it (0 for ones without). */
 function freeValence(g: MiniGraph): number[] {
   const bonds = kekulize(g);
@@ -315,7 +330,7 @@ function freeValence(g: MiniGraph): number[] {
  */
 function unsaturated(g0: MiniGraph): MiniGraph | null {
   const g = copyGraph(g0);
-  const free = freeValence(g);
+  const free = freeValence(g).map((n, i) => n || metalFree(g, i));
   for (let pass = 0; pass < 2; pass++) {
     for (const b of g.bonds) {
       if (b.order === 1.5 || b.order >= 3) continue;
@@ -326,7 +341,8 @@ function unsaturated(g0: MiniGraph): MiniGraph | null {
       free[b.b] -= n;
     }
   }
-  return free.some((f) => f > 0) ? null : g;
+  // (lead or aluminum with one left over is left as written, PbH2: neither has a valence it must fill)
+  return free.some((f, i) => f > 0 && hasImplicitH(g.atoms[i].z)) ? null : g;
 }
 
 /** A neutral N with one O double-bonded and one O on its own (N(=O)O, too many bonds) as the nitro group N⁺(=O)O⁻. */

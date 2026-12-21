@@ -343,8 +343,11 @@ export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb =
   let edges = 0;
   for (const x of hv) for (const n of heavy(mol, x, nb, -1)) if (inside.has(n.atom) && x < n.atom) { if (n.order !== 1 && n.order !== 2 && n.order !== 3) return undefined; edges++; }
   if (edges !== hv.length - 1) return undefined;
+  // (a deuterium or tritium is an atom of its own, [2H], and no longer one of the count: ND3+ is
+  // [N+]([2H])([2H])[2H]; OpenSMILES specification, Isotopes)
+  const heavyH = (x: number) => nb[x].filter((n) => { const h = mol.atoms[n.atom]; return h.z === 1 && (h.mass === 2 || h.mass === 3); }).map((n) => `[${mol.atoms[n.atom].mass}H]`);
   const one = (x: number) => {
-    const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb), el = elementSymbol(mol.atoms[x].z);
+    const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb) - heavyH(x).length, el = elementSymbol(mol.atoms[x].z);
     if (!/^[A-Z][a-z]?$/.test(el)) return null;
     const m = mol.atoms[x].mass;
     return '[' + (m !== undefined && Number.isInteger(m) && m > 0 ? String(m) : '') + el + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
@@ -352,7 +355,7 @@ export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb =
   const walk = (x: number, prev: number): string | null => {
     const me = one(x);
     if (me === null) return null;
-    const kids: string[] = [];
+    const kids: string[] = heavyH(x);
     for (const n of heavy(mol, x, nb, prev)) {
       if (!inside.has(n.atom)) continue;
       const k = walk(n.atom, x);

@@ -679,10 +679,11 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     // (a lone pair given, drawn as the dative arrow from the donor it is, so the drawn N or O keeps
     // the hydrogens the label gave it: a plain line from a drawn N to a metal is the N's own bond)
     if (gives) {
-      // (the label's characters are gone with it: no attach character on the new bond)
-      const { beginAttach: _b, endAttach: _e, ...plain } = rest;
-      void _b; void _e;
-      doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...plain, display: 'dative' });
+      // (the label's attach character goes with its characters; the neighbor's own label's stays, at
+      // the arrow's end)
+      const { beginAttach, endAttach, ...plain } = rest;
+      const theirs = a1 === a.id ? endAttach : beginAttach;
+      doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...plain, display: 'dative', ...(theirs !== undefined ? { endAttach: theirs } : {}) });
     }
     else {
       // (the label's attach character goes with its characters; the other end's, the neighbor's own label's, stays)

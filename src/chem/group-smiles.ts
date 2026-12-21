@@ -1,7 +1,7 @@
 // A drawn group written as SMILES, starting at the atom where it joins the rest of the
 // structure, for nicknames of the person's own and contracted labels.
 
-import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { joinValence, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
@@ -42,9 +42,13 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
     if (a.label) {
       // a label inside the group: its own atoms, joined where the label's first atom is
       if (!plain) for (const bid of headDonations(doc, a)) donors.set(bid, id);
+      // (a ring carbon that brings the ring its charge, cyclopentadienide's CH or CMe, has no double
+      // bond in the ring, as the plain one below)
+      const ringQ = ringCarbonCharge(a);
+      const ionCharge = Math.abs(ringQ) === 1 && doc.inOddAromaticRing(id) ? ringQ : 0;
       const inner = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)
         .filter((b) => !outsideValence(b) && donors.get(b.id) !== id && (id === start || ids.has(b.a1 === id ? b.a2 : b.a1)))
-        .map(orderOf));
+        .map(orderOf), 6, ionCharge);
       // (a contracted label by its own group, whatever nicknames this session has)
       // (less a bond at a later atom of it, which is that atom's, as the molfile writer reads it)
       const read = a.group ? inner : inner - laterJoinValence(doc, id, a.label, inner, (b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1));
@@ -75,6 +79,9 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
         }
       }
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
+      if (ionCharge && g.atoms[base].hCount === undefined) {
+        g.atoms[base].hCount = implicitHydrogens(6, inner + lg.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? b.order : 0), 0), ionCharge);
+      }
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
       // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)
       // go where Expand Label puts them: the charge on its first atom, or a negative one on the
