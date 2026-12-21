@@ -109,7 +109,8 @@ describe('a right-to-left paragraph laid out', () => {
 
   it('turns brackets and spaces among right-to-left text round with it, and ends with a full stop on the left (review)', () => {
     const l = lay('שלום (2020) עולם', true);
-    expect(seen(l)).toEqual(['עולם', ') ', '2020', ' (', 'שלום']);
+    // (the pair of brackets takes the paragraph's direction, rule N0, so each goes with the Hebrew beside it)
+    expect(seen(l)).toEqual([') עולם', '2020', 'שלום (']);
     // (the bracket pieces are drawn right to left: their brackets turned, as a canvas does)
     expect(l.lines[0].pieces.filter((g) => /[()]/.test(g.text)).every((g) => g.rtl)).toBe(true);
     expect(seen(lay('Hello world.', true))).toEqual(['.', 'Hello world']);

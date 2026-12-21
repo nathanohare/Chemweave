@@ -40,6 +40,8 @@ export interface EnergyPoint {
   drawn?: Contents;
   /** How its file's geometry is drawn, when set for it on its own (Structure ▸ Geometry View…). */
   view?: GeomView;
+  /** The level of theory of the file its energy was read from (for the caption an import fills in, and the note when files differ). */
+  theory?: string;
 }
 
 /** The 3-D looks a geometry can have: balls and sticks, sticks, space-filling, or thin lines. */
@@ -134,6 +136,8 @@ export interface EnergyData {
   overallX?: number;
   /** The level of theory, written at the top left (B3LYP-D3(BJ)/def2-TZVP, SMD(THF)). */
   theory?: string;
+  /** `theory` is what an import of Gaussian or ORCA files filled in, not typed by hand: a later import may replace it. */
+  theoryAuto?: boolean;
   /** Draw each species' geometry (read from its file) beside its level: as balls and sticks (true or '3d') or as a 2-D structure. */
   structures?: boolean | '2d' | '3d';
   /** The 3-D look of the geometries (balls and sticks when not set); a species' own view can change it. */

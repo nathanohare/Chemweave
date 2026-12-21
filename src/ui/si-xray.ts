@@ -10,6 +10,7 @@ import type { CrystalSpec } from '../design/xray';
 import { SiRichBox } from './si-rich';
 import { addInfo } from './info-tip';
 import { marksHtml, marksPlain } from '../chem/crystal';
+import { svgDataUrl } from '../io/xml';
 
 export interface SiXrayHost {
   project: SiProject;
@@ -140,7 +141,7 @@ export class SiXrayPage {
     this.drawn = got;
     const img = el('img');
     img.alt = `Crystal structure ${this.s.name}`;
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(crystalSvg(got.spec, got.w, got.h));
+    img.src = svgDataUrl(crystalSvg(got.spec, got.w, got.h));
     img.style.width = `${got.w * (96 / 72)}px`;
     pic.append(img);
     // (a structure cut short says so under it, as the Crystal Structure window does)
@@ -353,7 +354,7 @@ async function svgCanvas(svg: string, w: number, h: number, dpi: number): Promis
   c.width = Math.max(1, Math.round(w * k));
   c.height = Math.max(1, Math.round(h * k));
   const img = new Image();
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  img.src = svgDataUrl(svg);
   await img.decode();
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#fff';

@@ -342,8 +342,8 @@ export function valuesFileLeavesOut(book: Workbook, ext: string): string {
 const FORMAT_NAMES: Record<ChemFormat, string> = { mol: 'molfile', sdf: 'SD file', rxn: 'RXN file', mrv: 'Marvin document', ket: 'Ketcher file', cml: 'CML file', cdjson: 'ChemDoodle JSON file' };
 
 /**
- * A drawing in another program's chemistry format. These keep structures (and, except molfiles
- * and SD files, straight arrows, + signs and text): what they can't hold is said, not stopped.
+ * A drawing in another program's chemistry format. These keep structures (and some of them
+ * arrows, + signs and text: exchangeKeeps): what they can't hold is said, not stopped.
  */
 /** A copy of a drawing to write a file from: nothing done in the app while the file is written changes it. */
 function frozenCopy(d: Doc): Doc {
@@ -359,11 +359,21 @@ function frozenCopy(d: Doc): Doc {
   return c;
 }
 
+/**
+ * What a chemistry exchange file keeps of a drawing, for the save message. CML is written with its
+ * molecules and the first reaction step only (no text boxes, arrows or + signs: writeCmlFile); Marvin
+ * and Ketcher files write their straight arrows, + signs and text.
+ */
+export function exchangeKeeps(type: FileType): string {
+  return type === MOL || type === SDF ? 'structures only' : type === RXN ? 'the first reaction step only' : type === CDJSON ? 'structures and arrows only'
+    : type === CML ? 'structures and the first reaction step only' : 'structures, straight arrows and text only';
+}
+
 function exchangeFile(doc: Doc, type: FileType, name: string, v3000 = false): { data: string; type: FileType; note: string } {
   const stem = name.replace(/\.[^.]+$/, '');
   const got = type === MOL ? writeMolFile(doc, stem, { v3000 }) : type === SDF ? writeSdfFile(doc, { v3000 }) : type === RXN ? writeRxnFile(doc, stem, { v3000 })
     : type === MRV ? writeMrvFile(doc) : type === KET ? writeKetFile(doc) : type === CML ? writeCmlFile(doc) : writeChemDoodleJson(doc);
-  const kept = type === MOL || type === SDF ? 'structures only' : type === RXN ? 'the first reaction step only' : type === CDJSON ? 'structures and arrows only' : 'structures, straight arrows and text only';
+  const kept = exchangeKeeps(type);
   const unknown = got.unknown.length ? `; labels kept as text, not read as chemistry: ${got.unknown.join(', ')}` : '';
   return { data: got.text, type, note: saveNoteWith(` (${kept}: save as .cdxml to keep everything${unknown})`, got.notes ?? []) };
 }

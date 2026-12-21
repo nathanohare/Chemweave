@@ -292,8 +292,8 @@ export async function cropToPng(bytes: Uint8Array, mime: string, crop: { l: numb
   /** The size it is shown at (points): a picture shown stretched is turned as it is seen, not as its pixels are. */ shown?: { w: number; h: number }): Promise<Uint8Array | null> {
   try {
     const bmp = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }));
-    const sx = Math.round(bmp.width * crop.l), sy = Math.round(bmp.height * crop.t);
-    const w = Math.max(1, Math.round(bmp.width * (1 - crop.l - crop.r))), h = Math.max(1, Math.round(bmp.height * (1 - crop.t - crop.b)));
+    // (inside the picture, at least one pixel a side: a near-total crop rounded past the edge gave an empty picture)
+    const { x: sx, y: sy, w, h } = croppedPixels(bmp.width, bmp.height, crop);
     const rot = turn && Number.isFinite(turn.rot) ? turn.rot : 0, fh = !!turn?.flipH, fv = !!turn?.flipV;
     // (drawn at its own pixels, or stretched to the shape it is shown at when turned; kept to what a canvas can hold)
     const dh = (rot || fh || fv) && shown && shown.w > 0 && shown.h > 0 ? Math.min(16384, Math.max(1, Math.round((w * shown.h) / shown.w))) : h;

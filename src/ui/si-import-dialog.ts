@@ -16,6 +16,7 @@ import { PRINT_AS_IMPORTED, PRINT_FROM_FIELDS, type ApplyResult, type ImportedSp
 import { addInfo } from './info-tip';
 import { PICTURE_MIME } from './si-picture';
 import { askChoice } from './ask';
+import { svgDataUrl } from '../io/xml';
 
 export interface SiImportDialogHost {
   /** A structure's picture (SVG markup), drawn in the house style. */
@@ -112,7 +113,7 @@ async function drawPicture(box: HTMLElement, data: Uint8Array, ext: string, urls
     if (ext === '.pdf') src = (await import('../render/pdf-page').then((m) => m.pdfFirstPage(data)))?.src ?? '';
     else if (ext === '.emf') {
       const svg = (await import('../render/emf-read')).emfToSvg(data);
-      if (svg) src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.svg);
+      if (svg) src = svgDataUrl(svg.svg);
     } else if (ext !== '.wmf') {
       // (by its extension, as the SI pages show pictures: an SVG or WebP figure isn't given as a JPEG)
       src = URL.createObjectURL(new Blob([data.slice()], { type: PICTURE_MIME[ext.replace(/^\./, '').toLowerCase()] ?? 'image/jpeg' }));

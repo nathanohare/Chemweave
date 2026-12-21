@@ -10,6 +10,7 @@ import { GEAR } from './ribbon-live';
 import { fixedText, minusText } from './minus-text';
 import { dragPress } from './drag-press';
 import { upgradeInfoIcons } from './info-tip';
+import { svgDataUrl } from '../io/xml';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -367,7 +368,7 @@ export async function svgToPng(svg: string, scale = 2): Promise<Uint8Array> {
   const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(solid)!;
   const w = +m[1], h = +m[2];
   const img = new Image();
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(solid);
+  img.src = svgDataUrl(solid);
   await img.decode();
   const c = document.createElement('canvas');
   c.width = Math.round(w * scale); c.height = Math.round(h * scale);
