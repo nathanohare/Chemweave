@@ -34,6 +34,7 @@ function followsFor(r: RefToken, on: string, home: Place, mv: BlockMove): Range 
 /** Cells reading a formula alike: the same of its references (by their order in it) follow the moved block. */
 export interface FollowPart { ranges: Range[]; follows: Set<number> }
 
+// duplicate-ok: accessibility.ts's boxOf puts one shape's corners in order; this is what two ranges share
 const overlap = (a: Range, b: Range): Range => ({ r1: Math.max(a.r1, b.r1), c1: Math.max(a.c1, b.c1), r2: Math.min(a.r2, b.r2), c2: Math.min(a.c2, b.c2) });
 
 /** The cells of `ranges` parted by which references of the formula (written for `home`) follow the block; the cells none of whose do come first. */
