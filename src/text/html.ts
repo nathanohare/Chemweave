@@ -325,6 +325,8 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
   const listStack: ('bullet' | 'number')[] = [];
   // a list item whose text hasn't started (<li><p>…</p></li>): the paragraph that starts it is the item
   let pendingItem: ParaStyle | null = null;
+  // the list items being read, innermost last: a block after an item's first paragraph carries that item on
+  const openItems: ParaStyle[] = [];
   // the number of a Word list's last item at each level (Word's HTML: paragraphs with the number in front)
   const wordNums: (number | undefined)[] = [];
   // the Start At each <ol>'s last item had (undefined: none)
@@ -337,7 +339,13 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
 
   const ensurePara = () => {
     if (!started) { paras[0] = nextStyle; started = true; }
-    else if (breakWanted) { runs.push({ text: '\n' }); paras.push(nextStyle); }
+    else if (breakWanted) {
+      // (text of a list item after a block in it, <li><p>One</p>more</li>: it carries on the item, as a later paragraph of it does)
+      const item = openItems[openItems.length - 1];
+      if (item && !nextStyle.list) nextStyle = { ...nextStyle, list: item.list, ...(item.level !== undefined ? { level: item.level } : {}), cont: true };
+      runs.push({ text: '\n' });
+      paras.push(nextStyle);
+    }
     breakWanted = false;
     nextStyle = {};
     pendingItem = null;
@@ -567,14 +575,22 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
         if (tag !== 'LI' && pendingItem) {
           const item = pendingItem;
           if (!p.list) { p.list = item.list; if (item.level !== undefined) p.level = item.level; if (item.startAt !== undefined) p.startAt = item.startAt; if (item.restart) p.restart = true; }
+        } else if (tag !== 'LI' && !p.list && openItems.length) {
+          // (a later paragraph of the same item, <li><p>One</p><p>more</p></li>: it carries on the item, with no number of its own, as a
+          // browser shows it, so the next item goes on counting rather than starting again)
+          const item = openItems[openItems.length - 1];
+          p.list = item.list;
+          if (item.level !== undefined) p.level = item.level;
+          p.cont = true;
         }
         if (tag === 'LI') pendingItem = p.list ? p : null;
+        if (tag === 'LI' && p.list) openItems.push(p);
         if (tag === 'TR') cellTab = false;
         // (a paragraph that starts a table's cell carries on the row's line)
         breakWanted = started && !cellTab;
         nextStyle = p;
         const before = runs.length;
-        walk(el, cc);
+        try { walk(el, cc); } finally { if (tag === 'LI' && p.list) openItems.pop(); }
         if (tag === 'LI') pendingItem = null;
         // an empty paragraph (Word writes a blank line as a paragraph holding a space) stays
         if (runs.length === before && (tag === 'P' || /^H[1-6]$/.test(tag)) && (el.textContent !== '' || el.querySelector('br'))) {

@@ -430,7 +430,6 @@ describe('DOCX writer ▸ a caption\'s bookmark and the names of paragraphs in t
 // ---------------------------------------------------------------- PowerPoint
 const EMU = 12700;
 const BOX_NOTE = 'Some slide items had a position or size that could not be read, so a default was used.';
-const FILL_NOTE = 'Picture fills in shapes were left out.';
 const xf = (x: number, y: number, w: number, h: number) => `<a:xfrm><a:off x="${x * EMU}" y="${y * EMU}"/><a:ext cx="${w * EMU}" cy="${h * EMU}"/></a:xfrm>`;
 function pptDeck(body: string | ((rids: string[]) => string), layoutTree = '', masterTree = '', layoutType = 'blank', parts: { path: string; rel: string; bytes: Uint8Array }[] = []): Uint8Array {
   const X = `xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"`;
@@ -515,6 +514,6 @@ describe('PowerPoint reader ▸ an empty picture placeholder with a picture fill
   it('the note is given', () => {
     const layoutPic = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Picture Placeholder 1"/><p:cNvSpPr/><p:nvPr><p:ph type="pic" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>${xf(50, 50, 300, 200)}</p:spPr></p:sp>`;
     const sp = `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Picture Placeholder 3"/><p:cNvSpPr/><p:nvPr><p:ph type="pic" idx="1"/></p:nvPr></p:nvSpPr><p:spPr><a:blipFill><a:blip r:embed="rId99"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr></p:sp>`;
-    expect(readPptx(pptDeck(sp, layoutPic, '', 'picTx')).warnings).toContain(FILL_NOTE);
+    expect(readPptx(pptDeck(sp, layoutPic, '', 'picTx')).warnings).toContain('Picture fills in placeholders were left out.');
   });
 });
