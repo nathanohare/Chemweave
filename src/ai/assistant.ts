@@ -101,15 +101,21 @@ const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
  *  ChemAxon's "ChemAxon Extended SMILES and SMARTS - CXSMILES and CXSMARTS"); no <, >, quotes or `. */
 const CX_EXTRAS = /^[A-Za-z0-9_$^:,.;()&*+\-/ [\]{}=#@%~]*$/;
 
+/** The types of action the Assistant can propose (AssistantAction). */
+const ACTION_TYPES: ReadonlySet<unknown> = new Set<AssistantAction['type']>(['structure', 'check', 'text']);
+
 /**
  * The actions in a parsed block, when it is a proposal: {"actions": [ … ]}, or a bare list in which
- * every item is an object with a "type". Any other JSON (a table, a count, an example the person
- * asked for) is an answer, not a proposal, and stays in the words.
+ * every item is an object with a "type"; either way at least one item's type is one the app knows
+ * (an empty "actions" list proposes nothing, and is no answer either). Any other JSON (a table, a
+ * count, a list of reagents with a type each) is an answer, not a proposal, and stays in the words.
  */
 function proposalList(v: unknown): unknown[] | null {
-  if (Array.isArray(v)) return v.length && v.every((x) => x && typeof x === 'object' && typeof (x as { type?: unknown }).type === 'string') ? v : null;
+  const typeOf = (x: unknown): unknown => (x && typeof x === 'object' ? (x as { type?: unknown }).type : undefined);
+  const known = (list: unknown[]): boolean => list.some((x) => ACTION_TYPES.has(typeOf(x)));
+  if (Array.isArray(v)) return known(v) && v.every((x) => typeof typeOf(x) === 'string') ? v : null;
   const list = v && typeof v === 'object' ? (v as { actions?: unknown }).actions : undefined;
-  return Array.isArray(list) ? list : null;
+  return Array.isArray(list) && (!list.length || known(list)) ? list : null;
 }
 
 /** The last fenced block that holds a proposal, where it is in the text, and its actions. */

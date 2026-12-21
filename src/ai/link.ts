@@ -196,9 +196,26 @@ function errorText(reply: unknown): string | null {
   return null;
 }
 
-/** The request listing the models this key can use. */
-export function modelsRequest(p: AiPrefs): AiRequest {
-  return { method: 'GET', path: p.provider === 'anthropic' ? '/v1/models?limit=100' : '/models' };
+/**
+ * The request listing the models this key can use: the first page, or the one `after` names
+ * (nextModels). Gemini gives 50 a page unless asked for more, at most 1000
+ * (https://ai.google.dev/api/models#v1beta.models.list), and Claude 20, at most 1000
+ * (https://platform.claude.com/docs/en/api/http/models/list). OpenAI gives the whole list at once
+ * (https://developers.openai.com/api/reference/resources/models/methods/list), and the services
+ * that copy it are asked the same.
+ */
+export function modelsRequest(p: AiPrefs, after = ''): AiRequest {
+  const next = encodeURIComponent(after);
+  if (p.provider === 'anthropic') return { method: 'GET', path: `/v1/models?limit=1000${after ? `&after_id=${next}` : ''}` };
+  if (p.provider === 'gemini') return { method: 'GET', path: `/models?pageSize=1000${after ? `&pageToken=${next}` : ''}` };
+  return { method: 'GET', path: '/models' };
+}
+
+/** What names the next page of the list of models, or '' when this was the last (the same pages as modelsRequest). */
+export function nextModels(p: AiPrefs, reply: unknown): string {
+  const r = reply as any;
+  const next = p.provider === 'gemini' ? r?.nextPageToken : p.provider === 'anthropic' && r?.has_more === true ? r?.last_id : '';
+  return typeof next === 'string' ? next : '';
 }
 
 export function modelNames(p: AiPrefs, reply: unknown): string[] {
@@ -446,7 +463,24 @@ export async function aiAsk(p: AiPrefs, q: AiQuestion): Promise<string> {
   return answerText(p, await send(p, questionRequest(p, q)));
 }
 
-/** The models this key can use, for the list in Settings (empty when the service doesn't say). */
+/** The most pages of models read (of 1000 each), so a service that never says "last page" is given up on. */
+const MODEL_PAGES = 20;
+
+/**
+ * The models this key can use, from every page of the service's list (empty when it doesn't say).
+ * Throws when a page can't be read: part of a list never passes for all of it, as a model on the
+ * missing page would seem not to be offered.
+ */
 export async function aiModels(p: AiPrefs): Promise<string[]> {
-  return modelNames(p, await send(p, modelsRequest(p)));
+  const names = new Set<string>();
+  let after = '';
+  for (let i = 0; i < MODEL_PAGES; i++) {
+    const reply = await send(p, modelsRequest(p, after));
+    for (const n of modelNames(p, reply)) names.add(n);
+    const next = nextModels(p, reply);
+    if (!next) return [...names];
+    if (next === after) break;
+    after = next;
+  }
+  throw new Error('The AI service’s list of models could not be read to its end.');
 }
