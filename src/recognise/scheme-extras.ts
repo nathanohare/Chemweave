@@ -316,10 +316,10 @@ export function chemWord(w: string): string {
     // a comma between a letter (or bracket) and a capital, digit or bracket, with no space: a subscript
     const inner = /[A-Za-z)\]]$/.test(before) && /^[A-Z0-9(]/.test(after);
     // ...or ending a formula's group (LiBH, CH,Cl, (OMe), Cs,CO, but not THF, or 23,)
-    // (a real comma may follow it: CH,Cl,, rt and Br,, Ph3P). CH2Cl, CH3CHCl and a carbonate only as the
-    // whole word: a formula read right that ends so keeps its comma (ClCH2CH2Cl, PhCH2Cl, Me2CO, (CD3)2CO,)
+    // (a real comma may follow it: CH,Cl,, rt and Br,, Ph3P). CH2Cl, CD2Cl, CH3CHCl and a carbonate only as the
+    // whole word (the first two in brackets or before a slash too: (CH2Cl2), CH2Cl2/MeOH): a formula read right that ends so keeps its comma (ClCH2CH2Cl, PhCH2Cl, Me2CO, (CD3)2CO,)
     const carbonate = /^(Li|Na|K|Rb|Cs|Ag|Tl|\(NH4\))2CO$/.test(before);
-    const last = (!after || after === ',') && (carbonate || /(BH|AlH|^CH2Cl|^CH3CHCl|\((OMe|OEt)\)|^Br|^I)$/.test(before)) && /[A-Z]/.test(before);
+    const last = (!after || after === ',' || (/^\(?C[HD]2Cl$/.test(before) && /^[)/]/.test(after))) && (carbonate || /(BH|AlH|^\(?C[HD]2Cl|^CH3CHCl|\((OMe|OEt)\)|^Br|^I)$/.test(before)) && /[A-Z]/.test(before);
     if (c === ',' && (inner || last)) out += /\dCO$/.test(before) ? '3' : sub(before, after);
     else if (c === ';' && (inner || /(O|Ph)$/.test(before))) out += sub(before, after);
     else out += c;

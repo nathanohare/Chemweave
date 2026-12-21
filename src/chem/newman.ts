@@ -297,20 +297,34 @@ function isPhenyl(mol: NewmanMol, a: number, from: number, nb: { atom: number; o
   return hv.length === 6 && hv.every((x) => mol.atoms[x].z === 6 && heavy(mol, x, nb, -1).length === (x === a ? 3 : 2) && nb[x].some((n) => n.order === 1.5 || n.order === 2));
 }
 
+const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const raised = (n: number): string => String(n).replace(/\d/g, (d) => RAISED[+d]);
+const isotopeOf = (mol: NewmanMol, a: number): number => { const m = mol.atoms[a].mass; return m !== undefined && Number.isInteger(m) && m > 0 ? m : 0; };
+/** A hydrogen as it is written: D and T for deuterium and tritium (IUPAC 2005, IR-3.3.1), else H. */
+const hydrogen = (mol: NewmanMol, a: number): string => (isotopeOf(mol, a) === 2 ? 'D' : isotopeOf(mol, a) === 3 ? 'T' : 'H');
+
+/** An atom and its hydrogens as a label writes them, isotopes included: CH3, CD3, CHD2, ¹³CH3, ¹⁵NH2. */
+function atomText(mol: NewmanMol, a: number, nb: { atom: number; order: number }[][]): string {
+  const m = isotopeOf(mol, a);
+  const hs = nb[a].filter((n) => mol.atoms[n.atom].z === 1).map((n) => hydrogen(mol, n.atom));
+  const written = ['H', 'D', 'T'].map((s) => { const k = hs.filter((x) => x === s).length; return k ? s + (k > 1 ? k : '') : ''; }).join('');
+  return (m ? raised(m) : '') + elementSymbol(mol.atoms[a].z) + written;
+}
+
 /** How a group is written on the projection: CH3, OH, Ph, CO2Me; a larger one by a condensed formula, R when even that is long. */
 export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string {
-  if (mol.atoms[a].z === 1) return 'H';
+  if (mol.atoms[a].z === 1) return hydrogen(mol, a);
   if (isPhenyl(mol, a, from, nb)) return 'Ph';
   const atoms = groupAtoms(mol, a, from, nb);
   const key = shapeKey(mol, a, from, nb);
   const known = KNOWN[key] ?? (atoms ? KNOWN[benzylKey(mol, a, from, nb)] : undefined);
-  if (known && atoms) return known[0];
+  const labeled = !!atoms?.some((x) => isotopeOf(mol, x));
+  if (known && atoms && !labeled) return known[0];
   // in a ring through the bond, or anything else: the atom and its hydrogens (CH2), then the rest if it is a short unbranched chain
   // (with each atom's charge, as the known groups write theirs, CO2−: NH3+, O−; an atom's charge is never dropped)
   // (a charge of two or more written with raised digits, NH3²⁺ not NH32+, so the number isn't read as the H count)
-  const q = (x: number) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? String(Math.abs(c)).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]) : '') + (c > 0 ? '+' : '−') : ''; };
-  const el = elementSymbol(mol.atoms[a].z), h = hCount(mol, a, nb);
-  const head = el + (h ? 'H' + (h > 1 ? h : '') : '') + q(a);
+  const q = (x: number) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? raised(Math.abs(c)) : '') + (c > 0 ? '+' : '−') : ''; };
+  const head = atomText(mol, a, nb) + q(a);
   if (!atoms) return head;
   let text = head, prev = from, cur = a;
   for (let i = 0; i < 3; i++) {
@@ -318,10 +332,10 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
     if (!next.length) return text;
     if (next.length > 1 || next[0].order !== 1) break;
     prev = cur; cur = next[0].atom;
-    const hh = hCount(mol, cur, nb);
-    text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '') + q(cur);
+    text += atomText(mol, cur, nb) + q(cur);
   }
-  return heavy(mol, cur, nb, prev).length ? text + 'R' : text;
+  // (a known group with an isotope in it that is too branched to write out keeps its name: iPr, not CHR)
+  return heavy(mol, cur, nb, prev).length ? (known ? known[0] : text + 'R') : text;
 }
 
 /**

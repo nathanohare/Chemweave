@@ -455,7 +455,8 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       const p = page(seen[i]);
       const rl = look.ranks[rk[i]];
       const ring = g.ring !== undefined && ringBoth;
-      const el = /^[A-Z][a-z]?/.exec(g.label)?.[0] ?? 'C';
+      // (a mass number written before the symbol passed over: ¹⁵NH2 joins by its N)
+      const el = /^[⁰¹²³⁴⁵⁶⁷⁸⁹]*([A-Z][a-z]?)/.exec(g.label)?.[1] ?? 'C';
       // a label such as Ac (acetyl), Pr (propyl) or Ar (aryl) is a group on a carbon, not actinium, praseodymium or argon (review F063)
       const group = GROUP_LIKE.has(el) || el === 'Ar';
       const plain = ring || (g.label === el && elementNumber(el) !== undefined && !group);

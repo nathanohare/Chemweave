@@ -77,7 +77,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -1459,6 +1459,9 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
     else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
   };
   const failed: { name: string; why: string }[] = [];
+  // (the tab dropped on, or the one a file of this drop opened: a file read slowly, from a network drive,
+  // never goes into another the person has turned to meanwhile)
+  let onto = ws.active;
   // (asked again before each file: one earlier in the drop may have opened a modal window, and the rest wait for no answer)
   for (const f of whileNoModalWindow(files)) {
     // (worked out for each file: an earlier one that opened a tab has changed what a picture dropped after it goes into)
@@ -1467,11 +1470,12 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       // a file that opens in a tab whatever is in it, dropped from where it is: opened by its path as
       // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
       // an SI project file is never read whole here)
-      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); continue; }
+      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; continue; }
       // (stamped before it is read, as File ▸ Open does)
       const { bytes, stamp } = await readStamped(f.path, () => f.read());
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
       const act = fileDropAction(f.name, !!mime, where);
+      if (act !== 'open' && ws.active !== onto) { failed.push({ name: f.name, why: DROP_TAB_LEFT }); continue; }
       // a crystal structure: into the crystal structure window, to turn and place
       if (act === 'crystal') await plateFigure('crystal', null, { name: f.name, text: new TextDecoder().decode(bytes) });
       else if (act === 'no-cell-picture') flash('Pictures can\'t go in a cell yet. Drop sheet files (.xlsx, .csv, .sdf) to open them.');
@@ -1487,6 +1491,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       else {
         await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined, f.name, stamp);
         await loadOpened();
+        onto = ws.active;
       }
     } catch (err) {
       // (one file that can't be read, a folder or a pipe say, doesn't stop the rest of the drop;
@@ -4627,14 +4632,14 @@ const liveHost: LiveHost = {
     const mode = await loadSiMode();
     return { tab: t.name, front: t === ws.active, ...(await mode.liveRead(t, what)) };
   },
-  siChange: async (op, args, who) => {
+  siChange: async (op, args, who, stopped) => {
     const problem = siTabProblem(args.tab, liveHost.tabs());
     if (problem) throw new Error(problem);
     const t = ws.active;
     // (never in the middle of something the person is doing: SiMode also waits while they type on the page)
     const busy = windowBusy(liveWindowState());
     if (busy) throw new Error(busy);
-    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who, () => windowBusy(liveWindowState()));
+    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who, () => stopped?.() ?? windowBusy(liveWindowState()));
     if (changed) flash(`${who} changed the SI project. Ctrl+Z undoes it.`, 6000);
     return done;
   },
@@ -6057,7 +6062,7 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
   if (tab.mode === 'sheet' && tab.book) {
     const { book } = await (await import('./io/sheet-files')).readSheetFile(data, name, sheetFiles);
     const sheets = tab.book.sheets;
-    const diffs = rt.compareTrees(tab.book, book, 'Workbook', new Set(['wb', 'uid', 'valuesGen', 'chem']));
+    const diffs = rt.compareWorkbooks(tab.book, book);
     // a cell by its name, as the sheet shows it: "sheets[0].cells.98304.input" → "Sheet1!A7 input"
     for (const d of diffs) {
       d.field = d.field?.replace(/^sheets\[(\d+)\]\.cells\.(\d+)\.?/, (_m, i: string, k: string) => `${sheets[Number(i)]?.name ?? `Sheet ${Number(i) + 1}`}!${cellName(rowOf(Number(k)), colOf(Number(k)))} `).trim();
