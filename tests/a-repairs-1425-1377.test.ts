@@ -66,11 +66,11 @@ describe('a template double bond outside a ring', () => {
   };
 
   it('stays double beside a drawn double bond that leaves room for it', () => {
-    // Carbon dioxide, O=C=O: PubChem CID 280.
+    // Carbon dioxide, O=C=O: ChEMBL CHEMBL1231871.
     expect(placedOn(carbonyl, [2]).order).toBe(2);
-    // A C=C put on a carbonyl's carbon gives a ketene, C=C=O: ethenone, PubChem CID 10038.
+    // A C=C put on a carbonyl's carbon gives a ketene, R2C=C=O: IUPAC Gold Book, "ketenes".
     expect(placedOn(end('vinylidene', 'C', 2), [2]).order).toBe(2);
-    // Sulfur takes six bonds: dimethyl sulfone from dimethyl sulfoxide, PubChem CID 6213.
+    // Sulfur takes six bonds: dimethyl sulfone from dimethyl sulfoxide, CS(C)(=O)=O, ChEMBL CHEMBL25028.
     expect(placedOn(carbonyl, [1, 1, 2], 16).order).toBe(2);
     // (the Tab choices know the molecule it makes: not the one a C-O single bond makes)
     expect(placedOn(carbonyl, [2]).signature).not.toBe(placedOn(end('hydroxyl', 'O', 1), [2]).signature);
@@ -83,7 +83,7 @@ describe('a template double bond outside a ring', () => {
   });
 
   it('is not taken into the ring when the ring double bonds move', () => {
-    // Styrene (PubChem CID 7501) fused by its ring onto a drawn C=C: the vinyl keeps its double bond.
+    // Styrene (vinylbenzene, C6H5-CH=CH2) fused by its ring onto a drawn C=C: the vinyl keeps its double bond.
     const r = [0, 1, 2, 3, 4, 5].map((k) => [Math.cos((k * Math.PI) / 3), Math.sin((k * Math.PI) / 3), 'C'] as [number, number, string]);
     const styrene: Template = { id: 'styrene', name: 'styrene', group: 'own', attach: 0,
       atoms: [...r, [-2, 0, 'C'], [-2.5, 0.87, 'C']],

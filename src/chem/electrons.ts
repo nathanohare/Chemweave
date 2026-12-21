@@ -21,8 +21,8 @@
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
 import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, sameDonorAtoms, tokenize } from './labels';
-import { atomCharge } from '../label-charge';
 import { metalCarbonyl } from './hapto';
+import { ionCharge } from './species';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
@@ -473,7 +473,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
   }
   // (a metal's own, or else the one typed in its label, PdCl3−)
-  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return !a ? 0 : isMetalId.has(id) ? atomCharge(a) : a.charge; };
+  const chargeAt = (id: number) => { const a = doc.atoms.get(id); return !a ? 0 : isMetalId.has(id) ? ionCharge(a) : a.charge; };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
   /** The complex's charge as drawn, every charge on it added up, by metal: what the Charge box shows. */
