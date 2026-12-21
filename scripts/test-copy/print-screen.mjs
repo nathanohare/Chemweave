@@ -7,7 +7,12 @@ import { join } from 'node:path';
 
 export default async function printScreen({ page, shots, step }) {
   let n = 0;
-  const shot = async (name) => { const path = join(shots, `${++n}-${name}.png`); await page.screenshot({ path }); step(path); };
+  const shot = async (name) => {
+    // (a menu fading in is let finish)
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}))));
+    const path = join(shots, `${++n}-${name}.png`); await page.screenshot({ path });
+    step(path);
+  };
   const screen = page.locator('dialog.print-screen');
   // the preview is drawn as a new frame each time, so a frame left from before is marked
   const drawn = () => page.waitForFunction(() => document.querySelector('dialog.print-screen .ps-frame:not([data-before])'), null, { timeout: 60000 });

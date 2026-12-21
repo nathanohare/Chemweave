@@ -1,8 +1,9 @@
 // Checks that the test copy (scripts/test-copy.mjs) stays in the background: while the Print screen
 // is gone through (print-screen.mjs), it watches from outside, ten times a second, which program
 // has the keyboard and how much of the test copy's window can be seen, and measures that the app
-// goes on drawing. It then tries what a test copy must refuse, and looks for files written to the
-// settings of the person's own Chemweave. Most useful with other windows over the test copy.
+// goes on drawing, also with a plain gray window over all of it. That window is put just above the
+// test copy, so behind every other window, and never takes the keyboard. It then tries what a test copy must refuse, and looks for files written to the
+// settings of the person's own Chemweave.
 //
 //   node scripts/test-copy.mjs run scripts/test-copy/background-check.mjs
 
@@ -12,6 +13,34 @@ import { join } from 'node:path';
 import printScreen from './print-screen.mjs';
 
 const ID = 'io.github.nathanohare.chemillustrator';
+
+/** Covers the test copy's window for as long as it runs; prints "covered" once it does. */
+const cover = (pid) => `
+Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing @'
+using System; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class Cover : Form {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
+  // (never the keyboard, no taskbar button)
+  protected override bool ShowWithoutActivation { get { return true; } }
+  protected override CreateParams CreateParams { get { CreateParams c = base.CreateParams; c.ExStyle |= 0x08000080; return c; } }
+  public void Over(IntPtr h) {
+    R r; GetWindowRect(h, out r);
+    // (shown at the very bottom, then the test copy is put under it: HWND_BOTTOM, without activating)
+    SetWindowPos(Handle, (IntPtr)1, r.L, r.T, r.Ri - r.L, r.B - r.T, 0x0050);
+    SetWindowPos(h, (IntPtr)1, 0, 0, 0, 0, 0x0013);
+  }
+}
+'@
+[void][Cover]::SetProcessDPIAware()
+$c = New-Object Cover
+$c.FormBorderStyle = 'None'; $c.StartPosition = 'Manual'; $c.ShowInTaskbar = $false; $c.BackColor = 'Gray'
+$c.Over((Get-Process -Id ${pid}).MainWindowHandle)
+[Console]::Out.WriteLine('covered')
+[System.Windows.Forms.Application]::Run()
+`;
 
 /** Prints, for each look, "<1 if process has the keyboard> <points of 100 on its window that show> <minimized>". */
 const watcher = (pid) => `
@@ -63,22 +92,36 @@ export function changedSince(folder, since) {
 export default async function backgroundCheck({ page, pid, shots, step }) {
   // (when the test copy's page began, just after the copy started)
   const since = await page.evaluate(() => performance.timeOrigin);
-  let out = '';
-  const watch = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', watcher(pid)], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
-  watch.stdout.on('data', (d) => { out += d; });
-  for (const end = Date.now() + 15000; !out && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
-  let drawing;
+  const powershell = (script) => {
+    const run = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+    const said = { text: '', stop: () => run.kill() };
+    run.stdout.on('data', (d) => { said.text += d; });
+    return said;
+  };
+  const until = async (ready) => { for (const end = Date.now() + 15000; !ready() && Date.now() < end;) await new Promise((r) => setTimeout(r, 100)); };
+  const frames = () => page.evaluate(() => new Promise((done) => {
+    const t0 = performance.now();
+    let n = 0;
+    const next = (t) => { n++; if (t - t0 < 2000) requestAnimationFrame(next); else done({ framesPerSecond: Math.round(n / (t - t0) * 1000), visibility: document.visibilityState }); };
+    requestAnimationFrame(next);
+    setTimeout(() => done({ framesPerSecond: Math.round(n / 5), visibility: document.visibilityState }), 5000);
+  }));
+  const watch = powershell(watcher(pid));
+  await until(() => watch.text);
+  let drawing, over, open, covered, drawingCovered;
   try {
+    drawing = await frames();
+    open = watch.text;
+    over = powershell(cover(pid));
+    await until(() => over.text.includes('covered'));
+    await new Promise((r) => setTimeout(r, 500));
+    const from = watch.text.length;
     await printScreen({ page, shots, step });
-    drawing = await page.evaluate(() => new Promise((done) => {
-      const t0 = performance.now();
-      let frames = 0;
-      const next = (t) => { frames++; if (t - t0 < 2000) requestAnimationFrame(next); else done({ framesPerSecond: Math.round(frames / (t - t0) * 1000), visibility: document.visibilityState }); };
-      requestAnimationFrame(next);
-      setTimeout(() => done({ framesPerSecond: Math.round(frames / 5), visibility: document.visibilityState }), 5000);
-    }));
+    drawingCovered = await frames();
+    covered = watch.text.slice(from);
   } finally {
-    watch.kill();
+    over?.stop();
+    watch.stop();
   }
   const refused = await page.evaluate(async () => {
     const calls = {
@@ -93,8 +136,9 @@ export default async function backgroundCheck({ page, pid, shots, step }) {
     return said;
   });
   const report = {
-    watched: summarize(out),
-    drawing,
+    watched: summarize(watch.text),
+    asOpened: { ...summarize(open).showed, ...drawing },
+    covered: { ...summarize(covered).showed, ...drawingCovered },
     refused,
     // (Windows' own windows and the browser: the plugins that would open them aren't there)
     plugins: await page.evaluate(async () => {
@@ -110,7 +154,8 @@ export default async function backgroundCheck({ page, pid, shots, step }) {
   const problems = [];
   if (!report.watched.looks) problems.push('the windows could not be watched');
   if (report.watched.keyboard) problems.push(`the test copy had the keyboard in ${report.watched.keyboard} of ${report.watched.looks} looks`);
-  if (drawing.framesPerSecond < 10) problems.push(`the app drew only ${drawing.framesPerSecond} frames a second`);
+  if (report.covered.most !== 0) problems.push(`the test copy's window was not covered (${report.covered.most ?? 'unknown'} of 100 points showed)`);
+  for (const [when, d] of [['as opened', drawing], ['covered', drawingCovered]]) if (d.framesPerSecond < 10) problems.push(`${when}, the app drew only ${d.framesPerSecond} frames a second`);
   for (const [name, said] of Object.entries(refused)) if (!/test copy/.test(said)) problems.push(`${name} was not refused: ${said}`);
   for (const [name, said] of Object.entries(report.plugins)) if (!/plugin .*not found/i.test(said)) problems.push(`${name} is there: ${said}`);
   if (!/Chemweave Test Copy|app[\\/]Chemweave Data/.test(report.settings)) problems.push(`the settings are ${report.settings}`);
