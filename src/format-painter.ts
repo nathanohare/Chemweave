@@ -19,7 +19,7 @@ import { paraAt, paraRange } from './text/paragraphs';
 /** What of a run is its look (not its words, figures, links, comments or tracked changes). */
 export const RUN_LOOK_KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle', 'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow'] as const;
 /** What of a paragraph is its look (not its breaks, section or bookmarks). */
-export const PARA_LOOK_KEYS = ['list', 'level', 'align', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'firstLine', 'line', 'keepNext', 'indentRight', 'linePt', 'lineRule', 'tabs', 'scheme', 'bullet', 'border', 'shade'] as const;
+export const PARA_LOOK_KEYS = ['list', 'level', 'align', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'firstLine', 'line', 'keepNext', 'keepLines', 'noWidow', 'noHyphen', 'indentRight', 'linePt', 'lineRule', 'tabs', 'scheme', 'bullet', 'numType', 'border', 'shade'] as const;
 
 export type RunLook = Pick<TextRun, (typeof RUN_LOOK_KEYS)[number]>;
 export type ParaLook = Pick<ParaStyle, (typeof PARA_LOOK_KEYS)[number]>;
@@ -148,7 +148,7 @@ export function pickObjectLook(doc: Doc, sel: PickedThings): ObjectLook | null {
     const runs = 'runs' in texted ? texted.runs : texted.text!.runs;
     const paras = 'runs' in texted ? texted.paras : texted.text!.paras;
     const n = rt.plainText(runs).length;
-    out.text = { run: runLook(rt.commonStyle(runs, 0, n)), ...(paras?.[0] ? { para: paraLook(paras[0]) } : {}), ...('runs' in texted ? { justify: texted.justify } : {}) };
+    out.text = { run: runLook(rt.commonStyle(runs, 0, n)), para: paraLook(paras?.[0] ?? {}), ...('runs' in texted ? { justify: texted.justify } : {}) };
   }
   const c = shape ?? arrow ?? atom ?? bond;
   if (c) out.colour = { color: c.color };
@@ -161,7 +161,8 @@ function paintAllText(runs: TextRun[], paras: ParaStyle[] | undefined, look: Tex
   const text = rt.plainText(runs);
   const n = text.length;
   const out = { runs: paintRuns(runs, 0, n, look.run) } as { runs: TextRun[]; paras?: ParaStyle[] };
-  if (look.para) {
+  // (plain text painted on plain text needs no paragraph looks)
+  if (look.para && (paras || Object.keys(look.para).length)) {
     const count = text.split('\n').length;
     out.paras = paintParas(Array.from({ length: count }, (_, i) => paras?.[i] ?? {}), 0, count - 1, look.para);
   } else if (paras) out.paras = paras;
