@@ -25,6 +25,10 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
+// (the desktop app's question: window.confirm gives a promise there, not an answer)
+const dialog = vi.hoisted(() => ({ ask: vi.fn(async (_question: string, _options?: unknown) => false) }));
+vi.mock('@tauri-apps/plugin-dialog', () => dialog);
+
 import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
@@ -65,7 +69,7 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
 
   it('asks first, and reads none of them on No', async () => {
     const text = setUp();
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const ask = dialog.ask.mockClear().mockResolvedValue(false);
     const { ws, flashes } = workspace();
     ws.fromLink = 1;
     await ws.openWorkspace(text, 'C:\\Work\\P.ciworkspace');
@@ -78,7 +82,7 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
 
   it('opens them on Yes, and a workspace opened by the person asks nothing', async () => {
     const text = setUp();
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const ask = dialog.ask.mockClear().mockResolvedValue(true);
     const { ws } = workspace();
     ws.fromLink = 1;
     await ws.openWorkspace(text, 'C:\\Work\\P.ciworkspace');
