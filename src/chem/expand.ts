@@ -5,7 +5,7 @@
 
 import { labelMarksGoTo } from './label-own-marks';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
-import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
+import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, diatomicOrder, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph, type StereoRef } from './labels';
@@ -883,7 +883,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   // the label's own charge (kept apart from its text) stays on the head atom, or a negative one goes
   // where the molfile writer puts it (review F398)
   const outside = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
-  const site = labelChargeSite(raw, 0, a.charge ?? 0, -1, outside);
+  const site = labelChargeOnRing(doc, a) ? { at: 0, dropH: -1 } : labelChargeSite(raw, 0, a.charge ?? 0, -1, outside);
   // (the label's own isotope and radical, its first atom's, stay when the molfile gives that atom
   // none and it is the drawn atom's element, as the molfile writer puts them; otherwise they go: HN
   // drawn out from a deuterium is no ²H-nitrogen. A contracted group's atom drops its isotope on any

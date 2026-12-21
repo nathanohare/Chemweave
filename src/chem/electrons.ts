@@ -578,7 +578,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const n = a.multi.length;
       // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
       const allene = hapticAllene(doc, a.multi);
-      const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? 'allene' : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
+      const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (a.multi.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
       for (const b of toMetal) add(metalOf(b), { name, l: allene ? 2 : Math.floor(n / 2), x: allene ? 0 : n % 2, z: 0, hapto: n });
       // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
       const charged = a.multi.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);

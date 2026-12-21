@@ -265,7 +265,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
-import { idText, labelClashes, parseIdStart, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
+import { idText, labelClashes, parseIdStart, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, moveItemShape, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -5225,7 +5225,8 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   if (keys.size) {
     for (const c of doc.captions.values()) {
       if (c.attach?.role !== 'label') continue;
-      const k = c.attach.atoms.map((a) => keys.get(a)).find((x) => x);
+      const at = c.attach.atoms.find((a) => doc.atoms.has(a));
+      const k = at === undefined ? undefined : wholeKey(doc, keys, saltFragment(doc, at));
       if (k) known.set(k, plainText(c.runs).trim());
     }
   }
@@ -5242,7 +5243,7 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   const made: number[] = [];
   doc.edit(role === 'label' ? 'Add ID Label' : 'Add Caption', () => {
     for (const f of frags) {
-      const k = keys.get([...f][0]);
+      const k = keys.size ? wholeKey(doc, keys, f) : undefined;
       const text = role === 'caption' ? '' : (k && known.get(k)) || freshId();
       if (k && role === 'label' && !known.has(k)) known.set(k, text);
       const c = doc.addCaption(lookCaption(doc, role, f, [{ text }]));
@@ -5502,6 +5503,8 @@ async function expandLabel(full = false): Promise<void> {
     if (!list.length) return;
   } else if (!list.length) { flash(WHY.expand, 6000); return; }
   const failed: string[] = [];
+  // (why the engine was not ready when a label was asked about: it may be by the end)
+  let down = '';
   let n = 0;
   const all = new Set(made);
   // a text box drawn out is a step already: the rounds after it join that step
@@ -5510,9 +5513,11 @@ async function expandLabel(full = false): Promise<void> {
     const mbs = new Map<number, string>();
     for (const x of list) {
       if (x.template) continue;
+      const loading = chem.ready ? '' : engineDownText('');
       const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)) : null;
       if (here.left()) return;
       if (mb) mbs.set(x.id, mb);
+      else if (x.smiles && (loading || !chem.ready)) down = loading || engineDownText('');
       else failed.push(doc.atoms.get(x.id)?.label ?? '');
     }
     const got = editor.expandLabels(list, mbs, join, full);
@@ -5523,8 +5528,8 @@ async function expandLabel(full = false): Promise<void> {
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length && !chem.ready) flash(engineDownText(''), 6000);
-  else if (failed.length) flash(`Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}`, 6000);
+  const unread = failed.length ? `Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}` : '';
+  if (down || unread) flash([down, unread].filter(Boolean).join(' '), 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
 }
 

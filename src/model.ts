@@ -17,7 +17,7 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
 import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
 import { labelCharge } from './label-charge';
@@ -316,20 +316,32 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
 
 /**
  * The charge on a ring's carbon itself, plain or labeled: its own, one typed in its label (CH−, CMe−),
- * or one given to the whole label where the molfile writer puts it on the label's first atom
- * (negativeChargeSite: C or CMe with a −, not CCO2 with one, whose carboxylate takes it). 0 for any
- * atom but carbon and for a contracted group.
+ * or one given to the whole label that no other atom of it takes: C, CMe or CNH2 with a −, whose
+ * hydrogens are written, not CCO2 with one, whose carboxylate takes it (negativeChargeSite). 0 for
+ * any atom but carbon, for a contracted group, and for a carbon with no p orbital free for the ring
+ * (CH2, CMe2).
  */
 export function ringCarbonCharge(a: Atom): number {
   if (a.z !== 6) return 0;
   if (!a.label) return a.charge;
   const g = a.group ? null : atomLabelGraph(a, 3), head = g?.atoms[0];
   if (!g || !head || head.dummy || head.z !== 6) return 0;
+  if (g.bonds.reduce((n, b) => n + (b.a === 0 || b.b === 0 ? b.order : 0), head.hCount ?? 0) > 1) return 0;
   if (!a.charge || labelCharge(a.label)) return head.charge;
   // (its ring bonds, one of them double: the writer's count)
   const used = g.atoms.map((_, i) => (i ? 0 : 3));
   for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
-  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge) === 0 ? a.charge : 0);
+  // (an atom with all its hydrogens written, the NH2 of CNH2, takes no charge; the NH of CNH does)
+  const open = (i: number) => implicitHydrogens(g.atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > (g.atoms[i].hCount ?? 0);
+  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open) === 0 ? a.charge : 0);
+}
+
+/**
+ * Whether the charge given to a labeled atom is its ring carbon's, a cyclopentadienide's, however the
+ * ring is drawn (a circle or double bonds), for the molfile writer, a group's SMILES and Expand Label.
+ */
+export function labelChargeOnRing(doc: Doc, a: Atom): boolean {
+  return !!a.label && a.charge < 0 && doc.inOddAromaticRing(a.id) && ringCarbonCharge(a) === a.charge;
 }
 
 /**

@@ -10,12 +10,13 @@ import { circleRings, kekulize } from '../src/chem/aromatic';
 import { selectedGroup } from '../src/chem/group-smiles';
 import { atomWarnings } from '../src/chem/warnings';
 import { mergeAtom } from '../src/chem/join';
-import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { expandInPlace, expandSmiles, expandWithMolblock, inPlaceSmiles, oneBondSmiles } from '../src/chem/expand';
 import { countElectrons } from '../src/chem/electrons';
 import { bondHapto } from '../src/chem/hapto';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { labelGraph, NICKNAMES } from '../src/chem/labels';
 import { rNumberDigits } from '../src/chem/r-numbers';
+import { toMolfile } from '../src/chem/molfile';
 import { chargedGroupSmiles, type NewmanMol } from '../src/chem/newman';
 import { readSpecies } from '../src/chem/species';
 import { moleculeSignature } from '../src/chem/template-choices';
@@ -24,6 +25,8 @@ import { formulaMatches } from '../src/text/chemtext';
 import { formulaMatches as siFormulaMatches } from '../src/si/chemtext';
 import { chargeDigitEdits } from '../src/text/charge-digits';
 import { oneBySalt } from '../src/ui/shell-guards';
+import { idText, wholeKey } from '../src/chem/compound-numbers';
+import { plainText } from '../src/richtext';
 
 interface Mol { get_smiles(): string; get_molblock(): string; delete(): void }
 let RDKit: { get_mol(s: string): Mol | null };
@@ -93,6 +96,35 @@ describe('a ring carbon with a label and a charge', () => {
     // (C–CO2 with a −: the charge is the carboxylate's (IUPAC 2013 Recommendations, P-72.2.2.2), so this ring is no anion)
     const { doc } = ring([1, 2, 1, 2, 1], { 0: { label: 'CCO2', charge: -1 } });
     doc.edit('circle', () => { expect(circleRings(doc, [])).toBe(0); });
+    // (and an NH one hydrogen short of an amine's: the amide's N−)
+    const nh = ring([1, 2, 1, 2, 1], { 0: { label: 'CNH', charge: -1 } });
+    nh.doc.edit('circle', () => { expect(circleRings(nh.doc, [])).toBe(0); });
+  });
+  it('a charge given to a label whose N or O has its hydrogens written is the ring carbon\'s, circled or not', () => {
+    // (aminocyclopentadienide and its like: NH2 and OH as written have every bond they make, so the − is the ring's)
+    for (const [label, sub] of [['CNH2', 'N'], ['COH', 'O'], ['CCONH2', 'NC(=O)'], ['CCO2H', 'OC(=O)'], ['CNHMe', 'CN'], ['CCH2NH2', 'NC']]) {
+      const want = canonical(`${sub}[c-]1cccc1`);
+      const kek = ring([1, 2, 1, 2, 1], { 0: { label, charge: -1 } });
+      kek.doc.edit('circle', () => { expect(circleRings(kek.doc, []), label).toBe(1); });
+      const { doc, ids } = circled(5, { 0: { label, charge: -1 } });
+      expect(atomWarnings(doc, doc.atoms.get(ids[0])!), label).toEqual([]);
+      expect(canonical(toMolfile(doc, ids).molblock), label).toBe(want);
+      const got = selectedGroup(doc, ids);
+      expect('smiles' in got ? canonical(got.smiles) : got.error, label).toBe(want);
+      const m = RDKit.get_mol(expandSmiles(doc, ids[0], inPlaceSmiles(doc, doc.atoms.get(ids[0])!)!))!;
+      const mb = m.get_molblock();
+      m.delete();
+      doc.edit('Expand Label', () => { expandInPlace(doc, ids[0], mb); });
+      expect(doc.atoms.get(ids[0])!.label, label).toBeNull();
+      expect(canonical(toMolfile(doc, doc.fragmentOf(ids[0])).molblock), `${label} expanded`).toBe(want);
+    }
+  });
+  it('a carbon with two bonds or hydrogens of its own brings the ring no charge', () => {
+    // (a saturated carbon has no p orbital for the ring: Clayden, as above)
+    for (const c of [{ label: 'CH2-' }, { label: 'CH2', charge: -1 }, { label: 'CMe2', charge: -1 }]) {
+      const { doc, ids } = circled(5, { 0: c });
+      expect(doc.valenceSum(ids[0]), JSON.stringify(c)).toBe(3);
+    }
   });
   it('is written in a group\'s SMILES as the plain one is', () => {
     const want = canonical('[cH-]1cccc1');
@@ -228,6 +260,13 @@ describe('η-bonded ligands', () => {
     const b = chain([1, 2]);
     const [m] = countElectrons(b.doc, b.fe);
     expect([m.l, m.x]).toEqual([1, 1]);
+    // (a ketene and a carbodiimide are neutral in the same way: two double bonds on the middle atom)
+    for (const [i, z] of [[2, 8], [0, 7]]) {
+      const k = chain([2, 2]);
+      k.doc.edit('z', () => { k.doc.updateAtom(k.c[i], { z }); if (z === 7) k.doc.updateAtom(k.c[2], { z }); });
+      const [n] = countElectrons(k.doc, k.fe);
+      expect([n.l, n.x]).toEqual([2, 0]);
+    }
   });
   it('an allyl or Cp labeled CH2 and CH gives no warning however its double bonds are drawn', () => {
     // (η³-C3H5 is CH2–CH–CH2 and η⁵-C5H5 five CH: Miessler, as above)
@@ -240,6 +279,14 @@ describe('η-bonded ligands', () => {
       doc.edit('Fe', () => { bondHapto(doc, doc.addAtom(0, 40, 26).id, ids); });
       expect(ids.flatMap((id) => atomWarnings(doc, doc.atoms.get(id)!)), String(os)).toEqual([]);
     }
+  });
+  it('nor one drawn with single bonds and its charge', () => {
+    const cp = ring([1, 1, 1, 1, 1], Object.fromEntries([0, 1, 2, 3, 4].map((i) => [i, { label: 'CH', ...(i ? {} : { charge: -1 }) }])));
+    cp.doc.edit('Fe', () => { bondHapto(cp.doc, cp.doc.addAtom(0, 40, 26).id, cp.ids); });
+    expect(cp.ids.flatMap((id) => atomWarnings(cp.doc, cp.doc.atoms.get(id)!))).toEqual([]);
+    const { doc, c } = chain([1, 1], ['CH2', 'CH', 'CH2']);
+    doc.edit('charge', () => { doc.updateAtom(c[0], { charge: -1 }); });
+    expect(c.flatMap((id) => atomWarnings(doc, doc.atoms.get(id)!))).toEqual([]);
   });
   it('a carbon short of bonds is still said, on the ligand and off the metal', () => {
     const { doc, c } = chain([1, 2], ['CH', 'CH', 'CH2']);
@@ -273,27 +320,39 @@ describe('R groups counted on an ion', () => {
     expect(rNumberDigits('OR4+')).toEqual([2]);
     expect(rNumberDigits('BR4')).toEqual([2]);
     expect(rNumberDigits('BR4-catalyzed')).toEqual([2]);
+    expect(rNumberDigits('PhNHR2+HCl')).toEqual([5]);
+    expect(rNumberDigits('LiOR2')).toEqual([4]);
+    expect(rNumberDigits('CH2OR3+')).toEqual([5]);
+  });
+  it('and one written with its counterion or in brackets', () => {
+    for (const l of ['BR4-K+', 'BR4−Na⁺', 'AlR4-Li+', 'BR4-NR4+', 'OR3+BF4-', 'SR3+PF6-', 'NR4+BF4-', '[BR4]-', '[OR3]+', '[NR4]+', '(BR4)-', 'NaBR4', 'LiAlR4', 'NaBHR3', 'CH2SR2+']) expect(rNumberDigits(l), l).toEqual([]);
   });
 });
 
 describe('formula digits after a named group', () => {
   // (tosylamide TsNH2, tritylamine TrNH2 and the ethers: Wuts, Greene's Protective Groups in Organic Synthesis, 5th ed., 2014)
-  const words = ['TosNH2', 'TrtNH2', 'TrNH2', 'PvNH2', 'MOMO2', 'MEMO2', 'TBDMSO2', 'NsNH2', 'PMBNH2', 'Troc2O', 'SEMCl2', 'AllocNH2', 'AllylNH2', 'AdNH2', 'PMPNH2', 'HetNH2', 'BocNH2', 'TBSO2'];
+  const words = ['TosNH2', 'TrtNH2', 'TrNH2', 'PvNH2', 'MOMO2', 'MEMO2', 'TBDMSO2', 'NsNH2', 'PMBNH2', 'Troc2O', 'SEMCl2', 'AllocNH2', 'AllylNH2', 'AdNH2', 'PMPNH2', 'HetNH2', 'BocNH2', 'TBSO2',
+    'Tr2O', 'Ad3P', 'Ad2PBu', 'BuPAd2', 'AdPtBu2', 'LiNTr2', 'AdCO2H', 'CH2OTr', 'CO2Ad', 'C6H4(OMOM)2', 'TrBF4', 'TrPF6', 'NsN3', 'TrSCH2CO2H', 'HetB(OH)2', 'AdCH2OH', 'AdC6H4OH'];
   it('are lowered in captions and in the SI alike', () => {
     const text = words.join(' ');
     expect(formulaMatches(text).map((m) => m.text)).toEqual(words);
     expect(siFormulaMatches(text).map((m) => m.groups[0])).toEqual(words);
   });
   it('but not in a virus, gene or protein name', () => {
-    for (const w of ['AdV5', 'MEMO1', 'NsP2', 'Ad5']) { expect(formulaMatches(w), w).toEqual([]); expect(siFormulaMatches(w), w).toEqual([]); }
+    // (human adenovirus 5 and its vectors, chimpanzee adenovirus C68, porcine adenovirus 3, β-TrCP1, the Duffy
+    // binding and circumsporozoite proteins of P. vivax, alphavirus nsP2, HET-C2, MOMP, MEMS2: names, not
+    // formulas. No source needed: words staging left alone)
+    for (const w of ['AdV5', 'MEMO1', 'NsP2', 'Ad5', 'HAdV5', 'HAdV41', 'FAdV4', 'CAdV2', 'HAd5', 'BAd3', 'PAd3', 'AdC68', 'AdC7', 'AdCy5', 'AdSS1', 'AdK1',
+      'TrCP1', 'TrP53', 'PvDBP2', 'PvS25', 'PvCSP2', 'MOMP1', 'MEMS2', 'HetC2', 'Ad4BP', 'NsP3', 'PMBP1', 'SEMP1']) { expect(formulaMatches(w), w).toEqual([]); expect(siFormulaMatches(w), w).toEqual([]); }
   });
   it('every named group with an NH2 is read as one the label reader knows', () => {
-    for (const w of words) expect(Object.keys(NICKNAMES).some((n) => w.startsWith(n)), w).toBe(true);
+    for (const w of words) expect(Object.keys(NICKNAMES).some((n) => w.includes(n)), w).toBe(true);
   });
   it('and a long word of them is checked quickly', () => {
     const t0 = performance.now();
     formulaMatches(`${'PrAcArNpTBS'.repeat(9)}!2`);
     siFormulaMatches(`${'PrAcArNpTBS'.repeat(9)}!2`);
+    for (const w of ['Ad2P', 'AdPtBu2', 'TrNH', 'BuPAd2', 'OMOM']) { formulaMatches(`${w.repeat(12)}!2`); siFormulaMatches(`${w.repeat(12)}!2`); }
     expect(performance.now() - t0).toBeLessThan(1000);
   });
   it('Raise Charge Digits reads the same groups', () => {
@@ -301,6 +360,9 @@ describe('formula digits after a named group', () => {
     expect(chargeDigitEdits('TosPO32-', () => false).map((e) => e.start)).toEqual([6, 7]);
     expect(chargeDigitEdits('FmocPO32-', () => false).map((e) => e.start)).toEqual([7, 8]);
     expect(chargeDigitEdits('PhPO32-', () => false).map((e) => e.start)).toEqual([5, 6]);
+    // (a group alone: the digit may count it. A metal alone, Fe2+, is raised as before)
+    for (const w of ['Boc2+', 'Cy2+', 'Mes2-']) expect(chargeDigitEdits(w, () => false), w).toEqual([]);
+    expect(chargeDigitEdits('Fe2+', () => false)).toHaveLength(2);
   });
 });
 
@@ -313,7 +375,17 @@ describe('text read as chemistry', () => {
     expect(order('HAlAlH')).toEqual([2]);
     expect(order('H2CPbH2')).toEqual([2]);
     expect(order('H3PbPbH3')).toEqual([1]);
+    // (a lead(II) atom keeps its pair: ArPbPbAr has a single bond, Pu, Twamley and Power, J. Am. Chem. Soc. 2000, 122, 3524)
+    expect(order('HPbPbH')).toEqual([1]);
     expect(order('H2AlAlH2')).toEqual([1]);
+  });
+  it('and leaves a vinyl beside it its double bond', () => {
+    // (carbon makes four bonds, no source needed: M–CH=CH2)
+    const doubles = (t: string) => {
+      const g = readSpecies(t, { asked: true } as never)?.graph;
+      return g?.bonds.filter((b) => b.order === 2).map((b) => [g.atoms[b.a].z, g.atoms[b.b].z]);
+    };
+    for (const t of ['HAlCHCH2', 'H2PbCHCH2', 'HPbCHCH2', 'AlHCHCH2', 'CH3PbHCHCH2']) expect(doubles(t), t).toEqual([[6, 6]]);
   });
 });
 
@@ -378,6 +450,30 @@ describe('commands on the chosen structures', () => {
     await add('caption');
     expect(made).toEqual([[na, cl]]);
   });
+  it('Add ID Label gives two salts of one amine their own IDs, and a copy of a salt its own again', async () => {
+    // (each counterion drawn before its ammonium: the key is the whole salt's, not its first atom's)
+    const doc = new Doc();
+    const salts: Set<number>[] = [];
+    const keys = new Map<number, string>();
+    doc.edit('salts', () => {
+      for (const [anion, z, cation] of [['[Cl-]', 17, 'C[NH3+]'], ['[Cl-]', 17, 'CC[NH3+]'], ['[Br-]', 35, 'C[NH3+]'], ['[Cl-]', 17, 'C[NH3+]']] as const) {
+        const x = doc.addAtom(0, salts.length * 50, z, { charge: -1 }).id, n = doc.addAtom(20, salts.length * 50, 7, { charge: 1 }).id;
+        keys.set(x, anion); keys.set(n, cation);
+        salts.push(new Set([x, n]));
+      }
+    });
+    const texts: string[] = [];
+    const add = (picked: Set<number>[]) => runnable<(role: string) => Promise<void>>(body('async function addTiedText('), 'addTiedText', {
+      doc, chosenStructures: () => picked, oneBySalt, saltFragment: (_d: Doc, id: number) => salts.find((s) => s.has(id)), wholeKey, WHY: {}, flash: () => {}, numbering: { style: 'numbers', same: true, prefix: '', suffix: '' },
+      sameDrawing: () => ({ left: () => false }), structureKeys: async () => keys, plainText, idText, placeAttached: () => {},
+      lookCaption: (_d: Doc, role: string, f: Set<number>, runs: { text: string }[]) => { texts.push(runs[0].text); return { x: 0, y: 0, runs, justify: 'left', attach: { role, atoms: [...f] } }; },
+      editor: { measure: () => null, nextCompoundNumber: () => Math.max(0, ...texts.map(Number)) + 1, changed: () => {}, typeInto: () => {}, clearSelection: () => {}, sel: { captions: new Set() } },
+    })('label');
+    await add(salts.slice(0, 3));
+    expect(texts).toEqual(['1', '2', '3']);
+    await add([salts[3]]);
+    expect(texts[3]).toBe('1');
+  });
   it('Expand Label says the engine is not ready rather than that the label isn\'t chemistry', async () => {
     const said: string[] = [];
     const doc = new Doc();
@@ -388,6 +484,14 @@ describe('commands on the chosen structures', () => {
     });
     await expandLabel();
     expect(said.join()).not.toContain('not read as chemistry');
+    expect(said).toEqual(['engine loading']);
+    // (and when the engine is ready by the time the answer is said)
+    said.length = 0;
+    const chem = { ready: false, smilesToMol: async () => { chem.ready = true; return null; } };
+    await runnable<(full?: boolean) => Promise<void>>(body('async function expandLabel('), 'expandLabel', {
+      doc, sameDrawing: () => ({ left: () => false }), selectedSpecies: () => [], WHY: {}, expandSmiles: () => '', flash: (m: string) => said.push(m),
+      engineDownText: () => 'engine loading', chem, editor: { expandableLabels: () => [{ id, smiles: 'C' }], expandLabels: () => 0, sel: { atoms: new Set() } },
+    })();
     expect(said).toEqual(['engine loading']);
   });
 });

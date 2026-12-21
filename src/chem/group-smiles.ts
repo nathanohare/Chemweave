@@ -1,7 +1,7 @@
 // A drawn group written as SMILES, starting at the atom where it joins the rest of the
 // structure, for nicknames of the person's own and contracted labels.
 
-import { joinValence, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
+import { joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
 import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
@@ -92,7 +92,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
         const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
         for (const b of lg.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
         const hs = (i: number) => lg.atoms[i].hCount ?? implicitHydrogens(lg.atoms[i].z, Math.ceil(used[i] - 1e-6), lg.atoms[i].charge);
-        const at = negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
+        const at = labelChargeOnRing(doc, a) ? 0 : negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
         const m = g.atoms[base + at];
         // (a charge given to another of its atoms takes the place of one of that atom's hydrogens)
         if (at !== 0 && m.hCount) m.hCount -= 1;

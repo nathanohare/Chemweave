@@ -300,15 +300,16 @@ function stillOverValent(g: MiniGraph, given: MiniGraph, over: readonly { atom: 
 const copyGraph = (g: MiniGraph): MiniGraph => ({ atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) });
 
 /**
- * How many bonds an aluminum or lead atom with its hydrogens written and a neighbor still has free,
- * though the valence rule gives neither any hydrogens: a plumbylene's lead can pair with another
- * (H2PbPbH2, diplumbene), as tin and silicon do.
+ * 1 for an aluminum or lead atom with its hydrogens written and a neighbor that is one bond short,
+ * though the valence rule gives neither any hydrogens: it can pair with another (H2PbPbH2, diplumbene),
+ * as tin and silicon do. 0 with two short: a lead(II) atom, whose pair stays its own (HPbPbH has a
+ * single bond, as in ArPbPbAr: Pu, Twamley and Power, J. Am. Chem. Soc. 2000, 122, 3524).
  */
 function metalFree(g: MiniGraph, i: number): number {
   const a = g.atoms[i];
   if (a.dummy || a.hCount === undefined || (a.z !== 13 && a.z !== 82)) return 0;
   const used = g.bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
-  return used ? Math.max(0, (maxValence(a.z, a.charge) ?? 0) - used - a.hCount) : 0;
+  return used && (maxValence(a.z, a.charge) ?? 0) - used - a.hCount === 1 ? 1 : 0;
 }
 
 /** Whether two bonded aluminum or lead atoms both have a bond free (metalFree). */
@@ -330,8 +331,11 @@ function freeValence(g: MiniGraph): number[] {
  */
 function unsaturated(g0: MiniGraph): MiniGraph | null {
   const g = copyGraph(g0);
-  const free = freeValence(g).map((n, i) => n || metalFree(g, i));
-  for (let pass = 0; pass < 2; pass++) {
+  const free = freeValence(g);
+  const metal = g.atoms.map((_, i) => metalFree(g, i));
+  for (let pass = 0; pass < 3; pass++) {
+    // (lead and aluminum last, with what the others leave: the C=C of H2PbCH=CH2 is the vinyl's)
+    if (pass === 2) metal.forEach((n, i) => { free[i] += n; });
     for (const b of g.bonds) {
       if (b.order === 1.5 || b.order >= 3) continue;
       const n = Math.min(free[b.a], free[b.b], 3 - b.order);
@@ -342,7 +346,7 @@ function unsaturated(g0: MiniGraph): MiniGraph | null {
     }
   }
   // (lead or aluminum with one left over is left as written, PbH2: neither has a valence it must fill)
-  return free.some((f, i) => f > 0 && hasImplicitH(g.atoms[i].z)) ? null : g;
+  return free.some((f, i) => f > metal[i]) ? null : g;
 }
 
 /** A neutral N with one O double-bonded and one O on its own (N(=O)O, too many bonds) as the nitro group N⁺(=O)O⁻. */

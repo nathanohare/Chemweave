@@ -4,7 +4,7 @@
 
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
-import { formulaGroupNames } from '../chem/r-numbers';
+import { formulaUnits } from '../chem/r-numbers';
 import { chargeDigitEdits, chargeNote } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
@@ -15,9 +15,9 @@ const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
   + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
   + 'Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr D T').split(' ');
-const GROUPS = formulaGroupNames(ELEMENTS);
+const UNITS_READ = formulaUnits(ELEMENTS, ALKYL_MARKS);
 // (one list with the R-number and label readers. TBS and TIPS need no entry: they read as the elements
-// T, B, S and T, I, P, S; formulaGroupNames leaves out every name readable as a run of other units.)
+// T, B, S and T, I, P, S; formulaUnits leaves out every name readable as a run of other units.)
 // Ligands written in lower case: part of a formula inside brackets (Pd2(dba)3, Ni(cod)2,
 // [Ir(cod)Cl]2); "pin" also straight after B (B2pin2).
 const LIGANDS = ['dba', 'cod', 'nbd', 'bpy', 'bipy', 'dtbbpy', 'dtbpy', 'ppy', 'phen', 'py', 'acac',
@@ -29,7 +29,7 @@ const alternatives = (words: string[]) => [...words].sort((a, b) => b.length - a
 // one unit of a formula: an element, a group, or an alkyl group with an i/n/s/t in front
 // (iPr2NEt, nBu4NI, tBu3P, N(iPr)2, Ti(OiPr)4)
 // (the i, n, s or t that counts is marked first: see formula-marks.ts)
-const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${alternatives([...ELEMENTS, ...GROUPS])})`;
+const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${UNITS_READ})`;
 const INNER = `(?:${alternatives(LIGANDS).replace(/\bpin\b/, `[p${PIN_MARK}]in`)}|${UNIT})`;
 const PAREN = `\\((?:${INNER}\\d*)+\\)\\d*`;
 const BRACKET = `\\[(?:${INNER}\\d*|${PAREN})+\\]\\d*`;
@@ -37,10 +37,10 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 
 // Words that look like formulas but are not: SN1/SN2 mechanisms, transition states, IC50
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
-const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C|AdV\d+|MEMO1|NsP\d+/;
+const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C/;
 // (U2OS, UV\d* and Ho2C: read as elements once U, V and Ho became elements: the U2OS cell line, UV
 // lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o;
-// AdV5, MEMO1 and NsP2: an adenovirus, a gene and a viral protein, readable as Ad, MEM and Ns with elements)
+// names such as HAdV5 and TrCP1, readable as Ad and Tr with elements, are told apart by formulaUnits)
 const FORMULA_EXCEPTIONS = EXCEPTION_WORDS.source;
 
 /** Is this whole word one of those (SN2, IC50, HCT116), so not a formula whatever its letters? */
