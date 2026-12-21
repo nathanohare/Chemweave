@@ -52,12 +52,21 @@ export function isPdfName(name: unknown): name is string {
   return isAttachmentName(name) && name.toLowerCase().endsWith('.pdf');
 }
 
-/** The name a reference's PDF is kept under: its id, made a plain file name (with a short code of the id when it had to be changed, so two ids never share a file). */
-export function pdfFileName(id: string): string {
+/**
+ * The name a reference's PDF is kept under: its id, made a plain file name (with a short code of
+ * the id when it had to be changed, so two ids never share a file). `taken`: the files other
+ * references' PDFs are kept under; a name among them (in any case, as on Windows) gets a number,
+ * since an id can be spelled like another's changed name (the id CON-<its code>; outside review of #1302).
+ */
+export function pdfFileName(id: string, taken: Iterable<string> = []): string {
   const plain = id.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 80);
   let name = plain && plain === id ? plain : `${plain || 'reference'}-${idCode(id)}`;
-  if (DEVICE.test(name)) name = `ref-${name}`;
-  return `${name}.pdf`;
+  // (a Windows device name, CON or NUL, gets the id's code too, as a changed name does: "ref-CON" would be the name of the id ref-CON's own PDF)
+  if (DEVICE.test(name)) name = `${name}-${idCode(id)}`;
+  const used = new Set([...taken].map((t) => t.toLowerCase()));
+  let file = `${name}.pdf`;
+  for (let n = 2; used.has(file.toLowerCase()); n++) file = `${name}-${n}.pdf`;
+  return file;
 }
 
 /** A short code for some text (FNV-1a, in base 36). */

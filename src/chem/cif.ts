@@ -63,7 +63,7 @@ function tokens(text: string): Token[] {
       i++;
       while (i < lines.length && !lines[i].startsWith(';')) body.push(lines[i++]);
       i++;
-      out.push(['value', body.join('\n').replace(/^\n+|\n+$/g, '').trim()]);
+      out.push(['value', body.join('\n').trim()]);
       continue;
     }
     let pos = 0;

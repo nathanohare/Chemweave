@@ -496,6 +496,7 @@ export function tTest(kind: TTestKind, a: Group, b: Group, hypDiff: number, alph
     xa = pairs.map((p) => p[0]); xb = pairs.map((p) => p[1]);
   }
   if (xa.length < 2 || xb.length < 2) return 'Each variable needs at least two numbers.';
+  if (!Number.isFinite(hypDiff)) return 'Give the Hypothesized Mean Difference as a number.';
   const n1 = xa.length, n2 = xb.length, m1 = mean(xa), m2 = mean(xb);
   const v1 = devSq(xa) / (n1 - 1), v2 = devSq(xb) / (n2 - 1);
   const out = new Out();
@@ -565,7 +566,8 @@ export function fTest(a: Group, b: Group, alpha: number): ToolOutput | string {
 export function zTest(a: Group, b: Group, var1: number, var2: number, hypDiff: number, alpha: number): ToolOutput | string {
   const xa = nums(a), xb = nums(b);
   if (!xa.length || !xb.length) return 'Each variable needs at least one number.';
-  if (!(var1 > 0) || !(var2 > 0)) return 'Give both known variances (above 0).';
+  if (!(var1 > 0) || !(var2 > 0) || !Number.isFinite(var1) || !Number.isFinite(var2)) return 'Give both known variances (above 0).';
+  if (!Number.isFinite(hypDiff)) return 'Give the Hypothesized Mean Difference as a number.';
   const z = (mean(xa) - mean(xb) - hypDiff) / Math.sqrt(var1 / xa.length + var2 / xb.length);
   const out = new Out();
   out.put(0, 0, 'z-Test: Two Sample for Means');

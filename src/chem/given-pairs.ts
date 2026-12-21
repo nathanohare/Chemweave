@@ -2,10 +2,45 @@
 // pair: the atom that gives it keeps the hydrogens it has as a free molecule. Used for text boxes
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
-import { hasImplicitH, implicitHydrogens, isMetal, lowestValence } from './elements';
+import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, metalFormula } from './elements';
 import { groupFormula } from './group-formula';
-import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelDonates, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { stereoSense } from './stereo';
 import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
+
+/**
+ * Does the label on `a` give the metal at the other end of its ordinary line `b` a lone pair (PPh3 or
+ * NH3 on Pt)? One rule for the molfile writer, CDXML files, the label's tooltip and Contract, so they
+ * agree. Its other bonds count by bond order (the NH of C=NH on a metal is an imine's N giving its
+ * pair). Not a label with a + charge of its own, NH3 with a + on Al−: its pair already makes the
+ * bond, the charge-separated form of the adduct, an ordinary bond (outside review of PR #1232). In a
+ * file (`files`), not a line drawn with a wedge, hash or wavy line either, which is written as drawn
+ * (a coordination bond goes from its donor and has no stereo of its own), except a CO's: M–C≡O as an
+ * ordinary bond is a file no reader takes. `look`: the bond as the file writes it (a chair drawn flat).
+ */
+export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boolean; look?: Bond } = {}): boolean {
+  if (!a.label || a.charge > 0 || isMetalAtom(a) || outsideValence(b) || !otherIsMetal(doc, b, a.id)) return false;
+  if (opts.files && !isCarbonylLabel(a.label) && stereoSense(opts.look ?? b)) return false;
+  const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!)
+    .filter((o) => !outsideValence(o) && !otherIsMetal(doc, o, a.id)).reduce((s, o) => s + o.order, 0);
+  return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+}
+
+/**
+ * Lines from a label's first atom to a metal that take none of the donor's valence: a drawn dative
+ * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file).
+ */
+export function headDonations(doc: Doc, a: Atom): Set<number> {
+  const out = new Set<number>();
+  if (!a.label) return out;
+  for (const id of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(id)!;
+    const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+    if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
+  }
+  return out;
+}
 
 /**
  * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
@@ -22,11 +57,12 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
  * acyl's carbon has one, so it is not carbon monoxide).
  */
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
-const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
+export const LONE_PAIR: ReadonlySet<number> = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
 export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
+  if (!NICKNAMES[body]) body = metalFormula(body);
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
   const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
   const starts = tokenStarts(g, body);
@@ -98,6 +134,15 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   const dative = (b: { a: number; b: number }) => (given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a));
   if (opts.files) {
     d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
+    if (body === '(RhCl(COD))2' && !NICKNAMES[body]) {
+      const rh = d.atoms.flatMap((a, i) => a.z === 45 ? [i] : []);
+      const cl = d.atoms.flatMap((a, i) => a.z === 17 ? [i] : []);
+      if (rh.length === 2 && cl.length === 2) {
+        for (const i of cl) for (const m of rh) {
+          if (!d.bonds.some((b) => (b.a === i && b.b === m) || (b.a === m && b.b === i))) d.bonds.push({ a: i, b: m, order: 9 });
+        }
+      }
+    }
     // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the
     // label joins it once: the file gets a coordination bond from its other donor atoms too (no
     // hydrogens change: a lone pair given takes none); review of PR #1083. Which atoms, as the

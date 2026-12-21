@@ -372,10 +372,11 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
     const e = /^(−?\d+(?:\.\d+)?) × 10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/.exec(t);
     return e ? `${e[1].replace('−', '-')}E${plainRaised(e[2])}` : clean(v);
   };
-  // (`order`: the columns in the order the window shows them, by table part)
+  // (`order`: the columns in the order the window shows them, by table part; a heading is cleaned
+  // as a cell is, since an imported CSV heading can hold a line break; outside review of #1302)
   const block = (columns: KbColumn[], rs: RowMatch[], part?: string) => {
     const cols = (order ? order(columns, part) : columns).filter((c) => !c.hidden && !c.picture);
-    return [cols.map((c) => c.label).join('\t'), ...rs.map((m) => cols.map((c) => cell(c, m.row[c.key])).join('\t'))].join('\n');
+    return [cols.map((c) => clean(c.label)).join('\t'), ...rs.map((m) => cols.map((c) => cell(c, m.row[c.key])).join('\t'))].join('\n');
   };
   // a table in parts: each part under its title, a blank line between
   if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs, p.key)}`).join('\n\n');
@@ -388,27 +389,53 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
  * shifts; a column called Solvent, Nucleus or Kind gets a filter list.
  */
 export function parseUserTable(text: string, title: string, id: string): KbTable | null {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim());
-  if (lines.length < 2) return null;
-  const sep = lines[0].includes('\t') ? '\t' : ',';
-  const split = (l: string): string[] => {
-    if (sep === '\t') return l.split('\t').map((s) => s.trim());
-    const out: string[] = [];
-    let cur = '', quoted = false;
-    for (let i = 0; i < l.length; i++) {
-      const ch = l[i];
+  const plain = text.replace(/\r\n?/g, '\n');
+  const sep = (plain.split('\n').find((l) => l.trim()) ?? '').includes('\t') ? '\t' : ',';
+  // the rows, read over the whole text rather than line by line: a quoted cell may hold a line
+  // break, as a spreadsheet's CSV writes one (tab-separated text keeps its quotes as typed). A quote
+  // opens a quoted cell only at the cell's start (as the sheet's own CSV reader does); one inside a
+  // cell, such as an inch mark, is just a character. A quote that is never closed is read again line
+  // by line, so it takes the rest of its own line, not every row after it (review of #1302).
+  const read = (spanLines: boolean): string[][] | null => {
+    const out: string[][] = [];
+    // (`filled`: the cell so far has more than spaces in it, kept as a flag rather than looked for
+    // in the cell at each quote, which a long cell of quotes made slow; outside review of #1302.
+    // `broke`: the quoted cell open now has a line break in it)
+    let row: string[] = [], cur = '', quoted = false, seen = false, filled = false, broke = false;
+    const endCell = () => { row.push(cur.trim()); cur = ''; filled = false; };
+    const endRow = () => {
+      endCell();
+      // (a line with only separators on it is still a row, as when lines were read one by one)
+      if (seen) out.push(row);
+      row = []; seen = false;
+    };
+    for (let i = 0; i < plain.length; i++) {
+      const ch = plain[i];
+      const space = /\s/.test(ch);
+      if (!space) seen = true;
       if (quoted) {
-        if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; }
-        else if (ch === '"') quoted = false;
-        else cur += ch;
-      } else if (ch === '"') quoted = true;
-      else if (ch === ',') { out.push(cur.trim()); cur = ''; }
-      else cur += ch;
+        if (ch === '"' && plain[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') {
+          quoted = false; filled = true;
+          // a quoted cell that ran over a line break ends at a separator or a line's end: a quote
+          // with more of the cell after it is a later row's, and the cell's own was never closed,
+          // so the text is read again line by line, each row kept apart (outside review of #1302)
+          if (broke && !/^[ \t]*(?:,|\n|$)/.test(plain.slice(i + 1, i + 200))) return null;
+          broke = false;
+        } else if (ch === '\n' && !spanLines) { quoted = false; endRow(); }
+        else { if (ch === '\n') broke = true; cur += ch; }
+      } else if (ch === '"' && sep === ',' && !filled) { quoted = true; broke = false; cur = ''; }
+      else if (ch === sep) endCell();
+      else if (ch === '\n') endRow();
+      else { cur += ch; if (!space) filled = true; }
     }
-    out.push(cur.trim());
+    if (quoted && spanLines) return null;
+    endRow();
     return out;
   };
-  const cellsOf = lines.slice(1).map(split);
+  const lines = read(true) ?? read(false)!;
+  if (lines.length < 2) return null;
+  const cellsOf = lines.slice(1);
   // (a column with no heading, such as the row names of a table copied from a spreadsheet, is named
   // by its place, so each heading stays over its own values; one with no heading and nothing in it,
   // from a separator at the end of the line, is left out)
@@ -416,7 +443,7 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
   // column with no heading, which a file of thousands of empty headings would take minutes over; outside review of #1287)
   const filled = new Set<number>();
   for (const c of cellsOf) c.forEach((v, i) => { if (v !== '') filled.add(i); });
-  const keep = split(lines[0]).map((h, i) => ({ h, i })).filter(({ h, i }) => h || filled.has(i));
+  const keep = lines[0].map((h, i) => ({ h, i })).filter(({ h, i }) => h || filled.has(i));
   const heads = keep.map(({ h, i }) => h || `Column ${i + 1}`);
   if (heads.length < 2) return null;
   const used = new Set<string>();

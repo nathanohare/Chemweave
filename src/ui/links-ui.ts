@@ -8,6 +8,7 @@ import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
+import { BLANK_START, INVISIBLE_START } from '../text/invisible';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -66,11 +67,13 @@ export { networkPath };
 
 /** Follow a link: a web page or DOI in the browser, an e-mail in the mail program, a file, or a place here. */
 export async function followLink(given: string): Promise<void> {
-  // (read past spaces, control and invisible format characters before it, as the link it is:
-  // ' ms-msdt:' is still another program's address, ' https://' still a web page; coordinators #808, from #908)
-  const link = given.replace(/^[\s\p{Cc}\p{Cf}]+/u, '');
+  // (read past spaces, control and format characters before it, and any other character that shows
+  // as nothing (invisible.ts BLANK_START, the same set a copied link is judged by, own-copy.ts
+  // allowedLink), as the link it is: ' ms-msdt:' is still another program's address, ' https://'
+  // still a web page; coordinators #808, from #908)
+  const link = given.replace(BLANK_START, '');
   // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
-  const kind = /^[\p{Cc}\p{Cf}]*[ \u00a0]+#/u.test(given) ? 'file' : linkKind(link);
+  const kind = /^[ \u00a0]+#/.test(given.replace(INVISIBLE_START, '')) ? 'file' : linkKind(link);
   if (kind === 'place') {
     if (!host.goTo(link)) host.flash(`The place this link goes to (${describeLink(link, (p) => host.placeName?.(p) ?? null)}) isn't in the file any more.`);
     return;
@@ -81,12 +84,15 @@ export async function followLink(given: string): Promise<void> {
     const refuse = () => host.flash(`This link (${link.slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
     if (/^[a-z][a-z0-9+.-]+:/i.test(link) && !/^file:/i.test(link)) { refuse(); return; }
     // (file:ms-msdt:… is ms-msdt:… once read as a path: tested before the document's folder goes in front)
-    if (/^[a-z][a-z0-9+.-]+:/i.test(filePath(link).replace(/^[\s\p{Cc}\p{Cf}]+/u, ''))) { refuse(); return; }
-    // (the path as written: a file whose name starts with a space keeps it; only control and
-    // invisible format characters before it are dropped)
-    const path = wholePath(filePath(/^[a-z][a-z0-9+.-]+:/i.test(link) ? link : given.replace(/^[\p{Cc}\p{Cf}]+/u, '')));
+    if (/^[a-z][a-z0-9+.-]+:/i.test(filePath(link).replace(BLANK_START, ''))) { refuse(); return; }
+    // (nor a path that is nothing but characters that show as nothing: read as a path it would be
+    // the document's own folder)
+    if (!filePath(link).replace(BLANK_START, '')) { refuse(); return; }
+    // (the path as written: a file whose name starts with a space keeps it; only the characters
+    // before it that show as nothing and are no space are dropped, invisible.ts INVISIBLE_START)
+    const path = wholePath(filePath(/^[a-z][a-z0-9+.-]+:/i.test(link) ? link : given.replace(INVISIBLE_START, '')));
     // (nor once it is read as a path: file:ms-msdt:… is ms-msdt:… by then; a drive letter, C:, is one letter)
-    if (/^[a-z][a-z0-9+.-]+:/i.test(path.replace(/^[\s\p{Cc}\p{Cf}]+/u, ''))) { refuse(); return; }
+    if (/^[a-z][a-z0-9+.-]+:/i.test(path.replace(BLANK_START, ''))) { refuse(); return; }
     // a path on another computer (\\server\share, //server/share) is read from that computer, which
     // asks this one to sign in to it: the person says yes first, before anything is read, here too
     const network = networkPath(path);

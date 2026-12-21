@@ -520,7 +520,7 @@ export const ALLOWED = [
   { file: 'src/ui/property-dialog.ts', text: 'any adduct can be typed, such as [M+H]+', why: 'the adduct as it is typed into this box' },
   { file: 'src/ui/font-box.ts', text: 'tOGGLE cASE', why: "Office's own name for this Change Case choice (UI rule 1 wins over S64 here)." },
   { file: 'src/ui/ui-inspector.ts', text: 'Toggle Button', why: 'the standard name of a button that stays pressed in (WAI-ARIA, Fluent ToggleButton), which Inspect Element teaches; not a command name' },
-  { file: 'src/accessibility.ts', text: 'greenyellow adff2f grey 808080', why: "CSS's own color names (CSS Color 4 has grey beside gray), read from colors written in a file; never shown" },
+  { file: 'src/render/css-color.ts', text: 'greenyellow adff2f grey 808080', why: "CSS's own color names (CSS Color 4 has grey beside gray), read from colors written in a file; never shown" },
   { file: 'src/editor/editor.ts', text: 'Hotkey', exact: true, why: 'the Undo step for a ChemDraw-style atom or bond key, which S82 calls a hotkey' },
   // Whole files (from the wording lint of 2026-11-16): search words, Excel's own help, and template text a person replaces
   { file: 'src/ui/command-search.ts', re: /./, why: 'former names and other words, so old words still find commands' },
@@ -590,18 +590,23 @@ export function guideFiles(root = ROOT) {
   return readdirSync(join(root, 'docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`);
 }
 
-/** The User Guide's lines that name a Settings page that isn't one: [{ file, line, text, rule, found, use }]. */
+/**
+ * The User Guide's lines that name a Settings page that isn't one, or say "worked out" for "calculated" (S26):
+ * [{ file, line, text, rule, found, use }].
+ */
 export function guideProblems(root = ROOT) {
-  const rule = BANNED.find((b) => b.use === SETTINGS_PAGE_USE);
+  const rules = [BANNED.find((b) => b.use === SETTINGS_PAGE_USE), BANNED.find((b) => b.rule === 'S26' && b.use === 'calculate')];
   const out = [];
   for (const file of guideFiles(root)) {
     readFileSync(join(root, file), 'utf8').split('\n').forEach((line, i) => {
       // (as read: bold and italics marks taken out, "**Settings ▸ Page Grid**")
       const text = line.replace(/\*+/g, '');
-      let rest = text;
-      for (let m = rule.re.exec(rest); m; m = rule.re.exec(rest)) {
-        out.push({ file, line: i + 1, text: text.trim(), rule: rule.rule, found: m[0], use: rule.use });
-        rest = rest.slice(m.index + m[0].length);
+      for (const rule of rules) {
+        let rest = text;
+        for (let m = rule.re.exec(rest); m; m = rule.re.exec(rest)) {
+          out.push({ file, line: i + 1, text: text.trim(), rule: rule.rule, found: m[0], use: rule.use });
+          rest = rest.slice(m.index + m[0].length);
+        }
       }
     });
   }

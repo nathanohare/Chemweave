@@ -382,7 +382,7 @@ function excelMoves(bytes: Uint8Array, opts: { to: (r: number, c: number) => [nu
 describe('structures and property columns after Excel moved cells', () => {
   it('writes the hidden name that Excel keeps up to date', async () => {
     const wb = part(await compounds(), 'xl/workbook.xml');
-    expect(wb).toContain('<definedName name="_ChemIllustrator_Grid" localSheetId="0" hidden="1">Compounds!$A:$A,Compounds!$B:$B,Compounds!$C:$C,Compounds!$D:$D,Compounds!$1:$1,Compounds!$2:$2</definedName>');
+    expect(wb).toContain('<definedName name="_ChemIllustrator_Grid" localSheetId="0" hidden="1">Compounds!$A:$A,Compounds!$B:$B,Compounds!$C:$C,Compounds!$D:$D,Compounds!$1:$1,Compounds!$2:$2,Compounds!$3:$3</definedName>');
     // and it isn't one of the workbook's own names here
     const { book } = await readXlsx(await compounds());
     expect(book.names).toEqual([]);
@@ -391,7 +391,8 @@ describe('structures and property columns after Excel moved cells', () => {
   it('finds them again after a row is put in above the table', async () => {
     const moved = excelMoves(await compounds(), {
       to: (r, c) => [r + 1, c], rowsMove: true,
-      name: (f) => f.replace('$1:$1', '$2:$2').replace(/\$2:\$2$/, '$3:$3'),
+      // (every row the name lists one down, as Excel moves it)
+      name: (f) => f.replace(/\$(\d+):\$(\d+)/g, (_, a: string, b: string) => `$${Number(a) + 1}:$${Number(b) + 1}`),
     });
     const { s, warnings } = await open(moved);
     expect(warnings).toEqual([]);
@@ -502,5 +503,69 @@ describe('structures and property columns after Excel moved cells', () => {
     expect([gone.col(0), gone.col(3)]).toEqual([null, 2]);
     // a name that doesn't list as many: nothing is moved
     expect(readGridName('Data!$A:$A', grid)).toBe(STILL);
+  });
+});
+
+// Masses: ethanol C2H6O 46.07 g/mol (PubChem CID 702), acetone C3H6O 58.08 g/mol (PubChem CID 180).
+describe('Excel lows 1413 ▸ a chemistry formula\'s single cell after Excel took out a row between the two', () => {
+  /** What Excel does to the grid's name when it takes out row `gone` (0-based): that row #REF!, those below one up. */
+  const takeOut = (gone: number) => (f: string) => f.replace(/(Compounds!)\$(\d+):\$(\d+)/g, (_, q: string, a: string) => {
+    const r = Number(a) - 1;
+    return r === gone ? `${q}#REF!` : r > gone ? `${q}$${r}:$${r}` : `${q}$${a}:$${a}`;
+  });
+  const rowOut = (gone: number) => (r: number, c: number): [number, number] | null => (r === gone ? null : [r > gone ? r - 1 : r, c]);
+
+  it('keeps pointing at the structure above the row taken out (=MW(A5) in B10, row 7 taken out)', async () => {
+    const wb = withChem(new Workbook(['Compounds']));
+    const s0 = wb.sheet;
+    wb.edit('Type', () => {
+      s0.setStructure(4, 0, ETHANOL);
+      s0.setInput(9, 1, '=MW(A5)');
+    });
+    await settle(wb);
+    const bytes = await writeXlsx(wb, pictures);
+    const { s } = await open(excelMoves(bytes, { to: rowOut(6), rowsMove: true, name: takeOut(6) }));
+    expect(atomsAt(s, 4, 0)).toBe(3);
+    // Excel's B9 holds =MW(A5): A5 is above the row taken out and stays where it was
+    expect(s.cell(8, 1)?.input).toBe('=MW(A5)');
+    expect(s.value(8, 1)).toBeCloseTo(46.07, 2);
+  });
+
+  it('keeps two formulas in one row on their own structures (=MW(A2), =MW(A3) in row 10, row 5 taken out)', async () => {
+    const wb = withChem(new Workbook(['Compounds']));
+    const s0 = wb.sheet;
+    wb.edit('Type', () => {
+      s0.setStructure(1, 0, ETHANOL);
+      s0.setStructure(2, 0, ACETONE);
+      s0.setInput(9, 1, '=MW(A2)');
+      s0.setInput(9, 2, '=MW(A3)');
+    });
+    await settle(wb);
+    const bytes = await writeXlsx(wb, pictures);
+    const { s } = await open(excelMoves(bytes, { to: rowOut(4), rowsMove: true, name: takeOut(4) }));
+    expect(s.cell(8, 1)?.input).toBe('=MW(A2)');
+    expect(s.cell(8, 2)?.input).toBe('=MW(A3)');
+    expect(s.value(8, 1)).toBeCloseTo(46.07, 2);
+    expect(s.value(8, 2)).toBeCloseTo(58.08, 2);
+  });
+
+  it('does not take the rows such a formula lists for how the rows above them moved (a structure under a formula in A1)', async () => {
+    // (A1 holds a plain formula; the structure in A2 is above the row taken out, which Excel leaves where it was: guessed
+    // from B10's listed rows it would be in A1, taken for replaced by A1's formula and lost)
+    const wb = withChem(new Workbook(['Compounds']));
+    const s0 = wb.sheet;
+    wb.edit('Type', () => {
+      s0.setInput(0, 0, '=1+1');
+      s0.setStructure(1, 0, ACETONE);
+      s0.setStructure(4, 0, ETHANOL);
+      s0.setInput(9, 1, '=MW(A5)');
+    });
+    await settle(wb);
+    const bytes = await writeXlsx(wb, pictures);
+    const { s } = await open(excelMoves(bytes, { to: rowOut(2), rowsMove: true, name: takeOut(2) }));
+    expect(s.cell(0, 0)?.input).toBe('=1+1');
+    expect(atomsAt(s, 1, 0)).toBe(4);
+    expect(atomsAt(s, 3, 0)).toBe(3);
+    expect(s.cell(8, 1)?.input).toBe('=MW(A4)');
   });
 });
