@@ -341,6 +341,9 @@ function withoutDeltaBrackets(text: string): string {
  */
 function unlabelled(data: string, afterDelta: boolean): string {
   const outside = (text: string, at: number) => { const b = text.slice(0, at); return b.split('(').length === b.split(')').length; };
+  // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
+  if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
+  data = data.replace(LATER_NUCLEUS, ' ');
   if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*\s)/, '');
   return data
     // (a whole-number shift with its count, "δC128 (2C)", "δH0 (s, 9H)", too: only a label has a
@@ -354,6 +357,11 @@ function unlabelled(data: string, afterDelta: boolean): string {
     .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
+
+/** A nucleus other than 1H and 13C right before its shift, at the start of what follows the heading's δ ("δF-62.1") or
+ *  after a later δ ("…, δF-113.4"); not a label with its shift in brackets, "δF-2 (141.2)". */
+const OTHER_NUCLEUS = /^\s*_?\{?(?:\d{1,3})?(?:F|P|B|N|D|Si|Sn|Se|Te|Li|Al|Hg|Pt)\}?(?=[−-]?\d+(?:\.\d|\s*\((?!\s*[−-]?\d+\.\d)))/;
+const LATER_NUCLEUS = /δ\s*_?\{?(?:\d{1,3})?(?:F|P|B|N|D|Si|Sn|Se|Te|Li|Al|Hg|Pt)\}?(?=[−-]?\d+(?:\.\d|\s*\((?!\s*[−-]?\d+\.\d)))/g;
 
 const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
 
@@ -533,8 +541,9 @@ const NUCLEUS_NAMES: Record<string, string> = { '1h': '1H', '¹h': '1H', h: '1H'
 /** A row as typed in the table: the solvent by its usual name, the nucleus as 1H or 13C, the shift a number (null when it isn't one: the row is left out). */
 export function impurityRowFrom(on: boolean, solvent: string, nucleus: string, shift: string, what: string): ImpurityRow | null {
   // (a minus typed any way, an en dash too, and a decimal comma)
-  const t = plainMinus(shift.trim()).replace(/^(-?\d+),(\d+)$/, '$1.$2'), v = Number(t);
-  if (!t || !Number.isFinite(v)) return null;
+  // (a plain decimal only: not "0x10" or "1e3", which Number would take)
+  const t = shift.trim().replace(/^[‐-―−\uFE58\uFE63\uFF0D]/, '-').replace(',', '.'), v = Number(t);
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t) || !Number.isFinite(v)) return null;
   const n = nucleus.trim();
   return { solvent: canonicalSolvent(solvent) || solvent.trim(), nucleus: NUCLEUS_NAMES[n.toLowerCase().replace(/\s/g, '')] ?? n, shift: v, what, on };
 }

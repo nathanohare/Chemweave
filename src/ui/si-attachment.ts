@@ -7,7 +7,7 @@
 
 import { dropFailureMessage, dropFailureReason, markFilesTaken } from './window-drop';
 import { SiProjectError, type SiProject, type SiSection } from '../si/project';
-import { fingerprint64, type PdfPageReader } from '../render/pdf-page';
+import { fileFingerprint, type PdfPageReader } from '../render/pdf-page';
 import { addInfo } from './info-tip';
 
 /**
@@ -88,13 +88,13 @@ export class SiAttachmentPage {
 
   /**
    * `f` after this page's saves on their way (and before those that come after it): one save of
-   * section.json at a time, each one step of Undo called `label`.
+   * section.json at a time, each one step of Undo called `label`. `refused`: when it was never run.
    */
-  private queued(label: string, f: () => Promise<void>): Promise<void> {
+  private queued(label: string, f: () => Promise<void>, refused?: () => void): Promise<void> {
     const change = this.host.change;
     // (the project's queue is asked at once: waiting for this page's own saves first, a change asked for meanwhile would go before it)
     const run = change ? Promise.all([this.saving, change(label, f)]) : this.saving.then(f);
-    this.saving = run.then(() => {}, (e: unknown) => this.host.flash(e instanceof SiProjectError ? e.message : `Could not save: ${e instanceof Error ? e.message : String(e)}`, 8000));
+    this.saving = run.then(() => {}, (e: unknown) => { refused?.(); this.host.flash(e instanceof SiProjectError ? e.message : `Could not save: ${e instanceof Error ? e.message : String(e)}`, 8000); });
     return this.saving;
   }
 
@@ -154,8 +154,9 @@ export class SiAttachmentPage {
     if (this.host.project.readOnly || this.disposed) return this.saving;
     if ((this.asked.get(key) ?? str(this.s.data[key])) === value) return this.saving;
     this.asked.set(key, value);
+    const done = (): void => { if (this.asked.get(key) === value) this.asked.delete(key); };
     return this.queued('Edit', async () => {
-      if (this.asked.get(key) === value) this.asked.delete(key);
+      done();
       if (str(this.s.data[key]) === value) return;
       const had = key in this.s.data, before = this.s.data[key];
       this.s.data[key] = value;
@@ -165,7 +166,8 @@ export class SiAttachmentPage {
         if (had) this.s.data[key] = before; else delete this.s.data[key];
         this.host.flash(`Could not save: ${e instanceof Error ? e.message : String(e)}`, 6000);
       }
-    });
+      // (never run, the project read again meanwhile: the same text can be asked for again)
+    }, done);
   }
 
   /** Save the heading and caption still being typed (Save, Undo, another page chosen); done when their saves are written. */
@@ -198,7 +200,7 @@ export class SiAttachmentPage {
     const first = await reader.size(1).catch(() => ({ w: 595, h: 842 }));
     if (this.disposed) return 0;
     // (the whole file is in the key: a picture changed in the middle of a PDF of the same length draws it again)
-    const key = `${this.s.folder}/${file}\0${bytes.length}\0${fingerprint64(bytes)}`;
+    const key = `${this.s.folder}/${file}\0${bytes.length}\0${fileFingerprint(bytes)}`;
     const drawn = drawnPages(key, reader.count);
     const imgs: HTMLImageElement[] = [];
     for (let i = 0; i < reader.count; i++) {

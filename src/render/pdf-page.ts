@@ -187,6 +187,15 @@ export function fingerprint64(b: Uint8Array): string {
   return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
 }
 
+/** Each file's fingerprint, worked out once for as long as its bytes are held (they are never changed in place). */
+const fingerprints = new WeakMap<Uint8Array, string>();
+/** fingerprint64 of a file's bytes, remembered: a page drawn or compiled again and again doesn't read a large file through each time. */
+export function fileFingerprint(b: Uint8Array): string {
+  let got = fingerprints.get(b);
+  if (got === undefined) fingerprints.set(b, got = fingerprint64(b));
+  return got;
+}
+
 /**
  * A PDF's text, page by page, a line for each row of words (pieces on the same baseline joined,
  * a wide gap kept as spaces so table columns stay apart), for reading numbers from an

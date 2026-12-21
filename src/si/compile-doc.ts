@@ -1070,7 +1070,7 @@ class Compiler {
     }
     if (id === 'ID?') this.notes.push(`“${name || 'A compound'}” has no ID (printed as “ID?”).`);
     // its X-ray structures, right after it and without a heading
-    for (const x of this.p.anchored.get(c.id) ?? []) if (!this.excluded.has(x.id)) await this.xray(x, level, false);
+    for (const x of this.p.anchored.get(c.id) ?? []) if (!this.excluded.has(x.id)) await this.block(`section:${x.id}`, () => this.xray(x, level, false));
   }
 
   /**

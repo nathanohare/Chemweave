@@ -203,9 +203,9 @@ const storeSpare = (holder: Json, spare: FieldEntry[] | undefined): void => {
   if (!spare) return;
   if (spare.length) holder.spare_fields = cloneJson(spare); else delete holder.spare_fields;
 };
+/** An X-ray structure printed right under the compound it shows (SiProject.anchored), so not one of the tree's sections. */
+export const isAnchored = (s: SiSection): boolean => s.type === 'xray' && !!s.data.anchored && !!str(s.data.compound);
 /** Every compound of a Data section in order (those of its scheme pages too): IDs follow this order. */
-/** An X-ray structure printed right under its compound (SiProject.anchored), so not one of the tree's sections. */
-export const isAnchored = (s: SiSection): boolean => s.type === 'xray' && !!s.data.anchored;
 export const compoundsOf = (s: SiSection): SiCompound[] => s.items.flatMap((i) => (i.kind === 'scheme' ? i.children : [i]));
 
 const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
@@ -887,19 +887,25 @@ export class SiProject {
     Object.assign(data, { id: s.id, type: s.type, name: s.name });
     if (s.type === 'data') data.compound_order = this.mergeIds(s.items.map((i) => i.id), data.compound_order);
     await this.writeJson(join(s.folder, SECTION_FILE), data);
-    if (isAnchored(s)) this.followCompound(s);
+    if (s.type === 'xray' && data.anchored) this.followCompound(s, str(data.compound));
   }
 
-  /** An X-ray structure under a compound goes under the one it shows now; with none, it is a section of its own, as when the project is read. */
-  private followCompound(s: SiSection): void {
-    const to = str(s.data.compound);
+  /**
+   * An X-ray structure under a compound goes under the one it was just saved with (`to`: a change made since is not saved
+   * yet, and may never be). With none, it is in the tree until one is chosen again, or it is moved to a place of its own.
+   */
+  private followCompound(s: SiSection, to: string): void {
     const from = [...this.anchored].find(([, l]) => l.includes(s));
-    if (!from || from[0] === to) return;
-    from[1].splice(from[1].indexOf(s), 1);
-    if (!from[1].length) this.anchored.delete(from[0]);
-    if (this.compounds.some((c) => c.id === to)) { this.anchored.set(to, [...(this.anchored.get(to) ?? []), s]); return; }
-    s.data.anchored = false;
-    this.top.push(s);
+    const there = this.compounds.some((c) => c.id === to);
+    if (from ? from[0] === to : !there) return;
+    const list = from ? from[1] : s.parentId ? this.section(s.parentId).children : this.top;
+    const at = list.indexOf(s);
+    if (at < 0) return;
+    list.splice(at, 1);
+    if (from && !list.length) this.anchored.delete(from[0]);
+    s.parentId = null;
+    if (there) this.anchored.set(to, [...(this.anchored.get(to) ?? []), s]);
+    else { if (to) s.data.anchored = false; this.top.push(s); }
   }
 
   private async saveSectionFigures(s: SiSection, figures: Json): Promise<void> {
@@ -1064,11 +1070,12 @@ export class SiProject {
       if (this.depth(parent) + height(s) > MAX_SECTION_DEPTH) throw new SiProjectError(`Sections go at most ${MAX_SECTION_DEPTH} levels deep.`);
     }
     // (an X-ray structure printed under its compound becomes a section of its own in the tree)
-    const under = isAnchored(s) ? ([...this.anchored.keys()].find((id) => this.anchored.get(id)!.includes(s)) ?? '') : '';
+    const under = [...this.anchored.keys()].find((id) => this.anchored.get(id)!.includes(s)) ?? '';
     const from = under ? (this.anchored.get(under) ?? []) : s.parentId ? this.section(s.parentId).children : this.top;
     const at = from.indexOf(s);
     if (at < 0) throw new SiProjectError(`“${s.name}” can’t be moved from where it is.`);
-    if (under) {
+    // (also one that shows no compound now: a place chosen for it is its own)
+    if (s.type === 'xray' && s.data.anchored) {
       s.data.anchored = false;
       try { await this.saveSection(s); } catch (e) { s.data.anchored = true; throw e; }
     }

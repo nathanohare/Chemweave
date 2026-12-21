@@ -8,7 +8,7 @@ import { pictureDpi } from '../si/compile-doc';
 import { PICTURE_MIME } from './si-picture';
 import { ASPECTS, aspectCrop } from './picture-dialog';
 import { addInfo } from './info-tip';
-import { fingerprint64 } from '../render/pdf-page';
+import { fileFingerprint } from '../render/pdf-page';
 import { checkedSvgText } from '../io/xml';
 
 const PREVIEW_W = 480, PREVIEW_H = 340;
@@ -268,7 +268,7 @@ let madeBytes = 0;
  * the Live Preview and the SI page draw it from this, never from a file of its own.
  */
 export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit, maxSide = 0): Promise<{ bytes: Uint8Array; svg: boolean; mime: string } | null> {
-  const key = `${rel}\n${bytes.length}:${fingerprint64(bytes)}\n${maxSide}\n${e.rotate}${e.flip ? 'f' : ''}:${e.crop.l},${e.crop.t},${e.crop.r},${e.crop.b}`;
+  const key = `${rel}\n${bytes.length}:${fileFingerprint(bytes)}\n${maxSide}\n${e.rotate}${e.flip ? 'f' : ''}:${e.crop.l},${e.crop.t},${e.crop.r},${e.crop.b}`;
   const hit = made.get(key);
   if (hit) { made.delete(key); made.set(key, hit); return hit.got; }
   const got = renderEdited(rel, bytes, e, maxSide).catch(() => null);
@@ -282,8 +282,8 @@ export function editedPicture(rel: string, bytes: Uint8Array, e: PictureEdit, ma
     madeBytes += item.size;
     for (const [k, v] of made) {
       if (madeBytes <= MADE_BYTES && made.size <= MADE_KEPT) break;
-      // (never the one just made, but those asked for after it can go: one still being drawn is only forgotten)
-      if (k === key) continue;
+      // (never the one just made, but those asked for after it can go; one still being drawn holds nothing yet, and would be drawn twice)
+      if (k === key || !v.size) continue;
       made.delete(k);
       madeBytes -= v.size;
     }

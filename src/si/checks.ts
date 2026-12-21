@@ -98,9 +98,9 @@ export interface HrmsResult {
 export const monoisotopic = (r: HrmsResult): chem.Peak => r.peaks.find((p) => p.mono) ?? r.peaks[0];
 export const outOfTolerance = (r: HrmsResult): boolean => r.ppm !== null && Math.abs(r.ppm) > r.tolerance;
 
-/** A number typed in a box ("145,0625" and "−3" too); null when it isn't one. */
+/** A number typed in a box ("145,0625", "−3" and "–25.3" with an en dash too); null when it isn't one ("120–122", a range). */
 export function parseNumber(text: unknown): number | null {
-  const t = partText(text).trim().replace(/,/g, '.').replace(/−/g, '-');
+  const t = partText(text).trim().replace(/,/g, '.').replace(/−/g, '-').replace(/^[‐-–\uFE63\uFF0D]/, '-');
   if (!t || !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t.replace(/_/g, ''))) {
     return /^[+-]?(inf(inity)?|nan)$/i.test(t) ? null : null;
   }

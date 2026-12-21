@@ -4644,6 +4644,7 @@ export class SiMode {
     const [kind, id] = node.split(':');
     if (kind === 'project') return true;
     if (kind === 'compound') return p.compounds.some((c) => c.id === id);
+    if (kind === 'section' && [...p.anchored.values()].some((l) => l.some((s) => s.id === id))) return true;
     let found = false;
     const walk = (list: SiSection[]): void => {
       for (const s of list) {
@@ -4776,7 +4777,8 @@ export class SiMode {
     if (pick.kind === 'compound') return p.compounds.some((x) => x.id === pick.id) ? { kind: 'whole' } : null;
     if (pick.kind === 'scheme' || pick.kind === 'project') return { kind: 'whole' };
     if (pick.kind === 'section') {
-      const s = p.sections.find((x) => x.id === pick.id);
+      // (an X-ray structure printed under its compound is in the whole SI too)
+      const s = [...p.sections, ...[...p.anchored.values()].flat()].find((x) => x.id === pick.id);
       return !s ? null : s.type === 'spectra' ? { kind: 'section', id: s.id, ...(this.spectraAllFor?.project === p && this.spectraAllFor.id === s.id ? { all: true } : {}) } : { kind: 'whole' };
     }
     if (pick.kind === 'spectra') return p.compounds.some((c) => c.id === pick.id) ? { kind: 'spectra', id: pick.id } : null;
@@ -6632,12 +6634,14 @@ export class SiMode {
       const comps = compoundsUnder(p, sec.id);
       const what = [subs ? `${subs} sub-section${subs > 1 ? 's' : ''}` : '', comps ? `${comps} compound${comps > 1 ? 's' : ''}` : ''].filter(Boolean).join(' and ');
       if (!(await yes('Delete Section', `Move the section “${sec.name}”${what ? ` with its ${what}` : ''} to the project's Trash?`))) return;
-      const list = sec.parentId ? p.section(sec.parentId).children : p.top;
+      // (an X-ray structure printed under its compound: the next one there, else the compound)
+      const under = [...p.anchored].find(([, l]) => l.includes(sec));
+      const list = under ? under[1] : sec.parentId ? p.section(sec.parentId).children : p.top;
       const i = list.indexOf(sec);
       await this.act(async () => {
         await p.deleteSection(sec.id);
         const next = list[Math.min(i, list.length - 1)];
-        this.pick = next ? { kind: 'section', id: next.id } : sec.parentId ? { kind: 'section', id: sec.parentId } : { kind: 'project' };
+        this.pick = next ? { kind: 'section', id: next.id } : under ? { kind: 'compound', id: under[0] } : sec.parentId ? { kind: 'section', id: sec.parentId } : { kind: 'project' };
       });
       return;
     }
@@ -6838,7 +6842,8 @@ export class SiMode {
     if (JSON.stringify(drag) === JSON.stringify(target)) return null;
     if (drag.kind === 'section' && target.kind === 'section') {
       const s = p.section(drag.id), t = p.section(target.id);
-      if (isAnchored(s) || isAnchored(t)) return null;
+      // (an X-ray structure printed under its compound can be dragged to a place of its own in the tree, as with Move To; nothing goes beside one)
+      if (isAnchored(t)) return null;
       if (p.subtree(s).includes(t)) return null;
       const height = (x: SiSection): number => 1 + Math.max(0, ...x.children.map(height));
       const canIn = t.type === 'text' && p.depth(t) + height(s) <= MAX_SECTION_DEPTH;

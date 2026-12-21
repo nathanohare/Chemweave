@@ -194,7 +194,7 @@ export class SiPreview {
    * the columns' edges and where the border may go (document points), how far from the border it
    * was grabbed, where the press was, whether it has moved enough to be a drag, and its line on screen.
    */
-  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; centered: boolean; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
+  private colDrag: { ref: SiTableRef; k: number; xs: number[]; left: number; top: number; page: number; centered: boolean; textW: number; lo: number; hi: number; x: number; grab: number; from: { x: number; y: number }; started: boolean; guide: HTMLElement | null; tip: HTMLElement | null } | null = null;
 
   /**
    * Called a little after the person stops scrolling the preview (the wheel, the scrollbar, keys,
@@ -1055,7 +1055,7 @@ export class SiPreview {
     // (Escape, in the preview's keys, puts it back)
     this.ta.focus({ preventScroll: true });
     const at = b.left + b.xs[b.k];
-    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, centered, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
+    this.colDrag = { ref, k: b.k, xs: b.xs, left: b.left, top: page?.top ?? 0, page: b.page, centered, textW, lo, hi, x: at, grab: this.pointerX(e.clientX, b.page) - at, from: { x: e.clientX, y: e.clientY }, started: false, guide: null, tip: null };
     this.view.scroller.setPointerCapture(e.pointerId);
   }
 
@@ -1084,7 +1084,7 @@ export class SiPreview {
     d.guide!.style.left = `${Math.round(x)}px`;
     d.guide!.style.top = `${sc.top - host.top}px`;
     d.guide!.style.height = `${sc.height}px`;
-    const w = d.xs[d.k] - d.xs[d.k - 1] + borderWidthChange(d.x - d.left - d.xs[d.k], d.k, d.xs.length - 1, d.centered);
+    const w = d.xs[d.k] - d.xs[d.k - 1] + borderWidthChange(d.x - d.left - d.xs[d.k], d.k, d.xs, d.textW, d.centered);
     d.tip!.textContent = `${(w / PT_PER_CM).toFixed(2)} cm`;
     d.tip!.style.left = `${Math.round(x + 6)}px`;
     d.tip!.style.top = `${Math.round(e.clientY - host.top - 24)}px`;
@@ -1097,7 +1097,7 @@ export class SiPreview {
     this.colDrag = null;
     d.guide?.remove();
     d.tip?.remove();
-    const moved = borderWidthChange(d.x - (d.left + d.xs[d.k]), d.k, d.xs.length - 1, d.centered);
+    const moved = borderWidthChange(d.x - (d.left + d.xs[d.k]), d.k, d.xs, d.textW, d.centered);
     if (!keep || !d.started || Math.abs(moved) < 0.01) return;
     const widths = d.xs.slice(1).map((x, i) => x - d.xs[i]);
     widths[d.k - 1] += moved;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // SI Project small fixes (batch 941): what is read from files and pasted text, and what is kept.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Doc } from '../src/model';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -10,7 +10,10 @@ import { flagOwners } from '../src/chem/chiral-flag';
 import * as structures from '../src/library/structures';
 import { decodeText } from '../src/si/folder';
 import { decode } from '../src/si/ms-reports';
-import { peaks } from '../src/si/nmr';
+import { impurityRowFrom, peaks } from '../src/si/nmr';
+import { parseNumber } from '../src/si/checks';
+import { parsePeakLists } from '../src/chem/nmr/check';
+import { fileFingerprint } from '../src/render/pdf-page';
 import { emfPeaks, matchScore } from '../src/si/si-import-spectra';
 import * as tableFormat from '../src/si/table-format';
 import { SiPreview } from '../src/ui/si-preview';
@@ -21,6 +24,7 @@ import { htmlToRich } from '../src/text/html';
 import { plainText } from '../src/richtext';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+const tick0 = (): Promise<void> => new Promise((ok) => { setTimeout(ok, 0); });
 
 /** Methoxymethane, CH3–OMe with its methoxy group as a label; or with an "and" stereocenter bearing it. */
 function methoxy(and = false): Doc {
@@ -81,6 +85,34 @@ describe('Cyrillic text without a Unicode mark', () => {
     expect(decode(cp1251(TEXT))).toBe(TEXT);
     expect(decode(new Uint8Array([...enc('25 '), 0xb0, 0x43]))).toBe('25 °C');
   });
+
+  // (each byte as the browser's own decoder of that code page reads it, turned round)
+  const encodeAs = (page: string): ((s: string) => Uint8Array) => {
+    const back = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder(page).decode(new Uint8Array([i])), i]));
+    return (s) => new Uint8Array([...s].map((c) => back.get(c)!));
+  };
+
+  it('is still read so when two of its bytes look like a UTF-8 character by chance', () => {
+    for (const t of ['Спектр ЯМР по «ГОСТ» записан', 'ВСЁ вещество', 'Образец №5 — ЯМР— спектр', 'Вода', 'ОБРАЗЕЦ', 'Масса;Интенсивность\n194,08;1000']) {
+      const b = encodeAs('windows-1251')(t);
+      expect(decodeText(b)).toBe(t);
+      expect(decode(b)).toBe(t);
+    }
+  });
+
+  it('is not seen in Western European words, however many accented letters stand together', () => {
+    for (const t of ['Æøå æøå', 'ÅÄÖ', 'ÉÉÉ', 'ÄÖÜäöüß', 'Größe café 25 °C', '“CAFÉ” at 25 °C', '«CAFÉ»', 'µL ± ‰ – …']) {
+      const b = encodeAs('windows-1252')(t);
+      expect(decodeText(b)).toBe(t);
+      expect(decode(b)).toBe(t);
+    }
+  });
+
+  it('is not seen in UTF-8 text with a stray byte, which only that byte is read from Windows-1252', () => {
+    const b = new Uint8Array([...enc('Спектр образца при 25 '), 0xb0, ...enc('C, δ 7.26')]);
+    expect(decodeText(b)).toBe('Спектр образца при 25 °C, δ 7.26');
+    expect(decode(b)).toBe('Спектр образца при 25 °C, δ 7.26');
+  });
 });
 
 describe('a minus typed as an en dash', () => {
@@ -91,6 +123,56 @@ describe('a minus typed as an en dash', () => {
     expect(list('19F NMR (376 MHz, CDCl3) δ –62.1 (s, 3F), –113.4 (m, 1F).')).toEqual([[-62.1, null], [-113.4, null]]);
     expect(list('19F NMR (376 MHz, CDCl3) δ –62.1 – –62.4 (m, 3F).')).toEqual([[-62.1, -62.4]]);
     expect(list('1H NMR (400 MHz, CDCl3) δ 7.40–7.28 (m, 5H), 7.40 – 7.28 (m, 5H), 7.40‒7.28 (m, 5H).')).toEqual([[7.4, 7.28], [7.4, 7.28], [7.4, 7.28]]);
+  });
+
+  /** Every way of writing the start of a list, the spaces before the dash, and the dash, for a negative shift. */
+  const STARTS = ['19F NMR (376 MHz, CDCl3) δF', '31P NMR (162 MHz, CDCl3) δP', '11B NMR (128 MHz, CDCl3) δB', '29Si NMR (79 MHz, CDCl3) δ', '19F NMR (376 MHz, CDCl3) δ19F', '19F NMR (376 MHz, CDCl3) δ_F', '19F NMR (376 MHz, CDCl3) δ_{F}',
+    '19F NMR (376 MHz, CDCl3) δ (ppm)', '19F NMR (376 MHz, CDCl3) δ ppm', '19F NMR (376 MHz, CDCl3): δ', '19F NMR (376 MHz, CDCl3)', '19F NMR (376 MHz, CDCl3):', '19F NMR (δ, ppm, 376 MHz, CDCl3)', 'δ', 'δF', 'δP', 'δSi'];
+  const SPACES = ['', ' ', '  ', '     ', '\n', '\u00a0', '\u2009'];
+
+  it('in an NMR report is one after every way a list of any nucleus starts, and between two peaks', () => {
+    for (const start of STARTS) for (const sp of SPACES) for (const dash of ['–', '‒', '−', '-']) {
+      const text = `${start}${sp}${dash}62.1 (s, 3F)`;
+      expect([text, list(text)]).toEqual([text, [[-62.1, null]]]);
+    }
+    for (const mid of [',', ';', ', δF', '; δ', ' (s, 3F)', ' (s, 3F),', ' (s, 3F);', ' (s, 3F).', ' (major) and', ' (major) or', ' to', ' (s, 3F) and', ', CF3']) for (const sp of [' ', '  ', '     ', '\n']) {
+      const text = `19F NMR (376 MHz, CDCl3) δ –62.1${mid}${sp}–113.4 (m, 1F)`;
+      expect([text, list(text).map(([a]) => a)]).toEqual([text, [-62.1, -113.4]]);
+    }
+    for (const between of ['––', ' ––', '– –', ' – –', ' — –']) expect(list(`δ –62.1${between}62.4 (m)`)).toEqual([[-62.1, -62.4]]);
+  });
+
+  it('in an NMR report is one in Check NMR Data too, and a range’s dash is none in either', () => {
+    // (in a proton and a carbon report both readers find the same shifts)
+    const same = (text: string, want: [number, number][]): void => {
+      expect([text, parsePeakLists(text)[0]?.peaks.map((p) => [p.lo, p.hi])]).toEqual([text, want]);
+      expect([text, peaks(text).map((p) => [Math.min(p.shift, p.end ?? p.shift), Math.max(p.shift, p.end ?? p.shift)])]).toEqual([text, want]);
+    };
+    for (const [head, d] of [['1H NMR (400 MHz, CDCl3)', ' (s, 3H)'], ['13C NMR (101 MHz, CDCl3)', ' (1C)']] as const) {
+      for (const delta of [' δ', d.includes('H') ? ' δH' : ' δC', ' δ (ppm)', ' δ ppm', '', ':']) for (const sp of [' ', '     ', '\n']) same(`${head}${delta}${sp}–5.3${d}, 7.2${d}`, [[-5.3, -5.3], [7.2, 7.2]]);
+      for (const mid of [',', ';', d, `${d} and`, `${d}.`]) for (const sp of [' ', '    ', '\n']) same(`${head} δ 7.2${mid}${sp}–0.5${d}`.replace(/7\.2([,;])/, `7.2${d}$1`), [[7.2, 7.2], [-0.5, -0.5]]);
+      for (const range of ['7.40–7.28', '7.40 –7.28', '7.40 – 7.28', '7.40– 7.28', '7.40‒7.28', '7.40\n–7.28']) same(`${head} δ ${range}${d}`, [[7.28, 7.4]]);
+      // (a number alone before it: a range, as it has always been)
+      same(`${head} δ 17.0 –5.3${d}`, [[5.3, 17]]);
+    }
+  });
+
+  it('in an NMR report is found in linear time', () => {
+    const t0 = performance.now();
+    peaks(`δ ${' '.repeat(50_000)}–5.3 ${'– '.repeat(50_000)}–5.3`);
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+
+  it('in a number box is a minus at its start only', () => {
+    expect(['–25.3', '‒25.3', '−25.3', '-25.3', '145,0625'].map(parseNumber)).toEqual([-25.3, -25.3, -25.3, -25.3, 145.0625]);
+    expect(['120–122', '–', '––5', '5–'].map(parseNumber)).toEqual([null, null, null, null]);
+  });
+
+  it('in a shift of NMR Impurities is one with or without a digit before the point; what is no plain decimal is left out', () => {
+    const shift = (t: string): number | undefined => impurityRowFrom(true, 'CDCl3', '1H', t, 'silicone')?.shift;
+    for (const d of ['-', '–', '—', '−', '‒']) expect([d, shift(`${d}.5`), shift(`${d}0.05`), shift(`${d}0,05`)]).toEqual([d, -0.5, -0.05, -0.05]);
+    expect(['2.17', ' 2,17 ', '+1.2', '7.'].map(shift)).toEqual([2.17, 2.17, 1.2, 7]);
+    for (const t of ['0x10', '1e3', '0b11', 'Infinity', '7.40–7.28', '', '–', '.']) expect([t, shift(t)]).toEqual([t, undefined]);
   });
 
   it('in the peak labels of a spectrum’s picture is a minus, so the spectrum finds its report', () => {
@@ -147,6 +229,29 @@ describe('the right edge of a centered table dragged in the Live Preview', () =>
     }
   });
 
+  it('of a table wider than the text, which starts at the text’s left, moves with the pointer', () => {
+    // (468 pt of text; where doc-layout.ts puts a centered table's right edge: its width past the text's, else half way)
+    const T = 468, right = (w: number): number => Math.max(0, (T - w) / 2) + w;
+    for (const w of [100, 300, 460, 468, 469, 600, 900]) for (const moved of [-350, -200, -50, -10, 10, 50, 200]) {
+      const xs = [0, 40, w], change = tableFormat.borderWidthChange(moved, 2, xs, T, true);
+      if (w + change > 40) expect([w, moved, right(w + change)]).toEqual([w, moved, right(w) + moved]);
+      // (an inside border, or a table at the left, moves as far as the pointer)
+      expect(tableFormat.borderWidthChange(moved, 1, xs, T, true)).toBe(moved);
+      expect(tableFormat.borderWidthChange(moved, 2, xs, T, false)).toBe(moved);
+    }
+    expect(tableFormat.borderWidthChange(-50, 2, [0, 300, 600], T, true)).toBe(-50);
+    // (as narrow as its last column at 18 pt: 318 pt wide, so its edge is at 393)
+    expect(tableFormat.borderDragRange([0, 300, 600], 2, 0, T, 18, true)).toEqual({ lo: 393, hi: 600 });
+  });
+
+  it('is not what an inside border goes by: that one ends where the pointer let go, the table as wide as before', () => {
+    const t = { rows: [['a', 'b']], widths: [100 / tableFormat.PT_PER_CM, 100 / tableFormat.PT_PER_CM] } as never;
+    tableFormat.moveColumnBorder(t, [100, 100], 0, tableFormat.borderWidthChange(20, 1, [0, 100, 200], 468, true), 468);
+    const [a, b] = tableFormat.columnWidthsCm(t, 2).map((w) => w! * tableFormat.PT_PER_CM);
+    expect(a).toBeCloseTo(120, 0);
+    expect(b).toBeCloseTo(80, 0);
+  });
+
   it('stops where the table is as wide as the text', () => {
     // 200 pt wide in 468 pt of text: 134 pt each side
     expect(tableFormat.borderDragRange([0, 100, 200], 2, 134, 468, 18, true)).toEqual({ lo: 293, hi: 468 });
@@ -159,13 +264,49 @@ describe('a figure’s cropped pictures kept in memory', () => {
   const edit = (l: number) => ({ original: 'a.svg', rotate: 0 as const, flip: false, crop: { l, t: 0, r: 0, b: 0 } });
 
   it('are let go past the most kept also when the one just made is the oldest', async () => {
-    const b = svg('evict');
-    const first = editedPicture('a.svg', b, edit(0.001));
-    const others = Array.from({ length: 64 }, (_, i) => editedPicture('a.svg', b, edit(0.002 + i / 1000)));
-    expect(await first).not.toBeNull();
-    // (65 asked for, 64 kept: the picture made is kept, and the one asked for next went at once)
-    await Promise.all(others);
-    expect(editedPicture('a.svg', b, edit(0.001))).toBe(first);
+    // (a photo that takes longer to draw than the 64 drawings asked for after it)
+    let ready = (): void => {};
+    const g = globalThis as { createImageBitmap?: unknown }, had = g.createImageBitmap;
+    g.createImageBitmap = () => new Promise((ok) => { ready = () => ok({ width: 10, height: 10, close: () => {} }); });
+    const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ setTransform: () => {}, drawImage: () => {} } as never);
+    const blob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, done) { done({ arrayBuffer: async () => new ArrayBuffer(8) } as never); });
+    try {
+      const b = svg('evict'), photo = new Uint8Array(20);
+      const first = editedPicture('p.png', photo, edit(0.001), 100);
+      const others = Array.from({ length: 64 }, (_, i) => editedPicture('a.svg', b, edit(0.002 + i / 1000)));
+      await Promise.all(others);
+      await tick0();
+      ready();
+      expect(await first).not.toBeNull();
+      await tick0();
+      // (65 made, 64 kept: the photo just made, and not the drawing asked for longest ago)
+      expect(editedPicture('p.png', photo, edit(0.001), 100)).toBe(first);
+      expect(editedPicture('a.svg', b, edit(0.002))).not.toBe(others[0]);
+    } finally { g.createImageBitmap = had; ctx.mockRestore(); blob.mockRestore(); }
+  });
+
+  it('are let go only once made: one still being drawn holds nothing, and is not drawn twice', async () => {
+    const b = svg('pending');
+    const all = Array.from({ length: 80 }, (_, i) => editedPicture('c.svg', b, edit(0.002 + i / 1000)));
+    let early = false;
+    void all[0].then(() => { early = all.slice(64).every((x, i) => editedPicture('c.svg', b, edit(0.002 + (64 + i) / 1000)) === x); });
+    await Promise.all(all);
+    await tick0();
+    expect(early).toBe(true);
+    // (the last 64 are kept)
+    expect(all.slice(-64).filter((x, i) => editedPicture('c.svg', b, edit(0.002 + (16 + i) / 1000)) !== x)).toEqual([]);
+  });
+
+  it('are found again without reading the same bytes through again', () => {
+    const big = new Uint8Array(30_000).fill(7);
+    const reads = vi.spyOn(Math, 'imul');
+    try {
+      fileFingerprint(big);
+      const once = reads.mock.calls.length;
+      expect(once).toBeGreaterThan(0);
+      expect(fileFingerprint(big)).toBe(fileFingerprint(big));
+      expect(reads.mock.calls.length).toBe(once);
+    } finally { reads.mockRestore(); }
   });
 
   it('are made again when only a few bytes in the middle of the file changed', async () => {

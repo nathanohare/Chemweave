@@ -21,7 +21,8 @@ type AskHook = (title: string, fields: { name: string; value: string; options?: 
 let askHook: AskHook | null = null;
 vi.mock('../src/ui/ask', async (orig) => {
   const actual = await orig<typeof import('../src/ui/ask')>();
-  return { ...actual, ask: vi.fn(async (title: string, fields: never, opts: never) => (askHook ? askHook(title, fields, opts) : actual.ask(title, fields, opts))) };
+  return { ...actual, ask: vi.fn(async (title: string, fields: never, opts: never) => (askHook ? askHook(title, fields, opts) : actual.ask(title, fields, opts))),
+    askChoice: vi.fn(async (_t: string, _x: string, options: { value: string; primary?: boolean }[]) => (options.find((o) => o.primary) ?? options[0]).value) };
 });
 
 const TEXT_SECTION = 's-c1aa3466';
@@ -117,6 +118,78 @@ describe('an X-ray structure printed under its compound', () => {
     expect(p.top.map((x) => x.id)).toContain(s.id);
   });
 
+  it('goes under a compound chosen after showing none, but not once it was moved to a place of its own', async () => {
+    const { p, s } = await anchoredProject();
+    const other = p.compounds[1].id;
+    const show1 = async (id: string): Promise<void> => { s.data.compound = id; await p.saveSection(s); };
+    const saved = async (): Promise<Json> => JSON.parse((await p.folder.readText(`${s.folder}/section.json`))!) as Json;
+    await show1('');
+    expect(p.top.filter((x) => x === s)).toEqual([s]);
+    expect(p.section(s.id)).toBe(s);
+    await show1(other);
+    expect([...p.anchored]).toEqual([[other, [s]]]);
+    expect(p.sections).not.toContain(s);
+    expect(await saved()).toMatchObject({ anchored: true, compound: other });
+    await show1('');
+    await p.moveSection(s.id, 0, null);
+    await show1(other);
+    expect(p.anchored.size).toBe(0);
+    expect(p.top[0]).toBe(s);
+    expect((await saved()).anchored).toBe(false);
+  });
+
+  it('is under the compound that was saved, not one chosen since whose save failed', async () => {
+    const { p, s } = await anchoredProject();
+    const [a, b] = [p.compounds[0].id, p.compounds[1].id];
+    let queue: Promise<unknown> = Promise.resolve();
+    const page = new SiXrayPage({
+      project: p, section: s, flash: () => {}, pickFiles: async () => [], label: (r: string) => r, mentionable: () => [],
+      compounds: () => [], idOf: () => '1', redraw: () => {}, copyRich: async () => {},
+      change: <T,>(f: () => Promise<T>) => { const run = queue.then(f); queue = run.catch(() => {}); return run; },
+    });
+    const save = (c: Json): Promise<boolean> => (page as unknown as { save(c: Json): Promise<boolean> }).save(c);
+    const write = p.saveSection.bind(p);
+    vi.spyOn(p, 'saveSection').mockImplementationOnce((x, d) => write(x, d)).mockRejectedValueOnce(new Error('locked'));
+    expect(await Promise.all([save({ compound: b }), save({ compound: '' })])).toEqual([true, false]);
+    expect(s.data.compound).toBe(b);
+    expect([...p.anchored]).toEqual([[b, [s]]]);
+    expect(p.top).not.toContain(s);
+    expect(a).not.toBe(b);
+  });
+
+  it('shows in the Live Preview, and deleting it shows its compound', async () => {
+    const { p, s } = await anchoredProject();
+    const mode = makeMode();
+    const tab = tabOf(p);
+    tab.sheetState = { pick: { kind: 'section', id: s.id } };
+    show(mode, tab);
+    await tick(80);
+    const inner = mode as unknown as { liveTarget(): Json | null; nodeExists(n: string): boolean; pick: Json };
+    expect(inner.liveTarget()).toEqual({ kind: 'whole' });
+    expect(inner.nodeExists(`section:${s.id}`)).toBe(true);
+    await mode.run('delete');
+    await mode.saved(p);
+    expect(p.anchored.size).toBe(0);
+    expect(inner.pick).toEqual({ kind: 'compound', id: p.compounds[0].id });
+  });
+
+  it('can be dragged in the tree to a place of its own, as with Move To', async () => {
+    const { p, s } = await anchoredProject();
+    const mode = makeMode();
+    show(mode, tabOf(p));
+    await tick(80);
+    const place = (from: Json, to: Json, frac: number) => (mode as unknown as { dropPlace(a: Json, b: Json, f: number): { where: string; run: () => Promise<void> } | null }).dropPlace(from, to, frac);
+    const me = { kind: 'section', id: s.id }, first = { kind: 'section', id: p.top[0].id };
+    expect(place(first, me, 0.1)).toBeNull();
+    const got = place(me, first, 0.1);
+    expect(got?.where).toBe('before');
+    await got!.run();
+    expect(p.top[0]).toBe(s);
+    expect(p.anchored.size).toBe(0);
+    await p.reload();
+    expect(p.top[0].id).toBe(s.id);
+  });
+
   it('stays under its compound when the move can’t be saved', async () => {
     const { p, s } = await anchoredProject();
     vi.spyOn(p, 'saveSection').mockRejectedValueOnce(new Error('locked'));
@@ -158,6 +231,35 @@ describe('an Attachment section’s changes', () => {
     await page.choose();
     expect(sec.data.file).toBe('trace.png');
     expect(j.history(false)).toBe('Choose File');
+  });
+
+  it('are asked for again when one was refused before it was written', async () => {
+    const { p } = await openProject();
+    const sec = await p.addSection('file', 'Traces');
+    let refuse = true;
+    const page = new SiAttachmentPage({
+      project: p, section: sec, flash: () => {}, pickFiles: async () => [], pdfPages: async () => null, redraw: () => {},
+      change: async <T,>(_label: string, f: () => Promise<T>) => { if (refuse) throw new Error('The project was read again.'); return f(); },
+    } as never);
+    await tick(20);
+    const box = page.el.querySelector<HTMLInputElement>('.si-attach-row input')!;
+    box.value = 'HPLC traces';
+    await page.commit();
+    expect(sec.data.heading ?? '').toBe('');
+    refuse = false;
+    await page.commit();
+    expect(sec.data.heading).toBe('HPLC traces');
+    page.dispose();
+  });
+
+  it('are no step of Undo when a file is refused', async () => {
+    const { p, j } = await openProject();
+    const sec = await p.addSection('file', 'Traces');
+    await j.step('Before', () => p.renameSection(sec.id, 'HPLC'));
+    const page = new SiAttachmentPage({ project: p, section: sec, flash: () => {}, pickFiles: async () => [], pdfPages: async () => null, redraw: () => {}, change: <T,>(l: string, f: () => Promise<T>) => j.step(l, f) } as never);
+    await page.use('notes.txt', new Uint8Array([1]));
+    expect(j.history(false)).toBe('Before');
+    page.dispose();
   });
 
   it('shows the pages again when only the middle of a long PDF of the same name and length changed', async () => {
