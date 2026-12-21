@@ -83,6 +83,9 @@ export class RichField {
     // the text then would end the composition and leave raw letters
     el.addEventListener('compositionstart', () => { this.composing = true; });
     el.addEventListener('compositionend', () => { this.composing = false; this.resync(); });
+    // text a script put in the box itself (execCommand, as the window types a copied drawing's SMILES in): a
+    // browser tells of it only here, with no beforeinput (what the field takes in there never gets this far)
+    el.addEventListener('input', (e) => { if (!this.composing && !(e as InputEvent).isComposing) this.resync(); });
     el.addEventListener('keydown', (e) => this.onKey(e));
     el.addEventListener('focus', () => { document.addEventListener('selectionchange', this.onSel); this.onSel(); });
     // (what the bar or the keys set for the next characters is for here and now: not for when the field is next clicked in)
@@ -360,7 +363,7 @@ export class RichField {
     this.render([this.chars.length, this.chars.length]);
   }
 
-  /** Something changed the field the field didn't do itself (typing with an input method): read it again. */
+  /** Something changed the field the field didn't do itself (an input method, a script's typing): read it again. */
   private resync(): void {
     const sel = this.selection();
     const out: Ch[] = [];
@@ -375,10 +378,34 @@ export class RichField {
     };
     for (const k of this.el.childNodes) walk(k, '', 0);
     if (out.map((c) => c.c + c.pos + (c.look ? c.look : '')).join('|') === this.key()) return;
+    if (this.takeTyped(out.map((c) => c.c).join(''), sel)) return;
     this.remember();
     this.chars = out;
     this.settle(true);
     this.render(sel);
+  }
+
+  /**
+   * The box's text is now `now`: what is new in it goes in as typing does (in one step, where
+   * interpretation or the text before it puts it), whatever piece of the page it landed in, and the
+   * rest stays as it was. False when the text is the same (only its formatting was changed).
+   */
+  private takeTyped(now: string, sel: [number, number] | null): boolean {
+    const was = this.text();
+    if (now === was) return false;
+    // the same text at both ends, the end's no further back than the caret: it stands after what was typed
+    const most = Math.min(was.length, now.length);
+    let tail = 0, head = 0;
+    while (tail < Math.min(most, now.length - (sel?.[1] ?? now.length)) && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+    while (head < most - tail && was[head] === now[head]) head++;
+    const typed = now.slice(head, now.length - tail);
+    this.remember();
+    const how = this.nextPos(head);
+    this.chars.splice(head, was.length - head - tail, ...typed.split('').map((c) => ({ c, ...how })));
+    this.settle();
+    const at = head + typed.length;
+    this.render(sel && [at, at]);
+    return true;
   }
 
   private onKey(e: KeyboardEvent): void {

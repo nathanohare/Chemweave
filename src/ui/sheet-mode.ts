@@ -1881,6 +1881,24 @@ export class SheetMode {
 
   // ---------------------------------------------------------------- chemistry
 
+  /**
+   * Does the cell hold part of an array another cell's formula spilled? Then no command puts a structure
+   * there (it would block the whole array, #SPILL!), and this says why.
+   */
+  private refusesInSpill(s: Sheet, r: number, c: number): boolean {
+    const cell = s.cell(r, c);
+    const spill = cell?.input || cell?.structure ? null : s.spillAt(r, c);
+    if (!spill || spill.blocked) return false;
+    this.host.flash(`${cellName(r, c)} holds part of an array from ${cellName(spill.row, spill.col)}: change the formula there, or put the structure in another cell.`, 6000);
+    return true;
+  }
+
+  /** Is this a cell a structure made elsewhere can't be put into (pasted, inserted or read from a name)? Says why when so. */
+  private refusesStructure(s: Sheet, r: number, c: number): boolean {
+    if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return true; }
+    return this.refusesInSpill(s, r, c);
+  }
+
   /** Open the drawing tools on a cell's structure (or a new one). */
   drawStructure(r: number, c: number): void {
     const v = this.view;
@@ -1893,12 +1911,7 @@ export class SheetMode {
     const cell = s.cell(r, c);
     // (only the rows a property column works out: its header and the cells above it are ordinary cells)
     const calculated = !cell?.structure && !!s.defAt(r, c);
-    // (nor in a cell an array formula spilled into: a drawing there would block the array, #SPILL!)
-    const spill = cell?.input || cell?.structure ? null : s.spillAt(r, c);
-    if (spill && !spill.blocked) {
-      this.host.flash(`${cellName(r, c)} holds part of an array from ${cellName(spill.row, spill.col)}: change the formula there, or draw in another cell.`, 6000);
-      return;
-    }
+    if (this.refusesInSpill(s, r, c)) return;
     if (!cell?.structure && (cell?.input || calculated)) {
       this.host.flash(`${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}: press Delete first to draw a structure there.`, 6000);
       return;
@@ -1975,11 +1988,13 @@ export class SheetMode {
       return;
     }
     const { r, c } = v.sel.active;
+    if (this.refusesStructure(s, r, c)) return;
     const got = await askStructureFromName({
       toStructure: (t, st) => this.host.toStructure(t, st), style, flash: (m, ms) => this.host.flash(m, ms), ms: 9000,
       ok: 'Draw', where: `Draws the structure in ${cellName(r, c)}. Names are read on this computer (OPSIN): systematic names and many common ones such as caffeine. CAS RNs are looked up on PubChem.`,
     });
-    if (!got) return;
+    // (asked again: the sheet may have changed while the window was open)
+    if (!got || this.refusesStructure(s, r, c)) return;
     if (!this.editSheet(s, 'Structure from Name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
     if (got.notes.length) this.host.flash('Note: ' + got.notes.join(' '), 9000);
   }
@@ -2049,10 +2064,11 @@ export class SheetMode {
     v.commitEdit();
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
-    if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
+    if (this.refusesStructure(s, r, c)) return;
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
-    // (the sheet may have changed during the look-up: the structure goes where it was asked for)
+    // (the sheet may have changed during the look-up: the structure goes where it was asked for, if it still can)
+    if (this.refusesStructure(s, r, c)) return;
     if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
     if (res.notes.length) this.host.flash('Note: ' + res.notes.join(' '), 9000);
   }
@@ -2614,7 +2630,7 @@ export class SheetMode {
     if (isBlankDrawing(contents)) { this.host.flash('There is nothing to insert into the cell.'); return; }
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
-    if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
+    if (this.refusesStructure(s, r, c)) return;
     this.edit('Insert Structure', (sh) => sh.setStructure(r, c, contents));
     this.host.flash(`Put the structure in ${cellName(r, c)}. Double-click it to change it.`);
     this.view.focus();
@@ -2705,7 +2721,7 @@ export class SheetMode {
       if (isBlankDrawing(got.drawing)) { this.host.flash('There is nothing to paste.'); return; }
       const m = s.mergeAt(at.r, at.c);
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
-      if (s.colDefs.has(cc) && rr >= s.colDefs.get(cc)!.firstRow) { this.host.flash('This column calculates a property: paste structures into the column of structures.'); return; }
+      if (this.refusesStructure(s, rr, cc)) return;
       if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.${got.drawingNote ? ` ${got.drawingNote}` : ''}`, got.drawingNote ? 8000 : undefined);
       return;

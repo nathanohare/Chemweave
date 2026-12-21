@@ -34,6 +34,21 @@ const groupTitle = (group: Aggregate, ys: string[]): string => `${AGGREGATE_NAME
 /** The axis that shows a chart's values, where the title its rows' combining gives goes: the horizontal one of a bar chart. */
 export const valueAxis = (kind: ChartKind): 'x' | 'y' => (kind === 'bar' ? 'x' : 'y');
 /**
+ * The axis that holds the title `title` the rows' combining gave, or null when neither does (a title typed
+ * by hand stays). A bar chart saved by an earlier version has it on the vertical axis, though its values
+ * are on the horizontal one.
+ */
+const autoTitleAxis = (chart: Chart, title: string): 'x' | 'y' | null => {
+  const a = valueAxis(chart.kind);
+  if (chart[a].title === title) return a;
+  return a === 'x' && !chart.x.title && chart.y.title === title ? 'y' : null;
+};
+/** A chart with the title taken off one axis (`from`, if any) and `title` put on another. */
+const moveTitle = (chart: Chart, from: 'x' | 'y' | null, to: 'x' | 'y', title: string | undefined): Chart => {
+  const out = from ? { ...chart, [from]: { ...chart[from], title: undefined } } : chart;
+  return { ...out, [to]: { ...out[to], title } };
+};
+/**
  * A chart's series' names as its data names its columns, as the axis title was made from them: a
  * blank header is Column2, a repeated one Score2, spaces around a name go. (A table's columns by
  * its own naming; a block of cells counted from the chart's leftmost column, its labels as a rule.)
@@ -305,15 +320,17 @@ export class DashboardUi {
         // a chart changed to scatter shows every row, so it combines none: its grouping goes, and
         // the axis title the grouping gave with it (one typed by hand stays)
         const t = this.dash?.tiles.find((x): x is ChartTile => x.id === id && x.kind === 'chart');
-        const was = t ? valueAxis(t.chart.kind) : 'y';
-        const auto = !!t?.group && chart[was].title === groupTitle(t.group, seriesNames(this.wb, t.chart));
+        const gave = t?.group ? groupTitle(t.group, seriesNames(this.wb, t.chart)) : null;
+        const held = t && gave !== null ? autoTitleAxis(t.chart, gave) : null;
+        // (still there in the chart as changed)
+        const was = held && chart[held].title === gave ? held : null;
         if (t?.group && isXY(chart.kind)) {
-          this.update(id, { chart: auto ? { ...chart, [was]: { ...chart[was], title: undefined } } : chart, group: undefined } as Partial<ChartTile>, label);
+          this.update(id, { chart: was ? { ...chart, [was]: { ...chart[was], title: undefined } } : chart, group: undefined } as Partial<ChartTile>, label);
           return;
         }
         // (a column chart made a bar chart, or back: the automatic title goes to the axis that now shows the values)
         const now = valueAxis(chart.kind);
-        if (auto && now !== was && chart[now].title === undefined) chart = { ...chart, [was]: { ...chart[was], title: undefined }, [now]: { ...chart[now], title: chart[was].title } };
+        if (was && t && chart.kind !== t.chart.kind && now !== was && !chart[now].title) chart = moveTitle(chart, was, now, chart[was].title);
         this.update(id, (follow ? { chart, pick } : { chart }) as Partial<ChartTile>, label);
       },
       remove: () => this.view.dash.remove(id),
@@ -398,13 +415,13 @@ export class DashboardUi {
         const tileSets = new Set(['Size', 'Background', 'Border']);
         if (!hasLevels(t.chart.kind) && !isXY(t.chart.kind)) {
           const same = row('Same labels', select([['', 'One bar or point per row'], ...(['average', 'sum', 'count', 'median', 'min', 'max'] as Aggregate[]).map((a): [string, string] => [a, `${AGGREGATE_NAMES[a]} of each`])], t.group ?? '', (v) => {
-            // (the vertical axis title the rows' combining gave follows it; one typed by hand stays)
+            // (the values axis's title the rows' combining gave follows it; one typed by hand stays)
             const group = (v as Aggregate) || undefined;
             const ys = seriesNames(this.wb, t.chart);
             const a = valueAxis(t.chart.kind);
-            const was = t.chart[a].title;
-            const auto = t.group ? was === groupTitle(t.group, ys) : was === undefined;
-            const chart = auto && t.chart.kind !== 'pie' ? { ...t.chart, [a]: { ...t.chart[a], title: group ? groupTitle(group, ys) : undefined } } : t.chart;
+            const held = t.group ? autoTitleAxis(t.chart, groupTitle(t.group, ys)) : null;
+            const auto = t.group ? held !== null : t.chart[a].title === undefined;
+            const chart = auto && t.chart.kind !== 'pie' ? moveTitle(t.chart, held, a, group ? groupTitle(group, ys) : undefined) : t.chart;
             this.update(t.id, { group, chart } as Partial<ChartTile>, 'Combine Rows');
           }));
           if (t.group === 'average' || t.group === 'median') addInfo(same.firstElementChild, 'Turn on error bars to show the standard deviation of each label.');

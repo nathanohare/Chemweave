@@ -13,7 +13,7 @@ import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
-import { Chart, ChartKind, CHART_NAMES, boundedChartFromRange, sameChartData, nameIsRef, mapChartRefs } from '../sheet/chart';
+import { Chart, ChartKind, CHART_NAMES, boundedChartFromRange, sameChartData, nameIsRef, mapChartRefs, hasLevels } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, trimmedCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parsePasted } from '../sheet/csv';
 import { parseRange, type Range } from '../sheet/refs';
@@ -87,15 +87,18 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   // (each series' own settings, error bars and fitted lines, go with the column its values come from, as a typed
   // name does: by place in the list, a bubble chart's columns taken in pairs would give them to another measurement;
   // a chart whose values aren't each one column keeps them by place)
-  const byColumn = c.series.every((o) => { const b = refBlock(o.y); return !!b && b.c1 === b.c2; });
+  // (in a chart of levels every series has the same values, the weights: its column is its level's, the categories)
+  const own = (o: Chart['series'][number]) => (hasLevels(c.kind) ? o.x : o.y);
+  // (a series whose column was deleted has none, and the others still go by theirs)
+  const byColumn = c.series.every((o) => { const b = refBlock(own(o)); return b ? b.c1 === b.c2 : !!own(o)?.includes('#REF!'); });
   return {
     ...c,
     series: fresh.series.map((f, i) => {
-      const was = c.series.find((o) => typedName(o) && sameLine(o.y, f.y));
-      const mine = byColumn ? c.series.find((o) => sameLine(o.y, f.y)) : c.series[i];
+      const was = c.series.find((o) => typedName(o) && sameLine(own(o), own(f)));
+      const mine = byColumn ? c.series.find((o) => sameLine(own(o), own(f))) : c.series[i];
       // (a bubble size the block no longer gives goes: kept, the bubbles would stay on the old cells, not follow the table)
-      const { size: _size, ...own } = withoutNameText(mine);
-      return { ...own, ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
+      const { size: _size, ...kept } = withoutNameText(mine);
+      return { ...kept, ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
     }),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
