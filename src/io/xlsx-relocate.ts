@@ -26,8 +26,9 @@ export const GRID_NAME = '_ChemIllustrator_Grid';
 
 /**
  * The columns and rows a sheet's part points at, in the order the hidden name lists them (columns
- * first). `cross`: those of the rows that only other sheets' formulas point at (not the part's own),
- * which are never used to guess where rows before them went.
+ * first). `cross`: those of the rows that only other sheets' formulas point at (not the part's own), or only
+ * a chemistry formula's single cells and the formula's own row, which are never used to guess where rows before them
+ * went (they say nothing of the rows above them: a row Excel took out between them and a structure above).
  */
 export interface Grid { cols: number[]; rows: number[]; cross?: number[] }
 
@@ -47,8 +48,11 @@ function innerOf(a: number, b: number | undefined): number[] {
   return hi - lo >= 2 ? [lo + 1, hi - 1] : [];
 }
 
-/** The columns and rows other sheets' formulas point at on one sheet (crossRefs). */
-export interface CrossRefs { cols: Set<number>; rows: Set<number> }
+/**
+ * The columns and rows other sheets' formulas point at on one sheet (crossRefs), and the places just inside their
+ * blocks' ends (`innerCols`, `innerRows`: listed after the ends, in the room left, as a sheet's own are).
+ */
+export interface CrossRefs { cols: Set<number>; rows: Set<number>; innerCols?: Set<number>; innerRows?: Set<number> }
 
 /**
  * The columns and rows each sheet's part has formulas pointing at on another sheet, by that
@@ -65,14 +69,14 @@ export function crossRefs(parts: { ms: ModelSheet; name: string }[]): Map<string
         if (!r.sheet || r.broken || onSheet(r, name)) continue;
         const key = r.sheet.toLowerCase();
         let got = out.get(key);
-        if (!got) out.set(key, (got = { cols: new Set(), rows: new Set() }));
+        if (!got) out.set(key, (got = { cols: new Set(), rows: new Set(), innerCols: new Set(), innerRows: new Set() }));
         for (const c of [r.a, r.b]) {
           if (!c) continue;
           got.cols.add(c.col);
           if (r.kind !== 'cols') got.rows.add(c.row);
         }
-        for (const i of innerOf(r.a.col, r.b?.col)) got.cols.add(i);
-        if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) got.rows.add(i);
+        for (const i of innerOf(r.a.col, r.b?.col)) got.innerCols!.add(i);
+        if (r.kind !== 'cols') for (const i of innerOf(r.a.row, r.b?.row)) got.innerRows!.add(i);
       }
     }
   }
@@ -183,6 +187,9 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
   more(grid.rows, rel, false, false);
   more(grid.cols, innerCols, true, false);
   more(grid.rows, innerRows, false, false);
+  // (and those inside other sheets' blocks, after this sheet's own)
+  if (elsewhere?.innerCols) more(grid.cols, elsewhere.innerCols, true, true);
+  if (elsewhere?.innerRows) more(grid.rows, elsewhere.innerRows, false, true);
   more(grid.cols, ms.chemOffCols ?? [], true, false);
   more(grid.rows, ms.chemOffRows ?? [], false, false);
   // (the single cells' pairs, from the top: a pair that doesn't fit ends them, as `more` does)
@@ -192,7 +199,7 @@ export function gridOf(ms: ModelSheet, sheet: string, elsewhere?: CrossRefs): Gr
     const n = add.reduce((t, i) => t + areaLength(q, false, i), 0);
     if (len + n > MAX_NAME_FORMULA) break;
     len += n;
-    for (const i of add) { have.add(i); grid.rows.push(i); }
+    for (const i of add) { have.add(i); grid.rows.push(i); cross.push(i); }
   }
   grid.rows.sort((a, b) => a - b);
   if (!grid.cols.length && !grid.rows.length) return null;
@@ -569,9 +576,10 @@ export function restoreSheet(
   ms.cells.forEach((x, i) => {
     const r = m.row(x.r), c = m.col(x.c);
     if (r !== null && c !== null && holds(i, r, c)) return claim(i, r, c);
-    if (r !== null && c !== null && savedAsValue(i) && byExcel(r, c)) { replaced.add(i); return; }
+    // (a structure's picture, which Excel moves with its cell, first: the cell guessed for it may be another's)
     const p = x.structure ? pictures.get(cellName(x.r, x.c)) : undefined;
-    if (p && holds(i, p.r, p.c)) claim(i, p.r, p.c);
+    if (p && holds(i, p.r, p.c)) return claim(i, p.r, p.c);
+    if (r !== null && c !== null && savedAsValue(i) && byExcel(r, c)) replaced.add(i);
   });
   const wanted = new Set(ms.cells.filter((x, i) => !at.has(i) && !replaced.has(i) && x.wrote !== null && x.wrote !== '').map((x) => valueKey(x.wrote)));
   if (wanted.size) {

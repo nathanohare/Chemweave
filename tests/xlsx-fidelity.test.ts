@@ -548,4 +548,24 @@ describe('Excel lows 1413 ▸ a chemistry formula\'s single cell after Excel too
     expect(s.value(8, 1)).toBeCloseTo(46.07, 2);
     expect(s.value(8, 2)).toBeCloseTo(58.08, 2);
   });
+
+  it('does not take the rows such a formula lists for how the rows above them moved (a structure under a formula in A1)', async () => {
+    // (A1 holds a plain formula; the structure in A2 is above the row taken out, which Excel leaves where it was: guessed
+    // from B10's listed rows it would be in A1, taken for replaced by A1's formula and lost)
+    const wb = withChem(new Workbook(['Compounds']));
+    const s0 = wb.sheet;
+    wb.edit('Type', () => {
+      s0.setInput(0, 0, '=1+1');
+      s0.setStructure(1, 0, ACETONE);
+      s0.setStructure(4, 0, ETHANOL);
+      s0.setInput(9, 1, '=MW(A5)');
+    });
+    await settle(wb);
+    const bytes = await writeXlsx(wb, pictures);
+    const { s } = await open(excelMoves(bytes, { to: rowOut(2), rowsMove: true, name: takeOut(2) }));
+    expect(s.cell(0, 0)?.input).toBe('=1+1');
+    expect(atomsAt(s, 1, 0)).toBe(4);
+    expect(atomsAt(s, 3, 0)).toBe(3);
+    expect(s.cell(8, 1)?.input).toBe('=MW(A4)');
+  });
 });

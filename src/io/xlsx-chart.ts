@@ -731,9 +731,11 @@ export function levelBlock(f: string, levels: number, points: number, /** The se
   // categories of a chart plotted by rows across the columns, when that is known)
   // (and so does a block whose counts can't tell, its point count missing)
   // (with neither the point count nor the series' way known: the way the cache's level count fits, the rows or the
-  // columns being the levels; else the points along the longer side, as Excel lays out a chart's series)
+  // columns being the levels, or else the only side with room for them all; else the points along the longer side, as
+  // Excel lays out a chart's series)
   const down = (rows === cols || !points) && across !== undefined ? !across
-    : !points ? (rows === levels && cols !== levels ? false : cols === levels && rows !== levels ? true : rows >= cols)
+    : !points ? (rows === levels && cols !== levels ? false : cols === levels && rows !== levels ? true
+      : cols >= levels && rows < levels ? true : rows >= levels && cols < levels ? false : rows >= cols)
     : !(cols === points && rows === levels && rows !== cols) && !(rows < points && cols >= points);
   const name = (c: number) => { let t = ''; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + ((n - 1) % 26)) + t; return t; };
   const n = Math.max(1, Math.min(levels, down ? cols : rows));

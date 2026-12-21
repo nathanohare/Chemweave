@@ -11,16 +11,16 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures, type ModelSheet } from '../src/io/xlsx';
-import { moveFormula, gridOf, readGridName, type Mover } from '../src/io/xlsx-relocate';
-import { levelBlock } from '../src/io/xlsx-chart';
+import { moveFormula, gridOf, readGridName, crossRefs, type Mover } from '../src/io/xlsx-relocate';
+import { levelBlock, readChartXml } from '../src/io/xlsx-chart';
 import { geoGeomXml } from '../src/io/pptx-write';
 import { pasteSpecial } from '../src/sheet/data-tools';
 import { pointerOf } from '../src/io/xlsx-rich';
 import { ownClipText, reviveBlock } from '../src/ui/sheet-mode';
 import { newDashboard } from '../src/sheet/dashboard';
 import { picturePart, pictureTypeOf } from '../src/io/picture-parts';
-import { readChart } from '../src/io/office-chart';
-import type { Chart } from '../src/sheet/chart';
+import { readChart, cachesOf } from '../src/io/office-chart';
+import { refValues, chartData, MAX_REF_CELLS, type Chart } from '../src/sheet/chart';
 
 const plain: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 type Files = Record<string, Uint8Array>;
@@ -54,6 +54,30 @@ describe('Excel lows 1413 ▸ a block of category levels with no point count and
     const tall = levelBlock('Sheet1!$A$1:$B$5', Number.MAX_SAFE_INTEGER, 0, undefined)!;
     expect(tall.levels).toBe(2);
     expect(tall.cells).toBe(5);
+  });
+
+  it('takes the side with room for every level when the level count fits neither side', () => {
+    // (A1:D2 with three levels: only its four columns can hold three)
+    const b = levelBlock('Sheet1!$A$1:$D$2', 3, 0, undefined)!;
+    expect(b.levels).toBe(3);
+    expect(b.cells).toBe(2);
+    expect(b.ref(0)).toBe('Sheet1!$D$1:$D$2');
+    // (and its rows, when only they can)
+    expect(levelBlock('Sheet1!$A$1:$B$4', 3, 0, undefined)!.ref(0)).toBe('Sheet1!$A$4:$B$4');
+  });
+
+  it('is read the same way for its cached labels as for the chart (a block with no point count)', () => {
+    // (A1:C2, two levels in two rows, two of three labels cached: the chart's categories run across the columns)
+    const lvl = (labels: string[]) => `<c:lvl>${labels.map((t, i) => `<c:pt idx="${i}"><c:v>${t}</c:v></c:pt>`).join('')}</c:lvl>`;
+    const ser = `<c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:multiLvlStrRef><c:f>Sheet1!$A$1:$C$2</c:f><c:multiLvlStrCache>${lvl(['x', 'y'])}${lvl(['P', 'Q'])}</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>`
+      + '<c:val><c:numRef><c:f>Sheet1!$A$3:$C$3</c:f><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>3</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>';
+    const xml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>${ser}<c:axId val="1"/><c:axId val="2"/></c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const chart = readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, 400, 300, 1)!.chart;
+    expect(chart.series[0].x).toBe('=Sheet1!$A$2:$C$2');
+    const caches = cachesOf(doc);
+    expect(caches.find((c) => c.values.includes('x'))?.ref).toBe('Sheet1!$A$2:$C$2');
+    expect(caches.find((c) => c.values.includes('P'))?.ref).toBe('Sheet1!$A$1:$C$1');
   });
 });
 
@@ -118,6 +142,19 @@ describe('Excel lows 1413 ▸ the places just inside blocks do not use up the gr
     expect(moveFormula('=SUMPRODUCT(MW($A$2:A5))', 'Calc', { row: 0, col: 1 }, { row: 0, col: 1 }, m)).toBe('=SUMPRODUCT(MW($A$2:A4))');
   });
 
+  it('lists the places just inside other sheets\' blocks after this sheet\'s relative ends', () => {
+    // (150 blocks on another sheet, every end different: their ends and the places inside them together are over the
+    // 8000 characters; this sheet's own =SUMPRODUCT(MW($A$2:A5)) keeps its relative end, row 5)
+    const others = Array.from({ length: 150 }, (_, k) => ({ r: k, c: 1, wrote: 1, formula: `=SUM(Calc!$A$${100 + k * 10}:$A$${105 + k * 10})` }));
+    const other = { name: 'Other', id: 2, defs: [], chemCols: [], cells: others } as unknown as ModelSheet;
+    const calc = { name: 'Calc', id: 1, defs: [], chemCols: [], cells: [{ r: 0, c: 1, wrote: 1, formula: '=SUMPRODUCT(MW($A$2:A5))' }] } as unknown as ModelSheet;
+    const cross = crossRefs([{ ms: calc, name: 'Calc' }, { ms: other, name: 'Other' }]).get('calc')!;
+    const g = gridOf(calc, 'Calc', cross)!;
+    expect(g.rows).toContain(4);
+    // (and the other sheet's ends all)
+    expect(g.rows).toEqual(expect.arrayContaining(others.flatMap((_, k) => [99 + k * 10, 104 + k * 10])));
+  });
+
   it('lists a block\'s relative end before the rows of a thousand single cells, which take only the room left', () => {
     // (a thousand rows' formulas with single cells, =C1/MW(A1) and on: their rows alone are over the 8000 characters)
     const cells = Array.from({ length: 1000 }, (_, k) => ({ r: k, c: 3, wrote: 1, formula: `=C${k + 1}/MW(A${k + 1})` }));
@@ -151,6 +188,16 @@ describe('Excel lows 1413 ▸ a single cell with a relative row in a chemistry f
   it('is listed in the grid\'s name, so a file Excel changed can say where it went', () => {
     const ms = { name: 'Calc', id: 1, defs: [], chemCols: [], cells: [{ r: 9, c: 1, wrote: 46, formula: '=MW(A5)' }] } as unknown as ModelSheet;
     expect(gridOf(ms, 'Calc')!.rows).toContain(4);
+  });
+
+  it('its rows are not used to guess where rows above them went', () => {
+    const ms = { name: 'Calc', id: 1, defs: [], chemCols: [], cells: [{ r: 9, c: 1, wrote: 46, formula: '=MW(A5)' }] } as unknown as ModelSheet;
+    const g = gridOf(ms, 'Calc')!;
+    expect(g.cross).toEqual([4, 9]);
+    // (Excel took out row 3: rows 5 and 10 are one up; row 2, above it, is not known to have moved)
+    const m = readGridName('Calc!$A:$A,Calc!$B:$B,Calc!$4:$4,Calc!$9:$9', g);
+    expect(m.row(1)).toBe(1);
+    expect(m.row(9)).toBe(8);
   });
 
   it('still moves with its cell when the grid doesn\'t list its row', () => {
@@ -238,6 +285,33 @@ describe('Excel lows 1413 ▸ a picture placed in a cell pasted from the clipboa
     expect(other.sheet.cell(0, 0)?.rich).toBeUndefined();
   });
 
+  it('Paste Values keeps it when the copy holds a formula as well', () => {
+    // (the copy's shown values have empty places, which JSON keeps as null)
+    const wb = book(), s = wb.sheet;
+    wb.edit('f', () => s.setInput(2, 0, '=1+1'));
+    const back = JSON.parse(ownClipText(s.copy({ r1: 0, c1: 0, r2: 2, c2: 0 }), wb));
+    wb.edit('paste', () => s.paste({ row: 5, col: 2 }, reviveBlock(back.block, back.book, wb), 'values'));
+    expect(pointerOf(s.cell(5, 2))).toBe(1);
+    expect(pointerOf(s.cell(6, 2))).toBe(2);
+    expect(s.cell(7, 2)?.input).toBe('2');
+    const again = JSON.parse(ownClipText(s.copy({ r1: 0, c1: 0, r2: 2, c2: 0 }), wb));
+    wb.edit('paste', () => pasteSpecial(s, { row: 5, col: 4 }, reviveBlock(again.block, again.book, wb), { what: 'values', op: 'none', skipBlanks: false, transpose: false } as never));
+    expect(pointerOf(s.cell(6, 4))).toBe(2);
+  });
+
+  it('a damaged copy\'s pointer is not kept', () => {
+    const wb = book();
+    const back = JSON.parse(ownClipText(wb.sheet.copy(R), wb));
+    back.block.cells[0][0].rich.vm = '1 x';
+    back.block.cells[1][0].rich.vm = 0;
+    const got = reviveBlock(back.block, back.book, wb);
+    expect(got.cells[0][0]?.rich).toBeUndefined();
+    expect(got.cells[1][0]?.rich).toBeUndefined();
+    expect(got.cells[0][0]?.input).toBe('#VALUE!');
+    // (and a cell holding one is written with no pointer)
+    expect(pointerOf({ rich: { vm: 1.5 } } as never)).toBeUndefined();
+    expect(pointerOf({ rich: { vm: '2' } } as never)).toBeUndefined();
+  });
 });
 
 // ---------------------------------------------------------------- dashboards
@@ -266,6 +340,28 @@ describe('Excel lows 1413 ▸ a chart added in Excel to a dashboard\'s stand-in'
     expect(warnings.join(' ')).toContain('1 chart added');
   });
 
+  it('keeps the stand-in\'s hidden rows and columns on the sheet beside it, so its chart leaves them out', async () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheet;
+    wb.edit('x', () => [['Catalyst', 'Runs'], ['Pd', '1'], ['Ni', '3']].forEach((row, r) => row.forEach((t, c) => s.setInput(r, c, t))));
+    const chart = { id: 141, kind: 'column', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 400, h: 300, x: {}, y: {}, legend: 'none',
+      series: [{ name: '=Data!$B$1', x: '=Data!$A$2:$A$3', y: '=Data!$B$2:$B$3' }] } as Chart;
+    wb.edit('d', () => wb.addSheet('Dash').setDashboard({ ...newDashboard(), tiles: [{ id: 140, kind: 'chart', x: 0, y: 0, w: 6, h: 5, chart }] }));
+    const f = await saved(wb);
+    const drawing = Object.keys(f).find((k) => /^xl\/drawings\/drawing\d+\.xml$/.test(k) && text(f, k).includes('Chart 141'))!;
+    const xml = text(f, drawing);
+    const anchor = /<xdr:twoCellAnchor[\s\S]*?<\/xdr:twoCellAnchor>/.exec(xml)![0];
+    f[drawing] = strToU8(xml.replace('</xdr:wsDr>', anchor.replace('name="Chart 141"', 'name="Chart 2"').replace(/cNvPr id="\d+"/, 'cNvPr id="99"') + '</xdr:wsDr>'));
+    // (in Excel, the stand-in's row 2 hidden: the chart Excel added leaves it out)
+    const sheet = Object.keys(f).find((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k) && /<row r="2"/.test(text(f, k)) && text(f, k).includes('<drawing'))!;
+    f[sheet] = strToU8(text(f, sheet).replace(/<row r="2"/, '<row r="2" hidden="1"'));
+    const { book } = await reopen(f);
+    const side = book.sheetNamed('Dash (Excel)')!;
+    expect(side.hiddenRows.has(1)).toBe(true);
+    expect(side.charts).toHaveLength(1);
+    expect(chartData(book, side, side.charts[0])[0].ys).toHaveLength(1);
+  });
+
   it('takes the cells it reads along in a file saved before the stand-in\'s cells were listed', async () => {
     const wb = new Workbook(['Data']);
     const s = wb.sheet;
@@ -292,7 +388,7 @@ describe('Excel lows 1413 ▸ a chart added in Excel to a dashboard\'s stand-in'
     expect(side.charts).toHaveLength(1);
     // (the stand-in's cells the chart reads are there with it)
     expect(side.cells.size).toBeGreaterThan(0);
-    expect(warnings.join(' ')).toContain('sheet charts');
+    expect(warnings.join(' ')).toContain('pictures, shapes, notes or embedded objects, and no charts but its tiles');
   });
 });
 
@@ -379,5 +475,19 @@ describe('Excel lows 1413 ▸ a chart whose data workbook is too big to keep', (
     const { readFileSync } = await import('node:fs');
     expect(readFileSync('src/io/pptx-read.ts', 'utf8')).toMatch(/if \(got\.bookTooBig\) this\.warnings\.add\("Some charts have a data workbook over 32 MB/);
     expect(readFileSync('src/io/docx-read.ts', 'utf8')).toMatch(/if \(got\.bookTooBig\) this\.warn\('chartBook'\)/);
+  });
+});
+
+describe('Excel lows 1413 ▸ a chart series over a whole sheet with a far cell in use', () => {
+  it('reads at most a set number of cells', () => {
+    const wb = new Workbook(['Data']);
+    wb.edit('x', () => { wb.sheet.setInput(0, 0, '1'); wb.sheet.setInput(1048575, 16383, '2'); });
+    const got = refValues(wb, '=Data!$A:$XFD', wb.sheet)!;
+    expect(got.length).toBe(MAX_REF_CELLS);
+    expect(got[0]).toBe(1);
+    // (a union of such blocks as well)
+    expect(refValues(wb, '=(Data!$A:$XFD,Data!$A:$XFD)', wb.sheet)!.length).toBe(MAX_REF_CELLS);
+    // (and a whole column, every row in use, is read whole)
+    expect(refValues(wb, '=Data!$A:$A', wb.sheet)!.length).toBe(1048576);
   });
 });
