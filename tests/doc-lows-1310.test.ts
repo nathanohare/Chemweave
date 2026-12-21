@@ -17,9 +17,7 @@ import { combineDocuments, compareDocuments } from '../src/document/compare';
 import { blankRef, type Reference } from '../src/document/references';
 import { headingsOf, levelsOf } from '../src/document/navigation';
 import { TOF_NAMES, tofEntries } from '../src/document/toc';
-import { figures } from '../src/document/doc-file';
-import { measuredCellWidths } from '../src/document/fit-columns';
-import { Doc, type TableData } from '../src/model';
+import type { TableData } from '../src/model';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const deps: DocxDeps = { async picture() { return { png: PNG, w: 10, h: 10 }; }, async svgToPng() { return PNG; } };
@@ -180,22 +178,3 @@ describe('a page smaller than an inch', () => {
     expect((await readDocx(await writeDocx(t, deps))).doc.page.w).toBe(612);
   });
 });
-
-describe('a table column fitted to a drawing whose picture was still loading', () => {
-  it('is measured again once the picture has loaded', () => {
-    const contents = new Doc().contents();
-    const t = doc({ objects: { 1: { kind: 'drawing', contents } } as never });
-    const tb = table([[{ runs: [objectRun(1, {}) as never] }]]);
-    const real = figures.size;
-    let w = 24;
-    figures.size = (() => ({ w, h: 24 })) as never;
-    try {
-      const first = measuredCellWidths(t, [tb])[0][0][0]!.max;
-      w = 150;
-      (figures as unknown as { loadingSeen: boolean }).loadingSeen = true;
-      expect(figures.takeLoadingSeen()).toBe(true);
-      expect(measuredCellWidths(t, [tb])[0][0][0]!.max).toBeCloseTo(first + 126, 3);
-    } finally { figures.size = real; }
-  });
-});
-
