@@ -17,7 +17,6 @@ import { blankRef } from '../src/document/references';
 import { libraryHolder, type LibraryRefsHost } from '../src/ui/library-refs';
 import type { HolderPanelContext } from '../src/ui/references-dialog';
 import { Recovery, toOffer } from '../src/keep/recovery';
-import { libraryMayClose } from '../src/library/closing';
 import { memoryStore, type KeepStore } from '../src/keep/store';
 import { Doc } from '../src/model';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
@@ -25,6 +24,10 @@ import { gate } from './mid-await';
 
 const ref = (id: string, over: Partial<LibReference> = {}): LibReference => ({ ...blankRef('article', id), title: id, added: 1, modified: 1, ...over });
 const bytes = (...b: number[]) => new Uint8Array(b);
+
+/** (loaded when needed, so the other tests here also run on the code before it) */
+const closingAt = '../src/library/closing';
+const closing = async () => (await import(/* @vite-ignore */ closingAt) as typeof import('../src/library/closing')).libraryMayClose;
 
 /** A place in memory; `onWrite` runs before the library is written there. */
 function place(refs: LibReference[] = [], onWrite: () => Promise<void> | void = () => {}) {
@@ -157,6 +160,7 @@ describe('Library Location: a PDF attached while the library is being moved', ()
     const moved = lib.moveTo(there, async () => { await noted.promise; order.push('noted'); });
     const attached = lib.attachPdf('r-1', bytes(5));
     const ask = vi.fn(async () => 0);
+    const libraryMayClose = await closing();
     const closed = libraryMayClose(lib, ask, () => {}, 5000).then((r) => { order.push('closed'); return r; });
     go.open();
     await new Promise((r) => setTimeout(r, 5));
@@ -172,6 +176,7 @@ describe('Library Location: a PDF attached while the library is being moved', ()
   it('closing asks when a PDF isn’t kept in time, and stays open unless told otherwise', async () => {
     const { lib } = await slow();
     void lib.attachPdf('r-1', bytes(1));
+    const libraryMayClose = await closing();
     for (const [answer, may] of [[0, false], [-1, false], [1, true]] as const) {
       expect(await libraryMayClose(lib, async () => answer, () => {}, 10)).toBe(may);
     }
