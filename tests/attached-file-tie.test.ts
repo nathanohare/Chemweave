@@ -11,6 +11,7 @@ import { POINTS } from '../src/editor/arrange';
 import { refitAttached, placeAttached, attachTag, attachedNode, attachFromTag } from '../src/editor/attached';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
+import { plainMeasure } from '../src/chem/reaction';
 
 /** Two structures one above the other, and a label well below the top one: nearer the bottom one. */
 function figure() {
@@ -83,5 +84,88 @@ describe('a tied label saved in CDXML', () => {
     expect(bare).not.toContain('&quot;on&quot;');
     expect(bare).not.toMatch(/<t [^>]*BoundingBox/);
     expect(new Set(label(readCdxml(bare).doc).attach!.atoms)).toEqual(new Set(right));
+  });
+
+  /** Two short chains 200 pt apart, the left one's label where `at` puts it, saved. */
+  function apart(at: { x: number; y: number }): { doc: Doc; left: number[]; right: number[]; cap: number } {
+    const doc = new Doc();
+    doc.beforeCommit = (before) => refitAttached(doc, before, plainMeasure(doc));
+    const chain = (x: number) => { const p = doc.addAtom(x, 0), q = doc.addAtom(x + 14, 0); doc.addBond(p.id, q.id); return [p.id, q.id]; };
+    let left: number[] = [], right: number[] = [], cap = 0;
+    doc.edit('Draw', () => {
+      left = chain(0);
+      right = chain(200);
+      cap = doc.addCaption({ x: 0, y: 0, runs: [{ text: '3a' }], justify: 'center', attach: { atoms: [...left], side: 'below', gap: 6, shift: 0, role: 'label' } }).id;
+    });
+    doc.edit('Move', () => doc.updateCaption(cap, at));
+    return { doc, left, right, cap };
+  }
+  /** The file opened, with the canvas's own refit. */
+  function open(xml: string): Doc {
+    const back = readCdxml(xml).doc;
+    back.beforeCommit = (before) => refitAttached(back, before, plainMeasure(back));
+    return back;
+  }
+  const only = (d: Doc, x: number) => [...d.atoms.values()].filter((a) => Math.abs(a.x - x) < 20).map((a) => a.id);
+
+  it('keeps its structure when it was moved far from it, next to another', () => {
+    const { doc, left } = apart({ x: 207, y: 25 });
+    const back = open(writeCdxml(doc));
+    expect(new Set(label(back).attach!.atoms)).toEqual(new Set(left));
+    const at = { x: label(back).x, y: label(back).y };
+    // it goes with its own structure, not with the one it is beside
+    back.edit('Move', () => back.moveAtoms(only(back, 0), 0, 30));
+    expect(label(back).x).toBeCloseTo(at.x, 1);
+    expect(label(back).y).toBeCloseTo(at.y + 30, 1);
+  });
+
+  it('moved in another program stays where it was put at the next change', () => {
+    const { doc } = apart({ x: 7, y: 30 });
+    // the text moved 25 pt to the right and 10 down in the file, as ChemDraw writes it back
+    const xml = writeCdxml(doc).replace(/(<t )([^>]*)>/, (_all, t: string, attrs: string) => t + attrs
+      .replace(/\bp="([-\d.]+) ([-\d.]+)"/, (_m, x, y) => `p="${Number(x) + 25} ${Number(y) + 10}"`)
+      .replace(/BoundingBox="([^"]+)"/, (_m, b: string) => { const v = b.split(' ').map(Number); return `BoundingBox="${v[0] + 25} ${v[1] + 10} ${v[2] + 25} ${v[3] + 10}"`; }) + '>');
+    const back = open(xml);
+    const was = { x: label(back).x, y: label(back).y };
+    back.edit('Move', () => back.moveAtoms(only(back, 0), 0, 5));
+    expect(label(back).x).toBeCloseTo(was.x, 1);
+    expect(label(back).y).toBeCloseTo(was.y + 5, 1);
+  });
+
+  it('put beside another structure in another program is tied to it where it is', () => {
+    const { doc, right } = apart({ x: 7, y: 30 });
+    const xml = writeCdxml(doc).replace(/(<t )([^>]*)>/, (_all, t: string, attrs: string) => t + attrs
+      .replace(/\bp="([-\d.]+) ([-\d.]+)"/, (_m, x, y) => `p="${Number(x) + 200} ${y}"`)
+      .replace(/BoundingBox="([^"]+)"/, (_m, b: string) => { const v = b.split(' ').map(Number); return `BoundingBox="${v[0] + 200} ${v[1]} ${v[2] + 200} ${v[3]}"`; }) + '>');
+    const back = open(xml);
+    expect(new Set(label(back).attach!.atoms)).toEqual(new Set(right));
+    const was = { x: label(back).x, y: label(back).y };
+    back.edit('Move', () => back.moveAtoms(only(back, 200), 0, 5));
+    expect(label(back).x).toBeCloseTo(was.x, 1);
+    expect(label(back).y).toBeCloseTo(was.y + 5, 1);
+  });
+});
+
+describe('text stacked under a structure', () => {
+  for (const [what, off] of [
+    ['deleted', (d: Doc, id: number) => d.removeCaption(id)],
+    ['unlinked', (d: Doc, id: number) => d.updateCaption(id, { attach: undefined })],
+  ] as const) it(`closes up when the ID label above it is ${what}`, () => {
+    const doc = new Doc();
+    doc.beforeCommit = (before) => refitAttached(doc, before, plainMeasure(doc));
+    let lab = 0, desc = 0;
+    doc.edit('Draw', () => {
+      const p = doc.addAtom(0, 0), q = doc.addAtom(14, 0);
+      doc.addBond(p.id, q.id);
+      const tied = (text: string, role: 'label' | 'descriptors') => doc.addCaption({ x: 0, y: 0, runs: [{ text }], justify: 'center', attach: { atoms: [p.id, q.id], side: 'below', gap: 6, shift: 0, role } }).id;
+      desc = tied('C2H6', 'descriptors');
+    });
+    const alone = doc.captions.get(desc)!.y;
+    doc.edit('Label', () => {
+      lab = doc.addCaption({ x: 0, y: 0, runs: [{ text: '1' }], justify: 'center', attach: { ...doc.captions.get(desc)!.attach!, role: 'label' } }).id;
+    });
+    expect(doc.captions.get(desc)!.y).toBeGreaterThan(alone + 5);
+    doc.edit('Off', () => off(doc, lab));
+    expect(doc.captions.get(desc)!.y).toBeCloseTo(alone, 6);
   });
 });

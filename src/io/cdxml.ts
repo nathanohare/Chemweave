@@ -12,7 +12,7 @@ import { fillFrameMembers, frameFromTag } from '../editor/frames';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundShapeField } from './clip-check';
-import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedNode, fillAttachments } from '../editor/attached';
+import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
@@ -28,7 +28,7 @@ import { addFileNicknames, atomLabelGraph, smilesHasStereo, labelBonds, labelDir
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
-import { DEG, boundArcDegrees } from '../geom';
+import { type Vec, DEG, boundArcDegrees } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
@@ -324,7 +324,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const bracketPairs: [number, number][] = [];
   /** Atoms by their ids in the file, and what the file says about each tied caption (fillAttachments). */
   const atomOfNode = new Map<string, number>();
-  const attachNodes = new Map<number, { node?: string; box?: { x1: number; y1: number; x2: number; y2: number } }>();
+  const attachNodes = new Map<number, { node?: string; by?: Vec; box?: { x1: number; y1: number; x2: number; y2: number } }>();
   /** What each element id in the file became, and the objects with this program's settings tag (cdxml-more.ts). */
   const byFileId = new Map<string, { kind: RefKind; id: number }>();
   const moreTags: [RefKind, number, Element, string][] = [];
@@ -927,7 +927,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (c.attach) {
       const bb = pts(t.getAttribute('BoundingBox'));
       const box = bb.length === 4 && bb.every(Number.isFinite) ? { x1: Math.min(bb[0], bb[2]), y1: Math.min(bb[1], bb[3]), x2: Math.max(bb[0], bb[2]), y2: Math.max(bb[1], bb[3]) } : undefined;
-      attachNodes.set(cap.id, { node: attachedNode(kids(t).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ATTACH_TAG)?.getAttribute('Value') ?? null), box });
+      const tie = kids(t).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ATTACH_TAG)?.getAttribute('Value') ?? null;
+      attachNodes.set(cap.id, { node: attachedNode(tie), by: attachedBy(tie), box });
     }
     stats.captions++;
   };
@@ -2077,7 +2078,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // Newman projections find their bonds and viewing marks again by where they are drawn
     relinkNewman(doc);
     // (a caption without a saved box measured as laid out, its whole box nearest its structure: #573)
-    fillAttachments(doc, plainMeasure(doc), new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), box: h.box }])));
+    fillAttachments(doc, plainMeasure(doc), new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), by: h.by, box: h.box }])));
     readGroups();
     if ((pg && kids(pg).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STACK_TAG)) || shapeOverStructure()) readStack();
   });

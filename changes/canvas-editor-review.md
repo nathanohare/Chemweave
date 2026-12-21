@@ -7,3 +7,6 @@ Fixed: Canvas: labeling an attachment point, with a key or in the label box, now
 Fixed: Canvas: changing an atom to another element clears the mass number of the old one, so a carbon-13 made nitrogen is plain nitrogen.
 Fixed: Canvas: Sketch tool: a stroke drawn along a bond that runs past its far end now counts as drawn along the bond (one order higher) instead of making a double or triple bond single.
 Fixed: Canvas: Sketch tool: a handwritten letter is no longer read while its next stroke is still being drawn, so a slowly written H is not read in two pieces.
+Fixed: Canvas: an ID label dragged far from its structure stays linked to that structure when the file is saved and opened again, even next to another structure.
+Fixed: Canvas: a linked label moved in ChemDraw now stays where it was put, instead of jumping back at the next change here.
+Fixed: Canvas: deleting or unlinking an ID label now closes the gap it leaves above the formula and masses under it.
