@@ -151,7 +151,7 @@ export function arrowHandleHelp(r: Pick<Arrow, 'sweep' | 'bez' | 'equilibrium'> 
   if (r.bez?.length && r.ellipse) {
     return {
       name: 'Elliptical arrow selected',
-      handles: ['Drag ends to reattach', 'Drag diamonds to stretch the ellipse'],
+      handles: ['Drag ends to reattach', 'Drag diamonds to change width or height'],
       keys: [['Alt', 'Free shape (no snapping to a circle)']],
     };
   }
@@ -165,8 +165,8 @@ export function arrowHandleHelp(r: Pick<Arrow, 'sweep' | 'bez' | 'equilibrium'> 
   if (r.sweep) {
     return {
       name: 'Curved arrow selected',
-      handles: ['Drag ends to reattach', 'Drag middle dot to bend', 'Drag diamonds to stretch into an ellipse'],
-      keys: [['Alt', 'Move freely (no snapping)']],
+      handles: ['Drag ends to reattach', 'Drag middle dot to bend', 'Drag diamond to change width'],
+      keys: [['Alt', 'Move freely (no snapping)'], ['Shift', 'Bend in 15° steps']],
     };
   }
   return {

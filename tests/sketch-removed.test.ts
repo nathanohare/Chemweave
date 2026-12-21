@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, exportText, importSettings, parseSettings, settingsText } from '../src/settings';
 import { DEFAULT_KEYS, Keymap } from '../src/editor/keymap';
 import { parseQuick } from '../src/ui/quick-bar';
+import { parseRibbons } from '../src/ui/ribbon-custom';
 
 describe('settings saved while the Sketch tool was there', () => {
   const old = JSON.stringify({ ...JSON.parse(settingsText(DEFAULT_SETTINGS)), penSketch: true, touchMode: 'on' });
@@ -27,6 +28,12 @@ describe('settings saved while the Sketch tool was there', () => {
     const got = importSettings(JSON.stringify(file), DEFAULT_SETTINGS);
     expect(got?.settings.touchMode).toBe('on');
     expect('penSketch' in got!.settings).toBe(false);
+  });
+
+  it('drop its buttons from a ribbon changed by hand, and keep the others', () => {
+    const r = parseRibbons({ slides: { own: { abc: { title: 'Mine', items: ['cmd:pen-sketch', 'cmd:clean-up'] } }, extra: { 'g:clipboard': ['cmd:tool-sketch', 'cmd:undo'], 'g:font': ['cmd:pen-sketch'] } } });
+    expect(r.slides?.own?.abc.items).toEqual(['cmd:clean-up']);
+    expect(r.slides?.extra).toEqual({ 'g:clipboard': ['cmd:undo'] });
   });
 
   it('give a key that was set to the tool back its usual tool', () => {

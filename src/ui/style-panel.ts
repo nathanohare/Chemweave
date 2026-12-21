@@ -25,8 +25,8 @@ import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromVal
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
 import { isSmoothPath, reshapeFreeform } from '../design/freeform';
-import { DEG, normDegrees, mul, type Vec } from '../geom';
-import { isCircle, cropTo, isCurved, headBend, swapHalf, arrowEllipseFrame, ellipseArrow } from '../objects';
+import { DEG, normDegrees } from '../geom';
+import { isCircle, cropTo, isCurved, headBend, swapHalf, arcSpan, arcRatio, angleOfRatio, spanArrow, upright } from '../objects';
 import { firstBend, shapeBez, shapeOf } from '../arrow-path';
 import { GEOS, geoDef } from '../design/geo';
 import { drawGeoIcon } from './design-panel';
@@ -384,7 +384,7 @@ export class StylePanel {
       b.addEventListener('click', () => set('Detach', () => ({ pin: undefined })));
       this.body.append(b);
     }
-    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r) && !(r.ellipse && arrowEllipseFrame(r))) {
+    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r) && !(r.ellipse && arcSpan(r))) {
       // a ready-made shape between the same two ends (or the arrow's own path, drawn or built up bend by bend)
       const now = shapeOf(r);
       const opts: Opt<string>[] = [['single', 'Single curve'], ['s', 'S (two bends)'], ['u', 'U-turn'], ['loop', 'Loop']];
@@ -399,14 +399,14 @@ export class StylePanel {
         });
       });
     }
-    const ef = arrowEllipseFrame(r);
-    if (ef) {
-      const ratio = (f: { u: Vec; v: Vec }) => Math.hypot(f.u.x, f.u.y) / Math.max(Math.hypot(f.v.x, f.v.y), 1e-6);
-      this.number('Width/Height (%)', Math.round(ratio(ef) * 100), 5, 10, 1000, (v) => set('Reshape Arc', (a) => {
-        const f = arrowEllipseFrame(a);
-        if (!f || !(v > 0)) return {};
-        return byHand(a, ellipseArrow(f.c, mul(f.u, v / 100 / ratio(f)), f.v, f.t0, f.sweep));
-      }), 'How wide the curve’s ellipse is for its height: 100 is a circle. Drag the diamonds on the selected arrow to reshape it.');
+    const span = arcSpan(r);
+    if (span) {
+      this.number('Width/Height (%)', Math.round(arcRatio(span) * 100), 5, 10, 1000, (v) => set('Reshape Arc', (a) => {
+        const s = arcSpan(a);
+        if (!s || !(v > 0)) return {};
+        const f = upright(s);
+        return byHand(a, spanArrow(a, { ...f, angle: angleOfRatio(f, v / 100) }));
+      }), 'How wide the curve is for its height: 100 is part of a circle. The arrow’s ends and height stay as they are, which limits how narrow or wide it can be. Drag the diamonds on the selected arrow to change its width or height.');
     }
     if (!r.equilibrium && !r.shaftSpacing && !r.elbow && !r.bez?.length) {
       this.number('Curve (°)', round(r.sweep / DEG, 1), 5, -330, 330, (v) => set('Bend Arrow', (a) => byHand(a, { sweep: v * DEG })),

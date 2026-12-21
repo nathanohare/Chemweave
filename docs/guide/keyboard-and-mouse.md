@@ -319,7 +319,7 @@ Boxes, ovals, frames and pictures have square handles on their corners and sides
 - **Shift** on a corner handle keeps the proportions.
 - **Ctrl** on a handle resizes about the middle instead of the opposite side.
 - **Pictures** keep their proportions on their own. Hold **Alt** on a picture's handle to stretch it freely.
-- **Arrow and line ends** snap to 15° steps; hold Alt to place them anywhere. Dragging an arrow's middle bends it in 15° steps; hold Alt to bend it freely.
+- **Arrow and line ends** snap to 15° steps; hold Alt to place them anywhere. Dragging a straight arrow's middle bends it in 15° steps; hold Alt to bend it freely. A curved arrow's middle bends it smoothly; hold Shift for 15° steps.
 
 ### Scrolling and zooming
 
@@ -338,11 +338,11 @@ On a tablet or touch screen (an iPad with Apple Pencil, a Surface pen), **View �
 - **Hold** the pen or a finger still for half a second for the right-click menu (not while drawing ink). **Two quick taps** are a double-click.
 - **The atom keypad** along the bottom of the drawing gives the keys a keyboard would: element labels, charges, a new bond, double and triple bonds, wedges, rings, Undo and Redo. A key acts on the atom or bond you last drew, or the one selected. Hide it with its ×, or show it again with **View ▸ Window and Colors ▸ Touch Mode ▸ Atom Keypad**.
 
+If writing with the pen feels slow, **View ▸ Developer Tools** shows a **Pen stroke** line after each stroke: how often the pen reported, how often the screen caught up, and how long the app took for each.
+
 ### Writing in text boxes
 
 In a text box, Apple Pencil's **Scribble** works in Touch Mode: write over the text box (or just to its right or below it) and your handwriting is typed where the pencil first touched. A tap with the pencil puts the cursor there.
-
-If writing with the pen feels slow, **View ▸ Developer Tools** shows a **Pen stroke** line after each stroke: how often the pen reported, how often the screen caught up, and how long the app took for each.
 
 ## What the mouse pointer means
 
