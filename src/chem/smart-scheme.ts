@@ -1014,7 +1014,8 @@ export function holderToSlotText(doc: Doc, m: Measure, frameId: number, k: numbe
   }
   if (slot.caption !== undefined || !slot.items.length) return null;
   const mem = frameMembers(doc, f);
-  const oldRefs = new Set(slot.items.map((it) => it.ref));
+  // (by any of its atoms: a step can name a structure by one that isn't its first)
+  const oldRefs = new Set(slot.items.flatMap(itemRefs));
   const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>();
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length && it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) goneAtoms.add(a);
@@ -1048,7 +1049,8 @@ export function setSlotStructure(doc: Doc, m: Measure, frameId: number, k: numbe
   if (!slot || !f || !firsts.length) return false;
   const keepAtoms = new Set(atoms);
   const mem = frameMembers(doc, f);
-  const oldRefs = new Set(slot.items.map((it) => it.ref));
+  // (by any of its atoms: a step can name a structure by one that isn't its first)
+  const oldRefs = new Set(slot.items.flatMap(itemRefs));
   const goneAtoms = new Set<number>(), goneCaps = new Set<number>(), goneShapes = new Set<number>();
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length && it.atoms.every((a) => mem.atoms.has(a))) for (const a of it.atoms) if (!keepAtoms.has(a)) goneAtoms.add(a);
