@@ -9,6 +9,7 @@ import { addInfo } from './info-tip';
 import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
 import { BLANK_START, INVISIBLE_START } from '../text/invisible';
+import { shownUrl } from '../web-error';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -114,7 +115,8 @@ export async function followLink(given: string): Promise<void> {
       const { openUrl } = await import('@tauri-apps/plugin-opener');
       await openUrl(link);
     } catch (e) {
-      host.flash(`Couldn't open ${link}: ${e}`);
+      // (the reason can name the address again)
+      host.flash(`Couldn't open ${shownUrl(link)}: ${String(e).split(link).join(shownUrl(link))}`);
     }
   } else window.open(link, '_blank', 'noopener');
 }

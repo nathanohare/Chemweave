@@ -10,6 +10,7 @@
 // if the person asks for it to be remembered.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { shownUrl } from '../web-error';
 
 export type AiProvider = 'none' | 'anthropic' | 'openai' | 'gemini' | 'compatible';
 
@@ -419,7 +420,7 @@ async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
       // fetch says only "Failed to fetch": nothing there, no network, or the service refused this page
       if (e instanceof TypeError) {
         const here = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(base);
-        throw new Error(`Could not reach the AI service at ${base}. Check that it is running and the address is right` +
+        throw new Error(`Could not reach the AI service at ${shownUrl(base)}. Check that it is running and the address is right` +
           (here ? '; a model on this computer (Ollama, LM Studio) must also allow requests from this page (for Ollama, its OLLAMA_ORIGINS setting).' : ', and that this computer is online.') +
           (p.localOnly ? ' Local only does not follow a redirect to another address.' : ''));
       }

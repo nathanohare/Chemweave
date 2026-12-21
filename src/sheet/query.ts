@@ -8,6 +8,7 @@ import { CellError, ERR, Value, compareValues, isError, numberText, readTyped, m
 import { readDateTime } from './dates';
 import { parseDelimited } from './csv';
 import { withoutBom } from '../text/bom';
+import { withoutPassword } from '../web-error';
 
 /** What a column holds, as Power Query's data types (any: left as it came). */
 export type ColType = 'any' | 'text' | 'number' | 'whole' | 'percent' | 'date' | 'datetime' | 'logical';
@@ -618,9 +619,9 @@ function pick(t: QTable, keep: number[]): QTable {
 export function sourceText(src: QuerySource): string {
   const file = (f: string) => f.replace(/^.*[\\/]/, '');
   switch (src.kind) {
-    case 'text': return `Text/CSV: ${file(src.file)}`;
-    case 'json': return `JSON: ${src.url ?? file(src.file ?? '')}${src.path ? ` (${src.path})` : ''}`;
-    case 'web': return `Web: ${src.url} (table ${src.table + 1})`;
+    case 'text': return `Text/CSV: ${file(withoutPassword(src.file))}`;
+    case 'json': return `JSON: ${src.url ? withoutPassword(src.url) : file(src.file ?? '')}${src.path ? ` (${src.path})` : ''}`;
+    case 'web': return `Web: ${withoutPassword(src.url)} (table ${src.table + 1})`;
     case 'workbook': return `Workbook: ${file(src.file)} (${src.item})`;
   }
 }

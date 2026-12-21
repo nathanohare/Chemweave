@@ -11,6 +11,7 @@ import { cutAt } from './feedback';
 import type { KeepStore } from './keep/store';
 import { getChecked, putText, keyPart } from './keep/store';
 import type { Feedback } from './feedback';
+import { withoutPasswords } from './web-error';
 
 export type LogLevel = 'error' | 'warning' | 'note';
 
@@ -53,9 +54,10 @@ const MAX_LOG_CHARS = 200_000;
  * (on Windows the same kind of separator, so words and a "/" later in the sentence stay), or at most
  * four words of the Unix form; a name at the end of a path, with nothing after it to show where it
  * stops, goes as far as the words that look like part of a name (capitalized or van, de, von…).
+ * A web address loses its user name and password.
  */
 export function redact(s: string): string {
-  return s
+  return withoutPasswords(s)
     .replace(/\b[A-Za-z]:([\\/]+)(?:Users|users|USERS)\1(?:[^\\/:"<>|\r\n]+(?=\1)|[^\\/:\s"'<>|]+(?: (?:[A-Z][^\s\\/:"'<>|.,;!?)]*|(?:van|der|den|de|la|le|von|da|di|del|bin|al|el|ter|du|dos)(?![^\s\\/:"'<>|.,;!?)])))*)/g, '~')
     .replace(/\/(?:Users|home)\/(?:[^/"<>:\s]+(?: [^/"<>:\s]+){0,3}(?=\/)|[^/\s"'<>:]+(?: (?:[A-Z][^\s/"'<>:.,;!?)]*|(?:van|der|den|de|la|le|von|da|di|del|bin|al|el|ter|du|dos)(?![^\s/"'<>:.,;!?)])))*)/g, '~');
 }
