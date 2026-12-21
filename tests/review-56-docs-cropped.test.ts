@@ -121,6 +121,23 @@ describe('work on cropped pictures at each save', () => {
     expect(said).toContain(CROP_KEPT_NOTE);
   }, 60_000);
 
+  it('lets the cut pictures go some minutes after the last save that used them, so a closed document leaves nothing', async () => {
+    const pixels = vi.fn(async () => gray(8, 2));
+    const d = drawing([{ src: A, crop: CROP }]);
+    const save = () => docxDepsWith(deps(pixels)).picture(d.contents(), d.style);
+    vi.useFakeTimers();
+    try {
+      await save();
+      // (AutoSave's next saves, each a minute after the last)
+      for (let i = 0; i < 12; i++) { vi.advanceTimersByTime(60_000); await save(); }
+      expect(pixels).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(vi.getTimerCount()).toBe(0);
+      await save();
+      expect(pixels).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('keeps a bounded number and size of cut pictures, the last used', async () => {
     const { CutPictures } = await import('../src/render/svg');
     const c = new CutPictures(3, 100);

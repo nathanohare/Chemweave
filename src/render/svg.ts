@@ -58,21 +58,35 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
 }
 
 /** The most cut pictures CutPictures keeps, and the most characters of them (and of the pictures they were cut from). */
-const MOST_CUT = 128, MOST_CUT_CHARS = 128 * 1024 * 1024;
+const MOST_CUT = 128, MOST_CUT_CHARS = 64 * 1024 * 1024;
+/** How long (ms) cut pictures are kept after the last save that used them. */
+const CUT_KEPT_FOR = 5 * 60_000;
 
 /**
  * Cut pictures (cropPicturesForSvg) kept from one save to the next, so that AutoSave doesn't read, cut and pack the same
  * photo each time. Found by the whole picture, its crop, its size and the resolution: another of any of these is cut
- * anew. The ones not used for longest go first, past MOST_CUT of them or MOST_CUT_CHARS.
+ * anew. The ones not used for longest go first, past MOST_CUT of them or MOST_CUT_CHARS; and all of them
+ * CUT_KEPT_FOR after the last use, so that a document closed leaves none behind.
  */
 export class CutPictures {
   private list: { key: string; src: string; cut: string }[] = [];
   private chars = 0;
+  private letGo: ReturnType<typeof setTimeout> | undefined;
   constructor(private most = MOST_CUT, private mostChars = MOST_CUT_CHARS) {}
+
+  /** Starts the wait to let them go again. */
+  private used(): void {
+    clearTimeout(this.letGo);
+    const wait = setTimeout(() => { this.list = []; this.chars = 0; }, CUT_KEPT_FOR);
+    // (the command line does not stay open for it)
+    if (typeof wait === 'object') (wait as { unref?: () => void }).unref?.();
+    this.letGo = wait;
+  }
 
   get(key: string, src: string): string | null {
     const i = this.list.findIndex((e) => e.key === key && e.src === src);
     if (i < 0) return null;
+    this.used();
     const [e] = this.list.splice(i, 1);
     this.list.push(e);
     return e.cut;
@@ -80,6 +94,7 @@ export class CutPictures {
 
   put(key: string, src: string, cut: string): void {
     if (src.length + cut.length > this.mostChars) return;
+    this.used();
     this.list.push({ key, src, cut });
     this.chars += src.length + cut.length;
     while (this.list.length > this.most || this.chars > this.mostChars) { const e = this.list.shift()!; this.chars -= e.src.length + e.cut.length; }
