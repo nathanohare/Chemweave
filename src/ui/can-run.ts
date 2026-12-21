@@ -17,6 +17,18 @@ export function menuAsksLazily(mode: string): boolean {
   return mode !== 'sheet';
 }
 
+/** Commands whose check is costly (it looks at the whole drawing), so it is made only when asked for in full. */
+const FULL_CHECK = new Set(['stoichiometry-table', 'check-balance', 'arrange-row', 'arrange-column', 'arrange-grid']);
+
+/**
+ * The button the pointer rests on, or the keys moved to, when its command's costly check is to be
+ * made now: one on a ribbon, in a toolbox, or in a menu of either or of the menu bar. Else null.
+ */
+export function fullCheckButton(target: EventTarget | null): HTMLButtonElement | null {
+  const b = (target as Element | null)?.closest?.<HTMLButtonElement>('button[data-cmd]');
+  return b && FULL_CHECK.has(b.dataset.cmd ?? '') && b.closest('#canvas-ribbon, #ribbon, .toolbox, .rb-fly-menu, .menu') ? b : null;
+}
+
 /** A reason the command cannot run now, null when it can, undefined when it has no check. */
 export type WhyNot = (cmd: string) => string | null | undefined;
 

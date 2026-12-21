@@ -73,7 +73,7 @@ import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } f
 import { pageTotals, paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
-import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
+import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
 import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
@@ -137,7 +137,7 @@ import { drawnAtomIds } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
-import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, fileChecksUnchanged, OpenedWindows, PerBookWalk } from './ui/shell-guards';
+import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
@@ -367,6 +367,7 @@ import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, drawing
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
+import { ProblemsPlace } from './ui/problems-place';
 import { StructurePictures } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { ToolTip } from './ui/tool-tip';
@@ -5602,7 +5603,7 @@ const animateDialog = {
       renderer: () => renderer,
       selectedAtoms: () => new Set(editor.sel.atoms),
       setMorph: (arrow, m) => doc.edit('Animation Pairing', () => doc.updateArrow(arrow, { morph: m })),
-      name: () => ws.active.name,
+      name: () => focusTab().name,
       flash: (msg) => flash(msg, 6000),
       onSlide: () => ws.active.mode === 'slides',
       putOnSlide: (v) => placeClip(v),
@@ -6081,7 +6082,8 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
 /** Developer ▸ Command Log: commands run and the undo steps they made (src/ui/command-log.ts). */
 const commandLog = new CommandLog({
   history: () => {
-    const t = ws.active;
+    // (the canvas beside a document or sheet, when it has the keys, is the drawing the commands change)
+    const t = focusTab();
     const list = t.deck ?? (t.mode === 'sheet' || t.mode === 'document' || t.mode === 'si' ? null : doc);
     return list ? { undo: list.undoLabels(), redo: list.redoLabels() } : null;
   },
@@ -6657,8 +6659,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   const onDrawingCanvas = !deck && !sheet && !words && !design && !siTab;
   canvasRibbon.show(onDrawingCanvas);
   if (!onDrawingCanvas) { labCalcPane?.close(); diagramPane?.hide(); }
-  fileChecksKey = null;
-  placeProblemsBox();
+  problemsPlace.place();
   // another tab: back to Normal view
   if (sorterOn) {
     sorterOn = false;
@@ -8174,11 +8175,10 @@ function refreshCanRun(): void {
 }
 for (const ev of ['pointerup', 'keyup'] as const) document.addEventListener(ev, refreshCanRun, true);
 // the pointer resting on, or the keys moving to, a ribbon or toolbox button (or one in a ribbon
-// menu): its costly check is made now (G5-28; the toolboxes and keyboard focus, coordinators #797, from #678)
-const FULL_CHECK = new Set(['stoichiometry-table', 'check-balance']);
+// or menu bar menu): its costly check is made now (G5-28; the toolboxes and keyboard focus, coordinators #797, from #678)
 const checkFully = (e: Event): void => {
-  const b = (e.target as Element | null)?.closest?.<HTMLButtonElement>('button[data-cmd]');
-  if (!b || !FULL_CHECK.has(b.dataset.cmd ?? '') || !b.closest('#canvas-ribbon, #ribbon, .toolbox, .rb-fly-menu')) return;
+  const b = fullCheckButton(e.target);
+  if (!b) return;
   const mode = menuMode();
   if (mode === 'drawing' || mode === 'slides' || mode === 'design') paintCanRun([b], 'cmd', (c) => whyCannotRun(c));
 };
@@ -10966,8 +10966,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   // (a canvas live beside another tab in split screen, once clicked, is the one exported: focusTab)
   const tab = focusTab(), deck = tab.deck;
   const what = deck ? (tab.mode === 'design' ? 'the page' : 'this slide') : 'the drawing';
-  // the figure check's journal sets the resolution it asks for
-  const checked = preflightPane.now()?.open ? preflightPane.now()!.last : null;
+  // the figure check's journal sets the resolution it asks for (when it is this figure that was checked)
+  const checked = preflightPane.now()?.open ? preflightPane.now()!.lastHere : null;
   const dpiNow = preset.dpi ?? checked?.dpi ?? exportDpiPref;
   const v = await ask('Export Picture', [
     { name: 'format', label: 'Format', value: preset.format ?? 'png', options: [
@@ -13987,7 +13987,7 @@ function lockedCommand(name: string): boolean {
  */
 function command(name: string): boolean {
   if (!commandLog.on || name === 'command-log') return runCommand(name);
-  const tab = ws.active;
+  const tab = focusTab();
   // the undo list the command's steps go to: a deck's own (its slides' edits and its slide changes),
   // the drawing's, or none (sheets and documents keep their own)
   const list = tab.deck ?? (tab.mode !== 'sheet' && tab.mode !== 'document' && tab.mode !== 'si' ? doc : null);
@@ -14002,7 +14002,7 @@ function command(name: string): boolean {
   // what the command returned: a promise when it finishes later (a window it opens, work it waits for)
   const result = lastCommandResult;
   lastCommandResult = undefined;
-  const same = (): boolean => ws.active === tab;
+  const same = (): boolean => focusTab() === tab;
   const count = (e: LoggedCommand): void => {
     e.steps = list && same() ? list.stepsSince(top) : null;
     e.changed ||= (same() && (tab.deck ? tab.deck.edits !== edits : doc.version !== ver)) || ws.token(tab) !== token;
@@ -15572,7 +15572,10 @@ function layoutSplit(): void {
   b.toggle('split-live', live);
   b.toggle('split-flip', !!st && !st.mainLeft);
   const otherSide = live && splitDrawing && !cellEdit;
+  const ribbonChanged = b.contains('split-drawing') !== otherSide;
   b.toggle('split-drawing', otherSide);
+  // (the other side's ribbon shows now: the Problems box goes to it)
+  if (ribbonChanged) problemsPlace.place();
   // the drawing area sits beside, except while a figure or cell structure is drawn (it floats over the pages then)
   const want = live && !cellEdit ? splitBody : workEl;
   if (host.parentElement !== want) {
@@ -19159,8 +19162,6 @@ function updateWarnings(): void {
   });
 }
 
-/** The Problems box's ribbon in each mode (the Canvas's is canvasRibbon's row of tabs). */
-const PROBLEMS_RIBBON: Partial<Record<Tab['mode'], string>> = { slides: '#ribbon', design: '#design-ribbon', sheet: '#sheet-ribbon', document: '#doc-ribbon' };
 /** A drawing made from a document's or a cell's structure, kept while that structure is (they are never changed in place). */
 const checkedDocs = new WeakMap<object, Doc>();
 /** Each workbook's drawings, until it changes. */
@@ -19197,39 +19198,10 @@ function placedDrawings(tab: Tab): PlacedDrawing[] {
   return out;
 }
 
-/** The Problems box goes on the ribbon showing, in every mode; outside the Canvas it checks the file's structures (grayed out when it has none). */
-function placeProblemsBox(): void {
-  const tab = ws.active;
-  const sel = PROBLEMS_RIBBON[tab.mode];
-  const gear = sel ? document.querySelector(`${sel} > .rb-tabs > .rb-gear`) : null;
-  if (!gear) { canvasRibbon.tabEnd.append(warningsBox.button); warningsBox.setFile(null); return; }
-  if (warningsBox.button.nextElementSibling !== gear) gear.before(warningsBox.button);
-  checkFileProblems();
-}
-
-let fileChecksKey: string | null = null;
-const checkedDocNumbers = new WeakMap<Doc, number>();
-let checkedDocCount = 0;
-/** A number for each drawing checked (the same for the same drawing, another for another). */
-function checkedDocNumber(d: Doc): number {
-  let n = checkedDocNumbers.get(d);
-  if (n === undefined) { n = ++checkedDocCount; checkedDocNumbers.set(d, n); }
-  return n;
-}
-/** Outside the Canvas: check the file's structures again (each slide's, cell's or drawing's checks are kept, so only what changed is redone). */
-function checkFileProblems(): void {
-  const tab = ws.active;
-  if (!PROBLEMS_RIBBON[tab.mode]) return;
-  const list = placedDrawings(tab);
-  // (nothing to redo while the same drawings are there unchanged)
-  // (each drawing by its own number too: a cell's drawing made again can have the same version and atom count)
-  const key = list.map((d) => `${d.where}:${checkedDocNumber(d.doc)}:${d.doc.version}:${d.doc.atoms.size}`).join('|');
-  if (fileChecksUnchanged(fileChecksKey, key, warningsBox.button.isConnected)) return;
-  fileChecksKey = key;
-  warningsBox.setFile(checkDrawings(list), tab.mode === 'document' || tab.mode === 'sheet' ? 'Double-click a structure to open it in the drawing tools, where each problem is marked.' : tab.mode === 'design' ? 'Each problem is marked on the design.' : 'Each problem is marked on its slide.');
-}
+/** Where the Problems box goes and what it counts: the side of a split screen with the keys, as the ribbon showing is that side's. */
+const problemsPlace = new ProblemsPlace<Tab>({ tab: () => focusTab(), canvasEnd: canvasRibbon.tabEnd, box: warningsBox, drawings: placedDrawings, check: checkDrawings });
 // (a few seconds after a change is soon enough: a slide, cell or document gives no word of its own)
-setInterval(() => { if (!document.hidden && PROBLEMS_RIBBON[ws.active.mode]) checkFileProblems(); }, 2500);
+setInterval(() => { if (!document.hidden) problemsPlace.check(); }, 2500);
 
 /** Chemistry > Check Structure: go to the next problem after the one selected. */
 /** Draw Next Intermediate and Check Arrows in the menus, or not (Settings ▸ Drawing). */

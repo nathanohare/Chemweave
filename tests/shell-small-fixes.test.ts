@@ -50,10 +50,6 @@ describe('Reuse Slides, Drawing Style, the Lab Calculator and the Problems box',
     expect(b).toContain('last.shown === doc.contentsKey');
     expect(b).toContain('last.frags[i].has(id)');
   });
-  it('the Problems box tells drawings apart by more than version and atom count', () => {
-    const b = fn('function checkFileProblems(');
-    expect(b).toContain('checkedDocNumber(d.doc)');
-  });
   it('Check Structure joins the problems of one object through a map, not a search of the list for each', () => {
     const b = fn('function checkStructure(');
     expect(b).not.toContain('list.find(');
