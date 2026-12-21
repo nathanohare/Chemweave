@@ -1,14 +1,14 @@
 // A drawn group written as SMILES, starting at the atom where it joins the rest of the
 // structure, for nicknames of the person's own and contracted labels.
 
-import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
 import { laterJoinValence } from './later-joins';
-import { drawnCisRing } from './stereo-ring';
+import { inCisRing } from './stereo-ring';
 import { givenPairs, headDonations } from './given-pairs';
 import { groupFormula } from './group-formula';
 
@@ -410,7 +410,10 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
         const [e1, n1, e2, n2] = run.ends;
         if (noEZ(e1, n1) || noEZ(e2, n2)) continue;
         // (a ring of up to seven atoms has its double bond cis; from eight, E or Z: (E)-cyclooctene)
-        if (run.doubles === 1 && drawnCisRing(doc, b)) continue;
+        // (not a "ring" through a metal bonded to both its carbons, an η² alkene; a ring atom with a
+        // label, NMe or CMe2, is one atom of the ring, and so is the metal of a metallacycle)
+        const eta2 = (x: Atom) => isMetalAtom(x) && [b.a1, b.a2].every((e) => links(x.id).some((y) => y.a.id === e));
+        if (run.doubles === 1 && inCisRing(b.a1, b.a2, (x) => links(x).filter((y) => y.b.id !== b.id && !eta2(y.a)).map((y) => y.a.id))) continue;
         return 'The group has a double bond with E/Z geometry, which a label can\'t keep. Contracting it would lose it: keep the group drawn out.';
       }
     }

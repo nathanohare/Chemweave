@@ -19,15 +19,17 @@ export function cxMatch(text: string): [text: string, smiles: string, extras: st
   const head = /^(\S+)\s+\|/.exec(text);
   if (!head) return null;
   const from = head[0].length;
-  let end = -1, inLabel = false;
-  for (let i = from; i < text.length && end < 0; i++) {
-    const c = text[i];
-    if (c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029') break;
-    if (c === '$') inLabel = !inLabel;
-    else if (c === '|' && !inLabel) end = i;
+  // (labels are a whole field, from its first $ to a $ before the next comma or the closing bar: a
+  // $ anywhere else, a remark's price, is only a character)
+  const labels = /\$[^$\n\r\u2028\u2029]*\$(?=[,|])/y;
+  let end = text.indexOf('|', from);
+  for (let i = from; i < end;) {
+    labels.lastIndex = i;
+    if (text[i] === '$' && labels.test(text)) { i = labels.lastIndex; if (i > end) end = text.indexOf('|', i); }
+    const comma = text.indexOf(',', i);
+    if (comma < 0) break;
+    i = comma + 1;
   }
-  // (a $ left open: up to the next bar, for the chemistry engine to turn down)
-  if (end < 0) end = text.indexOf('|', from);
   if (end < 0 || /[\n\r\u2028\u2029]/.test(text.slice(from, end))) return null;
   return [text, head[1], text.slice(from, end), text.slice(end + 1)];
 }

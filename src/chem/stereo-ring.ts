@@ -1,5 +1,6 @@
 // The one rule for a double bond in a ring: up to seven atoms it can only be cis, from eight it is E or
-// Z, (E)-cyclooctene. Used by the molfile and other chemistry writers and by Contract Label.
+// Z, (E)-cyclooctene. Used by the molfile and other chemistry writers and by Contract Label
+// (which also takes a ring through an atom with a label for a group, and through a metal not on both its carbons).
 
 import { isMetalAtom, outsideValence, type Bond, type Doc } from '../model';
 import { elementNumber } from './elements';
@@ -23,13 +24,13 @@ export function inCisRing(a: number, b: number, next: (at: number) => Iterable<n
 
 /**
  * inCisRing for a drawn bond: the ring goes round bonds that count in the valence, through atoms of
- * `within` (every atom when not given) that are one atom each: not a metal, as an η² alkene drawn with
+ * `within` that are one atom each: not a metal, as an η² alkene drawn with
  * a bond from each carbon, nor a label for a group (an element with its hydrogens, NH, is one atom).
  */
-export function drawnCisRing(doc: Doc, b: Bond, within?: ReadonlySet<number>): boolean {
+export function drawnCisRing(doc: Doc, b: Bond, within: ReadonlySet<number>): boolean {
   const place = (id: number): boolean => {
     const a = doc.atoms.get(id);
-    return !!a && (!within || within.has(id)) && !isMetalAtom(a) && (!a.label || elementNumber(a.label.replace(/H\d*$/, '')) !== undefined);
+    return !!a && within.has(id) && !isMetalAtom(a) && (!a.label || elementNumber(a.label.replace(/H\d*$/, '')) !== undefined);
   };
   if (outsideValence(b) || !place(b.a1) || !place(b.a2)) return false;
   return inCisRing(b.a1, b.a2, (x) => (doc.adj.get(x) ?? []).flatMap((bid) => {

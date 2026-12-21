@@ -512,9 +512,6 @@ function unlabelledStatedValence(doc: Doc, id: number, a: { z: number; charge: n
 export function shownValence(doc: Doc, id: number, label: string, z: number, charge: number, dative: Set<number> = new Set(), written?: ReadonlyMap<number, number>, kekule?: ReadonlyMap<number, number>): number | undefined {
   const shown = labelHydrogens(label, z);
   if (shown === null || z === 1) return undefined;
-  // (a bare C in an η-bonded ligand written out here has the ligand's hydrogens however its bonds are
-  // drawn, single and double as with a circle: the C of C5H5 is one CH, as the CML writer has it too)
-  if (written && z === 6 && label === 'C' && (doc.adj.get(id) ?? []).some((bid) => written.has(bid))) return undefined;
   // (tin, lead, aluminum: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
   // (a 1½ bond counts as the file writes it, `kekule`: single or double, or aromatic, 1½, so an SnH2
   // between two 1½ bonds keeps its hydrogens)
@@ -1043,12 +1040,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (anion === undefined || !doubles || !sys) {
       // (a chain of three whose middle carbon has a double bond out of it, the C=O of an η³ carbonate
       // O–C(=O)–O or oxyallyl, the C=CH2 of trimethylenemethane: neither end has a double bond to
-      // take, so both are anions, CO3²⁻ on M²⁺, not each with a hydrogen more)
+      // take, so both are anions, CO3²⁻ on M²⁺, not each with a hydrogen more. An end with a double
+      // or 1½ bond of its own out of the chain, a quinone's or divinyl ketone's C–C(=O)–C, is whole
+      // as drawn, and so is an end labelled with all its hydrogens, OH)
       const mid = c.multi.find((m) => !ends.includes(m));
-      if (c.multi.length === 3 && ends.length === 2 && mid !== undefined && ligandAtom(mid).z === 6 && !ligandAtom(mid).label
+      if (c.multi.length === 3 && ends.length === 2 && mid !== undefined && labelUses(ligandAtom(mid)) === 0 && ligandAtom(mid).z === 6
         && inner(mid).every((b) => !kekule.has(b.id) && (b.order === 1 || b.order === 1.5))
         && all(mid).filter((b) => !inner(mid).includes(b)).map((b) => b.order).join() === '2'
-        && ends.every((m) => tries.includes(m) && !ligandAtom(m).radical && !charged.has(m) && !hapticValence.has(m))) {
+        && ends.every((m) => tries.includes(m) && all(m).every((b) => inner(m).includes(b) || b.order === 1) && !ligandAtom(m).radical && !charged.has(m) && !hapticValence.has(m))) {
         for (const b of inner(mid)) kekule.set(b.id, 1);
         for (const m of ends) takeCharge(m);
         continue;

@@ -29,7 +29,7 @@ import { C4W_NS, cmlLabel } from './cml';
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
-import { statedHLabel } from '../chem/hydrogen-count';
+import { hLabel, statedHLabel } from '../chem/hydrogen-count';
 import { inCisRing } from '../chem/stereo-ring';
 import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolfile, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup, type RepeatToWrite } from '../chem/molfile';
 // (first written here: the readers that import it from here still can)
@@ -74,6 +74,8 @@ export interface FAtom {
    * vvv, V3000 VAL=) or CML's hydrogenCount. Undefined when the file leaves them to the valence rule.
    */
   hCount?: number;
+  /** The hydrogens stated are shown (OH) though the valence rule gives as many: see haptoRings. */
+  showH?: true;
   /**
    * An atom list (V2000 M  ALS or atom list block, V3000 [C,N], KET atom-list): true for one of more than one element,
    * read as its first (the rest of the list is not kept); 'not' for a NOT list, kept as its text (a label); 'empty'
@@ -261,6 +263,7 @@ function hFromValence(atoms: FAtom[], bonds: FBond[], vals: Map<number, number>)
 function statedLabel(m: FMol, i: number, z: number | undefined, sums: Map<number, number>): string | null {
   const a = m.atoms[i];
   if (a.hCount === undefined || a.label || z === undefined) return null;
+  if (a.showH && a.hCount > 0) return hLabel(z, a.hCount);
   return statedHLabel(z, a.hCount, sums.get(i) ?? 0, a.charge ?? 0, RADICAL_OF(a.rad));
 }
 
@@ -2011,6 +2014,19 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
     if (c.ends.length === 3) {
       const chain = indicesAt(ends).map((k) => mol.bonds[k]).filter((b) => ends.has(b.a) && ends.has(b.b));
       const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
+      // (a chain whose middle carbon has its double bond outside it: an end stated with all its
+      // hydrogens, the OH of a hydrogencarbonate, opens labelled so. Drawn plain it would be the O of
+      // a carbonate, which toMolfile writes with both ends as anions)
+      const sums = chain.length === 2 && chain.every((b) => b.order === 1) ? bondSums(indicesAt(ends).map((k) => mol.bonds[k])) : undefined;
+      const mid = c.ends.find((k) => chain.filter((b) => b.a === k || b.b === k).length === 2);
+      if (sums && mid !== undefined && mol.atoms[mid].sym === 'C' && sums.get(mid) === 4) {
+        for (const k of stated) {
+          const a = mol.atoms[k];
+          if (k === mid || a.label || a.charge || !['C', 'O', 'S', 'Se', 'Te'].includes(a.sym) || a.hCount! + (sums.get(k) ?? 0) !== chainValence(a.sym)) continue;
+          if (mol === m) mol = { ...m, atoms: m.atoms.slice(), bonds: m.bonds.slice() };
+          mol.atoms[k] = { ...a, showH: true };
+        }
+      }
       if (chain.length !== 2 || chain.some((b) => b.stereo) || !['1,2', '1,3'].includes([...chain.map((b) => b.order)].sort().join()) || stated.length !== 1) continue;
       // (an end or middle may be any atom toMolfile writes such a ligand with (ETA_LIGAND_VALENCE:
       // B, Si, Ge, N, P, As, Sb, O, S, Se, Te) as well as a carbon: a 1-azaallyl C–C–N, a

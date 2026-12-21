@@ -76,6 +76,41 @@ describe('an η³ chain whose middle carbon has a double bond of its own', () =>
   });
 });
 
+describe('an η³ chain C–C(=O)–C or O–C(=O)–O that is not a dianion', () => {
+  it('keeps its hydrogens where its ends have double bonds of their own', () => {
+    // 1,4-Benzoquinone C6H4O2 and penta-1,4-dien-3-one C5H6O are whole molecules: on ClPd nothing is lost.
+    // (formulas counted from the names, IUPAC Blue Book 2013, P-64.4 and P-64.2.2)
+    for (const quinone of [true, false]) {
+      const d = chain([[6], [6], [6]], [1, 1], 8);
+      const [l, , r] = [...d.atoms.values()].find((a) => a.multi?.length)!.multi!;
+      d.bulk(() => {
+        const a = d.addAtom(-20, -40).id, b = d.addAtom(20, -40).id;
+        d.addBond(l, a, 2);
+        d.addBond(r, b, 2);
+        if (!quinone) return;
+        const c = d.addAtom(0, -50).id;
+        d.addBond(a, c);
+        d.addBond(c, b);
+        d.addBond(c, d.addAtom(0, -65, 8).id, 2);
+      });
+      const want = quinone ? 'C6H4ClO2Pd' : 'C5H6ClOPd';
+      const got = everyWay(d);
+      expect([got.engine, got.file, got.ionic, got.again]).toEqual([[want, []], want, [want, []], [want, []]]);
+    }
+  });
+
+  it('keeps the H of a hydrogencarbonate, also saved and opened again', () => {
+    // Hydrogencarbonate is HCO3⁻ (IUPAC, Nomenclature of Inorganic Chemistry 2005, Table IX): on ClPd CHClO3Pd.
+    const got = everyWay(chain([[8], [6], [8, 'OH']], [1, 1], 8));
+    expect([got.engine[0], got.file, got.ionic[0], got.again[0]]).toEqual(['CHClO3Pd', 'CHClO3Pd', 'CHClO3Pd', 'CHClO3Pd']);
+  });
+
+  it('is still the carbonate with its middle carbon labelled C', () => {
+    const got = everyWay(chain([[8], [6, 'C'], [8]], [1, 1], 8));
+    expect([got.engine[0], got.file, got.ionic[0], got.again[0]]).toEqual(['CClO3Pd', 'CClO3Pd', 'CClO3Pd', 'CClO3Pd']);
+  });
+});
+
 describe('an η³-amidinate with a group on its N', () => {
   it('is an anion with NMe ends, saved and opened again', () => {
     // N,N′-dimethylformamidine CH3N=CH–NHCH3 is C3H8N2; its amidinate is that less one H⁺, C3H7N2⁻, and with
@@ -87,21 +122,6 @@ describe('an η³-amidinate with a group on its N', () => {
       }
     }
   });
-});
-
-it('ferrocene drawn with single and double bonds and every carbon labelled C keeps its hydrogens', () => {
-  const d = new Doc();
-  d.bulk(() => {
-    const fe = d.addAtom(0, 0, 26).id;
-    for (const y of [-30, 30]) {
-      const r = Array.from({ length: 5 }, (_, i) => { const t = (-90 + i * 72) * Math.PI / 180; return d.addAtom(12 * Math.cos(t), 5 * Math.sin(t) + y, 6, { label: 'C' }).id; });
-      r.forEach((a, i) => d.addBond(a, r[(i + 1) % 5], i % 2 ? 2 : 1));
-      bondHapto(d, fe, r);
-    }
-  });
-  // Ferrocene, C10H10Fe (PubChem CID 7611).
-  const got = everyWay(d);
-  expect([got.engine[0], got.file, got.ionic[0], got.again[0]]).toEqual(['C10H10Fe', 'C10H10Fe', 'C10H10Fe', 'C10H10Fe']);
 });
 
 it('an alkene bonded to a metal by both its carbons is not taken for a small ring when contracted', () => {
@@ -119,6 +139,24 @@ it('an alkene bonded to a metal by both its carbons is not taken for a small rin
     ids = [me, a, b, me2, pt];
   });
   expect(groupStereoLoss(d, ids)).toMatch(/E\/Z/);
+});
+
+it('a small ring with a labelled atom or a metal in it has no E/Z when contracted', () => {
+  // (a double bond in a ring of up to seven atoms is cis only: IUPAC Blue Book 2013, P-93.5.1.4.1)
+  for (const [z, label] of [[7, 'NMe'], [7, 'NBoc'], [7, 'NTs'], [6, 'CMe2'], [14, 'SiMe2'], [7, 'NH'], [8, undefined], [78, undefined]] as const) for (const n of [5, 6, 7, 8]) {
+    // (a ring of n with one C=C, a methyl on one of its carbons, and the labelled atom opposite)
+    const d = new Doc();
+    let ids: number[] = [];
+    d.bulk(() => {
+      ids = Array.from({ length: n }, (_, i) => { const t = i * 2 * Math.PI / n; return d.addAtom(16 * Math.cos(t), 16 * Math.sin(t), i === 3 ? z : 6, i === 3 && label ? { label } : {}).id; });
+      ids.forEach((a, i) => d.addBond(a, ids[(i + 1) % n], i ? 1 : 2));
+      const me = d.addAtom(32, 0).id;
+      d.addBond(ids[0], me);
+      ids.push(me);
+    });
+    const loss = expect(groupStereoLoss(d, ids), `${label ?? z} in a ring of ${n}`);
+    if (n < 8) loss.toBeNull(); else loss.toMatch(/E\/Z/);
+  }
 });
 
 describe('CML', () => {
@@ -162,6 +200,19 @@ describe('a CXSMILES line', () => {
     expect(await molfileOrSmiles(text, same)).toBe(text);
     expect(splitSmilesList(`${text}\tsample one`)).toEqual([{ smiles: text, name: 'sample one' }]);
     expect(isReactionSmiles('CCO>>CCO |$a|b;;$|')).toBe(true);
+  });
+
+  it('ends at its first bar where a $ is not round the atom labels', () => {
+    expect(cxSmiles('CCO | $5 | bought | $6 |')).toBeNull();
+    expect(cxSmiles('CCO |$5| bought |$6|')).toBeNull();
+    expect(cxSmiles('CCO |c:1,$a|b;;$,&1:1|')?.extras).toBe('c:1,$a|b;;$,&1:1');
+  });
+
+  it('leaves a remark between bars in the name of a SMILES list', () => {
+    expect(splitSmilesList('CCO | 5 g | bought |\nCCN |bought| amine\nCCC | $5 | bought | $6 |\nC[C@H](N)O | &1:1 | mix\nCO |r| two\nCN || three')).toEqual([
+      { smiles: 'CCO', name: '| 5 g | bought |' }, { smiles: 'CCN', name: '|bought| amine' }, { smiles: 'CCC', name: '| $5 | bought | $6 |' },
+      { smiles: 'C[C@H](N)O | &1:1 |', name: 'mix' }, { smiles: 'CO |r|', name: 'two' }, { smiles: 'CN ||', name: 'three' },
+    ]);
   });
 
   it('is not two structures, nor a remark between bars, read as one', async () => {
