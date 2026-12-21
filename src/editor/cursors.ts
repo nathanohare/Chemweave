@@ -77,6 +77,19 @@ export function turnedHandleCursor(which: HandleId, deg: number): string {
   return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][k];
 }
 
+let lastInk = { key: '', css: '' };
+/** The ink tools' pointer: a dot in the pen's color and size on screen (kept big enough to see), or the ink eraser's ring. */
+export function inkCursor(pen: { color: string; size: number } | null): string {
+  const d = pen ? Math.max(4, Math.min(48, Math.round(pen.size))) : 12;
+  const key = `${pen?.color ?? 'eraser'} ${d}`;
+  if (lastInk.key === key) return lastInk.css;
+  const n = d + 4, c = n / 2;
+  // (a white and a dark ring, so it shows on any color)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${n}" height="${n}"><circle cx="${c}" cy="${c}" r="${d / 2 + 1}" fill="none" stroke="#fff" stroke-width="1.5"/><circle cx="${c}" cy="${c}" r="${d / 2}" fill="${pen ? pen.color : '#fff'}" stroke="#444" stroke-width=".75"/></svg>`;
+  lastInk = { key, css: `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${Math.round(c)} ${Math.round(c)}, crosshair` };
+  return lastInk.css;
+}
+
 /** What the drawing area shows when the pointer is still, by what is under it and the tool. */
 export interface PointerState {
   tool: string;

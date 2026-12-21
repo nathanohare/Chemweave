@@ -118,6 +118,14 @@ export const INSERT_MENU: MenuEntry[] = [
   { id: 'new-comment', label: 'New Comment', modes: 'slides sheet' },
   { id: 'new-note', label: 'New Note', modes: 'sheet' },
   '-',
+  { submenu: 'Ink', modes: 'drawing slides design', items: [
+    { id: 'ink-pen', label: 'Pen', modes: 'drawing slides design', title: 'Write or draw freehand with a stylus, mouse or finger' },
+    { id: 'ink-highlighter', label: 'Highlighter', modes: 'drawing slides design', title: 'Mark over anything with see-through ink' },
+    { id: 'ink-eraser', label: 'Ink Eraser', modes: 'drawing slides design', title: 'Click or drag over ink to remove it, a stroke at a time' },
+    '-',
+    { id: 'pen-draws-ink', label: 'Pen Always Draws Ink', modes: 'drawing slides design', title: 'A stylus draws ink whatever tool is selected. The mouse and fingers keep the tool' },
+  ] },
+  '-',
   { submenu: 'References', modes: 'drawing slides design document', items: [
     { id: 'insert-reference', label: 'Formatted Reference…', modes: 'drawing slides design', title: 'Insert references from any open file, or by DOI, as formatted text (full or short) in the citation style you choose' },
     { id: 'slide-references', label: 'References on Slide…', modes: 'slides', title: 'Select which of the presentation\'s references this slide shows at the bottom; the lines are written, placed and formatted for you' },

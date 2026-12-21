@@ -9,6 +9,7 @@ import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
+import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
 import type { TorsionData } from './design/torsion';
@@ -3005,7 +3006,7 @@ export class Doc {
     const s = this.shapes.get(id);
     if (!s) return;
     this.touch('s', id);
-    this.rawSet('s', id, { ...s, ...patch, id });
+    this.rawSet('s', id, { ...s, ...inkPatch(s, patch), id });
     this.followGlue(id);
   }
 

@@ -5,7 +5,7 @@
 import type { Arrow, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
 import { Vec, Rect, add, sub, mul, perp, dist, dot, len, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
-import { flatten, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
+import { flatten, isInkId, moveSteps, shapeOutline, insideOutline, distToOutline, ports } from './design/geo';
 import { cropFraction } from './render/crop';
 
 // ------------------------------------------------------------------ arrows
@@ -518,6 +518,8 @@ export function shapeHit(s: Shape, p: Vec, tol: number): boolean {
       return near && (!inside || edge <= tol);
     }
     case 'geo': {
+      // (a page of handwriting is hundreds of lines of ink: only those by the point are worked out)
+      if (isInkId(s.geo) && (p.x < x1 - tol || p.x > x2 + tol || p.y < y1 - tol || p.y > y2 + tol)) return false;
       // the outline itself, and inside it when filled (or when it has text)
       const out = shapeOutline(s, x2 - x1, y2 - y1);
       const polys = flatten(moveSteps(out.body, x1, y1));

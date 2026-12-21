@@ -14,6 +14,7 @@ Above the drawing, a compact ribbon holds the clipboard and text formatting comm
 
 - **Home**: Clipboard, Font, Paragraph, Format Favorites, Clean Up (**Smart Clean** and **Number Compounds**), then **Align**, **Rotate**, **Order** and **Focal Point**. Align holds the six Align commands (the **▸** beside Align Center and Align Middle picks Automatic, Box Centers or Focal Points), Distribute Horizontally and Vertically (the **▸** beside each picks Automatic, Equal Gaps or Equal Focal Point Spacing) and Arrange in a Row, Column or Grid; Rotate holds Rotate Right and Left 90°, Rotate… and the two flips; Order brings forward or sends back. The **Arrange** toolbox (**View ▸ Toolboxes**) has all of them as buttons, if you'd rather keep them in view.
 - **Insert**: **Structure From…** (Structure from Name or SMILES, Structures from Picture, Structure from Sequence), Crystal Structure (CIF), Ligand Library and Compound Library; **Schemes** (Smart Scheme, Convert to Smart Scheme, Show Reaction Roles, Stoichiometry Table, Check Balance, Map Atoms); **Diagrams**; Mechanism (Animate, Check Arrows, Draw Next Intermediate, Homolysis Arrows, Transition State Brackets, Orbital, 3-D Model); and Lab (TLC Plate, Table, R-Group Table, Expand Generic Structure).
+- **Draw**: Select, Lasso Select, Eraser, **Pen** and **Highlighter**, with their color, thickness and transparency, and **Pen Always Draws Ink** ([Drawing and highlighting by hand](#drawing-and-highlighting-by-hand)).
 - **Chemistry**: Structure, Reaction, **Predict NMR** (where NMR prediction is offered) and Look Up.
 - **View**: Zoom, Show and 3-D (the Perspective tools, 3-D Rotation… and Flatten).
 
@@ -33,7 +34,20 @@ The drawing tools run down the left side, in groups. A button with a small arrow
 
 - **Select and move** (Space): click to select, drag a box around things to select them, drag a selection to move it. Canvas mode starts with this tool, and so does each new or opened drawing; a tab you go back to keeps the tool you were using. Double-click an atom or bond to select its whole structure. Delete removes the selection.
 - **Lasso select** (click the Select button again while it is in use, right-click it, or press and hold, then pick the loop): drag a loop around what to select, to pick a few pieces out of a crowded scheme without catching their neighbors. Shift adds to the selection.
-- **Eraser**: click an atom, bond, caption, arrow or shape to remove it.
+- **Eraser**: click an atom, bond, caption, arrow or shape to remove it. Drag it over ink to remove the strokes it passes.
+
+### Drawing and highlighting by hand
+
+<!-- index: Pen, Highlighter, Ink, Handwriting, Draw tab, Stylus -->
+
+The **Draw** tab writes and draws freehand with a stylus, a mouse or a finger, in a canvas, a presentation and a design. What you draw is ink: it stays as you drew it, and is never read as chemistry. (To draw structures, use the drawing tools; they work with a stylus too.)
+
+- **Pen** and **Highlighter** draw as you drag. Each keeps its own color, thickness and transparency, set in the **Ink** group. Esc, or the button again, puts the pen down.
+- **Eraser** removes ink a stroke at a time: click it or drag over it. It leaves everything else alone. The eraser end of a stylus does the same, whatever tool is selected.
+- **Select** or **Lasso Select** picks up ink to move, resize, rotate, copy or delete it. With ink selected, the **Ink** group changes that ink instead of the pen.
+- **Pen Always Draws Ink** makes a stylus draw ink whatever tool is selected, while the mouse and fingers keep the tool. It is off to start with, so a stylus draws bonds with the Bond tool.
+
+Each stroke is one step of Undo. Ink is saved with the drawing, prints, and is in every picture and PDF. The same commands are in **Insert ▸ Ink**.
 
 ### Bonds and chains
 
