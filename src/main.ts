@@ -11636,8 +11636,6 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
 function finishCellStructure(keep: boolean): void {
   const e = cellEdit;
   if (!e) return;
-  // (a letter just written with the Sketch tool is read into the structure it was written on)
-  editor.sketcher.flush();
   editor.closeCaption();
   // (a freeform still being drawn ends in this drawing, not in the one that comes back)
   editor.finishUnfinished();

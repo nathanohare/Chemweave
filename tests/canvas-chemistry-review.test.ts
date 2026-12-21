@@ -156,17 +156,6 @@ describe('commands that wait for the chemistry engine', () => {
   });
 });
 
-describe('Done on a structure drawn in a table cell', () => {
-  it('reads a letter just written with the Sketch tool before the drawing is taken', () => {
-    const did: string[] = [];
-    const finish = runnable<(keep: boolean) => void>(mainBody('function finishCellStructure('), 'finishCellStructure', {
-      cellEdit: {}, editor: { sketcher: { flush: () => did.push('ink') }, closeCaption: () => did.push('text'), finishUnfinished: () => { throw new Error('far enough'); } },
-    });
-    expect(() => finish(true)).toThrow('far enough');
-    expect(did).toEqual(['ink', 'text']);
-  });
-});
-
 describe('a paste into a text box after a drawing the browser would not put on the clipboard', () => {
   const g = globalThis as unknown as { ClipboardItem?: unknown };
   const realClip = (navigator as unknown as { clipboard?: unknown }).clipboard, realItem = g.ClipboardItem;

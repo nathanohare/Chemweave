@@ -17,9 +17,9 @@ Fixed: Files: a V2000 RXN file with more molecules than its counts line names no
 Fixed: Canvas: Arrange Scheme leaves a hidden reaction arrow where it is and does not count it as a step.
 Fixed: Canvas: Clean Up Structure, Smart Clean, Clean Up Options and Contract Label no longer work on other structures when the selection changes while the chemistry engine is working. They stop and say so.
 Fixed: Canvas: Expand Label leaves a label or text box that was changed while its structure was being made as it is now, and says so.
-Fixed: Canvas: a letter written with the Sketch tool just before Done on a structure in a table cell is kept.
 Fixed: Copy and paste: after the browser refuses to copy a drawing, text boxes, grids and dialog boxes no longer paste the older text still on the clipboard, and a message says why.
 Fixed: Canvas: rows with semicolons between the cells and decimal commas, such as TS;0,1, can be pasted into the Energy Diagram window.
 Fixed: Canvas: the Energy Diagram window's preview handles line up with the levels after a structure is replaced by another with the same number of atoms.
 Fixed: Copy and paste: orbitals pasted from two groups are no longer taken for one orbital when they are grouped together.
 Fixed: Canvas: Animate Reaction refuses a slide of a bond onto itself, in a mapping file or typed in the window, and names the bond.
+Fixed: Canvas: the Largest Ring focal point finds rings of more than 8 atoms, so a macrocycle lines up by its own middle and not by a small ring on it, and such a ring can be made the focal point.
