@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { Doc, type Attachment } from '../src/model';
 import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
+import { scaleShapeData } from '../src/deck/deck';
 import { emptyTable } from '../src/table';
 import { tableCells } from '../src/editor/table-figs';
 import { shapeBox } from '../src/objects';
@@ -233,6 +234,14 @@ describe('Scale takes what is kept in a table or diagram with it', () => {
     sel(ed, { atoms: doc.atoms.keys(), bonds: doc.bonds.keys() });
     ed.scaleSelection(2);
     expect(where()).toEqual(Object.fromEntries(mols));
+  });
+
+  it('scales the plot of a torsion chart and the box and structures of a diagram with their shape', () => {
+    const at = { x1: 0, y1: 0, x2: 200, y2: 100 };
+    const torsion = { w: 200, h: 100, shifts: { a: 6 } }, diagram = { w: 200, h: 100, figs: { 0: { w: 40, h: 20 } } };
+    const got = scaleShapeData({ id: 1, kind: 'geo', ...at, torsion, diagram } as never, 1.5) as any;
+    expect(got.torsion).toEqual({ w: 300, h: 150, shifts: { a: 9 } });
+    expect(got.diagram).toEqual({ w: 300, h: 150, figs: { 0: { w: 60, h: 30 } } });
   });
 
   it("finds an energy diagram's levels where they are drawn after scaling", () => {

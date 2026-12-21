@@ -15,7 +15,7 @@ Fixed: Canvas: clicking a crossed, dashed or bold double bond with the Double Bo
 Fixed: Canvas and Slides: redoing Hide no longer leaves the hidden objects selected, so Delete can't remove something that isn't shown.
 Fixed: Canvas: right-clicking inside a ring no longer offers an orbital diagram's commands (Add Level, Edit Title).
 Fixed: Canvas and Slides: resizing a text box or cropping a picture no longer shows hints for Shift and Ctrl, which do nothing there.
-Fixed: Text: Linking the formula of a common small molecule, such as CO2, N2 or NH3, to a structure makes it a caption, not a bold compound ID.
-Fixed: Schemes: Arrange Scheme no longer moves structures while Lock Structures is on; it says why instead. A scheme of text alone can still be arranged.
-Fixed: Smart Schemes: Deleting or cutting a species, or pasting into a dashed species box, no longer moves the scheme's structures while Lock Structures is on; it says why instead.
-Fixed: Arrange: Bring Forward and Send Backward step past a group in one press, as past one object, and no longer put an object between its members.
+Fixed: Canvas: linking the formula of a common small molecule, such as CO2, N2 or NH3, to a structure makes it a caption, not a bold compound ID.
+Fixed: Canvas and Slides: Arrange Scheme no longer moves structures while Lock Structures is on; it says why instead. A scheme of text alone can still be arranged.
+Fixed: Canvas and Slides: deleting or cutting a species of a Smart Scheme, or pasting into a dashed species box, no longer moves the scheme's structures while Lock Structures is on; it says why instead.
+Fixed: Canvas and Slides: Bring Forward and Send Backward step past a group in one press, as past one object, and no longer put an object between its members.
