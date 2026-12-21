@@ -2,7 +2,6 @@ Fixed: PDF, SVG and EPS export: a pair of brackets in right-to-left text, such a
 Fixed: Rich Text: a picture cropped down to almost nothing is saved as the part kept, not as an empty picture.
 Fixed: Pictures of structures (the compound library, the import review, Smart Scheme Studio previews, X-ray and NMR pictures) show text with a broken character in it, instead of leaving the picture out.
 Fixed: Files: a ChemDraw name or calculated property of a structure made of several ions stays with it when one of its ions is deleted or hidden, and a CDXML file saved afresh points it at every ion.
-Fixed: Templates: a saved template with a contracted label keeps what the label stands for, even when that nickname is later defined differently.
 Fixed: Files: the message after saving as CML says it keeps the structures and the first reaction step, as it does, not text and arrows.
 Fixed: Document: after Clear Character Style in the Styles pane, Delete and Modify act on the highlighted style, not the character style just taken off.
 Fixed: Smart Scheme Studio: double-clicking the catalytic cycle you have been customizing inserts it with your changes.
