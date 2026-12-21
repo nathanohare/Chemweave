@@ -256,3 +256,18 @@ describe('Medium Style 2 - Accent 2', () => {
     expect(styleOf(edited(plain, 'ppt/slides/slide1.xml', (x) => x.replace(ACCENT2, OLD)))).toBe('pp-medium2-2');
   });
 });
+
+describe('Set Up Show', () => {
+  const file = async (showPr: string) => edited(await save([{ id: 1, layout: 'blank', doc: textDoc('One'), notes: '' }]), 'ppt/presProps.xml', (x) => x.replace(/<p:showPr.*<\/p:showPr>/s, '').replace('</p:presentationPr>', `${showPr}</p:presentationPr>`));
+  it('plays no narration when the file\'s settings don\'t turn it on', async () => {
+    const got = readPptx(await file('<p:showPr><p:present/><p:sldAll/></p:showPr>'));
+    expect(got.settings?.show).toEqual({ type: 'speaker', noNarration: true });
+    const again = await save([{ id: 1, layout: 'blank', doc: textDoc('One'), notes: '' }], { settings: got.settings });
+    expect(strFromU8(unzipSync(again)['ppt/presProps.xml'])).toContain('showNarration="0"');
+    expect(readPptx(again).settings?.show).toEqual(got.settings?.show);
+  });
+  it('plays it when they do, and when the file has none', async () => {
+    expect(readPptx(await file('<p:showPr showNarration="1"><p:present/><p:sldAll/></p:showPr>')).settings?.show?.noNarration).toBeUndefined();
+    expect(readPptx(await save([{ id: 1, layout: 'blank', doc: textDoc('One'), notes: '' }])).settings?.show?.noNarration).toBeUndefined();
+  });
+});
