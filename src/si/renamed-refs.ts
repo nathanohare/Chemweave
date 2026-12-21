@@ -14,6 +14,7 @@ import { PREVIEW_FORMAT_FILE } from './preview-format';
 import { PRIVATE_DIR, PROJECT_FILE, REFERENCES_FILE, SECTION_FILE, SECTIONS_DIR, TEXT_CONTENT_FILE, TRASH_DIR } from './project';
 import { SI_STYLES_FILE } from './si-styles';
 import { parsePyJson } from './pyjson';
+import { splitRename } from './ids';
 
 /** One move: a path inside the project as the project file had it, and where it is now. */
 export type RenamedMove = readonly [from: string, to: string];
@@ -36,10 +37,10 @@ export function renamedMoves(notes: readonly string[], root: string): RenamedMov
     to.set(from, had === undefined || had === now ? now : null);
   };
   for (const note of notes) {
-    const cut = note.indexOf(' → ');
-    if (cut < 0) continue;
-    const from = note.slice(0, cut).split('/');
-    const now = note.slice(cut + 3).split('/');
+    const paths = splitRename(note);
+    if (!paths) continue;
+    const from = paths[0].split('/');
+    const now = paths[1].split('/');
     // (renaming changes names only, never how deep a file is)
     if (from.length !== now.length || from.length <= depth) continue;
     if (depth && now.slice(0, depth).join('/') !== root) continue;

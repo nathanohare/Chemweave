@@ -67,7 +67,7 @@ export function frequency(text: string): number | null {
 
 /** The usual name of the solvent a report names, or '': the header's ("(400 MHz, acetone)", read as
  *  Check NMR Data reads it, plain names too) first, else the one `namedSolvent` finds. */
-export const solventOf = (text: string): string => headerSolvent(text)?.name ?? namedSolvent(text)?.name ?? '';
+export const solventOf = (text: string, header = headerSolvent(text)): string => header?.name ?? namedSolvent(text)?.name ?? '';
 
 /** The solvent a report names when its header names none: one named in the header's text and the preamble before the first shift,
  *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first named in the
@@ -446,9 +446,9 @@ export function couplings(text: string): Coupling[] {
 }
 
 /** Listed ¹³C signals (a "(2C)" note still counts as one). */
-export const carbonSignalCount = (text: string): number => peaks(text).length;
+export const carbonSignalCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.length;
 /** Sum of the integrations: "(m, 5H)" + "(d, 1H)" = 6. */
-export const protonCount = (text: string): number => peaks(text).reduce((n, p) => n + (integration(p) ?? 0), 0);
+export const protonCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.reduce((n, p) => n + (integration(p) ?? 0), 0);
 
 // ---------------------------------------------------------------- solvent and impurity peaks
 
