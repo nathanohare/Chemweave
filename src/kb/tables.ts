@@ -160,12 +160,13 @@ export function cellNumbers(c: Cell): number[] {
   // (a typographic minus, as the tables show negative values, counts as a minus; a power of ten is one number:
   // 9.8 × 10⁻¹¹, 1.5 x 10⁻⁵, 1.5 × 10^-5, 1.5 × 10−5 or 10-5 (its raised digits lost in a paste) and 9.8E-11 or 1e-5, as
   // the table's own Copy writes it)
-  return [...c.matchAll(NUMBERS)]
-    .map((m) => {
-      const mantissa = m[1].replace('−', '-');
-      const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5])?.replace('−', '-');
-      return Number(pow !== undefined ? `${mantissa}e${pow}` : mantissa);
-    });
+  return [...c.matchAll(NUMBERS)].map((m) => Number(plainNumber(m)));
+}
+
+/** A number as NUMBERS or WHOLE_NUMBER matched it, written as a sheet reads one: -6.4, 9.8E-11. */
+function plainNumber(m: RegExpMatchArray): string {
+  const pow = m[2] ? plainRaised(m[2]) : (m[3] ?? m[4] ?? m[5])?.replace('−', '-');
+  return m[1].replace('−', '-') + (pow !== undefined ? `E${pow}` : '');
 }
 
 /** Raised digits and signs (⁻¹¹) as plain ones (-11). */
@@ -369,14 +370,11 @@ export function sortRows(rows: RowMatch[], col: KbColumn, down: boolean): RowMat
 /** The rows as tab-separated text with a header line: to paste into a sheet, a Word table or Excel. */
 export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColumn[], part?: string) => KbColumn[]): string {
   const clean = (v: Cell) => (v === null || v === undefined ? '' : String(v).replace(/[\t\n]+/g, ' '));
-  // a number with a typographic minus pastes as text: in a numeric column it goes as a plain one
-  // and 9.8 × 10⁻¹¹ as 9.8E-11, which a sheet reads as a number
+  // a number with a typographic minus or a power of ten pastes as text: in a numeric column it goes
+  // as a plain one (−6.4 as -6.4, 9.8 × 10⁻¹¹ or 9.8 x 10^-11 as 9.8E-11), which a sheet reads as a number
   const cell = (c: KbColumn, v: Cell) => {
-    if (!c.numeric || typeof v !== 'string') return clean(v);
-    const t = v.trim();
-    if (/^−\d+(?:\.\d+)?$/.test(t)) return t.replace('−', '-');
-    const e = /^(−?\d+(?:\.\d+)?) × 10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/.exec(t);
-    return e ? `${e[1].replace('−', '-')}E${plainRaised(e[2])}` : clean(v);
+    const m = c.numeric && typeof v === 'string' ? WHOLE_NUMBER.exec(v.trim()) : null;
+    return m ? plainNumber(m) : clean(v);
   };
   // (`order`: the columns in the order the window shows them, by table part; a heading is cleaned
   // as a cell is, since an imported CSV heading can hold a line break; outside review of #1302)
