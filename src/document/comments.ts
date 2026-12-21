@@ -9,6 +9,7 @@
 
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
+import { charactersOf } from '../text/graphemes';
 
 /** One note: who wrote it, when (an ISO date and time) and what it says (plain text, lines split by \n). */
 export interface CommentNote {
@@ -203,22 +204,23 @@ export function placedComments(runs: TextRun[], comments: Record<number, Comment
 
 /**
  * What a new comment goes on: the selection, or with nothing selected the word at the caret (as
- * Word does), else the character before it (a whole one, also one of two code units: an emoji, a
- * math italic letter). Null when there is no text to put it on.
+ * Word does), else the character before it (or, at the start of a paragraph, after it), a whole one,
+ * also one of several code points: an emoji, a math italic letter, a letter with its accent. Null when there is no text to put it on.
  */
 export function commentSpan(text: string, start: number, end: number): [number, number] | null {
   if (end > start) return [start, end];
-  const isWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_'’-]/u.test(ch);
-  const after = (i: number) => (i >= 0 && i < text.length ? String.fromCodePoint(text.codePointAt(i)!) : '');
-  const before = (i: number) => { const two = after(i - 2); return two.length === 2 ? two : text.slice(Math.max(0, i - 1), i); };
-  let a = start, b = start;
-  while (isWord(before(a))) a -= before(a).length; // bounded: a character of the text each turn ('' at its ends is no word)
-  while (isWord(after(b))) b += after(b).length; // bounded: as above
-  if (b > a) return [a, b];
-  const left = before(start), right = after(start);
-  if (left && left !== '\n') return [start - left.length, start];
-  if (right && right !== '\n') return [start, start + right.length];
-  return null;
+  // the characters of the caret's paragraph, each with where it starts; `at` is the first one after the caret
+  const from = text.lastIndexOf('\n', start - 1) + 1, nl = text.indexOf('\n', start);
+  const chars = charactersOf(text.slice(from, nl < 0 ? text.length : nl));
+  const starts = [from];
+  for (const ch of chars) starts.push(starts[starts.length - 1] + ch.length);
+  const found = starts.findIndex((x) => x >= start), at = found < 0 ? chars.length : found;
+  const isWord = (ch: string | undefined) => !!ch && /^[\p{L}\p{N}_'’-]/u.test(ch);
+  let a = at, b = at;
+  while (isWord(chars[a - 1])) a--;
+  while (isWord(chars[b])) b++;
+  if (b === a) { if (at > 0) a--; else if (chars.length) b++; else return null; }
+  return [starts[a], starts[b]];
 }
 
 /** Initials for a name, as Word shows on a comment (Robin Ortiz → RO). */

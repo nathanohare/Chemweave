@@ -1043,10 +1043,12 @@ export function newParaStyle(t: DocText, name: string, para: number, look: rt.Ru
 export function deleteStyle(t: DocText, id: string): DocText {
   if (t.styles[id] && !STANDARD_STYLES.has(id)) {
     const from = t.styles[id], N = styleOf(t, undefined);
-    const out = mapInnerTexts(setParaStyles(t, (_p, ps) => (ps.style === id ? 'Normal' : null)), (x) => {
+    const out = mapInnerTexts(setParaStyles(t, (_p, ps) => (ps.style === id ? 'Normal' : null)), (x, where) => {
       if (!x.paras?.some((p) => p?.style === id)) return x;
       const mine = x.paras.map((p) => p?.style === id);
-      return { ...x, runs: mapInnerRuns(x.runs, (r, i) => (mine[i] ? restyleInnerRun(r, from, N, false) : r)), paras: x.paras.map((p, i) => (mine[i] ? paraFromStyle(N, p, from) : p)) };
+      // (text here that names no style is a note's, or Normal's, with no spacing, indents or lines of its own)
+      const to: NamedStyle = { ...(where === 'note' ? noteStyle(t) : N), id: 'Normal', align: 'left', spaceBefore: 0, spaceAfter: 0, line: 1, indent: 0, firstLine: 0, keepNext: false, keepLines: undefined, noWidow: undefined, border: undefined, shade: undefined };
+      return { ...x, runs: mapInnerRuns(x.runs, (r, i) => (mine[i] ? restyleInnerRun(r, from, to, false) : r)), paras: x.paras.map((p, i) => (mine[i] ? paraFromStyle(to, p, from) : p)) };
     });
     const { [id]: _, ...rest } = out.styles;
     // (those based on it: on Normal)

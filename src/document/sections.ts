@@ -71,21 +71,23 @@ export function sectionsOf(t: Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'> & 
  * Word keeps a section's start where it is (and as Sort does). Without this a break moved to the
  * first paragraph would be lost (the first section's settings are the document's).
  */
-export function parasInOrder(was: ParaStyle[], order: number[]): ParaStyle[] {
+export function sectionsInPlace(was: ParaStyle[], order: number[]): ParaStyle[] {
   const moved = reorderedParas(was, order);
-  // (a break that would come between a paragraph's lines, after a line break in it, goes before them,
-  // or after them where they are the first: a section never starts inside a paragraph)
+  // (a section never starts inside a paragraph: a break that would come at one of its lines after a line
+  // break goes before the paragraph, or after it where it is the first or another section starts there.
+  // There are at least as many places as breaks, so none is lost)
+  const inside = (k: number) => order[k - 1] === order[k] - 1 && continuesLine(was[order[k] - 1], was[order[k]]);
+  const places: number[] = [];
+  for (let k = 1; k < order.length; k++) if (!inside(k)) places.push(k);
+  const breaks: number[] = [];
+  for (let i = 1; i < was.length; i++) if (was[i]?.section) breaks.push(i);
   const at = new Map<number, ParaStyle['section']>();
-  for (let i = 0; i < moved.length; i++) {
-    const s = was[i]?.section;
-    if (!s) continue;
-    const bare = (k: number): ParaStyle => ({ ...moved[k], section: undefined });
-    const joins = (k: number) => k > 0 && k < moved.length && continuesLine(bare(k - 1), bare(k));
-    let k = i;
-    while (joins(k)) k--;
-    if (k !== i && (k === 0 || at.has(k))) for (k = i; joins(k);) k++;
-    at.set(k < moved.length && !at.has(k) ? k : i, s);
-  }
+  let next = 0;
+  breaks.forEach((i, j) => {
+    const left = breaks.length - j;
+    while (next + left < places.length && places[next + 1] <= i) next++;
+    at.set(places[next++] ?? i, was[i].section);
+  });
   return moved.map((p, i) => {
     const s = at.get(i);
     if (p?.section === s) return p;

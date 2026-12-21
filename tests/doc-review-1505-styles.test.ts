@@ -15,7 +15,7 @@ import { fromDataUrl, pictureMime } from '../src/render/images';
 import { Workbook } from '../src/sheet/workbook';
 import { commentSpan, markComment } from '../src/document/comments';
 import { changeLevel, foldHeadings, hiddenParas, moveParas, newOutline, outlineMarks } from '../src/document/doc-views';
-import { moveHeading, searchDocument } from '../src/document/navigation';
+import { headingsOf, moveHeading, searchDocument } from '../src/document/navigation';
 import { allowedEdit } from '../src/document/protect';
 import { tableToText, textToTable } from '../src/document/table-convert';
 import { listMarkers } from '../src/text/paragraphs';
@@ -28,6 +28,7 @@ const textOf = (t: { runs: TextRun[] }) => rt.plainText(t.runs);
 const cellOf = (t: DocText, id: number, r = 0, c = 0): TableCell => (t.objects[id] as { table: TableData }).table.rows[r][c];
 const innerOf = (t: DocText, id: number) => t.objects[id] as { runs: TextRun[]; paras?: ParaStyle[] };
 const soft: ParaStyle = { soft: true };
+const section = { kind: 'nextPage', page: newDocument().page } as never;
 
 describe('Changing a style, theme or font set reaches text in cells, boxes, notes and headers', () => {
   const N = newDocument().styles.Normal;
@@ -96,6 +97,18 @@ describe('Changing a style, theme or font set reaches text in cells, boxes, note
   });
 });
 
+describe('A style deleted that text in notes and cells has', () => {
+  it('leaves that text as the notes and cells round it are', () => {
+    const mine: NamedStyle = { ...newDocument().styles.Normal, id: 'Mine', name: 'Mine', size: 20, spaceAfter: 20, custom: true };
+    const inner = { runs: [{ ...runStyleOf(mine), text: 'Text' }], paras: [{ ...paraFromStyle(mine, {}), marks: ['here'] }] };
+    const t = deleteStyle(doc([objectRun(1, {}), objectRun(2, {})], [{}], { styles: { ...newDocument().styles, Mine: mine }, objects: { 1: { kind: 'note', ...inner }, 2: { kind: 'table', table: table([[inner]]) } } }), 'Mine');
+    expect(innerOf(t, 1)).toMatchObject({ paras: [{ marks: ['here'] }], runs: [{ size: noteStyle(t).size }] });
+    expect(innerOf(t, 1).paras).toEqual([{ marks: ['here'] }]);
+    expect(cellOf(t, 2).paras).toEqual([{ marks: ['here'] }]);
+    expect(cellOf(t, 2).runs[0].size).toBe(t.styles.Normal.size);
+  });
+});
+
 describe('Select Text with Similar Formatting with text selected', () => {
   it('goes by the first character selected, not the text before it', () => {
     const runs: TextRun[] = [{ text: 'plain ' }, { text: 'bold', bold: true }, { text: ' plain ' }, { text: 'more', bold: true }];
@@ -117,6 +130,11 @@ describe('Sort with lines after a line break (Shift+Enter)', () => {
     const t = sortParagraphs(doc([{ text: 'Zinc\ndust\nIron\nCopper' }], [{ marks: ['top'] }, soft, { pageBreak: true }, {}]), 1, 3, { keys: [{ type: 'text' }] });
     expect(textOf(t)).toBe('Copper\nIron\nZinc\ndust');
     expect(t.paras.map((p) => [!!p.pageBreak, p.marks, !!p.soft])).toEqual([[false, ['top'], false], [true, undefined, false], [false, undefined, false], [false, undefined, true]]);
+  });
+  it('keeps the lines of a paragraph that starts a section', () => {
+    const t = sortParagraphs(doc([{ text: 'Intro\nZinc\ndust\nCopper\nwire' }], [{}, { section }, soft, {}, soft]), 1, 4, { keys: [{ type: 'text' }] });
+    expect(textOf(t)).toBe('Intro\nCopper\nwire\nZinc\ndust');
+    expect(t.paras.map((p) => [!!p.section, !!p.soft])).toEqual([[false, false], [true, false], [false, true], [false, false], [false, true]]);
   });
   it('keeps a heading of two lines at the top', () => {
     const t = sortParagraphs(doc([{ text: 'Metal\n(form)\nZinc\nCopper' }], [{}, soft, {}, {}]), 0, 3, { keys: [{ type: 'text' }], header: true });
@@ -188,6 +206,31 @@ describe('The picture of an embedded workbook', () => {
     expect(words(svgOf(wb)).join('')).toBe('\u{1D465}'.repeat(30));
     expect(words(svgOf(wb)).every((w) => !/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(w))).toBe(true);
   });
+  it('keeps the words of wrapped text whole, with its line breaks and spaces', () => {
+    const wb = book(({ sheet: s }) => { s.setInput(0, 0, 'a bb  ccc\n\ndddd supercalifragil e'); s.patchStyle(one(0, 0), { wrap: true, valign: 'top' }); s.setColWidth(0, 76); });
+    // (ten characters to a line)
+    expect(words(strFromU8(fromDataUrl(cellsPicture(wb, (t) => t.length * 7)!.src).bytes))).toEqual(['a bb  ccc', 'dddd', 'supercalif', 'ragil e']);
+  });
+  it('takes a very long word without spaces, drawing only the lines its cell shows', () => {
+    const wb = book(({ sheet: s }) => { s.setInput(0, 0, 'CC(=O)Oc1ccccc1'.repeat(2000)); s.patchStyle(one(0, 0), { wrap: true }); s.setColWidth(0, 10); });
+    let measured = 0;
+    const svg = strFromU8(fromDataUrl(cellsPicture(wb, (t) => { measured += t.length; return t.length * 7; })!.src).bytes);
+    // (each line measures little more than itself: not the rest of the word, nor the word again to draw it)
+    expect(measured).toBeLessThan(40 * 30000);
+    expect(words(svg).length).toBeGreaterThan(20);
+    expect(words(svg).length).toBeLessThan(40);
+  });
+  it('shows data bars, icons and sparklines, and no number under Show Bar Only', () => {
+    const wb = book(({ sheet: s }) => {
+      s.setInput(0, 0, '4'); s.setInput(1, 0, '9'); s.setInput(0, 1, '4'); s.setInput(1, 1, '9');
+      s.condFormats = [{ id: 1, ranges: [{ r1: 0, c1: 0, r2: 1, c2: 0 }], rule: { kind: 'bar', color: '#638ec6', barOnly: true } }, { id: 2, ranges: [{ r1: 0, c1: 1, r2: 1, c2: 1 }], rule: { kind: 'icons', set: 'arrows' } }] as never;
+    });
+    const svg = svgOf(wb);
+    expect(words(svg)).toEqual(['4', '9']);
+    expect(svg.match(/<linearGradient id="[^"]*"/g)).toHaveLength(2);
+    expect(new Set([...svg.matchAll(/ id="([^"]*)"/g)].map((m) => m[1])).size).toBe([...svg.matchAll(/ id="/g)].length);
+    expect(svg.match(/<polygon /g)).toHaveLength(2);
+  });
   it('has no gridlines when they are turned off, nor round a cell with a fill', () => {
     const wb = book(({ sheet: s }) => { s.setInput(0, 0, 'a'); s.setInput(2, 2, 'b'); s.patchStyle(one(1, 1), { fill: '#ffeeaa' }); });
     expect(svgOf(wb)).toContain('stroke="#d4d4d4"');
@@ -247,6 +290,13 @@ describe('New Comment beside a character of two code units', () => {
     const runs = markComment([{ text: `word ${emoji}` }], ...commentSpan(`word ${emoji}`, 7, 7)!, 1);
     expect(runs.map((r) => r.text)).toEqual(['word ', emoji]);
   });
+  it('takes a character of several code points whole: a family, an emoji shown in color, a letter with its accent', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', heart = '\u2764\uFE0F', accent = 'e\u0301';
+    for (const ch of [family, heart]) expect(commentSpan(`ok ${ch}`, 3 + ch.length, 3 + ch.length)).toEqual([3, 3 + ch.length]);
+    // (also where the caret is inside it, and in a later paragraph)
+    expect(commentSpan(`a\n${heart}`, 3, 3)).toEqual([2, 4]);
+    expect(commentSpan(`a caf${accent}s b`, 7, 7)).toEqual([2, 8]);
+  });
   it('still takes a word, one character, or nothing', () => {
     expect(commentSpan('ab cd', 1, 1)).toEqual([0, 2]);
     expect(commentSpan('a (', 3, 3)).toEqual([2, 3]);
@@ -286,6 +336,36 @@ describe('Outline and a heading of two lines (Shift+Enter)', () => {
     const moved = moveParas(s, newOutline(), 2, 2, -1)!;
     expect(textOf(moved.t)).toBe('Three\nOne\ntwo');
     expect(moved.t.paras.map((p) => !!p.section)).toEqual([false, true, false]);
+  });
+});
+
+describe('Sections and paragraphs of two lines moved', () => {
+  const kinds = (t: DocText) => t.paras.map((p) => (p.section as { kind?: string } | undefined)?.kind);
+  const cont = { ...(section as object), kind: 'continuous' } as never;
+  it('keeps both of two section breaks next to each other', () => {
+    const t = doc([{ text: 'X\nY\nHead\nsecond' }], [{}, { section }, { section: cont }, soft]);
+    const up = moveParas(moveParas(t, newOutline(), 2, 2, -1)!.t, newOutline(), 1, 1, -1)!.t;
+    expect([textOf(up), kinds(up)]).toEqual(['Head\nsecond\nX\nY', [undefined, undefined, 'nextPage', 'continuous']]);
+    const h = doc([{ text: 'X\nY\nHead\nsecond' }], [{}, { section }, { section: cont, style: 'Heading1' }, { ...soft, style: 'Heading1' }]);
+    expect(kinds(moveHeading(h, 2, 0)!.t)).toEqual([undefined, undefined, 'nextPage', 'continuous']);
+  });
+  it('keeps both where only the paragraphs before have room for them', () => {
+    const t = doc([{ text: 'H\nh\nX\nY' }], [{ style: 'Heading1' }, { ...soft, style: 'Heading1' }, { section, style: 'Heading1' }, { section: cont, style: 'Heading1' }]);
+    const m = moveHeading(t, 0, 4)!.t;
+    expect([textOf(m), kinds(m)]).toEqual(['X\nY\nH\nh', [undefined, 'nextPage', 'continuous', undefined]]);
+  });
+  it('leaves a break where no paragraph moved, also at a line after a line break', () => {
+    const t = doc([{ text: 'A\nB\nC\nD' }], [{}, { ...soft, section }, {}, {}]);
+    const m = moveParas(t, newOutline(), 3, 3, -1)!.t;
+    expect([textOf(m), kinds(m), m.paras.map((p) => !!p.soft)]).toEqual(['A\nB\nD\nC', [undefined, 'nextPage', undefined, undefined], [false, true, false, false]]);
+  });
+  it('moves a chapter title of two lines that starts a section whole', () => {
+    const H: ParaStyle = { style: 'Heading1' };
+    const t = doc([{ text: 'Intro\nText\nChapter\ntitle\nBody' }], [H, {}, { ...H, section }, { ...H, ...soft }, {}]);
+    expect(headingsOf(t).map((h) => [h.para, h.text])).toEqual([[0, 'Intro'], [2, 'Chapter title']]);
+    expect(outlineMarks(t, newOutline()).map((m) => m.para)).toEqual([0, 1, 2, 4]);
+    const m = moveHeading(t, 2, 0)!.t;
+    expect([textOf(m), m.paras.findIndex((p) => p.section)]).toEqual(['Chapter\ntitle\nBody\nIntro\nText', 2]);
   });
 });
 
@@ -373,6 +453,12 @@ describe('Convert Text to Table and back', () => {
     // (the second cell had no number of its own)
     expect(cellOf(got.t, got.id, 0, 1).paras).toBeUndefined();
     expect(tableToText(got.t, got.id, 'tab')!.t.paras.slice(0, 3)).toEqual([list, list, list]);
+  });
+  it('keeps a centered or left paragraph so, with tabs too', () => {
+    for (const align of ['center', undefined] as const) {
+      const got = textToTable(doc([{ text: 'a\tb' }], [{ ...N, align }]), 0, 0, { sep: 'tab', width: 400 });
+      expect(tableToText(got.t, got.id, 'tab')!.t.paras[0].align).toBe(align);
+    }
   });
   it('gives each paragraph of a cell its own settings', () => {
     const t = doc([objectRun(1, {})], [{}], { objects: { 1: { kind: 'table', table: table([[{ runs: [{ text: 'a\nb' }], paras: [{ style: 'Heading2' }, { list: 'bullet' }] }, { runs: [{ text: 'c' }] }]]) } } });

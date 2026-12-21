@@ -4,13 +4,13 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
+import { continuesLine, fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { coveringCell } from '../table';
-import { styleOf, type DocText } from './document';
-import { outlineLevels, subtreeEnd } from './doc-views';
-import { parasInOrder } from './sections';
-import { placesInText } from './goto';
+import { cellHolding, objectOffsets, type DocText } from './document';
+import { levelsOf, subtreeEnd } from './doc-views';
+import { sectionsInPlace } from './sections';
 import { findIn, type FindOptions } from './find';
+import { placesInText } from './goto';
 
 export interface NavHeading {
   /** The heading's paragraph. */
@@ -24,18 +24,16 @@ function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
   return fitParas(t.paras, paraCount(rt.plainText(t.runs)));
 }
 
-/** Each paragraph's outline level (0 for body text). */
-export function levelsOf(t: DocText): number[] {
-  return allParas(t).map((ps) => styleOf(t, ps).outline ?? 0);
-}
-
 /** Every heading, in order, as plain text (figures and fields left out; an empty heading as Word shows it). */
 export function headingsOf(t: DocText): NavHeading[] {
   const parts = splitParagraphs(t.runs);
+  const paras = allParas(t);
   const out: NavHeading[] = [];
   levelsOf(t).forEach((level, p) => {
     if (!level) return;
-    const text = (parts[p] ?? []).filter((r) => r.obj === undefined && !r.rev?.startsWith('del')).map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
+    const lines = [...(parts[p] ?? [])];
+    for (let q = p + 1; q < paras.length && continuesLine(paras[q - 1], paras[q]); q++) lines.push({ text: ' ' }, ...(parts[q] ?? []));
+    const text = lines.filter((r) => r.obj === undefined && !r.rev?.startsWith('del')).map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
     out.push({ para: p, level, text });
   });
   return out;
@@ -72,8 +70,7 @@ export function shownHeadings(heads: NavHeading[], folded: Set<number>): NavHead
  * or not move. Gives the new text and where the heading now is.
  */
 export function moveHeading(t: DocText, from: number, to: number): { t: DocText; para: number } | null {
-  // (a heading's lines after a line break go with it)
-  const levels = outlineLevels(t);
+  const levels = levelsOf(t);
   const n = levels.length;
   const end = subtreeEnd(levels, from);
   if (to >= from && to <= end) return null;
@@ -107,7 +104,7 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
     if (i < order.length - 1) runs.push(brk(p));
   });
   // (section breaks stay at their places: one moved to the top would be lost)
-  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: parasInOrder(paras, order) }, para: order.indexOf(from) };
+  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: sectionsInPlace(paras, order) }, para: order.indexOf(from) };
 }
 
 /** Where a search found something: in the text, a table cell, a text box, a footnote or an endnote. */
@@ -142,22 +139,31 @@ function snip(text: string, a: number, b: number): Pick<NavHit, 'before' | 'matc
 export function searchDocument(t: DocText, query: string, opts: FindOptions = {}): NavHit[] {
   if (!query.trim()) return [];
   const text = rt.plainText(t.runs);
+  const offs = objectOffsets(t.runs);
   const keyed: { key: number; sub: number; hit: NavHit }[] = [];
   for (const [a, b] of findIn(t.runs, text, query, opts)) keyed.push({ key: a, sub: 0, hit: { start: a, end: b, ...snip(text, a, b) } });
-  // a cell's finds come where its table is in the text (a table in a cell, where the outer one is),
-  // and a text box's or note's where that is
-  const places = placesInText(t);
+  // a cell's finds come where its table is in the text (a table in a cell, where the outer one is)
+  const placeOf = (id: number, seen = new Set<number>()): number => {
+    const at = offs.get(id);
+    if (at !== undefined) return at;
+    if (seen.has(id)) return Infinity;
+    seen.add(id);
+    const holder = cellHolding(t, id);
+    return holder ? placeOf(holder.id, seen) : Infinity;
+  };
   let sub = 0;
+  // (a text box's or note's, where that is, also one in a table's cell)
+  const places = placesInText(t);
   for (const [k, o] of Object.entries(t.objects)) {
-    const id = Number(k);
-    const key = places.get(id);
-    if (key === undefined) continue;
-    if (o.kind === 'textbox' || o.kind === 'note') {
+    const id = Number(k), at = places.get(id);
+    if ((o.kind === 'textbox' || o.kind === 'note') && at !== undefined) {
       const kind = o.kind === 'textbox' ? 'textbox' : o.end ? 'endnote' : 'footnote';
       const bt = rt.plainText(o.runs);
-      for (const [a, b] of findIn(o.runs, bt, query, opts)) keyed.push({ key, sub: ++sub, hit: { box: { id, kind }, start: a, end: b, ...snip(bt, a, b) } });
+      for (const [a, b] of findIn(o.runs, bt, query, opts)) keyed.push({ key: at, sub: ++sub, hit: { box: { id, kind }, start: a, end: b, ...snip(bt, a, b) } });
     }
     if (o.kind !== 'table') continue;
+    const key = placeOf(id);
+    if (key === Infinity) continue;
     o.table.rows.forEach((row, r) => row.forEach((cell, c) => {
       const own = coveringCell(o.table, r, c);
       if (own.r !== r || own.c !== c) return;

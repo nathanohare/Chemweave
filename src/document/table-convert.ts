@@ -84,7 +84,8 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
       const x = row[c];
       if (!x) return { runs: [] };
       const cell: TableCell = { runs: x.runs };
-      if (x.ps.align && x.ps.align !== 'left') cell.align = x.ps.align;
+      // (left is said too where Normal isn't, so the text is still left when it is made text again)
+      if ((x.ps.align ?? 'left') !== 'left' || Normal.align !== 'left') cell.align = x.ps.align ?? 'left';
       // (its paragraph's index entries and citations stay with its text: an index lists a cell's on the table's page)
       const own = cleanPara({ ...cellSettings(x.ps, Normal, ch === '\n' ? shownAt[r * n + c] : c === 0 ? shownAt[r] : undefined), ...withMarks({}, x.ps) });
       if (Object.keys(own).length) cell.paras = [own];
@@ -191,7 +192,11 @@ function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle): (
       const lines = tableParas(t, inner.table, sep, N);
       lines.forEach((l, i) => out.push({ runs: l.runs, paras: l.paras, marks: i === 0 ? withMarks(own, l.marks) : l.marks ?? {} }));
       if (!lines.length && (own.xe || own.ta)) out.push({ runs: [], paras: [N], marks: own });
-    } else out.push({ runs: para, paras: [textSettings(cell.paras?.[k], N)], marks: own });
+    } else {
+      // (a cell's alignment is its paragraphs', where they have none of their own)
+      const ps = textSettings(cell.paras?.[k], N);
+      out.push({ runs: para, paras: [cell.align && !cell.paras?.[k]?.align ? cleanPara({ ...ps, align: cell.align === 'left' ? undefined : cell.align }) : ps], marks: own });
+    }
   });
   return out.length ? out : [{ runs: [], paras: [N], marks: {} }];
 }
@@ -200,8 +205,6 @@ function cellParas(t: DocText, cell: TableCell, sep: Separator, N: ParaStyle): (
 function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle): (TextPiece & { marks?: Marks })[] {
   const ch = sepChar(sep);
   const out: (TextPiece & { marks?: Marks })[] = [];
-  // (a cell's alignment is its paragraphs', where they have none of their own)
-  const aligned = (ps: ParaStyle[], cell: TableCell, own: ParaStyle[] | undefined): ParaStyle[] => (cell.align && cell.align !== 'left' ? ps.map((p, i) => (own?.[i]?.align ? p : { ...p, align: cell.align })) : ps);
   tab.rows.forEach((row, r) => {
     const line: TextRun[] = [];
     // (the row's first paragraph has the first cell's settings)
@@ -217,7 +220,7 @@ function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle): (
       const ps = cellParas(t, cell, sep, N);
       if (ch === '\n') {
         if (o.r !== r) continue;
-        ps.forEach((p, i) => out.push({ ...p, paras: aligned(p.paras, cell, cell.paras?.slice(i, i + 1)) }));
+        out.push(...ps);
         continue;
       }
       // (a separator added between cells: the look of the text before it, not its marks)

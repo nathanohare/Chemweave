@@ -35,10 +35,10 @@ import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } fr
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs, wholeParas } from '../text/paragraphs';
+import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
-  PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
+  PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, canFold, changeLevel, withHeadings, continuous, firstLineOf, foldHeadings, lastLineOf, levelsOf, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
   type DocViewKind, type OutlineOp, type OutlineState, type ScreenView,
 } from '../document/doc-views';
 import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
@@ -48,7 +48,6 @@ import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { findIn } from '../document/find';
-import { canFold, outlineLevels } from '../document/doc-views';
 import type { NavHit } from '../document/navigation';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
@@ -1141,7 +1140,7 @@ export class DocumentMode {
     const f = this.file;
     if (!f) return;
     this.stopBox();
-    const levels = fitParas(f.t.paras, paraCount(f.ed.text)).map((ps) => outlineLevel(f.t, ps));
+    const levels = levelsOf(f.t);
     const end = subtreeEnd(levels, para);
     const text = f.ed.text;
     let a = paraRange(text, para).start;
@@ -3076,23 +3075,19 @@ export class DocumentMode {
     this.changed('selection');
   }
 
-  private levels(): number[] {
-    return outlineLevels(this.file!.t);
-  }
-
   /** A click on a heading's mark: the heading and everything under it picked; on body text, its paragraph. */
   private pickOutline(p: number): void {
     const f = this.file!;
     const text = f.ed.text;
-    const last = Math.max(wholeParas(f.t.paras, p, p)[1], subtreeEnd(this.levels(), p) - 1);
+    const last = Math.max(lastLineOf(f.t, p), subtreeEnd(levelsOf(f.t), p) - 1);
     f.ed.select(paraRange(text, p).start, paraRange(text, last).end);
   }
 
   /** A double-click on a heading's mark: fold it, or unfold it. */
   private outlineFold(p: number): void {
-    if (!canFold(this.file!.t, p)) return;
-    const text = this.file!.ed.text;
-    this.file!.ed.setCaret(paraRange(text, p).end);
+    const f = this.file!;
+    if (!canFold(f.t, p)) return;
+    f.ed.setCaret(paraRange(f.ed.text, p).end);
     this.setOutline(toggleFold(this.outline(), p));
   }
 
@@ -3100,9 +3095,11 @@ export class DocumentMode {
   private setOutlineLevel(L: number): void {
     const f = this.file;
     if (!f) return;
-    const [a, b] = wholeParas(f.t.paras, ...this.ed.selectedParas());
+    const [a, b] = this.ed.selectedParas();
     const id = L ? `Heading${L}` : 'Normal';
-    this.ed.update(setParaStyle(withHeadings(f.t), a, b, id), 'Outline Level');
+    // (a heading with a line break in it whole, as Outline shows it)
+    const from = f.box ? a : firstLineOf(f.t, a), to = f.box ? b : lastLineOf(f.t, b);
+    this.ed.update(setParaStyle(withHeadings(f.t), from, to, id), 'Outline Level');
   }
 
   private outlineCommand(cmd: string): void {

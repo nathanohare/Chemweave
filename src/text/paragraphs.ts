@@ -56,10 +56,10 @@ export interface LineJoinOptions {
 }
 
 /**
- * What a paragraph looks like apart from what is only its own line's (its line or page break above, bookmarks,
+ * What a paragraph looks like apart from what is only its own line's (its line, page or section break above, bookmarks,
  * index entries, Word's kept properties), and, with `numberless`, its item's number's (Start At, Restart Numbering).
  */
-const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
+const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, section: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
 
 /**
  * Whether paragraph `ps` carries on the one before it (`prev`) after a line break (Shift+Enter,
@@ -106,7 +106,7 @@ export function wholeParas(paras: ParaStyle[], first: number, last: number): [nu
 export function reorderedParas(paras: ParaStyle[], order: number[]): ParaStyle[] {
   return order.map((p, i) => {
     const ps = paras[p] ?? {};
-    if (!ps.soft || !i || order[i - 1] === p - 1 || !continuesLine(paras[order[i - 1]], { ...ps, section: undefined })) return ps;
+    if (!ps.soft || !i || (order[i - 1] === p - 1 && (p === i || !ps.section)) || !continuesLine(paras[order[i - 1]], { ...ps, section: undefined })) return ps;
     const { soft: _s, ...rest } = ps;
     return rest;
   });

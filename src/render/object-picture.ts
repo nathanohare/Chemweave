@@ -6,6 +6,7 @@ import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
 import type { CellStyle, Workbook } from '../sheet/workbook';
 import { formatValue, generalFitting } from '../sheet/numfmt';
+import { cellMarks } from '../sheet/print-marks';
 import { documentMeasure } from '../text/font-measure';
 import type { Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
@@ -85,25 +86,33 @@ const MAX_ROW_PX = 546;
 /** Text widths where the screen's aren't given: published ones, and Calibri's from Arial's (its digits are 0.507 em wide, Arial's 0.556). */
 const plainMeasure: Measure = documentMeasure((text, size, family, style) => arialWidth(text, size, /bold/.test(style)) * (/calibri|carlito/i.test(family) ? 0.507 / 0.556 : 1));
 
-/** A cell's text broken into lines that fit a width, at spaces (inside a word only when it is wider than that by itself). */
+/**
+ * A cell's text broken into lines that fit a width, at spaces (inside a word only when it is wider
+ * than that by itself). Each line measures only about as much text as fits in it, so a long text
+ * without spaces (a sequence, a SMILES) takes time by its length, not its square.
+ */
 function wrapCell(text: string, width: number, widthOf: (t: string) => number): string[] {
   const out: string[] = [];
   for (const para of text.split(/\r\n|\r|\n/)) {
-    let line = '';
-    for (let word of para.match(/\S*\s|\S+$/g) ?? [para]) {
-      if (line && widthOf((line + word).trimEnd()) > width) { out.push(line.trimEnd()); line = ''; }
-      // (measured once for each line it makes, so a very long word isn't measured again for every letter)
-      while (!line && word.length > 1 && widthOf(word.trimEnd()) > width) {
-        const chars = [...word];
-        let lo = 1, hi = chars.length;
-        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (widthOf(chars.slice(0, mid).join('')) <= width) lo = mid; else hi = mid - 1; }
-        if (lo >= chars.length) break;
-        out.push(chars.slice(0, lo).join(''));
-        word = chars.slice(lo).join('');
+    let at = 0, guess = 8;
+    do {
+      const rest = para.length - at;
+      const fits = (n: number) => widthOf(para.slice(at, at + n).trimEnd()) <= width;
+      // the most characters that fit: about as many as in the line before, more while they do, then halving between
+      let lo = 0, hi = Math.min(guess, rest);
+      while (lo < hi && fits(hi)) { lo = hi; hi = Math.min(rest, hi * 2); }
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) lo = mid; else hi = mid; }
+      let end = lo;
+      if (lo < rest) {
+        while (end > 0 && !/\s/.test(para[at + end - 1])) end--;
+        // (no space to break at: inside the word, not between the two halves of a letter of two code units)
+        if (!end) end = Math.max(1, lo);
+        if (/^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(para.slice(at + end - 1, at + end + 1))) end += end > 1 ? -1 : 1;
       }
-      line += word;
-    }
-    out.push(line.trimEnd());
+      out.push(para.slice(at, at + end).trimEnd());
+      at += end;
+      guess = end + 8;
+    } while (at < para.length); // bounded: each turn takes at least one character
   }
   return out;
 }
@@ -120,14 +129,21 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
   const lineOf = (st: CellStyle | undefined) => Math.round(sizeOf(st) * 1.22);
   const widthIn = (st: CellStyle | undefined) => (t: string) => measure(t, sizeOf(st), `${cssFamily(st?.font || 'Calibri')}, Carlito, Arial, sans-serif`, `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold ' : ''}`);
   const padOf = (st: CellStyle | undefined, align: string) => 3 + (align === 'center' ? 0 : 9 * (st?.indent ?? 0));
-  /** The lines of a cell with Wrap Text on (a number is never wrapped). */
-  const linesIn = (r: number, c: number, st: CellStyle | undefined, w: number) => wrapCell(s.shownText(r, c), w - 2 * padOf(st, st?.align ?? 'left'), widthIn(st));
+  const wrapped = new Map<string, string[]>();
+  /** The lines of a cell with Wrap Text on, `w` wide (a number is never wrapped). */
+  const linesIn = (text: string, st: CellStyle | undefined, w: number) => {
+    // (kept: the row's height and the drawing need the same lines)
+    const key = JSON.stringify([w, st?.font, st?.size, st?.bold, st?.italic, text]);
+    let got = wrapped.get(key);
+    if (!got) wrapped.set(key, got = wrapCell(text, w, widthIn(st)));
+    return got;
+  };
   // (a row with no height of its own is as tall as its wrapped text)
   const fitted = (r: number) => {
     let h = ROW_PX;
     for (let c = 0; c < cols; c++) {
       const st = s.shownStyleAt(r, c);
-      if (st?.wrap && !st.rotate && xs[c + 1] > xs[c] && !s.mergeAt(r, c) && typeof s.value(r, c) === 'string') h = Math.max(h, linesIn(r, c, st, xs[c + 1] - xs[c]).length * lineOf(st) + 4);
+      if (st?.wrap && !st.rotate && xs[c + 1] > xs[c] && !s.mergeAt(r, c) && typeof s.value(r, c) === 'string') h = Math.max(h, linesIn(s.shownText(r, c), st, xs[c + 1] - xs[c] - 2 * padOf(st, st.align ?? 'left')).length * lineOf(st) + 4);
     }
     return Math.min(h, MAX_ROW_PX);
   };
@@ -177,6 +193,10 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         const b = st?.borders?.[side];
         if (b) borders.push(`<path d="${d}" stroke="${esc(b.color ?? '#000')}" stroke-width="${b.style === 'thick' ? 3 : b.style === 'medium' ? 2 : 1}"/>`);
       }
+      // conditional formatting's data bar or icon, and a sparkline (ids of their own for each cell)
+      const marks = cellMarks(s, r, c, cw, ch).replace(/(id="|url\(#)/g, `$1m${r}_${c}`);
+      if (marks) fills.push(`<svg x="${left}" y="${top}" width="${cw}" height="${ch}">${marks}</svg>`);
+      if (s.condLook(r, c)?.hideValue) continue; // (Show Bar Only, Show Icon Only)
       const v = s.value(r, c);
       const shown = formatValue(v, st?.numFmt);
       let text = shown.text;
@@ -207,9 +227,10 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       const anchor = `text-anchor="${align === 'right' ? 'end' : align === 'center' ? 'middle' : 'start'}"${look} ${clip}`;
       if (st?.wrap && typeof v !== 'number') {
         clipTo(left, right);
-        const wrapped = wrapCell(text, cw - 2 * pad, widthOf);
-        const y0 = st.valign === 'top' ? top + 2 : st.valign === 'middle' ? (top + bottom - wrapped.length * lineH) / 2 : bottom - wrapped.length * lineH - 2;
-        wrapped.forEach((line, i) => { if (line) texts.push(`<text x="${x}" y="${y0 + i * lineH + lineH * 0.78}" ${face} ${anchor}>${esc(line)}</text>`); });
+        const rowsOf = linesIn(text, st, cw - 2 * pad);
+        const y0 = st.valign === 'top' ? top + 2 : st.valign === 'middle' ? (top + bottom - rowsOf.length * lineH) / 2 : bottom - rowsOf.length * lineH - 2;
+        // (only the lines the cell shows, not those of a long text above or below it)
+        rowsOf.forEach((line, i) => { const y = y0 + i * lineH; if (line && y + lineH > top && y < bottom) texts.push(`<text x="${x}" y="${y + lineH * 0.78}" ${face} ${anchor}>${esc(line)}</text>`); });
         continue;
       }
       // a number too wide for its column: fewer decimals (General), else #### as in Excel, never cut
