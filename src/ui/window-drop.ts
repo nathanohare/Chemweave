@@ -90,6 +90,20 @@ export function pasteTarget(o: { typing: boolean; inDialog: boolean; taken: bool
 }
 
 /**
+ * A paste into a text box of the page (one the window leaves to the box: `pasteTarget` 'none') that
+ * the box itself would leave empty, in the Windows app: the clipboard has no plain text, as after a
+ * drawing copied here as an object for Word and PowerPoint, which carries its SMILES only as the
+ * "SMILES" format (PowerPoint pastes plain text before an object). The window then types the
+ * clipboard's SMILES in itself. `types`: the paste event's clipboard types; `plainBox`: an input or
+ * text area, which pastes only text, while a rich box keeps a picture that is there ("Files") or
+ * any HTML.
+ */
+export function fieldPasteNeedsText(o: { native: boolean; typing: boolean; taken: boolean; plainBox: boolean; types: readonly string[] }): boolean {
+  if (!o.native || !o.typing || o.taken || o.types.includes('text/plain')) return false;
+  return o.plainBox || !o.types.some((t) => t === 'Files' || t === 'text/html');
+}
+
+/**
  * A modal window is open (not one shown inside the Settings window's pages): files dropped on the
  * page behind it are neither opened nor placed, as nothing behind a modal window takes a click.
  * The window's own drop boxes have taken theirs before this is asked.

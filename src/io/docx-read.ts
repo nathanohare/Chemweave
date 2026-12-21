@@ -16,6 +16,7 @@ import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/qu
 import { readDefaultTab, readKeptSettings } from './docx-settings';
 import { Doc } from '../model';
 import { chiralShown } from '../chem/shown-configuration';
+import { groupNumberSource } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
@@ -153,18 +154,22 @@ const WARN = {
   links: 'Links were kept as plain text.',
   damagedSettings: 'The settings of this file were damaged and were left out, with any editing restriction (Restrict Editing) the document had; the text was read.',
   damagedPart: 'A part of this file that holds its properties or settings was damaged and was left out; the text was read.',
-  cellMarks: 'Index entries and marked citations inside table cells were left out.',
+  damagedStyles: 'The styles of this file were damaged and were left out; the text was read.',
+  damagedNumbering: 'The list numbering of this file was damaged and was left out; the text was read.',
+  damagedTheme: 'The theme of this file (its theme fonts and colors) was damaged and was left out; the text was read.',
+  cellMarks: 'Index entries and marked citations inside tables drawn as figures were left out (those in tables in the text are kept).',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
   cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
   cmtLost: 'Comments on empty paragraphs in a file with no text were left out.',
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
-  fills: 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled or white.',
+  fills: 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled.',
   boxes: 'Some Word shapes came in as boxes.',
   upright: 'Rotated or flipped text boxes and shapes in this file were automatically aligned upright.',
   nestedTurn: 'A group inside a Word group has its own turn or flip, which was left out: what is in it came in where and as it was before that turn.',
   pathsCut: 'Some Word shapes have more detail than can be kept here, so part of their outline was left out.',
+  pathsThinned: 'Some Word shapes have more detail than can be kept here, so their outlines were kept with less detail.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
   chartCut: 'Some charts have more data than can be kept here, so some of their numbers were left out.',
   chartBook: 'Some charts have a data workbook over 32 MB, which is not kept, so saving writes a new one made from the chart\'s numbers.',
@@ -789,9 +794,17 @@ class DocxReader {
 
   // ---------------------------------------------------------------- theme, styles, lists, our part
 
+  /**
+   * An optional part as XML: a damaged one (an unclosed comment, an entity, nested too deep) costs what it holds, said with
+   * `note`, not the document, as the properties and settings are read; null when there is none.
+   */
+  private optionalXml(path: string | null | undefined, note: keyof typeof WARN): Document | null {
+    if (!path) return null;
+    try { return this.pkg.xml(path); } catch { this.pkg.drop(path); this.warn(note); return null; }
+  }
+
   private readTheme(): void {
-    const path = this.pkg.relOfType(this.main, DOCX_REL.theme);
-    const th = path ? this.pkg.xml(path) : null;
+    const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedTheme');
     if (!th) return;
     const fs = th.getElementsByTagNameNS('*', 'fontScheme')[0];
     this.theme.major = kid(kid(fs, 'majorFont'), 'latin')?.getAttribute('typeface') ?? '';
@@ -1012,8 +1025,7 @@ class DocxReader {
   }
 
   private readStyles(): void {
-    const path = this.pkg.relOfType(this.main, DOCX_REL.styles);
-    const st = path ? this.pkg.xml(path) : null;
+    const st = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.styles), 'damagedStyles');
     const root = st?.documentElement;
     if (!root) return;
     const latent = kid(root, 'latentStyles');
@@ -1173,8 +1185,7 @@ class DocxReader {
   }
 
   private readNumbering(): void {
-    const path = this.pkg.relOfType(this.main, DOCX_REL.numbering);
-    const nb = path ? this.pkg.xml(path) : null;
+    const nb = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.numbering), 'damagedNumbering');
     const root = nb?.documentElement;
     if (!root) return;
     const links = new Map<string, string>();
@@ -3109,6 +3120,7 @@ class DocxReader {
     const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null;
     if (xe || /^TA\b/i.test(ins)) {
       const ta = xe ? null : parseTa(ins);
+      // (a table drawn as a figure keeps no marks: its cells are written back without them, and no index lists them)
       if (ctx.cell) { if (xe || ta) this.warn('cellMarks'); return; }
       const pc = this.piece(ctx);
       if (xe) (pc.xe ??= []).push(xe);
@@ -3536,8 +3548,9 @@ class DocxReader {
       const look = styledLook(readLook(spPr), spPr, st);
       const fillClr = this.solidFillOf(spPr);
       const grad = gradOf(kid(spPr, 'gradFill'));
-      const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill) ?? st.fill ?? undefined;
-      // (a fill it asks for that can't be read here, its own or its style's: the box comes in unfilled, or white where its own color was no color, and that is said)
+      // (its own solid fill with no color that can be read: none, as a freeform's has it, rather than white over what is behind it; said, fillUnread)
+      const fill = fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
+      // (a fill it asks for that can't be read here, its own or its style's: the box comes in unfilled, and that is said)
       if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
       const float = place(look);
       const { runs, paras, cmtLeft } = this.boxText(content, true);
@@ -3561,7 +3574,7 @@ class DocxReader {
         // (one turned on its own is read unturned, upright in its box, and said; as is one in a quarter-turned group)
         const own = !!Number(kid(spPr, 'xfrm')?.getAttribute('rot'));
         const paths = own ? null : wordShapePaths(spPr, shown.w, shown.h, emu, sideways ? { ...groupTurn, rot: 0 } : groupTurn);
-        if (paths?.cut) this.warn('pathsCut');
+        if (paths?.cut) this.warn(paths.thinnedOnly ? 'pathsThinned' : 'pathsCut');
         if (paths?.length === 1 && paths[0].closed) geo = freeformId(paths[0].pts, { x1: 0, y1: 0, x2: shown.w, y2: shown.h }, true);
         else if (!(paths?.cut && !paths.length)) this.warn('boxes');
       }
@@ -3585,7 +3598,8 @@ class DocxReader {
     const look = styledLook(readLook(spPr), spPr, st);
     const fillClr = this.solidFillOf(spPr);
     const grad = gradOf(kid(spPr, 'gradFill'));
-    const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill) ?? st.fill ?? undefined;
+    // (its own solid fill with no color that can be read: none, as in a text box)
+    const fill = fillClr ?? (kid(spPr, 'noFill') || kid(spPr, 'solidFill') ? undefined : grad?.fill) ?? st.fill ?? undefined;
     if (this.fillUnread(spPr, st, fill, fillClr)) this.warn('fills');
     const float = place(look);
     // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
@@ -3619,7 +3633,7 @@ class DocxReader {
     return st.fillLost || ['solidFill', 'gradFill', 'pattFill', 'blipFill', 'grpFill'].some((n) => kid(spPr, n));
   }
 
-  /** Whether a shape that is kept came in without the fill it asks for: none (asksFill), or white for its own solid fill whose color could not be read. */
+  /** Whether a shape that is kept came in without the fill it asks for (asksFill): its own solid fill whose color could not be read included. */
   private fillUnread(spPr: Element | null, st: { fillLost: boolean }, fill: string | null | undefined, fillClr: string | null): boolean {
     return (!fill && this.asksFill(spPr, st)) || (!fillClr && !kid(spPr, 'noFill') && !!kid(spPr, 'solidFill'));
   }
@@ -3632,7 +3646,7 @@ class DocxReader {
   private wordPaths(wsp: Element, spPr: Element | null, shown: { w: number; h: number }, emu: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx, groupTurn?: Turn): boolean {
     const paths = wordShapePaths(spPr, shown.w, shown.h, emu, groupTurn);
     if (!paths) return false;
-    if (paths.cut) this.warn('pathsCut');
+    if (paths.cut) this.warn(paths.thinnedOnly ? 'pathsThinned' : 'pathsCut');
     const ln = kid(spPr, 'ln');
     // the line: its own, or the shape style's (wps:style's a:lnRef) when it gives none; a style line of index 0 is no line (20.1.4.2.19 lnRef idx)
     const st = this.shapeStyle(wsp, spPr);
@@ -3805,12 +3819,15 @@ class DocxReader {
     if (left && !pics.skipped) this.warn('shapes');
   }
 
-  /** A number for a new group of floating figures, not used by any group kept in the file. */
+  /**
+   * A number for a new group of floating figures, not used by any group kept in the file: the next above the highest,
+   * and below GROUP_LIMIT, as every new group number is (a kept one near the limit does not push a Word group's past it).
+   */
   private newGroup(): number {
-    if (this.groups === null) this.groups = Math.max(0, maxOf(Object.values(this.model?.floats ?? {}).map((f) => f.group ?? 0))) + 1;
-    return this.groups++;
+    this.groups ??= groupNumberSource(Object.values(this.model?.floats ?? {}).flatMap((f) => (typeof f?.group === 'number' ? [f.group] : [])));
+    return this.groups();
   }
-  private groups: number | null = null;
+  private groups: (() => number) | null = null;
 
   /** A picture (pic:pic) of Word's: its file, cropping, effects and turn. */
   private wordPicture(pic: Element, name: string, alt: { alt?: string; wordPr?: WordPane }, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look: FigureLook | null, float: Float | null, outer?: Turn): void {
@@ -5456,7 +5473,12 @@ function groupSpace(xf: Element | null): { off: { x: number; y: number }; ext: {
   // (a group's size missing on one side, or none, where its children have one: they keep their own size on that side, as a group
   // with no a:ext at all does, rather than all collapsing to nothing; one with no children's size either has none to give)
   const e = { w: e0.w > 0 ? e0.w : Math.max(0, ch.w), h: e0.h > 0 ? e0.h : Math.max(0, ch.h) };
-  return { off: { x: n(off, 'x'), y: n(off, 'y') }, ext: e, chOff: chOff ? { x: n(chOff, 'x'), y: n(chOff, 'y') } : { x: 0, y: 0 }, chExt: chExt ? ch : e };
+  // (a place missing, on a side, is taken from the other one, as pptx-read's groups have it: a group with no children's place
+  // has its children where it is, one with no place of its own sits where its children's place says; with neither, at 0)
+  const at = (el: Element | null, k: string) => { const v = el?.getAttribute(k); if (v == null) return null; const e = emuOf(v); return Number.isFinite(e) ? e : null; };
+  const ox = at(off, 'x') ?? at(chOff, 'x') ?? 0, oy = at(off, 'y') ?? at(chOff, 'y') ?? 0;
+  const cx = at(chOff, 'x') ?? at(off, 'x') ?? 0, cy = at(chOff, 'y') ?? at(off, 'y') ?? 0;
+  return { off: { x: ox, y: oy }, ext: e, chOff: { x: cx, y: cy }, chExt: chExt ? ch : e };
 }
 
 /**

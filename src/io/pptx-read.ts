@@ -25,7 +25,8 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes } from './ooxml';
+import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
+import { PartRefused } from './xml';
 import { SLIDE_SIZE_TYPES } from '../deck/deck';
 import { readKeptParts, elementXml, relativeTarget, type KeptParts } from './kept-parts';
 import { linkFromTarget, officeTarget, slideOfLink, relinkValues } from '../links';
@@ -42,7 +43,7 @@ import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
-import { readPictureFx } from './picture-xml';
+import { readAdjustGd, readPictureFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { templateName } from '../deck/templates';
@@ -60,7 +61,7 @@ import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objec
 import { stackAsRead, type StackItem } from '../editor/stacking';
 import { roughBox } from '../deck/split-slide';
 import { readEffects } from './pptx-effects';
-import { placeholderPng } from './picture-placeholder';
+import { isPlaceholderPng } from './picture-placeholder';
 import { readRunKept, finishRunKept, readParaKept, finishParaKept, keptFrame, keptBox, wordUnderline, runKept, keptNow } from './pptx-keep';
 import { readViewProps, readSlideGuides } from '../deck/guides';
 import { readMasterHF } from '../deck/notes-pages';
@@ -232,6 +233,23 @@ function deepGroupShapes(group: Element): DeepShape[] {
   return out;
 }
 const PIC_FILL_WARNING = 'Picture fills in shapes were left out.';
+const PH_PIC_FILL_WARNING = 'Picture fills in placeholders were left out.';
+const CELL_PIC_FILL_WARNING = 'Picture fills in table cells were left out.';
+const CELL_FILL_WARNING = 'Gradient and pattern fills in table cells were left out.';
+
+/** DrawingML's fills (ECMA-376 Part 1, 20.1.8: EG_FillProperties). */
+const FILL_KINDS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill']);
+/**
+ * The fill a placeholder shows: its own, else the one of the nearest placeholder it takes after (its layout's, then
+ * its master's, whose properties it takes where it has none of its own), else none.
+ */
+function shownFill(spPr: Element | null, from: Element[]): Element | null {
+  for (const holder of [spPr, ...from.map((e) => kid(e, 'spPr'))]) {
+    const f = kids(holder).find((k) => FILL_KINDS.has(k.localName));
+    if (f) return f;
+  }
+  return null;
+}
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
@@ -276,19 +294,27 @@ function hexToRgb(h: string): [number, number, number] {
 }
 const rgbHex = (r: number, g: number, b: number) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 
+/** How many mc:AlternateContent inside one another, round a paragraph or round a run in it, unwrapAlt reads into (deeper ones are not read, and inChosen says so). */
+const ALT_LEVELS = 9;
+
 /**
  * Elements as the program that reads them shows them, with each mc:AlternateContent (markup
  * compatibility, ECMA-376 part 3) replaced by what it chooses: the choice that holds an equation
  * (a14:m), else the fallback, else the first choice. PowerPoint wraps a paragraph with an equation
  * in one (and so can a run's place in a paragraph).
  */
-function unwrapAlt(list: Element[], depth = 0): Element[] {
+export function unwrapAlt(list: Element[], depth = 0): Element[] {
   const out: Element[] = [];
   for (const k of list) {
-    if (k.localName !== 'AlternateContent' || depth > 8) { out.push(k); continue; }
+    if (k.localName !== 'AlternateContent' || depth >= ALT_LEVELS) { out.push(k); continue; }
     out.push(...unwrapAlt(kids(altBranch(k)), depth + 1));
   }
   return out;
+}
+
+/** A run's text (its a:t) as PowerPoint shows it (runTextOf). */
+function runText(r: Element | null): string {
+  return runTextOf(kid(r, 't')?.textContent ?? '');
 }
 
 /**
@@ -325,15 +351,18 @@ function altBranch(k: Element): Element {
  * one's, not text there is. The mc:Choice of an equation's paragraph, an empty one, and a Fallback beside
  * a Choice with no equation (the only text there is) are all as unwrapAlt takes them.
  */
-function inChosen(el: Element): boolean {
-  const chain: Array<[Element, Element]> = [];
+export function inChosen(el: Element): boolean {
+  // (the choices between it and its paragraph, then between the paragraph and its text body: unwrapAlt reads each
+  // stretch on its own, ALT_LEVELS deep, so one deeper than that in either is not read, whichever branch it is in)
+  let stretch: Array<[Element, Element]> = [];
+  const stretches = [stretch];
   let child: Element = el;
   for (let p = el.parentElement, n = 0; p && n < 10000; child = p, p = p.parentElement, n++) {
-    if (p.localName === 'AlternateContent' && (child.localName === 'Choice' || child.localName === 'Fallback')) chain.push([p, child]);
+    if (p.localName === 'txBody') break;
+    if (p.localName === 'p' && p.namespaceURI === NS.a) { stretches.push(stretch = []); continue; }
+    if (p.localName === 'AlternateContent' && (child.localName === 'Choice' || child.localName === 'Fallback')) stretch.push([p, child]);
   }
-  // (outermost first: unwrapAlt picks a branch for the first nine levels, and leaves deeper ones as they are)
-  chain.reverse();
-  return chain.every(([ac, branch], i) => i > 8 || altBranch(ac) === branch);
+  return stretches.every((st) => st.length <= ALT_LEVELS && st.every(([ac, branch]) => altBranch(ac) === branch));
 }
 
 /**
@@ -629,7 +658,7 @@ class Reader {
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
     }
     this.slidePaths = slidePaths;
-    let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slide(p)); });
+    let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slideOrWhatWasRead(p)); });
     this.slideAt = -1;
     this.unusedLayouts();
     this.finishArt();
@@ -942,8 +971,20 @@ class Reader {
   }
 
   /** The text of a shape as plain text (paragraphs on lines of their own). */
-  private plain(sp: Element): string {
-    return paragraphsOf(kid(sp, 'txBody')).map((p) => unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br').map((k) => (k.localName === 'br' ? '\n' : kid(k, 't')?.textContent ?? '')).join('')).join('\n');
+  private plain(sp: Element, raw = false): string {
+    return paragraphsOf(kid(sp, 'txBody')).map((p) => unwrapAlt(kids(p)).filter((k) => k.localName === 'r' || k.localName === 'fld' || k.localName === 'br').map((k) => (k.localName === 'br' ? '\n' : raw ? kid(k, 't')?.textContent ?? '' : runText(k))).join('')).join('\n');
+  }
+
+  /**
+   * A shape's text to match against the text its tag saved: as PowerPoint shows it, or as it is
+   * written where that is what was saved (a file from before _x000B_ in a run was read as a line
+   * break, whose text typed with one saved it as written).
+   */
+  private plainAs(sp: Element, saved: unknown): string {
+    const now = this.plain(sp);
+    if (now === saved || typeof saved !== 'string') return now;
+    const raw = this.plain(sp, true);
+    return raw === saved ? raw : now;
   }
 
   // ---------------------------------------------------------------- the template's artwork
@@ -1217,7 +1258,167 @@ class Reader {
 
   // ---------------------------------------------------------------- slides
 
-  private slide(path: string): PptxSlide {
+  /**
+   * A slide, or as much of it as was read when something in it could not be (a damaged part no check here foresaw):
+   * the pictures, shapes and text read before that, on a blank slide, with a note, so one slide never costs the
+   * whole deck. A file this reader refuses (with a reason of its own: too deep, too big, damaged) is still refused.
+   */
+  private slideOrWhatWasRead(path: string): PptxSlide {
+    const doc = new Doc();
+    // (the ChemDraw objects kept so far: those the slide adds, only ever after these, are taken back if it fails;
+    // the structure pictures it adds are taken back by slide() itself)
+    const olesBefore = this.oleKept.size;
+    // (one of the reader's own refusals: the file is refused, never read in part)
+    const refused = (e: unknown) => !(e instanceof Error) || e instanceof PartRefused || e instanceof PackageError;
+    try {
+      return this.slide(path, doc);
+    } catch (e) {
+      if (refused(e)) throw e;
+      const targets = this.spidTargets;
+      // (what reading one slide sets for the time being, back as it is between slides)
+      this.clrMap = { ...this.masterClrMap };
+      this.spidTargets = null;
+      this.inlineMath = null;
+      this.inCell = false;
+      this.mirrored = false;
+      this.groupDepth = 0;
+      this.zoomBack = null;
+      this.zoomSummary = false;
+      this.picPending.splice(0);
+      let n = 0;
+      for (const id of [...this.oleKept.keys()]) if (n++ >= olesBefore) this.oleKept.delete(id);
+      // (a slide not read whole is not one whose canvas settings can be told to be as saved)
+      this.partsRead[this.slideAt] = null;
+      // the rest of what slide() reads, each part on its own, so one that can't be read costs only itself (and is named)
+      const lost: string[] = [];
+      const tryRead = <T>(what: string | null, read: () => T): T | undefined => {
+        try { return read(); } catch (x) { if (refused(x)) throw x; if (what) lost.push(what); return undefined; }
+      };
+      const s = tryRead(null, () => this.part(path));
+      const layout = tryRead(null, () => this.part(this.r.relOfType(path, REL.slideLayout))) ?? null;
+      const root = s?.doc.documentElement;
+      const tags = tryRead(null, () => (s ? this.tagsOf(path, kid(root!, 'cSld')) : {})) ?? {};
+      // (the steps that finish the slide's things, those that had not run: a step that failed part way is not run again)
+      if (s) {
+        doc.bulk(() => {
+          for (const [step, what, run] of this.finishSteps(doc, tags)) {
+            if (this.stepsDone.has(step)) continue;
+            if (this.stepsBegun.has(step)) { if (what) lost.push(what); continue; }
+            tryRead(what, run);
+          }
+        });
+      }
+      const blank: LayoutId = hasLayout(this.masterOut, 'blank') ? 'blank' : 'title-content';
+      const id = tryRead('layout', () => (tags[TAG.layout] as LayoutId | undefined) ?? this.artLayout(layout, this.layoutId(layout, doc)));
+      if (layout && id && !this.layoutOf.has(layout.path)) this.layoutOf.set(layout.path, id);
+      const lay: LayoutId = !id ? blank : hasLayout(this.masterOut, id) ? id : 'title-content';
+      const shows = s ? tryRead('background', () => this.slideShows(s, layout, lay)) ?? {} : {};
+      this.clrMap = { ...this.masterClrMap };
+      const flags = root ? this.slideFlags(root) : {};
+      const warn = (w: string) => this.warnings.add(w);
+      const transition = root ? tryRead('transition', () => readTransition(root, warn)) : undefined;
+      // its animations, of the things that were read
+      let anims: Anim[] = [];
+      if (root && kids(root, 'timing').length) {
+        if (targets) anims = tryRead('animations', () => readTiming(root, (spid) => targets.get(spid) ?? null, warn)) ?? [];
+        else lost.push('animations');
+      }
+      // (the canvas, its keyframe moves and its turns in 3-D, as for a slide read whole)
+      const saved = tryRead('canvas', () => this.slideCanvas(tags, anims));
+      const canvas = saved?.canvas;
+      if (saved) anims = saved.anims;
+      const comments = tryRead('comments', () => this.comments(path)) ?? [];
+      const hf = s ? tryRead('header and footer', () => this.slideHF(s, tags, lay)) : undefined;
+      const refs = this.slideRefs(tags);
+      // (a slide saved here: its things given back the ids they were saved with, when that can be done)
+      const ours = tags[TAG.layout] !== undefined;
+      const back = ours ? tryRead(null, () => savedIdsBack(doc, this.savedIds)) ?? null : null;
+      const contents = (back && tryRead(null, () => followIds(doc.contents(), back))) || doc.contents();
+      const animsOut = back && anims.length ? tryRead(null, () => followIds(anims, back)) ?? [] : anims;
+      // (and its notes, when they can be read)
+      const notes = tryRead('notes', () => this.notes(path)) ?? { notes: '' };
+      const names = [...new Set(lost)];
+      this.warnings.add(`Part of slide ${this.slideAt + 1} could not be read; what was read of it came in${names.length ? `, but not its ${names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0]}` : ''}.`);
+      return {
+        ...refs, layout: lay, contents, ...notes, ...shows, ...flags,
+        ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}),
+        ...(animsOut.length ? { anims: animsOut } : {}), ...(comments.length ? { comments } : {}), ...(hf ? { hf } : {}),
+        ...(canvas ? { canvas } : {}),
+      };
+    }
+  }
+
+  /** What a slide shows behind its things: its background where it differs from its layout's in our master. */
+  private slideShows(s: Part, layout: Part | null, lay: LayoutId): { background?: Background } {
+    // the background PowerPoint shows (the slide's, else its layout's, else the master's): the slide's own when ours would differ
+    // (its theme colors through the slide's color map, as the rest of the slide: clrMapOvr; coordinators #234)
+    // (a master's background shown through a slide's or layout's own map is the slide's own: a dark variant)
+    // (and a second master's background is the slide's own: the deck's master is the first's)
+    const ovr = !!(this.overrideOf(s) || (layout && this.overrideOf(layout)));
+    const mp = layout ? this.r.relOfType(layout.path, REL.slideMaster) : null;
+    const masterPart = (ovr || (mp && mp !== this.master.path)) ? this.part(mp) : null;
+    const shown = this.withMap(this.slideMap(s, layout), () => this.background(s) ?? (layout ? this.background(layout) : null) ?? (masterPart ? this.background(masterPart) : null)) ?? slideBackground(this.masterOut, lay);
+    const background = sameBackground(shown, slideBackground(this.masterOut, lay)) ? undefined : shown;
+    return background ? { background } : {};
+  }
+
+  /** A slide's Hide Background Graphics and Hide Slide. */
+  private slideFlags(root: Element): { hideGraphics?: boolean; hidden?: boolean } {
+    const hideGraphics = /^(0|false)$/.test(root.getAttribute('showMasterSp') ?? '');
+    // Hide Slide: PowerPoint's show="0"
+    const hidden = /^(0|false)$/.test(root.getAttribute('show') ?? '');
+    return { ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}) };
+  }
+
+  /** The finishing steps begun and done on the slide being read (so one read again after a failure runs each once at most). */
+  private stepsBegun = new Set<string>();
+  private stepsDone = new Set<string>();
+
+  /**
+   * What a slide's things are finished with once its tree is read, in order: each with its name, what
+   * a note calls it when it can't be done (null: nothing the note need name), and the step.
+   */
+  private finishSteps(doc: Doc, tags: Record<string, string>): [string, string | null, () => void][] {
+    return [
+      // (each structure's enhanced stereo groups numbered apart from those of the others: &1 of one is not &1 of another)
+      ['stereo', 'stereo groups', () => this.resolveStereoGroups(doc)],
+      ['groups', null, () => groupsNumbered(doc)],
+      ['ownGroups', null, () => ownGroupsAlone(doc, this.ownGroups)],
+      ['tables', 'tables', () => this.placeTables(doc)],
+      // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
+      ['stack', null, () => this.stackAsPlaced(doc)],
+      // a scheme saved over several pictures (a Smart Scheme built step by step, each step a
+      // picture): its steps are joined up again, and its frame finds what it surrounds
+      ['steps', null, () => { if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]); }],
+      // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
+      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds); }],
+      // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
+      // text at its layout's sizes, as it was read)
+      ['frames', null, () => fillFrameMembers(doc, this.slideMeasure(doc))],
+    ];
+  }
+
+  /**
+   * A slide's canvas, as saved here, and its animations with what PowerPoint can't hold put back:
+   * the canvas's keyframe moves, and Turn in 3-D (written for PowerPoint as a Spin of next to nothing).
+   */
+  private slideCanvas(tags: Record<string, string>, anims: Anim[]): { canvas: ReturnType<typeof readCanvasTag>; anims: Anim[] } {
+    // a canvas slide saved here
+    const canvas = readCanvasTag(tags[TAG.canvas]);
+    // its keyframe moves (which PowerPoint can't hold) back among its animations
+    if (canvas) anims = withCameraMoves(anims, tags[TAG.canvas]);
+    // Turn in 3-D: its views back
+    if (tags[TAG.turn3d]) anims = withTurns(anims, tags[TAG.turn3d]);
+    return { canvas, anims };
+  }
+
+  /** The references a slide's lines show (the lines themselves are made again from them). */
+  private slideRefs(tags: Record<string, string>): SlideRefs {
+    if (!tags[TAG.slideRefs]) return {};
+    try { return cleanSlideRefs(JSON.parse(tags[TAG.slideRefs])); } catch { return {}; }
+  }
+
+  private slide(path: string, doc: Doc): PptxSlide {
     const s = this.part(path)!;
     const layoutPath = this.r.relOfType(path, REL.slideLayout);
     const layout = this.part(layoutPath);
@@ -1233,7 +1434,6 @@ class Reader {
       return b ? bytesHash(b) : '';
     }));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
-    const doc = new Doc();
     doc.style = { ...this.masterOut.drawing };
     // a slide saved here: read with ids of its own, each thing given the id it was saved with
     // once the slide is read (so it saves with the same ids again, and what its tags name by id
@@ -1254,22 +1454,11 @@ class Reader {
     this.placed = [];
     this.tableSeq.clear();
     this.ownGroups = [];
+    this.stepsBegun.clear();
+    this.stepsDone.clear();
     doc.bulk(() => {
       this.tree(s, layout, s.tree, IDENTITY, doc);
-      this.resolveStereoGroups(doc);
-      groupsNumbered(doc);
-      ownGroupsAlone(doc, this.ownGroups);
-      this.placeTables(doc);
-      // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
-      this.stackAsPlaced(doc);
-      // a scheme saved over several pictures (a Smart Scheme built step by step, each step a
-      // picture): its steps are joined up again, and its frame finds what it surrounds
-      if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]);
-      // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
-      if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds);
-      // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
-      // text at its layout's sizes, as it was read)
-      fillFrameMembers(doc, this.slideMeasure(doc));
+      for (const [step, , run] of this.finishSteps(doc, tags)) { this.stepsBegun.add(step); run(); this.stepsDone.add(step); }
     });
     const id = (tags[TAG.layout] as LayoutId | undefined) ?? this.artLayout(layout, this.layoutId(layout, doc));
     if (layout && !this.layoutOf.has(layout.path)) this.layoutOf.set(layout.path, id);
@@ -1296,18 +1485,56 @@ class Reader {
     this.spidTargets = null;
     const comments = this.comments(path);
     const lay: LayoutId = hasLayout(this.masterOut, id) ? id : 'title-content';
-    // the background PowerPoint shows (the slide's, else its layout's, else the master's): the slide's own when ours would differ
-    // (its theme colors through the slide's color map, as the rest of the slide: clrMapOvr; coordinators #234)
-    // (a master's background shown through a slide's or layout's own map is the slide's own: a dark variant)
-    // (and a second master's background is the slide's own: the deck's master is the first's)
-    const ovr = !!(this.overrideOf(s) || (layout && this.overrideOf(layout)));
-    const mp = layout ? this.r.relOfType(layout.path, REL.slideMaster) : null;
-    const masterPart = (ovr || (mp && mp !== this.master.path)) ? this.part(mp) : null;
-    const shown = this.withMap(this.slideMap(s, layout), () => this.background(s) ?? (layout ? this.background(layout) : null) ?? (masterPart ? this.background(masterPart) : null)) ?? slideBackground(this.masterOut, lay);
-    const background = sameBackground(shown, slideBackground(this.masterOut, lay)) ? undefined : shown;
-    const hideGraphics = /^(0|false)$/.test(root.getAttribute('showMasterSp') ?? '');
-    // Hide Slide: PowerPoint's show="0"
-    const hidden = /^(0|false)$/.test(root.getAttribute('show') ?? '');
+    const { background, hideGraphics, hidden } = { ...this.slideShows(s, layout, lay), ...this.slideFlags(root) };
+    const hf = this.slideHF(s, tags, lay);
+    const { canvas, anims: withSaved } = this.slideCanvas(tags, anims);
+    anims = withSaved;
+    const refs = this.slideRefs(tags);
+    // what its ChemDraw objects read as, with the slide finished
+    for (const [id, k] of this.oleKept) if (!k.print) Object.assign(k, olePrint(doc, oleItems(doc, id)));
+    // (with the slide read, its things' ids for good: those saved, then new ones)
+    const back = ours ? savedIdsBack(doc, this.savedIds) : null;
+    const out: PptxSlide = {
+      ...refs,
+      layout: lay, contents: back ? followIds(doc.contents(), back) : doc.contents(), ...this.notes(path),
+      ...(background ? { background } : {}), ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}), ...(hf ? { hf } : {}),
+      ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
+      ...(comments.length ? { comments } : {}), ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
+    };
+    // and its structure pictures, by what they show, last of all (so a slide that fails before
+    // this adds none; one that fails in it takes back what it added)
+    const undo: (() => void)[] = [];
+    try {
+      for (const p of this.picPending.splice(0)) {
+        const sel = {
+          atoms: new Set([...p.sel.atoms].filter((id) => doc.atoms.has(id))), bonds: new Set([...p.sel.bonds].filter((id) => doc.bonds.has(id))),
+          captions: new Set([...p.sel.captions].filter((id) => doc.captions.has(id))), arrows: new Set([...p.sel.arrows].filter((id) => doc.arrows.has(id))), shapes: new Set([...p.sel.shapes].filter((id) => doc.shapes.has(id))),
+        };
+        const got = picturePrint(doc, sel);
+        // the same print for pictures that differ (the same structure drawn twice, each with its own
+        // picture): which one a structure of that print had can't be told, so none is kept for it
+        // and every such structure is drawn afresh, never with another one's picture
+        const was = this.picKept.get(got.print);
+        if (this.picAmbiguous.has(got.print)) continue;
+        // (the SVG holds where the structure stood, so only the PNG and the size tell pictures apart)
+        if (was && (!sameBytes(was.png, p.png) || Math.abs((was.frame.x2 - was.frame.x1) - (p.frame.x2 - p.frame.x1)) > 1e-6 || Math.abs((was.frame.y2 - was.frame.y1) - (p.frame.y2 - p.frame.y1)) > 1e-6)) {
+          undo.push(() => { this.picKept.set(got.print, was); this.picAmbiguous.delete(got.print); });
+          this.picKept.delete(got.print);
+          this.picAmbiguous.add(got.print);
+          continue;
+        }
+        undo.push(() => { if (was) this.picKept.set(got.print, was); else this.picKept.delete(got.print); });
+        this.picKept.set(got.print, { svg: p.svg, png: p.png, x: got.x, y: got.y, frame: p.frame });
+      }
+    } catch (e) {
+      for (const u of undo.reverse()) u();
+      throw e;
+    }
+    return out;
+  }
+
+  /** The slide number, footer and date a slide shows, where they differ from what the master says. */
+  private slideHF(s: Part, tags: Record<string, string>, lay: LayoutId): SlideHF | undefined {
     // the slide number, footer and date it shows, where they differ from what the master says
     const has = (t: string) => kids(s.tree, 'sp').some((sp) => phOf(sp)?.type === t);
     const m = this.masterOut;
@@ -1348,49 +1575,7 @@ class Reader {
       if (typeof dateTag.dateFormat === 'string') own.dateFormat = safeDateFormat(dateTag.dateFormat);
       if (typeof dateTag.dateFixed === 'string') own.dateFixed = dateTag.dateFixed;
     }
-    const hf = Object.keys(own).length ? own : undefined;
-    // a canvas slide saved here
-    const canvas = readCanvasTag(tags[TAG.canvas]);
-    // its keyframe moves (which PowerPoint can't hold) back among its animations
-    if (canvas) anims = withCameraMoves(anims, tags[TAG.canvas]);
-    // Turn in 3-D (written for PowerPoint as a Spin of next to nothing): its views back
-    if (tags[TAG.turn3d]) anims = withTurns(anims, tags[TAG.turn3d]);
-    // the references its lines show (the lines themselves are made again from them)
-    let refs: SlideRefs = {};
-    if (tags[TAG.slideRefs]) {
-      try { refs = cleanSlideRefs(JSON.parse(tags[TAG.slideRefs])); } catch { /* none */ }
-    }
-    // what its ChemDraw objects read as, with the slide finished
-    for (const [id, k] of this.oleKept) if (!k.print) Object.assign(k, olePrint(doc, oleItems(doc, id)));
-    // and its structure pictures, by what they show
-    for (const p of this.picPending.splice(0)) {
-      const sel = {
-        atoms: new Set([...p.sel.atoms].filter((id) => doc.atoms.has(id))), bonds: new Set([...p.sel.bonds].filter((id) => doc.bonds.has(id))),
-        captions: new Set([...p.sel.captions].filter((id) => doc.captions.has(id))), arrows: new Set([...p.sel.arrows].filter((id) => doc.arrows.has(id))), shapes: new Set([...p.sel.shapes].filter((id) => doc.shapes.has(id))),
-      };
-      const got = picturePrint(doc, sel);
-      // the same print for pictures that differ (the same structure drawn twice, each with its own
-      // picture): which one a structure of that print had can't be told, so none is kept for it
-      // and every such structure is drawn afresh, never with another one's picture
-      const was = this.picKept.get(got.print);
-      if (this.picAmbiguous.has(got.print)) continue;
-      // (the SVG holds where the structure stood, so only the PNG and the size tell pictures apart)
-      if (was && (!sameBytes(was.png, p.png) || Math.abs((was.frame.x2 - was.frame.x1) - (p.frame.x2 - p.frame.x1)) > 1e-6 || Math.abs((was.frame.y2 - was.frame.y1) - (p.frame.y2 - p.frame.y1)) > 1e-6)) {
-        this.picKept.delete(got.print);
-        this.picAmbiguous.add(got.print);
-        continue;
-      }
-      this.picKept.set(got.print, { svg: p.svg, png: p.png, x: got.x, y: got.y, frame: p.frame });
-    }
-    // (with the slide read, its things' ids for good: those saved, then new ones)
-    const back = ours ? savedIdsBack(doc, this.savedIds) : null;
-    return {
-      ...refs,
-      layout: lay, contents: back ? followIds(doc.contents(), back) : doc.contents(), ...this.notes(path),
-      ...(background ? { background } : {}), ...(hideGraphics ? { hideGraphics } : {}), ...(hidden ? { hidden } : {}), ...(hf ? { hf } : {}),
-      ...(transition && (transition.kind !== 'none' || transition.advanceAfter) ? { transition } : {}), ...(anims.length ? { anims: back ? followIds(anims, back) : anims } : {}),
-      ...(comments.length ? { comments } : {}), ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' ? { ownItems: true } : {}),
-    };
+    return Object.keys(own).length ? own : undefined;
   }
 
   /** The slide's comments (PowerPoint's of either kind). */
@@ -1511,7 +1696,7 @@ class Reader {
     const body = kids(n.tree, 'sp').find((sp) => phOf(sp)?.type === 'body');
     const tx = kid(body, 'txBody');
     const { text, looks } = this.notesText(tx);
-    const notes = text.replace(/\s+$/, '');
+    const notes = text.trimEnd();
     // the notes page's other things: pictures, text boxes and shapes added in Notes Page view, kept
     // as they are (not its placeholders: the slide's picture, the notes, and the notes master's
     // header, footer, date and number, which it makes again) (coordinators #712)
@@ -1553,7 +1738,7 @@ class Reader {
         const r = kid(k, 'rPr');
         const on = (a: string) => r?.getAttribute(a) === '1' || r?.getAttribute(a) === 'true';
         const u = r?.getAttribute('u'), st = r?.getAttribute('strike');
-        add(kid(k, 't')?.textContent ?? '', cleanLook({ bold: on('b') || undefined, italic: on('i') || undefined, underline: (u && u !== 'none') || undefined, strike: (st && st !== 'noStrike') || undefined }));
+        add(runText(k), cleanLook({ bold: on('b') || undefined, italic: on('i') || undefined, underline: (u && u !== 'none') || undefined, strike: (st && st !== 'noStrike') || undefined }));
       }
     });
     return { text, looks };
@@ -2052,7 +2237,7 @@ class Reader {
     this.noteMirror(doc, from, UNFLIPPED);
     const preview = this.olePreview(s.path, el);
     // (the gray stand-in a save wrote where a picture could not be made is never kept as the object's preview: the next save draws it again)
-    if (preview && bin && !sameBytes(preview.picture, placeholderPng())) {
+    if (preview && bin && !isPlaceholderPng(preview.picture)) {
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
@@ -2476,7 +2661,7 @@ class Reader {
     const png = target && /\.png$/i.test(target) ? this.r.bytes(target) : null;
     if (!svg || !png) return;
     // (the gray stand-in a save wrote where a picture could not be made is never kept: the next save draws the structure again)
-    if (sameBytes(png, placeholderPng())) return;
+    if (isPlaceholderPng(png)) return;
     const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((x) => x.id >= mark).map((x) => x.id));
     this.picPending.push({ sel: { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, svg, png, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 } });
   }
@@ -2656,8 +2841,7 @@ class Reader {
     // an empty picture placeholder isn't text (it is saved again with its layout's picture placeholders)
     // (one with a picture fill has none kept: said, as for another placeholder below)
     if (ph?.type === 'pic' && !this.plain(sp).trim()) {
-      const fill = kid(sp, 'spPr');
-      if (kid(fill, 'blipFill') && !kid(fill, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
+      if (shownFill(kid(sp, 'spPr'), this.inherited(layout, ph))?.localName === 'blipFill') this.warnings.add(PH_PIC_FILL_WARNING);
       return;
     }
     // reference lines saved here are made again from the references
@@ -2694,8 +2878,8 @@ class Reader {
     if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst) && !PLAIN_PRST.has(prst)) this.warnings.add(FLIP_WARNING);
     const hasText = !!this.plain(sp).trim();
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
-    // (a placeholder keeps no picture fill: said, as for a shape)
-    if (ph && kid(spPr, 'blipFill') && !kid(spPr, 'noFill')) this.warnings.add(PIC_FILL_WARNING);
+    // (a placeholder keeps no picture fill: said, as for a shape, also for one it has from its layout or master)
+    if (ph && shownFill(spPr, from)?.localName === 'blipFill') this.warnings.add(PH_PIC_FILL_WARNING);
     if (!ph) {
       const look = this.look(sp, spPr);
       // (a picture fill that is not kept above: the shape comes in without it, as a pattern comes in as a color, and that is said)
@@ -2875,7 +3059,7 @@ class Reader {
     let saved: { s: Partial<Shape>; plain: string; sid?: unknown; pr?: { g?: unknown; l?: unknown; t?: unknown } } | null = null;
     try { saved = tag ? JSON.parse(tag) : null; } catch { saved = null; }
     const where = { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, rot: turn(box).rot };
-    const now = this.plain(sp);
+    const now = this.plainAs(sp, saved?.plain);
     const theirText = () => {
       if (!now.trim()) return undefined;
       const c = this.text(sp, box, null, []);
@@ -2909,10 +3093,9 @@ class Reader {
       const look = this.look(sp, spPr);
       const sh: Omit<Shape, 'id'> = { kind: 'geo', geo, ...where, ...flips(box), color: look.line ?? look.fill ?? '#000000' };
       // its adjust values (corner size, head length...), kept to write back while it is the same preset
-      const gds = kids(kid(spPr, 'prstGeom', 'avLst'), 'gd').filter((g) => /^[A-Za-z0-9]+$/.test(g.getAttribute('name') ?? '') && /^val [+-]?\d+$/.test(g.getAttribute('fmla') ?? ''));
-      const named = new Map<string, string>();
-      for (const g of gds) if (!named.has(g.getAttribute('name')!)) named.set(g.getAttribute('name')!, g.getAttribute('fmla')!.replace('val +', 'val '));
-      if (named.size) sh.adjust = { prst, gd: [...named].map(([n, f]) => `<a:gd name="${n}" fmla="${f}"/>`).join('') };
+      // (as many and as long as the writer writes them back: the same reading as a picture's shape, readAdjustGd)
+      const gd = readAdjustGd(kid(spPr, 'prstGeom'));
+      if (gd) sh.adjust = { prst, gd };
       // an action button, or any shape with an action on a click
       const click = this.hlinkOf(kid(sp, 'nvSpPr', 'cNvPr', 'hlinkClick'));
       if (click) sh.link = click;
@@ -2951,6 +3134,13 @@ class Reader {
         sh = { ...saved.s, ...where, kind: 'geo' } as Omit<Shape, 'id'>;
         // (the writer leaves the shape's id out of its tag; one found there is not taken: it would be the shape's id here, which a second shape or a temporary one may have)
         delete (sh as { id?: number }).id;
+        // (what it names, its ring, pin or frame, only as a list or object of ids: a damaged tag's is left off, never drawn from)
+        const named = sh as Record<string, unknown>;
+        for (const f of REF_FIELDS.s) {
+          if (named[f] === undefined) continue;
+          const v = wellFormedField('s', f, named[f]) ? remapField('s', f, named[f], (_k, x) => x, false) : undefined;
+          if (v === undefined) delete named[f]; else named[f] = v;
+        }
         if (sh.orb) { const orb = soundOrbital(sh.orb); if (orb) sh.orb = orb; else delete sh.orb; }
         // (flipped as PowerPoint has it now)
         delete sh.flipH;
@@ -3133,6 +3323,9 @@ class Reader {
         if (down > 1) cell.rowSpan = down;
         const fill = this.color(kid(tcPr, 'solidFill'));
         if (fill) cell.fill = fill;
+        // (a cell's fill of another kind, which a:tcPr can hold, is left out, and said)
+        else if (kid(tcPr, 'blipFill')) this.warnings.add(CELL_PIC_FILL_WARNING);
+        else if (kid(tcPr, 'gradFill') || kid(tcPr, 'pattFill')) this.warnings.add(CELL_FILL_WARNING);
         if (cap?.paras) cell.paras = cap.paras;
         // (a cell with no algn is left aligned, PowerPoint's default, ECMA-376 part 1, 21.1.2.2.7;
         // which columns that makes is worked out below)
@@ -3442,7 +3635,7 @@ class Reader {
       for (const k of unwrapAlt(kids(p))) {
         if (k.localName === 'br') { at++; continue; }
         if (k.localName !== 'r' && k.localName !== 'fld') continue;
-        const n = (kid(k, 't')?.textContent ?? '').length;
+        const n = runText(k).length;
         const click = kid(k, 'rPr', 'hlinkClick');
         const link = this.hlinkOf(click);
         if (link && click && n) {
@@ -3576,7 +3769,7 @@ class Reader {
     }
     // (a tag that is JSON but not one of ours, null or a number, is no text of ours: never a failed open)
     if (!saved || typeof saved !== 'object' || typeof saved.plain !== 'string' || !saved.c || typeof saved.c !== 'object') return null;
-    const now = this.plain(sp);
+    const now = this.plainAs(sp, saved.plain);
     if (now !== saved.plain) return null;
     if (typeof saved.pr === 'string' && saved.pr !== textPrint(kid(sp, 'txBody'))) {
       const theirs = turned(this.text(sp, box, ph, from), box);
@@ -3809,12 +4002,16 @@ class Reader {
           const i = this.inlineMath!.list.findIndex((e) => e.m === k);
           if (i < 0) continue;
           mathAt.push({ at: runs.reduce((n, r) => n + r.text.length, 0), i });
-          runs.push({ text: '\u2002'.repeat(Math.min(10000, Math.max(1, Math.ceil(this.inlineMath!.list[i].w / (size / 2))))), size });
+          // (at most 10,000 of them: an equation wider than that many en spaces of the text's size gets wider ones, so the
+          // room is still as wide as it, ECMA-376 Part 1, 21.1.2.3.9 sz going up to 4,000 points)
+          const w = this.inlineMath!.list[i].w;
+          const room = Number.isFinite(w) && w > 0 ? Math.max(size, Math.min(4000, Math.ceil((w / 5000) * 10) / 10)) : size;
+          runs.push({ text: '\u2002'.repeat(Math.min(10000, Math.max(1, Math.ceil(w / (room / 2))))), size: room });
           continue;
         }
         const rPr = mathTex !== null ? k.getElementsByTagNameNS(NS.a, 'rPr')[0] ?? null : kid(k, 'rPr');
         const get = (a: string) => inherit(rPr, chain, lvl, (e) => e.getAttribute(a), true);
-        const r: TextRun = { text: mathTex !== null ? mathText(mathTex) : kid(k, 't')?.textContent ?? '' };
+        const r: TextRun = { text: mathTex !== null ? mathText(mathTex) : runText(k) };
         // a slide number or date field stays one (PowerPoint fills it in again)
         const ftype = k.localName === 'fld' ? k.getAttribute('type') ?? '' : '';
         if (/^(slidenum|datetime\d*)$/.test(ftype)) r.field = ftype;
@@ -3870,6 +4067,14 @@ class Reader {
         // what PowerPoint has that isn't read here (a gradient, glow, a double underline, a theme font...)
         const keptRun = readRunKept(rPr);
         if (keptRun) r.pfx = JSON.stringify(keptRun);
+        // (a line break inside the run's text, _x000B_: a line of the same paragraph, as an a:br is above)
+        if (mathTex === null && r.text.includes('\n')) {
+          r.text.split('\n').forEach((piece, j) => {
+            if (j) { runs.push({ text: '\n' }); paras.push(list ? { ...para, cont: true, soft: true } : { ...para, soft: true }); }
+            if (piece) runs.push({ ...r, text: piece });
+          });
+          continue;
+        }
         runs.push(r);
       }
     });
@@ -4139,7 +4344,7 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
     // its notes, as kept, with their formatting; or as PowerPoint has them, when their text or formatting
     // was changed there (a file's notes are read without the spaces they end in, and with \n line breaks)
     const last = out[out.length - 1];
-    const trimmed = keep.notes.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+    const trimmed = keep.notes.replace(/\r\n?/g, '\n').trimEnd();
     const keptLook = keep.notesLook ?? (s.notes === keep.notes ? s.notesLook : undefined);
     const looks = (t: string, l: NotesLook | undefined) => JSON.stringify(notesCharLooks(t, l).slice(0, s.notes.length));
     if (s.notes !== trimmed || looks(keep.notes, keep.notesLook) !== looks(s.notes, s.notesLook)) {

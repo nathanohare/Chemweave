@@ -8,7 +8,7 @@ import { ToolWindow, absText, ONE_CELL } from './tool-window';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
-import { cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedIn, cellHoldsContent } from '../sheet/cell-holds';
 import type { DefinedName } from '../sheet/names';
 import { Range, fitsOnSheet, keyOf, rowOf, colOf, cellName, quoteSheet, rangeName, rangesOverlap, sheetNameProblem } from '../sheet/refs';
 import { readRef, refText, newChartId, type Chart } from '../sheet/chart';
@@ -555,7 +555,7 @@ export class SheetAnalysis {
     if (!fitsOnSheet(R)) return 'sheet' in target ? 'The output does not fit on the sheet: choose a cell further up or to the left.' : 'The output is larger than a sheet.';
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
-      const busy = target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
+      const busy = calculatedIn(target.sheet, R) || target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
           .then((ok) => { if (!ok) return 'Choose another output range.'; go(); return null; });
@@ -801,13 +801,19 @@ export class SheetAnalysis {
       goal: goal.get(), value: Number(val.value) || 0,
       vars: vars.value.trim() ? `=${vars.value.trim().replace(/^=/, '')}` : '',
       constraints: constraints.slice(), nonNegative: nonNeg.checked, engine: engine.value as SolverEngine,
-      precision: numberOr(precision.value, 1e-6), intTolerance: numberOr(intTol.value, 1) / 100, maxTime: Number(maxTime.value) || 30,
+      precision: numberOr(precision.value, 1e-6), intTolerance: numberOr(intTol.value, 1) / 100, maxTime: numberOr(maxTime.value, 30),
       seed: Number(seed.value) || 0, ignoreInt: ignoreInt.checked,
     });
     // Excel takes a Constraint Precision above 0 and below 1 (0 would ask for exact answers and run to Max Time)
+    // and a Max Time above 0 (0 would stop before the first try): refused, not quietly made 30 seconds
+    // (text that is not a number is refused too, rather than quietly taken as the default; an empty box is the default;
+    // a Max Time of a million seconds or more is refused, as the window would show it as 30 the next time)
     const precisionProblem = (): string | null => {
-      const p = numberOr(precision.value, 1e-6);
-      return p > 0 && p < 1 ? null : 'Constraint Precision: enter a number above 0 and below 1 (such as 0.000001).';
+      const typed = (box: HTMLInputElement, fallback: number) => (box.value.trim() ? Number(box.value.trim()) : fallback);
+      const p = typed(precision, 1e-6);
+      if (!(p > 0 && p < 1)) return 'Constraint Precision: enter a number above 0 and below 1 (such as 0.000001).';
+      const t = typed(maxTime, 30);
+      return t > 0 && t < 1e6 ? null : 'Max Time: enter a number of seconds above 0 and below 1,000,000 (such as 30).';
     };
     let solving = false;
     w.actions('Solve', async () => {

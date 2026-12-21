@@ -18,7 +18,7 @@ export function nameFromField(f: RichField): RichName {
   // (a piece at an end that is only spaces, as a bold space, goes, and the piece beside it is trimmed in turn)
   while (parts.length && !parts[0].text.trim()) parts.shift();
   while (parts.length && !parts[parts.length - 1].text.trim()) parts.pop();
-  if (parts.length) { parts[0].text = parts[0].text.replace(/^\s+/, ''); parts[parts.length - 1].text = parts[parts.length - 1].text.replace(/\s+$/, ''); }
+  if (parts.length) { parts[0].text = parts[0].text.trimStart(); parts[parts.length - 1].text = parts[parts.length - 1].text.trimEnd(); }
   return labelFromParts(parts.filter((p) => p.text));
 }
 

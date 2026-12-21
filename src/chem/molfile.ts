@@ -8,13 +8,13 @@ import { Doc, isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, r
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { laterJoinValence } from './later-joins';
-import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
+import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
 import { flatStandIn, puckeredSixRing } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { readSpecies } from './species';
-import { givenPairs } from './given-pairs';
+import { givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { expandNumbered, repeatGroups, type RepeatExpansion, type RepeatGroup } from './polymer';
 import { cleanUp } from './cleanup';
@@ -1109,20 +1109,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // reader gives PPh3's P or NH3's N one hydrogen more or less, and CO's carbon can't be read;
     // review of the #1300 fix. An unlabelled atom's bonds go to a file as drawn)
     if (a.label) {
-      // (a label with a + charge of its own, NH3 with a + on Al−: its pair already makes the bond, the
-      // charge-separated form of the adduct, an ordinary bond; outside review of PR #1232)
-      if (a.charge > 0) continue;
-      const others = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !mb.includes(b)).reduce((s, b) => s + b.order, 0);
-      // (a label whose first atom gives its lone pair, NH3 or PPh3 on a metal: the bonds that meet that atom)
-      // (in a file, a bond drawn with a wedge, hash or wavy line keeps it, written as drawn, as before:
-      // a coordination bond goes from its donor and has no stereo of its own; outside review of PR #1232.
-      // Not a CO's: M–C≡O as an ordinary bond is a file no reader takes)
-      if (labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined)) {
-        for (const b of mb) {
-          if (joinedLater.has(b.id) || (files && !isCarbonylLabel(a.label) && stereoSense({ ...b, ...stand?.bonds.get(b.id) }))) continue;
-          dative.add(b.id);
-          if (files) fileDonor.add(b.id);
-        }
+      // (a label whose first atom gives its lone pair, NH3 or PPh3 on a metal: the bonds that meet
+      // that atom, by the rule the CDXML writer, the tooltip and Contract share, labelGivesPair: not a
+      // label with a + charge of its own, nor in a file a wedged, hashed or wavy line; outside review of PR #1232)
+      for (const b of mb) {
+        if (joinedLater.has(b.id) || !labelGivesPair(doc, a, b, { files, look: { ...b, ...stand?.bonds.get(b.id) } })) continue;
+        dative.add(b.id);
+        if (files) fileDonor.add(b.id);
       }
       continue;
     }

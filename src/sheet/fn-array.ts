@@ -3,7 +3,7 @@
 // TOROW). Their answers are arrays, which spill from the formula's cell into the cells below
 // and to the right (see Workbook.recalc).
 
-import { Arg, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, MAX_ARRAY } from './args';
+import { Arg, FnDef, array, asBlock, at, isBlock, numArg, omitted, optBool, optNumber, rowsOf, rowSize, MAX_ARRAY } from './args';
 import { CellError, ERR, Value, compareValues, isError, maxOf, toBool, toNumber } from './values';
 
 /** A key for telling values apart as Excel's UNIQUE does: text whatever its case, numbers to 15 figures. */
@@ -67,12 +67,17 @@ function picks(args: Arg[], from: number, n: number): number[] | CellError {
 const stack = (down: boolean): FnDef => ({
   min: 1, max: 254,
   fn: (args) => {
+    let h = 0, w = 0;
+    for (const a of args) {
+      const size = rowSize(a);
+      h += down ? size.h : size.w;
+      w = Math.max(w, down ? size.w : size.h);
+      if (h * w > MAX_ARRAY) return ERR.num('The array would be too large');
+    }
     const parts = args.map((a) => (down ? rowsOf(a) : transpose(rowsOf(a))));
     // (an error given as an argument is stacked as a value, as Excel does, not the answer)
-    const w = Math.max(...parts.map((p) => p[0]?.length ?? 0));
     const rows: Value[][] = [];
     for (const p of parts) for (const r of p) rows.push(r.length < w ? [...r, ...new Array<Value>(w - r.length).fill(ERR.na())] : r);
-    if (rows.length * w > MAX_ARRAY) return ERR.num('The array would be too large');
     return array(down ? rows : transpose(rows));
   },
 });

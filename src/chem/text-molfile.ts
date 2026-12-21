@@ -33,3 +33,12 @@ export function clipboardChemistryText(text: string): string {
   // (trimEnd, not an end-anchored pattern, which retries from each space of a long run)
   return text.includes('M  END') ? text.trimEnd() : text.trim();
 }
+
+/**
+ * Text typed or pasted in a Name or SMILES box ready to be read: a molfile as clipboardChemistryText
+ * keeps it; anything else trimmed, with its line breaks dropped as a one-line box drops them, so a
+ * SMILES or name that wrapped where it was copied from is read as one line.
+ */
+export function typedChemistryText(text: string): string {
+  return text.includes('M  END') ? clipboardChemistryText(text) : text.trim().replace(/\r\n|\r|\n/g, '');
+}

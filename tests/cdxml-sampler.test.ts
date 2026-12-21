@@ -84,7 +84,7 @@ describe('CDXML sampler', () => {
     // saved again as it was read, the same file: table cells keep their ids, and every object its place in the drawing order
     const second = writeCdxml(again.doc, { name: 'cdxml-sampler.cdxml' });
     expect(second).toBe(out);
-  });
+  }, 30_000); // (up to 4.4 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('keeps what ChemDraw adds when it saves the sampler again, and a second save is the same', () => {
     // what ChemDraw 25 changed when it saved this sampler (seen in a re-save of the sampler itself):
@@ -116,7 +116,7 @@ describe('CDXML sampler', () => {
     expect(count(/<table[\s\S]*?<\/table>/.exec(out)![0], /<fragment /g)).toBe(2);
     const second = writeCdxml(readCdxml(out).doc, { name: 'cdxml-sampler.cdxml' });
     expect(second).toBe(out);
-  });
+  }, 30_000); // (up to 4.1 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('goes to CDX and back', () => {
     const back = cdxToCdxml(cdxmlToCdx(xml));
@@ -138,5 +138,5 @@ describe('CDXML sampler', () => {
     const of = (x: Document) => ['tlcplate', 'tlclane', 'tlcspot', 'spectrum'].flatMap((n) => Array.from(x.getElementsByTagName(n)))
       .map((e) => `${e.nodeName} ${Array.from(e.attributes).filter((a) => a.value !== 'no').map((a) => `${a.name}=${Number.isFinite(Number(a.value)) && a.value.trim() ? Number(a.value) : a.value}`).sort().join(' ')} ${e.nodeName === 'spectrum' ? nums(e.textContent ?? '') : ''}`);
     expect(of(d)).toEqual(of(doc));
-  });
+  }, 30_000); // (up to 2.7 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 });

@@ -21,3 +21,13 @@ export function maxOf(values: Iterable<number>): number {
   }
   return m;
 }
+
+/**
+ * Every value of `from` added to the end of `to`, as `to.push(...from)` does without passing each as
+ * an argument (which overflows the stack past about 125,000 values: a file's runs, points or
+ * records). tests/io-push-spread-lint.test.ts keeps src/io from gaining a spread into push.
+ */
+export function pushAll<T>(to: T[], from: Iterable<T>): T[] {
+  for (const v of from) to.push(v);
+  return to;
+}

@@ -2,6 +2,7 @@
 // stays in the file at its place and size, with its editable chemistry (see picture-note.ts for the note they give).
 
 import { zlibSync } from 'fflate';
+import { inflateCapped } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
 import type { Contents } from '../model';
 
@@ -59,6 +60,66 @@ let placeholderBytes: Uint8Array | null = null;
 export function placeholderPng(): Uint8Array {
   // (a copy each time: what a writer does with the bytes can't change the next one's)
   return (placeholderBytes ??= makePng()).slice();
+}
+
+/**
+ * Whether a PNG is the stand-in: one light gray pixel (#eeeeee, opaque), however it is encoded, so a stand-in that
+ * another program wrote again (PowerPoint's Compress Pictures, as gray, palette or RGBA) is still known for one.
+ * Read from the file's own chunks (PNG, ISO/IEC 15948, 11.2: IHDR, PLTE, IDAT, tRNS); anything else is not the stand-in.
+ */
+export function isPlaceholderPng(png: Uint8Array): boolean {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (png.length < 33 || png.length > 4096 || sig.some((b, i) => png[i] !== b)) return false;
+  const v = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  let ihdr: Uint8Array | null = null, plte: Uint8Array | null = null, trns: Uint8Array | null = null;
+  const idat: Uint8Array[] = [];
+  // bounded: each chunk moves on by at least its 12 bytes of length, type and check, in a file of at most 4,096 bytes
+  for (let at = 8; at + 12 <= png.length;) {
+    const len = v.getUint32(at);
+    if (at + 12 + len > png.length) return false;
+    const type = String.fromCharCode(png[at + 4], png[at + 5], png[at + 6], png[at + 7]);
+    const data = png.subarray(at + 8, at + 8 + len);
+    if (type === 'IHDR') ihdr = data;
+    else if (type === 'PLTE') plte = data;
+    else if (type === 'tRNS') trns = data;
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    at += 12 + len;
+  }
+  if (!ihdr || ihdr.length < 13 || !idat.length) return false;
+  const h = new DataView(ihdr.buffer, ihdr.byteOffset, 13);
+  // (one pixel, not interlaced, at a bit depth its colour type allows: ISO/IEC 15948, 11.2.2, Table 11.1)
+  const depth = ihdr[8], kind = ihdr[9];
+  const depths: Record<number, number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+  if (h.getUint32(0) !== 1 || h.getUint32(4) !== 1 || ihdr[12] !== 0 || !depths[kind]?.includes(depth)) return false;
+  const all = new Uint8Array(idat.reduce((n, d) => n + d.length, 0));
+  let k = 0;
+  for (const d of idat) { all.set(d, k); k += d.length; }
+  // (one pixel unpacks to at most 9 bytes: a filter byte and 8 for 16-bit RGBA)
+  const raw = inflateCapped(all, { most: 64 });
+  if (!raw) return false;
+  // (one row of one pixel: its filter byte, then the pixel; with nothing left of it or above it, every filter leaves the pixel as it is)
+  const px = raw.subarray(1);
+  const samples = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[kind];
+  if (px.length < Math.ceil((samples * depth) / 8)) return false;
+  // (a sample: below 8 bits, the first byte's top bits; 16 bits, two bytes, the high one first: 7.1, 7.2)
+  const sample = (i: number) => (depth < 8 ? (px[0] >> (8 - depth)) & ((1 << depth) - 1) : depth === 16 ? (px[2 * i] << 8) | px[2 * i + 1] : px[i]);
+  const top = depth === 16 ? 0xffff : 255;
+  const max = (1 << depth) - 1;
+  // (a sample is #ee, or opaque, at its own bit depth: 0xee scaled to it, 13.12; #ee is 14 of 15 at 4 bits, 0xeeee at 16)
+  const isEe = (v: number, of = max) => v * 255 === 0xee * of;
+  const word = (b: Uint8Array, i: number) => (b[2 * i] << 8) | b[2 * i + 1];
+  switch (kind) {
+    case 0: return isEe(sample(0)) && !(trns && trns.length >= 2 && word(trns, 0) === sample(0));
+    case 2: return [0, 1, 2].every((i) => isEe(sample(i))) && !(trns && trns.length >= 6 && [0, 1, 2].every((i) => word(trns, i) === sample(i)));
+    case 3: {
+      const i = sample(0);
+      return !!plte && plte.length >= 3 * i + 3 && [0, 1, 2].every((c) => isEe(plte[3 * i + c], 255)) && (!trns || i >= trns.length || trns[i] === 255);
+    }
+    case 4: return isEe(sample(0)) && sample(1) === top;
+    case 6: return [0, 1, 2].every((i) => isEe(sample(i))) && sample(3) === top;
+    default: return false;
+  }
 }
 
 function makePng(): Uint8Array {

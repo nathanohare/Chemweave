@@ -10,6 +10,7 @@ import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
+import { trimEndNewlines } from '../text/space-runs';
 
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
 const num = (v: string | null | undefined, d: number) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
@@ -100,12 +101,24 @@ export function readBlock(ref: string): Range | null {
   const [a, b = a] = t.split(':');
   const cell = /^([A-Z]{1,3})(\d+)$/;
   const ma = cell.exec(a), mb = cell.exec(b);
+  // Excel never writes a row or column outside the sheet, so such a block is from a damaged file: drop it.
+  const rowOk = (r: number) => Number.isInteger(r) && r >= 0 && r < MAX_ROWS;
+  const colOk = (c: number) => c >= 0 && c < MAX_COLS;
   if (ma && mb) {
     const r1 = Number(ma[2]) - 1, r2 = Number(mb[2]) - 1, c1 = colIndex(ma[1]), c2 = colIndex(mb[1]);
+    if (!rowOk(r1) || !rowOk(r2) || !colOk(c1) || !colOk(c2)) return null;
     return { r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) };
   }
-  if (/^\d+$/.test(a) && /^\d+$/.test(b)) return { r1: Number(a) - 1, r2: Number(b) - 1, c1: 0, c2: MAX_COLS - 1 };
-  if (/^[A-Z]{1,3}$/.test(a) && /^[A-Z]{1,3}$/.test(b)) return { r1: 0, r2: MAX_ROWS - 1, c1: colIndex(a), c2: colIndex(b) };
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    const r1 = Number(a) - 1, r2 = Number(b) - 1;
+    if (!rowOk(r1) || !rowOk(r2)) return null;
+    return { r1: Math.min(r1, r2), r2: Math.max(r1, r2), c1: 0, c2: MAX_COLS - 1 };
+  }
+  if (/^[A-Z]{1,3}$/.test(a) && /^[A-Z]{1,3}$/.test(b)) {
+    const c1 = colIndex(a), c2 = colIndex(b);
+    if (!colOk(c1) || !colOk(c2)) return null;
+    return { r1: 0, r2: MAX_ROWS - 1, c1: Math.min(c1, c2), c2: Math.max(c1, c2) };
+  }
   return null;
 }
 
@@ -380,7 +393,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       const paras = kids(tx, 'p');
       const text = paras.map((p) => kids(p).filter((r) => r.localName === 'r' || r.localName === 'fld' || r.localName === 'br').map((r) => (r.localName === 'br' ? '\n' : kid(r, 't')?.textContent ?? '')).join('')).join('\n');
       if (text.trim()) {
-        o.text = text.replace(/\n+$/, '');
+        o.text = trimEndNewlines(text);
         const rPr = tx.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'rPr')[0];
         if (rPr) {
           const sz = rPr.getAttribute('sz');
