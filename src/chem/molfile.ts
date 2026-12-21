@@ -643,9 +643,11 @@ export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<Molf
  * The molfile every SMILES export makes (Copy as SMILES, the command line's and MCP server's
  * SMILES, a SMILES list): the engine's molfile with the atom-atom map numbers and the drawn and/or
  * stereo groups, so the SMILES keeps them ([CH3:1], and CXSMILES |&1:…| from the engine).
+ * `drawing`: the drawing, when `doc` is a copy of a structure of it with its numbered repeat groups
+ * drawn out (expandNumbered): the copy has no shapes, so its Rac or Rel flag is the drawing's.
  */
-export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: MolfileOptions['species']): MolExport {
-  return drawnOutMolfile(doc, atomIds, { ...(species?.length ? { species } : {}), maps: true, enhanced: true });
+export function smilesMolfile(doc: Doc, atomIds: Iterable<number>, species?: MolfileOptions['species'], drawing?: Doc): MolExport {
+  return drawnOutMolfile(doc, atomIds, { ...(species?.length ? { species } : {}), maps: true, enhanced: true, ...(drawing ? { flagOwners: flagOwners(drawing), drawing } : {}) });
 }
 
 /**

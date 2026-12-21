@@ -908,7 +908,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
-    const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);
+    const raw = x ? smilesMolfile(x.doc, x.ids, species, doc) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const at = new Map(raw.map.map((id, k) => [id, k]));
