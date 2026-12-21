@@ -457,6 +457,19 @@ export class SheetView {
     this.host.changed();
   }
 
+  /**
+   * Do `fn` as if sheet `i` were showing (its rows measured as the grid would draw them, for
+   * printing the whole workbook), then have the sheet showing back: nothing is drawn or changed.
+   */
+  asSheet<T>(i: number, fn: () => T): T {
+    const wb = this.wb;
+    if (!wb || !wb.sheets[i] || i === wb.active) return fn();
+    const was = wb.active;
+    wb.active = i;
+    this.metricsKey = '';
+    try { return fn(); } finally { wb.active = was; this.metricsKey = ''; }
+  }
+
   private saveScroll(): void {
     if (this.sheet) this.scrolls.set(this.sheet, { x: this.scroller.scrollLeft, y: this.scroller.scrollTop });
   }
