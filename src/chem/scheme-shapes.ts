@@ -4,19 +4,13 @@
 
 import { DATA_FRAME_KINDS, isDataFrame, type Doc, type Shape } from '../model';
 import type { Vec } from '../geom';
-import { turnAbout } from '../geom';
+import { turnedCorners } from '../geom';
 import { arrowMid, shapeMid, shapeTurn } from '../objects';
 import { bracketRegions, inRegion } from './polymer';
 import { moveItemShape, type Item } from './reaction';
 
 /** A closed shape drawn round things: a box, an oval or a design shape, not a picture, a table, a line, a ring's fill, an orbital or a frame. */
 const outlines = (s: Shape): boolean => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && !s.frame && !s.holder && !s.pin && !s.orb && !isDataFrame(s);
-
-/** The corners of a shape's own box, turned as it is. */
-function cornersOf(s: Shape): Vec[] {
-  const c = shapeMid(s), deg = shapeTurn(s);
-  return [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y1 }, { x: s.x2, y: s.y2 }, { x: s.x1, y: s.y2 }].map((p) => turnAbout(p, c, deg));
-}
 
 /**
  * The shapes drawn round each structure of `items`, by the structure's ref: those with atoms of that
@@ -31,7 +25,7 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   const drawn = new Set<number>();
   for (const s of doc.shapes.values()) if (s.frame && !s.smart && DATA_FRAME_KINDS.some((k) => s[k] !== undefined)) for (const id of s.frame.shapes) drawn.add(id);
   const own = new Set(items.map((it) => it.shape));
-  for (const s of doc.shapes.values()) if (outlines(s) && !own.has(s.id)) regions.push({ shapes: [s], poly: cornersOf(s) });
+  for (const s of doc.shapes.values()) if (outlines(s) && !own.has(s.id)) regions.push({ shapes: [s], poly: turnedCorners(s, shapeMid(s), shapeTurn(s)) });
   if (!regions.length) return out;
   const ownerOf = new Map<number, string>();
   for (const it of items) for (const id of it.atoms) ownerOf.set(id, it.ref);
