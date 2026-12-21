@@ -8,7 +8,7 @@ import { duplicateFinder, type Reference } from '../document/references';
 import {
   applyRefList, restoreRefs, collectionAndInside, collectionsOf, newId, formatTags, parseTags, tagsOf, type LibraryData, type LibReference,
 } from '../library/library';
-import { pdfFileName, type Library, type LibraryPlace } from '../library/library-store';
+import { pdfFileName, type Library } from '../library/library-store';
 import { applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
 import type { HolderPanelContext, RefHolder } from './references-dialog';
 import { ask } from './ask';
@@ -254,8 +254,7 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     // (not a file another reference's PDF is kept under)
     const name = pdfFileName(r.id, lib.now.references.filter((x) => x.id !== r.id && x.pdf).map((x) => x.pdf!));
     try {
-      // (the library moved to another place while it was written: it goes there too)
-      for (let at: LibraryPlace | null = null; at !== lib.place;) { at = lib.place; await at.writeFile(name, f.bytes); }
+      await lib.place.writeFile(name, f.bytes);
     } catch (e) {
       ctx.flash(`Could not keep the PDF: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return;

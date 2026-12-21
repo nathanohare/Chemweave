@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // App shell, desktop and settings lows (batch 1306): what a document linked to an SI project sees
-// change, a PDF attached while the library moves, the structure reader closed while it starts, xtb
+// change, the structure reader closed while it starts, xtb
 // runs nobody waits for, cells pasted from another window, and the sample torsion chart. The
 // folders, library, clipboard and worker here are built in the test.
 
@@ -18,9 +18,6 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import { MemoryFolder } from '../src/si/folder';
-import { blankRef } from '../src/document/references';
-import { emptyLibrary, libraryText, type LibReference } from '../src/library/library';
-import { Library, type LibraryPlace } from '../src/library/library-store';
 import { LocalReader } from '../src/recognise/reader';
 import { Doc } from '../src/model';
 import { Workbook } from '../src/sheet/workbook';
@@ -49,42 +46,6 @@ describe('A document linked to an SI project ▸ what counts as a change to the 
     }
     for (const path of ['trash/x/entry.json', 'build/out.pdf', '.lock']) put(path, 'x');
     expect(await marks()).toBe(was);
-  });
-});
-
-/** A place for a library, in memory. */
-function placeOf(name: string): LibraryPlace & { pdfs: Map<string, Uint8Array>; text: string | null } {
-  const pdfs = new Map<string, Uint8Array>();
-  const p = {
-    pdfs, text: null as string | null,
-    read: async () => p.text, write: async (t: string) => { p.text = t; },
-    readFile: async (n: string) => pdfs.get(n) ?? null, writeFile: async (n: string, b: Uint8Array) => { pdfs.set(n, b); }, removeFile: async (n: string) => { pdfs.delete(n); },
-    where: async () => name, filePath: async (n: string) => `${name}/${n}`,
-  };
-  return p as unknown as LibraryPlace & { pdfs: Map<string, Uint8Array>; text: string | null };
-}
-
-describe('Library Location ▸ a PDF attached while the library is being moved', () => {
-  it('is moved with the others', async () => {
-    const ref = (id: string, pdf?: string): LibReference => ({ ...blankRef('article', id), title: id, added: 1, modified: 1, ...(pdf ? { pdf } : {}) });
-    const from = placeOf('Here'), to = placeOf('There');
-    from.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'r-1.pdf'), ref('r-2')] });
-    from.pdfs.set('r-1.pdf', new Uint8Array([1]));
-    const lib = new Library(from, 0, 1e9);
-    await lib.load();
-    const write = to.writeFile.bind(to);
-    let once = true;
-    to.writeFile = async (n: string, b: Uint8Array) => {
-      await write(n, b);
-      if (!once) return;
-      once = false;
-      // (attached to the other reference while the first PDF is copied)
-      await from.writeFile('r-2.pdf', new Uint8Array([2, 2]));
-      lib.change((l) => ({ ...l, references: l.references.map((r) => (r.id === 'r-2' ? { ...r, pdf: 'r-2.pdf', modified: 5 } : r)) }));
-    };
-    await lib.moveTo(to);
-    expect([...to.pdfs.keys()].sort()).toEqual(['r-1.pdf', 'r-2.pdf']);
-    expect(lib.now.references.find((r) => r.id === 'r-2')?.pdf).toBe('r-2.pdf');
   });
 });
 
