@@ -78,7 +78,7 @@ Run on the oldest supported version (macOS 12) and on a current one.
   "can't be checked" warning (signed, notarized and stapled).
 - [ ] **Title bar.** With Title Bar in Menu Bar on, the red, yellow and green buttons sit at the top
   left, and the window moves by its menu row.
-- [ ] **Print, narration and quitting.** File ▸ Print opens the system's print window; recording
+- [ ] **Print, narration and quitting.** File ▸ Print opens the Print screen with a preview, and prints (on Windows to the printer picked there, elsewhere through the system's print window); recording
   slide narration asks for the microphone; ⌘Q quits during a slide show.
 - [ ] **What macOS 12 can't do** says so plainly instead of failing: Structure to Name, reading
   structures and text from pictures (the web engine lacks WebAssembly SIMD) and MP4 export (no

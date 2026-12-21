@@ -190,15 +190,22 @@ The web version keeps a recent list too in Chrome and Edge, which let a page ope
 
 ## Printing
 
-**File ▸ Print…** (Ctrl+P) asks a question or two, then opens your system's Print window, where you pick the printer and copies, or save a PDF. In the Windows app the printer, copies and pages are selected in Chemweave's own Print window instead, so pages print at their own size and the right way around (pick **Microsoft Print to PDF** to save a PDF).
+**File ▸ Print…** (Ctrl+P) opens the Print screen: the settings are on the left, and the pages on the right are shown exactly as they will print.
 
-| Tab | Choices |
+- **Pages** prints all of them, the current one, what is selected, or the ones you type (**Custom Print**: `1-3, 5, 8-`). **Odd/Even** then prints only the odd or the even ones of those.
+- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white; a fill with words on it prints white with an outline).
+- **Picture Quality** is the most dots per inch pictures print at: 300, 600 or 1200. Drawings, text and lines always print sharp.
+- **Paper**, **Orientation**, **Margins**, **Scaling** and **Pages per Sheet** set how the pages go on the paper. Check **Show Margins** and drag a line to change a margin.
+
+The choices are remembered for each mode. In the Windows app you also pick the printer, copies, collation and one or two sides here (**Microsoft Print to PDF** saves a PDF). On a Mac, on Linux and in the web version, **Print…** opens the system's Print window for those; keep its scale at 100% and its paper the same.
+
+| Tab | Its own choices |
 |---|---|
-| Canvas | Letter or A4; orientation to suit the drawing, portrait or landscape; actual size (smaller only if it wouldn't fit) or as large as fits |
-| Presentation | Full page slides, or handouts with 2, 3 (with lines for notes), 4, 6 or 9 to a page, optionally framed |
+| Canvas | Each page of the page grid (blank ones skipped) or the whole drawing on one page; the selected structures and objects by themselves |
+| Presentation | Full page slides, notes pages, the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
 | Design | The page at its own size |
-| Document | Every page as laid out on screen |
-| Spreadsheet | The whole sheet or the selected cells; portrait or landscape; with or without gridlines |
+| Document | **Print Markup** on (every tracked change marked) or off (as it would be with every change accepted); the selected text by itself |
+| Spreadsheet | The active sheet, the selected cells or the entire workbook; gridlines, headings and **Print Titles…**; the sheet's own page setup |
 
 ## Fonts
 
