@@ -44,6 +44,11 @@ export interface Plan {
    * is not a redrawing. Left out when no step is joined so.
    */
   signs?: boolean[];
+  /**
+   * Atom ids that come in with step i as a new reagent for the reaction after it (A → B, then B + C → D:
+   * C, in the step that makes B): on screen from then on, but not made by that step.
+   */
+  brought?: { [step: number]: number[] };
 }
 
 export type StepKind = 'morph' | 'turn' | 'next';
@@ -227,6 +232,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
   const groups: Item[][] = [];
   const arrows: (number | null)[] = [];
   const kinds: StepKind[] = [];
+  const brought: { [step: number]: number[] } = {};
   const add = (g: Item[], kind: StepKind, arrow: number | null) => {
     if (groups.length) { arrows.push(arrow); kinds.push(kind); }
     groups.push(g);
@@ -250,6 +256,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       }
     }
     if (still.size) out.still = [...still];
+    if (Object.keys(brought).length) out.brought = brought;
     return out;
   };
 
@@ -272,6 +279,8 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     let fresh = false;
     // the last step's products were all shown, with a by-product the next step doesn't take
     let spare = false;
+    // the last step's products
+    let products: number[] = [];
     while (cur !== null && !seen.has(cur)) {
       seen.add(cur);
       const s = steps[cur];
@@ -284,6 +293,11 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
         const shown = at < 0 && !fresh && pending === null && within(atomsOf(s.r[0]), atomsOf(last));
         // (one that also holds a new reagent, A -> B + C then B + E -> F: C doesn't become E, so B + C fade to
         // B + E, as for a reaction of its own, and the step's arrow then turns them into F)
+        // (what the step before didn't make came as a new reagent)
+        if (at < 0 && !shown && !fresh && !spare && pending !== null) {
+          const made = new Set(products), extra = atomsOf(s.r[0]).filter((a) => !made.has(a));
+          if (made.size && extra.length) brought[kinds.length] = extra;
+        }
         if (at < 0 && !shown) add(s.r[0], fresh || (spare && shares(atomsOf(s.r[0]), atomsOf(last))) ? 'next' : 'morph', pending);
         s.r.slice(at < 0 ? 1 : at + 1).forEach((g) => add(g, 'turn', null));
       }
@@ -292,6 +306,7 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
       spare = false;
       let nxt: number | null = null;
       const prod = s.p.flatMap(atomsOf);
+      products = prod;
       for (let k = 0; k < steps.length; k++) if (!seen.has(k) && steps[k].r.some((g) => shares(atomsOf(g), prod))) { nxt = k; break; }
       // (the products wait for the next step's starting materials only when those hold all of them: the
       // product with a new reagent; a by-product the next step doesn't take, A -> B + C then B -> D, is shown)

@@ -40,7 +40,10 @@ function clipName(prefix: string, outline: string): string {
 /** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image); `defined` holds the clips already written. */
 function svgImage(item: ImageItem, defined: Set<string>): string {
   // a Windows metafile goes in as its SVG copy (an SVG viewer can't show EMF)
-  const it = { ...item, src: showableSrc(item.src) ?? item.src };
+  // (and one whose data isn't here has nothing to draw)
+  const src = showableSrc(item.src) ?? (item.src.startsWith('data:') ? item.src : null);
+  if (!src) return '';
+  const it = { ...item, src };
   const c = it.crop;
   const rx = it.radius ? ` rx="${n(it.radius)}"` : '';
   if ((!c || !(c.l || c.t || c.r || c.b)) && !rx) {

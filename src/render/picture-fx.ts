@@ -6,6 +6,7 @@
 
 import type { BackgroundRemoval, PictureFx, Recolor } from '../model';
 import { geoDef, GEO_BY_PRST, moveSteps, traceSteps } from '../design/geo';
+import { canvasPngUrl } from './canvas-url';
 import { dataUrl, imageFor, loadImage, paintTurn, picturesDecoded } from './images';
 
 type Px = Uint8ClampedArray | Uint8Array;
@@ -362,7 +363,19 @@ export function traceShape(ctx: Parameters<typeof traceSteps>[0], prst: string, 
 // ---------------------------------------------------------------- shown pictures
 
 /** What a picture's showing depends on. */
-export interface FxPicture { src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }
+export interface FxPicture {
+  src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number };
+  /** Where it is shown: a drawing's picture has corners, a Document's a size. The shape it is cut to is drawn at these proportions. */
+  x1?: number; y1?: number; x2?: number; y2?: number; w?: number; h?: number;
+}
+
+/** The proportions (width over height) a picture is shown at, or null when they aren't known. */
+function shownRatio(p: FxPicture): number | null {
+  const w = p.x1 !== undefined && p.x2 !== undefined ? Math.abs(p.x2 - p.x1) : p.w;
+  const h = p.y1 !== undefined && p.y2 !== undefined ? Math.abs(p.y2 - p.y1) : p.h;
+  const k = w && h ? w / h : NaN;
+  return Number.isFinite(k) && k > 0.001 && k < 1000 ? Number(k.toPrecision(3)) : null;
+}
 
 interface Made { canvas: HTMLCanvasElement; url?: string; /** The paint it was last used in (see `paintTurn`). */ used: number }
 /**
@@ -384,7 +397,7 @@ const pixelsOf = (m: Made) => m.canvas.width * m.canvas.height;
 /** A version's key: the size it is worked at (not the size asked for: a small picture is the same for any), its settings and crop. */
 function keyOf(p: FxPicture, fx: PictureFx, size: { w: number; h: number }): string {
   const c = p.crop;
-  return `${size.w}x${size.h}|${JSON.stringify(fx)}|${c ? [c.l, c.t, c.r, c.b].join() : ''}`;
+  return `${size.w}x${size.h}|${JSON.stringify(fx)}|${c ? [c.l, c.t, c.r, c.b].join() : ''}${fx.shape ? `|${shownRatio(p) ?? ''}` : ''}`;
 }
 
 /** Biggest side a picture is worked on at (larger ones are shrunk first). */
@@ -447,8 +460,16 @@ function workOn(img: CanvasImageSource, w: number, h: number, p: FxPicture, fx: 
   if (only !== 'baked' && fx.shape && shapeDef(fx.shape)) {
     // cut to the shape: only what is inside its outline (filling the part shown) stays
     g.globalCompositeOperation = 'destination-in';
+    const aw = area.x1 - area.x0, ah = area.y1 - area.y0;
+    // (a picture shown stretched is cut to the shape as it is shown, as its outline is: the shape is
+    // drawn at the shown proportions and squeezed onto the pixels, so round corners stay round)
+    const ratio = shownRatio(p), th = ratio ? aw / ratio : ah;
+    const squeezed = ah > 0 && Math.abs(th / ah - 1) > 0.01;
+    g.save();
+    if (squeezed) { g.translate(area.x0, area.y0); g.scale(1, ah / th); }
     g.beginPath();
-    traceShape(g, fx.shape, area.x0, area.y0, area.x1 - area.x0, area.y1 - area.y0);
+    if (squeezed) traceShape(g, fx.shape, 0, 0, aw, th); else traceShape(g, fx.shape, area.x0, area.y0, aw, ah);
+    g.restore();
     g.fill();
     g.globalCompositeOperation = 'source-over';
   }
@@ -563,8 +584,9 @@ export function fxSrc(p: FxPicture): string | undefined {
   // for pictures in files and copies: at full size
   const m = find(p, fx, MAX_SIDE);
   if (!m) return p.src;
-  m.url ??= m.canvas.toDataURL('image/png');
-  return m.url;
+  // (a canvas the browser refuses to write gives no picture: as when the settings can't be worked in)
+  m.url ??= canvasPngUrl(m.canvas) ?? undefined;
+  return m.url ?? p.src;
 }
 
 /**

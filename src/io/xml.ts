@@ -59,10 +59,12 @@ export function wellFormed(text: string): string {
 
 /**
  * An SVG picture as a data: address for an <img>. encodeURIComponent throws on a lone surrogate half
- * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first.
+ * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first;
+ * and so is a control character XML 1.0 doesn't allow (section 2.2, Char), which made the browser refuse
+ * the whole picture (a tab and line ends stay).
  */
 export function svgDataUrl(svg: string): string {
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wellFormed(svg));
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wellFormed(svg).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '\ufffd'));
 }
 
 /**

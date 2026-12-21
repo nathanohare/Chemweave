@@ -112,6 +112,10 @@ export class SiSpectraPage {
   readonly el = el('div', 'si-card si-spectra-page');
   private entries: Entry[] = [];
   private index = 0;
+  /** Spectra still being read (more join the list as they are). */
+  private loading = true;
+  /** A spectrum was picked from the list on this page, or the one shown was changed: it stays the one shown. */
+  private chosen = false;
   /** File (true) or page (false) settings, for a PDF of several pages. */
   private wholeFile = false;
   private list = el('div', 'si-spectra-list');
@@ -152,14 +156,28 @@ export class SiSpectraPage {
     const at = this.fileIndex();
     const own = Object.keys(this.own()).length > 0;
     const page = this.pageOwn();
-    return { up: at > 0, down: at >= 0 && at < files.length - 1, manual: Array.isArray(this.host.compound.data.spectra_order), several: this.several, scope: this.scope, own, moved: POSITION_KEYS.some((k) => k in page) };
+    return { up: !this.loading && at > 0, down: !this.loading && at >= 0 && at < files.length - 1, manual: Array.isArray(this.host.compound.data.spectra_order), several: this.several, scope: this.scope, own, moved: POSITION_KEYS.some((k) => k in page) };
   }
 
   // ------------------------------------------------------------------ reading
 
   private async load(): Promise<void> {
     const c = this.host.compound;
-    const out: Entry[] = [];
+    const last = lastShown.get(c.id);
+    const nameOf = (e: Entry) => `${e.key}/${e.file}/${e.page}`;
+    // (each file's pages are shown as soon as they are read, the first at once: a compound with several long
+    // PDFs is not a blank page until the last of them is drawn)
+    const show = (more: Entry[]): void => {
+      const cur = this.current;
+      const first = !this.entries.length;
+      this.entries.push(...more);
+      this.inOrder();
+      // (the one shown last time comes to the front when its file is read, unless another was picked meanwhile)
+      const was = this.chosen ? -1 : this.entries.findIndex((e) => nameOf(e) === last);
+      this.index = Math.max(0, was >= 0 ? was : cur && (this.chosen || last !== undefined) ? this.entries.indexOf(cur) : 0);
+      if (first || this.current !== cur) this.render(); else this.renderList();
+    };
+    await this.loadStructure();
     for (const [key, item] of spectrumItems(c)) {
       const file = String(item.file ?? '');
       if (!file) continue;
@@ -188,14 +206,18 @@ export class SiSpectraPage {
           while (kept.size > PAGES_KEPT) kept.delete(kept.keys().next().value!);
         }
       }
-      if (!pages?.length) { out.push({ key, item, file, page: 1, pages: 1, src: null, aspect: 1.3, crop: null, problem: pages === null ? 'This file is missing or can’t be read as a picture or PDF.' : 'This PDF has no pages.' }); continue; }
+      if (!pages?.length) { show([{ key, item, file, page: 1, pages: 1, src: null, aspect: 1.3, crop: null, problem: pages === null ? 'This file is missing or can’t be read as a picture or PDF.' : 'This PDF has no pages.' }]); continue; }
       // (a page that could not be drawn keeps its place and number, and says so)
-      pages.forEach((pg, i) => out.push({ key, item, file, page: i + 1, pages: pages!.length, src: pg.failed ? null : pg.src, aspect: pg.h / pg.w, crop: null, ...(pg.failed ? { problem: `Page ${i + 1} of this PDF could not be drawn; Compile prints a box in its place.` } : {}) }));
+      show(pages.map((pg, i): Entry => ({ key, item, file, page: i + 1, pages: pages!.length, src: pg.failed ? null : pg.src, aspect: pg.h / pg.w, crop: null, ...(pg.failed ? { problem: `Page ${i + 1} of this PDF could not be drawn; Compile prints a box in its place.` } : {}) })));
     }
-    this.entries = out;
-    const last = lastShown.get(c.id);
-    const found = out.findIndex((e) => `${e.key}/${e.file}/${e.page}` === last);
-    this.index = found >= 0 ? found : 0;
+    this.loading = false;
+    // (the settings being changed meanwhile are left as they are)
+    if (this.entries.length) { this.renderList(); this.host.chosen(this); } else this.render();
+  }
+
+  /** The compound's structure, as the box on each spectrum shows it. */
+  private async loadStructure(): Promise<void> {
+    const c = this.host.compound;
     const mol = this.p.hasStructure(c) ? await this.p.readStructure(c).catch(() => '') : '';
     const contents = mol ? this.host.contentsOf(mol) : null;
     const svg = mol ? this.host.pictureOf(mol) : null;
@@ -208,7 +230,6 @@ export class SiSpectraPage {
       const pic = bytes ? structurePicture(file, bytes) : null;
       if (pic) this.structure = { src: pic.src, own: { w: pic.w, h: pic.h } };
     }
-    this.render();
   }
 
   // ------------------------------------------------------------------ the spectrum's settings
@@ -231,6 +252,7 @@ export class SiSpectraPage {
   private async write(own: Json, scope = this.scope): Promise<void> {
     const e = this.current;
     if (!e) return;
+    this.chosen = true;
     const item = e.item;
     if (scope === 'file') {
       if (Object.keys(own).length) item.layout = own; else delete item.layout;
@@ -303,6 +325,8 @@ export class SiSpectraPage {
   private fileIndex(): number { const e = this.current; return e ? this.files().findIndex(([k, f]) => k === e.key && f === e.file) : -1; }
 
   async move(step: number): Promise<void> {
+    // (an order kept now would leave out the files still being read)
+    if (this.loading) return;
     const files = this.files();
     const at = this.fileIndex();
     const to = at + step;
@@ -327,11 +351,15 @@ export class SiSpectraPage {
    */
   private reorder(): void {
     const cur = this.current;
+    this.inOrder();
+    this.index = Math.max(0, cur ? this.entries.indexOf(cur) : 0);
+    this.render();
+  }
+
+  private inOrder(): void {
     const order = spectrumItems(this.host.compound).map(([, i]) => i);
     const rank = (e: Entry): number => { const r = order.indexOf(e.item); return r < 0 ? order.length : r; };
     this.entries = this.entries.map((e, n) => ({ e, n })).sort((a, b) => rank(a.e) - rank(b.e) || a.n - b.n).map((x) => x.e);
-    this.index = Math.max(0, cur ? this.entries.indexOf(cur) : 0);
-    this.render();
   }
 
   setScope(file: boolean): void { this.wholeFile = file; this.render(); }
@@ -374,9 +402,10 @@ export class SiSpectraPage {
       if (has) { const m = el('span', 'si-spectra-own', '•'); m.title = 'Has settings of its own'; b.append(m); }
       b.classList.toggle('on', i === this.index);
       b.setAttribute('aria-pressed', String(i === this.index));
-      b.addEventListener('click', () => { this.index = i; this.remember(); this.render(); });
+      b.addEventListener('click', () => { this.index = i; this.chosen = true; this.remember(); this.render(); });
       this.list.append(b);
     });
+    if (this.loading) this.list.append(el('p', 'muted si-note', 'Reading more spectra…'));
   }
 
   /**

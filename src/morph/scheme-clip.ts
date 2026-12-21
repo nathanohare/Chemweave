@@ -29,7 +29,8 @@ export interface BondChanges { breaking: BondChange[]; forming: BondChange[] }
  */
 const pairs = (b: { order: number; aromatic?: boolean; delocal?: boolean } | undefined) => (b && !b.aromatic && !b.delocal && Number.isInteger(b.order) ? b.order : null);
 
-export function bondChanges(s: Step): BondChanges {
+/** `brought`: atoms that come in with the step as a new reagent (Plan.brought), whose own bonds it doesn't form. */
+export function bondChanges(s: Step, brought: readonly number[] = []): BondChanges {
   const breaking: BondChange[] = [], forming: BondChange[] = [];
   if (s.kind === 'turn' || s.kind === 'next') return { breaking, forming };
   const carried = new Map<string, string>(s.map.bmap);
@@ -44,7 +45,10 @@ export function bondChanges(s: Step): BondChanges {
     const was = pairs(b), now = pairs(s.B.bonds.get(to) ?? { order: 0 });
     if (was !== null && now !== null && now < was) breaking.push({ id: Number(k), lines: was - now });
   }
+  const came = new Set(brought.map(String));
   for (const [k, b] of s.B.bonds) {
+    // (a reagent's bonds were there before it: they only come on screen with this step)
+    if (came.has(b.b) && came.has(b.e)) continue;
     const from = back.get(k);
     if (from === undefined) { forming.push({ id: Number(k), lines: 0 }); continue; }
     if (kek.has(from)) continue;
@@ -53,6 +57,28 @@ export function bondChanges(s: Step): BondChanges {
   }
   const real = (c: BondChange) => Number.isFinite(c.id);
   return { breaking: breaking.filter(real), forming: forming.filter(real) };
+}
+
+/**
+ * The atoms of the structures a step ends on that nothing in its starting materials became, when
+ * something did become the others: in A → B + C → D on one row, C is as near the first arrow's
+ * products as the second's starting materials, and is the new reagent for the second.
+ */
+export function cameIn(s: Step): number[] {
+  if (s.kind === 'turn' || s.kind === 'next') return [];
+  const made = new Set(s.map.nmap.values());
+  const beside = new Map<string, string[]>([...s.B.nodes.keys()].map((k) => [k, []]));
+  for (const b of s.B.bonds.values()) { beside.get(b.b)?.push(b.e); beside.get(b.e)?.push(b.b); }
+  const seen = new Set<string>(), out: number[] = [];
+  let any = false;
+  for (const from of beside.keys()) {
+    if (seen.has(from)) continue;
+    const one = [from];
+    seen.add(from);
+    for (let i = 0; i < one.length; i++) for (const n of beside.get(one[i])!) if (!seen.has(n)) { seen.add(n); one.push(n); }
+    if (one.some((k) => made.has(k))) any = true; else for (const k of one) out.push(Number(k));
+  }
+  return any ? out : [];
 }
 
 type RGB = [number, number, number];
@@ -174,7 +200,8 @@ export class SchemeClip {
     this.rate = gif ? gifRate(timing.fps) : timing.fps;
     this.frames = timeline(steps.length, timing, this.rate);
     this.drawing = schemeCopy(doc, plan);
-    this.changes = steps.map(bondChanges);
+    // (only where the structures this step ends on go on into another reaction)
+    this.changes = steps.map((s, i) => bondChanges(s, [...(plan.brought?.[i] ?? []), ...(plan.kinds[i + 1] === 'morph' ? cameIn(s) : [])]));
     for (const b of this.drawing.bonds.values()) this.plain.set(b.id, b.color);
     const b = this.drawing.bounds();
     this.box = b ? { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad } : { x1: 0, y1: 0, x2: 1, y2: 1 };

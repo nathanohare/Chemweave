@@ -361,9 +361,10 @@ function headingsByPage(t: DocText, lay: DocLayout): Map<number, PdfHeading[]> {
 /**
  * Every page of a document as shapes and text. `drawing` records a structure or table (its
  * picture's own coordinates and the box it shows); each is scaled into the place it has on
- * its page.
+ * its page. `missed`, when given, is told of pictures left out of a page because the settings that
+ * hide part of them couldn't be worked in.
  */
-export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, style: DocStyle) => Picture | null): PrintPage[] {
+export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, style: DocStyle) => Picture | null, missed?: (n: number) => void): PrintPage[] {
   const width = (ch: string, size: number, family: string, bold: boolean, italic: boolean) =>
     docMeasure(ch, size, family, `${italic ? 'italic ' : ''}${bold ? 'bold' : ''}`);
   // (Times New Roman, Arial and their stand-ins: letter by letter, kerned as laid out)
@@ -445,16 +446,21 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         if (m) drawMath(c, m, o.x, o.y + m.ascent, m.family, m.color);
       } else if (obj?.kind === 'picture' && obj.chart && !obj.rot) {
         // a chart drawn from its data at its size now, as on screen (its saved picture is only made again in its dialog)
+        const from = ctx.items.length;
         paintChartBox(c as unknown as CanvasRenderingContext2D, obj.chart, o.x, o.y, o.w, o.h);
+        // (flipped as on screen: its shapes mirrored in place, as a figure's are)
+        if (turn) ctx.items.push(...turnItems(ctx.items.splice(from), o, turn));
       } else if (obj?.kind === 'picture') {
         // (a picture whose effects hide part of it and can't be worked in now is left out, never printed whole: fxSrcToShare)
         const src = obj.chart && !obj.fx ? chartPictureNow(obj.chart, o.w, o.h, obj.src) : fxSrcToShare(obj);
+        if (!src && obj.src) missed?.(1);
         if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px: obj.px, ...(obj.crop ? { crop: obj.crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
       } else if (obj?.kind === 'drawing') {
         const drawn = drawing(obj.contents, t.drawingStyle);
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
         const fr = obj.frame;
         const pic = drawn && fr ? { ...drawn, box: { x1: fr.x, y1: fr.y, x2: fr.x + fr.w, y2: fr.y + fr.h } } : drawn;
+        if (drawn?.missed) missed?.(drawn.missed);
         if (pic) ctx.items.push(...(turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o)));
       }
       if (look?.frame) {

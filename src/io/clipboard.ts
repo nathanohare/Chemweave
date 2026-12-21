@@ -35,9 +35,9 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
-import { fxDrawingReady } from '../render/fx-ready';
-import { fxPicturesReady, hasFx } from '../render/picture-fx';
-import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare, dropUnreadFx } from '../render/picture';
+import { fxDrawingLoading, fxDrawingReady, unreadFills } from '../render/fx-ready';
+import { hasFx } from '../render/picture-fx';
+import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare, dropUnreadFx, type Picture } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
@@ -726,8 +726,10 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
   // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   if (nativeClipboard) await fxDrawingReady(part);
+  // (in a browser the picture is promised instead, below, and made once those pictures are there)
+  const later = !nativeClipboard && !isEmpty(part) && fxDrawingLoading(part);
   const pic = isEmpty(part) ? null : recordPicture(part);
-  if (!pic) { taken(false, true); return NOTHING_TO_COPY; }
+  if (!pic && !later) { taken(false, true); return NOTHING_TO_COPY; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   // The drawings on the clipboard (Chemweave's formats, Embed Source, ChemDraw's copy) are the editable drawing, so they
@@ -752,7 +754,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const table = soleTable(part);
   const tsv = table ? tableTsv(table) : null;
   lastTableText = tsv;
-  if (nativeClipboard) {
+  if (nativeClipboard && pic) {
     const { canvas, dpi } = pictureCanvas(part, pic);
     const enc = new TextEncoder();
     // (photos and other pictures in the drawing go in the EMF too: an Office paste, and a pasted object's
@@ -804,10 +806,22 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   // A browser's clipboard picture carries no size, so ChemDraw and Office size it from its pixels:
   // at 300 dpi a drawing pasted two to three times too big (and a big crystal structure slowed
   // ChemDraw to a crawl). At 150 dpi it pastes near its own size and stays sharp enough.
-  const { canvas } = pictureCanvas(part, pic, WEB_COPY_DPI);
-  rememberCopiedPicture(canvas);
-  // (on white, as the desktop app's bitmap is: ChemDraw shows a PNG's see-through parts as black)
-  const png = canvasPng(canvas, '#ffffff');
+  const paint = (p: Picture): Promise<Blob> => {
+    const { canvas } = pictureCanvas(part, p, WEB_COPY_DPI);
+    rememberCopiedPicture(canvas);
+    // (on white, as the desktop app's bitmap is: ChemDraw shows a PNG's see-through parts as black)
+    return canvasPng(canvas, '#ffffff');
+  };
+  // (a picture with effects still loading would go out as a gray box or be left out: the clipboard is asked now and waits
+  // for it. A later copy may have been made by then: its own picture is the one to know again)
+  const stamp = copyStamp;
+  const png = pic && !later ? paint(pic) : fxDrawingReady(part).then(() => {
+    const p = recordPicture(part);
+    if (!p) throw new Error(NOTHING_TO_COPY);
+    if (copyStamp !== stamp) return canvasPng(pictureCanvas(part, p, WEB_COPY_DPI).canvas, '#ffffff');
+    return paint(p);
+  });
+  if (later) png.catch(() => { /* said below, when the clipboard gives up on it */ });
   ownWriting++;
   try {
     const formats: Record<string, Blob | Promise<Blob>> = { 'image/png': png };
@@ -901,7 +915,7 @@ export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string 
 }
 
 /** drawingSvg of a drawing already taken out of the document. */
-function partSvg(part: Doc, margin = 2): string | null {
+function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
   if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx) {
@@ -915,6 +929,7 @@ function partSvg(part: Doc, margin = 2): string | null {
     } catch { /* drawn below instead */ }
   }
   const pic = recordPicture(part, margin);
+  if (pic && told) told.missed = pic.missed ?? 0;
   return pic ? pictureSvg(pic) : null;
 }
 
@@ -928,10 +943,16 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
   // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
   // shows them too; only pictures with effects are drawn from a decoded copy, a plain crop is cut from the data itself)
-  const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
-  if (withFx.length) await fxPicturesReady(withFx);
+  await fxDrawingReady(part);
   // (all from the drawing as it was taken out, not as it is after the wait: what was checked is what goes)
-  if (!holdsCroppedPicture(part)) { const svg = partSvg(part, margin); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  if (!holdsCroppedPicture(part)) {
+    // (a shape's picture fill that couldn't be worked in was left out: said too)
+    const told = { missed: 0 };
+    const svg = partSvg(part, margin, told);
+    if (svg) return { svg, cropped: false, missed: told.missed };
+    const unread = unreadFills(part);
+    return unread ? { svg: '', cropped: false, missed: unread } : null;
+  }
   // (one whose effects picture still isn't there, its image not decoded in time or not decodable,
   // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
   const unmade = dropUnreadFx(part);
@@ -958,6 +979,16 @@ export function missedPicturesNote(n: number): string {
 }
 
 /**
+ * What is said of pictures left out of a PDF (`were`: it is saved) or a printout (`are`: it is about to
+ * be printed), part of a sentence: `cropped` ones that couldn't be read or cut, and ones whose `effects`
+ * hide part of them and couldn't be worked in.
+ */
+export function leftOutOfPages(cropped: number, effects: number, tense: 'were' | 'are' = 'were'): string {
+  const n = cropped + effects, what = effects ? 'picture' : 'cropped picture', why = effects ? 'read in time' : 'read or cut';
+  return n === 1 ? `one ${what} could not be ${why} and ${tense === 'are' ? 'is' : 'was'} left out` : `${n} ${what}s could not be ${why} and ${tense} left out`;
+}
+
+/**
  * A Document's picture as an SVG to give away (Copy as SVG): one with effects (cut to a shape, its
  * background removed) drawn as shown, through drawingSvgToShare, never as its original; others as
  * themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
@@ -970,14 +1001,16 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
-  if (/^data:image\/svg\+xml/.test(o.src)) {
+  // (a flipped one goes inside an SVG that flips it, so the copy faces the way the picture on the page does)
+  if (/^data:image\/svg\+xml/.test(o.src) && !o.flipH && !o.flipV) {
     try {
       // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
       return { svg: withoutDrawing(new TextDecoder().decode(fromDataUrl(o.src).bytes)), missed: 0 };
     } catch { /* goes inside an SVG below */ }
   }
+  const flip = o.flipH || o.flipV ? ` transform="translate(${o.flipH ? w : 0} ${o.flipV ? h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
   const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc}"/></svg>`, missed: 0 };
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none"${flip} href="${esc}"/></svg>`, missed: 0 };
 }
 
 /**

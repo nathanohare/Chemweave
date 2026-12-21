@@ -131,20 +131,41 @@ export function symbolFontText(text: string, family: string): string {
  */
 const INVISIBLE = /^[\u00ad\u200b-\u200f\u2060\ufe00-\ufe0f]$/;
 
+/** One stretch of text a standard font can write: `script` when it is drawn small, 1 raised or -1 lowered (SCRIPT). */
+export interface TextPiece { symbol: boolean; codes: number[]; dx: number; script?: 1 | -1 }
+
+/**
+ * How Unicode's superscript and subscript characters (U+2070 to U+209C), which no standard font has, are
+ * drawn: the plain character at this part of the size, raised or lowered by these parts of it, as
+ * Helvetica's own ² sits (it has only ¹, ² and ³).
+ */
+export const SCRIPT = { size: 0.6, up: 0.28, down: 0.14 };
+
+/** How far a piece is raised from the line, and its size, for text of `size`. */
+export const pieceLook = (p: TextPiece, size: number): { size: number; up: number } =>
+  p.script ? { size: size * SCRIPT.size, up: p.script > 0 ? size * SCRIPT.up : -size * SCRIPT.down } : { size, up: 0 };
+
 /** Text cut into pieces that one font can write, with each piece's position along the line. */
-export function textPieces(text: string, widths: number[]): { symbol: boolean; codes: number[]; dx: number }[] {
-  const out: { symbol: boolean; codes: number[]; dx: number }[] = [];
+export function textPieces(text: string, widths: number[]): TextPiece[] {
+  const out: TextPiece[] = [];
   let x = 0;
   [...text].forEach((ch, i) => {
     // a soft hyphen draws nothing (the hyphen at a line break is a glyph of its own)
     if (INVISIBLE.test(ch)) { x += widths[i] ?? 0; return; }
+    let script: TextPiece['script'];
+    if (winAnsi(ch) === null && ch >= '\u2070' && ch <= '\u209c') {
+      // (its plain character: Unicode's own <super> and <sub> mappings)
+      const plain = ch.normalize('NFKC');
+      if (plain !== ch && [...plain].length === 1) { script = ch < '\u2080' ? 1 : -1; ch = plain; }
+    }
     let code = winAnsi(ch), symbol = false;
     if (code === null && SYMBOL[ch] !== undefined) { code = SYMBOL[ch]; symbol = true; }
     // a narrow no-break space and other spaces count as spaces; anything else unknown shows as "?"
     if (code === null) code = /\s/.test(ch) ? 0x20 : 0x3f;
     const last = out[out.length - 1];
-    if (last && last.symbol === symbol) last.codes.push(code);
-    else out.push({ symbol, codes: [code], dx: x });
+    // (small characters one at a time, each where the layout put it: their widths there are another font's)
+    if (last && last.symbol === symbol && !script && !last.script) last.codes.push(code);
+    else out.push({ symbol, codes: [code], dx: x, ...(script ? { script } : {}) });
     x += widths[i] ?? 0;
   });
   return out;
@@ -592,22 +613,25 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
         const exact = (f: EmbeddedFont) => /^(calibri|cambria)$/i.test(it.family.trim()) && /^(carlito|caladea)/i.test(f.font.postScriptName);
         const standIn = (f: EmbeddedFont) => ownFace(f) && fontKind(it.family) === null && !sameName(f) && !exact(f);
         let itemScale: number | undefined;
-        const show = (f: string, dx: number, s: string, scale = 1) => {
+        const show = (f: string, dx: number, s: string, scale = 1, up = 0, size = it.size) => {
           usedFonts.add(f);
           // the text matrix turns the letters the right way up again
-          const m = `${num(cos)} ${num(-sin)} ${num(-sin)} ${num(-cos)} ${num(it.x + dx * cos)} ${num(it.y - dx * sin)}`;
+          const m = `${num(cos)} ${num(-sin)} ${num(-sin)} ${num(-cos)} ${num(it.x + dx * cos - up * sin)} ${num(it.y - dx * sin - up * cos)}`;
           const z = Math.round(scale * 1000) / 10;
           const tzOp = z !== tz ? `${num(z)} Tz ` : '';
           tz = z;
           // (outlined letters: drawn by their outline, PDF's text rendering mode 1)
-          ops.push(`BT ${it.stroke ? `${paint.v} RG ${num(it.stroke)} w 1 j 1 Tr ` : ''}${tzOp}/${f} ${num(it.size)} Tf ${m} Tm ${s} ${s.startsWith('[') ? 'TJ' : 'Tj'} ET`);
+          ops.push(`BT ${it.stroke ? `${paint.v} RG ${num(it.stroke)} w 1 j 1 Tr ` : ''}${tzOp}/${f} ${num(size)} Tf ${m} Tm ${s} ${s.startsWith('[') ? 'TJ' : 'Tj'} ET`);
         };
         for (const piece of keptPieces(text, seenText.widths, own, extra)) {
           if (piece.font) {
             const sc = standIn(piece.font) ? (itemScale ??= faceScaleOf(piece.font, text, seenText.widths, it.size)) : 1;
             show(`F${piece.font.id}`, piece.dx, piece.font.show(piece.text, piece.widths, it.size, sc), sc);
           }
-          else for (const p of textPieces(piece.text, piece.widths)) show(fontRef(p.symbol ? 'Symbol' : standardFont(it.family, it.bold, it.italic)), piece.dx + p.dx, pdfString(p.codes));
+          else for (const p of textPieces(piece.text, piece.widths)) {
+            const look = pieceLook(p, it.size);
+            show(fontRef(p.symbol ? 'Symbol' : standardFont(it.family, it.bold, it.italic)), piece.dx + p.dx, pdfString(p.codes), 1, look.up, look.size);
+          }
         }
         ops.push('Q');
       } else {
@@ -648,9 +672,19 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
     const annots = linkAnnots(o, page, pages, pageIds);
     kids.push(o.put(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${num(page.w)} ${num(page.h)}] /Resources << ${res} >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((n) => `${n} 0 R`).join(' ')}]` : ''} >>`, pageIds[pageNo]));
   }
+  // (a font file that stands in for two families, or is a face's and a fallback too, is written once:
+  // each font keeps its own widths and character map)
+  const written: { data: Uint8Array; id: number }[] = [];
+  const fontFileOf = (data: Uint8Array): number => {
+    const had = written.find((w) => w.data === data || (w.data.length === data.length && w.data.every((b, i) => b === data[i])));
+    if (had) return had.id;
+    const id = o.stream(`/Length1 ${data.length}`, data);
+    written.push({ data, id });
+    return id;
+  };
   for (const e of kept) {
     if (!e.used.size) { o.put('null', e.id); continue; }
-    const fontFile = o.stream(`/Length1 ${e.font.data.length}`, e.font.data);
+    const fontFile = fontFileOf(e.font.data);
     const descriptor = o.reserve(), cidFont = o.reserve(), toUnicode = o.reserve();
     const parts = e.objects({ fontFile, cidFont, descriptor, toUnicode });
     o.put(parts.descriptor, descriptor);

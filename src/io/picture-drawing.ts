@@ -230,10 +230,38 @@ export function drawingInPdf(pdf: Uint8Array): string | null {
   }
 }
 
+/**
+ * Whether a PDF's bytes could name an attached file: a name EmbeddedFile or EmbeddedFiles, a file
+ * specification's EF, or an ObjStm (objects packed in a stream, whose names can't be seen here), or
+ * such a name with some of its letters written as #xx (ISO 32000-1, 7.3.5). Only the bytes after
+ * each "/" are looked at, so a file of hundreds of megabytes takes a moment.
+ */
+export function mayHoldAttachment(pdf: Uint8Array): boolean {
+  const names = ['EmbeddedFile', 'EF', 'ObjStm'].map((n) => [...n].map((c) => c.charCodeAt(0)));
+  // (what may follow a whole name: white space or a delimiter)
+  const ends = (c: number | undefined) => c === undefined || c <= 0x20 || c === 0x3c || c === 0x28 || c === 0x5b || c === 0x2f || c === 0x25 || c === 0x3e;
+  const hex = (c: number) => (c >= 0x30 && c <= 0x39 ? c - 0x30 : (c | 0x20) >= 0x61 && (c | 0x20) <= 0x66 ? (c | 0x20) - 0x57 : -1);
+  for (let i = pdf.indexOf(0x2f); i >= 0; i = pdf.indexOf(0x2f, i + 1)) {
+    for (const name of names) {
+      let at = i + 1, k = 0;
+      for (; k < name.length; k++) {
+        let c = pdf[at++];
+        if (c === 0x23 && hex(pdf[at]) >= 0 && hex(pdf[at + 1]) >= 0) { c = hex(pdf[at]) * 16 + hex(pdf[at + 1]); at += 2; }
+        if (c !== name[k]) break;
+      }
+      // (EmbeddedFiles too, the name tree)
+      if (k === name.length && (name.length === 12 || ends(pdf[at]))) return true;
+    }
+  }
+  return false;
+}
+
 function pdfDrawing(pdf: Uint8Array): string | null {
   if (!isPdf(pdf)) return null;
   // (a PDF over 256 MB is a scan or a book, not a drawing exported from here)
   if (pdf.length > 256 * 1024 * 1024) return null;
+  // (a large scan or article, dropped or opened as a picture, holds no drawing: told from its bytes, before all of it is made text)
+  if (!mayHoldAttachment(pdf)) return null;
   // (Latin-1, one character for each byte, so places in the text are places in the file)
   const text = new TextDecoder('latin1').decode(pdf);
   if (/\/Encrypt\b/.test(text.slice(Math.max(0, text.length - 4096)))) return null;

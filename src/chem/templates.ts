@@ -15,6 +15,7 @@ import { elementNumber, implicitHydrogens, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { circleRing, takesBonds } from './aromatic';
 import { bondHapto } from './hapto';
+import { atomLabelGraph } from './labels';
 
 /**
  * x, y, element, then charge and a text label (such as CH2OH) when there is one, then the atom's
@@ -28,6 +29,19 @@ export type TemplateAtom = [number, number, string, number?, string?, TemplateAt
  */
 export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo; grp?: string }
 const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
+/**
+ * Whether a kept group is a structure Chemweave reads (a hand-edited settings file may hold any text there):
+ * one that isn't would hide what the label itself stands for, so the label is read as typed instead.
+ */
+function groupReads(grp: unknown): grp is string {
+  // (SMILES written with its own symbols only, OpenSMILES 3.1 to 3.4: the reader passes over any other letter)
+  if (typeof grp !== 'string' || !/^(?:Cl|Br|[BCNOPSFIbcnops*]|\[[^[\]]+\]|[-=#$:.()/\\]|\d|%\d\d)+$/.test(grp)) return false;
+  try { return !!atomLabelGraph({ group: grp }); } catch { return false; }
+}
+/** The group a template atom's contracted label stands for (its SMILES), when it is one Chemweave reads. */
+export function templateGroupOf(more: TemplateAtomMore | undefined): string | undefined {
+  return moreOf(more).group;
+}
 /** A template atom's extras as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
 function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo; group?: string } {
   if (!m || typeof m !== 'object') return {};
@@ -37,7 +51,7 @@ function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad
     ...(Number.isInteger(iso) && iso! > 0 ? { isotope: iso } : {}), ...(RADICALS.includes(rad as never) ? { radical: rad } : {}),
     ...(hd === 'dot' || hd === 'dash' ? { hDot: hd } : {}),
     ...(esOk ? { enhStereo: es!.type === 'abs' ? { type: 'abs' as const } : { type: es!.type, ...(es!.group !== undefined ? { group: es!.group } : {}) } } : {}),
-    ...(typeof grp === 'string' && grp.trim() ? { group: grp } : {}),
+    ...(groupReads(grp) ? { group: grp } : {}),
   };
 }
 /** A template atom's enhanced stereo, when it is one Chemweave reads (a hand-edited settings file's other values are not). */

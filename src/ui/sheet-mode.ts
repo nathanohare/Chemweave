@@ -34,6 +34,7 @@ import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, shownStructure, structurePrint } from '../sheet/structure-doc';
 import { StructurePictures } from './structure-pictures';
+import { canvasPngUrl } from '../render/canvas-url';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
 import { ask } from './ask';
@@ -2501,10 +2502,11 @@ export class SheetMode {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
       if (!st) return null;
       const b = this.pictures.box(st), bmp = this.pictures.bitmap(st, 4, true);
-      if (!bmp) return null;
+      const url = bmp && canvasPngUrl(bmp);
+      if (!url) return null;
       // printed pages: shrunk to fit the cell, as the grid shows it (points to pixels: 4/3)
       const k = fit ? Math.min(1, (fit.w - 4) / (b.w * 4 / 3), (fit.h - 4) / (b.h * 4 / 3)) : 1;
-      return `<img src="${bmp.toDataURL('image/png')}" style="width:${b.w * k}pt;height:${b.h * k}pt" alt="">`;
+      return `<img src="${url}" style="width:${b.w * k}pt;height:${b.h * k}pt" alt="">`;
     };
     // what the cell shows (its table's look and its conditional formatting too), not only what it was given
     const st = s.shownStyleAt(r, c);

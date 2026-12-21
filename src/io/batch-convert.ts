@@ -18,6 +18,7 @@ import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSen
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
+import { decodedPictures, unreadFills } from '../render/fx-ready';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -233,7 +234,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
   const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   // (pictures with effects still loading would go into a picture plain)
-  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
+  if (format === 'svg' || format === 'png') await fxPicturesReady(decodedPictures(d, true));
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
@@ -251,11 +252,13 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
       // would be the whole original: left out, from a copy, and said with the ones that couldn't be read)
       const shown = unreadFxPictures(d).length ? snapshotOf(d) : d;
       const unmade = shown === d ? 0 : dropUnreadFx(shown);
-      const p = recordPicture(shown, 4); if (!p) { if (unmade) missed?.(unmade); return null; }
+      const p = recordPicture(shown, 4); if (!p) { const n = unmade + unreadFills(shown); if (n) missed?.(n); return null; }
       const inside = keep ? own() : null;
       // (cropped pictures cut down to the part shown)
-      const { svg, missed: n } = await pictureSvgToShare(p);
+      const { svg, missed: n, empty } = await pictureSvgToShare(p);
       if (n + unmade) missed?.(n + unmade);
+      // (every picture in it left out: a blank file would be counted as converted)
+      if (empty) return null;
       return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);

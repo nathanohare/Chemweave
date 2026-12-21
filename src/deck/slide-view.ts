@@ -312,8 +312,9 @@ let layerDoc: ((doc: Doc) => Doc) | null = null;
  * with the same widths as the pictures for PowerPoint (pictureMeasure). `layers`, when given, is
  * the drawing to record for each drawing behind the slide (the master's and layout's things and a
  * template's artwork), such as a copy without some pictures for an SVG to give away.
+ * `missed`, when given, is told of pictures left out because the settings that hide part of them couldn't be worked in.
  */
-export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc): Item[] {
+export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc, missed?: (n: number) => void): Item[] {
   const ctx = new VectorContext(pictureCharWidth);
   const r = new Renderer(noCanvas, noCanvas);
   r.showWarnings = false;
@@ -329,6 +330,7 @@ export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc):
   } finally {
     layerDoc = was;
   }
+  if (ctx.missed) missed?.(ctx.missed);
   return ctx.items;
 }
 

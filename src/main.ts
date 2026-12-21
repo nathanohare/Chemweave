@@ -116,7 +116,7 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, leftOutOfPages, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
@@ -160,6 +160,8 @@ import { CanvasKeys } from './ui/canvas-keys';
 import { addKeyframe, insertKeyframe, keyframeAround, keyRect, keysBounds, moveKeyframe, removeKeyframe, unionRect, ZOOM_IN_MAX, TEXTURES, PARALLAX_MAX, type CanvasLook, type CanvasShow, type Texture } from './deck/canvas';
 import { mix } from './render/fills';
 import { splitCanvas, type SplitSlide } from './deck/canvas-export';
+import { deckPictures, shapePictures } from './deck/deck-pictures';
+import { canvasPngUrl } from './render/canvas-url';
 import { DesignLibrary, GEO_DRAG_TYPE, pickDesignSize, sizeLabel, setShapeInk } from './ui/design-panel';
 import { ShapeMenu } from './ui/shape-menu';
 import { whenIconsLoaded } from './design/icons';
@@ -10722,30 +10724,12 @@ interface PdfWatch { hide(): void; show(): void; progress(done: number, total: n
 
 /** The pictures in a tab that may carry effects (its slides, master and layouts, a document's pictures and figures, or the drawing). */
 function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
-  const out: FxPicture[] = [];
-  // (a shape filled with a picture too: its picture is cut to the shape once loaded)
-  const add = (shapes: Iterable<Shape> | undefined) => { for (const s of shapes ?? []) { if (s.kind === 'picture') out.push(s); else if (s.picFill?.src) out.push({ src: s.picFill.src }); } };
   if (tab.document && tab.mode === 'document') {
-    for (const o of Object.values(tab.document.t.objects)) {
-      if (o?.kind === 'picture') out.push(o);
-      else if (o?.kind === 'drawing') add(o.contents.shapes);
-    }
-  } else if (tab.deck) {
-    const deck = tab.deck;
-    // (with the slides', master's and title slides' background pictures and the master's logo, which
-    // are drawn too: coordinators #866)
-    const bg = (b: { kind: string; src?: string } | undefined) => { if (b?.kind === 'picture' && b.src) out.push({ src: b.src }); };
-    for (const i of slides ?? deck.slides.map((_s, k) => k)) { add(deck.docOf(i).shapes.values()); bg(deck.slides[i]?.background); }
-    add(deck.master.items?.shapes);
-    for (const l of deck.master.layouts ?? []) add(l.items?.shapes);
-    bg(deck.master.fill);
-    // (pictures in a PowerPoint template's own artwork)
-    add(deck.master.art?.master?.contents?.shapes);
-    for (const l of Object.values(deck.master.art?.layouts ?? {})) add(l?.contents?.shapes);
-    bg(deck.master.titleSlide?.fill);
-    if (deck.master.logo?.src) out.push({ src: deck.master.logo.src });
-  } else add(ws.docOf(tab).shapes.values());
-  return out;
+    return Object.values(tab.document.t.objects).flatMap((o): FxPicture[] => (o?.kind === 'picture' ? [o] : o?.kind === 'drawing' ? shapePictures(o.contents.shapes) : []));
+  }
+  const deck = tab.deck;
+  if (deck) return deckPictures(deck, slides ?? deck.slides.map((_s, k) => k));
+  return shapePictures(ws.docOf(tab).shapes.values());
 }
 
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
@@ -10764,19 +10748,22 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   let attach: PdfAttachment[] | null = null;
   // (hidden slides left out, to say so)
   let left = 0;
+  // (pictures left out because the settings that hide part of them couldn't be worked in, to say so too)
+  let unmade = 0;
+  const unread = (n: number) => { unmade += n; };
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     // the pages as laid out on screen, figures as shapes and text so they stay sharp
     // (a figure laid out while its picture loaded, the picture there now: laid out again first, not at its placeholder size)
     if (figures.takeLoadingSeen()) docMode?.fontsChanged();
-    pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
+    pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic, unread);
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
     const which = currentSlide ? [deck.index] : tab.mode === 'design' ? deck.slides.map((_s, i) => i) : shownSlides(deck.slides);
     left = deck.slides.length - which.length;
     pages = which.flatMap((i) => slidePages(deck, i).map((p) => ({
       w: deck.size.w, h: deck.size.h,
-      items: recordSlide(p.page, p.doc),
+      items: recordSlide(p.page, p.doc, undefined, unread),
     })));
     if (!pages.length) { flash('Every slide is hidden, so there is nothing to put in a PDF. Right-click a slide ▸ Hide Slide to show it again.'); return; }
   } else {
@@ -10786,6 +10773,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     const taken = takeForExport(doc, { keep: keepDrawingInPictures, cdxmlName: withExtension(name, 'cdxml'), margin: 18, measure: measureText });
     const pic = taken.pic;
     if (!pic) { flash('There is nothing to put in a PDF yet.'); return; }
+    unmade = pic.missed ?? 0;
     const b = pic.box;
     pages = [{ w: b.x2 - b.x1, h: b.y2 - b.y1, items: pic.items, origin: { x: b.x1, y: b.y1 } }];
     if (taken.inside !== null) attach = [{ name: PDF_FILE_NAME, mime: 'application/xml', description: 'The drawing, for opening again in Chemweave', data: new TextEncoder().encode(taken.inside) }];
@@ -10808,7 +10796,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out` : ''}`, missed ? 8000 : undefined);
+  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed + unmade ? `; ${leftOutOfPages(missed, unmade)}` : ''}`, missed + unmade ? 8000 : undefined);
 }
 
 // ---------------------------------------------------------------- printing
@@ -10818,7 +10806,7 @@ const pageSvgOf = (p: PdfPage) => {
   return itemsToSvg(p.items, { x1: x, y1: y, x2: x + p.w, y2: y + p.h });
 };
 
-const missedNote = (missed: number) => (missed ? `${missed === 1 ? 'one cropped picture could not be read or cut and is' : `${missed} cropped pictures could not be read or cut and are`} left out` : '');
+const missedNote = (missed: number, effects = 0) => (missed + effects ? leftOutOfPages(missed, effects, 'are') : '');
 
 /**
  * File > Print (Ctrl+P) and Print Preview: the Print screen for the tab in front, its choices down
@@ -10922,12 +10910,13 @@ function printSource(tab: Tab): PrintSource | null {
         // they'd be with every change accepted (Print Markup off)
         const review: ReviewView = o.markup ? { ...docFile.review, mode: 'all' } : { mode: 'none' };
         const only = o.which === 'selection' ? picked : null;
-        const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic);
+        let unmade = 0;
+        const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
         if (!pages.length) return { error: 'There is nothing in this document to print.' };
         const missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
         let current = 0;
         try { current = docMode?.view.currentPage() ?? 0; } catch { /* the first page */ }
-        return { pages: pages.map((p) => ({ html: pageSvgOf(p), w: p.w, h: p.h })), current, note: missedNote(missed) };
+        return { pages: pages.map((p) => ({ html: pageSvgOf(p), w: p.w, h: p.h })), current, note: missedNote(missed, unmade) };
       },
     };
   }
@@ -10938,8 +10927,9 @@ function printSource(tab: Tab): PrintSource | null {
     const pagesOf = (i: number) => { let p = split.get(i); if (!p) { p = slidePages(deck, i); split.set(i, p); } return p; };
     // (each slide's picture, its keyframe k: those of a printout cut together, each picture read once)
     const slides = async (list: [number, number][]) => {
-      const got = await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc); }));
-      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h })), missed: got.missed };
+      let unmade = 0;
+      const got = await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc, undefined, (n) => { unmade += n; }); }));
+      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h })), missed: got.missed, unmade };
     };
     const W = deck.size.w, H = deck.size.h;
     if (tab.mode === 'design') {
@@ -10948,7 +10938,7 @@ function printSource(tab: Tab): PrintSource | null {
         makeKey: () => '',
         make: async () => {
           const got = await slides(deck.slides.map((_s, i): [number, number] => [i, 0]));
-          return { pages: got.svgs.map((html) => ({ html, w: W, h: H })), current: deck.index, note: missedNote(got.missed) };
+          return { pages: got.svgs.map((html) => ({ html, w: W, h: H })), current: deck.index, note: missedNote(got.missed, got.unmade) };
         },
       };
     }
@@ -10981,7 +10971,7 @@ function printSource(tab: Tab): PrintSource | null {
             // a slide's comments after its last keyframe
             if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: W, h: H });
           });
-          return { pages, note: missedNote(got.missed) };
+          return { pages, note: missedNote(got.missed, got.unmade) };
         }
         // the outline and handouts are laid out on the paper chosen (the usual paper here when none is)
         const paper = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
@@ -10999,7 +10989,7 @@ function printSource(tab: Tab): PrintSource | null {
             pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + 1, measure, placeSvg), w: size.w, h: size.h });
             if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: size.w, h: size.h });
           });
-          return { pages, note: missedNote(got.missed) };
+          return { pages, note: missedNote(got.missed, got.unmade) };
         }
         const setup: HandoutSetup = o.slideLayout === 'master' ? { ...(m.handout ?? defaultHandout()) } : { ...(m.handout ?? defaultHandout()), perPage: Number(o.slideLayout) as HandoutSetup['perPage'] };
         setup.frame = o.frame;
@@ -11008,7 +10998,7 @@ function printSource(tab: Tab): PrintSource | null {
         for (let first = 0, page = 1; first < firsts.length; first += setup.perPage, page++) {
           pages.push({ html: handoutPageSvg(m, deck.size, setup, firsts.slice(first, first + setup.perPage), page, placeSvg, paper), w: L.page.w, h: L.page.h });
         }
-        return { pages, note: missedNote(got.missed) };
+        return { pages, note: missedNote(got.missed, got.unmade) };
       },
     };
   }
@@ -11039,10 +11029,10 @@ function printSource(tab: Tab): PrintSource | null {
         // the page in the middle of the window (Print Current Page)
         const v = renderer.visibleRect(0), at = pageKey(Math.floor((v.x1 + v.x2) / 2 / pg.w), Math.floor((v.y1 + v.y2) / 2 / pg.h));
         const current = Math.max(0, list.findIndex(({ c, r }) => pageKey(c, r) === at));
-        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }), w: pg.w, h: pg.h })), setupPaper, note: missedNote(missed) };
+        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }), w: pg.w, h: pg.h })), setupPaper, note: missedNote(missed, pic.missed) };
       }
       const b = pic.box;
-      return { pages: [{ html: itemsToSvg(items, b), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed) };
+      return { pages: [{ html: itemsToSvg(items, b), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed, pic.missed) };
     },
   };
 }
@@ -11098,6 +11088,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   let png: (k: number) => HTMLCanvasElement;
   let snap: Doc | null = null;
   let unmade = 0;
+  const vector = type === SVG || type === EMF || type === EPS;
   if (deck) {
     const i = deck.index;
     // a canvas slide: the keyframe picked, as a slide of its own
@@ -11108,12 +11099,12 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
     const slide = snapshotOf(at.doc);
-    // (as for a drawing below: a picture whose effects picture isn't there is left out of an SVG,
+    // (as for a drawing below: a picture whose effects picture isn't there is left out of an SVG, EMF or EPS,
     // and said, not written whole; the copy is the export's alone)
-    unmade = type === SVG ? dropUnreadFx(slide) : 0;
+    unmade = vector ? dropUnreadFx(slide) : 0;
     // (and the same for the master's, layout's and template artwork's pictures drawn behind it)
-    const layers = type === SVG ? (d: Doc) => { const copy = snapshotOf(d); unmade += dropUnreadFx(copy); return copy; } : undefined;
-    items = () => ({ items: recordSlide(page, slide, layers).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
+    const layers = vector ? (d: Doc) => { const copy = snapshotOf(d); unmade += dropUnreadFx(copy); return copy; } : undefined;
+    items = () => ({ items: recordSlide(page, slide, layers, (n) => { unmade += n; }).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
     png = (k) => {
       const c = document.createElement('canvas');
       paintSlide(c, w, h, k, page, slide);
@@ -11125,12 +11116,14 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     snap = taken.snap;
     inside = taken.inside;
     note = taken.note;
-    // (an SVG is a file given to someone: a picture cut to a shape or with its background removed
+    // (an SVG, EMF or EPS is a file given to someone: a picture cut to a shape or with its background removed
     // whose effects picture isn't there would be in it whole, so it is left out, and said; the
-    // copy is the SVG's alone)
-    unmade = type === SVG ? dropUnreadFx(snap) : 0;
+    // copy is the file's alone)
+    unmade = vector ? dropUnreadFx(snap) : 0;
     const pic = unmade ? recordPicture(snap, 4) : taken.pic;
     if (!pic) { flash(unmade ? 'Not exported: the picture could not be read. Try again once it shows.' : 'There is nothing to export yet.', unmade ? 8000 : undefined); return; }
+    // (a shape's picture fill that isn't there is left out as it is recorded)
+    if (vector) unmade += pic.missed ?? 0;
     const b = pic.box;
     w = b.x2 - b.x1; h = b.y2 - b.y1;
     const back = clear ? [] : [{ kind: 'path' as const, segs: [{ k: 'M' as const, x: b.x1, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y2 }, { k: 'L' as const, x: b.x1, y: b.y2 }, { k: 'Z' as const }], fill: '#ffffff' }];
@@ -11141,7 +11134,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       return pictureCanvas(snap!, pic, k * 72, undefined, { maxSide: EXPORT_MAX_SIDE, maxPixels: EXPORT_MAX_PIXELS, ...(clear ? {} : { background: '#ffffff' }) }).canvas;
     };
   }
-  const recorded = type === SVG || type === EMF || type === EPS ? items() : null;
+  const recorded = vector ? items() : null;
   const target = await saveFileDialog(withExtension(name, type.extension), type).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   try {
@@ -11160,14 +11153,16 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       let missed = 0;
       const emf = await itemsToEmfWithPictures(p.items, p.box, async (src) => { const px = await imagePixels(src).catch(() => null); if (!px) missed++; return px; });
       await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
-      if (missed) note += ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
+      const left = missed + unmade;
+      if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
     }
     else if (type === EPS) {
       // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
       const p = recorded!;
       const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
       await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
-      if (cut.missed) note += ` without ${cut.missed === 1 ? 'one cropped picture' : `${cut.missed} cropped pictures`} that could not be read`;
+      const left = cut.missed + unmade, what = unmade ? 'picture' : 'cropped picture';
+      if (left) note += ` without ${left === 1 ? `one ${what}` : `${left} ${what}s`} that could not be read`;
     }
     else {
       const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
@@ -13090,8 +13085,8 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
 
 /** The project as a .chemsi, packed from memory (what Save writes, and the recovery copy). */
 async function packWeb(st: SiWebState): Promise<Uint8Array> {
-  const [{ packMemory }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
-  return packMemory(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
+  const [{ packMemoryInTurns }, { packSkips }] = await Promise.all([import('./si/unpack-memory'), import('./si/packed')]);
+  return packMemoryInTurns(st.folder, packSkips((await st.counter.entries('')).map((e) => e.name)));
 }
 
 // A recovery copy of each web SI project with unsaved changes, in the browser's storage: a few
@@ -16574,7 +16569,7 @@ const feedback = new FeedbackDialog({
       g.fillStyle = '#fff';
       g.fillRect(0, 0, out.width, out.height);
       g.drawImage(c, 0, 0);
-      return out.toDataURL('image/png');
+      return canvasPngUrl(out);
     } catch {
       return null;
     }

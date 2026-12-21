@@ -11,7 +11,7 @@
 // same ring count as one: an atom's double bonds are counted, not where they go.
 
 import type { Doc } from '../model';
-import { type Template, type Placement, templatePoints, rematch, placedHDot, templateEnhStereo } from './templates';
+import { type Template, type Placement, templatePoints, rematch, placedHDot, templateEnhStereo, templateGroupOf } from './templates';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { elementNumber } from './elements';
 
@@ -117,14 +117,14 @@ export function drawnSignature(t: Template, pl: Placement): string {
   return `${atoms}|${bonds}`;
 }
 
+/** A saved template atom's contracted-label group as placing reads it, '' when it has none Chemweave reads (a hand-edited settings file). */
+const grpOf = (more: Parameters<typeof templateGroupOf>[0]): string => templateGroupOf(more) ?? '';
+
 /**
  * The molecule the drawing would hold round the template once it is put down this way (the
  * structures it touches, and the template), as a hash; null when that can't be told cheaply.
  * '' when the template would add nothing.
  */
-/** A saved template atom's contracted-label group as text, '' when it is missing or not a string (a hand-edited settings file; placing reads it the same way, moreOf). */
-const grpOf = (more: { grp?: unknown } | undefined): string => (typeof more?.grp === 'string' ? more.grp : '');
-
 export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (atomId: number) => boolean): string | null {
   const land = landing(doc, t, c, ok);
   const ids: (number | string)[] = land.map((id, i) => id ?? `n${i}`);
