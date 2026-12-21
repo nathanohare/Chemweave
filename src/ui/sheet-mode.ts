@@ -376,7 +376,16 @@ export class SheetMode {
 
   /** A cell or formula bar value still being typed goes into the cell (before a save, or closing). */
   commitTyping(): void {
-    if (this.tab?.book) this.view.commitEdit();
+    if (!this.tab?.book) return;
+    this.finishBoxes();
+    this.view.commitEdit();
+  }
+
+  /** The boxes typed in over the grid put their text in: a shape's or text box's, a note's or comment's, a sheet tab's name. */
+  private finishBoxes(): void {
+    this.objects.commitTyping();
+    this.notes.commitTyping();
+    this.view.finishRename();
   }
 
   /** Whether typing is still held out of its cell by a data validation alert. */
@@ -388,6 +397,7 @@ export class SheetMode {
   leave(): void {
     const t = this.tab;
     if (!t?.book) return;
+    this.finishBoxes();
     this.view.commitEdit();
     t.sheetState = this.view.state();
     t.book.onChange = () => {};
@@ -422,6 +432,8 @@ export class SheetMode {
     bar.addEventListener('select', syncBarSel);
     bar.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      // (Enter and Escape meant for an input method's word are its own)
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter' && e.altKey) {
         e.preventDefault();
         const p = bar.selectionStart ?? bar.value.length;

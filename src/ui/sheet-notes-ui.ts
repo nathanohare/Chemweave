@@ -111,6 +111,12 @@ export class SheetNotes {
     el.style.top = `${Math.round(y)}px`;
   }
 
+  /** What is still being typed in a note or comment goes into it (before a save, or leaving the tab). */
+  commitTyping(): void {
+    // (either box takes its text on "change", as from the file keys)
+    this.card?.el.querySelector<HTMLElement>('.sh-note-input, .cmt-input')?.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
   /** Close the card (a note being written with nothing in it goes). */
   close(keepDraft = false): void {
     clearTimeout(this.hideTimer);
@@ -174,6 +180,8 @@ export class SheetNotes {
     // in a note, Enter starts a new line (as in Excel); Escape or a click elsewhere finishes
     ta.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      // (Escape meant for an input method's word is its own)
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') { e.preventDefault(); finish(true); return; }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
@@ -181,6 +189,7 @@ export class SheetNotes {
       else if (k === '=' || k === '+') { e.preventDefault(); ri.togglePos(e.shiftKey || k === '+' ? 'sup' : 'sub'); }
     });
     ta.addEventListener('blur', () => finish(true));
+    ta.addEventListener('change', () => finish(true));
     for (const ev of ['keyup', 'keypress', 'paste', 'copy', 'cut'] as const) ta.addEventListener(ev, (e) => e.stopPropagation());
     card.append(ta);
     queueMicrotask(() => { ri.focus(); ri.setSelectionRange(ri.value.length, ri.value.length); });

@@ -388,6 +388,7 @@ export class SheetView {
   /** Show a workbook (a sheet tab came to the front), with its selection and scroll if kept. */
   show(wb: Workbook | null, state?: ViewState | null): void {
     this.cancelEdit();
+    this.finishRename();
     this.chartSel = null;
     this.objSel = null;
     this.chartCache.clear();
@@ -491,7 +492,8 @@ export class SheetView {
   /** After the workbook changed (an edit, undo or redo): lay out and draw again. */
   refresh(): void {
     this.metricsKey = '';
-    this.renderTabs();
+    // (a tab being renamed keeps its box, however often answers arrive meanwhile: the tabs are drawn when it is done)
+    if (!this.renaming) this.renderTabs();
     this.render();
   }
 
@@ -2539,7 +2541,16 @@ export class SheetView {
 
   // ---------------------------------------------------------------- sheet tabs
 
+  /** Finishes renaming a sheet's tab, while its name is being typed (and draws the tabs again). */
+  private renaming: ((keep: boolean) => void) | null = null;
+
+  /** A sheet tab's name still being typed is taken. */
+  finishRename(): void {
+    this.renaming?.(true);
+  }
+
   renderTabs(): void {
+    this.finishRename();
     const wb = this.wb;
     if (!wb) { this.tabsEl.replaceChildren(); return; }
     const items = wb.sheets.map((s, i) => {
@@ -2597,6 +2608,7 @@ export class SheetView {
   renameSheet(i: number): void {
     const wb = this.wb;
     if (!wb) return;
+    this.finishRename();
     const btn = this.tabListEl.children[i] as HTMLElement | undefined;
     if (!btn) return;
     const s = wb.sheets[i];
@@ -2611,8 +2623,9 @@ export class SheetView {
     const finish = (keep: boolean) => {
       if (done) return;
       done = true;
+      this.renaming = null;
       const name = box.value.trim().replace(/[\\/?*[\]:]/g, '').slice(0, 31);
-      if (keep && name && name !== s.name) {
+      if (keep && name && name !== s.name && wb.sheets.includes(s)) {
         const problem = sheetNameProblem(name, wb.sheets.filter((x) => x !== s).map((x) => x.name));
         if (problem) this.host.flash(problem);
         else wb.edit('Rename Sheet', () => s.rename(name), this.place());
@@ -2620,8 +2633,10 @@ export class SheetView {
       this.renderTabs();
       this.focus();
     };
+    this.renaming = finish;
     box.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') finish(true);
       else if (e.key === 'Escape') finish(false);
     });
@@ -3202,6 +3217,8 @@ export class SheetView {
 
   private onInputKey(e: KeyboardEvent): void {
     e.stopPropagation();
+    // (Enter, Escape and the arrows meant for an input method's word are its own)
+    if (e.isComposing || e.keyCode === 229) return;
     const ed = this.editing;
     if (!ed) return;
     const k = e.key;
