@@ -190,7 +190,14 @@ The web version keeps a recent list too in Chrome and Edge, which let a page ope
 
 ## Printing
 
-**File ▸ Print…** (Ctrl+P) asks a question or two, then opens your system's Print window, where you pick the printer and copies, or save a PDF. In the Windows app the printer, copies and pages are selected in Chemweave's own Print window instead, so pages print at their own size and the right way around (pick **Microsoft Print to PDF** to save a PDF).
+**File ▸ Print…** (Ctrl+P) opens the Print screen: the settings are on the left, and the pages on the right are shown exactly as they will print.
+
+- **Pages** prints all of them, the current one, odd or even ones, or the ones you type (**Custom Print**: `1-3, 5, 8-`).
+- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white).
+- **Picture Quality** is the most dots per inch pictures print at: 300, 600 or 1200. Drawings, text and lines always print sharp.
+- **Paper**, **Orientation**, **Margins**, **Scaling** and **Pages per Sheet** set how the pages go on the paper. Check **Show Margins** and drag a line to change a margin.
+
+The choices are remembered for each mode. In the Windows app you also pick the printer, copies, collation and one or two sides here (**Microsoft Print to PDF** saves a PDF). On a Mac, on Linux and in the web version, **Print…** opens the system's Print window for those; keep its scale at 100% and its paper the same.
 
 | Tab | Choices |
 |---|---|

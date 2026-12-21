@@ -10,6 +10,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { pageSizeCss } from '../print-layout';
 import { ask } from './ask';
 import { showError } from '../io/files';
+import type { PrintDevice } from './print-screen';
 
 let root: HTMLDivElement | null = null;
 let pageRule: HTMLStyleElement | null = null;
@@ -25,7 +26,7 @@ function clear(): void {
  * Print pages of one size (w × h points), each an SVG or HTML laid out at that size. Fonts and
  * pictures are those of the window, so text prints as on screen.
  */
-export function printPages(what: { pages: string[]; w: number; h: number }): void {
+export function printPages(what: { pages: string[]; w: number; h: number }, device?: PrintDevice): void {
   clear();
   root = document.createElement('div');
   root.id = 'print-root';
@@ -45,7 +46,8 @@ export function printPages(what: { pages: string[]; w: number; h: number }): voi
   // let pictures load before the dialog takes its copy
   const pics = [...root.querySelectorAll('img')].filter((i) => !i.complete).map((i) => new Promise((r) => { i.onload = i.onerror = r; }));
   void Promise.all(pics).then(() => {
-    if (onWindows()) void printHere(what);
+    if (onWindows() && device?.printer) void printTo(what, device);
+    else if (onWindows() && !device) void printHere(what);
     else systemPrint();
   });
 }
@@ -80,7 +82,7 @@ async function printHere(what: { pages: string[]; w: number; h: number }): Promi
   if (wrong !== undefined) { clear(); await showError(`Pages ${wrong} can't be printed: give page numbers from 1 to ${n}, each range with its first page before its last.`); return; }
   const copies = Math.max(1, Math.min(999, Math.round(Number(v.copies) || 1)));
   try {
-    await invoke('print_page', { printer: v.printer, w: what.w, h: what.h, copies, pages });
+    await invoke('print_page', { printer: v.printer, w: what.w, h: what.h, copies, pages, collate: true, duplex: 'default', color: 'default' });
     clear();
   } catch (e) {
     // a WebView2 too old for its print settings: the system's Print window instead
@@ -91,3 +93,21 @@ async function printHere(what: { pages: string[]; w: number; h: number }): Promi
 }
 
 const inches = (pt: number) => String(+(pt / 72).toFixed(2));
+
+/**
+ * The Windows app, from the Print screen: the printer, copies, collation, sides and color chosen
+ * there (the pages already picked, laid out and colored), printed at the pages' own size.
+ */
+async function printTo(what: { pages: string[]; w: number; h: number }, d: PrintDevice): Promise<void> {
+  const printer = d.printer!;
+  lastPrinter = printer;
+  try {
+    await invoke('print_page', { printer, w: what.w, h: what.h, copies: d.copies, pages: '', collate: d.collate, duplex: d.duplex, color: d.color });
+    clear();
+  } catch (e) {
+    // a WebView2 too old for its print settings: the system's Print window instead
+    if (String(e).startsWith('unsupported')) { systemPrint(); return; }
+    clear();
+    await showError(`Could not print to ${printer}: ${String(e)}`);
+  }
+}

@@ -1,0 +1,636 @@
+// File > Print (Ctrl+P) and Print Preview: one screen over the whole window, as Word's and Excel's
+// Print page, with the choices down the left and the pages as they will print on the right. The
+// preview is made by the same steps as the printout (the mode's pages, the pages picked, laid out
+// on the paper, the colors and the pictures), so what it shows is what prints.
+
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { addInfo } from './info-tip';
+import { PAPERS } from '../print-layout';
+import { cleanOptions, layOutSheets, pickPages, sheetLayout, type LogicalPage, type PrintMode, type PrintOptions, type SheetLayout } from '../print-job';
+import { recolorMarkup } from '../print-color';
+import { picturesForPrint } from './print-pictures';
+import type { PageSetup, PaperName } from '../sheet/page-setup';
+import { SHEET_PAPERS } from '../sheet/page-setup';
+
+/** The pages a mode makes for the choices (at their own size), and what goes with them. */
+export interface PrintJob {
+  pages: LogicalPage[];
+  /** The page the screen opens on (the one with the caret, the current slide). */
+  current?: number;
+  /** The paper the file is set up for, when it isn't the pages' own size (a drawing's). */
+  setupPaper?: { w: number; h: number };
+  /** Said beside the page count (cropped pictures left out). */
+  note?: string;
+}
+
+/** Spreadsheet mode: its page setup, changed in the sheet itself (one undo step each, saved in the file). */
+export interface SheetControls {
+  setup(): PageSetup | null;
+  set(label: string, patch: Partial<PageSetup>): void;
+  marginPreset(): 'normal' | 'wide' | 'narrow' | null;
+  margins(k: 'normal' | 'wide' | 'narrow'): void;
+  customMargins(): Promise<void>;
+  scalingNow(): 'none' | 'page' | 'columns' | 'rows' | null;
+  scaling(how: 'none' | 'page' | 'columns' | 'rows'): void;
+  customScaling(): Promise<void>;
+  hasArea: boolean;
+  /** How many sheets the workbook has. */
+  sheets: number;
+}
+
+/** What the screen prints: the tab's mode, and how its pages are made. */
+export interface PrintSource {
+  mode: PrintMode;
+  /** The file's name, for the screen's title. */
+  title: string;
+  /** Presentation: the range counts slides, and the pages are made for the slides picked. */
+  slides?: { count: number; current: number; hidden: number; comments: number };
+  /** Document: whether there are tracked changes, which Print Markup shows or leaves out. */
+  hasChanges?: boolean;
+  /** A drawing on pages (Canvas mode's page grid): Print Layout offers each page, or the whole drawing. */
+  pageGrid?: boolean;
+  /** Spreadsheet mode: what can print and its page setup. */
+  sheet?: SheetControls;
+  /** Choices saved in the file itself, used in place of those last used in the mode. */
+  fileOptions?: Partial<PrintOptions>;
+  /** Save the choices in the file, on printing (one undo step). */
+  keep?(o: PrintOptions): void;
+  /** The pages for the choices; for slides, `slides` is the slides picked (0-based). */
+  make(o: PrintOptions, slides?: number[]): Promise<PrintJob | { error: string }>;
+  /** Which choices change the pages made (the rest only lay them out): a key, so they're made once for those. */
+  makeKey(o: PrintOptions): string;
+  /** Page Setup… (the mode's own window). */
+  pageSetup?(): void | Promise<void>;
+  /** Page Setup… is in the window behind (a panel), so the screen closes for it. */
+  pageSetupLeaves?: boolean;
+}
+
+/** What the printer is given, with the pages. */
+export interface PrintDevice {
+  printer?: string;
+  copies: number;
+  collate: boolean;
+  duplex: 'one' | 'long' | 'short';
+  color: 'color' | 'gray';
+}
+
+export interface PrintScreenHost {
+  print(what: { pages: string[]; w: number; h: number }, device: PrintDevice): void | Promise<void>;
+  flash(msg: string, ms?: number): void;
+}
+
+const STORE = 'ci-print-';
+const onWindowsApp = () => isTauri() && /Windows/.test(navigator.userAgent);
+
+/** The choices last used in a mode (kept in the app's storage). */
+function stored(mode: PrintMode): PrintOptions {
+  let raw: unknown = null;
+  try { raw = JSON.parse(localStorage.getItem(STORE + mode) ?? 'null'); } catch { /* none kept */ }
+  return cleanOptions(mode, raw);
+}
+function store(mode: PrintMode, o: PrintOptions): void {
+  const { range: _r, which: _w, copies: _c, parity: _p, ...keep } = o;
+  try { localStorage.setItem(STORE + mode, JSON.stringify(keep)); } catch { /* not kept */ }
+}
+
+/** The sheets as they print: the pages picked, on the paper, in the colors chosen (pictures apart). */
+export function sheetsOf(job: PrintJob, o: PrintOptions, src: Pick<PrintSource, 'slides' | 'sheet'>): { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null } | { error: string } {
+  let pages = job.pages;
+  // (slides were picked when the pages were made; a sheet's choices are its own page setup)
+  if (!src.slides) {
+    const got = pickPages(pages.length, o, job.current ?? 0);
+    if ('error' in got) return got;
+    pages = got.pages.map((i) => job.pages[i]);
+  } else if (o.parity !== 'all') {
+    pages = pages.filter((_p, i) => (i % 2 === 0) === (o.parity === 'odd'));
+  }
+  if (!pages.length) return { error: 'There are no pages to print with these choices.' };
+  const layout = src.sheet ? { ...sheetLayout({ ...o, paper: 'setup', margins: 'none', scaling: 'fit', orientation: 'auto' }), paper: null } : sheetLayout(o, job.setupPaper);
+  const out = layOutSheets(pages, layout);
+  return { ...out, pages: out.pages.map((p) => recolorMarkup(p, o.color)), layout: src.sheet ? null : layout };
+}
+
+let open: PrintScreen | null = null;
+
+/** Open the Print screen for `src` (replacing one already open). */
+export function openPrintScreen(src: PrintSource, host: PrintScreenHost): PrintScreen {
+  open?.close();
+  open = new PrintScreen(src, host);
+  return open;
+}
+
+export class PrintScreen {
+  readonly el: HTMLDialogElement;
+  private o: PrintOptions;
+  private side: HTMLElement;
+  private view: HTMLElement;
+  private stage: HTMLElement;
+  private status: HTMLElement;
+  private pageNo: HTMLInputElement;
+  private pageCount: HTMLElement;
+  private zoom: HTMLSelectElement;
+  private showMargins: HTMLInputElement;
+  private printBtn: HTMLButtonElement;
+  private printers: { names: string[]; default: string | null } | null = null;
+  private printer = '';
+  /** The pages made, for the choices they were made for (makeKey). */
+  private made: { key: string; job: PrintJob } | null = null;
+  private sheets: { pages: string[]; w: number; h: number; scale: number; layout: SheetLayout | null } | null = null;
+  private at = 0;
+  private gen = 0;
+  private timer = 0;
+  private error = '';
+  private drag: { edge: 'top' | 'right' | 'bottom' | 'left'; k: number; start: number; was: number } | null = null;
+
+  constructor(private src: PrintSource, private host: PrintScreenHost) {
+    this.o = { ...stored(src.mode), ...src.fileOptions };
+    this.el = document.createElement('dialog');
+    this.el.className = 'print-screen';
+    this.el.setAttribute('aria-label', 'Print');
+    this.el.dataset.outsideClick = 'keep';
+    this.side = document.createElement('div');
+    this.side.className = 'ps-side';
+    this.view = document.createElement('div');
+    this.view.className = 'ps-view';
+    // the preview's bar: page X of N, zoom, Show Margins, and what is being made
+    const bar = document.createElement('div');
+    bar.className = 'ps-bar';
+    const prev = this.iconButton('Previous Page', '<path d="M10 3.5 5.5 8l4.5 4.5"/>', () => this.go(this.at - 1));
+    const next = this.iconButton('Next Page', '<path d="M6 3.5 10.5 8 6 12.5"/>', () => this.go(this.at + 1));
+    this.pageNo = document.createElement('input');
+    this.pageNo.type = 'number';
+    this.pageNo.min = '1';
+    this.pageNo.className = 'ps-page-no';
+    this.pageNo.setAttribute('aria-label', 'Page');
+    this.pageNo.addEventListener('change', () => this.go(Math.round(Number(this.pageNo.value)) - 1));
+    this.pageCount = document.createElement('span');
+    this.pageCount.className = 'ps-count';
+    this.zoom = document.createElement('select');
+    this.zoom.setAttribute('aria-label', 'Zoom');
+    for (const [v, t] of [['page', 'Fit Page'], ['width', 'Fit Width'], ['0.5', '50%'], ['0.75', '75%'], ['1', '100%'], ['1.5', '150%'], ['2', '200%']]) this.zoom.append(new Option(t, v));
+    this.zoom.addEventListener('change', () => this.drawPage());
+    const marg = document.createElement('label');
+    marg.className = 'ps-check';
+    this.showMargins = document.createElement('input');
+    this.showMargins.type = 'checkbox';
+    this.showMargins.addEventListener('change', () => this.drawPage());
+    marg.append(this.showMargins, ' Show Margins');
+    marg.hidden = src.mode === 'sheet';
+    this.status = document.createElement('span');
+    this.status.className = 'ps-status';
+    this.status.setAttribute('role', 'status');
+    bar.append(prev, this.pageNo, this.pageCount, next, this.zoom, marg, this.status);
+    this.stage = document.createElement('div');
+    this.stage.className = 'ps-stage';
+    this.stage.tabIndex = 0;
+    this.stage.setAttribute('aria-label', 'Preview');
+    this.view.append(bar, this.stage);
+    this.printBtn = document.createElement('button');
+    this.el.append(this.side, this.view);
+    this.el.addEventListener('keydown', (e) => this.key(e));
+    this.el.addEventListener('close', () => { if (open === this) open = null; this.el.remove(); });
+    new ResizeObserver(() => this.drawPage()).observe(this.stage);
+    this.stage.addEventListener('pointermove', (e) => this.dragMove(e));
+    this.stage.addEventListener('pointerup', () => this.dragEnd());
+    this.stage.addEventListener('pointercancel', () => this.dragEnd());
+    this.buildSide();
+    document.body.append(this.el);
+    this.el.showModal();
+    this.printBtn.focus();
+    if (onWindowsApp()) {
+      void invoke<{ names: string[]; default: string | null }>('printers').then((p) => { this.printers = p.names.length ? p : null; this.buildSide(); }).catch(() => { /* the system's window then */ });
+    }
+    this.update();
+  }
+
+  close(): void {
+    if (this.el.open) this.el.close();
+  }
+
+  // ------------------------------------------------------------------ the choices
+
+  private iconButton(label: string, path: string, fn: () => void): HTMLButtonElement {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ps-icon';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  private head(text: string, info?: string): HTMLElement {
+    const h = document.createElement('h3');
+    h.className = 'ps-head';
+    h.textContent = text;
+    if (info) addInfo(h, info);
+    return h;
+  }
+
+  /** A choice from a list, set into the options (`set`) or acted on at once. */
+  private select(label: string, value: string, options: [string, string][], set: (v: string) => void, info?: string): HTMLElement {
+    const row = document.createElement('label');
+    row.className = 'ps-row';
+    const name = document.createElement('span');
+    name.className = 'ps-name';
+    name.textContent = label;
+    if (info) addInfo(name, info);
+    const s = document.createElement('select');
+    for (const [v, t] of options) s.append(new Option(t, v));
+    s.value = value;
+    if (s.selectedIndex < 0) s.selectedIndex = 0;
+    s.addEventListener('change', () => set(s.value));
+    row.append(name, s);
+    return row;
+  }
+
+  private check(label: string, on: boolean, set: (v: boolean) => void, info?: string): HTMLElement {
+    const row = document.createElement('label');
+    row.className = 'ps-row ps-check';
+    const c = document.createElement('input');
+    c.type = 'checkbox';
+    c.checked = on;
+    c.addEventListener('change', () => set(c.checked));
+    const name = document.createElement('span');
+    name.textContent = label;
+    if (info) addInfo(name, info);
+    row.append(c, name);
+    return row;
+  }
+
+  private numberField(label: string, value: number, attrs: { min: number; max: number; step: number; unit?: string }, set: (v: number) => void): HTMLElement {
+    const row = document.createElement('label');
+    row.className = 'ps-row';
+    const name = document.createElement('span');
+    name.className = 'ps-name';
+    name.textContent = label;
+    const box = document.createElement('span');
+    box.className = 'ps-num';
+    const i = document.createElement('input');
+    i.type = 'number';
+    i.min = String(attrs.min);
+    i.max = String(attrs.max);
+    i.step = String(attrs.step);
+    i.value = String(value);
+    i.addEventListener('change', () => {
+      const v = Number(i.value);
+      if (!Number.isFinite(v)) { i.value = String(value); return; }
+      const c = Math.min(attrs.max, Math.max(attrs.min, v));
+      i.value = String(c);
+      set(c);
+    });
+    box.append(i);
+    if (attrs.unit) box.append(` ${attrs.unit}`);
+    row.append(name, box);
+    return row;
+  }
+
+  /** Change a choice: kept for next time, and the preview made again. */
+  private change(patch: Partial<PrintOptions>, rebuild = false): void {
+    Object.assign(this.o, patch);
+    store(this.src.mode, this.o);
+    if (rebuild) this.buildSide();
+    this.update();
+  }
+
+  private buildSide(): void {
+    const o = this.o, src = this.src, mode = src.mode;
+    const focusedName = (document.activeElement as HTMLElement | null)?.closest('.ps-row')?.querySelector('.ps-name')?.textContent ?? null;
+    const els: HTMLElement[] = [];
+    // title, Print and Copies (Word's Print page has them at the top)
+    const top = document.createElement('div');
+    top.className = 'ps-top';
+    const back = this.iconButton('Close Print', '<path d="M13 8H3.5M7.5 4 3.5 8l4 4"/>', () => this.close());
+    back.classList.add('ps-back');
+    const title = document.createElement('h2');
+    title.textContent = 'Print';
+    top.append(back, title);
+    els.push(top);
+    const act = document.createElement('div');
+    act.className = 'ps-act';
+    this.printBtn = document.createElement('button');
+    this.printBtn.type = 'button';
+    this.printBtn.className = 'primary ps-print';
+    const win = !!this.printers;
+    this.printBtn.textContent = win ? 'Print' : 'Print…';
+    this.printBtn.addEventListener('click', () => void this.print());
+    act.append(this.printBtn);
+    if (win) {
+      const copies = this.numberField('Copies', o.copies, { min: 1, max: 999, step: 1 }, (v) => { this.o.copies = Math.round(v); });
+      copies.classList.add('ps-copies');
+      act.append(copies);
+    }
+    els.push(act);
+
+    // the printer (where the system's own window asks for it, the "i" by the title says so)
+    if (!win) addInfo(title, 'The printer, copies and printing on both sides are chosen in the system’s Print window, which opens next. Set its paper to match the paper chosen here, and its scale to 100%.');
+    if (win && this.printers) {
+      const p = this.printers;
+      if (!p.names.includes(this.printer)) this.printer = p.default && p.names.includes(p.default) ? p.default : p.names[0];
+      els.push(this.select('Printer', this.printer, p.names.map((n) => [n, n]), (v) => { this.printer = v; }, 'Microsoft Print to PDF saves the pages as a PDF.'));
+    }
+
+    // settings
+    els.push(this.head('Settings'));
+    const slides = src.slides;
+    const unit = slides ? 'Slides' : 'Pages';
+    if (src.sheet) {
+      els.push(this.select('Print', o.sheetWhat, [
+        ['area', src.sheet.hasArea ? 'Print Active Sheet (Print Area)' : 'Print Active Sheet'],
+        ...(src.sheet.hasArea ? [['used', 'Ignore Print Area'] as [string, string]] : []),
+        ['selection', 'Print Selection'],
+        ...(src.sheet.sheets > 1 ? [['workbook', 'Print Entire Workbook'] as [string, string]] : []),
+      ], (v) => this.change({ sheetWhat: v as PrintOptions['sheetWhat'] })));
+    }
+    els.push(this.select(unit, o.parity === 'all' ? o.which : o.parity, [
+      ['all', `Print All ${unit}`],
+      ...(src.sheet ? [] : [['current', slides ? 'Print Current Slide' : 'Print Current Page'] as [string, string]]),
+      ['custom', 'Custom Print'], ['odd', 'Only Print Odd Pages'], ['even', 'Only Print Even Pages'],
+    ], (v) => this.change(v === 'odd' || v === 'even' ? { which: 'all', parity: v } : { which: v as PrintOptions['which'], parity: 'all' }, true)));
+    if (o.which === 'custom') {
+      const row = document.createElement('label');
+      row.className = 'ps-row';
+      const name = document.createElement('span');
+      name.className = 'ps-name';
+      name.textContent = 'Range';
+      addInfo(name, `${unit.slice(0, -1)} numbers and ranges, separated by commas: 1-3, 5, 8- (8- prints from 8 to the end).`);
+      const i = document.createElement('input');
+      i.type = 'text';
+      i.value = o.range;
+      i.placeholder = '1-3, 5';
+      i.className = 'ps-range';
+      i.addEventListener('input', () => { this.o.range = i.value; this.update(); });
+      row.append(name, i);
+      els.push(row);
+    }
+
+    // what each mode prints
+    if (mode === 'drawing' && src.pageGrid) {
+      els.push(this.select('Layout', o.canvasLayout, [['pages', 'Each Page of the Grid'], ['one', 'Whole Drawing on One Page']], (v) => this.change({ canvasLayout: v as 'pages' | 'one' }, true)));
+      if (o.canvasLayout === 'pages') els.push(this.check('Skip Blank Pages', o.skipBlank, (v) => this.change({ skipBlank: v })));
+    }
+    if (mode === 'slides' && slides) {
+      els.push(this.select('Layout', o.slideLayout, [
+        ['1', 'Full Page Slides'], ['notes', 'Notes Pages'], ['outline', 'Outline'], ['master', 'Handouts (Handout Master)'],
+        ['2', 'Handouts: 2 Slides'], ['3', 'Handouts: 3 Slides'], ['4', 'Handouts: 4 Slides'], ['6', 'Handouts: 6 Slides'], ['9', 'Handouts: 9 Slides'],
+      ], (v) => this.change({ slideLayout: v as PrintOptions['slideLayout'] }, true), 'Notes pages are laid out by the Notes Master, and handouts take their header and footer from Insert ▸ Header & Footer ▸ Notes and Handouts.'));
+      if (!['1', 'notes', 'outline'].includes(o.slideLayout)) els.push(this.check('Frame Slides', o.frame, (v) => this.change({ frame: v })));
+      if (slides.hidden) els.push(this.check('Print Hidden Slides', o.hiddenSlides, (v) => this.change({ hiddenSlides: v })));
+      if (o.slideLayout === '1' || o.slideLayout === 'notes') els.push(this.check('Print Comments', o.markup, (v) => this.change({ markup: v }), slides.comments ? 'A page listing a slide’s comments follows each slide that has them.' : 'There are no comments in this presentation.'));
+    }
+    if (mode === 'document') {
+      els.push(this.check('Print Markup', o.markup, (v) => this.change({ markup: v }), src.hasChanges ? 'On: tracked changes print marked, as Review ▸ All Markup shows them. Off: the document prints as it would be with every change accepted.' : 'There are no tracked changes in this document.'));
+    }
+    if (src.sheet) {
+      const ps = src.sheet.setup();
+      els.push(this.check('Gridlines', !!ps?.gridlines, (v) => { src.sheet!.set('Print Gridlines', { gridlines: v || undefined }); this.remake(); }, 'Prints the lines between cells. Cell borders always print.'));
+      els.push(this.check('Row and Column Headings', !!ps?.headings, (v) => { src.sheet!.set('Print Headings', { headings: v || undefined }); this.remake(); }));
+    }
+
+    // two-sided, collated (the printer's own: only where it is asked here)
+    if (win) {
+      els.push(this.select('Sides', o.duplex, [['one', 'Print One Sided'], ['long', 'Print on Both Sides (Flip on Long Edge)'], ['short', 'Print on Both Sides (Flip on Short Edge)']], (v) => this.change({ duplex: v as PrintOptions['duplex'] }), 'Both sides only where the printer can print on both sides.'));
+      els.push(this.select('Collation', o.collate ? 'on' : 'off', [['on', 'Collated (1,2,3 1,2,3)'], ['off', 'Uncollated (1,1 2,2 3,3)']], (v) => this.change({ collate: v === 'on' })));
+    }
+
+    // color and pictures
+    els.push(this.select('Color', o.color, [['color', 'Color'], ['gray', 'Grayscale'], ['bw', 'Pure Black and White']], (v) => this.change({ color: v as PrintOptions['color'] }), 'Pure Black and White prints text and lines black, dark fills black and light fills white. Pictures print in gray in Grayscale and Pure Black and White.'));
+    els.push(this.select('Picture Quality', String(o.pictureDpi), [['300', '300 dpi'], ['600', '600 dpi'], ['1200', '1200 dpi']], (v) => this.change({ pictureDpi: Number(v) as PrintOptions['pictureDpi'] }), 'The most dots per inch a picture prints at: one with more is made smaller to this before printing, which keeps the printout quick. Drawings, text and lines always print sharp.'));
+
+    // the paper
+    els.push(this.head('Paper', src.sheet ? 'These change the sheet’s page setup (each one undone in one step) and are saved with the workbook.' : mode === 'document' ? 'The document’s own paper and margins are in Page Setup…; Paper here scales its pages to another paper.' : undefined));
+    if (src.sheet) {
+      const sc = src.sheet, ps = sc.setup();
+      els.push(this.select('Orientation', ps?.orientation ?? 'portrait', [['portrait', 'Portrait Orientation'], ['landscape', 'Landscape Orientation']], (v) => { sc.set('Orientation', { orientation: v === 'landscape' ? 'landscape' : undefined }); this.remake(true); }));
+      els.push(this.select('Paper', ps?.paper ?? 'letter', (Object.keys(SHEET_PAPERS) as PaperName[]).map((k) => [k, SHEET_PAPERS[k].name]), (v) => { sc.set('Paper Size', { paper: v as PaperName }); this.remake(true); }));
+      const mp = sc.marginPreset();
+      els.push(this.select('Margins', mp ?? 'custom', [['normal', 'Normal Margins'], ['wide', 'Wide Margins'], ['narrow', 'Narrow Margins'], ['custom', 'Custom Margins…']], (v) => {
+        if (v === 'custom') void sc.customMargins().then(() => this.remake(true));
+        else { sc.margins(v as 'normal' | 'wide' | 'narrow'); this.remake(true); }
+      }));
+      const sn = sc.scalingNow();
+      els.push(this.select('Scaling', sn ?? 'custom', [['none', 'No Scaling'], ['page', 'Fit Sheet on One Page'], ['columns', 'Fit All Columns on One Page'], ['rows', 'Fit All Rows on One Page'], ['custom', 'Custom Scaling…']], (v) => {
+        if (v === 'custom') void sc.customScaling().then(() => this.remake(true));
+        else { sc.scaling(v as 'none' | 'page' | 'columns' | 'rows'); this.remake(true); }
+      }));
+    } else {
+      const setupName = mode === 'drawing' ? 'As Set Up' : mode === 'document' ? 'No Scaling (As Set Up)' : 'As Set Up';
+      els.push(this.select('Paper', o.paper, [['setup', setupName], ...Object.entries(PAPERS).map(([k, p]): [string, string] => [k, p.name])], (v) => this.change({ paper: v as PrintOptions['paper'] })));
+      els.push(this.select('Orientation', o.orientation, [['auto', 'Automatic'], ['portrait', 'Portrait Orientation'], ['landscape', 'Landscape Orientation']], (v) => this.change({ orientation: v as PrintOptions['orientation'] }), 'Automatic turns the paper when the pages fit it better on their side.'));
+      els.push(this.select('Margins', o.margins, [['none', 'No Margins'], ['narrow', 'Narrow Margins (0.25 in)'], ['normal', 'Normal Margins (0.5 in)'], ['wide', 'Wide Margins (1 in)'], ['custom', 'Custom Margins']], (v) => this.change({ margins: v as PrintOptions['margins'] }, true), mode === 'drawing' ? undefined : 'Space round the pages on the paper, besides the margins the pages have of their own.'));
+      if (o.margins === 'custom') {
+        const grid = document.createElement('div');
+        grid.className = 'ps-margins';
+        for (const edge of ['top', 'bottom', 'left', 'right'] as const) {
+          grid.append(this.numberField(`${edge[0].toUpperCase() + edge.slice(1)} (in)`, o.marginIn[edge], { min: 0, max: 5, step: 0.05 }, (v) => this.change({ marginIn: { ...this.o.marginIn, [edge]: v } })));
+        }
+        els.push(grid);
+      }
+      els.push(this.select('Scaling', o.scaling, [['actual', 'Actual Size'], ['fit', 'Fit to Paper'], ['custom', 'Custom Scaling']], (v) => this.change({ scaling: v as PrintOptions['scaling'] }, true), 'Actual Size prints at 100%, made smaller only when the page would not fit the paper.'));
+      if (o.scaling === 'custom') els.push(this.numberField('Scale', o.scalePct, { min: 10, max: 400, step: 5, unit: '%' }, (v) => this.change({ scalePct: Math.round(v) })));
+    }
+    els.push(this.select('Pages per Sheet', String(o.perSheet), [['1', '1 Page per Sheet'], ['2', '2 Pages per Sheet'], ['4', '4 Pages per Sheet'], ['6', '6 Pages per Sheet'], ['9', '9 Pages per Sheet'], ['16', '16 Pages per Sheet']], (v) => this.change({ perSheet: Number(v) as PrintOptions['perSheet'] })));
+    if (src.pageSetup) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ps-link';
+      b.textContent = 'Page Setup…';
+      b.addEventListener('click', () => {
+        if (src.pageSetupLeaves) { this.close(); void src.pageSetup!(); return; }
+        void Promise.resolve(src.pageSetup!()).then(() => this.remake(true));
+      });
+      els.push(b);
+    }
+    this.side.replaceChildren(...els);
+    // (the choice that was in use keeps the keys when the column is drawn again)
+    if (focusedName) {
+      const again = [...this.side.querySelectorAll<HTMLElement>('.ps-row')].find((r) => r.querySelector('.ps-name')?.textContent === focusedName);
+      again?.querySelector<HTMLElement>('select, input')?.focus();
+    }
+  }
+
+  // ------------------------------------------------------------------ the pages
+
+  /** The sheet's page setup changed: its pages made again. */
+  private remake(rebuild = false): void {
+    this.made = null;
+    if (rebuild) this.buildSide();
+    this.update();
+  }
+
+  /** Make the preview again, soon (typing a range, several quick changes: once). */
+  private update(): void {
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => void this.refresh(), 60);
+  }
+
+  /** The slides the choices pick (0-based), or what is wrong with the range typed. */
+  private pickedSlides(): number[] | { error: string } {
+    const s = this.src.slides!;
+    const got = pickPages(s.count, { ...this.o, parity: 'all' }, s.current);
+    if ('error' in got) return got;
+    return got.pages;
+  }
+
+  private async job(): Promise<PrintJob | { error: string }> {
+    const o = this.o;
+    let slides: number[] | undefined;
+    if (this.src.slides) {
+      const got = this.pickedSlides();
+      if (!Array.isArray(got)) return got;
+      slides = got;
+    }
+    const key = `${this.src.makeKey(o)}|${slides?.join(',') ?? ''}`;
+    if (this.made?.key === key) return this.made.job;
+    const job = await this.src.make(o, slides);
+    if ('error' in job) return job;
+    this.made = { key, job };
+    return job;
+  }
+
+  private async refresh(): Promise<void> {
+    const g = ++this.gen;
+    this.status.textContent = 'Making the pages…';
+    let job: PrintJob | { error: string };
+    try { job = await this.job(); } catch (e) { job = { error: `The pages could not be made: ${e instanceof Error ? e.message : String(e)}` }; }
+    if (g !== this.gen || !this.el.open) return;
+    const sheets = 'error' in job ? job : sheetsOf(job, this.o, this.src);
+    if ('error' in sheets) {
+      this.error = sheets.error;
+      this.sheets = null;
+      this.status.textContent = '';
+      this.printBtn.disabled = true;
+      this.drawPage();
+      return;
+    }
+    this.error = '';
+    const first = !this.sheets;
+    this.sheets = sheets;
+    this.printBtn.disabled = false;
+    if (first && 'current' in job && job.current !== undefined && !this.src.slides && this.o.which === 'all' && this.o.perSheet === 1) this.at = job.current;
+    this.at = Math.max(0, Math.min(this.at, sheets.pages.length - 1));
+    const pct = Math.round(sheets.scale * 100);
+    this.status.textContent = [pct !== 100 && !this.src.sheet ? `Printed at ${pct}%` : '', 'note' in job && job.note ? job.note : ''].filter(Boolean).join('; ');
+    await this.drawPage();
+  }
+
+  private go(i: number): void {
+    if (!this.sheets) return;
+    this.at = Math.max(0, Math.min(this.sheets.pages.length - 1, Number.isFinite(i) ? i : 0));
+    void this.drawPage();
+  }
+
+  private async drawPage(): Promise<void> {
+    const s = this.sheets;
+    const n = s?.pages.length ?? 0;
+    this.pageNo.max = String(Math.max(1, n));
+    this.pageNo.value = n ? String(this.at + 1) : '';
+    this.pageNo.disabled = n < 2;
+    this.pageCount.textContent = `of ${n}`;
+    if (!s) {
+      const msg = document.createElement('p');
+      msg.className = 'ps-empty';
+      msg.textContent = this.error || 'Making the pages…';
+      this.stage.replaceChildren(msg);
+      return;
+    }
+    const g = this.gen;
+    const at = this.at;
+    const html = s.pages[at];
+    const [shown] = await picturesForPrint([html], s.w, s.h, this.o.pictureDpi, this.o.color);
+    if (g !== this.gen || at !== this.at || s !== this.sheets) return;
+    // the page at the zoom asked for (1 pt = 4/3 CSS px)
+    const box = this.stage.getBoundingClientRect();
+    const pw = s.w * 4 / 3, ph = s.h * 4 / 3, pad = 24;
+    const z = this.zoom.value;
+    const k = z === 'page' ? Math.max(0.05, Math.min((box.width - pad * 2) / pw, (box.height - pad * 2) / ph))
+      : z === 'width' ? Math.max(0.05, (box.width - pad * 2) / pw) : Number(z);
+    const frame = document.createElement('div');
+    frame.className = 'ps-frame';
+    frame.style.width = `${pw * k}px`;
+    frame.style.height = `${ph * k}px`;
+    const page = document.createElement('div');
+    page.className = 'print-page ps-paper';
+    page.style.width = `${s.w}pt`;
+    page.style.height = `${s.h}pt`;
+    page.style.transform = `scale(${k})`;
+    page.innerHTML = shown;
+    frame.append(page);
+    if (this.showMargins.checked && s.layout) frame.append(...this.marginLines(s.layout, s.w, s.h, k));
+    this.stage.replaceChildren(frame);
+  }
+
+  /** The margins as dashed lines on the page, each dragged to set Custom Margins. */
+  private marginLines(L: SheetLayout, w: number, h: number, k: number): HTMLElement[] {
+    const m = L.margins, px = (v: number) => v * 4 / 3 * k;
+    const out: HTMLElement[] = [];
+    for (const edge of ['top', 'right', 'bottom', 'left'] as const) {
+      const line = document.createElement('div');
+      line.className = `ps-margin ps-margin-${edge}`;
+      const across = edge === 'top' || edge === 'bottom';
+      const at = edge === 'top' ? m.top : edge === 'bottom' ? h - m.bottom : edge === 'left' ? m.left : w - m.right;
+      if (across) line.style.top = `${px(at)}px`;
+      else line.style.left = `${px(at)}px`;
+      line.title = `${edge[0].toUpperCase() + edge.slice(1)} margin: ${+(m[edge] / 72).toFixed(2)} in (drag to change)`;
+      line.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.stage.setPointerCapture(e.pointerId);
+        this.drag = { edge, k, start: across ? e.clientY : e.clientX, was: m[edge] / 72 };
+      });
+      out.push(line);
+    }
+    return out;
+  }
+
+  private dragMove(e: PointerEvent): void {
+    const d = this.drag;
+    if (!d) return;
+    const along = d.edge === 'top' || d.edge === 'bottom' ? e.clientY : e.clientX;
+    const moved = (along - d.start) / (96 * d.k) * (d.edge === 'bottom' || d.edge === 'right' ? -1 : 1);
+    const v = Math.round(Math.min(5, Math.max(0, d.was + moved)) * 20) / 20;
+    const sides = this.o.margins === 'custom' ? this.o.marginIn : (() => { const s = sheetLayout(this.o).margins; return { top: s.top / 72, right: s.right / 72, bottom: s.bottom / 72, left: s.left / 72 }; })();
+    if (this.o.margins === 'custom' && sides[d.edge] === v) return;
+    const rebuild = this.o.margins !== 'custom';
+    this.change({ margins: 'custom', marginIn: { ...sides, [d.edge]: v } }, rebuild);
+  }
+
+  private dragEnd(): void {
+    if (!this.drag) return;
+    this.drag = null;
+    this.buildSide();
+  }
+
+  private key(e: KeyboardEvent): void {
+    if (e.key === 'Escape') { e.preventDefault(); this.close(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { e.preventDefault(); void this.print(); return; }
+    const t = e.target as HTMLElement;
+    if (t.matches('input, select, textarea')) return;
+    if (e.key === 'PageDown' || (e.key === 'ArrowRight' && t === this.stage)) { e.preventDefault(); this.go(this.at + 1); }
+    else if (e.key === 'PageUp' || (e.key === 'ArrowLeft' && t === this.stage)) { e.preventDefault(); this.go(this.at - 1); }
+    else if (e.key === 'Home' && t === this.stage) { e.preventDefault(); this.go(0); }
+    else if (e.key === 'End' && t === this.stage) { e.preventDefault(); this.go(Infinity); }
+  }
+
+  // ------------------------------------------------------------------ printing
+
+  private async print(): Promise<void> {
+    if (this.printBtn.disabled) return;
+    this.printBtn.disabled = true;
+    try {
+      let job: PrintJob | { error: string };
+      try { job = await this.job(); } catch (e) { job = { error: `The pages could not be made: ${e instanceof Error ? e.message : String(e)}` }; }
+      const sheets = 'error' in job ? job : sheetsOf(job, this.o, this.src);
+      if ('error' in sheets) { this.host.flash(sheets.error, 6000); return; }
+      this.status.textContent = 'Getting the pictures ready…';
+      const pages = await picturesForPrint(sheets.pages, sheets.w, sheets.h, this.o.pictureDpi, this.o.color);
+      const o = this.o;
+      const device: PrintDevice = { copies: Math.max(1, Math.min(999, Math.round(o.copies) || 1)), collate: o.collate, duplex: o.duplex, color: o.color === 'color' ? 'color' : 'gray', ...(this.printers ? { printer: this.printer } : {}) };
+      this.src.keep?.(o);
+      this.close();
+      await this.host.print({ pages, w: sheets.w, h: sheets.h }, device);
+    } finally {
+      this.printBtn.disabled = false;
+    }
+  }
+}

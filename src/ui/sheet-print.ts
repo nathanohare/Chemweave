@@ -1,8 +1,8 @@
 // Printing a sheet as Excel does: the print area (or everything in use) cut into pages by the
 // sheet's page setup, each page with its margins, the rows and columns repeated as titles, the
 // gridlines and headings if asked for, the charts, pictures and shapes over the cells, and the
-// header and footer. Pages are HTML at the paper's size, for the system's Print window and for
-// Print Preview.
+// header and footer. Pages are HTML at the paper's size, for the Print screen's preview and the
+// printer (print-screen.ts).
 
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { colName } from '../sheet/refs';
@@ -320,47 +320,3 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   };
   return `<div class="sp-page" style="position:relative;width:${pag.paper.w}pt;height:${pag.paper.h}pt;overflow:hidden;background:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact">${content}${band(header, 'top', m.header)}${band(footer, 'bottom', m.footer)}</div>`;
 }
-
-/** The pages in a window to look through before printing (Print Preview). */
-export function previewPages(printed: PrintedSheet, title: string, onPrint: () => void): void {
-  const d = document.createElement('dialog');
-  d.className = 'sheet-preview';
-  d.setAttribute('aria-label', 'Print Preview');
-  const bar = document.createElement('div');
-  bar.className = 'sp-bar';
-  const name = document.createElement('strong');
-  name.textContent = `${title}: ${printed.pages.length} page${printed.pages.length > 1 ? 's' : ''}${printed.scale !== 1 ? `, printed at ${Math.round(printed.scale * 100)}%` : ''}`;
-  const print = document.createElement('button');
-  print.type = 'button';
-  print.textContent = 'Print…';
-  print.addEventListener('click', () => { d.close(); onPrint(); });
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.textContent = 'Close';
-  close.addEventListener('click', () => d.close());
-  bar.append(name, print, close);
-  const list = document.createElement('div');
-  list.className = 'sp-list';
-  // pages drawn at about 60% of their size
-  const k = Math.min(0.75, 560 / printed.w);
-  printed.pages.forEach((html, i) => {
-    const frame = document.createElement('div');
-    frame.className = 'sp-frame';
-    frame.style.width = `${printed.w * k}pt`;
-    frame.style.height = `${printed.h * k}pt`;
-    const inner = document.createElement('div');
-    inner.style.transform = `scale(${k})`;
-    inner.style.transformOrigin = '0 0';
-    inner.innerHTML = html;
-    const label = document.createElement('div');
-    label.className = 'sp-label';
-    label.textContent = `Page ${i + 1}`;
-    frame.append(inner);
-    list.append(frame, label);
-  });
-  d.append(bar, list);
-  document.body.append(d);
-  d.addEventListener('close', () => d.remove());
-  d.showModal();
-}
-

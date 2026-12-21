@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+// File ▸ Print's screen: what it previews is what it prints; the pages of comments and the outline;
+// and the print settings a presentation keeps (p:prnPr in presProps.xml).
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
+
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
+vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
+
+const { openPrintScreen, sheetsOf } = await import('../src/ui/print-screen');
+import type { PrintSource } from '../src/ui/print-screen';
+import { defaultOptions } from '../src/print-job';
+import { commentPagesSvg, outlinePagesSvg } from '../src/deck/notes-pages';
+import { deckPrintOf, printOptionsOf, printPrXml, readPrintPr } from '../src/deck/print-settings';
+import { Deck } from '../src/deck/deck';
+import { Doc } from '../src/model';
+import { writePptx } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+
+const page = (i: number, w = 612, h = 792) => ({ html: `<svg><rect fill="#ff0000"/><text>Page ${i}</text></svg>`, w, h });
+const wait = () => new Promise((r) => setTimeout(r, 120));
+const row = (s: { el: HTMLElement }, name: string) => [...s.el.querySelectorAll('.ps-row')].find((r) => r.querySelector('.ps-name')?.textContent?.startsWith(name))!;
+const choose = (s: { el: HTMLElement }, name: string, v: string) => { const f = row(s, name).querySelector('select')!; f.value = v; f.dispatchEvent(new Event('change')); };
+
+function source(more: Partial<PrintSource> = {}): PrintSource {
+  return { mode: 'document', title: 'Test', makeKey: (o) => String(o.markup), make: vi.fn(async () => ({ pages: [1, 2, 3, 4].map((i) => page(i)), current: 2 })), ...more };
+}
+
+describe('the Print screen', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('opens on the current page and prints just what it previews', async () => {
+    const print = vi.fn(), src = source();
+    const s = openPrintScreen(src, { print, flash: vi.fn() });
+    await wait();
+    expect(s.el.querySelector<HTMLInputElement>('.ps-page-no')!.value).toBe('3');
+    choose(s, 'Color', 'gray');
+    choose(s, 'Pages', 'custom');
+    const range = s.el.querySelector<HTMLInputElement>('.ps-range')!;
+    range.value = '2, 4';
+    range.dispatchEvent(new Event('input'));
+    await wait();
+    expect(s.el.querySelector('.ps-count')!.textContent).toBe('of 2');
+    const shown = s.el.querySelector('.ps-paper')!.innerHTML;
+    s.el.querySelector<HTMLButtonElement>('.ps-print')!.click();
+    await wait();
+    const pages: string[] = print.mock.calls[0][0].pages;
+    expect(pages.map((p) => /Page \d/.exec(p)![0])).toEqual(['Page 2', 'Page 4']);
+    const div = document.createElement('div');
+    expect(pages.map((p) => { div.innerHTML = p; return div.innerHTML; })).toContain(shown);
+    expect(pages.join('')).not.toContain('#ff0000');
+    // laying the pages out again never makes them again
+    expect(src.make).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('dialog.print-screen')).toBeNull();
+  });
+
+  it('says what is wrong with a range and prints nothing', async () => {
+    const print = vi.fn();
+    const s = openPrintScreen(source(), { print, flash: vi.fn() });
+    choose(s, 'Pages', 'custom');
+    const range = s.el.querySelector<HTMLInputElement>('.ps-range')!;
+    range.value = '7';
+    range.dispatchEvent(new Event('input'));
+    await wait();
+    expect(s.el.querySelector('.ps-empty')!.textContent).toContain('There is no page 7');
+    expect(s.el.querySelector<HTMLButtonElement>('.ps-print')!.disabled).toBe(true);
+    s.close();
+  });
+
+  it('shows the latest choice when an earlier one takes longer to make', async () => {
+    let first!: (v: { pages: ReturnType<typeof page>[] }) => void;
+    const make = vi.fn().mockImplementationOnce(() => new Promise((r) => { first = r; })).mockImplementation(async () => ({ pages: [page(9)] }));
+    const s = openPrintScreen(source({ make }), { print: vi.fn(), flash: vi.fn() });
+    await wait();
+    const box = s.el.querySelector<HTMLInputElement>('.ps-side .ps-check input')!;
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    await wait();
+    first({ pages: [page(1)] });
+    await wait();
+    expect(s.el.querySelector('.ps-paper')!.textContent).toBe('Page 9');
+    choose(s, 'Color', 'gray');
+    await wait();
+    expect(s.el.querySelector('.ps-paper')!.textContent).toBe('Page 9');
+    s.close();
+  });
+
+  it('turns a landscape page a quarter to print at its own size among upright ones', () => {
+    const got = sheetsOf({ pages: [page(1), page(2, 792, 612)] }, defaultOptions('document'), {});
+    if ('error' in got) throw new Error(got.error);
+    expect([got.w, got.h]).toEqual([612, 792]);
+    expect(got.pages[1]).toContain('left:612pt;top:0pt;width:792pt;height:612pt;transform:rotate(90deg) scale(1)');
+  });
+});
+
+describe('pages of comments and the outline', () => {
+  const measure = (s: string, size: number) => s.length * size * 0.5;
+  it('lists every comment and reply, on as many pages as they take, with their words made safe', () => {
+    const list = Array.from({ length: 60 }, (_, i) => ({ author: 'Researcher', date: '', text: `Note ${i} <b>`, replies: [{ author: '', date: 'never', text: `Reply ${i}` }] }));
+    const pages = commentPagesSvg({ w: 960, h: 540 }, 2, list, measure);
+    expect(pages.length).toBeGreaterThan(1);
+    const all = pages.join('');
+    for (let i = 0; i < 60; i++) { expect(all).toContain(`Note ${i} &lt;b&gt;`); expect(all).toContain(`Reply ${i}<`); }
+    expect(all).not.toContain('<b>');
+  });
+  it('writes each slide by its number, its text set in by level', () => {
+    const [p] = outlinePagesSvg({ w: 612, h: 792 }, [{ no: 3, title: 'Fischer Esterification', body: [{ text: 'Acid', level: 0 }, { text: 'Alcohol', level: 1 }] }, { no: 5, title: null, body: null }], measure);
+    expect(p).toContain('3. Fischer Esterification');
+    expect(p).toContain('5. Untitled Slide');
+    const x = (t: string) => Number(new RegExp('x="([\\d.]+)"[^>]*>• ' + t).exec(p)![1]);
+    expect(x('Alcohol')).toBeGreaterThan(x('Acid'));
+  });
+});
+
+describe('print settings kept in a presentation', () => {
+  it('go to PowerPoint and back', async () => {
+    const d = new Deck(new Doc());
+    const o = { ...defaultOptions('slides'), slideLayout: '6' as const, color: 'gray' as const, hiddenSlides: false, scaling: 'fit' as const };
+    d.setSettings({ ...d.settings, print: deckPrintOf(o, 6) }, 'Print Settings');
+    const bytes = await writePptx({ size: d.size, master: d.master, settings: d.settings, slides: d.slides.map((s, i) => ({ id: s.id, layout: s.layout, doc: d.docOf(i), notes: s.notes })) }, {} as never);
+    expect(strFromU8(unzipSync(bytes)['ppt/presProps.xml'])).toContain('<p:prnPr prnWhat="handouts6" clrMode="gray" hiddenSlides="0" scaleToFitPaper="1" frameSlides="1"/>');
+    expect(printOptionsOf(readPptx(bytes).settings!.print!)).toEqual({ slideLayout: '6', color: 'gray', hiddenSlides: false, frame: true, scaling: 'fit' });
+  });
+  it('are PowerPoint\'s own where the file says nothing or something unknown', () => {
+    const read = (xml: string) => readPrintPr(new DOMParser().parseFromString(`<p:presentationPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">${xml}</p:presentationPr>`, 'application/xml').documentElement);
+    expect(read('')).toBeUndefined();
+    expect(read('<p:prnPr prnWhat="posters" clrMode="sepia"/>')).toEqual({ what: 'slides', color: 'clr', hidden: true, fit: false, frame: false });
+    expect(printPrXml(undefined)).toBe('');
+  });
+});

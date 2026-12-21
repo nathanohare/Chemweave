@@ -426,7 +426,7 @@ describe('File ▸ Print says how far cutting many cropped pictures has got', ()
   });
   it('File ▸ Print passes the progress to every cut, and takes the note down after (main.ts is checked as source: it can\'t be loaded in a test)', () => {
     const main = readFileSync('src/main.ts', 'utf8').replace(/\r\n/g, '\n');
-    const at = main.indexOf('async function printNow(');
+    const at = main.indexOf('function printSource(');
     const p = main.slice(at, main.indexOf('\n}\n', at));
     const cuts = [...p.matchAll(/(cropPagesForSvg|printedObjects)\([^\n]*/g)].map((m) => m[0]);
     expect(cuts.length).toBe(3);
