@@ -148,3 +148,37 @@ describe('a structure cut in two', () => {
     expect(at).not.toContain(me);
   });
 });
+
+describe('a ring dragged from an atom', () => {
+  /** Isobutane (PubChem CID 6360) and a cyclohexane ring dragged from its middle carbon. */
+  function drag(over: { alt?: boolean; mid?: boolean; to?: { x: number; y: number } } = {}): { doc: Doc; at: number } {
+    const { doc, ed } = editor();
+    let at = 0;
+    doc.edit('Build', () => {
+      const L = doc.style.bondLength;
+      const c = doc.addAtom(0, 0, 6);
+      const ends = [90, 210, 330].map((deg) => doc.addAtom(L * Math.cos(deg * Math.PI / 180), L * Math.sin(deg * Math.PI / 180), 6).id);
+      for (const e of ends) doc.addBond(c.id, e, 1, e === ends[0] ? 'wedge' : 'solid');
+      at = over.mid === false ? ends[1] : c.id;
+    });
+    ed.tool = { kind: 'ring', size: 6, aromatic: false };
+    const a = doc.atoms.get(at)!;
+    const d = { start: { x: a.x, y: a.y }, startScreen: { x: 0, y: 0 }, hit: { kind: 'atom', id: at }, button: 0, moved: true, shift: false, alt: !!over.alt, ctrl: false, mode: 'draw', last: a };
+    ed.finishDraw(d, over.to ?? { x: a.x + 5, y: a.y - 40 });
+    return { doc, at };
+  }
+  it('hangs on a new bond where the atom has three bonds already', () => {
+    const { doc, at } = drag();
+    expect(doc.degree(at)).toBe(4);
+    expect(doc.atoms.size).toBe(10);
+  });
+  it('hangs on a new bond with Alt, and shares an atom with room for it without', () => {
+    expect(drag({ mid: false, alt: true })).toSatisfy((r: any) => r.doc.degree(r.at) === 2 && r.doc.atoms.size === 10);
+    expect(drag({ mid: false })).toSatisfy((r: any) => r.doc.degree(r.at) === 3 && r.doc.atoms.size === 9);
+  });
+  it('leaves a bond it is dragged along as it is', () => {
+    const { doc, at } = drag({ to: { x: 0, y: 40 } });
+    expect(doc.degree(at)).toBe(4);
+    expect([...doc.bonds.values()].filter((b) => b.display === 'wedge').length).toBe(1);
+  });
+});

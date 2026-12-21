@@ -2692,6 +2692,18 @@ export class Editor {
     straightenAt(doc, id);
   }
 
+  /**
+   * The way the new bond goes that a ring dragged from an atom hangs on, as a click there makes one (ringClick):
+   * with Alt, or where the atom has three bonds already. The way it is dragged, or a free way when an
+   * atom is there. Null: the ring shares the atom.
+   */
+  private ringBondDir(a: Atom, alt: boolean, dir: Vec): Vec | null {
+    const doc = this.doc;
+    if (!alt && doc.degree(a.id) < 3) return null;
+    const L = bondLength(doc, a);
+    return doc.atomsNear(add(a, mul(dir, L)), 0.5 * L).some((x) => x.id !== a.id && !x.multi) ? sproutDir(doc, a.id) : dir;
+  }
+
   private ringClick(h: Hit, p: Vec, n: number, aromatic: boolean, alt: boolean, shift: boolean, towards?: Vec, circle = false): void {
     const doc = this.doc;
     let ids: number[];
@@ -3336,8 +3348,10 @@ export class Editor {
       doc.edit('Ring', () => {
         if (h && h.kind === 'bond') this.ringClick(h, p, t.size, t.aromatic, d.alt, d.shift, undefined, d.ctrl);
         else if (h && h.kind === 'atom') {
-          const a = doc.atoms.get(h.id)!;
-          const dir = norm(fromAngle(snapAngle(angleOf(sub(p, a)))));
+          let a = doc.atoms.get(h.id)!;
+          let dir = norm(fromAngle(snapAngle(angleOf(sub(p, a)))));
+          const grow = this.ringBondDir(a, d.alt, dir);
+          if (grow) { a = sprout(doc, a.id, 1, 'solid', 6, grow, this.pickableAtom); dir = grow; }
           const ids = placeRing(doc, ringOnAtom(a, dir, t.size, bondLength(doc, a)), { aromatic: t.aromatic, shiftPhase: d.shift, existing: [a.id], scale: a.s, like: a, ok: this.pickableAtom });
           if (d.ctrl && t.aromatic) circleRing(doc, ids.slice(0, t.size));
           this.lastEdited = ids[0];
@@ -10954,14 +10968,19 @@ export class Editor {
       ctx.fillText(String(pts.length - 1), e.x + 4 / this.r.view.scale, e.y - 4 / this.r.view.scale);
     } else if (t.kind === 'ring') {
       let pts: Vec[];
+      // (on a crowded atom, or with Alt: the new bond the ring hangs on, as finishDraw makes it)
+      const dir = startAtom && norm(fromAngle(snapAngle(angleOf(sub(d.last, startAtom)))));
+      const grow = startAtom && this.ringBondDir(startAtom, d.alt, dir!);
       if (h && h.kind === 'bond') {
         const b = doc.bonds.get(h.id)!;
         pts = fusedRing(doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!, t.size, fuseSide(doc, b, t.size, d.last));
       } else if (startAtom) {
-        pts = ringOnAtom(startAtom, norm(fromAngle(snapAngle(angleOf(sub(d.last, startAtom))))), t.size, L);
+        const on = grow ? add(startAtom, mul(grow, L)) : startAtom;
+        pts = ringOnAtom(on, grow ?? dir!, t.size, L);
+        if (grow) bonds([{ a: startAtom, b: on, order: 1 }]);
       } else pts = freeRing(d.start, t.size, L, d.last);
       // the whole ring as it will be drawn: its double bonds where they will go (Shift moves them round), and the circle with Ctrl
-      const ids = ringAtomsAt(doc, pts, h && h.kind === 'bond' ? [doc.bonds.get(h.id)!.a1, doc.bonds.get(h.id)!.a2] : startAtom ? [startAtom.id] : undefined, this.pickableAtom);
+      const ids = ringAtomsAt(doc, pts, h && h.kind === 'bond' ? [doc.bonds.get(h.id)!.a1, doc.bonds.get(h.id)!.a2] : startAtom && !grow ? [startAtom.id] : undefined, this.pickableAtom);
       const dbl = ringDoubles(doc, ids, { aromatic: t.aromatic, shiftPhase: d.shift });
       const c = pts.reduce((s, q) => add(s, mul(q, 1 / pts.length)), { x: 0, y: 0 });
       const circled = t.aromatic && d.ctrl;

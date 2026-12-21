@@ -167,3 +167,20 @@ describe('sketching chemistry', () => {
     expect(bonds.every((id) => doc.bonds.has(id))).toBe(true);
   });
 });
+
+describe('sketching from atoms with bonds', () => {
+  // isobutane's middle carbon (PubChem CID 6360) has three bonds: one more is all it takes
+  it('hangs a ring drawn from an atom with three bonds on a new bond', () => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    let mid = 0;
+    doc.edit('Build', () => {
+      const c = doc.addAtom(0, 0, 6);
+      mid = c.id;
+      for (const deg of [180, 240, 300]) doc.addBond(c.id, doc.addAtom(L * Math.cos(deg * Math.PI / 180), L * Math.sin(deg * Math.PI / 180), 6).id, 1);
+    });
+    const { h } = host(doc);
+    new Sketcher(h).stroke(polygon({ x: 0, y: L * 1.05 }, L, 6));
+    expect(doc.degree(mid)).toBe(4);
+    expect(doc.atoms.size).toBe(10);
+  });
+});

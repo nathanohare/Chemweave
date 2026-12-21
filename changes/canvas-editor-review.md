@@ -1,2 +1,3 @@
 Fixed: Canvas: Align and Distribute now move a structure and the ID label or descriptors linked to it as one object, so the label stays in its place and structures end up evenly spaced. Arrange in a Row, Column or Grid does the same for linked captions and descriptors.
 Fixed: Canvas: when a structure is cut in two, its formula and masses now stay with the larger piece, as its ID label does, instead of going to whichever piece was drawn first.
+Fixed: Canvas: dragging with a Ring tool from an atom that already has three bonds, or with Alt held, now attaches the ring by a new bond in the direction dragged, as a click there does, and the preview shows it. A ring drawn there with the Sketch tool does the same, so no carbon ends up with five bonds.

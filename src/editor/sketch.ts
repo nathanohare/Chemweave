@@ -497,6 +497,8 @@ export class Sketcher {
       if (da < 0.3 * L && db < 0.3 * L && (!best || da + db < best.d)) best = { a, b, d: da + db };
     }
     let verts: Vec[];
+    // (an atom with three bonds already: the ring hangs on a new bond from it, as the Ring tool draws it there)
+    let hung: Atom | undefined;
     if (locked) {
       verts = freeRing(k.centre, n, L);
       // (clear of every structure: nothing within the ring, on its edges or under the stroke)
@@ -508,10 +510,18 @@ export class Sketcher {
       verts = fusedRing(best.a, best.b, n, side);
     } else {
       const on = nearestOnPath(doc, r, 0.3 * L);
-      verts = on ? ringOnAtom(on, unit(sub(k.centre, on)), n, bondLength(doc, on)) : freeRing(k.centre, n, L);
+      if (on && doc.degree(on.id) >= 3) {
+        const dir = sproutDir(doc, on.id);
+        hung = on;
+        verts = ringOnAtom(add(on, mul(dir, bondLength(doc, on))), dir, n, bondLength(doc, on));
+      } else verts = on ? ringOnAtom(on, unit(sub(k.centre, on)), n, bondLength(doc, on)) : freeRing(k.centre, n, L);
     }
     let first: number | undefined;
-    doc.edit(aromatic ? 'Sketch Benzene' : `Sketch ${n}-Ring`, () => { first = placeRing(doc, verts, { aromatic })[0]; });
+    doc.edit(aromatic ? 'Sketch Benzene' : `Sketch ${n}-Ring`, () => {
+      const ids = placeRing(doc, verts, { aromatic });
+      first = ids[0];
+      if (hung && first !== hung.id && !doc.bondBetween(hung.id, first)) doc.addBond(hung.id, first, 1);
+    });
     if (first !== undefined) this.h.setHot(first);
     this.h.done();
   }
