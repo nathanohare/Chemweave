@@ -162,6 +162,17 @@ function repeats(v: string | null | undefined): number {
   return Number.isFinite(n) && n >= 1 ? n : 1;
 }
 
+/**
+ * The block an array formula fills from its cell (table:number-matrix-columns-spanned and
+ * number-matrix-rows-spanned of a table:table-cell, OpenDocument 1.3 Part 3, 9.1.4), or null for a cell that isn't one.
+ */
+function matrixSpan(cell: Element): { rows: number; cols: number } | null {
+  const cols = tAttr(cell, 'number-matrix-columns-spanned'), rows = tAttr(cell, 'number-matrix-rows-spanned');
+  // (an attribute that isn't there is null, or '' in some readers)
+  if ((!cols && !rows) || !tAttr(cell, 'formula')) return null;
+  return { rows: repeats(rows), cols: repeats(cols) };
+}
+
 /** Runs of spaces shortened to fit their cell, in the file being read (reset by readOds). */
 let spacesCut = 0;
 
@@ -332,6 +343,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
+  // (and the blocks array formulas fill, all together: each is made cell by cell, whatever size the file says)
+  let arrayBudget = REPEATED_CELLS;
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -387,6 +400,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       // the last column holding something or a look of its own
       let lastUsed = -1;
       const merges: Range[] = [];
+      // the last row of the array formulas' blocks over each column (and of them all)
+      const blockEnd: number[] = [];
+      let lastBlockRow = -1;
       let r = 0;
       const rowEls = rowsOf(t);
       for (const row of rowEls) {
@@ -488,12 +504,26 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           }
         }
         // the row's cells, made once: those that hold something in every copy, a look alone in the first 1000
-        const full: { col: number; cell: { input?: string; style?: CellStyle } }[] = [];
+        const full: { col: number; cell: { input?: string; style?: CellStyle; array?: { rows: number; cols: number } } }[] = [];
         const lookOnly: typeof full = [];
-        for (const { input, shown, at, cn, narrow } of read) {
+        for (const { cell: el, input, shown, at, cn, narrow } of read) {
           if (input === undefined && (!shown || !narrow)) continue;
           const fmt = input?.numFmt;
-          const cell = { input: input?.text || undefined, style: fmt ? { ...shown, numFmt: fmt } : shown };
+          const array = matrixSpan(el);
+          if (array) {
+            array.rows = Math.min(array.rows, MAX_ROWS - r);
+            array.cols = Math.min(array.cols, MAX_COLS - at);
+            const area = array.rows * array.cols;
+            // (a block in a repeated cell, inside another block, or past the blocks' budget, as only a damaged
+            // file has, keeps to its own cell: the values around it stay as the file has them)
+            if (area > 1 && (rn > 1 || cn > 1 || (blockEnd[at] ?? -1) >= r || area > arrayBudget)) array.rows = array.cols = 1;
+            else if (area > 1) {
+              arrayBudget -= area;
+              for (let k = at; k < at + array.cols; k++) blockEnd[k] = Math.max(blockEnd[k] ?? -1, r + array.rows - 1);
+              lastBlockRow = Math.max(lastBlockRow, r + array.rows - 1);
+            }
+          }
+          const cell = { input: input?.text || undefined, style: fmt ? { ...shown, numFmt: fmt } : shown, ...(array ? { array } : {}) };
           for (let j = 0; j < (input !== undefined ? cn : Math.min(cn, 256)); j++) (input !== undefined ? full : lookOnly).push({ col: at + j, cell });
         }
         // (looks alone count against the same budget when the row repeats: coordinators #779)
@@ -505,7 +535,19 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           // (what is left out is said, as for values)
           if (lookCopies < want) { cutLookRows += want - lookCopies; cutLookRowCells += (want - lookCopies) * lookOnly.length; }
         }
-        s.loadRepeatedRows(r, copies, full);
+        // (a block's other cells hold the values the array formula gave them: they keep their look, and the
+        // formula fills them again. A repeated row can reach past a block's end, so it is loaded in parts)
+        for (let k = 0; k < copies;) {
+          let next = copies;
+          const part = r + k > lastBlockRow ? full : full.map((x) => {
+            const end = blockEnd[x.col] ?? -1;
+            if (end < r + k || !x.cell.input || x.cell.input.startsWith('=')) return x;
+            next = Math.min(next, end - r + 1);
+            return { col: x.col, cell: { style: x.cell.style } };
+          });
+          s.loadRepeatedRows(r + k, next - k, part);
+          k = next;
+        }
         s.loadRepeatedRows(r, lookCopies, lookOnly);
         for (const { cell, at, first } of read) {
           if (!first) continue;
