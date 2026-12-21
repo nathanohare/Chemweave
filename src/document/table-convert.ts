@@ -8,7 +8,7 @@ import { cleanPara, fitParas, paraCount, paraRange, splitParagraphs } from '../t
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, styleOf, type DocObject, type DocText } from './document';
 import type { CellBlock } from './table-styles';
-import { linkedHf, sectionsOf } from './sections';
+import { hasTitlePg, linkedHf, sectionsOf } from './sections';
 
 /** What separates the cells in the text: tabs, commas, semicolons, each paragraph its own cell, or another character. */
 export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string };
@@ -112,7 +112,9 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const out = [...paras.slice(0, first), tp, ...(atEnd ? [N] : []), ...paras.slice(last + 1)];
   // a section break inside the text taken in moves to the paragraph after the table, so the text
   // after it keeps that section's page setup, and its own headers and footers when it has none
-  const inside = paras.slice(first + 1, last + 1).map((p) => p.section).filter((x) => !!x);
+  // (not at the end of the document: with no text after it the section would be a page holding only
+  // the empty paragraph under the table)
+  const inside = atEnd ? [] : paras.slice(first + 1, last + 1).map((p) => p.section).filter((x) => !!x);
   if (inside.length) {
     const at = first + 1;
     // (what those sections had from the breaks before them goes with it too: the page setup the
@@ -127,6 +129,14 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
       const br = inside[inside.length - 1];
       out[at] = { ...(out[at] ?? N), section: { ...br, page: was.page, ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg) } : {}) } };
     } else out[at] = { ...out[at], section: { ...next, page: next.page ?? was.page, ...(!next.hf && ownHf ? { hf: linkedHf(ownHf, next.titlePg) } : {}) } };
+    // (sections linked on through it had the Different First Page of the header and footer that went into
+    // the table, not this section's own: said on each now)
+    if (ownHf && !next?.hf && out[at].section?.hf !== ownHf) {
+      for (let p = at + 1; p < out.length && !out[p]?.section?.hf; p++) {
+        const s = out[p]?.section;
+        if (s && s.titlePg === undefined) out[p] = { ...out[p], section: { ...s, titlePg: hasTitlePg(ownHf) } };
+      }
+    }
   }
   return { t: { ...t, runs, paras: out, objects: { ...t.objects, [id]: { kind: 'table', table } } }, id };
 }

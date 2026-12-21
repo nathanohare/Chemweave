@@ -141,7 +141,7 @@ export function bibFrame(entries: BibEntry[], st: NamedStyle, ps: ParaStyle, mea
     if (i) runs.push({ ...base, text: '\n' });
     runs.push({ ...base, text: e.label }, { ...base, obj: -(i + 1), text: OBJECT_CHAR });
     widths.push(Math.max(0.25 * size, hang - measure(e.label, size, family, '')));
-    for (const p of e.pieces) runs.push({ ...rt.cleanStyle({ ...base, italic: p.italic, bold: p.bold, underline: p.underline, sup: p.sup, sub: p.sub, link: p.link }), text: p.text });
+    for (const p of e.pieces) runs.push({ ...rt.cleanStyle({ ...base, italic: p.italic, bold: p.bold, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link }), text: p.text });
   });
   const paras = entries.map((): ParaStyle => ({ indent: hang, firstLine: -hang, line: ps.line }));
   return { runs, paras, spacer: (id) => widths[-id - 1] ?? 0 };
@@ -1086,7 +1086,10 @@ export class DocLayouter {
     // endnotes after the text, in the order of their numbers, each kept whole on a page (in the
     // views without pages, the footnotes too, before them), under a short line
     // (a note whose number a tracked change took out of this view is left out, as at the foot of a page)
-    const inText = objectsInText(t.runs.filter((r) => !goneInView(r, this.review)));
+    // (nor one numbered in a paragraph Outline leaves out)
+    const outOfView = only?.hidden;
+    const viewRuns = outOfView?.size ? splitParagraphs(t.runs).filter((_r, p) => !outOfView.has(p)).flat() : t.runs;
+    const inText = objectsInText(viewRuns.filter((r) => !goneInView(r, this.review)));
     const tail = (end: boolean) => inText.filter((id, i) => { const o = t.objects[id]; return o?.kind === 'note' && !!o.end === end && inText.indexOf(id) === i; });
     const lastLine = Math.max(0, lines.length - 1);
     for (const group of [only?.notesAtEnd ? tail(false) : [], tail(true)]) {

@@ -38,7 +38,7 @@ import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { BULLET_LIBRARY, LIST_SCHEMES, cleanPara, fitParas, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
 import {
-  PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
+  PRINT_VIEW, VIEW_NAMES as VIEW_LABEL, changeLevel, withHeadings, continuous, foldHeadings, hiddenParas, moveParas, newOutline, outlineLevel, shiftFolds, subtreeEnd, toggleFold,
   type DocViewKind, type OutlineOp, type OutlineState, type ScreenView,
 } from '../document/doc-views';
 import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
@@ -333,6 +333,17 @@ const BOX_TAKES: Record<OwnBox, (kind: string) => boolean> = {
   note: (k) => k === 'cite',
   textbox: (k) => !LISTS_AND_BOXES.includes(k),
 };
+
+/** What a table cell takes none of in a paste (a table goes in as a table in the cell). */
+const NOT_IN_CELL = LISTS_AND_BOXES.filter((k) => k !== 'table');
+/** What a copy's text for other programs leaves out (of a note, all but its number). */
+const NOT_AS_TEXT = ['drawing', 'picture', 'math', ...NOT_IN_CELL];
+/** What a paste left out, and what it was pasted into, for the message that says so. */
+const LEFT_OUT_NAMES: Partial<Record<DocObject['kind'], string>> = {
+  drawing: 'structures', picture: 'pictures', textbox: 'text boxes', table: 'tables', note: 'notes', math: 'equations', cite: 'citations',
+  bib: 'bibliography', toc: 'table of contents', tof: 'table of figures', index: 'index', toa: 'table of authorities',
+};
+const BOX_NAMES: Record<OwnBox | 'cell', string> = { hf: 'a header or footer', note: 'a note', textbox: 'a text box', cell: 'a table cell' };
 
 /**
  * The target of a reference pasted with `ids` (its id in the copy → here): its pasted caption, or
@@ -1416,7 +1427,7 @@ export class DocumentMode {
       if (!ok) f.endBox();
     }
     this.caretOn = true;
-    if (kind === 'text') this.keepFolds();
+    if (kind === 'text') { this.keepFolds(); this.showTyped(); }
     // Outline: off text folded out of sight (this comes back here once moved)
     if (this.snapShown()) {
       if (kind === 'text') { this.sizeSpaces(); this.host.changed(); }
@@ -2570,6 +2581,8 @@ export class DocumentMode {
       const r = h ? htmlToRich(h) : null;
       if (r) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? r.paras : undefined);
       else if (t) box.ed.pastePlain(t);
+      // (this window's copy from the document's text: its fields and tables came as their text)
+      if (own && !plain && kind) { const made = own; this.sayLeftOut(made, kind, (id) => !NOT_AS_TEXT.includes(made.objects[id]?.kind)); }
       return;
     }
     // (Keep Text Only after a drawing copied here that the browser would not take: that drawing is what
@@ -2701,6 +2714,19 @@ export class DocumentMode {
     // again from here, so the paste is the document's step of Undo alone (not also one of the
     // box's own, whose Undo would leave the figures behind and make a step over the paste)
     if (!b.hf) this.boxAgain();
+    this.sayLeftOut(own, kind, (id) => { const to = ids.get(id); return (to !== undefined && placed.has(to)) || !!own.shown?.[id]; });
+  }
+
+  /** Say what a paste of this window's own copy left out of the header, note, text box or table cell typed into (`kept`: what went in, itself or as its text). */
+  private sayLeftOut(own: OwnCopy, kind: OwnBox | 'cell', kept: (id: number) => boolean): void {
+    const out = new Set(own.runs.flatMap((r) => {
+      const o = r.obj === undefined ? undefined : own.objects[r.obj];
+      return o && !kept(r.obj!) ? [LEFT_OUT_NAMES[o.kind] ?? 'fields'] : [];
+    }));
+    if (!out.size) return;
+    const names = [...out].sort();
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+    this.host.flash(`Left out of the paste into ${BOX_NAMES[kind]}: ${list}.`, 6000);
   }
 
   /** As cellAgain, for the note or text box typed into: its typing starts again from here. */
@@ -2736,7 +2762,7 @@ export class DocumentMode {
     }
     const b = f.box?.cell ? f.box : null;
     // into a table cell: no text boxes, bibliographies or notes inside it (a table goes in as a table in the cell)
-    const runs = remap(own.runs).filter((r) => !b || r.obj === undefined || !['textbox', 'bib', 'toc', 'tof', 'index', 'toa', 'note'].includes(objects[r.obj]?.kind));
+    const runs = remap(own.runs).filter((r) => !b || r.obj === undefined || !NOT_IN_CELL.includes(objects[r.obj]?.kind));
     // references cited by pasted citations join the list (unless it has them; not those copied only for a
     // bibliography's entries)
     // (by the pasted citations only, not the document's own: one of these citing a reference deleted from the list
@@ -2750,6 +2776,7 @@ export class DocumentMode {
       b.ed.replace(b.ed.start, b.ed.end, runs, own.paras.length > 1 ? own.paras : undefined, 'edit');
       b.recorded = false;
       this.cellAgain();
+      this.sayLeftOut(own, 'cell', (id) => !NOT_IN_CELL.includes(own.objects[id]?.kind));
       return;
     }
     const ed = f.ed;
@@ -3160,6 +3187,19 @@ export class DocumentMode {
     this.lastFocus = to;
     ed.select(ed.collapsed ? to : ed.anchor, to);
     return true;
+  }
+
+  /**
+   * Outline showing a level no heading has: nothing of the text shows, so what was just typed or
+   * pasted (at the empty line, into the last paragraph) would go unseen. Every level is shown then.
+   */
+  private showTyped(): void {
+    const f = this.file;
+    if (!f || f.box || f.view.kind !== 'outline') return;
+    const o = this.outline();
+    if (!o.level || hiddenParas(f.t, o).size < paraCount(f.ed.text)) return;
+    f.view = { ...f.view, outline: { ...o, level: 0, collapsed: [] } };
+    this.host.flash('No heading has the level shown, so every level is shown now.');
   }
 
   /** Outline: folded headings stay on their paragraphs when paragraphs are added or taken away before them. */
@@ -4467,6 +4507,8 @@ export class DocumentMode {
   run(cmd: string): boolean {
     const f = this.file;
     if (!f) return false;
+    // (a citation picked in a note, text box or cell is the one Insert Citation and Zotero edit, though they leave it)
+    const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))) this.stopBox();
     if (/^table-/.test(cmd)) { this.tableCommand(cmd); return true; }
@@ -4637,8 +4679,8 @@ export class DocumentMode {
       case 'si-check': void this.siUi.showCheck(); break;
       case 'si-update': void this.siUi.update(true, true); break;
       case 'si-renumber': void this.siUi.renumberSi(); break;
-      case 'insert-citation': void this.insertCitation(); break;
-      case 'zotero-cite': void this.zotero('addEditCitation'); break;
+      case 'insert-citation': void this.insertCitation(cite); break;
+      case 'zotero-cite': void this.zotero('addEditCitation', cite); break;
       case 'zotero-bib': void this.zotero('addEditBibliography'); break;
       case 'zotero-refresh': void this.zotero('refresh'); break;
       case 'zotero-prefs': void this.zotero('setDocPrefs'); break;
@@ -5965,10 +6007,11 @@ export class DocumentMode {
    * follow the order references are first cited in. With a citation picked (or double-clicked),
    * changes what it cites.
    */
-  private async insertCitation(): Promise<void> {
+  private async insertCitation(at?: number): Promise<void> {
     const f = this.file!;
     const ed = f.ed;
-    const cur = this.pickedField('cite');
+    const given = at === undefined ? undefined : f.t.objects[at];
+    const cur = given?.kind === 'cite' ? { id: at!, o: given } : this.pickedField('cite');
     const refs = await chooseReferences(f.t, cur?.o.refs ?? [], async () => {
       await this.host.openReferences();
       return this.file === f ? f.t : null;
@@ -5992,7 +6035,7 @@ export class DocumentMode {
    * Refresh, Document Preferences, Unlink Citations), run by the Zotero app on this computer as
    * its Word plugin's are (zotero-live.ts). All it changes is one step to undo.
    */
-  private async zotero(command: ZoteroCommand): Promise<void> {
+  private async zotero(command: ZoteroCommand, cite?: number): Promise<void> {
     const f = this.file;
     if (!f) return;
     const post = this.host.zoteroPost;
@@ -6022,7 +6065,7 @@ export class DocumentMode {
         did(() => f.ed.replace(i, i + 1, runs, undefined, kind()));
         f.ed.select(shift(anchor), shift(focus));
       },
-      picked: () => (this.file === f ? this.pickedField('cite')?.id ?? this.pickedField('bib')?.id ?? null : null),
+      picked: () => (cite !== undefined && f.t.objects[cite]?.kind === 'cite' ? cite : this.file === f ? this.pickedField('cite')?.id ?? this.pickedField('bib')?.id ?? null : null),
       canInsert: () => this.file === f && !(f.box && !f.box.cell),
       insert: (o, sup) => {
         // (the text typed in: the table cell's, when it is being typed in)
