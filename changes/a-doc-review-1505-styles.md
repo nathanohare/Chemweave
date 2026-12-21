@@ -3,10 +3,10 @@ Fixed: Document: Select Text with Similar Formatting goes by the text that is se
 Fixed: Document: Sort keeps the lines of a paragraph made with Shift+Enter together and in order, and sorts by the first of them.
 Fixed: Document: Back to the Style's Borders takes away the lines on every side of the chosen cells, also the ones shared with the cells beside them.
 Fixed: Document: choosing a theme or Colors no longer turns the color of body styles and your own styles to black, and choosing a theme or Fonts leaves a style with a font of its own in that font.
-Fixed: Document: the picture of an embedded workbook shows wrapped text, conditional formatting, table styles, colors from number formats, strikethrough, indents and turned text, and has gridlines only when they are on and never over a fill.
+Fixed: Document: the picture of an embedded workbook shows wrapped text, conditional formatting (data bars and icons too), sparklines, table styles, colors from number formats, strikethrough, indents and turned text, and has gridlines only when they are on and never over a fill.
 Fixed: Document: a number too wide for its column in the picture of an embedded workbook is rounded to fit or shown as ####, and no longer loses its first digits or its minus sign.
-Fixed: Document: New Comment beside an emoji or a math letter takes the whole character and no longer breaks it in two.
-Fixed: Document: Move Up, Move Down, dragging, folding and changing the level in Outline treat a heading with a line break (Shift+Enter) in it as one heading.
+Fixed: Document: New Comment beside an emoji, a math letter or a letter with a combining accent takes the whole character and no longer breaks it apart.
+Fixed: Document: Outline and the Navigation pane treat a heading with a line break (Shift+Enter) in it as one heading: it is listed once, and is moved, dragged, folded, leveled and deleted whole. Moving paragraphs no longer lets a section start inside one.
 Fixed: Document: making a new style from a paragraph no longer takes away its right indent, exact line spacing, Keep Lines Together or right-to-left direction.
 Fixed: Document: Go To ▸ Field also finds form fields, indexes, tables of authorities and SI fields.
 Fixed: Document: Go To also finds figures, equations, fields and notes in table cells and text boxes, and Go To ▸ Footnote goes to the note with the number you type.
