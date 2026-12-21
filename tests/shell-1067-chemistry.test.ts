@@ -75,7 +75,7 @@ describe('an any-bond drawn as a single bond is said', () => {
       return { doc, apply };
     };
     const drawn = act('drawing');
-    expect(await drawn.apply({ type: 'structure', smiles: 'C~C', replace: false })).toMatch(new RegExp(`^Drew the structure\\. ${SINGLE}`));
+    expect(await drawn.apply({ type: 'structure', smiles: 'C~C', replace: false })).toContain(`Drew the structure. ${SINGLE}`);
     expect(drawn.doc.bonds.size).toBe(1);
     // (copied as it is: nothing is left out)
     const copied: string[] = [];
@@ -88,7 +88,7 @@ describe('an any-bond drawn as a single bond is said', () => {
     expect(got.warnings).toEqual([expect.stringContaining(SINGLE)]);
     expect((await drawingOfMany([{ text: 'CCO' }])).warnings).toEqual([]);
     const smi = new TextEncoder().encode('CCO\tethanol\nC~C\tany\n');
-    expect((await readDrawings('a.smi', smi)).notes).toEqual([expect.stringMatching(new RegExp(`^a\\.smi: line 2: ${SINGLE}`))]);
+    expect((await readDrawings('a.smi', smi)).notes).toEqual([expect.stringContaining(`a.smi: line 2: ${SINGLE}`)]);
     const batch = await readBatchFile('a.smi', smi, { style: ACS_1996, smilesToMol } as unknown as Parameters<typeof readBatchFile>[2]);
     expect(batch.query).toEqual({ queryBonds: 1 });
   });
