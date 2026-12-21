@@ -3437,7 +3437,7 @@ class Reader {
     const pr = kid(tbl, 'tblPr');
     const flag = (k: string) => pr?.getAttribute(k) === '1' || pr?.getAttribute(k) === 'true';
     const head = flag('firstRow') ? 1 : 0;
-    let read: TableData = { cols, rows: plainRows, head, lines: 'acs' };
+    let read: TableData = { cols, rows: plainRows, head, lines: 'none' };
     if (colAlign) read.align = colAlign;
     if (size !== undefined) read.size = size;
     // (what was saved here, for a table of ours)
@@ -3455,8 +3455,10 @@ class Reader {
     const styleColor = asSaved ? saved?.table.styleColor : ours && themeStyleColor(ours, this.theme.colors);
     if (ours) {
       // one of the styles kept here: the cells' fills and text colours that only repeat it go
-      read = unstyle({ ...read, style: ours, ...(styleColor ? { styleColor } : {}), look: { total: flag('lastRow'), bandRows: flag('bandRow'), firstCol: flag('firstCol'), lastCol: flag('lastCol'), bandCols: flag('bandCol') } });
+      read = unstyle({ ...read, lines: 'acs', style: ours, ...(styleColor ? { styleColor } : {}), look: { total: flag('lastRow'), bandRows: flag('bandRow'), firstCol: flag('firstCol'), lastCol: flag('lastCol'), bandCols: flag('bandCol') } });
     } else {
+      // (a table with no style has the lines its cells give themselves, read below, and no others: "No Style, No Grid",
+      // the id written here for a table with no style, and a table that names none)
       if (style === '{5940675A-B579-460E-94D1-54222C63F5DA}') read.lines = 'grid';
       else if (style && style !== '{2D5ABB26-0587-4C30-8999-92F81FD0307C}') {
         // a PowerPoint style: its fills and text colours, under any lines the cells give themselves

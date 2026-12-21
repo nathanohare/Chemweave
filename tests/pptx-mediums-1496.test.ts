@@ -359,6 +359,23 @@ describe('an outline that takes its width from the theme', () => {
   });
 });
 
+describe('a PowerPoint table with no style and no lines', () => {
+  it('has no lines here, nor when saved', async () => {
+    for (const id of ['{2D5ABB26-0587-4C30-8999-92F81FD0307C}', null]) {
+      const got = readPptx(deck(() => tableXml(id, ' firstRow="1"', plainRows())));
+      expect(tableOf(got).lines).toBe('none');
+      expect(/<a:ln[LRTB][^>]*><a:solidFill>/.test(slideOf(await saveAgain(got)))).toBe(false);
+    }
+  });
+
+  it('keeps the lines its cells have', () => {
+    const line = (k: string) => `<a:${k} w="12700">${solid('000000')}</a:${k}>`;
+    const all = ['lnL', 'lnR', 'lnT', 'lnB'].map(line).join('');
+    const got = readPptx(deck(() => tableXml('{2D5ABB26-0587-4C30-8999-92F81FD0307C}', '', plainRows().map((row) => row.map((c) => ({ ...c, pr: all }))))));
+    expect(tableOf(got).lines).toBe('grid');
+  });
+});
+
 describe('a filled PowerPoint box holding only an equation', () => {
   // [MS-ODRAWXML] a14:m: Office Math in a text box
   const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math', A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
