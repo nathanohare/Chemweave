@@ -63,8 +63,8 @@ export const DEUTERATED = guarded(new RegExp(`\\b(${DEUTERATED_NAMES})[-‐‑]d
   (m) => m[2] !== '' || /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM][-‐‑]d$/.test(m[0]));
 /** "d6-DMSO": group 1 the digits. */
 export const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-‐‑](?=(?:${DEUTERATED_NAMES})\\b)`, 'g'), /[A-Za-z0-9]/);
-/** A nucleus only before "NMR" or a decoupling brace, so "(m, 2H)" is left alone. */
-export const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=\s*NMR\b|\{|\})/g, /[A-Za-z0-9]/);
+/** A nucleus only before "NMR" (after a space or a dash, "1H–NMR") or a decoupling brace, or in a list in one ("13C{1H, 19F}"), so "(m, 2H)" is left alone. */
+export const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=[\s\-‐‑–−]{0,5}NMR\b|\s?\{|\s?\}|(?:\s?,\s?\d{1,3}\s?[A-Z][a-z]?){1,5}\s?\})/g, /[A-Za-z0-9]/);
 
 /** A match: where it is in the text, and its groups (0 the whole). */
 export interface Found { start: number; end: number; groups: string[] }

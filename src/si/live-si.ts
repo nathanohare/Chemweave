@@ -776,9 +776,20 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
  */
 function planNmrList(ctx: LiveSiContext, c: SiCompound, list: unknown[], replace: boolean): Planned {
   const problems: string[] = [];
-  const items = list.map((r, i) => nmrItem(ctx, r, `NMR report ${i + 1}`, problems, c, true)).filter((x): x is NmrItem => !!x);
-  if (problems.length) throw new LiveSiError(problems.join('\n'));
   const now = nmrList(c);
+  // (a report the compound has already, as app_read_si gives it, is kept as it is, whatever would be said of a new one: a
+  // list with a 7Li report typed on the page can be set back or added to. Each of the page's reports answers for one)
+  const kept = new Set<Json>();
+  const there = (r: unknown): NmrItem | null => {
+    if (!isObj(r) || typeof r.text !== 'string' || (r.label !== undefined && typeof r.label !== 'string')) return null;
+    const nucleus = nucleusOf(r.nucleus) || partText(r.nucleus), text = r.text.trim();
+    const has = now.find((x) => !kept.has(x) && (nucleusOf(x.nucleus) || partText(x.nucleus)) === nucleus && partText(x.text).trim() === text);
+    if (!has) return null;
+    kept.add(has);
+    return { c, nucleus, text, label: r.label?.trim() };
+  };
+  const items = list.map((r, i) => there(r) ?? nmrItem(ctx, r, `NMR report ${i + 1}`, problems, c, true)).filter((x): x is NmrItem => !!x);
+  if (problems.length) throw new LiveSiError(problems.join('\n'));
   const what = fieldOf(ctx, c, { label: 'NMR peak reports' });
   const typedOnes = now.filter((r) => partText(r.text).trim() || partText(r.label).trim());
   const used = new Set<Json>();

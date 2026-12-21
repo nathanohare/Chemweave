@@ -333,7 +333,7 @@ export const PROTIATED_NUCLEI: ReadonlySet<string> = new Set(['2H']);
 /** The leading isotope of a nucleus field ("2H", "2H{1H}", "²H"), else, when that is none ("", "Other NMR"), of the
  *  report's own NMR label ("2H NMR", "²H{¹H} NMR"); null when neither gives one. */
 function reportIsotope(nucleus: string, text: string): string | null {
-  const own = /^\s*(\d{1,3}[A-Z][a-z]?)(?![a-z])/.exec(plainDigits(nucleus)) ?? /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^}]{0,20}\})?[\s-]{0,3}NMR/.exec(plainDigits(text));
+  const own = /^\s*(\d{1,3}[A-Z][a-z]?)(?![a-z])/.exec(plainDigits(nucleus)) ?? /(?:^|[^\w])(\d{1,3}[A-Z][a-z]?)\s{0,3}(?:\{[^}]{0,20}\})?[\s\-‐‑–−]{0,3}NMR/.exec(plainDigits(text));
   return own ? own[1] : null;
 }
 /** The leading isotope of a nucleus field ("13C" for "13C{1H}" and "¹³C"), or '' when it has none. */

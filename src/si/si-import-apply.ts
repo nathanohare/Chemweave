@@ -218,6 +218,13 @@ function beforeSpectra(project: SiProject): number | undefined {
 async function addReferences(project: SiProject, plan: ImportPlan, result: ApplyResult): Promise<Map<string, string[]>> {
   const found = (plan.references ?? []) as ImportedReference[];
   const ids = new Map<number, string>();
+  // (a reference list that isn't saved over, one with a damaged entry say, takes no more: they are left out, and said, and
+  // the rest is imported, its citation numbers as text)
+  if (project.referencesHeld) {
+    const n = found.filter((r) => r.keep).length;
+    if (n) result.notes.push(`${n === 1 ? 'The reference was' : `The ${n} references were`} not imported, and citation numbers stay as text: ${project.referencesHeld}`);
+    return new Map();
+  }
   for (let k = 0; k < found.length; k++) {
     const r = found[k];
     if (!r.keep) continue;

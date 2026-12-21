@@ -84,8 +84,9 @@ const DEUTERATED = guarded(new RegExp(`\\b(${NAMES_ANY_CASE})[-\u2010\u2011]d(\\
 // the same the other way round: "d6-DMSO"
 const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-\u2010\u2011](?=(?:${NAMES_ANY_CASE})\\b)`, 'g'), /[A-Za-z0-9]/);
 export const SOLVENT_FORMULAS = ['CDCl3', 'CD2Cl2', 'CD3OD', 'CD3CN', 'C6D6', 'D2O', 'CD3SOCD3'];
-// a nucleus only before "NMR" or a decoupling brace, so integrations ("2H") are left alone
-const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=\s*NMR\b|\{|\})/g, /[A-Za-z0-9]/);
+// a nucleus only before "NMR" (after a space or a dash, "1H–NMR") or a decoupling brace, or in a list in one ("13C{1H, 19F}"), so
+// integrations ("2H") are left alone (the same as src/si/chemtext.ts)
+const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=[\s\-‐‑–−]{0,5}NMR\b|\s?\{|\s?\}|(?:\s?,\s?\d{1,3}\s?[A-Z][a-z]?){1,5}\s?\})/g, /[A-Za-z0-9]/);
 const RANGE_CHAIN = /\d[\d.]*(?:-\d[\d.]*)+/g;
 
 /** Units written after a number with a space (ACS: "1.2 mmol", "8.0 Hz", "25 °C"). */
@@ -366,11 +367,11 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     }
     for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
   }
-  // a nucleus in this word ("13C{1H}"), or just before an "NMR" typed now ("1H NMR")
+  // a nucleus in this word ("13C{1H}"), just before an "NMR" typed now ("1H NMR", "1H–NMR"), or in the list a brace typed now ends ("{1H, 19F}")
   if (rules?.nucleus !== false) {
     for (const m of text.slice(0, end + 1).matchAll(NUCLEUS)) {
       const nucEnd = m.index! + m[0].length;
-      if (nucEnd > end || !(m.index! >= wordStart || /^\s*NMR$/.test(text.slice(nucEnd, end)))) continue;
+      if (nucEnd > end || !(m.index! >= wordStart || /^(?:[\s\-‐‑–−]{0,5}NMR|\s?,[^{}]{0,40}\})$/.test(text.slice(nucEnd, end)))) continue;
       for (let i = m.index!; i < m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sup' });
     }
   }
