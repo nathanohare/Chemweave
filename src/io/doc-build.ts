@@ -3,8 +3,36 @@
 // (tables, pictures, notes) put in the text, then the whole made into a document.
 
 import * as rt from '../richtext';
-import type { ParaStyle, TextRun } from '../model';
+import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
+import { maxOf } from './min-max';
 import { OBJECT_CHAR, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle } from '../document/document';
+
+/** A column follows its most common alignment, with left winning a tie. */
+export function columnAlign(rows: TableCell[][], ci: number, unset?: Justify): Justify {
+  const count = new Map<Justify, number>();
+  for (const row of rows) { const a = row[ci]?.align ?? unset; if (a && row[ci]?.runs.some((r) => r.text)) count.set(a, (count.get(a) ?? 0) + 1); }
+  const most = Math.max(0, maxOf(count.values()));
+  if (!most || (count.get('left') ?? 0) === most) return 'left';
+  return [...count.entries()].find(([, n]) => n === most)![0];
+}
+
+/** First paragraph sets the cell. Keep explicit paragraph choices in mixed cells. */
+export function alignCells(table: TableData): void {
+  for (const row of table.rows) for (const cell of row) {
+    if (!cell.paras?.length) continue;
+    const a = cell.paras[0].align ?? 'left';
+    cell.align = a;
+    // Paragraphs retain their formatting. Spell out left where an inherited alignment would change it.
+    if (a !== 'left') cell.paras = cell.paras.map((p) => p.align ? p : { ...p, align: 'left' });
+  }
+  const align = table.cols.map((_, i) => columnAlign(table.rows, i, 'left'));
+  table.align = align;
+  for (const row of table.rows) row.forEach((c, i) => {
+    const a = c.align ?? 'left';
+    if (a === align[i]) delete c.align;
+    else c.align = a;
+  });
+}
 
 /** Style ids for headings by level, and the title (as Word's and ours are). */
 export const headingId = (level: number): string => `Heading${Math.max(1, Math.min(9, Math.round(level)))}`;

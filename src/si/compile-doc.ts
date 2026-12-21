@@ -20,6 +20,7 @@ import { plainText, type RunStyle } from '../richtext';
 import { LINK_COLOUR } from '../links';
 import { bookmarksOf } from '../document/bookmarks';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { jpegDensity } from '../render/image-header';
 import { CITE, MENTION, parseMarkup, citationsOf, type Paragraph, type Run } from './markup';
 import { fieldKeys, valuesOf, compoundName, printedName, compoundsOf, type Json, type SiCompound, type SiProject, type SiScheme, type SiSection } from './project';
 import { displayId, type IdReport } from './compound-ids';
@@ -212,16 +213,15 @@ export function pictureDpi(b: Uint8Array, mime: string): number | null {
     for (let i = 8; i + 12 <= b.length;) {
       const len = dv.getUint32(i);
       const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
-      if (type === 'pHYs' && len >= 9 && b[i + 16] === 1) return dv.getUint32(i + 8) * 0.0254;
+      if (type === 'pHYs' && len === 9 && i + 21 <= b.length && b[i + 16] === 1) {
+        const x = dv.getUint32(i + 8), y = dv.getUint32(i + 12);
+        return x && y ? x * 0.0254 : null;
+      }
       if (type === 'IDAT' || type === 'IEND') break;
       i += 12 + len;
     }
   }
-  if (mime === 'image/jpeg' && b.length > 18 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
-    const unit = b[13], x = dv.getUint16(14);
-    if (unit === 1 && x > 1) return x;
-    if (unit === 2 && x > 1) return x * 2.54;
-  }
+  if (mime === 'image/jpeg') return jpegDensity(b)?.x ?? null;
   return null;
 }
 

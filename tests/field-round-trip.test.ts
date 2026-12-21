@@ -803,6 +803,21 @@ const outerSample = (it: Item): Sample => (it.rootField === null ? it.sample : S
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const pptxOpts: PptxOptions = { async picture(d) { const b = d.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: b } : null; }, async svgToPng() { return PNG; } };
 const docxDeps: DocxDeps = { async picture() { return { png: PNG, w: 80, h: 40 }; }, async svgToPng() { return PNG; } };
+
+it('R3: Word point comment positions survive a save and reopen', async () => {
+  const note = { author: 'Researcher', date: '2026-01-01T00:00:00Z', text: 'Check this' };
+  const t = newDocument();
+  t.runs = [{ text: 'A', cmt: '0' }, { text: '\n\n' }];
+  t.paras = [{}, { soft: true }, { soft: true }];
+  t.comments = { 0: { ...note, point: 'after', afterBreaks: 2 } };
+  const back = (await readDocx(await writeDocx(t, docxDeps))).doc;
+  expect(back.comments?.[0]).toMatchObject({ point: 'after', afterBreaks: 2 });
+  const empty = newDocument();
+  empty.comments = { 0: { ...note, documentPoint: true } };
+  const again = (await readDocx(await writeDocx(empty, docxDeps))).doc;
+  expect(again.comments?.[0]).toMatchObject({ documentPoint: true, text: note.text });
+});
+
 const xlsxDeps: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => PNG };
 
 /**

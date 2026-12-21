@@ -24,7 +24,7 @@ import { fieldInstr } from '../document/fields';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
-import { fragment, wordTablePrint } from './native-print';
+import { fragment, wordTableDefaults, wordTablePrint } from './native-print';
 import { contentsAlt } from '../accessibility';
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
@@ -32,6 +32,8 @@ import { themeXml } from './xlsx-view';
 import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { fromDataUrl } from '../render/images';
+import { picturePart, sniffPicture } from './picture-parts';
+type PicturePart = NonNullable<ReturnType<typeof picturePart>>;
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -114,16 +116,8 @@ const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 const NS_SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
 /** A table looked up by a name from a file (a style id), with no prototype: "constructor" is no key of it. */
 const noProto = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
-// (no prototype: a picture's type comes from the file, and "constructor" or "__proto__" must find nothing)
-const MIME_EXT: Record<string, string> = noProto({
-  'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf',
-  'image/svg+xml': 'svg', 'image/tiff': 'tiff',
-});
 /** Picture types Word can't show, saved as PNG instead (ECMA-376 lists no WebP; never the bytes relabelled). */
 const AS_PNG = new Set(['image/webp']);
-const EXT_TYPE: Record<string, string> = {
-  png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', emf: 'image/x-emf', wmf: 'image/x-wmf', svg: 'image/svg+xml', tiff: 'image/tiff',
-};
 /** Word's names for its built-in styles (so Word treats ours as its own: the Navigation Pane, Insert Caption…). */
 const WORD_NAMES: Record<string, string> = noProto({
   Normal: 'Normal', Title: 'Title', Caption: 'caption',
@@ -167,22 +161,10 @@ const WORD_LINK_CHAR: Record<string, string> = noProto({ Hyperlink: '<w:unhideWh
 const JC: Record<Justify, string> = { left: 'left', center: 'center', right: 'right', justify: 'both' };
 
 /**
- * What is kept from Word on a paragraph, less what docx-read puts on a Word paragraph's first piece
- * only: its kept list's marks (keptListMark) and its contextual spacing as read.
- */
-const PIECE_KEYS = ['num', 'nk', 'nl', 'ni', 'nv', 'nr', 'nd', 'ctxA', 'ctxB'];
-function ownKeptless(wpx: string | undefined): string | undefined {
-  if (!wpx) return wpx;
-  let k: Record<string, string>;
-  try { k = JSON.parse(wpx) as Record<string, string>; } catch { return wpx; }
-  for (const key of PIECE_KEYS) delete k[key];
-  return Object.keys(k).length ? JSON.stringify(k) : undefined;
-}
-/**
  * Whether a paragraph carrying on the one before it after a line break (Shift+Enter), or a page or
  * column break inside the paragraph (Ctrl+Enter mid-line), goes in that Word paragraph: they look the same.
  */
-const joins = (prev: ParaStyle | undefined, ps: ParaStyle): boolean => continuesLine(prev, ps, { acrossBreaks: true, wpx: ownKeptless });
+const joins = (prev: ParaStyle | undefined, ps: ParaStyle): boolean => continuesLine(prev, ps, { acrossBreaks: true });
 /**
  * What starts the paragraph after it below the figures floating beside it (ParaStyle.clear): a
  * paragraph exactly 1 point high holding a text wrapping break that clears them (ECMA-376 part 1
@@ -298,6 +280,7 @@ class DocxWriter {
   private cmts = new Map<number, { c: CommentThread; wid: number; replies: number[]; point?: 'before' | 'after' }>();
   /** How much of each comment's text is still to be written (its range closes when none is left). */
   private cmtLeft = new Map<number, number>();
+  private cmtStarts = new Map<number, number[]>();
   private cmtOpen = new Set<number>();
   /** Comments marking only paragraph break(s), keyed by the paragraph index of their first break. */
   private cmtBreak = new Map<number, number[]>();
@@ -515,7 +498,8 @@ class DocxWriter {
     // (how many non-break characters each marks, an emoji or other character past U+FFFF counted as one,
     // and the first paragraph break it marks in case it marks only breaks)
     const left = new Map<number, number>(), chars = new Map<number, number>(), firstBreak = new Map<number, number>();
-    let paraAt = 0;
+    const breakAt = new Map<number, number>();
+    let paraAt = 0, offset = 0;
     for (const r of t.runs) {
       const ids = cmtIds(r.cmt);
       if (ids.length) {
@@ -524,18 +508,31 @@ class DocxWriter {
         for (const id of ids) { left.set(id, (left.get(id) ?? 0) + n); chars.set(id, (chars.get(id) ?? 0) + c); }
       }
       for (const ch of r.text) {
+        offset += ch.length;
         if (ch !== '\n') continue;
+        breakAt.set(offset - 1, paraAt);
         for (const id of ids) if (!firstBreak.has(id)) firstBreak.set(id, paraAt);
         paraAt++;
       }
+    }
+    const softEnds = new Map<number, number>();
+    for (const [pos, p] of [...breakAt].reverse()) {
+      if (t.paras[p + 1]?.soft) softEnds.set(pos, softEnds.get(pos + 1) ?? p + 1);
     }
     let next = 0;
     for (const p of placed) {
       const n = left.get(p.id) ?? 0;
       const brk = n === 0 ? firstBreak.get(p.id) : undefined;
-      if (n === 0 && brk === undefined) continue;
+      if (n === 0 && brk === undefined && !p.c.documentPoint) continue;
       this.cmts.set(p.id, { c: p.c, wid: next++, replies: (p.c.replies ?? []).map(() => next++) });
-      if (n > 0) this.cmtLeft.set(p.id, n);
+      const count = p.c.afterBreaks ?? 0, at = breakAt.get(p.end);
+      if (n === 0 && brk === undefined) this.cmtCarry.push(p.id);
+      else if (p.c.point === 'after' && chars.get(p.id) === 1 && Number.isSafeInteger(count) && count > 0 &&
+          at !== undefined && at + count <= (softEnds.get(p.end) ?? -1)) {
+        const ids = this.cmtStarts.get(at + count) ?? [];
+        ids.push(p.id);
+        this.cmtStarts.set(at + count, ids);
+      } else if (n > 0) this.cmtLeft.set(p.id, n);
       else { const list = this.cmtBreak.get(brk!) ?? []; list.push(p.id); this.cmtBreak.set(brk!, list); }
     }
     // (a comment Word had on a point, still on its one character: written as a point again)
@@ -544,7 +541,6 @@ class DocxWriter {
 
   async write(title: string): Promise<Uint8Array> {
     const pkg = this.pkg;
-    for (const [ext, type] of Object.entries(EXT_TYPE)) pkg.defaultType(ext, type);
     const main = 'word/document.xml';
     const body = await this.body(main);
     const secs = sectionsOf(this.t);
@@ -554,7 +550,9 @@ class DocxWriter {
     const bg = this.t.pageColor ? `<w:background w:color="${hex6(this.t.pageColor)}"/>` : '';
     pkg.add(main, `${HEAD}<w:document ${PART_NS}>${bg}<w:body>${body}${sect}</w:body></w:document>`, DOCX_CT.document);
     pkg.relate(main, DOCX_REL.styles, 'styles.xml');
-    pkg.add('word/styles.xml', this.styles(), DOCX_CT.styles);
+    const styles = this.styles();
+    if (Object.keys(this.model.tables).length) this.model.tableDefaults = wordTableDefaults(fragment(styles.slice(HEAD.length)));
+    pkg.add('word/styles.xml', styles, DOCX_CT.styles);
     // Design's theme as Word's own, so Word's Design tab shows it and new text and shapes take its
     // fonts and colours; else the document's own theme as it came
     const theme = wordTheme(this.t.design);
@@ -1079,6 +1077,7 @@ class DocxWriter {
     const isCompound = (id: number) => { const o = this.t.objects[id]; return o?.kind === 'seq' && o.name === COMPOUND; };
     const seqs = runs.filter((r) => r.obj !== undefined && this.bookmarks.has(r.obj) && !isCompound(r.obj)).map((r) => r.obj!);
     const out: string[] = contMark ? [contMark] : [];
+    if (index >= 0) for (const id of this.cmtStarts.get(index) ?? []) out.push(this.cmtZero(id));
     // the end of a move's range, put after the run it ends with
     const moveEnds: string[] = [];
     let open: { id: number; seq: number } | null = null;
@@ -1728,10 +1727,9 @@ class DocxWriter {
     // Word 2016's newer chart, with a picture of it for older programs
     let fallback = '';
     try {
-      const { mime, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src)));
-      const ext = MIME_EXT[mime];
-      if (ext && ext !== 'svg') {
-        const blip = this.media(main, bytes, ext);
+      const { place, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src)));
+      if (place.ext !== 'svg') {
+        const blip = this.media(main, bytes, place);
         const cx = emu(size.w), cy = emu(size.h), m = this.docPr++;
         fallback = '<w:drawing>' + this.placed(o, cx, cy,
           `<wp:docPr id="${m}" name="${CHART_NAME} ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
@@ -1749,22 +1747,21 @@ class DocxWriter {
    * in that program on a double-click. Always in line with the text.
    */
   private async embedded(main: string, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
-    let mime: string, bytes: Uint8Array;
+    let place: PicturePart, bytes: Uint8Array;
     try {
-      ({ mime, bytes } = await this.wordPicture(fromDataUrl(o.src)));
+      ({ place, bytes } = await this.wordPicture(fromDataUrl(o.src)));
     } catch {
       this.deps.warn?.(PICTURE_LOST_NOTE);
       return '';
     }
     const size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
-    let ext = MIME_EXT[mime];
-    if (!ext || ext === 'svg') {
-      if (mime !== 'image/svg+xml' || !this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
+    if (place.ext === 'svg') {
+      if (!this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
       const k = 300 / 72;
       const png = await this.svgPng(bytes, size, k);
       if (!png) return '';
       bytes = png;
-      ext = 'png';
+      place = picturePart('image/png')!;
     }
     let part: ReturnType<typeof embeddedPart>;
     try {
@@ -1773,7 +1770,7 @@ class DocxWriter {
       this.deps.warn?.(PICTURE_LOST_NOTE);
       return '';
     }
-    const img = this.media(main, bytes, ext);
+    const img = this.media(main, bytes, place);
     return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
@@ -1855,7 +1852,7 @@ class DocxWriter {
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale ?? 1, this.textW);
     const img = this.media(main, pic.png, 'png');
-    return this.objectXml(main, { bytes: chemdrawObject(cdx, prog, pic.emf ? { emf: pic.emf, w: pic.w, h: pic.h } : null), type: OLE_TYPE, rel: OLE_REL, path: 'oleObject{n}.bin' }, prog, img, { w: pic.w, h: pic.h }, size, rPr, false, alt);
+    return this.objectXml(main, { bytes: chemdrawObject(cdx, prog, pic.emf ? { emf: pic.emf, w: pic.w, h: pic.h } : null), type: OLE_TYPE, rel: OLE_REL, path: 'oleObject{n}.bin' }, prog, img, { w: pic.w, h: pic.h }, size, rPr, false, alt, o);
   }
 
   private oleCount = 0;
@@ -1871,20 +1868,23 @@ class DocxWriter {
   private vmlNo = 8193;
   private oleTypes = new Set<string>();
 
-  /** A picture's bytes as Word can hold them: a WebP one as PNG (its type unknown, so left out, when it can't be made one). */
-  private async wordPicture(p: { mime: string; bytes: Uint8Array }): Promise<{ mime: string; bytes: Uint8Array }> {
-    if (!AS_PNG.has(p.mime)) return p;
-    let png: Uint8Array | null = null;
-    try { png = this.deps.pictureToPng ? await this.deps.pictureToPng(p.bytes, p.mime) : null; } catch { png = null; }
-    return png ? { mime: 'image/png', bytes: png } : { mime: '', bytes: p.bytes };
+  /** Keep unfamiliar imported parts. WebP uses a real PNG conversion for Word. */
+  private async wordPicture(p: ReturnType<typeof fromDataUrl>): Promise<{ place: PicturePart; bytes: Uint8Array }> {
+    const place = picturePart(p.mime, p.ext, p.bytes);
+    if (!place || !p.bytes.length || (!place.byDefault && !p.ext && !sniffPicture(p.bytes))) throw new Error(PICTURE_LOST_NOTE);
+    if (!AS_PNG.has(place.type)) return { place, bytes: p.bytes };
+    const png = await this.deps.pictureToPng?.(p.bytes, place.type);
+    if (!png?.length) throw new Error(PICTURE_LOST_NOTE);
+    const pngPart = picturePart('image/png')!;
+    return { place: pngPart, bytes: png };
   }
 
   private async picture(main: string, id: number, o: DocObject, rPr: string): Promise<string> {
     if (o.kind === 'picture' && o.chart) return this.chart(main, id, o, o.chart, rPr);
     if (o.kind === 'picture' && o.embed) return this.embedded(main, o, o.embed, rPr);
     // a structure saved as a ChemDraw object: one that came from a ChemDraw object, or any when
-    // structures are saved as ChemDraw objects (in the line only, and not turned: as Word keeps objects)
-    if (o.kind === 'drawing' && !floatOf(o) && !o.rot && !o.flipH && !o.flipV && !o.frame && !lookOf(o)) {
+    // structures are saved as ChemDraw objects. The VML preview carries the turn and flips.
+    if (o.kind === 'drawing' && !floatOf(o) && !o.frame && !lookOf(o)) {
       const prog = o.ole ?? (this.deps.chemdrawObjects && o.contents.atoms.length ? chemdrawProg() : undefined);
       const got = prog ? await this.chemdrawDrawing(main, id, o, prog, rPr) : null;
       if (got) return got;
@@ -1899,7 +1899,7 @@ class DocxWriter {
       const pic = await this.drawingPicture(o);
       if (!pic) return '';
       if (main === 'word/document.xml' && pic.x !== undefined && pic.y !== undefined) {
-        const kids = diagramShapesXml(o.contents, t.drawingStyle);
+        const kids = diagramShapesXml(o.contents, t.drawingStyle, (rs, write) => this.linkedRuns(main, rs, write));
         const at = { x: pic.x, y: pic.y, w: pic.w, h: pic.h };
         if (kids) group = (docPr) => `${docPr}<wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="${WPG_NS}"><wpg:wgp><wpg:cNvGrpSpPr/>` +
           `<wpg:grpSpPr><a:xfrm${turnAttrs(o)}><a:off x="0" y="0"/><a:ext cx="${emu(size.w)}" cy="${emu(size.h)}"/><a:chOff x="${emu(at.x)}" y="${emu(at.y)}"/><a:chExt cx="${emu(at.w)}" cy="${emu(at.h)}"/></a:xfrm></wpg:grpSpPr>` +
@@ -1922,15 +1922,14 @@ class DocxWriter {
       name = `${DRAWING_NAME} ${id}`;
       smiles = await this.smilesOf(o.contents, t.drawingStyle);
     } else if (o.kind === 'picture') {
-      let mime: string, bytes: Uint8Array;
+      let place: PicturePart, bytes: Uint8Array;
       try {
-        ({ mime, bytes } = await this.wordPicture(fromDataUrl(o.src)));
+        ({ place, bytes } = await this.wordPicture(fromDataUrl(o.src)));
       } catch {
         this.deps.warn?.(PICTURE_LOST_NOTE);
         return '';
       }
-      const ext = MIME_EXT[mime];
-      if (!ext) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
+      const ext = place.ext;
       size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
       // what Word can't show live goes in worked in, with the original as the picture's layer
       let baked: Uint8Array | null = null;
@@ -1944,7 +1943,7 @@ class DocxWriter {
         if (!png) return '';
         blip = this.media(main, png, 'png');
         if (!baked) svgId = this.media(main, bytes, 'svg');
-      } else blip = this.media(main, bytes, ext);
+      } else blip = this.media(main, bytes, place);
       if (baked) { layer = blip; blip = this.media(main, baked, 'png'); }
       fx = o.fx;
       crop = o.crop;
@@ -1980,12 +1979,14 @@ class DocxWriter {
     if (!this.looks.has(key)) this.looks.set(key, pngLookHash(png));
     return this.looks.get(key)!;
   }
-  private media(from: string, bytes: Uint8Array, ext: string): string {
-    let name = this.mediaFiles.find(bytes, ext);
+  private media(from: string, bytes: Uint8Array, kind: 'png' | 'svg' | PicturePart): string {
+    const place = typeof kind === 'string' ? picturePart(undefined, kind)! : kind;
+    const key = `${place.ext}|${place.type}`;
+    let name = this.mediaFiles.find(bytes, key);
     if (!name) {
-      name = `media/image${++this.mediaCount}.${ext}`;
-      this.pkg.add(`word/${name}`, bytes);
-      this.mediaFiles.note(bytes, ext, name);
+      name = `media/image${++this.mediaCount}.${place.ext}`;
+      this.pkg.addPicture(`word/${name}`, bytes, place);
+      this.mediaFiles.note(bytes, key, name);
     }
     return this.pkg.relate(from, DOCX_REL.image, name);
   }
@@ -3197,10 +3198,19 @@ const LINE_JOINS = new Set(['round', 'miter', 'bevel']);
  * (the default), a line's cap and alignment (cap, algn: not drawn differently here) and a single
  * line's compound (cmpd sng, the default: a double or other compound line is Word's change), a hidden line's width, and a color's case (srgbClr val is hex, 20.1.2.3.32).
  */
-function canonical(el: Element | undefined): string {
+type ShapeColor = (color: Element) => string | null;
+function canonical(el: Element | undefined, color?: ShapeColor, units?: { x: number; y: number }): string {
   if (!el) return '';
   const name = el.localName;
   const kids = Array.from(el.children);
+  if (name === 'schemeClr' && color && !kids.length) {
+    const rgb = color(el)?.replace(/^#/, '');
+    if (rgb && /^[0-9a-f]{6}$/i.test(rgb)) return `srgbClr(val=${rgb.toUpperCase()})[]`;
+  }
+  if (name === 'path') {
+    const x = Number(el.getAttribute('w')), y = Number(el.getAttribute('h'));
+    units = x > 0 && y > 0 && Number.isFinite(x + y) ? { x, y } : undefined;
+  }
   if (EMPTY_SAYS_NOTHING.has(name) && !kids.length) return '';
   if (LINE_JOINS.has(name)) return '';
   if ((name === 'headEnd' || name === 'tailEnd') && (el.getAttribute('type') ?? 'none') === 'none') return '';
@@ -3210,8 +3220,16 @@ function canonical(el: Element | undefined): string {
     .filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:'))
     .filter((a) => !(name === 'ln' && (['cap', 'algn'].includes(a.localName) || (a.localName === 'cmpd' && a.value === 'sng') || (hidden && a.localName === 'w'))))
     .filter((a) => !((name === 'headEnd' || name === 'tailEnd') && ['w', 'len'].includes(a.localName) && a.value === 'med'))
-    .map((a) => `${a.localName}=${name === 'srgbClr' && a.localName === 'val' ? a.value.toUpperCase() : a.value}`).sort();
-  return `${name}(${attrs.join(' ')})[${kids.map(canonical).join('')}]`;
+    .filter((a) => !(name === 'path' && ((units && ['w', 'h'].includes(a.localName)) ||
+      (a.localName === 'fill' && a.value === 'norm') || (['stroke', 'extrusionOk'].includes(a.localName) && /^(1|true)$/.test(a.value)))))
+    .map((a) => {
+      let v = name === 'srgbClr' && a.localName === 'val' ? a.value.toUpperCase() : a.value;
+      const axis = a.localName === 'x' || a.localName === 'wR' ? 'x' : a.localName === 'y' || a.localName === 'hR' ? 'y' : null;
+      if (units && axis && /^-?\d+$/.test(v) && Number.isSafeInteger(Number(v))) v = String(Number(v) / units[axis]);
+      if (name === 'path' && ['stroke', 'extrusionOk'].includes(a.localName) && v === 'false') v = '0';
+      return `${a.localName}=${v}`;
+    }).sort();
+  return `${name}(${attrs.join(' ')})[${kids.map((k) => canonical(k, color, units)).join('')}]`;
 }
 
 /** A shape's fill (ECMA-376 Part 1, 20.1.8: the fill element in its spPr). */
@@ -3223,7 +3241,7 @@ const FILLS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill'
  * custGeom, fill and a:ln), as Word keeps them when it saves the file. (Computed alike for the
  * shapes as written now and as read: nothing of it is stored in the file.)
  */
-export function wspPrint(sp: Element): string {
+export function wspPrint(sp: Element, color?: ShapeColor): string {
   const name = Array.from(sp.getElementsByTagNameNS('*', 'cNvPr'))[0]?.getAttribute('name') ?? '';
   const spPr = Array.from(sp.children).find((k) => k.localName === 'spPr');
   const own = spPr ? Array.from(spPr.children) : [];
@@ -3232,8 +3250,8 @@ export function wspPrint(sp: Element): string {
   const kid = (n: string) => (x ? Array.from(x.children).find((k) => k.localName === n) : undefined);
   const text = Array.from(sp.getElementsByTagNameNS(W_NS, 't')).map((t) => t.textContent ?? '').join('');
   const geom = canonical(own.find((k) => k.localName === 'prstGeom' || k.localName === 'custGeom'));
-  const fill = canonical(own.find((k) => FILLS.has(k.localName)));
-  const ln = canonical(own.find((k) => k.localName === 'ln'));
+  const fill = canonical(own.find((k) => FILLS.has(k.localName)), color);
+  const ln = canonical(own.find((k) => k.localName === 'ln'), color);
   return JSON.stringify([name, at(x, 'rot', 'flipH', 'flipV'), at(kid('off'), 'x', 'y'), at(kid('ext'), 'cx', 'cy'), text, geom, fill, ln]);
 }
 
@@ -3261,7 +3279,7 @@ export function diagramShapePrints(c: Contents, style: DocStyle): string[] | nul
     // entity declared in text that came from a file could swell here)
     const doc = new DOMParser().parseFromString(withoutDoctype(`<x ${PART_NS}>${shapes}</x>`), 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) return null;
-    return Array.from(doc.documentElement.children).filter((k) => k.localName === 'wsp').map(wspPrint);
+    return Array.from(doc.documentElement.children).filter((k) => k.localName === 'wsp').map((sp) => wspPrint(sp));
   } catch {
     return null;
   }
@@ -3271,7 +3289,7 @@ export function diagramShapePrints(c: Contents, style: DocStyle): string[] | nul
  * A drawing that is just a diagram (and nothing else) as Word shapes for a group: each shape with
  * its text, and the connectors, in the drawing's own points. Null for any other drawing.
  */
-export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
+export function diagramShapesXml(c: Contents, style: DocStyle, linked?: (runs: TextRun[], write: (r: TextRun) => string) => string): string | null {
   const frame = diagramFrame(c);
   if (!frame) return null;
   const font = style.captionFont || 'Arial';
@@ -3282,7 +3300,7 @@ export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
     const def = geoDef(s.geo);
     const ins = def.prst ? 3.6 : 0;
     const anchor = s.textValign === 'top' ? 't' : s.textValign === 'bottom' ? 'b' : 'ctr';
-    const body = s.text?.runs.some((r) => r.text) ? `<wps:txbx><w:txbxContent>${shapeParagraphs(s.text.runs, s.text.paras, s.textAlign ?? 'center', font, style.captionSize)}</w:txbxContent></wps:txbx>` : '';
+    const body = s.text?.runs.some((r) => r.text) ? `<wps:txbx><w:txbxContent>${shapeParagraphs(s.text.runs, s.text.paras, s.textAlign ?? 'center', font, style.captionSize, linked)}</w:txbxContent></wps:txbx>` : '';
     out.push(`<wps:wsp><wps:cNvPr id="${k++}" name="${xml(s.name ?? def.name)}"/><wps:cNvSpPr/><wps:spPr>${xfrm(g.box, flipAttrs(s))}${g.geom}${g.fill}${g.ln}${g.shadow}</wps:spPr>${body}` +
       `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" anchor="${anchor}" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp>`);
   }
@@ -3294,7 +3312,7 @@ export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
 }
 
 /** A shape's text as Word paragraphs (bullets written out, as Word's lists need numbering of their own). */
-function shapeParagraphs(runs: TextRun[], paras: ParaStyle[] | undefined, align: Justify, font: string, size: number): string {
+function shapeParagraphs(runs: TextRun[], paras: ParaStyle[] | undefined, align: Justify, font: string, size: number, linked?: Parameters<typeof diagramShapesXml>[2]): string {
   const byPara = splitParagraphs(runs);
   const ps = fitParas(paras, byPara.length);
   return byPara.map((rs, i) => {
@@ -3303,7 +3321,10 @@ function shapeParagraphs(runs: TextRun[], paras: ParaStyle[] | undefined, align:
     const lvl = p.level ?? 0;
     const ind = p.list ? `<w:ind w:left="${twips(12 + 12 * lvl)}" w:hanging="${twips(9)}"/>` : '';
     const bullet = p.list ? tableRun({ text: '• ', size: rs[0]?.size, color: rs[0]?.color }, font, size) : '';
-    return `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${ind}<w:jc w:val="${jc}"/></w:pPr>${bullet}${rs.filter((r) => r.text).map((r) => tableRun(r, font, size, rs)).join('')}</w:p>`;
+    const text = rs.filter((r) => r.text);
+    const write = (r: TextRun) => tableRun(r, font, size, rs);
+    const body = linked ? linked(text, write) : text.map(write).join('');
+    return `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${ind}<w:jc w:val="${jc}"/></w:pPr>${bullet}${body}</w:p>`;
   }).join('') || '<w:p/>';
 }
 

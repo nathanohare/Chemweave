@@ -5,7 +5,7 @@
 
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { rasterSize } from './image-header';
+import { bmpOfDib, rasterSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -199,6 +199,10 @@ export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array; ext
  * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name.
  */
 export function pictureDataUrl(bytes: Uint8Array, mime: string, ext: string | undefined): string {
+  if (mime === 'image/bmp' && (bytes[0] !== 66 || bytes[1] !== 77)) {
+    const bmp = bmpOfDib(bytes);
+    if (bmp) return dataUrl(bmp.bytes, bmp.type);
+  }
   const url = dataUrl(bytes, mime);
   return ext && /^[a-z0-9]{1,12}$/i.test(ext) ? url.replace(';base64,', `;ext=${ext.toLowerCase()};base64,`) : url;
 }

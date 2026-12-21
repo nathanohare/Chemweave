@@ -9,7 +9,7 @@ import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
-import { DocBuilder, fromCp1252, headingId } from './doc-build';
+import { alignCells, DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf } from './min-max';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
@@ -800,6 +800,7 @@ class DocReader {
       const n = Math.min(widest, most);
       const widths = Array.from({ length: n }, (_, i) => cols[i] ?? 72);
       const table: TableData = { cols: widths, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head: 0, lines: 'grid' };
+      alignCells(table);
       this.b.table({ kind: 'table', table });
       // (a table ends a numbered list: what follows it counts again)
       this.counter.step({});

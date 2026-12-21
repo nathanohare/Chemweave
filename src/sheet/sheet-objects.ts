@@ -5,7 +5,7 @@
 import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
-import { fromDataUrl, showableSrc } from '../render/images';
+import { fromDataUrl, pictureDataUrl, showableSrc } from '../render/images';
 import { picturePart, pictureTypeOf } from '../io/picture-parts';
 import { shapeDef } from '../render/picture-fx';
 
@@ -282,8 +282,5 @@ export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mim
  */
 export function bytesDataUrl(bytes: Uint8Array, name: string): string | null {
   const mime = pictureTypeOf(name, bytes);
-  if (!mime) return null;
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:${mime};base64,${btoa(bin)}`;
+  return mime ? pictureDataUrl(bytes, mime, undefined) : null;
 }

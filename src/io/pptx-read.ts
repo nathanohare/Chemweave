@@ -149,6 +149,7 @@ const EXT_MIME: Record<string, string> = Object.assign(Object.create(null) as Re
 EXT_MIME.jpg = 'image/jpeg';
 EXT_MIME.tif = 'image/tiff';
 EXT_MIME.jpe = EXT_MIME.jfif = 'image/jpeg';
+EXT_MIME.dib = 'image/bmp';
 
 /** Picture types a web page can show. */
 export { imageSize };
@@ -2190,7 +2191,7 @@ class Reader {
       mime = target && bytes ? this.mediaMime(target, bytes) : undefined;
     }
     if (bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
-      img.src = dataUrl(bytes, mime);
+      img.src = pictureDataUrl(bytes, mime, undefined);
       img.px = imageSize(bytes, mime) ?? img.px;
       img.mime = mime;
     } else if (!asIs) {

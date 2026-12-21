@@ -11,13 +11,15 @@ import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../docum
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { COMPOUND, fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
-import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
+import { alignCells, DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, NOTE_SCALE, WORD_MAX_COLS } from '../table';
-import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
+import { dataUrl, fromDataUrl, pictureMime, turnedSize } from '../render/images';
+import { bmpOfDib } from '../render/image-header';
+import { emfInWmf } from '../render/wmf-read';
 import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
@@ -28,7 +30,7 @@ import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
@@ -161,46 +163,61 @@ interface Field {
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
 interface LevelDef { nfc: number; start: number; text: string }
 
-/**
- * A BMP file of a packed device-independent bitmap (a BITMAPINFO, its colors and its pixels, as RTF's
- * \dibitmap holds it): the file header ([MS-WMF] 2.2.2.9 DeviceIndependentBitmap; the BMP file's
- * BITMAPFILEHEADER, "BM", its size and where its pixels start) put before it. A DIB whose pixels are a
- * JPEG or PNG file (BI_JPEG, 4, or BI_PNG, 5: [MS-WMF] 2.1.1.7 Compression) is that file. Null when its
- * header isn't one of a DIB's sizes, it gives 0 bits a pixel with other pixels, or its colors run past its end.
- */
-function bmpOfDib(dib: Uint8Array): { bytes: Uint8Array; type: string } | null {
-  if (dib.length < 12) return null;
-  const u32 = (at: number) => (dib[at] | (dib[at + 1] << 8) | (dib[at + 2] << 16) | (dib[at + 3] << 24)) >>> 0;
-  const u16 = (at: number) => dib[at] | (dib[at + 1] << 8);
-  const head = u32(0);
-  let colors: number;
-  if (head === 12) {
-    // BITMAPCOREHEADER: three bytes a color, as many as the bits a pixel allow up to 8
-    const bits = u16(10);
-    if (bits === 0) return null;
-    colors = bits <= 8 ? 3 * (1 << bits) : 0;
-  } else if (head === 40 || head === 52 || head === 56 || head === 64 || head === 108 || head === 124) {
-    if (dib.length < 40) return null;
-    const bits = u16(14), compression = u32(16), used = u32(32);
-    // (the JPEG or PNG file after the header, when it is one; an OS/2 header's 4 is another thing, RLE24)
-    if ((compression === 4 || compression === 5) && head !== 64) {
-      const img = dib.subarray(head);
-      const jpeg = img[0] === 0xff && img[1] === 0xd8, png = img[0] === 0x89 && img[1] === 0x50 && img[2] === 0x4e && img[3] === 0x47;
-      return compression === 4 && jpeg ? { bytes: img, type: 'image/jpeg' } : compression === 5 && png ? { bytes: img, type: 'image/png' } : null;
-    }
-    // (0 bits a pixel is only for a JPEG or PNG's)
-    if (bits === 0) return null;
-    // (BI_BITFIELDS and BI_ALPHABITFIELDS after the 40-byte header: three or four masks)
-    const masks = head === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
-    colors = masks + 4 * (used || (bits <= 8 ? 1 << bits : 0));
-  } else return null;
-  const offset = 14 + head + colors;
-  if (offset - 14 > dib.length) return null;
-  const out = new Uint8Array(14 + dib.length);
-  const size = out.length;
-  out.set([0x42, 0x4d, size & 255, (size >>> 8) & 255, (size >>> 16) & 255, (size >>> 24) & 255, 0, 0, 0, 0, offset & 255, (offset >>> 8) & 255, (offset >>> 16) & 255, (offset >>> 24) & 255]);
-  out.set(dib, 14);
-  return { bytes: out, type: 'image/bmp' };
+/** A single RGB copy in a WMF ([MS-WMF] META_STRETCHDIB). */
+function wmfPicture(bytes: Uint8Array) {
+  const emf = emfInWmf(bytes);
+  if (emf && pictureMime('', emf) === 'image/x-emf') return { bytes: emf, type: 'image/x-emf' };
+  if (bytes.length < 18) return null;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (i: number) => v.getUint16(i, true), u32 = (i: number) => v.getUint32(i, true);
+  let at = u32(0) === 0x9ac6cdd7 ? 22 : 0;
+  if (at + 18 > bytes.length || u16(at + 2) !== 9) return null;
+  let dib: Uint8Array | undefined;
+  for (at += 18; at + 6 <= bytes.length;) {
+    const size = u32(at) * 2, fn = u16(at + 4);
+    if (size < 6 || at + size > bytes.length) return null;
+    if (!fn) break;
+    if (fn === 0x0f43) {
+      if (dib || size < 40 || u32(at + 6) !== 0xcc0020 || u16(at + 10) || u32(at + 16)) return null;
+      const core = u32(at + 28) === 12;
+      const w = core ? u16(at + 32) : u32(at + 32), h = core ? u16(at + 34) : Math.abs(v.getInt32(at + 36, true));
+      if (u16(at + 12) !== h || u16(at + 14) !== w || !u16(at + 20) || !u16(at + 22)) return null;
+      dib = bytes.subarray(at + 28, at + size);
+    } else if (![0x0103, 0x020b, 0x020c, 0x020d, 0x020e, 0x0107, 0x001e, 0x0127, 0x0626].includes(fn)) return null;
+    at += size;
+  }
+  return dib ? bmpOfDib(dib) : null;
+}
+
+/** RTF 1.9.1 Pictures, Windows BITMAP bits. Only formats with a known palette or direct color. */
+function windowsBitmap(bits: Uint8Array, p: { w?: number; h?: number; planes?: number; depth?: number; stride?: number }) {
+  const { w, h, planes = 1, depth = 1 } = p;
+  if (!w || !h || w < 1 || h < 1 || planes !== 1 || ![1, 16, 24, 32].includes(depth)) return null;
+  const row = Math.ceil(w * depth / 8), stride = p.stride ?? Math.ceil(row / 2) * 2;
+  if (stride < row || stride * h !== bits.length) return null;
+  const padded = Math.ceil(row / 4) * 4, start = depth === 1 ? 48 : 40;
+  const dib = new Uint8Array(start + padded * h), v = new DataView(dib.buffer);
+  v.setUint32(0, 40, true);
+  v.setInt32(4, w, true);
+  v.setInt32(8, -h, true);
+  v.setUint16(12, 1, true);
+  v.setUint16(14, depth, true);
+  if (depth === 1) dib.fill(255, 44, 47);
+  for (let i = 0; i < h; i++) dib.set(bits.subarray(i * stride, i * stride + row), start + i * padded);
+  return bmpOfDib(dib);
+}
+
+function listField(ins: string): DocObject | null {
+  if (!/^(TOC|INDEX|TOA)\b/i.test(ins)) return null;
+  const index = parseIndex(ins), toa = index ? null : parseToa(ins);
+  if (index) return { kind: 'index', ...index };
+  if (toa) return { kind: 'toa', ...toa };
+  if (!/^TOC\b/i.test(ins)) return null;
+  const fig = /\\c\s+"?([^"\\]+?)"?\s*(\\|$)/i.exec(ins);
+  if (fig || /\\t\s+"?caption\b/i.test(ins)) return { kind: 'tof', name: fig?.[1].trim() ?? '' };
+  if (/\\[tc]\b/i.test(ins)) return null;
+  const depth = /\\o\s*"?\s*1\s*-\s*(\d+)/i.exec(ins);
+  return { kind: 'toc', levels: Math.max(1, Math.min(3, Number(depth?.[1] ?? 3))), ...(/\\h\b/i.test(ins) ? {} : { noLinks: true }) };
 }
 
 /**
@@ -298,7 +315,7 @@ class RtfReader {
   private name = '';
   private rgb: [number, number, number] | null = null;
   private styleNum = 0;
-  private pict: { hex: string; bins: Uint8Array[]; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number; cropL?: number; cropR?: number; cropT?: number; cropB?: number } | null = null;
+  private pict: { hex: string; bins: Uint8Array[]; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number; cropL?: number; cropR?: number; cropT?: number; cropB?: number; planes?: number; depth?: number; stride?: number } | null = null;
   /** Footnotes and text boxes being read (one inside another stacks): their runs, kept apart from the text. */
   private notes: NoteState[] = [];
   private get note(): NoteState | null { return this.notes[this.notes.length - 1] ?? null; }
@@ -463,6 +480,7 @@ class RtfReader {
   }
 
   private groupOpened(): void {
+    if (this.st.dest === 'skip') return;
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
       const m = /^\\\*\\([a-zA-Z]+)/.exec(this.src.slice(this.i, this.i + 40));
@@ -500,6 +518,7 @@ class RtfReader {
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
     if (this.field && this.stack.length === this.field.depth) {
+      if (!this.field.inCode && !this.field.outer && !this.note && !this.ps.intbl && !this.st.hidden && !this.b.hasText) this.placeList();
       // (a page number field with no result text: in the look round it)
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
       // (a caption number with no result text: in the look round it)
@@ -778,6 +797,13 @@ class RtfReader {
     }
   }
 
+  private placeList(): boolean {
+    const list = this.field && listField(this.field.inst.trim());
+    if (!list) return false;
+    this.place(list, this.look());
+    return true;
+  }
+
   private word(w: string, n: number | null): void {
     const st = this.st;
     const on = n !== 0;
@@ -842,6 +868,9 @@ class RtfReader {
       case 'fldrslt': {
         // (the result of a field inside another field's instruction is part of that instruction, shown nowhere)
         if (this.field?.inCode) { st.dest = 'skip'; return; }
+        if (this.field && !this.field.outer && !this.note && !this.ps.intbl && !st.hidden && !this.b.hasText && this.placeList()) {
+          st.dest = 'skip'; return;
+        }
         st.dest = 'text';
         // a page number (PAGE) or the number of pages (NUMPAGES) in a header or footer: the field, not the number it showed when saved
         const pg = this.note?.hf && this.field ? /^\s*(PAGE|NUMPAGES)\b/i.exec(this.field.inst) : null;
@@ -1053,7 +1082,13 @@ class RtfReader {
       case 'jpegblip': if (this.pict) this.pict.type = 'image/jpeg'; return;
       // a device-independent bitmap (RTF 1.9.1, Pictures: \dibitmapN, a packed DIB) opens as the BMP file it is the body of
       case 'dibitmap': if (this.pict) this.pict.type = 'dib'; return;
-      case 'emfblip': case 'wmetafile': case 'macpict': case 'wbitmap': if (this.pict) this.pict.type = 'other'; return;
+      case 'emfblip': if (this.pict) this.pict.type = 'image/x-emf'; return;
+      case 'wmetafile': if (this.pict) this.pict.type = n === 8 ? 'wmf' : 'other'; return;
+      case 'wbitmap': if (this.pict) this.pict.type = 'bitmap'; return;
+      case 'wbmbitspixel': if (this.pict) this.pict.depth = n ?? 0; return;
+      case 'wbmplanes': if (this.pict) this.pict.planes = n ?? 0; return;
+      case 'wbmwidthbytes': if (this.pict) this.pict.stride = n ?? 0; return;
+      case 'macpict': if (this.pict) this.pict.type = 'other'; return;
       // (a size that is 0 or less is none, and a scale that is 0 or less is 100%: a damaged file can give any; a
       // size past 22 inches is 22 inches, the most [MS-DOC] 2.9.193 PICMID allows, and a scale past 1000% is 1000%)
       case 'picw': if (this.pict) this.pict.w = n !== null && n > 0 ? Math.min(n, 31680) : undefined; return;
@@ -1235,7 +1270,7 @@ class RtfReader {
     this.pict = null;
     if (!p) return;
     const older = 'Pictures in RTF\'s older picture formats (metafiles, bitmaps) were left out.';
-    if (p.type !== 'image/png' && p.type !== 'image/jpeg' && p.type !== 'dib') { this.warnings.add(older); return; }
+    if (!p.type || !['image/png', 'image/jpeg', 'image/x-emf', 'dib', 'wmf', 'bitmap'].includes(p.type)) { this.warnings.add(older); return; }
     const tail = p.hex ? hexBytes(p.hex) : null;
     const parts = tail ? [...p.bins, tail] : p.bins;
     let bytes: Uint8Array | null = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
@@ -1243,6 +1278,15 @@ class RtfReader {
     for (const part of parts) { bytes.set(part, at); at += part.length; }
     if (!bytes.length) return;
     let type = p.type;
+    if (type === 'image/x-emf' && pictureMime('', bytes) !== type) {
+      this.warnings.add(older);
+      return;
+    }
+    if (type === 'wmf' || type === 'bitmap') {
+      const got = type === 'wmf' ? wmfPicture(bytes) : windowsBitmap(bytes, p);
+      if (!got) { this.warnings.add(older); return; }
+      ({ bytes, type } = got);
+    }
     if (type === 'dib') {
       const bmp = bmpOfDib(bytes);
       if (!bmp) { this.warnings.add(older); return; }
@@ -1524,6 +1568,7 @@ class RtfReader {
     const rows = this.rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] }));
     mergeCells(rows, this.rowMerges);
     const table: TableData = { cols, rows, head: 0, lines: 'grid' };
+    alignCells(table);
     this.rows = [];
     this.rowMerges = [];
     this.tableCols = [];
@@ -2162,6 +2207,8 @@ class RtfWriter {
       return this.pictureBytes(part, 'png', w, h, px && { w: Math.max(1, Math.round(px.w * (1 - crop.l - crop.r))), h: Math.max(1, Math.round(px.h * (1 - crop.t - crop.b))) });
     }
     if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return this.pictureBytes(got.bytes, mime === 'image/png' ? 'png' : 'jpeg', w, h, px);
+    if (mime === 'image/x-emf' && pictureMime('', got.bytes) === mime) return this.pictureBytes(got.bytes, 'emf', w, h, px);
+    if (mime === 'image/bmp' && got.bytes[0] === 66 && got.bytes[1] === 77 && bmpOfDib(got.bytes.subarray(14))) return this.pictureBytes(got.bytes.subarray(14), 'dib', w, h, px);
     let png: Uint8Array | null = null;
     try {
       if (mime === 'image/svg+xml') {
@@ -2176,7 +2223,7 @@ class RtfWriter {
     return this.pictureBytes(png, 'png', w, h, px);
   }
 
-  private pictureBytes(bytes: Uint8Array, kind: 'png' | 'jpeg', w: number, h: number, px?: { w: number; h: number }): string {
+  private pictureBytes(bytes: Uint8Array, kind: 'png' | 'jpeg' | 'emf' | 'dib', w: number, h: number, px?: { w: number; h: number }): string {
     // two hex digits a byte, 64 bytes a line, joined once
     const lines: string[] = [];
     for (let i = 0; i < bytes.length; i += 64) {
@@ -2187,7 +2234,8 @@ class RtfWriter {
     }
     const hex = lines.join('\n') + (bytes.length % 64 === 0 && bytes.length ? '\n' : '');
     const pw = px?.w ?? Math.round(w / 0.75), ph = px?.h ?? Math.round(h / 0.75);
-    return `{\\pict\\${kind}blip\\picw${pw}\\pich${ph}\\picwgoal${twip(w)}\\pichgoal${twip(h)}\n${hex}}`;
+    const control = kind === 'dib' ? 'dibitmap0' : `${kind}blip`;
+    return `{\\pict\\${control}\\picw${pw}\\pich${ph}\\picwgoal${twip(w)}\\pichgoal${twip(h)}\n${hex}}`;
   }
 
   /** A text box as a shape with its text (RTF 1.9.1, Drawing Object Properties: \shp, \shpinst, \shptxt). */

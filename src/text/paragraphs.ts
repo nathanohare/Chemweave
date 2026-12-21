@@ -32,12 +32,12 @@ export function cleanPara(p: ParaStyle | undefined): ParaStyle {
  */
 export function laidParas(paras: ParaStyle[]): ParaStyle[] {
   if (!paras.some((p) => p.soft)) return paras;
+  const joined = paras.map((p, i) => continuesLine(paras[i - 1], p, { acrossBreaks: true }));
   return paras.map((p, i) => {
-    const next = paras[i + 1];
-    if (!p.soft && !next?.soft) return p;
+    if (!joined[i] && !joined[i + 1]) return p;
     const q: ParaStyle = { ...p };
-    if (p.soft && i > 0) { q.spaceBefore = 0; q.firstLine = 0; }
-    if (next?.soft) q.spaceAfter = 0;
+    if (joined[i]) { q.spaceBefore = 0; q.firstLine = 0; }
+    if (joined[i + 1]) q.spaceAfter = 0;
     return q;
   });
 }
@@ -51,8 +51,18 @@ export function samePara(a: ParaStyle | undefined, b: ParaStyle | undefined): bo
 export interface LineJoinOptions {
   /** A page or column break before the line doesn't keep it out of the paragraph (Word writes one inside a paragraph as w:br; RTF and OpenDocument can't). */
   acrossBreaks?: boolean;
-  /** What of the kept Word properties (`wpx`) counts when comparing two paragraphs (default: none of it). */
+  /** Override how the kept Word properties are compared. The default ignores first-line metadata. */
   wpx?: (wpx: string | undefined) => string | undefined;
+}
+
+/** Word keeps numbering and contextual spacing on the first piece of a paragraph only. */
+function ownKeptless(wpx: string | undefined): string | undefined {
+  if (!wpx) return wpx;
+  let k: Record<string, unknown>;
+  try { k = JSON.parse(wpx) as Record<string, unknown>; } catch { return wpx; }
+  if (!k || typeof k !== 'object' || Array.isArray(k)) return wpx;
+  for (const key of ['num', 'nk', 'nl', 'ni', 'nv', 'nr', 'nd', 'ctxA', 'ctxB']) delete k[key];
+  return Object.keys(k).length ? JSON.stringify(k) : undefined;
 }
 
 /**
@@ -73,7 +83,8 @@ const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean
 export function continuesLine(prev: ParaStyle | undefined, ps: ParaStyle, o: LineJoinOptions = {}): boolean {
   if (!ps.soft || !prev || ps.section || (!o.acrossBreaks && (ps.pageBreak || ps.colBreak))) return false;
   const numberless = !!ps.cont || !ps.list;
-  return samePara(lineless(prev, o.wpx, numberless), lineless(ps, o.wpx, numberless));
+  const wpx = o.wpx ?? ownKeptless;
+  return samePara(lineless(prev, wpx, numberless), lineless(ps, wpx, numberless));
 }
 
 /**

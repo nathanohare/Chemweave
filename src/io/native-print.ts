@@ -176,6 +176,15 @@ export function slideTablePrint(tbl: Element | null): { text: string; frame: str
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
+/** Defaults inherited by the paragraphs of a drawing saved as a Word table. */
+export function wordTableDefaults(root: Element | null): string {
+  const normal = kids(root, 'style').find((s) => s.getAttributeNS(W, 'styleId') === 'Normal') ?? null;
+  return printOf([
+    canon(kid(root, 'docDefaults')),
+    canon(kid(normal, 'pPr')), canon(kid(normal, 'rPr')), canon(kid(normal, 'basedOn')),
+  ]);
+}
+
 /**
  * The print of a Word table (w:tbl): how its text looks and its cells' lines and shading. Word
  * rewrites much of a table when it saves (revision ids, proofing marks, complex-script twins of

@@ -31,6 +31,7 @@ import { toMolfile } from '../chem/molfile';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
+import { minOf } from './min-max';
 import { descendants, withoutDoctype } from './xml';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
@@ -560,8 +561,11 @@ function holdsStated(stated: [string, string][], counts: Map<string, number>): b
   return true;
 }
 
+interface SaltPart { sig: string; x: number; y: number }
+interface NamedSalt { names: string[]; parts: SaltPart[]; flat: boolean }
+
 /** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels, and where it is), by the molecule's chemistry. */
-function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
+function keptNames(text: string | undefined, salts: NamedSalt[]): Map<string, KeptMolecule[]> {
   const out = new Map<string, KeptMolecule[]>();
   /** Every bond's length, for the file's median: the middles are kept in bond lengths, as the writer's are. */
   const lengths: number[] = [];
@@ -572,7 +576,9 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
   // the root's own declarations are left off each copy, in tags only; any other stays where it is needed
   const decls = ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`);
   const written = (el: Element) => ser.serializeToString(copyEl(el, d)).replace(/<[^>]*>/g, (tag) => decls.reduce((t, x) => t.split(x).join(''), tag));
-  for (const m of all(root, 'molecule')) {
+  const molecules = all(root, 'molecule');
+  const single = new Map<Element, SaltPart>();
+  for (const m of molecules) {
     const arr = kids(m).find((k) => k.localName === 'atomArray');
     if (!arr) continue;
     // (each atom's type and isotope as this program reads it and writes it again, as writeCml's are: D is hydrogen of mass 2, and a group's name is its label)
@@ -645,6 +651,22 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     }
     const n = atoms.length || 1;
     const entry: KeptMolecule = { names, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n, ...(stated ? { stated } : {}) };
+    // Split only small, fully specified graphs. Never give the name of a salt to one ion.
+    if (everyH && atoms.length && atoms.length <= 256 && bonds.length <= 512 && at.size === atoms.length &&
+        bonds.every((b) => at.has(b.a) && at.has(b.b)) && !kids(m).some((k) => k.localName === 'molecule')) {
+      const seen = new Set<string>(), parts: SaltPart[] = [];
+      for (const a of atoms) {
+        if (seen.has(a.key)) continue;
+        const ids = new Set([a.key]);
+        for (const id of ids) for (const b of bondsOf.get(id) ?? []) ids.add(b.a === id ? b.b : b.a);
+        for (const id of ids) seen.add(id);
+        const group = atoms.filter((x) => ids.has(x.key));
+        parts.push({ sig: chemSig(group, bonds.filter((b) => ids.has(b.a))),
+          x: group.reduce((s, x) => s + x.x, 0) / group.length, y: group.reduce((s, x) => s + x.y, 0) / group.length });
+      }
+      if (parts.length === 1) single.set(m, parts[0]);
+      else if (names.length && parts.length <= 16) salts.push({ names, parts, flat: true });
+    }
     const list = out.get(sig);
     if (list) list.push(entry); else out.set(sig, [entry]);
   }
@@ -652,6 +674,15 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
   lengths.sort((p, q) => p - q);
   const L = lengths.length ? lengths[lengths.length >> 1] : 0;
   if (L > 0) for (const l of out.values()) for (const e of l) { e.x /= L; e.y /= L; }
+  for (const m of molecules) {
+    const children = kids(m);
+    if (children.some((k) => k.localName === 'atomArray' || k.localName === 'bondArray')) continue;
+    const nested = children.filter((k) => k.localName === 'molecule');
+    if (nested.length < 2 || nested.length > 16 || !nested.every((k) => single.has(k))) continue;
+    const names = children.filter((k) => ['name', 'formula', 'label'].includes(k.localName)).map(written);
+    if (names.length) salts.push({ names, parts: nested.map((k) => single.get(k)!), flat: false });
+  }
+  for (const salt of salts) for (const p of salt.parts) { p.x /= L || 1; p.y /= L || 1; }
   return out;
 }
 
@@ -663,9 +694,10 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   c = ionicHapto(c);
-  const names = keptNames(old);
+  const salts: NamedSalt[] = [];
+  const names = keptNames(old, salts);
   // (signatures are worked out only when some molecule of the old CML has names to give back)
-  const anyNames = [...names.values()].some((l) => l.some((e) => e.names.length));
+  const anyNames = salts.length > 0 || [...names.values()].some((l) => l.some((e) => e.names.length));
   const anyLoose = anyNames && [...names.keys()].some((s) => s.startsWith(NO_H));
   const L = medianBond(c);
   const k = L > 0 ? C4W_BOND / L : 1;
@@ -729,10 +761,33 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     // (the middle in bond lengths, as keptNames keeps the old ones)
     const n = (atoms.length || 1) * (L > 0 ? L : 1);
     mols.push({ sig, loose, withH, sb, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n,
-      body: `<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}` });
+      atoms: atomXml.join(''), bonds: bondXml.join('') });
   }
   const own = keptFor(mols, names);
-  const out = mols.map((w, i) => `<cml:molecule id="m${i + 1}">${own[i].join('')}${w.body}</cml:molecule>`);
+  const body = (parts: WrittenMolecule[]) => {
+    const atoms = parts.map((w) => w.atoms).join(''), bonds = parts.map((w) => w.bonds).join('');
+    return `<cml:atomArray>${atoms}</cml:atomArray>${bonds ? `<cml:bondArray>${bonds}</cml:bondArray>` : ''}`;
+  };
+  const out = mols.map((w, i) => `<cml:molecule id="m${i + 1}">${own[i].join('')}${body([w])}</cml:molecule>`);
+  // Match whole groups by exact component signatures. Bound the search even for repeated ions.
+  if (salts.length && salts.length <= 64 && mols.length <= 256) {
+    const used = new Set<number>();
+    for (const salt of salts) {
+      const take: number[] = [];
+      for (const part of salt.parts) {
+        const ds = mols.map((w, i) => used.has(i) || take.includes(i) || w.sig !== part.sig || (salt.flat && own[i].length)
+          ? Infinity : Math.hypot(w.x - part.x, w.y - part.y));
+        const best = minOf(ds);
+        if (!(best <= (L ? 0.5 : C4W_BOND / 2)) || ds.indexOf(best) !== ds.lastIndexOf(best)) break;
+        take.push(ds.indexOf(best));
+      }
+      if (take.length !== salt.parts.length) continue;
+      const first = minOf(take);
+      const inside = salt.flat ? body(take.map((i) => mols[i])) : take.map((i) => out[i]).join('');
+      for (const i of take) { used.add(i); out[i] = ''; }
+      out[first] = `<cml:molecule id="salt${first + 1}">${salt.names.join('')}${inside}</cml:molecule>`;
+    }
+  }
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
 }
 
@@ -797,7 +852,7 @@ function ionicHapto(c: Contents): Contents {
 }
 
 /** A molecule written: its chemistry with its hydrogens (sig) and without (loose), its signature atoms and bonds, and the middle of its atoms (in bond lengths). */
-interface WrittenMolecule { sig: string; loose: string; withH: SigAtom[]; sb: SigBond[]; x: number; y: number; body: string }
+interface WrittenMolecule { sig: string; loose: string; withH: SigAtom[]; sb: SigBond[]; x: number; y: number; atoms: string; bonds: string }
 
 /**
  * The kept names of each molecule written: from a molecule of the old CML with the same chemistry,

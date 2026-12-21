@@ -28,7 +28,9 @@ import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
-import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { imageSize, pictureDataUrl, pictureMime } from '../render/images';
+import { picturePart } from './picture-parts';
+import { columnAlign } from './doc-build';
 import { drawingInEmf } from '../render/emf';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
@@ -49,7 +51,7 @@ import { coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin,
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
-import { wordTablePrintMatches, chartPrintMatches } from './native-print';
+import { wordTableDefaults, wordTablePrintMatches, chartPrintMatches } from './native-print';
 import { citationNumbers, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
 import { retypedDiagram } from '../design/diagrams';
@@ -130,7 +132,6 @@ const VML_SHAPES = new Set(['shape', 'rect', 'roundrect', 'oval', 'line', 'polyl
 /** Word's building blocks kept in the file (Quick Parts: its glossary document), and the people who wrote its comments. */
 const GLOSSARY_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument';
 const PEOPLE_REL = 'http://schemas.microsoft.com/office/2011/relationships/people';
-const EXT_MIME: Record<string, string> = lookup({ wmf: 'image/x-wmf', emf: 'image/x-emf', tif: 'image/tiff', tiff: 'image/tiff' });
 
 const WARN = {
   links: 'Links were kept as plain text.',
@@ -169,7 +170,8 @@ const WARN = {
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   noteObjects: 'Some pictures, structures, equations, fields (such as page numbers and caption numbers) and other objects inside footnotes and endnotes were left out.',
   manyColumns: 'Sections with more than four columns are shown as one column.',
-  pictureKinds: 'Some pictures are in a format that can\'t be shown here, or their file is missing, and were left out.',
+  pictureKinds: 'Some pictures can\'t be shown here because their files are missing.',
+  pictureKept: 'Some pictures can\'t be shown here. Their original files were kept.',
   moves: 'Text moved while changes were tracked, without a name for the move, shows as a deletion and an insertion.',
   propChanges: 'Tracked changes to paragraph, section and table formatting were accepted (changes to text and its formatting are kept).',
   rowControls: 'Content controls around whole table rows or cells were left out. The rows and cells in them were kept.',
@@ -330,6 +332,7 @@ class DocxReader {
   /** The file's own list definitions (abstractNum, num), kept to write back for lists not changed here (audit G2-13). */
   private keptNumbering: NonNullable<KeptParts['numbering']> = { abs: [], nums: [] };
   private model: DocxModel | null = null;
+  private tableDefaults = '';
   private objects: Record<number, DocObject> = {};
   private nextId = 1;
   private out: OutPara[] = [];
@@ -461,6 +464,9 @@ class DocxReader {
       first.mark = { ...first.mark, cmt: cmtString([...new Set([...cmtIds(first.mark.cmt), ...this.cmtNext])]) };
       for (const id of this.cmtNext) this.cmtCarried.add(id);
       this.cmtNext = [];
+    }
+    if (this.cmtNext.length && this.out.length === 1 && !this.out[0].runs.length && !this.out[0].table) {
+      this.documentPoints = new Set(this.cmtNext.splice(0));
     }
     if (this.cmtNext.length) { this.warn('cmtLost'); this.cmtNext = []; }
     this.trackedOthers(root);
@@ -846,6 +852,7 @@ class DocxReader {
     const path = this.pkg.relOfType(this.main, DOCX_REL.styles);
     const st = path ? this.pkg.xml(path) : null;
     const root = st?.documentElement;
+    this.tableDefaults = wordTableDefaults(root ?? null);
     if (!root) return;
     const latent = kid(root, 'latentStyles');
     if (latent) this.latentXml = elementXml(latent).replaceAll(` xmlns:w="${W_NS}"`, '');
@@ -2176,6 +2183,8 @@ class DocxReader {
 
   /** Word's comments on a point, kept as a point (on which side of their one marked character it is). */
   private cmtSide = new Map<number, 'before' | 'after'>();
+  private cmtBreaks = new Map<number, number>();
+  private documentPoints = new Set<number>();
   /** Comments on a point in an empty paragraph with no text before it in the file: for the next paragraph's first character. */
   private cmtNext: number[] = [];
 
@@ -2210,13 +2219,18 @@ class DocxReader {
     }
     // no text after these: on the paragraph's last text, else the text before it (an empty paragraph)
     if (back.length) {
-      let runs: TextRun[] | undefined, j = -1;
+      let runs: TextRun[] | undefined, j = -1, lastPiece = -1;
       for (let q = ctx.pieces.length - 1; q >= 0 && j < 0; q--) {
         runs = ctx.pieces[q].runs;
         for (j = runs.length - 1; j >= 0 && !runs[j].text; j--);
+        if (j >= 0) lastPiece = q;
       }
       if (j < 0) { moved = true; runs = this.cmtBefore(); j = runs ? runs.map((r) => !!r.text).lastIndexOf(true) : -1; }
-      if (runs && j >= 0) this.cmtOn(runs, j, back, false);
+      if (runs && j >= 0) {
+        this.cmtOn(runs, j, back, false);
+        // The backwards sweep collects points beyond the last text first.
+        if (lastPiece >= 0) for (const e of todo.slice(0, back.length)) if (e.p > lastPiece) this.cmtBreaks.set(e.id, e.p - lastPiece);
+      }
       // (no text anywhere before either: for the next paragraph's first character, warned there)
       else { this.cmtNext.push(...back); moved = false; }
     }
@@ -3538,7 +3552,7 @@ class DocxReader {
     // group, makes it Word's whatever the alt text says: the diagram here would draw it as it was
     if (!pic && group && m.contents) {
       const want = diagramShapePrints(m.contents, this.drawingStyle);
-      const have = kids(group).filter((k) => k.localName === 'wsp').map(wspPrint);
+      const have = kids(group).filter((k) => k.localName === 'wsp').map((sp) => wspPrint(sp, (c) => this.colourOf(c)));
       if (want && want.length) {
         if (groupHasOtherShapes(group) || want.length !== have.length) return false;
         if (want.some((n, i) => !sameShapeLook(n, have[i]))) return false;
@@ -3590,11 +3604,12 @@ class DocxReader {
   private picture(path: string | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, more: { wordPr?: WordPane; crop?: { l: number; t: number; r: number; b: number }; fx?: PictureFx; embed?: Embedded; alt?: string; rot?: number; flipH?: boolean; flipV?: boolean } = {}): void {
     const bytes = path ? this.pkg.bytes(path) : null;
     if (shown.w <= 0 || shown.h <= 0) return;
-    // (one whose file is missing, or in a format this program can't show (.emz, .wdp, HEIC): said so)
-    if (!bytes) { this.warn('pictureKinds'); return; }
-    const ext = (path ?? '').split('.').pop()?.toLowerCase() ?? '';
-    const mime = EXT_MIME[ext] ?? pictureMime(path ?? '', bytes);
-    if (!mime) { this.warn('pictureKinds'); return; }
+    if (!path || !bytes?.length) { this.warn('pictureKinds'); return; }
+    const ext = path.split('.').pop()?.toLowerCase();
+    const declared = this.pkg.contentType(path)?.trim().toLowerCase();
+    const part = picturePart(declared && /^image\/[a-z0-9.+-]+$/.test(declared) ? declared : undefined, ext, bytes)!;
+    const mime = part.type;
+    if (!part.byDefault) this.warn('pictureKept');
     if (mime === 'image/x-wmf') this.warn('wmf');
     // a picture pasted into Word from Chemweave: the drawing rides inside it
     const inside = mime === 'image/x-emf' && !more.embed ? drawingInEmf(bytes) : null;
@@ -3604,7 +3619,7 @@ class DocxReader {
     const keep = { ...(more.alt ? { alt: more.alt } : {}), ...(more.wordPr ? { wordPr: more.wordPr } : {}), ...(more.crop ? { crop: more.crop } : {}) };
     if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float, undefined, turn, keep)) return;
     const px = imageSize(bytes, mime) ?? undefined;
-    this.emitObject(ctx, { kind: 'picture', src: dataUrl(bytes, mime), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
+    this.emitObject(ctx, { kind: 'picture', src: pictureDataUrl(bytes, mime, part.byDefault ? undefined : part.ext), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
 
   /** Older (VML) pictures, and embedded objects with their picture (ChemDraw's too, until opened to be changed). */
@@ -3733,6 +3748,31 @@ class DocxReader {
     if (!(ourId !== null && this.model?.tables?.[ourId])) { this.textTable(tbl); return; }
     const rows = this.rowsOf(tbl);
     let cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => this.tw(g, 'w') ?? 0);
+    // The drawing writer has no paragraph styles, numbering or vertical alignment.
+    // When Word adds those, let the native table reader apply them, including inherited properties.
+    const defaults = this.model.tableDefaults, saved = this.model.tables[ourId].table?.cols;
+    let native = !!kid(tblPr, 'tblStyle') || (!!defaults && defaults !== this.tableDefaults);
+    const widths = new Map<number, number>();
+    for (const row of rows) {
+      let ci = gridCount(this.a(kid(kid(row, 'trPr'), 'gridBefore')), 0, cols.length);
+      for (const tc of this.cellsOf(row)) {
+        const pr = kid(tc, 'tcPr'), span = gridCount(this.a(kid(pr, 'gridSpan')), 1, cols.length || 1);
+        const width = this.cellWidth(kid(pr, 'tcW'));
+        if (span === 1 && width && width > 0 && Number.isFinite(width) && cols[ci] && Math.abs(width - cols[ci]) > 0.025 &&
+            (!saved?.[ci] || Math.abs(width - saved[ci]) > 0.025)) widths.set(ci, width);
+        ci += span;
+        if (kid(pr, 'vAlign')) native = true;
+        for (const p of Array.from(tc.getElementsByTagNameNS(this.W, 'pPr'))) {
+          const ind = kid(p, 'ind'), space = kid(p, 'spacing');
+          if (kid(p, 'pStyle') || kid(p, 'numPr') ||
+              ['left', 'right', 'start', 'end', 'firstLine', 'hanging'].some((a) => Number(this.a(ind, a))) ||
+              ['before', 'after', 'beforeLines', 'afterLines'].some((a) => Number(this.a(space, a))) ||
+              Number(this.a(space, 'line') ?? 240) !== 240 || (this.a(space, 'lineRule') ?? 'auto') !== 'auto') native = true;
+        }
+        if (tc.getElementsByTagNameNS(this.W, 'rStyle').length) native = true;
+      }
+    }
+    if (native || widths.size) { this.textTable(tbl, widths); return; }
     // (made here: as wide as it was made, past Word's 63 columns too, but no wider than the grid
     // the file sets out, nor than OWN_MAX_COLS whatever the part says)
     const made = this.model.tables[ourId].table?.cols;
@@ -3946,7 +3986,7 @@ class DocxReader {
   }
 
   /** A Word table as a table in the text: its cells read as text is (structures and pictures kept). */
-  private textTable(tbl: Element): void {
+  private textTable(tbl: Element, widths?: ReadonlyMap<number, number>): void {
     // (the list items in its cells, apart from those of a table round it)
     const outerNums = this.cellNums;
     this.cellNums = [];
@@ -4028,6 +4068,7 @@ class DocxReader {
       const first = rows[0] ? this.cellsOf(rows[0]).map((tc) => this.cellWidth(kid(kid(tc, 'tcPr'), 'tcW')) ?? 72) : [];
       cols = Array.from({ length: width }, (_, i) => cols[i] ?? first[i] ?? 72);
     }
+    if (widths) for (const [i, w] of widths) if (i < cols.length && Number.isFinite(w)) cols[i] = w;
     cols = cols.map((w) => round(Math.max(6, w)));
     const table: TableData = { cols, rows: [], head: 0, lines: 'none' };
     // the cell each grid column's merge down started at (while it carries on)
@@ -4731,8 +4772,10 @@ class DocxReader {
       const on = new Set(runs.flatMap((r) => cmtIds(r.cmt)));
       comments = {};
       for (const [id, c] of Object.entries(cm.comments)) if (on.has(Number(id))) comments[Number(id)] = c;
+      for (const id of this.documentPoints) if (cm.comments[id]) comments[id] = { ...cm.comments[id], documentPoint: true };
       // (Word's comments on a point: kept as points, to be saved back as points)
       for (const [id, side] of this.cmtSide) if (comments[id]) comments[id] = { ...comments[id], point: side };
+      for (const [id, count] of this.cmtBreaks) if (comments[id]?.point === 'after') comments[id] = { ...comments[id], afterBreaks: count };
       if (!Object.keys(comments).length) comments = undefined;
     } else for (let i = 0; i < runs.length; i++) if (runs[i].cmt) { const { cmt: _, ...rest } = runs[i]; runs[i] = rest; }
     // compound numbers linked to SI compounds: each by the bookmark round its own field
@@ -5102,18 +5145,6 @@ function effectBeyond(anchor: Element, look: FigureLook | undefined): Float['eff
   const side = (k: string, i: number) => round(Math.max(0, fromEmuOr(e.getAttribute(k) ?? '0') - own[i]));
   const fx = { l: side('l', 0), t: side('t', 1), r: side('r', 2), b: side('b', 3) };
   return fx.l > 0.05 || fx.t > 0.05 || fx.r > 0.05 || fx.b > 0.05 ? fx : null;
-}
-
-/**
- * The way most of a column's cells with text are lined up; on the left, as a new column is, when
- * that ties. `unset`: how a cell with no alignment of its own is lined up, when it counts.
- */
-function columnAlign(rows: TableCell[][], ci: number, unset?: Justify): Justify {
-  const count = new Map<Justify, number>();
-  for (const row of rows) { const a = row[ci]?.align ?? unset; if (a && row[ci].runs.length) count.set(a, (count.get(a) ?? 0) + 1); }
-  const most = Math.max(0, maxOf(count.values()));
-  if (!most || (count.get('left') ?? 0) === most) return 'left';
-  return [...count.entries()].find(([, n]) => n === most)![0];
 }
 
 /**

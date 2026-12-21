@@ -21,9 +21,11 @@ import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { bodyEmpty, bodyFromZones, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
-import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
+import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, LIST_SCHEMES, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
+import { tocEntries } from '../document/toc';
+import { jpegDensity } from '../render/image-header';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
-import { DocBuilder, headingId, styleIdOf } from './doc-build';
+import { alignCells, DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf } from './min-max';
 
@@ -57,7 +59,7 @@ export function points(v: string | null | undefined): number | null {
 // ---------------------------------------------------------------- reading
 
 interface TextProps { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; sub?: boolean; sup?: boolean; size?: number; font?: string; color?: string; highlight?: string; smallCaps?: boolean; allCaps?: boolean }
-interface ParaProps { align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; pageBreak?: boolean; keepNext?: boolean }
+interface ParaProps { align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; pageBreak?: boolean; keepNext?: boolean; restart?: number }
 /** A list as numbered so far (ODF 1.3 Part 3, 5.3): the number each level last had; lists that go on share one. */
 interface ListRun { n: (number | undefined)[] }
 /** Where a list paragraph is: its kind and level, the number the standard gives its item (`want`, for a numbered one), the list it counts in and its list style. */
@@ -151,6 +153,8 @@ function paraProps(el: Element | null): ParaProps {
   const al = points(attr(el, 'style', 'line-height-at-least'));
   if (al) { out.linePt = al; out.lineRule = 'atLeast'; }
   if (fo('break-before') === 'page') out.pageBreak = true;
+  const restart = Number(attr(el, 'style', 'page-number'));
+  if (Number.isSafeInteger(restart) && restart > 0 && restart <= 32767) out.restart = restart;
   if (fo('keep-with-next') === 'always') out.keepNext = true;
   return out;
 }
@@ -182,6 +186,11 @@ class OdtReader {
   private page: Partial<DocText['page']> = {};
   /** How the page number fields read are written (the first one's style:num-format), for the document's. */
   private pageFormat: PageNumFormat | undefined;
+  private pageStart = 1;
+  private sectionPending = false;
+  private bullets = new Map<string, string>();
+  private schemes = new Map<string, string>();
+  private indexMarks: NonNullable<ParaStyle['xe']> = [];
 
   /** Saved here (its meta.xml names this program as its generator): its tables as wide as they were made. */
   private own: boolean;
@@ -212,6 +221,7 @@ class OdtReader {
     }
     const page = { ...this.b.doc.page, ...this.page };
     const hf = this.masterHf(stylesDoc, content, body);
+    hf.start = this.pageStart;
     // the document's title (dc:title in meta.xml, ODF 1.3 Part 3, 4.3.1; saved the same way)
     const title = parse('meta.xml')?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
     return { doc: this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
@@ -406,6 +416,20 @@ class OdtReader {
           if (/^list-level-style-/.test(lv.localName) && at >= 1 && at <= 10) byLevel.set(at, lv.localName === 'list-level-style-number' ? 'number' : 'bullet');
         }
         this.levelKinds.set(name, byLevel);
+        const levels = LIST_SCHEMES[0].levels.map((l) => ({ ...l }));
+        for (const lv of kids(l)) {
+          const n = Number(attr(lv, 'text', 'level'));
+          if (!Number.isInteger(n) || n < 1 || n > 9) continue;
+          const glyph = attr(lv, 'text', 'bullet-char');
+          if (glyph && glyph.length <= 16) this.bullets.set(JSON.stringify([name, n]), glyph);
+          const fmt = PAGE_FORMATS.get(attr(lv, 'style', 'num-format') ?? '');
+          if (!fmt || lv.localName !== 'list-level-style-number') continue;
+          const count = Math.min(n, Math.max(1, Math.floor(Number(attr(lv, 'text', 'display-levels'))) || 1));
+          const label = Array.from({ length: count }, (_, i) => '%' + (n - count + i + 1)).join('.');
+          levels[n - 1] = { fmt, text: (attr(lv, 'style', 'num-prefix') ?? '') + label + (attr(lv, 'style', 'num-suffix') ?? '') };
+        }
+        const scheme = LIST_SCHEMES.find((s) => JSON.stringify(s.levels) === JSON.stringify(levels))?.id ?? ownSchemeId(levels);
+        if (scheme && scheme.length <= 2048) this.schemes.set(name, scheme);
       }
       if (name) {
         // (text:start-value on a level's style, ODF 1.3 Part 3: the number its first item shows; 1 when not given)
@@ -426,6 +450,8 @@ class OdtReader {
     const layout = layoutName ? Array.from(d.getElementsByTagNameNS(NS.style, 'page-layout')).find((l) => attr(l, 'style', 'name') === layoutName) : undefined;
     const pl = (layout ? layout.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0] : undefined) ?? d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
     if (!pl) return;
+    const start = Number(attr(pl, 'style', 'first-page-number'));
+    if (Number.isSafeInteger(start) && start > 0 && start <= 32767) this.pageStart = start;
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
     if (w) this.page.w = w;
@@ -565,7 +591,25 @@ class OdtReader {
           i = got.to - 1;
           break;
         }
-        case 'section': case 'index-body': case 'table-of-content': case 'alphabetical-index': case 'illustration-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
+        case 'section': {
+          const outer = this.sectionPending;
+          if (!into && this.b.paraCount) this.sectionPending = true;
+          this.blocks(kids(el), ctx, into);
+          this.sectionPending = outer && this.sectionPending;
+          break;
+        }
+        case 'table-of-content': {
+          const src = kid(el, 'table-of-content-source');
+          const levels = Number(attr(src, 'text', 'outline-level'));
+          if (!into && src && Number.isInteger(levels) && levels >= 1 && levels <= 3 && attr(src, 'text', 'use-outline-level') !== 'false' &&
+              attr(src, 'text', 'use-index-marks') !== 'true' && attr(src, 'text', 'use-index-source-styles') !== 'true') {
+            const links = !!src.getElementsByTagNameNS(NS.text, 'index-entry-link-start').length;
+            this.b.object({ kind: 'toc', levels, ...(!links ? { noLinks: true } : {}) });
+            this.b.endPara(this.sectionStyle());
+          } else this.blocks(kids(el).filter((k) => !/-source$/.test(k.localName)), ctx, into);
+          break;
+        }
+        case 'index-body': case 'alphabetical-index': case 'illustration-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
         case 'index-title': this.blocks(kids(el), ctx, into); break;
         // (tracked changes, ODF 1.3 Part 3, 5.5: the text reads as if they were accepted; deleted text, kept only in
         // text:deletion here, is left out, and said so, as .doc files' are)
@@ -686,6 +730,13 @@ class OdtReader {
     return undefined;
   }
 
+  private sectionStyle(p: ParaProps = {}): ParaStyle {
+    if (!this.sectionPending && !p.restart) return {};
+    this.sectionPending = false;
+    if (!this.b.paraCount) { if (p.restart) this.pageStart = p.restart; return {}; }
+    return { section: { kind: p.pageBreak ? 'nextPage' : 'continuous', ...(p.restart ? { restart: p.restart } : {}) } };
+  }
+
   private paragraph(el: Element, ctx: { list: ListCtx | null }, into?: Into): void {
     const look = this.resolved(attr(el, 'text', 'style-name'), 'paragraph');
     const level = el.localName === 'h' ? Number(attr(el, 'text', 'outline-level') ?? '1') : 0;
@@ -696,6 +747,15 @@ class OdtReader {
       indentRight: p.indentRight || undefined, line: p.line, linePt: p.linePt, lineRule: p.lineRule, pageBreak: p.pageBreak, keepNext: p.keepNext,
       ...(ctx.list ? { list: ctx.list.kind, ...(ctx.list.level ? { level: ctx.list.level } : {}), ...(ctx.list.cont ? { cont: true } : {}), indent: undefined, firstLine: undefined } : {}),
     };
+    if (!into) {
+      Object.assign(ps, this.sectionStyle(p));
+      if (ps.section) delete ps.pageBreak;
+    }
+    if (ctx.list?.style) {
+      const name = ctx.list.style;
+      if (ps.list === 'number') ps.scheme = this.schemes.get(name);
+      else if (ps.list === 'bullet') ps.bullet = this.bullets.get(JSON.stringify([name, ctx.list.level + 1]));
+    }
     // a numbered item the standard numbers otherwise than counting here would (a list that starts again
     // or goes on from another, an item with its own start value): its number is its start (Restart Numbering)
     const counter = into ? (into.counter ??= new ListCounter()) : this.counter;
@@ -709,14 +769,17 @@ class OdtReader {
     const runs: TextRun[] = [];
     if (!into) for (const f of this.pageFrames.splice(0)) this.frame(f, base, runs, false);
     // (a note or text box in it has paragraphs with bookmarks of their own)
-    const outerMarks = this.marks;
+    const outerMarks = this.marks, outerIndex = this.indexMarks;
     this.marks = [];
+    this.indexMarks = [];
     this.inline(el, base, runs, undefined, !!into);
     if (this.marks.length) ps.marks = this.marks;
+    if (this.indexMarks.length) ps.xe = this.indexMarks;
+    this.indexMarks = outerIndex;
     this.marks = outerMarks;
     // a line break (text:line-break) starts the paragraph's next line: a soft paragraph of its own
     const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
-    const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, ...rest } = ps;
+    const { pageBreak: _pb, startAt: _sa, restart: _rs, marks: _mk, xe: _xe, section: _section, ...rest } = ps;
     // (in a list, the next line is in the same item: no number or bullet of its own)
     const softPs: ParaStyle = { ...rest, soft: true, ...(ps.list ? { cont: true } : {}) };
     if (into) {
@@ -773,7 +836,7 @@ class OdtReader {
 
   private inlineIn(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
     for (let n = el.firstChild; n; n = n.nextSibling) {
-      if (n.nodeType === 3) {
+      if (n.nodeType === 3 || n.nodeType === 4) {
         const t = (n.textContent ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ');
         if (t) out.push({ ...look, ...(link ? { link } : {}), text: t });
         continue;
@@ -797,6 +860,20 @@ class OdtReader {
           this.holdObject(note, out, look, cell);
           break;
         }
+        case 'sequence': {
+          const name = attr(c, 'text', 'name') ?? '', formula = attr(c, 'text', 'formula') ?? '';
+          const fmt = attr(c, 'style', 'num-format') ?? '1';
+          if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && fmt === '1' && (!formula || formula.replace(/\s/g, '') === `ooow:${name}+1`)) {
+            this.holdObject({ kind: 'seq', name }, out, look, cell, link);
+          } else this.inline(c, look, out, link, cell);
+          break;
+        }
+        case 'alphabetical-index-mark': {
+          const value = attr(c, 'text', 'string-value'), key = attr(c, 'text', 'key1');
+          if (value) this.indexMarks.push(key ? { main: key, sub: value } : { main: value });
+          break;
+        }
+        case 'alphabetical-index-mark-end': break;
         case 'frame': this.frame(c, look, out, cell, link); break;
         case 'page-number': case 'page-count': {
           // the page number and the number of pages (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7): live fields,
@@ -1025,7 +1102,8 @@ class OdtReader {
       });
     }
     const table: TableData = { cols, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head, lines: 'grid', ...(title?.length ? { title } : {}), ...(notes?.length ? { notes } : {}) };
-    if (!into) { this.b.table({ kind: 'table', table }); return; }
+    alignCells(table);
+    if (!into) { this.b.table({ kind: 'table', table }, this.sectionStyle()); return; }
     // (in a header or footer: a paragraph of its own there)
     if (into.paras.length) into.runs.push({ text: '\n' });
     into.runs.push({ obj: this.b.reserve({ kind: 'table', table }), text: '\uFFFC' });
@@ -1188,9 +1266,9 @@ function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | 
       }
       at += 12 + len;
     }
-  } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
-    const unit = b[13], x = (b[14] << 8) | b[15], y = (b[16] << 8) | b[17];
-    if (x > 0 && y > 0 && (unit === 1 || unit === 2)) { dx = unit === 1 ? x : x * 2.54; dy = unit === 1 ? y : y * 2.54; }
+  } else if (mime === 'image/jpeg') {
+    const density = jpegDensity(b);
+    if (density) { dx = density.x; dy = density.y; }
   }
   return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
 }
@@ -1233,8 +1311,8 @@ export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left o
 export const ODT_CHANGES_NOTE = 'Tracked changes were accepted in the OpenDocument file (the text is as it will read): save as .docx to keep them.';
 /** Said when a text box's shape (Insert > Shapes) or gradient fill is saved as a plain box with one fill color in an OpenDocument file. */
 export const ODT_BOX_NOTE = 'Shapes and gradient fills of text boxes were saved as plain boxes with one fill color: save as .docx to keep them.';
-/** Said when a table of contents, table of figures, index or table of authorities is left out of a saved OpenDocument file (they aren't written as ODF's own indexes yet). */
-export const ODT_TABLES_NOTE = 'Tables of contents, tables of figures, indexes and tables of authorities were left out: save as .docx to keep them.';
+/** OpenDocument contents need a page layout update. Other generated lists still need Word. */
+export const ODT_TABLES_NOTE = 'Update the table of contents in the saved file to show page numbers. Save as .docx to keep tables of figures, indexes and tables of authorities.';
 /** Said when anything else can't be put in a saved OpenDocument file (a drawing that couldn't be made a picture, a table inside a table cell...). */
 export const ODT_LEFT_OUT_NOTE = 'Some objects could not be saved in the OpenDocument file and were left out: save as .docx to keep them.';
 
@@ -1270,9 +1348,9 @@ function odText(t: string): string {
  * program counts it.
  */
 class ListState {
-  private open: ('bullet' | 'number')[] = [];
+  private open: string[] = [];
   private nat: (number | undefined)[] = [];
-  constructor(private info: ListInfo[]) {}
+  constructor(private info: ListInfo[], private style: (ps: ParaStyle) => string) {}
 
   private closeTo(depth: number): string {
     let out = '';
@@ -1291,7 +1369,8 @@ class ListState {
     const depth = Math.max(0, Math.min(8, ps.level ?? 0)) + 1;
     let out = this.closeTo(depth);
     // a list of another kind at this level starts a new list there
-    if (open.length === depth && open[depth - 1] !== ps.list) out += this.closeTo(depth - 1);
+    const style = this.style(ps);
+    if (open.length === depth && open[depth - 1] !== style) out += this.closeTo(depth - 1);
     // (the number this item shows, when it isn't the one counting from the item before gives it; from 0 to 32767)
     const given = ps.list === 'number' && !ps.cont ? this.info[p]?.n : undefined;
     const shown = given !== undefined && Number.isFinite(given) ? Math.max(0, Math.min(MAX_START, Math.round(given))) : undefined;
@@ -1300,8 +1379,8 @@ class ListState {
     // a line that goes on in the item above (cont) stays in that item
     if (open.length === depth && !ps.cont) out += `</text:list-item>${item}`;
     while (open.length < depth) {
-      const k = open.length === depth - 1 ? ps.list : open[open.length - 1] ?? ps.list;
-      out += `<text:list text:style-name="${k === 'number' ? 'Numbering' : 'Bullets'}">${open.length === depth - 1 ? item : '<text:list-item>'}`;
+      const k = open.length === depth - 1 ? style : open[open.length - 1] ?? style;
+      out += `<text:list text:style-name="${k}">${open.length === depth - 1 ? item : '<text:list-item>'}`;
       open.push(k);
     }
     if (!ps.cont) { nat.length = depth - 1; if (shown !== undefined) nat[depth - 1] = shown; }
@@ -1310,6 +1389,23 @@ class ListState {
 }
 
 class OdtWriter {
+  private customLists = new Map<string, { name: string; xml: string }>();
+  private listStyle = (ps: ParaStyle): string => {
+    if (!ps.scheme && !ps.bullet) return ps.list === 'number' ? 'Numbering' : 'Bullets';
+    const key = JSON.stringify([ps.list, ps.scheme, ps.bullet]);
+    const known = this.customLists.get(key);
+    if (known) return known.name;
+    const name = 'List' + (this.customLists.size + 1);
+    const levels = schemeOf(ps.scheme).levels.map(({ fmt, text }, i) => {
+      if (ps.list === 'bullet') return `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc(ps.bullet || '•')}"/>`;
+      const match = /^([^%]*)(%[1-9](?:\.%[1-9])*)(.*)$/.exec(text);
+      const count = match?.[2].split('.').length ?? 1;
+      return `<text:list-level-style-number text:level="${i + 1}" style:num-format="${NUM_FORMAT_OF[fmt]}" text:display-levels="${count}" style:num-prefix="${esc(match?.[1] ?? '')}" style:num-suffix="${esc(match?.[3] ?? '.')}"/>`;
+    }).join('');
+    this.customLists.set(key, { name, xml: `<text:list-style style:name="${name}">${levels}</text:list-style>` });
+    return name;
+  };
+  private sequences = new Set<string>();
   /** The bookmark names written so far: a name is in the file once (ODF 1.3 Part 3, 6.2.1: text:name of text:bookmark names it, so two with one name would be one). */
   private markNames = new Set<string>();
 
@@ -1320,6 +1416,10 @@ class OdtWriter {
    */
   private bookmarksXml(ps: ParaStyle): string {
     let out = '';
+    for (const entry of ps.xe ?? []) {
+      const key = entry.sub ? ` text:key1="${esc(entry.main)}"` : '';
+      out += `<text:alphabetical-index-mark${key} text:string-value="${esc(entry.sub || entry.main)}"/>`;
+    }
     for (const m of ps.marks ?? []) {
       const key = m.toLowerCase();
       if (!m || this.markNames.has(key)) continue;
@@ -1377,7 +1477,8 @@ class OdtWriter {
     if (li || fi || ps.indentRight) p.push(`fo:margin-left="${pt(li)}" fo:margin-right="${pt(ps.indentRight ?? 0)}" fo:text-indent="${pt(fi)}"`);
     if (ps.linePt && ps.linePt > 0) p.push(ps.lineRule === 'exact' ? `fo:line-height="${pt(ps.linePt)}"` : `style:line-height-at-least="${pt(ps.linePt)}"`);
     else p.push(`fo:line-height="${Math.round((ps.line ?? st.line) * 100)}%"`);
-    if (ps.pageBreak) p.push('fo:break-before="page"');
+    if (ps.pageBreak || (ps.section && ps.section.kind !== 'continuous')) p.push('fo:break-before="page"');
+    if (ps.section?.restart) p.push(`style:page-number="${Math.max(1, Math.min(32767, Math.round(ps.section.restart)))}"`);
     if (ps.keepNext ?? st.keepNext) p.push('fo:keep-with-next="always"');
     // a header's or footer's tab stops (style:tab-stops, ODF 1.3 Part 3, 17.7), where its left, centre and right parts line up
     const tabs = this.prefix && ps.tabs?.length ? `<style:tab-stops>${ps.tabs.map((tb) => `<style:tab-stop style:position="${pt(tb.pos)}"${tb.kind === 'center' ? ' style:type="center"' : tb.kind === 'right' ? ' style:type="right"' : tb.kind === 'decimal' ? ' style:type="char" style:char="."' : ''}/>`).join('')}</style:tab-stops>` : '';
@@ -1411,6 +1512,13 @@ class OdtWriter {
     // (a header's page number made for the writing has no text worked out: the first page's)
     const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? '1' : undefined);
     if (shown !== undefined && o.kind !== 'note') {
+      if (o.kind === 'seq' && !o.switches && /^[A-Za-z_][A-Za-z0-9_]*$/.test(o.name)) {
+        this.sequences.add(o.name);
+        const name = this.textStyle(r);
+        const field = `<text:sequence text:name="${o.name}" text:formula="ooow:${o.name}+1" style:num-format="1">${esc(shown)}</text:sequence>`;
+        const inner = name ? `<text:span text:style-name="${name}">${field}</text:span>` : field;
+        return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
+      }
       // the page number and the number of pages stay live fields (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7), with
       // what they show where saved (the first page: the pages aren't laid out here) as their text
       if (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages')) {
@@ -1660,7 +1768,7 @@ class OdtWriter {
     const ps = fitParas(b.paras, runsOf.length);
     let out = '';
     // (its bulleted and numbered paragraphs in lists, as the body's: with no list written they would lose their bullets and numbers)
-    const lists = new ListState(listInfo(ps));
+    const lists = new ListState(listInfo(ps), this.listStyle);
     for (let p = 0; p < runsOf.length; p++) {
       const only = runsOf[p].filter((r) => r.text);
       const o = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
@@ -1680,17 +1788,34 @@ class OdtWriter {
     const paras = laidParas(own);
     let out = '';
     let tables = 0;
-    const lists = new ListState(listInfo(paras));
+    let sections = 0, contents = 0;
+    const lists = new ListState(listInfo(paras), this.listStyle);
     const blockAt = (p: number) => {
       const only = (runsOf[p] ?? []).filter((r) => r.text);
       const o = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
-      return o?.kind === 'table' || o?.kind === 'bib' ? o : undefined;
+      return o?.kind === 'table' || o?.kind === 'bib' || o?.kind === 'toc' ? o : undefined;
     };
     for (const g of lineGroups(own, (p) => !!blockAt(p))) {
       const p = g[0];
       const rs = runsOf[p] ?? [];
       const only = rs.filter((r) => r.text);
       const tb = blockAt(p);
+      if (p && paras[p].section) {
+        out += lists.close() + (sections ? '</text:section>' : '') + `<text:section text:name="Section${++sections}">`;
+      }
+      if (tb?.kind === 'toc') {
+        this.deps.warn?.(ODT_TABLES_NOTE);
+        const levels = Math.max(1, Math.min(3, Math.round(tb.levels)));
+        const entries = tocEntries(t, levels);
+        const templates = Array.from({ length: levels }, (_, i) => {
+          const text = '<text:index-entry-chapter/><text:index-entry-text/><text:index-entry-tab-stop style:type="right" style:leader-char="."/><text:index-entry-page-number/>';
+          return `<text:table-of-content-entry-template text:outline-level="${i + 1}" text:style-name="Standard">${tb.noLinks ? text : '<text:index-entry-link-start/>' + text + '<text:index-entry-link-end/>'}</text:table-of-content-entry-template>`;
+        }).join('');
+        const cache = entries.map((e) => '<text:p>' + esc((e.num ? e.num + ' ' : '') + e.text) + '</text:p>').join('');
+        out += lists.close() + `<text:table-of-content text:name="Contents${++contents}"><text:table-of-content-source text:outline-level="${levels}" text:use-outline-level="true">`;
+        out += templates + '</text:table-of-content-source><text:index-body>' + (cache || '<text:p/>') + '</text:index-body></text:table-of-content>';
+        continue;
+      }
       if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables, paras[p].marks); continue; }
       // (a paragraph with lines after line breaks keeps the space below its last one)
       const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
@@ -1713,7 +1838,8 @@ class OdtWriter {
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
-    return out + lists.close();
+    const declarations = [...this.sequences].map((name) => `<text:sequence-decl text:display-outline-level="0" text:name="${name}"/>`).join('');
+    return (declarations ? `<text:sequence-decls>${declarations}</text:sequence-decls>` : '') + out + lists.close() + (sections ? '</text:section>' : '');
   }
 
   /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5). */
@@ -1725,7 +1851,7 @@ class OdtWriter {
 
   /** Paragraphs of a note, table cell or text box, each with its lines, in their lists: `tag(ps)` opens each one. */
   private async paragraphs(paras: TextRun[][], ps: ParaStyle[], tag: (ps: ParaStyle) => string): Promise<string> {
-    const lists = new ListState(listInfo(ps));
+    const lists = new ListState(listInfo(ps), this.listStyle);
     let out = '';
     for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${this.bookmarksXml(ps[g[0]])}${await this.lines(g, paras)}</text:p>`;
     return out + lists.close();
@@ -1776,8 +1902,9 @@ class OdtWriter {
     const bullets = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${['•', '◦', '▪'][i % 3]}"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${pt(18 * (i + 1))}" fo:text-indent="-18pt" fo:margin-left="${pt(18 * (i + 1))}"/></style:list-level-properties></text:list-level-style-bullet>`).join('');
     const numbers = Array.from({ length: 9 }, (_, i) => `<text:list-level-style-number text:level="${i + 1}" style:num-suffix="." style:num-format="${['1', 'a', 'i'][i % 3]}"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${pt(18 * (i + 1))}" fo:text-indent="-18pt" fo:margin-left="${pt(18 * (i + 1))}"/></style:list-level-properties></text:list-level-style-number>`).join('');
     st += `<text:list-style style:name="Bullets">${bullets}</text:list-style><text:list-style style:name="Numbering">${numbers}</text:list-style>`;
+    for (const style of this.customLists.values()) st += style.xml;
     const pg = t.page;
-    const layout = `<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(pg.w)}" fo:page-height="${pt(pg.h)}" style:print-orientation="${pg.w > pg.h ? 'landscape' : 'portrait'}" fo:margin-top="${pt(pg.top)}" fo:margin-bottom="${pt(pg.bottom)}" fo:margin-left="${pt(pg.left)}" fo:margin-right="${pt(pg.right)}"/></style:page-layout>`;
+    const layout = `<style:page-layout style:name="pm1"><style:page-layout-properties style:first-page-number="${Math.max(1, Math.min(32767, Math.round(t.hf.start || 1)))}" fo:page-width="${pt(pg.w)}" fo:page-height="${pt(pg.h)}" style:print-orientation="${pg.w > pg.h ? 'landscape' : 'portrait'}" fo:margin-top="${pt(pg.top)}" fo:margin-bottom="${pt(pg.bottom)}" fo:margin-left="${pt(pg.left)}" fo:margin-right="${pt(pg.right)}"/></style:page-layout>`;
     return `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${nsDecl()} office:version="1.3"><office:font-face-decls>${this.fontFaces()}</office:font-face-decls><office:styles>${st}</office:styles><office:automatic-styles>${layout}${master.auto}</office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"${master.parts ? `>${master.parts}</style:master-page>` : '/>'}</office:master-styles></office:document-styles>`;
   }
 
@@ -1787,7 +1914,7 @@ class OdtWriter {
 }
 
 function nsDecl(): string {
-  return ['office', 'style', 'text', 'table', 'draw', 'fo', 'xlink', 'svg', 'meta'].map((k) => `xmlns:${k}="${NS[k as keyof typeof NS]}"`).join(' ');
+  return 'xmlns:ooow="http://openoffice.org/2004/writer" ' + ['office', 'style', 'text', 'table', 'draw', 'fo', 'xlink', 'svg', 'meta'].map((k) => `xmlns:${k}="${NS[k as keyof typeof NS]}"`).join(' ');
 }
 
 /** The document as an OpenDocument text. */

@@ -98,6 +98,10 @@ export interface CommentThread extends CommentNote {
    * the comment still marks one character; otherwise saved as an ordinary comment on its text.
    */
   point?: 'before' | 'after';
+  /** Trailing line breaks between the marked character and Word's point. */
+  afterBreaks?: number;
+  /** A referenced point in a document without even a paragraph break to mark. */
+  documentPoint?: boolean;
 }
 
 /** The ids of the comments on a run. */
@@ -194,9 +198,14 @@ export function nextCommentId(comments: Record<number, CommentThread> | undefine
 export function placedComments(runs: TextRun[], comments: Record<number, CommentThread> | undefined): { id: number; start: number; end: number; c: CommentThread }[] {
   if (!comments) return [];
   const out: { id: number; start: number; end: number; c: CommentThread }[] = [];
-  for (const [id, r] of commentRanges(runs)) {
+  const ranges = commentRanges(runs);
+  for (const [id, r] of ranges) {
     const c = comments[id];
     if (c) out.push({ id, ...r, c });
+  }
+  for (const [key, c] of Object.entries(comments)) {
+    const id = Number(key);
+    if (c.documentPoint && Number.isSafeInteger(id) && id >= 0 && !ranges.has(id)) out.push({ id, start: 0, end: 0, c });
   }
   return out.sort((a, b) => a.start - b.start || a.end - b.end || a.id - b.id);
 }
