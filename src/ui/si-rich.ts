@@ -556,6 +556,8 @@ export class SiRichBox {
       items.forEach((b, i) => b.classList.toggle('hot', i === next));
       return;
     }
+    // (the caret moves off the “@”: the menu is for what is typed there)
+    if (this.menu && ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) this.closeMenu();
     const mod = e.ctrlKey || e.metaKey;
     if (e.key === 'Enter' && !this.multiline) { e.preventDefault(); this.commit(); return; }
     if (!mod) return;
@@ -575,7 +577,8 @@ export class SiRichBox {
     const sel = getSelection();
     const node = sel?.anchorNode;
     if (!sel || !node || node.nodeType !== Node.TEXT_NODE) { this.closeMenu(); return; }
-    const before = (node.textContent ?? '').slice(0, sel.anchorOffset);
+    const end = sel.anchorOffset;
+    const before = (node.textContent ?? '').slice(0, end);
     const m = /@([^\s@]*)$/.exec(before);
     if (!m) { this.closeMenu(); return; }
     const q = m[1].toLowerCase();
@@ -594,8 +597,11 @@ export class SiRichBox {
       b.addEventListener('mousedown', (e) => e.preventDefault());
       b.addEventListener('click', () => {
         const range = document.createRange();
-        range.setStart(node, sel.anchorOffset - m[0].length);
-        range.setEnd(node, sel.anchorOffset);
+        // (where the “@” was typed, not where the caret is now)
+        const len = node.textContent?.length ?? 0;
+        if (!node.isConnected || len < end) { this.closeMenu(); return; }
+        range.setStart(node, end - m[0].length);
+        range.setEnd(node, end);
         range.deleteContents();
         const chip = document.createElement('span');
         chip.className = 'si-mention';

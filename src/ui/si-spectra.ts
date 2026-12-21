@@ -18,7 +18,7 @@ import {
   spectrumItems, structureBoxAt, structureBoxSize, structureSize, BOX_PAD, DEFAULTS, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, type Crop, type InkMap, type SpectrumLayout,
 } from '../si/spectra';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
-import { structurePicture } from '../si/compile-doc';
+import { structureFit, structurePicture } from '../si/compile-doc';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
 import { dragPress } from './drag-press';
@@ -36,7 +36,7 @@ export interface SiSpectraHost {
   /** A structure as SVG markup, in the project's style. */
   pictureOf(mol: string): string | null;
   /** The pages of a PDF as pictures (null when it can't be read). */
-  pdfPages(bytes: Uint8Array): Promise<{ src: string; w: number; h: number; failed?: boolean }[] | null>;
+  pdfPages(bytes: Uint8Array, most?: number): Promise<{ src: string; w: number; h: number; failed?: boolean }[] | null>;
   /** The part of a picture that isn't blank margin (auto-crop). */
   contentBox(src: string): Promise<Crop | null>;
   /** Where a picture has ink (a structure box placed on blank space). */
@@ -200,12 +200,13 @@ export class SiSpectraPage {
     const contents = mol ? this.host.contentsOf(mol) : null;
     const svg = mol ? this.host.pictureOf(mol) : null;
     this.structure = svg ? { svg, own: contents ? this.host.sizeOf(contents) : null } : null;
-    // (a compound with only a picture for its structure: that picture, at the size Compile prints it; a PDF's is not shown here yet)
+    // (a compound with only a picture for its structure: that picture, at the size Compile prints it; a PDF's first page)
     const st = valuesOf(c).structure;
     const file = svg || !st || typeof st !== 'object' ? '' : String((st as Json).image_override ?? '');
-    if (file && !/\.pdf$/i.test(file)) {
+    if (file) {
       const bytes = await this.p.folder.readBytes(`${c.folder}/${file}`).catch(() => null);
-      const pic = bytes ? structurePicture(file, bytes) : null;
+      const pdf = bytes && /\.pdf$/i.test(file) ? (await this.host.pdfPages(bytes, 1).catch(() => null))?.[0] : null;
+      const pic = pdf ? (pdf.failed ? null : { src: pdf.src, ...structureFit(pdf) }) : bytes ? structurePicture(file, bytes) : null;
       if (pic) this.structure = { src: pic.src, own: { w: pic.w, h: pic.h } };
     }
     this.render();

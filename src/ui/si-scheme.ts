@@ -8,7 +8,8 @@
 // scheme's Layout.
 
 import type { Contents, TextRun } from '../model';
-import type { Pasted } from '../io/clipboard';
+import { pastedElementLists, type Pasted } from '../io/clipboard';
+import { pastedDrawingRefusal } from '../si/live-si';
 import type { Json, SiCompound, SiProject, SiScheme } from '../si/project';
 import { fieldKeys, valuesOf, compoundName } from '../si/project';
 import { parseMarkup, MENTION, STRUCT } from '../si/markup';
@@ -417,6 +418,9 @@ export class SiSchemePage {
         let got: Pasted;
         try { got = await this.host.readClipboard(); } catch (e) { this.host.flash(`The clipboard could not be read: ${e instanceof Error ? e.message : String(e)}`); return; }
         if (got.kind !== 'drawing') { this.host.flash('The clipboard has no structure. Copy one in ChemDraw or Chemweave first.'); return; }
+        // (an element list, [C,N], is a query with no formula: refused, as on the compound's page)
+        const listed = pastedDrawingRefusal(pastedElementLists(got.doc));
+        if (listed) { this.host.flash(listed, 8000); return; }
         const m = this.host.molfileOf(got.doc.contents());
         if (!m.molblock) { this.host.flash(m.problem ?? 'The copied drawing could not be read as one structure.'); return; }
         if (await this.act('Paste Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!E.boxCompound(k, b)) && m.notes?.length) this.host.flash(m.notes.join(' '), 8000);
