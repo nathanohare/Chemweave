@@ -14,7 +14,7 @@
 //
 // The drawing is built at full size; how much it is shrunk or grown is returned as its scale.
 
-import { Doc, type Contents, type Justify, type Shape, type TextRun } from '../model';
+import { CHIRAL_FLAGS, Doc, type Contents, type Justify, type Shape, type TextRun } from '../model';
 import type { Rect } from '../geom';
 import { atomsBox } from '../editor/arrange';
 import { freshGroups } from '../editor/groups';
@@ -22,6 +22,7 @@ import { remapRefs } from '../io/remap-refs';
 import { paintedBox, unionRect } from '../objects';
 import { mapPin } from '../chem/pins';
 import { repeatLabelPlace } from '../chem/polymer';
+import { turnMorphFor } from '../morph/turn-pairing';
 import { plainMeasure } from '../chem/reaction';
 import { arialWidth } from '../text-metrics';
 import { ACS_1996, type DocStyle } from '../style';
@@ -107,9 +108,9 @@ type Part =
 
 /**
  * A structure added to the drawing: its atoms, captions and shapes (repeat brackets, chiral flags), and
- * the box round them all (left edge at 0, the atoms and captions centred on y = 0).
+ * the box round them all (left edge at 0, the atoms and captions centred on y = 0). `mid`: the middle of the atoms and captions across.
  */
-interface Placed { atoms: number[]; captions: number[]; shapes: number[]; box: Rect }
+interface Placed { atoms: number[]; captions: number[]; shapes: number[]; box: Rect; mid: number }
 
 /** The drawing of a scheme `maxW` points wide at most (the text width), or null when it has no structures. */
 export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLayout, maxW: number, style: DocStyle = ACS_1996): DrawnScheme | null {
@@ -141,6 +142,13 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
     for (const id of p.shapes) moveShape(id, dx, dy);
   };
   const repeatSize = (sh: Shape): number => sh.repeatLook?.size || 0.75 * doc.style.labelSize;
+  const isFlag = (sh: Shape): boolean => sh.kind === 'symbol' && !!sh.symbol && sh.symbol in CHIRAL_FLAGS;
+  // a chiral flag `f` times its size: its box is 2 pt clear of the word all round (model.ts flagTextSize), whatever the word's size
+  const flagBox = (sh: Shape, f: number): Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'> => {
+    const half = (a: number, b: number): number => (Math.max(0, Math.abs(b - a) - 4) * f + 4) / 2;
+    const cx = ((sh.x1 + sh.x2) / 2) * f, cy = ((sh.y1 + sh.y2) / 2) * f, w = half(sh.x1, sh.x2), h = half(sh.y1, sh.y2);
+    return { x1: cx - w, y1: cy - h, x2: cx + w, y2: cy + h };
+  };
   // (a repeat bracket's n or number, by its lower end, is part of what it takes up)
   const shapeRoom = (sh: Shape): Rect => {
     const b = paintedBox(sh);
@@ -164,11 +172,18 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
           if (rest.multi.length < 2) continue;
         }
         // (a variable attachment's ring, as its atoms are here: kept as the stored numbers it would be tied to other atoms)
+        delete rest.turnMorph;
         remapRefs('a', rest as unknown as Record<string, unknown>, (_kind, id) => ids.get(id));
+        if (rest.ringOf && rest.ringOf.length < 3) delete rest.ringOf;
         if (f !== 1) { rest.s = (rest.s ?? 1) * f; rest.x = a.x * f; rest.y = a.y * f; }
         const n = doc.addAtom(rest.x, rest.y, a.z, rest);
         ids.set(id, n.id);
         atoms.push(n.id);
+      }
+      // (a turn step's hand pairing names the copies of its atoms, once they are all here)
+      for (const a of contents.atoms) {
+        const to = ids.get(a.id), pairs = a.turnMorph && turnMorphFor(a.turnMorph, (x) => ids.get(x));
+        if (to !== undefined && pairs) doc.updateAtom(to, { turnMorph: pairs });
       }
       const bondIds = new Map<number, number>();
       for (const bd of contents.bonds) {
@@ -196,10 +211,12 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
           ...rest, x1: sh.x1 * f, y1: sh.y1 * f, x2: sh.x2 * f, y2: sh.y2 * f,
           ...(rest.pin ? { pin: mapPin(rest.pin, at) } : {}), ...(rest.poly ? { poly: rest.poly.map(at) } : {}),
           ...(rest.repeat ? { repeatLook: { ...rest.repeatLook, size: repeatSize(rest as Shape) * f } } : {}),
+          ...(isFlag(rest as Shape) ? flagBox(rest as Shape, f) : {}),
         }).id);
       }
       // (the copies' group numbers are their own: the same structure drawn twice is two groups)
-      if (shapes.some((x) => { const sh = doc.shapes.get(x)!; return sh.grp !== undefined || sh.bracketPair !== undefined || sh.orb; })) {
+      const grouped = [...atoms.map((x) => doc.atoms.get(x)!), ...captions.map((x) => doc.captions.get(x)!), ...shapes.map((x) => doc.shapes.get(x)!)];
+      if (grouped.some((e) => e.grp !== undefined || ('bracketPair' in e && e.bracketPair !== undefined) || ('orb' in e && !!e.orb))) {
         freshGroups(doc, { atoms: new Set(atoms), bonds: new Set(), captions: new Set(captions), arrows: new Set(), shapes: new Set(shapes) });
       }
       let own = atoms.length ? atomsBox(doc, atoms, m) : null;
@@ -210,7 +227,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
       own ??= box;
       // (the arrow's line runs through the middle of the structure itself, not of the structure with the flag under it)
       const dx = -box.x1, dy = -(own.y1 + own.y2) / 2;
-      const at: Placed = { atoms, captions, shapes, box: { x1: 0, y1: box.y1 + dy, x2: box.x2 - box.x1, y2: box.y2 + dy } };
+      const at: Placed = { atoms, captions, shapes, box: { x1: 0, y1: box.y1 + dy, x2: box.x2 - box.x1, y2: box.y2 + dy }, mid: (own.x1 + own.x2) / 2 + dx };
       movePlaced(at, dx, dy);
       return at;
     };
@@ -279,7 +296,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         if (p.kind === 'box') {
           top = Math.min(top, p.box.y1);
           bottom = Math.max(bottom, p.box.y2);
-          const cx = px + (p.box.x2 - p.box.x1) / 2;
+          const cx = px + p.at.mid;
           let under = (lay.align_ids ? lowest : p.box.y2) + 0.25 * idPt;
           const lab = p.label !== null ? capBox(p.label) : null;
           if (lab) {

@@ -1,13 +1,14 @@
-// The two high findings of the 5.6 review of SI Project: a compiled scheme's repeat brackets and
-// chiral flags, and text typed in the Live Preview at the start of a paragraph after a figure.
+// A compiled scheme keeps its structures' repeat brackets and chiral flags, and text typed in the Live
+// Preview beside a figure or table is saved in its own paragraph.
 import { describe, expect, it } from 'vitest';
 import { drawScheme, SCHEME_DEFAULTS, type DrawBox } from '../src/si/scheme-draw';
 import { drawingMolfileToKeep, keptMolfileDoc } from '../src/io/chem-formats';
 import { repeatGroups } from '../src/chem/polymer';
 import { chiralPrefs, flagOwners } from '../src/chem/chiral-flag';
-import { applyPrintedChange, applyToRaw } from '../src/si/preview-edit';
+import { applyPrintedChange, applyToRaw, printedOf } from '../src/si/preview-edit';
+import { markupFormat } from '../src/si/preview-format';
 import { ACS_1996 } from '../src/style';
-import { Doc, type Contents } from '../src/model';
+import { Doc, flagTextSize, type Contents } from '../src/model';
 
 const line = (n: number, w = 3): string => String(n).padStart(w);
 const atom = (x: number, y: number, sym: string): string => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}    0.0000 ${sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`;
@@ -126,6 +127,113 @@ describe('a compiled scheme keeps what is drawn round its structures', () => {
     for (const s of b) expect(Math.min(s.x1, s.x2)).toBeGreaterThan(arrow.head.x);
     const ys = got.contents.atoms.slice(0, 5).map((a) => a.y);
     expect(Math.abs((Math.min(...ys) + Math.max(...ys)) / 2 - arrow.tail.y)).toBeLessThan(ACS_1996.bondLength / 2);
+  });
+});
+
+describe('a compiled scheme lays out a structure with a flag', () => {
+  it('sizes the flag’s word with a structure in the conditions', () => {
+    const full = flagTextSize(of(BUTANOL).shapes.find((s) => s.symbol === 'Absolute')!);
+    const got = drawScheme([box(HEXANE)], [{ top: [{ text: 'heat' }], bottom: [], products: [box(HEXANE)], topStructures: [of(BUTANOL)] }], { ...SCHEME_DEFAULTS, cond_structure_pct: 70 }, 2000)!;
+    expect(flagTextSize(got.contents.shapes.find((s) => s.symbol === 'Absolute')!)).toBeCloseTo(0.7 * full, 4);
+  });
+
+  it('centers the ID and yield under the structure, not under it and its flag', () => {
+    const c = of(BUTANOL);
+    const flag = c.shapes.find((s) => s.symbol === 'Absolute')!;
+    // (the flag moved well to the right of the structure)
+    const far = 5 * ACS_1996.bondLength;
+    const wide: Contents = { ...c, shapes: [{ ...flag, x1: flag.x1 + far, x2: flag.x2 + far }] };
+    const at = (contents: Contents): number[] => {
+      const got = drawScheme([{ contents, label: [{ text: '1' }], yieldText: '90%' }], [], SCHEME_DEFAULTS, 2000)!;
+      return got.contents.captions.map((t) => t.x - got.contents.atoms[0].x);
+    };
+    const alone = at({ ...c, shapes: [] });
+    expect(alone).toHaveLength(2);
+    at(wide).forEach((x, i) => expect(x).toBeCloseTo(alone[i], 4));
+  });
+
+  it('gives each copy of a grouped structure its own group', () => {
+    const c = of(BUTANOL);
+    const grouped: Contents = { ...c, shapes: [], atoms: c.atoms.map((a) => ({ ...a, grp: 1 })) };
+    const got = drawScheme([{ contents: grouped, label: [], yieldText: '' }], [{ top: [], bottom: [], products: [{ contents: grouped, label: [], yieldText: '' }] }], SCHEME_DEFAULTS, 2000)!;
+    expect(new Set(got.contents.atoms.map((a) => a.grp)).size).toBe(2);
+  });
+});
+
+/** The Live Preview's text of a section: its printed paragraphs, those of `null` a figure or other text of its own between them. */
+const page = (...paras: (string | null)[]): { text: string; spans: { start: number; end: number; src: string }[] } => {
+  let text = '';
+  const spans: { start: number; end: number; src: string }[] = [];
+  for (const p of paras) {
+    if (p) spans.push({ start: text.length, end: text.length + p.length, src: 's:s-1:@text' });
+    text += (p ?? 'Figure S1. A plot.') + '\n';
+  }
+  return { text, spans };
+};
+const marked = (...paras: (string | null)[]): string => { const { text, spans } = page(...paras); return printedOf(text, spans, 's:s-1:@text').marked; };
+/** The section's stored text after each of the texts typed, written one after the other. */
+const typedIn = (raw: string, ...prints: string[]): string | null => {
+  let out: string | null = raw;
+  for (let i = 1; i < prints.length && out !== null; i++) out = applyPrintedChange(out, prints[i - 1], prints[i], true);
+  return out;
+};
+
+describe('typing in the Live Preview beside a figure or table', () => {
+  const lines = [['a figure', '!figure{f-1}'], ['a table', '!table{t-1}'], ['a figure set to one side', '!align{right} !figure{f-1}'], ['a figure with its old caption', '!figure{f-1} The spectrum']] as const;
+  for (const [what, object] of lines) {
+    const raw = `Intro.\n${object}\nThe yield rose.`;
+    const was = marked('Intro.', null, 'The yield rose.');
+    it(`a new paragraph before ${what} stays before it`, () => {
+      expect(typedIn(raw, was, marked('Intro.\n', null, 'The yield rose.'), marked('Intro.\nNe', null, 'The yield rose.'), marked('Intro.\nNew', null, 'The yield rose.'))).toBe(`Intro.\nNew\n${object}\nThe yield rose.`);
+      expect(typedIn(raw, was, marked('Intro.\nNew text.', null, 'The yield rose.'))).toBe(`Intro.\nNew text.\n${object}\nThe yield rose.`);
+    });
+    it(`a new paragraph after ${what} stays after it`, () => {
+      expect(typedIn(raw, was, marked('Intro.', null, '\nThe yield rose.'), marked('Intro.', null, 'Ne\nThe yield rose.'))).toBe(`Intro.\n${object}\nNe\nThe yield rose.`);
+    });
+    it(`the first word after ${what} changes in its own paragraph`, () => {
+      expect(typedIn(raw, was, marked('Intro.', null, 'Then, the yield rose.'))).toBe(`Intro.\n${object}\nThen, the yield rose.`);
+      expect(typedIn(raw, was, marked('Intro.', null, 'A yield rose.'))).toBe(`Intro.\n${object}\nA yield rose.`);
+      expect(typedIn(raw, was, marked('Intro.', null, 'Today, The yield rose.'))).toBe(`Intro.\n${object}\nToday, The yield rose.`);
+    });
+    it(`the paragraphs on both sides of ${what} can’t be joined through it`, () => {
+      expect(typedIn(raw, was, marked('Intro.The yield rose.'))).toBeNull();
+      expect(typedIn(raw, was, marked('Intyield rose.'))).toBeNull();
+    });
+    it(`a paragraph before ${what} is deleted without it`, () => {
+      expect(typedIn(`One.\nThe first.\n${object}\nThe yield rose.`, marked('One.', 'The first.', null, 'The yield rose.'), marked('One.', null, 'The yield rose.'))).toBe(`One.\n${object}\nThe yield rose.`);
+    });
+  }
+
+  it('works before a heading, and at the end of the text', () => {
+    expect(typedIn('Intro.\n!figure{f-1} The plot\n# The end', marked('Intro.', null, 'The end'), marked('Intro.\n', null, 'The end'), marked('Intro.\nX', null, 'The end'))).toBe('Intro.\nX\n!figure{f-1} The plot\n# The end');
+    expect(typedIn('Intro.\n!figure{f-1} Intro plot', marked('Intro.', null), marked('Intro. More', null), marked('Intro. More\n', null), marked('Intro. More\nX', null))).toBe('Intro. More\nX\n!figure{f-1} Intro plot');
+  });
+
+  it('formatting the first word leaves the figure’s caption as it is', () => {
+    expect(markupFormat('Intro.\n!figure{f-1} The spectrum\nThe yield rose.', 'Intro.\nThe yield rose.', 7, 10, { bold: true }).raw).toBe('Intro.\n!figure{f-1} The spectrum\n**The** yield rose.');
+  });
+
+  it('a caption that does print from the text is still lined up', () => {
+    const raw = '!figure{f-1} The spectrum\nThe yield rose.\n!figure{f-2} The other';
+    expect(applyPrintedChange(raw, marked('The spectrum', 'The yield rose.', 'The other'), marked('The new spectrum', 'The yield rose.', 'The other'), true)).toBe(raw.replace('The spectrum', 'The new spectrum'));
+    // (one of the two kept with its figure)
+    expect(applyPrintedChange(raw, marked('The yield rose.', 'The other'), marked('The yield rose.', 'The new other'), true)).toBe(raw.replace('The other', 'The new other'));
+  });
+});
+
+describe('Backspace at the start of a paragraph in the Live Preview', () => {
+  const was = marked('Intro.', 'The end.'), now = marked('Intro.The end.');
+  it('joins it to the one before, over empty lines', () => {
+    expect(applyPrintedChange('Intro.\n\nThe end.', was, now, true)).toBe('Intro.The end.');
+    expect(applyPrintedChange('Intro.\n\n\nThe end.', was, now, true)).toBe('Intro.The end.');
+    expect(applyPrintedChange('Intro.\nThe end.', was, now, true)).toBe('Intro.The end.');
+  });
+  it('joins a heading as text', () => {
+    expect(applyPrintedChange('Intro.\n\n# The end.', was, now, true)).toBe('Intro.The end.');
+  });
+  it('takes out a new empty paragraph only', () => {
+    expect(typedIn('Intro.\nThe end.', was, marked('Intro.\n', 'The end.'), was)).toBe('Intro.\nThe end.');
+    expect(typedIn('Intro.\nThe end.', was, marked('Intro.', '\nThe end.'), was)).toBe('Intro.\nThe end.');
   });
 });
 

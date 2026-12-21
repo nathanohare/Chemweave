@@ -833,9 +833,9 @@ export class SiPreview {
           this.api.flash(`Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
           continue;
         }
-        before = { printed: printedOf(this.base.text, this.base.spans, src).printed, raw: raw ?? '' };
+        before = { printed: printedOf(this.base.text, this.base.spans, src).marked, raw: raw ?? '' };
       }
-      const now = printedOf(text, spans, src).printed;
+      const now = printedOf(text, spans, src).marked;
       // (each change on its own: two edits far apart in the field leave what is between them as stored)
       const next = applyPrintedChange(before.raw, before.printed, now, markupOf(src));
       if (next === null) {
@@ -1968,7 +1968,7 @@ export class SiPreview {
     }
     // (the fields' stored text has changed: typing next starts from it, and a compile started before
     // isn't shown; the printed text is as it was, as formatting doesn't change the words)
-    for (const x of fields) this.written.set(x.src, { printed: printedNow.get(x.src)!, raw: x.text });
+    for (const x of fields) this.written.set(x.src, { printed: x.src.startsWith('b:') ? printedNow.get(x.src)! : printedOfSrc(x.src).marked, raw: x.text });
     if (fields.length) this.bumpWritten(gen0);
     // (the compile that follows the write shows it)
     return true;
