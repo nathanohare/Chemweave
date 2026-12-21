@@ -271,10 +271,26 @@ async function tidy(store: KeepStore, list: RestartList): Promise<void> {
   }
 }
 
-/** Delete the list and its copies (lists set aside stay). */
+/** Delete the list and every copy (lists set aside stay). */
 async function clear(store: KeepStore): Promise<void> {
   for (const f of await store.list(FOLDER).catch(() => [])) {
     if (!f.folder) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+  }
+}
+
+/**
+ * A list is done with (or `keep` has been written in its place): the copies it names go, and the
+ * list itself when nothing takes its place. A copy it doesn't name was written by an update that
+ * stopped before its own list was: nothing here has opened it, so it stays until the next update
+ * writes its list (tidy). A file a stopped save left half written is no copy, and goes too.
+ */
+async function letGo(store: KeepStore, was: RestartList, keep?: RestartList): Promise<void> {
+  const copies = (l?: RestartList) => (l?.tabs ?? []).flatMap((t) => (t.copy ? [t.copy] : []));
+  const stays = new Set(copies(keep));
+  const goes = new Set(copies(was).filter((c) => !stays.has(c)));
+  for (const f of await store.list(FOLDER).catch(() => [])) {
+    const half = f.name.startsWith('.~saving.') || f.name.endsWith('.saving');
+    if (!f.folder && (f.name === LIST ? !keep : half || goes.has(f.name))) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
   }
 }
 
@@ -308,7 +324,7 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
   const aside: RestartList = { ...list, tabs: [...(before?.tabs ?? []), ...moved], active: -1 };
   delete aside.split;
   if (moved.some((t) => t.copy) || !before) await putText(store, listKey, JSON.stringify(aside));
-  if (!left.length) { await clear(store); return { to, left: false }; }
+  if (!left.length) { await letGo(store, list); return { to, left: false }; }
   const stays: RestartList = { ...list, tabs: left, active: -1, asideTries: (list.asideTries ?? 0) + 1 };
   delete stays.split;
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(stays));
@@ -411,11 +427,11 @@ export async function settleRestart(store: KeepStore): Promise<void> {
   const list = await readList(store);
   if (!list || !list.tabs.some((t) => t.unsecured)) return;
   const rest = list.tabs.filter((t) => !t.unsecured);
-  if (!rest.length) { await clear(store); return; }
+  if (!rest.length) { await letGo(store, list); return; }
   const keep: RestartList = { ...list, tabs: rest, active: -1 };
   delete keep.split;
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(keep));
-  await tidy(store, keep);
+  await letGo(store, list, keep);
 }
 
 /**
@@ -634,9 +650,9 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   if (keepIdx.length) {
     const keep: RestartList = { kind: 'restart', made: list.made, tabs: keepIdx.map((i) => ({ ...list.tabs[i], windowOf: undefined, place: undefined, unsecured: unsecured.includes(i) ? true : undefined })), active: -1, tries };
     await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(keep));
-    await tidy(store, keep);
+    await letGo(store, list, keep);
   } else {
-    await clear(store);
+    await letGo(store, list);
   }
   return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length || !list.damaged ? {} : { noTabs: true }) };
 }
