@@ -12,7 +12,6 @@ import { Renderer } from '../src/render/renderer';
 import { plainMeasure } from '../src/chem/reaction';
 import { arrowTexts, setSideText } from '../src/chem/arrow-text';
 import { expandLigand, expandSmiles, expandWithMolblock, inPlaceSmiles } from '../src/chem/expand';
-import { nameInPlaceOf, joinGroupOf } from '../src/chem/take-place';
 import { selectedGroup } from '../src/chem/group-smiles';
 import { planNumbers, readsAsId } from '../src/chem/compound-numbers';
 import { toMolfile } from '../src/chem/molfile';
@@ -185,7 +184,10 @@ describe('Expand Label', () => {
 });
 
 describe('Expand Text', () => {
-  it('puts the drawn atoms in the text\'s step, frame and group', () => {
+  it('puts the drawn atoms in the text\'s step, frame and group', async () => {
+    // (loaded here, so the other tests in this file run without it)
+    const path = '../src/chem/take-place';
+    const { joinGroupOf, nameInPlaceOf } = await import(/* @vite-ignore */ path) as typeof import('../src/chem/take-place');
     const doc = new Doc();
     doc.edit('a', () => {
       const c = doc.addCaption({ x: 50, y: -10, runs: [{ text: 'DMAP' }], justify: 'center', grp: 3, grpName: 'Reagents' });
