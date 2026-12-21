@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { recordPicture } from '../src/render/picture';
-import { arrowEllipseFrame, ellipseArrow, arrowEllipse, arrowHandles, dragArrowHandle, arrowMid } from '../src/objects';
+import { arrowEllipseFrame, ellipseArrow, arrowEllipse, arrowHandles, dragArrowHandle, arrowMid, arcSpan, arcRatio, angleOfRatio, spanArrow } from '../src/objects';
 import type { Item } from '../src/render/vector';
 
 function ed<T>(doc: Doc, f: () => T): T { let r!: T; doc.edit('t', () => { r = f(); }); return r; }
@@ -108,20 +108,92 @@ describe('arrow marks', () => {
       });
     }
 
-    it('gives a curved arrow two axis diamonds that reshape it, snapping back to a circle', () => {
-      const r = { ...arc(Math.PI / 2), id: 1 } as Arrow;
-      const hs = arrowHandles(r).map((h) => h.which);
-      expect(hs).toEqual(expect.arrayContaining(['ea', 'eb', 'mid']));
-      const f = arrowEllipseFrame(r)!;
-      const far = { x: f.c.x + f.u.x * 1.5, y: f.c.y + f.u.y * 1.5 };
-      const wide = { ...r, ...dragArrowHandle(r, 'ea', far, false) } as Arrow;
-      expect(wide.ellipse).toBeDefined();
-      expect(arrowHandles(wide).map((h) => h.which)).toEqual(['tail', 'head', 'ea', 'eb']);
-      const g = arrowEllipseFrame(wide)!;
-      const near = { x: g.c.x + g.u.x / 1.5 * 1.02, y: g.c.y + g.u.y / 1.5 * 1.02 };
-      const round = dragArrowHandle(wide, 'ea', near, false);
-      expect(round.bez).toBeUndefined();
-      expect(round.sweep).not.toBe(0);
+    describe('width and height handles', () => {
+      const at = (r: Arrow, which: string) => arrowHandles(r).find((h) => h.which === which)!.at;
+      const tilt = (r: Arrow) => ({ ...r, head: { x: 60 * Math.cos(0.7), y: 60 * Math.sin(0.7) } }) as Arrow;
+      const ends = (r: Arrow, q: Partial<Arrow>) => {
+        expect(Math.hypot(q.tail!.x - r.tail.x, q.tail!.y - r.tail.y)).toBeLessThan(1e-9);
+        expect(Math.hypot(q.head!.x - r.head.x, q.head!.y - r.head.y)).toBeLessThan(1e-9);
+      };
+
+      for (const sweep of [-162 * Math.PI / 180, 1.2, 4]) for (const turn of [false, true]) {
+        const base = { ...(turn ? tilt(arc(sweep)) : arc(sweep)), id: 1 } as Arrow;
+
+        it(`width (sweep ${sweep.toFixed(1)}${turn ? ', turned' : ''}): follows the pointer, with no jump and the ends and height fixed`, () => {
+          const s0 = arcSpan(base)!, h0 = at(base, 'ea');
+          const l = Math.hypot(s0.half.x, s0.half.y), u = { x: s0.half.x / l, y: s0.half.y / l };
+          let last = h0;
+          for (let k = 0; k <= 60; k++) {
+            const p = { x: h0.x + u.x * k * 0.5, y: h0.y + u.y * k * 0.5 };
+            const q = dragArrowHandle(base, 'ea', p, true);
+            ends(base, q);
+            const r = { ...base, ...q } as Arrow, s = arcSpan(r)!, h = at(r, 'ea');
+            // (the arc is as high as it was: to the few per cent within which an ellipse is a circle)
+            expect(Math.hypot(s.top.x, s.top.y) / Math.hypot(s0.top.x, s0.top.y)).toBeCloseTo(1, 1);
+            expect(Math.hypot(h.x - last.x, h.y - last.y)).toBeLessThan(2);
+            if (s.angle < 2.8) expect(Math.abs((h.x - p.x) * u.x + (h.y - p.y) * u.y)).toBeLessThan(1);
+            last = h;
+          }
+        });
+
+        it(`height (sweep ${sweep.toFixed(1)}${turn ? ', turned' : ''}): follows the pointer past a circle, with the ends and width fixed`, () => {
+          // an ellipse to start from
+          const e = { ...base, ...dragArrowHandle(base, 'ea', { x: at(base, 'ea').x + (base.head.x - base.tail.x) * 0.2, y: at(base, 'ea').y + (base.head.y - base.tail.y) * 0.2 }, true) } as Arrow;
+          const s0 = arcSpan(e)!, l = Math.hypot(s0.top.x, s0.top.y);
+          for (let k = 0.3; k < 3; k += 0.05) {
+            const p = { x: s0.mid.x + s0.top.x * k, y: s0.mid.y + s0.top.y * k };
+            const q = dragArrowHandle(e, 'eb', p, true);
+            ends(e, q);
+            const s = arcSpan({ ...e, ...q } as Arrow)!;
+            expect(Math.hypot(s.top.x, s.top.y) / (k * l)).toBeCloseTo(1, 1);
+            expect(s.angle).toBeCloseTo(s0.angle, 3);
+          }
+        });
+      }
+
+      it('snaps to a circle, and Alt stops it', () => {
+        const r = { ...arc(Math.PI / 2), id: 1 } as Arrow, h = at(r, 'ea');
+        const wide = { ...r, ...dragArrowHandle(r, 'ea', { x: h.x + 8, y: h.y }, false) } as Arrow;
+        expect(wide.ellipse).toBeDefined();
+        expect(arrowHandles(wide).map((x) => x.which)).toEqual(['tail', 'head', 'ea', 'eb']);
+        const round = dragArrowHandle(wide, 'ea', { x: h.x + 0.2, y: h.y }, false);
+        expect(round.bez).toBeUndefined();
+        expect(Math.abs(round.sweep!)).toBeCloseTo(Math.PI / 2, 1);
+      });
+
+      it('keeps a fishhook’s barb outside when the height is dragged through the ends', () => {
+        const r = { ...arc(2), id: 1, headStyle: 'halfLeft' } as Arrow;
+        const e = { ...r, ...dragArrowHandle(r, 'ea', { x: at(r, 'ea').x + 6, y: at(r, 'ea').y }, true) } as Arrow;
+        const s = arcSpan(e)!;
+        const over = dragArrowHandle(e, 'eb', { x: s.mid.x - s.top.x, y: s.mid.y - s.top.y }, true);
+        expect(over.headStyle).toBe('halfRight');
+        const on = arcSpan({ ...e, ...over } as Arrow)!;
+        expect(on.top.y * s.top.y).toBeLessThan(0);
+      });
+
+      it('keeps the ends of a tilted ellipse from a file', () => {
+        const e = { ...arc(1), id: 1, ...ellipseArrow({ x: 0, y: 0 }, { x: 30, y: 20 }, { x: -10, y: 15 }, 0.3, 2.2) } as Arrow;
+        const h = at(e, 'ea');
+        const q = dragArrowHandle(e, 'ea', { x: h.x, y: h.y }, true);
+        ends(e, q);
+        const s = arcSpan(e)!, t = arcSpan({ ...e, ...q } as Arrow)!;
+        expect(t.top.x).toBeCloseTo(s.top.x, 3); expect(t.top.y).toBeCloseTo(s.top.y, 3); expect(t.angle).toBeCloseTo(s.angle, 3);
+      });
+
+      it('reads Width/Height as 100% for a circle, and more when wider', () => {
+        const s = arcSpan(arc(2))!;
+        expect(arcRatio(s)).toBeCloseTo(1, 6);
+        const wide = spanArrow(arc(2), { ...s, angle: angleOfRatio(s, 1.5) });
+        expect(arcRatio(arcSpan({ ...arc(2), ...wide } as Arrow)!)).toBeCloseTo(1.5, 3);
+      });
+
+      it('bends a curved arrow smoothly, in 15° steps with Shift, and a straight one in steps', () => {
+        const r = { ...arc(1), id: 1 } as Arrow;
+        const m = arrowMid({ ...r, sweep: 1.13 });
+        expect(dragArrowHandle(r, 'mid', m, false).sweep).toBeCloseTo(1.13, 6);
+        expect(dragArrowHandle(r, 'mid', m, false, true).sweep).toBeCloseTo((60 * Math.PI) / 180, 6);
+        expect(dragArrowHandle({ ...r, sweep: 0 }, 'mid', m, false).sweep).toBeCloseTo((60 * Math.PI) / 180, 6);
+      });
     });
   });
 });
