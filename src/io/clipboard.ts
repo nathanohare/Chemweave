@@ -51,9 +51,9 @@ import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '.
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
-import { stepMembers } from '../chem/species';
+import { placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
-import { queryNotes, writeMolFile } from './chem-formats';
+import { molfileToSave, queryNotes, writeMolFile } from './chem-formats';
 import { pictureScale } from '../document/picture-scale';
 
 /** Our own clipboard format: the drawing as CDXML text. */
@@ -594,12 +594,14 @@ async function structureSmiles(part: Doc): Promise<string | null> {
 /**
  * ChemDraw's MDLCT clipboard format: a molfile with each line as a byte giving its length and
  * then its characters, no line ends (MDL's clipboard form of a CTfile). Null when the drawing has
- * no structures.
+ * no structures. `picked`: `part` is a selection, whose text read as chemistry all counts, as a
+ * selection counts what was selected (Copy as Molfile Text); otherwise the whole drawing's rule.
  */
-export function mdlctOf(part: Doc): Uint8Array | null {
+export function mdlctOf(part: Doc, picked = false): Uint8Array | null {
   if (!part.atoms.size) return null;
   try {
-    const lines = writeMolFile(part).text.replace(/\r/g, '').split('\n');
+    const species = picked ? placeSpecies(part, part.captions.values(), plainMeasure(part)) : undefined;
+    const lines = (species ? molfileToSave(part, [...part.atoms.keys()], '', { species }).molblock : writeMolFile(part).text).replace(/\r/g, '').split('\n');
     while (lines.length && lines[lines.length - 1] === '') lines.pop();
     const out: number[] = [];
     for (const l of lines) {
@@ -753,7 +755,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
     const smiles = table ? null : await structureSmiles(part);
-    const mdlct = table ? null : mdlctOf(part);
+    const mdlct = table ? null : mdlctOf(part, !!sel);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];

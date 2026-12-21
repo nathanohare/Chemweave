@@ -80,7 +80,8 @@ export function withoutDoctype(text: string, subsets?: string[]): string {
   return got;
 }
 
-const doctypeRefused = () => new Error('This file declares XML entities, which are not allowed.');
+// (one of the reader's own refusals: a file that declares entities is refused, never read in part)
+const doctypeRefused = () => new PartRefused('This file declares XML entities, which are not allowed.');
 
 /**
  * Where the DOCTYPE starting at `lt` ends (the index of its closing '>'), its internal subset stepped
@@ -278,8 +279,11 @@ export function setPartNesting(levels: number): void {
   partNesting = Number.isFinite(levels) ? Math.max(1, Math.min(MAX_PART_NESTING, Math.round(levels))) : MAX_PART_NESTING;
 }
 
+/** A part a reader refuses with a reason of its own (nested too deep, not readable XML): the file is refused, never read in part. */
+export class PartRefused extends Error {}
+
 /** The error for a part nested deeper than partNestingLimit(): `name` cannot be read, it has `what` (parts, objects) nested too deep. */
-export const partTooDeep = (name: string, what = 'parts') => new Error(`${name} cannot be read: it has ${what} nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
+export const partTooDeep = (name: string, what = 'parts') => new PartRefused(`${name} cannot be read: it has ${what} nested more than ${partNesting.toLocaleString('en-US')} levels deep.${partNesting < MAX_PART_NESTING ? ` (On the command line, --max-nesting sets a deeper limit, up to ${MAX_PART_NESTING.toLocaleString('en-US')}.)` : ''}`);
 
 /**
  * Whether XML text has elements nested more than `max` levels deep, found in one pass over the text

@@ -545,7 +545,7 @@ describe('PowerPoint reader ▸ a preset shape or a placeholder whose picture fi
     const layoutPh = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Content"/><p:cNvSpPr/><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:spPr>${xf(50, 50, 300, 200)}</p:spPr></p:sp>`;
     const sp = `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Content 3"/><p:cNvSpPr/><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:spPr>${blip}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Text</a:t></a:r></a:p></p:txBody></p:sp>`;
     const { warnings } = readPptx(pptDeck(() => sp, [], layoutPh));
-    expect(warnings).toContain(NOTE);
+    expect(warnings).toContain('Picture fills in placeholders were left out.');
     // (its place is its layout's: no note that a place could not be read)
     expect(warnings).not.toContain(BOX_NOTE);
   });
@@ -664,7 +664,7 @@ describe('PowerPoint reader ▸ the note about a position or size that could not
 });
 
 describe('DOCX reader ▸ the note about a Word fill says text boxes and shapes, and that the fill is not supported', () => {
-  const FILLS = 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled or white.';
+  const FILLS = 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled.';
   it('says it for a pattern fill in a text box', async () => {
     const EMU = 12700;
     const wsp = `<wps:wsp><wps:cNvPr id="5" name="Shape 5"/><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${100 * EMU}" cy="${40 * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`

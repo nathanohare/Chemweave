@@ -2548,13 +2548,13 @@ export class SheetMode {
    * them), with their cropped pictures cut down to the part shown (sheet-print.ts cropSheetPictures),
    * and the sheet they are of: printedSheet prints them only with that sheet.
    */
-  async printedObjects(opts: { selection: boolean; ignoreArea: boolean }, pixels: (src: string) => Promise<EmfPixels | null>): Promise<CutObjects> {
+  async printedObjects(opts: { selection: boolean; ignoreArea: boolean }, pixels: (src: string) => Promise<EmfPixels | null>, progress?: (done: number, total: number) => void): Promise<CutObjects> {
     const v = this.view, s = v.sheet;
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();
     const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
     const on = opts.selection && !sel ? [] : objectsPrinted(s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' });
-    return cropSheetPictures(on, pixels, s);
+    return cropSheetPictures(on, pixels, s, progress);
   }
 
   /** Split view's Insert: a drawing into the selected cell, as pasting one would. */

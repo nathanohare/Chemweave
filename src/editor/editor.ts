@@ -31,6 +31,7 @@ import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
 import { mirrorRule, turnedHDot } from '../chem/stereo';
+import { haworthGroupAtoms, haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
@@ -534,6 +535,8 @@ export class Editor {
   tool: Tool = TOOLS['bond-single'];
   toolName = 'bond-single';
   sel: Selection = emptySel();
+  /** How many Haworth rings the last flip turned round (flip, Preserve Stereochemistry; haworth.ts). */
+  lastFlipHaworths = 0;
   hover: Hit = null;
   /** Where the pointer is, in document coordinates. */
   pointer: Vec = { x: 0, y: 0 };
@@ -6817,10 +6820,15 @@ export class Editor {
   /**
    * Mirror the selection left-to-right ('h') or top-to-bottom ('v'). A plain flip turns
    * stereocentres over (the mirror image, as in ChemDraw); with `keep`, wedges and hashes swap
-   * too, so each centre keeps its configuration (the same molecule, turned over).
-   * Returns false with nothing selected, 'stereo' when a plain flip changed wedged bonds.
+   * too, so each centre keeps its configuration (the same molecule, turned over); a Haworth ring
+   * keeps its bold front edge and is turned round instead (haworth.ts, the maintainer's choice).
+   * Returns false with nothing selected, 'stereo' when a plain flip changed wedged bonds (main.ts
+   * then asks the chemistry engine whether that made another molecule: a meso one stays itself).
+   * `haworth` false flips a Haworth ring as any ring (its bold edge turned hashed): main.ts does so
+   * when the engine reads the turned ring as another molecule (lastFlipHaworths says how many were turned).
    */
-  flip(axis: 'h' | 'v', keep = false): boolean | 'stereo' {
+  flip(axis: 'h' | 'v', keep = false, haworth = true): boolean | 'stereo' {
+    this.lastFlipHaworths = 0;
     const b = this.selBox();
     if (!b || !this.hasSelection()) return false;
     const doc = this.doc;
@@ -6833,9 +6841,15 @@ export class Editor {
     // ring's bold edge where it is read for a stereocentre)
     const moved = new Set(snap.bonds.map((x) => x.id));
     const rule = mirrorRule(doc);
+    // (a Haworth ring keeps its bold front edge: it is turned round instead, haworth.ts)
+    const haworths = keep && haworth ? haworthRings(doc, new Set(snap.atoms.map((x) => x.id))) : [];
+    const ownTurn = haworthOwnBonds(haworths);
+    // (the turn moves the groups as a whole, a turn in the page: their depths are not turned over)
+    const turnedGroups = haworthGroupAtoms(haworths);
     const wedged: (readonly [number, BondDisplay])[] = [];
     for (const x of doc.bonds.values()) {
       if (!this.sel.bonds.has(x.id) && !moved.has(x.id)) continue;
+      if (ownTurn.has(x.id)) continue;
       const to = rule(x);
       if (to !== x.display) wedged.push([x.id, to]);
     }
@@ -6847,9 +6861,11 @@ export class Editor {
       transform(doc, snap, f, true);
       if (keep) {
         for (const [id, display] of wedged) doc.updateBond(id, { display });
-        turnDepthsOver(doc, ids);
+        turnDepthsOver(doc, ids.filter((id) => !turnedGroups.has(id)));
+        turnHaworthRings(doc, haworths);
       }
     });
+    this.lastFlipHaworths = haworths.length;
     this.changed();
     // (a plain flip makes the mirror image only where there is a configuration: depth on a plain
     // cyclohexane chair shows none)
