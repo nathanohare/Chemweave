@@ -47,7 +47,7 @@ import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 export { extractDrawing };
-import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
+import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -1035,7 +1035,8 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
       resolve(c);
     };
     img.onerror = () => reject(new Error('this picture can\'t be shown'));
-    img.src = src;
+    // (a Windows metafile, which no browser shows, as the SVG the page shows it as)
+    img.src = showableSrc(src) ?? src;
   });
   if (nativeClipboard) {
     const c = await canvas;

@@ -47,7 +47,7 @@ import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
-import { findIn } from '../document/find';
+import { searchDocument } from '../document/navigation';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
@@ -111,7 +111,7 @@ import { PLACE_MARGIN, type InPlace } from './in-place';
 import { FigureOffer } from './doc-figure-offer';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
-import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
+import { HF_KEYS, HF_PRESETS, hfKeyFor, hfObjectIds, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
 import { SEQ_HIDDEN_TEXT, type FieldCode } from '../document/fields';
 import { docPagePrefs } from './mode-prefs';
 import { popupMenu } from './sheet-view';
@@ -447,21 +447,24 @@ export class DocumentMode {
   private finder: DocFind;
   /** The words the Navigation Pane is searching for, shown found on the pages (as Word does) while Find and Replace isn't: in the document it searched. */
   private navFound: { f: DocFile; q: string } | null = null;
-  private navHits: { t: unknown; q: string; hits: [number, number][] } | null = null;
+  private navHits: { t: unknown; q: string; hits: [number, number][]; cells: NonNullable<Overlay['foundCells']> } | null = null;
 
-  /** What the pages show found: Find and Replace's finds, or else the Navigation Pane's (worked out again only when the text changes). */
-  private foundNow(f: DocFile): [number, number][] {
-    if (this.finder.open) return this.finder.hits;
-    if (this.navFound?.f !== f) return [];
+  /** What the pages show found: Find and Replace's finds (in the text only), or else the Navigation Pane's, in table cells too (worked out again only when the text changes). */
+  private foundNow(f: DocFile): Pick<Overlay, 'found' | 'foundCells'> {
+    if (this.finder.open) return { found: this.finder.hits };
+    if (this.navFound?.f !== f) return { found: [] };
     const q = this.navFound.q;
-    const k = this.navHits;
-    if (k && k.t === f.t && k.q === q) return k.hits;
-    const hits = findIn(f.t.runs, f.ed.text, q);
-    this.navHits = { t: f.t, q, hits };
-    return hits;
+    let k = this.navHits;
+    if (!k || k.t !== f.t || k.q !== q) {
+      k = { t: f.t, q, hits: [], cells: [] };
+      for (const { cell, start, end } of searchDocument(f.t, q)) if (cell) k.cells.push({ ...cell, start, end }); else k.hits.push([start, end]);
+      this.navHits = k;
+    }
+    return { found: k.hits, foundCells: k.cells };
   }
+
   /** The last copy made here: pasting the same text back brings its figures and fields too (and the references its citations cite). */
-  private clip: (OwnCopy & { text: string; /** Copied in a box: the mark its HTML carries (OWN_STAMP). */ stamp?: string }) | null = null;
+  private clip: (OwnCopy & { text: string; /** The mark its HTML carries (OWN_STAMP). */ stamp?: string }) | null = null;
   /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
   private clipJson: string | null = null;
   /** The pixel size of a picture copied here on its own (it goes out as a PNG): pasted back, it is the copy above. */
@@ -1059,6 +1062,16 @@ export class DocumentMode {
     this.goToPara(p);
   }
 
+  /** Go to a section's header or footer (an accessibility issue in it), typed into on the first page that shows it. */
+  revealHf(section: number, key: HfKey): void {
+    const f = this.file;
+    if (!f) return;
+    if (continuous(f.view.kind)) this.setViewKind('print');
+    const page = f.layout().pages.findIndex((p) => p.section === section && hfKeyFor(p.hf, kindOf(key), !!p.starts, p.n ?? p.index + 1) === key);
+    if (page >= 0) this.startHf(page, kindOf(key));
+    else this.host.flash('No page shows this header or footer now.');
+  }
+
   /** Pick a structure, picture, chart or table (an accessibility issue about it), in the text or in a table cell. */
   goToObject(id: number): boolean {
     const f = this.file;
@@ -1511,7 +1524,7 @@ export class DocumentMode {
       const picked = this.pickedObject();
       return {
         selection: null, caret: showCaret ? ed.caret() : null, squiggles: [], picked, framed: null,
-        found: this.foundNow(f),
+        ...this.foundNow(f),
         editing: { id: f.box.id, cell: !!f.box.cell, selection: ed.collapsed || ed.composing || picked !== null || this.rangeNow() ? [] : selectionRects(lay, ed.start, ed.end) },
         cells: this.rangeNow() ? this.cellRange : null,
       };
@@ -1532,7 +1545,7 @@ export class DocumentMode {
       caret: c,
       squiggles,
       picked,
-      found: this.foundNow(f),
+      ...this.foundNow(f),
       framed,
       comments: this.comments.shading(),
       ...(this.similar ? { also: this.similar.ranges } : {}),
@@ -2360,6 +2373,17 @@ export class DocumentMode {
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
   }
 
+  /**
+   * Puts the copy just kept (keepOwnCopy) on the clipboard as HTML marked as this copy, so the
+   * ribbon's Paste, which has no own type to read, tells it from another copy of the same text
+   * (another window's, with another logo or other formatting, say).
+   */
+  private stampCopy(data: DataTransfer, html: string): void {
+    const stamp = Math.random().toString(36).slice(2, 12);
+    if (this.clip) this.clip.stamp = stamp;
+    data.setData('text/html', `<div ${OWN_STAMP}="${stamp}">${html}</div>`);
+  }
+
   private copy(e: ClipboardEvent, cut: boolean): void {
     e.preventDefault();
     const f = this.file;
@@ -2384,11 +2408,7 @@ export class DocumentMode {
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
       if (texts) {
         this.keepOwnCopy(f, sel, plain, e.clipboardData, this.boxKind(f)!);
-        // (marked in its HTML as this copy, so the ribbon's Paste, which has no own type to read,
-        // tells it from another copy of the same text, another window's logo say)
-        const stamp = Math.random().toString(36).slice(2, 12);
-        if (this.clip) this.clip.stamp = stamp;
-        e.clipboardData.setData('text/html', `<div ${OWN_STAMP}="${stamp}">${html}</div>`);
+        this.stampCopy(e.clipboardData, html);
       } else {
         e.clipboardData.setData('text/html', html);
         // (else no own copy: an older one, of the same words copied elsewhere, isn't what a paste of these means)
@@ -2463,8 +2483,8 @@ export class DocumentMode {
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
-    e.clipboardData.setData('text/html', table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } }));
     this.keepOwnCopy(f, sel, plain, e.clipboardData);
+    this.stampCopy(e.clipboardData, table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } }));
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
@@ -2485,8 +2505,11 @@ export class DocumentMode {
       const src = hasFx(lone.fx) ? fxSrcAsync(lone, true).catch((err: unknown) => { fxFailed.is = true; throw err; }) : Promise.resolve(fresh ?? lone.src);
       const id = sel.runs[0].obj;
       const host = this.host;
+      const mine = this.clip;
       void src.then((s) => copyPicture(s ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => {
-        this.clipPicture = made ?? px;
+        // (only what the clipboard took, and only while it is still the last copy: a slow first copy
+        // doesn't stand in for the one made after it)
+        if (this.clip === mine && m.startsWith('Copied')) this.clipPicture = made ?? px;
         if (!cut) { host.flash(m); return; }
         // (a browser that wouldn't take the picture: Cut leaves it in place, as a copy that failed does)
         if (!m.startsWith('Copied')) { host.flash(`${m} The picture was left in place.`, 6000); return; }
@@ -2517,7 +2540,7 @@ export class DocumentMode {
 
   /**
    * Is what the clipboard holds (its text, and its HTML when there is any) this window's last copy?
-   * A copy made in a box is known by the mark in its HTML; without HTML to look in, by its text.
+   * It is known by the mark in its HTML; without HTML to look in, by its text.
    */
   private isClip(c: { text: string; stamp?: string }, text: string, html?: string): boolean {
     if (c.stamp && html) return html.includes(`${OWN_STAMP}="${c.stamp}"`);
@@ -2553,7 +2576,7 @@ export class DocumentMode {
       if (refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
       const box = f.box;
       // (a paste with no plain text in the Windows app, as a drawing copied here as an object for Word has: read too, for its SMILES)
-      const read = e && !pasteLacksText(e.clipboardData) ? null : await this.host.readPaste(null, !!this.clip?.stamp);
+      const read = e && !pasteLacksText(e.clipboardData) ? null : await this.host.readPaste(null, !!this.clip?.box);
       // (another document shown, or another box typed in, while the clipboard was read: nowhere)
       if (this.file !== f || f.box !== box) return;
       // (from a menu, no paste event: the clipboard's text is still what was copied here last, as Ctrl+V
@@ -2576,7 +2599,12 @@ export class DocumentMode {
     // the clipboard means now, and it has no text; the older text still there is not pasted in its place)
     if (plain && refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     if (own && !plain) { this.pasteOwn(own); return; }
-    const got = await this.host.readPaste(e);
+    let got = await this.host.readPaste(e);
+    // (the same text as this window's last copy, but no HTML to see its mark in: asked for, as another copy of the same text isn't it)
+    if (!e && !plain && !refused && this.file === f && this.clip?.stamp && got.text && !got.html && this.isClip(this.clip, got.text)) {
+      const again = await this.host.readPaste(null, true);
+      if (again.text === got.text && again.html) got = again;
+    }
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
     // from a menu (no paste event): the clipboard's text is still what was copied here last
@@ -2690,13 +2718,12 @@ export class DocumentMode {
     const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
     const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
-    const was = f.t;
-    f.ed.update({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, 'paste');
-    // (refused, in a protected document: nothing pasted, rather than text whose figures were never put in)
-    if (f.t === was) return;
+    const next = { ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText;
     // (the box's text joins the paste's step of Undo)
-    b.recorded = true;
-    b.ed.replace(b.ed.start, b.ed.end, rt.normalizeRuns(runs), own.paras.length > 1 ? own.paras : undefined, 'edit');
+    if (!this.pasteWith(next, () => {
+      b.recorded = true;
+      b.ed.replace(b.ed.start, b.ed.end, rt.normalizeRuns(runs), own.paras.length > 1 ? own.paras : undefined, 'edit');
+    })) return;
     // a header's typing goes on in the same step, as after Insert; a note's or text box's starts
     // again from here, so the paste is the document's step of Undo alone (not also one of the
     // box's own, whose Undo would leave the figures behind and make a step over the paste)
@@ -2713,6 +2740,25 @@ export class DocumentMode {
     f.endBox();
     if (!this.startBox(id)) return;
     f.box?.ed.select(start, end);
+  }
+
+  /**
+   * One step of Undo that puts a paste's figures and fields in the document (`next`) and then its
+   * text (`text`). False when a protected document turned the text away: the figures, which nothing
+   * would show, are taken out again with the step, and nothing was pasted.
+   */
+  private pasteWith(next: DocText, text: () => void): boolean {
+    const f = this.file!;
+    const was = f.t, before = f.ed.lastStep, recorded = f.box?.recorded;
+    f.ed.update(next, 'paste');
+    if (f.t === was) return false;
+    const mid = f.t, step = f.ed.lastStep;
+    text();
+    if (f.t !== mid || !mid.protect) return true;
+    f.ed.update(was, null);
+    if (step !== before) f.ed.dropStep(step, () => true);
+    if (f.box && recorded !== undefined) f.box.recorded = recorded;
+    return false;
   }
 
   /** Paste text copied in a document here, with new ids for its figures and fields. */
@@ -2744,16 +2790,18 @@ export class DocumentMode {
     const cited = new Set([...ids.values()].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
     const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
-    f.ed.update({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, 'paste');
+    const next = { ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText;
     if (b) {
-      b.recorded = true;
-      b.ed.replace(b.ed.start, b.ed.end, runs, own.paras.length > 1 ? own.paras : undefined, 'edit');
-      b.recorded = false;
+      if (!this.pasteWith(next, () => {
+        b.recorded = true;
+        b.ed.replace(b.ed.start, b.ed.end, runs, own.paras.length > 1 ? own.paras : undefined, 'edit');
+        b.recorded = false;
+      })) return;
       this.cellAgain();
       return;
     }
     const ed = f.ed;
-    ed.replace(ed.start, ed.end, runs, own.paras.length > 1 ? own.paras : undefined, null);
+    this.pasteWith(next, () => ed.replace(ed.start, ed.end, runs, own.paras.length > 1 ? own.paras : undefined, null));
   }
 
   // ---------------------------------------------------------------- views (View > Views, Split, Read Mode)
@@ -5136,7 +5184,10 @@ export class DocumentMode {
     // (the text typed into each is kept: only pictures, tables and formatting are taken out)
     const hf = plainHf(sec.hf, f.t, Math.max(36, sec.page.w - sec.page.left - sec.page.right));
     if (!hf) { this.host.flash('The header and footer were left as they are: as plain text (one line of left, center and right text) they would lose a second line, text after the page number, a second page number, a page number on the first or even pages in another place than on the others, or a field that changes (a date or time, the number of pages, a page reference, Above or Below, Bookmark Text, File Name, or another Word field such as a running title). Take those out first, or type the text in their place.', 9000); return; }
+    // (a title, author or the like is now only its text: said, as it no longer follows the properties)
+    const lost = hfObjectIds([sec.hf], f.t.objects).some((id) => { const o = f.t.objects[id]; return o?.kind === 'field' && o.code !== 'page' && o.code !== 'hidden'; });
     this.setSection({ hf }, 'Plain Header and Footer');
+    if (lost) this.host.flash('Document property fields in the header and footer (such as the title or author) are now plain text and no longer update.', 6000);
   }
 
   /** Layout > Hyphenation > Hyphenation Options: on or off, the hyphenation zone, how many hyphens in a row, and words in capitals. */

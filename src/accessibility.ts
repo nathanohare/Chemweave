@@ -5,12 +5,17 @@
 // out of order. The contrast rule is WCAG 2.2's (success criterion 1.4.3): 4.5 to 1, or 3 to 1
 // for large text (18 pt, or 14 pt bold); the rest follow what Office's own checkers look for.
 
-import type { Doc, Atom, Caption, Shape, Contents } from './model';
+import type { Doc, Atom, Caption, Shape, Contents, ParaStyle, TextRun } from './model';
 
 const isEmptyText = (c: Pick<Caption, 'runs'>): boolean => !c.runs.some((r) => r.text.trim());
-import type { DocText } from './document/document';
-import { usedObjects, floatOf, styleOf } from './document/document';
+import type { DocText, HfKey } from './document/document';
+import { usedObjects, floatOf, noteStyle, styleOf } from './document/document';
 import { headingsOf } from './document/navigation';
+import { hfObjectIds, kindOf, plainLook, zonesFor } from './document/hf-bodies';
+import { sectionsOf } from './document/sections';
+import { resolveTable } from './document/table-styles';
+import { coveringCell } from './table';
+import { SCRIPTS, WORD_SCRIPTS } from './text/layout';
 import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
 import { stackItems } from './editor/stacking';
@@ -90,8 +95,18 @@ function mix(c: string, behind: string, t: number): string {
 
 // ---------------------------------------------------------------- the checker
 
-/** The most hard-to-read text found listed for one document or sheet (the rest is the same fix). */
+/** The most hard-to-read text found listed for one document or sheet (the rest is the same fix, and is only counted). */
 const MAX_SHOWN = 50;
+
+/** Adds hard-to-read text to `out`: the first MAX_SHOWN as issues, the rest as a count on the last of those. */
+function capped(out: Issue[]): (i: Issue) => void {
+  let n = 0;
+  let last: Issue | null = null;
+  return (i) => {
+    n++;
+    if (n <= MAX_SHOWN) { out.push(i); last = i; } else if (last) last.more = n - MAX_SHOWN;
+  };
+}
 
 export type IssueLevel = 'error' | 'warning' | 'tip';
 
@@ -100,6 +115,7 @@ export type IssuePlace =
   | { kind: 'drawing'; slide?: number; atoms?: number[]; shapes?: number[]; captions?: number[] }
   | { kind: 'doc-object'; id: number }
   | { kind: 'doc-para'; para: number }
+  | { kind: 'doc-hf'; section: number; key: HfKey }
   | { kind: 'cell'; sheet: number; row: number; col: number }
   | { kind: 'sheet-object'; sheet: number; id: number }
   | { kind: 'sheet-chart'; sheet: number; id: number }
@@ -114,6 +130,8 @@ export interface Issue {
   place: IssuePlace;
   /** More about this one (the colours and their contrast, the heading levels). */
   detail?: string;
+  /** How many more like it there are after it that are not listed. */
+  more?: number;
 }
 
 export type Rule = 'alt-missing' | 'alt-smiles' | 'contrast' | 'slide-title' | 'title-repeated' | 'reading-order' | 'heading-order' | 'table-header' | 'floating' | 'merged-cells' | 'sheet-name';
@@ -225,9 +243,8 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     return bg;
   };
   // (at most 50 hard-to-read texts listed, as for a document or a workbook's cells)
-  let shown = 0;
+  const add = capped(out);
   for (const c of doc.captions.values()) {
-    if (shown >= MAX_SHOWN) break;
     if (c.hidden || isEmptyText(c)) continue;
     const bg = hexOf(bgAt(captionBox(c)));
     if (!bg) continue;
@@ -236,15 +253,13 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
       if (!r.text.trim()) continue;
       const fg = hexOf(r.color ?? textColor(c));
       if (!fg) continue;
-      const ratio = contrastRatio(fg, bg), need = neededContrast(r.size ?? base(c)?.size ?? 12, !!(r.bold ?? base(c)?.bold));
+      const ratio = contrastRatio(fg, bg), need = neededContrast((r.size ?? base(c)?.size ?? 12) * (r.sub || r.sup ? SCRIPTS.size : 1), !!(r.bold ?? base(c)?.bold));
       if (ratio < need && (!worst || ratio < worst.ratio)) worst = { ratio, need, fg };
     }
     if (!worst) continue;
-    shown++;
-    out.push(issue('contrast', `Text ${captionName(c)}${on}`, at({ captions: [c.id] }), `${worst.fg} on ${bg}: ${worst.ratio.toFixed(1)} to 1 (needs ${worst.need} to 1)`));
+    add(issue('contrast', `Text ${captionName(c)}${on}`, at({ captions: [c.id] }), `${worst.fg} on ${bg}: ${worst.ratio.toFixed(1)} to 1 (needs ${worst.need} to 1)`));
   }
   for (const s of doc.shapes.values()) {
-    if (shown >= MAX_SHOWN) break;
     if (!s.text?.runs.some((r) => r.text.trim()) || s.hidden) continue;
     const under = bgAt(boxOf(s), s);
     const bg = hexOf(s.filled && (s.transparency ?? 0) < 1 ? fillOver(s, under) : under);
@@ -252,8 +267,8 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     for (const r of s.text.runs) {
       const fg = hexOf(r.color ?? '#000000');
       if (!r.text.trim() || !fg) continue;
-      const ratio = contrastRatio(fg, bg), need = neededContrast(r.size ?? 12, !!r.bold);
-      if (ratio < need) { shown++; out.push(issue('contrast', `Text in ${s.name?.trim() || 'a shape'}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`)); break; }
+      const ratio = contrastRatio(fg, bg), need = neededContrast((r.size ?? 12) * (r.sub || r.sup ? SCRIPTS.size : 1), !!r.bold);
+      if (ratio < need) { add(issue('contrast', `Text in ${s.name?.trim() || 'a shape'}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`)); break; }
     }
   }
   if (opts.slideTitle) {
@@ -321,32 +336,68 @@ export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff'): Issu
     if (h.level > last + 1) out.push(issue('heading-order', `"${h.text.length > 30 ? h.text.slice(0, 28) + '…' : h.text}"`, { kind: 'doc-para', para: h.para }, `Heading ${h.level} after ${last ? `Heading ${last}` : 'the start of the document'}`));
     last = h.level;
   }
-  // coloured text on the page (or its highlight)
-  const bg = hexOf(page) ?? '#ffffff';
-  let para = 0;
-  const flagged = new Set<number>();
+  // colored text on the page (or its paragraph's shading, or its highlight)
   // (on a dark page every paragraph can be hard to read: the first 50 are listed, as for a workbook's cells)
-  let shown = 0;
-  for (const r of t.runs) {
-    if (r.obj === undefined && r.text) {
-      const back = hexOf(r.highlight) ?? bg;
+  const bg = hexOf(page) ?? '#ffffff';
+  const add = capped(out);
+  type Look = { color?: string; size?: number; bold?: boolean };
+  /** The first hard-to-read text of each paragraph of `runs` (with `once`, only of the first such paragraph). */
+  const readable = (runs: TextRun[], look: (para: number) => Look, back: (para: number) => string | null, place: (para: number) => IssuePlace, on = '', once = false) => {
+    let para = 0;
+    const flagged = new Set<number>();
+    for (const r of runs) {
+      if (r.obj !== undefined || !r.text) continue;
       // (each line of the run is checked as part of its own paragraph; text with no color of its own
       // is its paragraph style's color, else black, which is hard to read on a dark highlight or page too;
       // with no size or bold of its own, it is its paragraph style's size and weight, as it is drawn)
       r.text.split('\n').forEach((line, i) => {
         if (i) para++;
-        if (!line.trim() || flagged.has(para) || shown >= MAX_SHOWN) return;
-        const st = styleOf(t, t.paras[para]);
-        const fg = hexOf(r.color === undefined ? st.color ?? '#000000' : r.color);
-        if (!fg) return;
-        const ratio = contrastRatio(fg, back), need = neededContrast(r.size ?? st.size ?? 11, !!(r.bold ?? st.bold));
-        if (ratio < need) {
-          shown++;
-          flagged.add(para);
-          out.push(issue('contrast', `Text "${line.trim().slice(0, 28)}${line.trim().length > 28 ? '…' : ''}"`, { kind: 'doc-para', para }, `${fg} on ${back}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
-        }
+        if (!line.trim() || flagged.has(para) || (once && flagged.size)) return;
+        const st = look(para);
+        const fg = hexOf(r.color === undefined ? st.color ?? '#000000' : r.color), behind = hexOf(r.highlight) ?? back(para);
+        if (!fg || !behind) return;
+        // (a subscript or superscript is drawn smaller than its size says)
+        const size = (r.size ?? st.size ?? 11) * (r.sub || r.sup ? WORD_SCRIPTS.size : 1);
+        const ratio = contrastRatio(fg, behind), need = neededContrast(size, !!(r.bold ?? st.bold));
+        if (ratio >= need) return;
+        flagged.add(para);
+        add(issue('contrast', `Text "${line.trim().slice(0, 28)}${line.trim().length > 28 ? '…' : ''}"${on}`, place(para), `${fg} on ${behind}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
       });
     }
+  };
+  const shaded = (paras: ParaStyle[] | undefined) => (p: number) => hexOf(paras?.[p]?.shade) ?? bg;
+  readable(t.runs, (p) => styleOf(t, t.paras[p]), shaded(t.paras), (para) => ({ kind: 'doc-para', para }));
+  // the headers and footers (each section's own), and which of them holds an object
+  const inHf = new Map<number, IssuePlace>();
+  // (text in these takes only its size from its paragraph's style, and is black unless colored itself, as it is drawn)
+  const sizeOf = (paras: ParaStyle[] | undefined) => (p: number): Look => ({ size: styleOf(t, paras?.[p]).size });
+  if (t.hf) for (const sec of sectionsOf(t)) {
+    if (sec.index > 0 && sec.linked) continue;
+    const { hf } = sec;
+    const keys: HfKey[] = ['header', 'footer', ...(hf.firstPage ? ['firstHeader', 'firstFooter'] as const : []), ...(hf.oddEven ? ['evenHeader', 'evenFooter'] as const : [])];
+    for (const key of keys) {
+      const place: IssuePlace = { kind: 'doc-hf', section: sec.index, key };
+      const body = hf.bodies?.[key];
+      const zones = zonesFor(hf, key).filter((z) => z.trim()).map((text) => ({ text }));
+      readable(body?.runs ?? zones, body ? sizeOf(body.paras) : () => ({ size: plainLook(t).size }), () => bg, () => place, ` in the ${kindOf(key)}`, true);
+      if (body) for (const id of hfObjectIds([{ ...hf, bodies: { [key]: body } }], t.objects)) if (!inHf.has(id)) inHf.set(id, place);
+    }
+  }
+  // table cells (on their own shading or their table style's), text boxes and notes
+  for (const id of usedObjects(t)) {
+    const o = t.objects[id];
+    const place = inHf.get(id) ?? { kind: 'doc-object' as const, id };
+    if (o?.kind === 'table') {
+      const res = resolveTable(o.table, t.tableStyles);
+      o.table.rows.forEach((row, r) => row.forEach((cell, c) => {
+        // (covered by a merged cell: not drawn)
+        const own = coveringCell(o.table, r, c);
+        if (own.r !== r || own.c !== c) return;
+        const fill = res.fill[r]?.[c], look = res.text[r]?.[c];
+        readable(cell.runs, (p) => ({ ...sizeOf(cell.paras)(p), color: look?.color, bold: look?.bold }), () => (fill ? hexOf(fill) : bg), () => place, ' in a table', true);
+      }));
+    } else if (o?.kind === 'textbox') readable(o.runs, sizeOf(o.paras), () => (o.fill ? hexOf(o.fill) : bg), () => place, ' in a text box', true);
+    else if (o?.kind === 'note') readable(o.runs, () => ({ size: noteStyle(t).size }), () => bg, () => place, o.end ? ' in an endnote' : ' in a footnote', true);
   }
   return out;
 }
@@ -369,7 +420,7 @@ export function checkWorkbook(book: Workbook): Issue[] {
     for (const tb of s.tables) if (!tb.header) out.push(issue('table-header', `Table ${tb.name ?? ''}${on}`.replace('  ', ' '), { kind: 'cell', sheet: si, row: tb.range.r1, col: tb.range.c1 }));
     if (/^Sheet\d+$/i.test(s.name) && book.sheets.length > 1) out.push(issue('sheet-name', s.name, { kind: 'sheet', sheet: si }));
     // coloured text on a coloured fill (or the white page)
-    let shown = 0;
+    const add = capped(out);
     for (const [k, cell] of s.cells) {
       const st = cell.style;
       if (!st || (!st.color && !st.fill) || !(cell.input ?? '').trim()) continue;
@@ -379,8 +430,7 @@ export function checkWorkbook(book: Workbook): Issue[] {
       if (!fg || !bg) continue;
       const ratio = contrastRatio(fg, bg), need = neededContrast(st.size ?? 11, !!st.bold);
       if (ratio >= need) continue;
-      if (++shown > MAX_SHOWN) break;
-      out.push(issue('contrast', `${cellName(rowOf(k), colOf(k))}${on}`, { kind: 'cell', sheet: si, row: rowOf(k), col: colOf(k) }, `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
+      add(issue('contrast', `${cellName(rowOf(k), colOf(k))}${on}`, { kind: 'cell', sheet: si, row: rowOf(k), col: colOf(k) }, `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
     }
   });
   return out;

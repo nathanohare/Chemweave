@@ -29,6 +29,7 @@ const SURROUND = '#d5d8de';
 let surround = getComputedStyle(document.documentElement).getPropertyValue('--surround').trim() || SURROUND;
 addEventListener('surround-changed', (e) => { surround = (e as CustomEvent<string | null>).detail ?? SURROUND; });
 const SELECTION = 'rgba(40, 120, 255, 0.25)';
+const FOUND = 'rgba(255, 200, 0, 0.45)';
 const OBJECT_FRAME = '#2f6fdf';
 /** Header and footer editing's dashed lines and tags (Word's blue). */
 const HF_LINE = '#2b6cb0';
@@ -48,6 +49,8 @@ export interface Overlay {
   framed: number | null;
   /** Found text to show (find and replace). */
   found: [number, number][];
+  /** Found text in table cells (places in the cell's own text). */
+  foundCells?: { id: number; r: number; c: number; start: number; end: number }[];
   /** The text box being typed into, and its selection (in the document's coordinates). */
   editing?: { id: number; cell?: boolean; selection: Rect[] } | null;
   /** Text with comments on it, shaded (more strongly for the comment being looked at). */
@@ -645,7 +648,7 @@ export class DocView {
         ctx.fillStyle = c.active ? 'rgba(232, 160, 40, 0.42)' : 'rgba(240, 190, 90, 0.22)';
         for (const r of rectsOn(lay, p, c.start, c.end)) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
       }
-      ctx.fillStyle = 'rgba(255, 200, 0, 0.45)';
+      ctx.fillStyle = FOUND;
       for (const [a, b] of ov.found) if (inPage(a, b)) for (const r of rectsOn(lay, p, a, b)) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
       if (ov.also) {
         ctx.fillStyle = SELECTION;
@@ -668,6 +671,17 @@ export class DocView {
         const obj = t.objects[o.id];
         const tb = lay.tables.get(o.id);
         if (obj?.kind === 'table' && tb) drawDocTable(ctx, obj.table, tb, p.index, { color: '#9fb4d8', px: 1 / k, always: this.gridlines }, t.tableStyles, this.showMarks);
+      }
+      // (the found text in their cells, over the cells' shading)
+      ctx.fillStyle = FOUND;
+      for (const h of ov.foundCells ?? []) {
+        const tb = lay.tables.get(h.id), row = tb?.rows[h.r];
+        if (!tb || !row || row.page !== p.index || !shows(row.y, row.y + tb.hs[h.r])) continue;
+        const cell = tb.cells[h.r]?.[h.c], m = tb.pads[h.r]?.[h.c];
+        if (!cell || !m) continue;
+        // (where drawDocTable draws the cell's text)
+        const x = row.x + tb.xs[h.c] + m.left, y = row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1;
+        for (const r of selectionRects(cell, h.start, h.end)) ctx.fillRect(x + r.x1, y + r.y1, r.x2 - r.x1, r.y2 - r.y1);
       }
       for (const o of lay.objects) if (o.page === p.index && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
       const px = 1 / k;

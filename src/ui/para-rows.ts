@@ -24,6 +24,15 @@ export function parseLength(text: string, unit: 'in' | 'pt' | 'cm'): number | nu
   return v * INCH;
 }
 
+/** The longest length a field takes: 22 inches, the largest page Word takes. */
+export const MAX_LENGTH = 22 * INCH;
+
+/** parseLength for a field: null too for a length past MAX_LENGTH either way, which no page has room for. */
+export function fieldLength(text: string, unit: 'in' | 'pt' | 'cm'): number | null {
+  const n = parseLength(text, unit);
+  return n !== null && Math.abs(n) <= MAX_LENGTH + 0.01 ? n : null;
+}
+
 /** A length in points shown in a unit, without needless decimals. */
 export function showLength(pt: number, unit: 'in' | 'pt' | 'cm'): string {
   const v = unit === 'in' ? pt / INCH : unit === 'cm' ? pt / CM : pt;
@@ -163,12 +172,12 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
   };
   kit.row(sec, 'Alignment', kit.select('p-align', ALIGNS, (v) => paras({ align: v === 'left' ? undefined : (v as Justify) }, 'align')));
   heading('Indentation');
-  kit.row(sec, 'Left indent (in)', field('p-indent', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indent: n || undefined }, 'indent'); }), 'From the left margin; less than 0 goes into it');
-  kit.row(sec, 'First line (in)', field('p-first', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ firstLine: n || undefined }, 'indent'); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
-  kit.row(sec, 'Right indent (in)', field('p-right', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indentRight: n || undefined }, 'indent'); }), 'From the right margin; less than 0 goes into it');
+  kit.row(sec, 'Left indent (in)', field('p-indent', (v) => { const n = fieldLength(v, 'in'); if (n !== null) paras({ indent: n || undefined }, 'indent'); }), 'From the left margin; less than 0 goes into it');
+  kit.row(sec, 'First line (in)', field('p-first', (v) => { const n = fieldLength(v, 'in'); if (n !== null) paras({ firstLine: n || undefined }, 'indent'); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
+  kit.row(sec, 'Right indent (in)', field('p-right', (v) => { const n = fieldLength(v, 'in'); if (n !== null) paras({ indentRight: n || undefined }, 'indent'); }), 'From the right margin; less than 0 goes into it');
   heading('Paragraph Spacing');
-  kit.row(sec, 'Space before (pt)', field('p-before', (v) => { const n = parseLength(v, 'pt'); if (n !== null) paras({ spaceBefore: atLeast0(n) }, 'spacing'); }));
-  kit.row(sec, 'Space after (pt)', field('p-after', (v) => { const n = parseLength(v, 'pt'); if (n !== null) paras({ spaceAfter: atLeast0(n) }, 'spacing'); }));
+  kit.row(sec, 'Space before (pt)', field('p-before', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) paras({ spaceBefore: atLeast0(n) }, 'spacing'); }));
+  kit.row(sec, 'Space after (pt)', field('p-after', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) paras({ spaceAfter: atLeast0(n) }, 'spacing'); }));
   heading('Line Spacing');
   kit.row(sec, 'Line spacing', kit.select('p-rule', [['multiple', 'Multiple'], ['atLeast', 'At least'], ['exact', 'Exactly']], (v) => {
     const p = hooks.para();

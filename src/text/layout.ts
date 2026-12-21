@@ -327,7 +327,7 @@ function capsParts(text: string, small: boolean): { text: string; small: boolean
  * subscript's baseline 0.08 em down, a superscript's a third of an em up), so text spaced for Word
  * (a subscript lowered more with Word's position) doesn't reach the next line.
  */
-const SCRIPTS = { size: 0.75, sub: 0.22, sup: 0.42 };
+export const SCRIPTS = { size: 0.75, sub: 0.22, sup: 0.42 };
 export const WORD_SCRIPTS = { size: 2 / 3, sub: 0.08, sup: 1 / 3 };
 
 function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS, font?: string): { segs: Seg[][]; sizes: number[]; fams: string[] } {

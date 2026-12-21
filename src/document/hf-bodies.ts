@@ -245,6 +245,49 @@ export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>
  */
 const STAYS = new Set(['createdate', 'author', 'title', 'subject', 'keywords', 'company', 'hidden']);
 
+/** Which part (0 left, 1 center, 2 right) a body's text starts in. */
+function firstZone(body: HfBody): number {
+  // (one paragraph centered or right-aligned with no tabs: its text is the center or right part)
+  const align = body.paras?.[0]?.align;
+  // (a tab deleted with Track Changes on is not one of its tabs)
+  const tabbed = body.runs.some((r) => r.obj === undefined && r.text.includes('\t') && !(r.rev && parseRev(r.rev)?.kind === 'del'));
+  return tabbed ? 0 : align === 'center' ? 1 : align === 'right' ? 2 : 0;
+}
+
+/** Which part of a body its (first) page number is in, or -1 for none, as plainHf reads it. */
+function fieldZone(body: HfBody, objects: Record<number, DocObject>): number {
+  let zone = firstZone(body);
+  for (const r of body.runs) {
+    if (r.rev && parseRev(r.rev)?.kind === 'del') continue;
+    const o = r.obj !== undefined ? objects[r.obj] : undefined;
+    if (o?.kind === 'field' && o.code === 'page') return zone;
+    if (r.obj === undefined) zone = Math.min(2, zone + r.text.split('\t').length - 1);
+  }
+  return -1;
+}
+
+/**
+ * The settings of `hf` whose page number place (one for the whole section, and whether the first
+ * page has its number) puts each header's and footer's number where it shows now, worked out from
+ * all of them together. Null when no one setting does: a page would lose its number, gain one or
+ * have it moved.
+ */
+function numbersPlaced(hf: HeaderFooter, t: Pick<DocText, 'objects'>): HeaderFooter | null {
+  // the headers and footers pages show, and any other that is to be made plain
+  const keys = HF_KEYS.filter((k) => hf.bodies?.[k] || (k.startsWith('first') ? hf.firstPage : k.startsWith('even') ? hf.oddEven : true));
+  const now = new Map(keys.map((k) => { const b = hf.bodies?.[k]; return [k, b ? fieldZone(b, t.objects) : numberZone(hf, k)] as const; }));
+  const fits = (h: HeaderFooter) => keys.every((k) => numberZone(h, k) === now.get(k));
+  const places: NumberPlace[] = [hf.numbers, 'none', ...(['header', 'footer'] as const).flatMap((k) => (['left', 'center', 'right'] as const).map((z) => `${k}-${z}` as NumberPlace))];
+  for (const numbers of places) {
+    // (the first page's own number is turned on or off only where it has a header and footer of its own)
+    for (const onFirst of hf.firstPage ? [hf.onFirst, !hf.onFirst] : [hf.onFirst]) {
+      const h = { ...hf, numbers, onFirst };
+      if (fits(h)) return h;
+    }
+  }
+  return null;
+}
+
 /**
  * Header & Footer ▸ Plain Text: every header and footer of `hf` as plain left, centre and right
  * text, its pictures, tables and formatting taken out but its text kept (also text typed into a
@@ -253,11 +296,13 @@ const STAYS = new Set(['createdate', 'author', 'title', 'subject', 'keywords', '
  * left out. Null when plain text can't keep what one of them shows: a field whose text changes
  * (a date, the number of pages, "above" or "below", a bookmark's text, the file's name), text
  * after the page number in its part, two page numbers, a second line (or text after a third tab:
- * plain text has one line of three parts), or a first or even page's number in another place than
- * the plain settings put it.
+ * plain text has one line of three parts), or page numbers in places that no one setting gives
+ * (numbersPlaced).
  */
 export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' | 'runs' | 'paras' | 'props'>, textW: number): HeaderFooter | null {
-  let out: HeaderFooter = { ...hf };
+  const placed = numbersPlaced(hf, t);
+  if (!placed) return null;
+  let out: HeaderFooter = placed;
   for (const key of HF_KEYS) {
     const body = out.bodies?.[key];
     if (!body) continue;
@@ -265,11 +310,7 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
     const exact = bodyAsZones(body, t, out, key, textW);
     if (exact) { out = exact; continue; }
     const parts = ['', '', ''];
-    // (one paragraph centered or right-aligned with no tabs: its text is the center or right part)
-    const align = body.paras?.[0]?.align;
-    // (a tab deleted with Track Changes on is not one of its tabs)
-    const tabbed = body.runs.some((r) => r.obj === undefined && r.text.includes('\t') && !(r.rev && parseRev(r.rev)?.kind === 'del'));
-    let zone = tabbed ? 0 : align === 'center' ? 1 : align === 'right' ? 2 : 0, field = -1;
+    let zone = firstZone(body), field = -1;
     // (past the one line of three parts: a new paragraph, or a tab after the right part)
     let past = false;
     const prefix = out.prefix ?? '';
@@ -309,15 +350,7 @@ export function plainHf(hf: HeaderFooter, t: Pick<DocText, 'styles' | 'objects' 
     const kind = kindOf(key);
     if (key === kind) {
       out = { ...out, [kind]: zones };
-      // the page number where it was (as bodyAsZones moves it): only where the other part doesn't show it
-      if (field !== numberZone(out, key)) {
-        if (field >= 0) {
-          if (out.numbers !== 'none' && !out.numbers.startsWith(kind)) return null;
-          out.numbers = `${kind}-${['left', 'center', 'right'][field]}` as NumberPlace;
-        } else out.numbers = 'none';
-      }
     } else {
-      if (field !== numberZone(out, key)) return null;
       const set = key.startsWith('first') ? 'first' : 'even';
       const z: HfZones = out[set] ?? { header: ['', '', ''], footer: ['', '', ''] };
       out = { ...out, [set]: { ...z, [kind]: zones } };

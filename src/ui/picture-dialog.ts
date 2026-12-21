@@ -19,7 +19,7 @@ export interface PictureFormatOptions {
   /** Its size on the page, in points (for cropping to proportions). */
   w: number;
   h: number;
-  /** How many pictures the settings go to (the crop goes to the first only). */
+  /** How many pictures the settings go to. */
   count?: number;
 }
 
@@ -28,6 +28,10 @@ export interface PictureFormatResult {
   crop?: Crop;
   /** The shown size's new width over height, when cropping to proportions changed it (or proportions were chosen that the shown size doesn't have). */
   aspect?: number;
+  /** Proportions were chosen: each of several pictures is cropped to them ('own': shown whole, in its own). */
+  ratio?: number | 'own';
+  /** Reset Picture was pressed and no proportions were chosen since: each of several pictures goes back to whole, in its own proportions. */
+  reset?: boolean;
 }
 
 const RECOLORS: [string, string][] = [
@@ -56,6 +60,32 @@ export function aspectCrop(iw: number, ih: number, aspect: number): Crop {
   return { l: 0, t: cut, r: 0, b: cut };
 }
 
+/**
+ * What Picture Format's choices change on one picture of a drawing (its opposite corners x1, y1 and
+ * x2, y2, in either order). The first picture is the one the window showed; another
+ * takes the same settings and proportions worked out from its own size in pixels (`own`; without
+ * it, only the settings). Its width, its left and top edges and its corners' order stay.
+ */
+export function pictureFormatPatch(p: { x1: number; y1: number; x2: number; y2: number }, got: PictureFormatResult, first: boolean, own?: { w: number; h: number }):
+{ fx: PictureFx | undefined; crop?: Crop | undefined; x1?: number; y1?: number; x2?: number; y2?: number } {
+  let { crop, aspect } = got;
+  if (!first) {
+    crop = aspect = undefined;
+    if (own && own.w > 0 && own.h > 0 && (got.reset || got.ratio)) {
+      aspect = got.reset || typeof got.ratio !== 'number' ? own.w / own.h : got.ratio;
+      crop = aspectCrop(own.w, own.h, aspect);
+    }
+  }
+  const h = aspect ? Math.abs(p.x2 - p.x1) / aspect : 0;
+  const top = Math.min(p.y1, p.y2);
+  return {
+    fx: got.fx && structuredClone(got.fx),
+    ...(crop ? { crop: crop.l || crop.t || crop.r || crop.b ? crop : undefined } : {}),
+    // (proportions chosen change the height even when the crop stays as it was)
+    ...(aspect ? { x1: p.x1, x2: p.x2, ...(p.y2 < p.y1 ? { y1: top + h, y2: top } : { y1: top, y2: top + h }) } : {}),
+  };
+}
+
 const PREVIEW = 300;
 
 export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatResult | null> {
@@ -63,6 +93,8 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     let fx: PictureFx = structuredClone(o.fx ?? {});
     let crop: Crop = { ...(o.crop ?? { l: 0, t: 0, r: 0, b: 0 }) };
     let aspect: number | undefined;
+    // Reset Picture pressed (and no proportions chosen since)
+    let wasReset = false;
     let small: HTMLCanvasElement | null = null;
     // what a click on the preview does: nothing, mark to keep, mark to remove, or pick the see-through colour
     let clickDoes: 'none' | 'keep' | 'drop' | 'clear' = 'none';
@@ -79,7 +111,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     const note = document.createElement('p');
     note.className = 'muted';
     note.textContent = (o.count ?? 1) > 1
-      ? `Applies to the ${o.count} selected pictures (cropping applies to the first). The originals are unchanged, so all of this can be removed later.`
+      ? `Applies to the ${o.count} selected pictures. The originals are unchanged, so all of this can be removed later.`
       : 'The picture itself stays as it is, so any of this can be removed again. Saved as PowerPoint\'s and Word\'s own picture settings.';
     const preview = document.createElement('canvas');
     preview.className = 'bg-preview pic-preview';
@@ -219,6 +251,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     for (const [v, name] of ASPECTS) ratio.add(new Option(name, v));
     const applyRatio = () => {
       const img = small;
+      wasReset = false;
       if (!ratio.value) { aspect = undefined; crop = { ...(o.crop ?? { l: 0, t: 0, r: 0, b: 0 }) }; draw(); return; }
       // (picked before the picture has loaded: it is applied as soon as it has, below)
       if (!img) return;
@@ -237,6 +270,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       fx = {};
       crop = { l: 0, t: 0, r: 0, b: 0 };
       aspect = small ? small.width / small.height : undefined;
+      wasReset = true;
       for (const s of [bright, contrast, sharp, alpha]) s.set(0);
       // (the sliders and colors that only matter once a setting is turned on again start from their usual values)
       tol.set(BG_TOL * 100);
@@ -351,8 +385,10 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       const changedCrop = JSON.stringify(crop) !== JSON.stringify(o.crop ?? { l: 0, t: 0, r: 0, b: 0 });
       // proportions chosen also give the shown size its shape when the crop needs no change (a
       // stretched picture whose own proportions were chosen), as the preview shows it
-      const reshaped = !!ratio.value && !!aspect && Math.abs(aspect / Math.max(1e-6, o.w / Math.max(1e-6, o.h)) - 1) > 0.001;
-      done({ fx: tidy, ...(changedCrop ? { crop } : {}), ...((changedCrop || reshaped) && aspect ? { aspect } : {}) });
+      // (and so does Reset Picture, whose preview shows the whole picture in its own proportions)
+      const reshaped = (!!ratio.value || wasReset) && !!aspect && Math.abs(aspect / Math.max(1e-6, o.w / Math.max(1e-6, o.h)) - 1) > 0.001;
+      done({ fx: tidy, ...(changedCrop ? { crop } : {}), ...((changedCrop || reshaped) && aspect ? { aspect } : {}),
+        ...(ratio.value ? { ratio: ratio.value === 'own' ? 'own' as const : Number(ratio.value) } : wasReset ? { reset: true } : {}) });
     });
     d.addEventListener('close', () => done(null));
     document.body.append(d);
@@ -368,6 +404,8 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       c.height = Math.max(1, Math.round(ih * k));
       c.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0, c.width, c.height);
       small = c;
+      // (Reset Picture pressed before it had loaded: its own proportions are known now)
+      if (wasReset) aspect = c.width / c.height;
       if (ratio.value) applyRatio(); else draw();
     }).catch(() => { hint.textContent = 'This picture could not be read.'; });
   });
