@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { showTemplateWindow } from '../src/ui/template-window';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { findCells, replaceCell } from '../src/sheet/data-tools';
+import { chartFromRange } from '../src/sheet/chart';
 import { Workbook } from '../src/sheet/workbook';
 import type { Tab } from '../src/workspace';
 import { rig, settleFrames, stubBrowser, type Rig } from './review-batch12-harness';
@@ -48,7 +49,7 @@ function drawNow(r: Rig): void {
   r.mode.view.draw();
 }
 
-beforeEach(() => { stubBrowser(); recordDrawing(); });
+beforeEach(() => { stubBrowser(); vi.stubGlobal('Path2D', class {}); recordDrawing(); });
 afterEach(() => { settleFrames(); vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 describe('1579 ▸ the window with templates over a new file', () => {
@@ -187,5 +188,60 @@ describe('1579 ▸ dates in an opened Excel file', () => {
     expect(findCells(s, { text: '1/5/2025' }).map((h) => h.r)).toEqual([1, 2, 3]);
     book.edit('Replace', () => expect(replaceCell(s, 1, 0, { text: '2025' }, '2026')).toBe(true));
     expect(s.shownText(1, 0)).toBe('5-Jan-26');
+  });
+});
+
+describe('1579 ▸ a chart or a picture that starts in a frozen row', () => {
+  /** Rows 1 and 2 and column A frozen, a chart from B1 and a text box from B2, scrolled down by 200 pixels. */
+  function frozenRig(scroll = 200) {
+    const r = rig(), s = r.wb.sheet, v = r.mode.view;
+    r.wb.edit('Set up', () => {
+      [['t', 'y'], ['1', '2'], ['2', '4']].forEach((row, i) => row.forEach((t, c) => s.setInput(i, c, t)));
+      s.setCharts([{ ...chartFromRange(s, { r1: 0, c1: 0, r2: 2, c2: 1 }, 'scatter')!, id: 7, at: { row: 0, col: 1, dx: 0, dy: 0 }, w: 200, h: 300 }]);
+      s.setObjects([{ id: 9, kind: 'text', at: { row: 1, col: 5, dx: 0, dy: 0 }, w: 100, h: 300, text: 'note' }]);
+      s.setFrozen(2, 1);
+    });
+    v.refresh();
+    v.scroller.scrollTop = scroll;
+    drawNow(r);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const priv = v as any;
+    const top = v.cellRect(0, 1)!, freeze = top.y + 2 * top.h;
+    return { r, s, v, priv, top, freeze };
+  }
+
+  it('keeps only its part in the frozen rows there, and scrolls the rest under the freeze line', () => {
+    const { top, freeze } = frozenRig();
+    const chart = images.filter((i) => i.w === 200 && i.h === 300);
+    const still = chart.filter((i) => i.y === top.y), moved = chart.filter((i) => i.y === top.y - 200);
+    expect(still.length).toBeGreaterThan(0);
+    expect(moved.length).toBeGreaterThan(0);
+    expect(still.length + moved.length).toBe(chart.length);
+    for (const i of still) expect(i.clip!.y + i.clip!.h).toBe(freeze);
+    for (const i of moved) expect(i.clip!.y).toBe(freeze);
+    // the text box's words are in its top: scrolled out of sight, they aren't on the cells below
+    for (const t of texts.filter((x) => x.text === 'note')) expect(t.y >= t.clip!.y && t.y <= t.clip!.y + t.clip!.h && t.clip!.y >= freeze).toBe(false);
+  });
+
+  it('is clicked where it shows', () => {
+    const { priv, top, freeze } = frozenRig();
+    const x = top.x + 20;
+    expect(priv.chartAt(x, freeze - 5)?.chart.id).toBe(7);
+    // 300 px tall, scrolled up by 200: it ends 100 px below the column letters
+    expect(priv.chartAt(x, top.y + 95)?.chart.id).toBe(7);
+    expect(priv.chartAt(x, top.y + 105)).toBeNull();
+    const at = priv.boxIn(priv.regions()[0], priv.sheet.objects[0]);
+    expect(priv.objectAt(at.x + 5, at.y + 295)?.o.id).toBe(9);
+    expect(priv.objectAt(at.x + 5, at.y + 305)).toBeNull();
+  });
+
+  it('moves by as much as it is dragged, from either part', () => {
+    const { priv, s, top, freeze } = frozenRig();
+    for (const y of [freeze - 5, freeze + 20]) {
+      const orig = s.charts[0];
+      priv.dragChart({ kind: 'chart', pointer: 1, id: 7, how: 'move', x0: top.x + 20, y0: y, orig, moved: false }, top.x + 20, y + top.h);
+      expect(priv.chartPreview.at).toEqual({ row: 1, col: 1, dx: 0, dy: 0 });
+      priv.chartPreview = null;
+    }
   });
 });

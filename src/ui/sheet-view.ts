@@ -868,8 +868,8 @@ export class SheetView {
     }
     if (s.viewOpts?.layout === 'pageBreakPreview') for (const g of regions) this.drawBreakPreview(g);
     else if (this.showPageBreaks) for (const g of regions) this.drawPageBreaks(g);
-    this.drawCharts(vw, vh);
-    this.drawObjects(vw, vh);
+    for (const g of regions) this.drawCharts(g);
+    for (const g of regions) this.drawObjects(g);
     this.drawHeaders(regions);
     if (this.bare) { this.host.drawn?.(); return; }
     const { FH, FW, SH, SW, x0, y0 } = this.frozen();
@@ -926,15 +926,34 @@ export class SheetView {
     this.host.changed();
   }
 
-  /** Where a chart (or a picture, shape or text box) is on the screen (view coordinates). */
+  /** Where a chart (or a picture, shape or text box) is on the sheet, in pixels at this zoom. */
+  private sheetBox(c: Floating): Box {
+    this.layout();
+    const z = this.zoom;
+    return { x: this.cols.pos(c.at.col) + c.at.dx * z, y: this.rows.pos(c.at.row) + c.at.dy * z, w: c.w * z, h: c.h * z };
+  }
+
+  /**
+   * Where it is on the screen (view coordinates) as one part of the grid shows it. As in Excel,
+   * each part shows what lies over its own rows and columns: of a chart that starts in a frozen
+   * row, the top stays there and the rest scrolls with the cells under it.
+   */
+  private boxIn(g: Region, c: Floating): Box {
+    const b = this.sheetBox(c);
+    return { ...b, x: b.x - g.ox + g.x, y: b.y - g.oy + g.y };
+  }
+
+  /** Where it is on the screen (view coordinates): in the part of the grid that shows most of it. */
   chartBox(c: Floating): Box {
     this.layout();
-    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
-    const z = this.zoom;
-    // (in a split window, charts show in the lower right pane)
-    const x = (c.at.col < fc ? this.HW : x0 - this.scroller.scrollLeft) - FX + this.cols.pos(c.at.col) + c.at.dx * z;
-    const y = (c.at.row < fr ? this.HH : y0 - this.scroller.scrollTop) - FY + this.rows.pos(c.at.row) + c.at.dy * z;
-    return { x, y, w: c.w * z, h: c.h * z };
+    let best: Box | null = null, most = 0;
+    const regions = this.regions();
+    for (const g of regions) {
+      const b = this.boxIn(g, c);
+      const area = Math.max(0, Math.min(b.x + b.w, g.x + g.w) - Math.max(b.x, g.x)) * Math.max(0, Math.min(b.y + b.h, g.y + g.h) - Math.max(b.y, g.y));
+      if (area > most) { most = area; best = b; }
+    }
+    return best ?? this.boxIn(regions[0], c);
   }
 
   /** The cell and offset (pixels at 100%) of a point on the sheet, for placing a chart. */
@@ -951,13 +970,11 @@ export class SheetView {
     let cur = c;
     const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (let k = 0; k < 50; k++) {
-      const b = this.chartBox(cur);
-      const hit = sheet.charts.find((o) => o.id !== cur.id && overlap(b, this.chartBox(o)));
+      const b = this.sheetBox(cur);
+      const hit = sheet.charts.find((o) => o.id !== cur.id && overlap(b, this.sheetBox(o)));
       if (!hit) break;
-      const ob = this.chartBox(hit);
-      const sheetX = this.cols.pos(cur.at.col) + cur.at.dx * this.zoom;
-      const sheetY = ob.y + ob.h - b.y + this.rows.pos(cur.at.row) + cur.at.dy * this.zoom + 12 * this.zoom;
-      cur = { ...cur, at: this.anchorAt(sheetX, sheetY) };
+      const ob = this.sheetBox(hit);
+      cur = { ...cur, at: this.anchorAt(b.x, ob.y + ob.h + 12 * this.zoom) };
     }
     return cur;
   }
@@ -988,19 +1005,17 @@ export class SheetView {
     return this.chartCache.get(id)?.hits ?? null;
   }
 
-  private drawCharts(vw: number, vh: number): void {
+  private drawCharts(g: Region): void {
     const charts = this.chartsShown();
     if (!charts.length) return;
     const ctx = this.ctx;
-    const { x0, y0, SH, SW } = this.frozen();
-    const left = SW ? x0 : this.HW, top = SH ? y0 : this.HH;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(left, top, vw - left, vh - top);
+    ctx.rect(g.x, g.y, g.w, g.h);
     ctx.clip();
     for (const c of charts) {
-      const b = this.chartBox(c);
-      if (b.x > vw || b.y > vh || b.x + b.w < left || b.y + b.h < top) continue;
+      const b = this.boxIn(g, c);
+      if (b.x > g.x + g.w || b.y > g.y + g.h || b.x + b.w < g.x || b.y + b.h < g.y) continue;
       const pic = this.chartPicture(c);
       ctx.drawImage(pic.canvas, b.x, b.y, b.w, b.h);
       if (c.id === this.chartSel) {
@@ -1028,9 +1043,11 @@ export class SheetView {
   private chartAt(x: number, y: number): { chart: Chart; how: Extract<Drag, { kind: 'chart' }>['how']; series?: number } | null {
     if (x < this.HW || y < this.HH) return null;
     const charts = this.chartsShown();
+    if (!charts.length) return null;
+    const g = this.regionAt(x, y);
     for (let i = charts.length - 1; i >= 0; i--) {
       const c = charts[i];
-      const b = this.chartBox(c);
+      const b = this.boxIn(g, c);
       if (c.id === this.chartSel) {
         for (const [hx, hy, how] of this.handlePoints(b)) {
           if (Math.abs(x - hx) <= HANDLE && Math.abs(y - hy) <= HANDLE) return { chart: c, how: how as 'n' };
@@ -1052,7 +1069,7 @@ export class SheetView {
   /** A click on a selected treemap or decomposition tree: drill or expand to where the part clicked leads. */
   private openChartPart(c: Chart, x: number, y: number): void {
     const drawn = this.chartCache.get(c.id);
-    const box = this.chartBox(c);
+    const box = this.boxIn(this.regionAt(x, y), c);
     const to = drawn ? hitPart(drawn.hits, (x - box.x) / this.zoom, (y - box.y) / this.zoom)?.drill : undefined;
     if (!to) return;
     const { path: _from, ...closed } = c;
@@ -1065,12 +1082,7 @@ export class SheetView {
     const dx = (x - d.x0) / z, dy = (y - d.y0) / z;
     if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
     d.moved = true;
-    const box = this.chartBox(o);
-    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
-    const toSheet = (vx: number, vy: number) => ({
-      x: FX + (o.at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft),
-      y: FY + (o.at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop),
-    });
+    const box = this.sheetBox(o);
     let next: Chart;
     if (d.how === 'label') {
       const hits = this.chartCache.get(o.id)?.hits;
@@ -1080,8 +1092,7 @@ export class SheetView {
       const fx = (lab.box.x + 2 + dx - hits.plot.x) / hits.plot.w, fy = (lab.box.y + 2 + dy - hits.plot.y) / hits.plot.h;
       next = { ...o, series: o.series.map((x2, i) => (i === d.series ? { ...s, fit: { ...s.fit!, labelAt: { x: fx, y: fy } } } : x2)) };
     } else if (d.how === 'move') {
-      const p = toSheet(box.x + dx * z, box.y + dy * z);
-      next = { ...o, at: this.anchorAt(p.x, p.y) };
+      next = { ...o, at: this.anchorAt(box.x + dx * z, box.y + dy * z) };
     } else {
       let { x: bx, y: by, w, h } = { x: box.x, y: box.y, w: o.w, h: o.h };
       const min = 80;
@@ -1089,8 +1100,7 @@ export class SheetView {
       if (d.how.includes('s')) h = Math.max(min, o.h + dy);
       if (d.how.includes('w')) { const nw = Math.max(min, o.w - dx); bx += (o.w - nw) * z; w = nw; }
       if (d.how.includes('n')) { const nh = Math.max(min, o.h - dy); by += (o.h - nh) * z; h = nh; }
-      const p = toSheet(bx, by);
-      next = { ...o, at: this.anchorAt(p.x, p.y), w: Math.round(w), h: Math.round(h) };
+      next = { ...o, at: this.anchorAt(bx, by), w: Math.round(w), h: Math.round(h) };
       this.host.flash(`${Math.round(w)} × ${Math.round(h)} pixels`, 800);
     }
     this.chartPreview = next;
@@ -1124,11 +1134,8 @@ export class SheetView {
     if (arrows[k]) {
       e.preventDefault();
       const step = e.shiftKey ? 10 : 1;
-      const b = this.chartBox(c);
-      const { fr, fc, FX, FY, x0, y0 } = this.frozen();
-      const sx = FX + (c.at.col < fc ? b.x - this.HW : b.x - x0 + this.scroller.scrollLeft) + arrows[k][0] * step * this.zoom;
-      const sy = FY + (c.at.row < fr ? b.y - this.HH : b.y - y0 + this.scroller.scrollTop) + arrows[k][1] * step * this.zoom;
-      this.replaceChart({ ...c, at: this.anchorAt(sx, sy) }, 'Move Chart');
+      const b = this.sheetBox(c);
+      this.replaceChart({ ...c, at: this.anchorAt(b.x + arrows[k][0] * step * this.zoom, b.y + arrows[k][1] * step * this.zoom) }, 'Move Chart');
       return true;
     }
     if (k === 'Enter' && this.host.editChart) { e.preventDefault(); this.host.editChart(c.id); return true; }
@@ -1182,20 +1189,17 @@ export class SheetView {
     return img.complete && img.naturalWidth ? img : null;
   }
 
-  private drawObjects(vw: number, vh: number): void {
+  private drawObjects(g: Region): void {
     const list = this.objectsShown();
     if (!list.length) return;
     const ctx = this.ctx, z = this.zoom;
-    // (in a split window, like charts, only in the lower right pane)
-    const { x0, y0, SH, SW } = this.frozen();
-    const left = SW ? x0 : this.HW, top = SH ? y0 : this.HH;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(left, top, vw - left, vh - top);
+    ctx.rect(g.x, g.y, g.w, g.h);
     ctx.clip();
     for (const o of list) {
-      const b = this.chartBox(o);
-      if (b.x > vw + 50 || b.y > vh + 50 || b.x + b.w < left - 50 || b.y + b.h < top - 50) continue;
+      const b = this.boxIn(g, o);
+      if (b.x > g.x + g.w + 50 || b.y > g.y + g.h + 50 || b.x + b.w < g.x - 50 || b.y + b.h < g.y - 50) continue;
       ctx.save();
       ctx.translate(b.x, b.y);
       if (o.rot) { ctx.translate(b.w / 2, b.h / 2); ctx.rotate((o.rot * Math.PI) / 180); ctx.translate(-b.w / 2, -b.h / 2); }
@@ -1306,12 +1310,14 @@ export class SheetView {
   private objectAt(x: number, y: number): { o: SheetObject; how: Handle } | null {
     if (x < this.HW || y < this.HH) return null;
     const list = this.objectsShown();
+    if (!list.length) return null;
+    const g = this.regionAt(x, y);
     const sel = list.find((o) => o.id === this.objSel);
     if (sel) {
-      for (const [hx, hy, how] of this.objectHandles(sel, this.chartBox(sel))) if (Math.abs(x - hx) <= HANDLE && Math.abs(y - hy) <= HANDLE) return { o: sel, how };
+      for (const [hx, hy, how] of this.objectHandles(sel, this.boxIn(g, sel))) if (Math.abs(x - hx) <= HANDLE && Math.abs(y - hy) <= HANDLE) return { o: sel, how };
     }
     for (let i = list.length - 1; i >= 0; i--) {
-      const o = list[i], b = this.chartBox(o);
+      const o = list[i], b = this.boxIn(g, o);
       if (isLine(o)) {
         const [x1, y1, x2, y2] = lineEnds(o, b.w, b.h);
         const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1;
@@ -1331,31 +1337,23 @@ export class SheetView {
     return null;
   }
 
-  /** A view point as a point on the sheet (pixels at this zoom), for an object at `at`. */
-  private toSheet(at: Chart['at'], vx: number, vy: number): { x: number; y: number } {
-    const { fr, fc, FX, FY, x0, y0 } = this.frozen();
-    return { x: FX + (at.col < fc ? vx - this.HW : vx - x0 + this.scroller.scrollLeft), y: FY + (at.row < fr ? vy - this.HH : vy - y0 + this.scroller.scrollTop) };
-  }
-
   private dragObject(d: Extract<Drag, { kind: 'object' }>, x: number, y: number, shift: boolean): void {
     const z = this.zoom, o = d.orig;
     const dx = (x - d.x0) / z, dy = (y - d.y0) / z;
     if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
     d.moved = true;
-    const box = this.chartBox(o);
+    const box = this.sheetBox(o);
     let next: SheetObject;
     if (d.how === 'move') {
-      const p = this.toSheet(o.at, box.x + dx * z, box.y + dy * z);
-      next = { ...o, at: this.anchorAt(p.x, p.y) };
+      next = { ...o, at: this.anchorAt(box.x + dx * z, box.y + dy * z) };
     } else if (d.how === 'start' || d.how === 'end') {
       // a line's end moves; the box is made again round both ends
       const [x1, y1, x2, y2] = lineEnds(o, o.w, o.h);
       let a = { x: x1, y: y1 }, b = { x: x2, y: y2 };
       if (d.how === 'start') a = { x: x1 + dx, y: y1 + dy }; else b = { x: x2 + dx, y: y2 + dy };
       const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);
-      const p = this.toSheet(o.at, box.x + left * z, box.y + top * z);
       const flipH = a.x > b.x, flipV = a.y > b.y;
-      next = { ...o, at: this.anchorAt(p.x, p.y), w: Math.max(1, Math.round(Math.abs(b.x - a.x))), h: Math.max(1, Math.round(Math.abs(b.y - a.y))), flipH: flipH || undefined, flipV: flipV || undefined };
+      next = { ...o, at: this.anchorAt(box.x + left * z, box.y + top * z), w: Math.max(1, Math.round(Math.abs(b.x - a.x))), h: Math.max(1, Math.round(Math.abs(b.y - a.y))), flipH: flipH || undefined, flipV: flipV || undefined };
     } else {
       let bx = box.x, by = box.y, w = o.w, h = o.h;
       const min = 8;
@@ -1370,8 +1368,7 @@ export class SheetView {
       }
       if (d.how.includes('w')) bx += (o.w - w) * z;
       if (d.how.includes('n')) by += (o.h - h) * z;
-      const p = this.toSheet(o.at, bx, by);
-      next = { ...o, at: this.anchorAt(p.x, p.y), w: Math.round(w), h: Math.round(h) };
+      next = { ...o, at: this.anchorAt(bx, by), w: Math.round(w), h: Math.round(h) };
       this.host.flash(`${Math.round(w)} × ${Math.round(h)} pixels`, 800);
     }
     this.objPreview = next;
@@ -1407,9 +1404,8 @@ export class SheetView {
     if (arrows[k]) {
       e.preventDefault();
       const step = (e.shiftKey ? 10 : 1) * this.zoom;
-      const b = this.chartBox(o);
-      const p = this.toSheet(o.at, b.x + arrows[k][0] * step, b.y + arrows[k][1] * step);
-      this.replaceObject({ ...o, at: this.anchorAt(p.x, p.y) }, 'Move');
+      const b = this.sheetBox(o);
+      this.replaceObject({ ...o, at: this.anchorAt(b.x + arrows[k][0] * step, b.y + arrows[k][1] * step) }, 'Move');
       return true;
     }
     if ((k === 'Enter' || k === 'F2') && o.kind !== 'picture' && !isLine(o)) { e.preventDefault(); this.host.editObject?.(o.id); return true; }
