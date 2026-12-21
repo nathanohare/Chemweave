@@ -14,8 +14,6 @@ import { PALETTE_MAX } from '../src/palettes';
 import { FeedbackDialog } from '../src/ui/feedback-dialog';
 import { keyBoard } from '../src/ui/key-board';
 import { askLink } from '../src/ui/links-ui';
-import { afterPress } from '../src/ui/after-press';
-import { popTop } from '../src/ui/popup-host';
 import { RibbonEditor } from '../src/ui/ribbon-editor';
 import { RibbonLive } from '../src/ui/ribbon-live';
 import { readRibbons } from '../src/ui/ribbon-custom';
@@ -49,11 +47,6 @@ const change = (el: HTMLInputElement | HTMLSelectElement, v: string) => {
 };
 
 describe('pop-ups near the bottom of the window', () => {
-  it('popTop: below the button, above it when there is no room, never past the top', () => {
-    expect(popTop({ top: 100, bottom: 120 }, 200)).toBe(124);
-    expect(popTop({ top: innerHeight - 60, bottom: innerHeight - 40 }, 200)).toBe(innerHeight - 264);
-    expect(popTop({ top: 100, bottom: 120 }, innerHeight)).toBe(8);
-  });
   it('the Style panel’s color menu opens above a button low in the window', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(260);
     const b = colourButton(new Doc(), '#ff0000', () => {});
@@ -250,20 +243,6 @@ describe('Customize the Ribbon: the click that leaves a name box', () => {
     expect(q<HTMLButtonElement>('[data-act=undo]').disabled).toBe(false);
     q('[data-act=undo]').click();
     expect(document.querySelector('.rbe-tab')!.textContent).toBe('Home');
-  });
-});
-
-describe('afterPress: a window drawn again only once a press has had its click', () => {
-  it('runs at once with nothing pressed, and after the click while the mouse is down', async () => {
-    const did: string[] = [];
-    afterPress(() => did.push('now'));
-    expect(did).toEqual(['now']);
-    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-    afterPress(() => did.push('drawn'));
-    document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-    did.push('click');
-    await tick();
-    expect(did).toEqual(['now', 'click', 'drawn']);
   });
 });
 

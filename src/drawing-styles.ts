@@ -342,7 +342,7 @@ export function keepForNewTabs(st: DocStyle, own: DocStyle[]): { style: DocStyle
   if (sameInBoxes(known, st)) return { style: st, own };
   const base = st.name.replace(/ \(custom(?: \d+)?\)$/, '');
   const names = (n: number) => `${base} (custom${n > 1 ? ` ${n}` : ''})`;
-  for (let n = 1; ; n++) {
+  for (let n = 1; ; n++) { // bounded: each turn finds another kept style, so it ends one past the last of them
     const had = styleNamed(names(n), own);
     // (the same edit chosen before: the one kept then)
     if (had && sameInBoxes(had, st)) return { style: { ...st, name: had.name }, own };
