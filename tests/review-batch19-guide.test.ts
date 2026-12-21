@@ -4,7 +4,8 @@
 // links to files above docs/ open the right GitHub address (F712), a `#` comment line in a code
 // block is not a search result (F714), and a jump within the open page is not a Back step (F713).
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { Marked } from 'marked';
 import { GuideWindow, resolveLink } from '../src/ui/guide-window';
 
 (Element.prototype as { scrollIntoView?: () => void }).scrollIntoView ??= () => {};
@@ -31,6 +32,18 @@ describe('F156: the search box keeps the cursor when it is emptied', () => {
     await tick(); await tick();
     expect(document.activeElement).toBe(search);
     expect(article.querySelector('.gw-hits')).toBeNull(); // the page is back
+  });
+});
+
+describe('searching the guide (coordinators #1518)', () => {
+  it('reads each page’s Markdown once, not at each letter typed', async () => {
+    const { search, article } = await opened();
+    typeIn(search, 'bon');
+    const read = vi.spyOn(Marked.prototype, 'walkTokens');
+    typeIn(search, 'bond');
+    expect(article.querySelectorAll('.gw-hits li').length).toBeGreaterThan(0);
+    expect(read.mock.calls.length).toBe(0);
+    read.mockRestore();
   });
 });
 

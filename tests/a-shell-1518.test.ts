@@ -66,6 +66,18 @@ describe('pop-ups near the bottom of the window', () => {
   });
 });
 
+describe('the Shape Styles gallery', () => {
+  it('opens above a button low in the window', async () => {
+    const { showStyleGallery } = await import('../src/ui/shape-styles');
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(260);
+    const b = document.createElement('button');
+    b.getBoundingClientRect = () => new DOMRect(100, innerHeight - 50, 80, 24);
+    showStyleGallery(b, ['#4472c4'], () => {});
+    expect(parseFloat(document.querySelector<HTMLElement>('.shape-style-pop')!.style.top) + 260).toBeLessThanOrEqual(innerHeight - 50);
+    document.querySelector<HTMLElement>('.sst-swatch')!.click();
+  });
+});
+
 describe('a click outside that closes the plate Description menu', () => {
   it('does not close the window too', async () => {
     const d = document.createElement('dialog');
