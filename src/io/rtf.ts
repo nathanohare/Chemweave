@@ -1958,7 +1958,7 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
   // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
-  const apart = tablesApart(t);
+  const apart = tablesApart(t, false);
   t = apart.t;
   const w = new RtfWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
   const body = await w.body();

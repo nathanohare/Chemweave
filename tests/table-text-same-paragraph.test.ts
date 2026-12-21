@@ -75,6 +75,15 @@ describe('a table in a paragraph with text, saved as .docx', () => {
     expect(words(shape(got, got.hf.bodies!.header!.runs))).toBe('Example Lab|[logo cell]|Report');
   });
 
+  it('keeps two tables next to each other in a header apart, which Word would join into one', async () => {
+    const d = docOf([{ text: 'Body' }], { 1: table('a'), 2: table('b') });
+    d.hf = { ...d.hf, bodies: { header: { runs: [{ text: 'Example Lab' }, T(1), T(2), { text: 'Report' }] } } };
+    const parts = unzipSync(await writeDocx(d, deps));
+    const x = strFromU8(parts[Object.keys(parts).find((k) => /word\/header\d*\.xml$/.test(k) && strFromU8(parts[k]).includes('<w:tbl>'))!]);
+    expect(x.match(/<w:tbl>/g)).toHaveLength(2);
+    expect(x).not.toContain('</w:tbl><w:tbl>');
+  });
+
   it('gives a contents line after such a paragraph its own page number', async () => {
     const d = docOf([T(1), T(2), { text: 'text\nResults' }], { 1: { kind: 'toc', levels: 3 } as DocObject, 2: table('a') }, [{}, { style: 'Heading1' }]);
     const x = strFromU8(unzipSync(await writeDocx(d, { ...deps, pages: () => ['1', '7'] }))['word/document.xml']);
@@ -125,6 +134,12 @@ describe('a table in a paragraph with text, saved in the other document formats'
   it('is kept in an .rtf', async () => {
     const got = (await readRtf(await writeRtf(d()))).doc;
     expect(words(shape(got, got.runs))).toBe('one|[aspirin]|two');
+  });
+
+  it('leaves the text of a cell whose table they cannot hold in one paragraph', async () => {
+    const c = docOf([T(1)], { 1: table([{ text: 'in ' }, T(2), { text: 'cell' }]), 2: table('inner') });
+    const got = (await readRtf(await writeRtf(c))).doc;
+    expect(shape(got, got.runs)).toContain('[in cell]');
   });
 
   it('is kept in an .odt', async () => {

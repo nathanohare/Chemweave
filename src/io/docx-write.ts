@@ -240,7 +240,7 @@ function itemBeforeOf(ps: readonly (ParaStyle | undefined)[]): (i: number) => Pa
 export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise<Uint8Array> {
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
-  const apart = tablesApart(pruneObjects(t));
+  const apart = tablesApart(pruneObjects(t), true);
   return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t)).write(title);
 }
 
@@ -1777,7 +1777,7 @@ class DocxWriter {
       lastTable = false;
     }
     blockTo(undefined);
-    // (Word's text boxes end with a paragraph, after any table in them: ECMA-376 part 1, 17.4.37)
+    // (Word's text boxes end with a paragraph, after any table in them, as its cells do)
     if (lastTable) ps.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
     this.shownN = outer;
     const N = styleOf(this.t, {});
@@ -2489,6 +2489,7 @@ class DocxWriter {
     const lists = this.ownLists(ps);
     const outer = this.shownN;
     const blockTo = this.blockControls(out);
+    let lastTable = false;
     for (let p = 0; p < runsOf.length; p++) {
       const runs = runsOf[p];
       this.shownN = lists[p].n;
@@ -2512,11 +2513,15 @@ class DocxWriter {
       if (tbo?.kind === 'table') {
         // (the fields in a table's cells too)
         for (const row of tbo.table.rows) for (const cell of row) showFields(cell.runs);
+        // (Word joins two tables with nothing between them: an empty paragraph keeps them apart, as in the text)
+        if (lastTable) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
         out.push(this.tableMarkXml(ps[p], tbo.table) + await this.docTable(part, tbo.table, ps[p].align ?? 'left'));
+        lastTable = true;
         // Word ends a header with a paragraph
         if (p === runsOf.length - 1) { blockTo(undefined); out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>'); }
         continue;
       }
+      lastTable = false;
       const joined = p > 0 && out.length && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
       if (joined) out[out.length - 1] = joinTo(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true), ps[p]);
       else out.push(await this.paragraph(part, ps[p], runs, lists[p].num));

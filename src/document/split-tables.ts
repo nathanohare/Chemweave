@@ -46,14 +46,16 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
     parts.forEach((part, i) => {
       if (i > 0) {
         // (inserted or deleted with what is on both sides of it, so accepting or rejecting the change leaves no empty line)
-        const a = parts[i - 1].runs[parts[i - 1].runs.length - 1].rev, b = part.runs[0].rev;
-        out.runs.push({ text: '\n', ...(a && a === b ? { rev: a } : {}) });
+        const a = parts[i - 1].runs[parts[i - 1].runs.length - 1], b = part.runs[0];
+        // (and in the content control both are in)
+        out.runs.push({ text: '\n', ...(a.rev && a.rev === b.rev ? { rev: a.rev } : {}), ...(a.cc && a.cc === b.cc ? { cc: a.cc } : {}) });
       }
-      out.runs.push(...part.runs);
+      for (const r of part.runs) out.runs.push(r);
       let style = parts.length === 1 ? ps : i === 0 ? { ...ps } : without(ps, AT_START);
       if (parts.length > 1) {
         // (in a list the rest carries on the item, a table too, so the items after it count on)
-        if (part.table || i !== firstText) style = { ...without(style, AT_TEXT), ...(ps.list ? { cont: true } : {}) };
+        // (the first text is the item; with tables only, the first of them, so the items after it are still counted from it)
+        if (i !== Math.max(0, firstText)) style = { ...without(style, AT_TEXT), ...(ps.list ? { cont: true } : {}) };
         if (i < parts.length - 1) delete style.spaceAfter;
       }
       out.paras.push(style);
@@ -65,11 +67,11 @@ function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Obj
 }
 
 /**
- * The document with every table in a paragraph of its own: in the text, table cells, text boxes,
- * headers and footers. The document itself when there is nothing to split. `from` gives each
+ * The document with every table in a paragraph of its own: in the text, headers and footers, and
+ * (`inner`) table cells and text boxes, for a format whose writer puts tables in those. The document itself when there is nothing to split. `from` gives each
  * paragraph's number in the document given, for what is known by those (its page).
  */
-export function tablesApart(t: DocText): { t: DocText; from?: number[] } {
+export function tablesApart(t: DocText, inner: boolean): { t: DocText; from?: number[] } {
   let changed = false;
   const body = <B extends { runs: TextRun[]; paras?: ParaStyle[] }>(b: B): B => {
     const s = splitText(b.runs, b.paras, t.objects);
@@ -84,6 +86,7 @@ export function tablesApart(t: DocText): { t: DocText; from?: number[] } {
   };
   const objects: Record<number, DocObject> = {};
   for (const [k, o] of Object.entries(t.objects)) {
+    if (!inner) { objects[Number(k)] = o; continue; }
     if (o?.kind === 'textbox') objects[Number(k)] = body(o);
     else if (o?.kind === 'table') {
       const rows = o.table.rows.map((row) => { const cells = row.map(body); return cells.some((c, i) => c !== row[i]) ? cells : row; });
