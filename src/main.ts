@@ -3567,7 +3567,7 @@ async function redoNewman(id: number): Promise<void> {
   const step = newmanStep.get(key, id)?.step ?? {};
   newmanStep.delete(key, id);
   const d = doc.shapes.get(id)?.newman;
-  if (!d?.link || fragmentKey(doc, d.link.front) === d.link.key) return;
+  if (!d?.link || fragmentKey(doc, d.link.front, d.link.key) === d.link.key) return;
   const { front, back } = d.link;
   const run = (newmanRuns.get(key, id) ?? 0) + 1;
   newmanRuns.set(key, id, run);
