@@ -85,18 +85,25 @@ export function objectsPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintO
 }
 
 /** Whether an object (or a piece of one placed on its own, as cropSheetPictures may) is on any page printed. */
-export function onPrintedPage(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): (o: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }) => boolean {
+export function onPrintedPage(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): (o: Floating) => boolean {
   const L = sheetLayout(s, deps, opts);
   if (!L) return () => false;
   return (o) => L.pag.pages.some((p) => !!onBlock(o, p, L.colPos, L.rowPos));
 }
 
-/** Where a float sits in a page's block of cells, or null when it is off the block. */
-function onBlock(f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }, p: PrintPage, colPos: Positions, rowPos: Positions): { x: number; y: number } | null {
+/** Where a chart, picture or shape is on the sheet: its box, turned by `rot` degrees about its middle. */
+interface Floating { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number; rot?: number }
+
+/** Where a float's box (not turned) sits in a page's block of cells, or null when what shows of it, turned, is off the block. */
+function onBlock(f: Floating, p: PrintPage, colPos: Positions, rowPos: Positions): { x: number; y: number } | null {
   const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
   const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;
   const x = colPos.at(f.at.col) + f.at.dx - bx, y = rowPos.at(f.at.row) + f.at.dy - by;
-  return x + f.w <= 0 || y + f.h <= 0 || x >= bw || y >= bh ? null : { x, y };
+  // (the upright box round the turned one, about the same middle; an angle that is no number is drawn unturned)
+  const a = Number.isFinite(f.rot) && f.rot! % 360 !== 0 ? (f.rot! * Math.PI) / 180 : 0;
+  const cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
+  const gx = (f.w * cos + f.h * sin - f.w) / 2, gy = (f.w * sin + f.h * cos - f.h) / 2;
+  return x + f.w + gx <= 0 || y + f.h + gy <= 0 || x - gx >= bw || y - gy >= bh ? null : { x, y };
 }
 
 /**
@@ -297,7 +304,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
   const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;
   const floats: string[] = [];
-  const place = (f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }) => onBlock(f, p, colPos, rowPos);
+  const place = (f: Floating) => onBlock(f, p, colPos, rowPos);
   for (const ch of s.charts) {
     const at = place(ch);
     if (!at) continue;

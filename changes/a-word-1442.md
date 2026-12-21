@@ -9,3 +9,5 @@ Fixed: SI Project: a mass spectrometry report file with a password, printed in t
 Fixed: Spreadsheet: an Excel workbook whose theme, cell styles or list of threaded-comment authors is damaged opens with its cells and says what was left out, rather than not opening.
 Fixed: Files: index entries and marked citations in a footnote or endnote are kept when the document is saved as a Word file.
 Fixed: Files: File ▸ Find Structure in Files says an OpenDocument file saved with a password under an Office name has a password, rather than calling it damaged.
+Fixed: Files: index entries and marked citations in a footnote, an endnote or a text box are kept when a document is saved as RTF, and are read from an RTF file.
+Fixed: Spreadsheet: File ▸ Print prints a turned picture or shape by where its turned box is, so one near the edge of the cells printed is no longer left out though part of it is on the page.

@@ -2139,6 +2139,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const theme = readTheme(themeDoc);
   const workbookTheme = readWorkbookTheme(themeDoc);
   const stylesDoc = optionalXml(relTarget(RELS.styles), 'The cell styles of this file (its number formats, fonts, fills and borders) were damaged and were left out; the cells were read.');
+  // (only a cell's number format tells a date from a number: without them the 1462 days a 1904 workbook's dates are lower by can't be put back)
+  if (date1904 && !stylesDoc && relTarget(RELS.styles)) warnings.push('This workbook counts its dates from 1904. Without its cell styles, dates in it can\'t be told from other numbers: its dates, and formulas that use them, may be about four years (1,462 days) too early.');
   const excelStyles: ExcelStyles = {};
   const xfs = readStyles(stylesDoc, theme, themeOf(workbookTheme), excelStyles);
   // the font cells show with none of their own (the theme's body font), which a run of rich text in one isn't set apart by
