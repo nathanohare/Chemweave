@@ -6,7 +6,7 @@
 // its own size, shrunk to fit.
 
 import { dropFailureMessage, dropFailureReason, markFilesTaken } from './window-drop';
-import type { SiProject, SiSection } from '../si/project';
+import { isSectionAttachment, type SiProject, type SiSection } from '../si/project';
 import { fingerprint, type PdfPageReader } from '../render/pdf-page';
 import { addInfo } from './info-tip';
 
@@ -136,6 +136,8 @@ export class SiAttachmentPage {
       return;
     }
     try {
+      // (a hand-edited or damaged section can name a folder or its own file: only the name goes)
+      if (!isSectionAttachment(file)) { this.host.flash('The section names no file of its own now.'); this.host.redraw(); return; }
       await p.trashFiles([`${this.s.folder}/${file}`], 'file', file, { section_id: this.s.id, section_name: this.s.name });
       this.host.flash(`${file} went to the Trash.`);
     } catch (e) {

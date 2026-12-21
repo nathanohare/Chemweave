@@ -190,15 +190,18 @@ export const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && 
  * CDXML element was begun, or nothing reads.
  */
 export function readableStart(text: string, reads?: (candidate: string) => boolean): string | null {
-  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/iy;
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)(?![\w:.-])((?:"[^"]*"|'[^']*'|[^>"'])*)>/iy;
   // what XML can't hold (a stretch of NULs from a bad copy), or a "<" that begins no tag
   const bad = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
-  const open: string[] = [];
+  /** The innermost element open, linked to the one it is in (a list of them copied at each tag filled the memory for a file nested deep). */
+  interface Open { name: string; in: Open | null }
+  let open: Open | null = null;
   /** Where each whole tag ends, and what is open there. */
-  const steps: { end: number; open: string[] }[] = [];
+  const steps: { end: number; open: Open | null }[] = [];
   let from = 0;
   // (each token looked for only at the next "<", which must begin one: looked for further on, every
-  // unclosed "<!--" went over the rest of the text, and a crafted file froze the app)
+  // unfinished tag went over the rest of the text, and a damaged file froze the app; a name is taken
+  // whole, for the same reason)
   for (let lt = text.indexOf('<'); lt >= 0; lt = text.indexOf('<', from)) {
     tokens.lastIndex = lt;
     const m = tokens.exec(text);
@@ -206,13 +209,17 @@ export function readableStart(text: string, reads?: (candidate: string) => boole
     from = tokens.lastIndex;
     const [, closing, name, rest] = m;
     if (name) {
-      if (closing) { if (open[open.length - 1] !== name) break; open.pop(); } else if (!rest.endsWith('/')) open.push(name);
+      if (closing) { if (open?.name !== name) break; open = open.in; } else if (!rest.endsWith('/')) open = { name, in: open };
     }
-    steps.push({ end: from, open: [...open] });
+    steps.push({ end: from, open });
     // (the drawing's own end: nothing after it is read)
-    if (name === 'CDXML' && closing && !open.length) break;
+    if (name === 'CDXML' && closing && !open) break;
   }
-  const at = (i: number): string => text.slice(0, steps[i].end) + [...steps[i].open].reverse().map((n) => `</${n}>`).join('');
+  const at = (i: number): string => {
+    const close: string[] = [];
+    for (let o = steps[i].open; o; o = o.in) close.push(`</${o.name}>`);
+    return text.slice(0, steps[i].end) + close.join('');
+  };
   // the first CDXML tag
   const first = text.indexOf('<CDXML');
   const lo0 = first < 0 ? -1 : steps.findIndex((x) => x.end >= first + 6);

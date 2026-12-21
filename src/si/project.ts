@@ -210,9 +210,14 @@ const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
 const parentOf = (rel: string): string => rel.slice(0, Math.max(0, rel.lastIndexOf('/')));
 const nameOf = (rel: string): string => rel.slice(rel.lastIndexOf('/') + 1);
 /** Whether a record's file names a file in its folder: not empty, not the folder itself or one above it (a hand-edited or damaged record). */
-const isFileName = (rel: string): boolean => !!rel.trim() && !/[\\/]$/.test(rel) && !rel.split(/[\\/]/).some((x) => x === '' || x === '.' || x === '..');
-/** Whether a figure's record names a picture of its section: a file with an extension, not one of the section's own (section.json, content.txt). */
-const isSectionPicture = (rel: string): boolean => isFileName(rel) && /\.[^./\\]+$/.test(rel) && ![SECTION_FILE, TEXT_CONTENT_FILE].includes(rel.toLowerCase());
+export const isFileName = (rel: string): boolean => !!rel.trim() && !rel.split(/[\\/]/).some((x) => /^[\s.]*$/.test(x));
+/** A name without the spaces and dots at its end, which Windows leaves off ("section.json." is section.json there). */
+const bareName = (x: string): string => { let n = x.length; while (n && /[\s.]/.test(x[n - 1])) n--; return x.slice(0, n); };
+/** Whether a record's file names one added to its section (a figure's picture, an X-ray structure's CIF): not the section's own files (section.json, content.txt) or folders (its tables, compounds and general procedures). */
+export const isSectionAttachment = (rel: string): boolean => {
+  const at = rel.trim().toLowerCase().split(/[\\/]/).map(bareName);
+  return isFileName(rel) && ![SECTION_FILE, TEXT_CONTENT_FILE, 'tables', COMPOUNDS_DIR, GP_DIR].includes(at[0]);
+};
 
 export class SiProject {
   settings: Json = {};
@@ -1610,7 +1615,7 @@ export class SiProject {
     // (the caption the figure or table keeps, else an older project's, on its line)
     const caption = storedCaption(kind === 'figure' ? fig : await this.readTable(s, id)) ?? captionFromLine(line);
     // (never a folder or the section's own file, which a hand-edited or damaged record can name)
-    const file = kind === 'figure' ? (isSectionPicture(str(fig.file)) ? str(fig.file) : '') : `tables/${safeFilename(id)}.json`;
+    const file = kind === 'figure' ? (isSectionAttachment(str(fig.file)) ? str(fig.file) : '') : `tables/${safeFilename(id)}.json`;
     if (file && (await this.folder.exists(join(s.folder, file)))) {
       const main = join(s.folder, file);
       const stem = main.replace(/\.[^./]+$/, '');
@@ -1624,7 +1629,7 @@ export class SiProject {
       // the picture's own, stay when another figure shows one of them: outside review of #1295)
       const edit = kind === 'figure' ? pictureEditOf(fig) : null;
       const origPaths: string[] = [];
-      if (edit && file !== edit.original) {
+      if (edit && file !== edit.original && isSectionAttachment(edit.original)) {
         const shared = Object.entries(figs).some(([k, v]) => k !== id && isObj(v) && (str(v.file) === edit.original || (isObj(v[EDIT_KEY]) && str((v[EDIT_KEY] as Json).original) === edit.original)));
         const om = join(s.folder, edit.original);
         const os = om.replace(/\.[^./]+$/, '');
@@ -1658,7 +1663,8 @@ export class SiProject {
     this.checkWritable();
     // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
     this.checkThere(s, s.name);
-    const old = str(s.data.file);
+    // (never a folder or the section's own file, which a hand-edited or damaged record can name)
+    const old = isSectionAttachment(str(s.data.file)) ? str(s.data.file) : '';
     const passing = join(s.folder, `.incoming-${newId('t').slice(2)}`);
     await this.folder.writeBytes(passing, bytes);
     let entry: string | null = null;
@@ -2379,6 +2385,15 @@ export class SiProject {
     const was = c.folder;
     let moved = false;
     const [srcList, dstList] = [[...src.list], [...dst.list]];
+    /** The compound out of the list it was in and into the other, with the section and scheme page it says it is in. */
+    const place = (): void => {
+      const i = src.list.indexOf(c);
+      if (i >= 0) src.list.splice(i, 1);
+      c.sectionId = dst.section.id;
+      c.schemeId = dst.scheme?.id ?? null;
+      if (!dst.list.includes(c)) dst.list.splice(Math.max(0, Math.min(index, dst.list.length)), 0, c);
+      if (dst.scheme) E.syncChildren(dst.scheme);
+    };
     const [sectionWas, schemeWas] = [c.sectionId, c.schemeId];
     const editorWas = src.scheme ? cloneJson(src.scheme.data.editor) : undefined;
     const copies: string[] = [];
@@ -2395,29 +2410,37 @@ export class SiProject {
     let srcSaved = false;
     try {
       if (src.scheme && src.scheme !== dst.scheme) copies.push(...await E.compoundLeaving(this, src.scheme, c.id, false, after));
-      src.list.splice(at, 1);
-      if (!moved && src.list === dst.list && index > at) index--;
-      c.sectionId = dst.section.id;
-      c.schemeId = dst.scheme?.id ?? null;
-      dst.list.splice(Math.max(0, Math.min(index, dst.list.length)), 0, c);
-      if (dst.scheme) E.syncChildren(dst.scheme);
+      if (src.list === dst.list && index > at) index--;
+      place();
       if (src.list !== dst.list) { await this.saveContainer(src); srcSaved = true; }
       await this.saveContainer(dst);
     } catch (e) {
       // (a save failed: the compound goes back where it was, in the folder and in both lists, and the
-      // page it left, when that was saved already, is saved with it again; left as moved only when its
-      // folder can't come back, so that it is shown where its files are)
+      // page it left, when that was saved already, is saved with it again)
+      const why = e instanceof Error ? e.message : String(e);
+      const who = compoundName(c) ? `“${compoundName(c)}”` : 'The compound';
+      const pageOf = (x: { section: SiSection; scheme: SiScheme | null }): string => (x.scheme ? `the scheme page “${str(x.scheme.data.name) || 'Scheme'}” of “${x.section.name}”` : `“${x.section.name}”`);
+      const saved = (x: { section: SiSection; scheme: SiScheme | null }): Promise<boolean> => this.saveContainer(x).then(() => true, () => false);
       if (moved) {
-        if (!(await this.folder.move(c.folder, was).then(() => true, () => false))) throw e;
-        this.renameKnown(c.folder, was);
-        c.folder = was;
+        if (await this.folder.move(c.folder, was).then(() => true, () => false)) {
+          this.renameKnown(c.folder, was);
+          c.folder = was;
+        } else {
+          // (its folder can't come back: it is shown where its files are, in the section it was moved to, and both pages are saved so if they can be)
+          place();
+          if (src.scheme) await E.compoundLeaving(this, src.scheme, c.id, false, []);
+          const both = [await saved(src), await saved(dst)].every(Boolean);
+          throw new SiProjectError(`${who} is in ${pageOf(dst)} now, but the move could not be finished (${why}) and its files could not be moved back.${both ? '' : ' Its place there is not saved yet: it is saved with the next change to that page, so make one before you close the project.'}`);
+        }
       }
       c.sectionId = sectionWas;
       c.schemeId = schemeWas;
-      src.list.splice(0, src.list.length, ...srcList);
-      if (dst.list !== src.list) dst.list.splice(0, dst.list.length, ...dstList);
-      if (src.scheme) src.scheme.data.editor = editorWas as Json;
-      if (srcSaved) await this.saveContainer(src).catch(() => {});
+      for (const [list, had] of [[src.list, srcList], [dst.list, dstList]] as const) { list.length = 0; for (const x of had) list.push(x); }
+      if (src.scheme) { if (editorWas === undefined) delete src.scheme.data.editor; else src.scheme.data.editor = editorWas; }
+      if (srcSaved && !(await saved(src))) {
+        // (the file of the page it left still names the copies made for its box: they stay there)
+        throw new SiProjectError(`${who} was not moved (${why}): it is still in ${pageOf(src)}. That page could not be saved again with it, though: it is saved with the next change to that page, so make one before you close the project.`);
+      }
       for (const x of copies) await this.setAside(x).catch(() => {});
       throw e;
     }
