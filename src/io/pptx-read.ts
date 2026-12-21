@@ -3931,8 +3931,12 @@ class Reader {
       const ref = kid(style, 'lnRef');
       if (ref && ref.getAttribute('idx') !== '0') line = this.color(ref);
     }
-    const w = ln?.getAttribute('w');
-    const dash = kid(ln, 'prstDash')?.getAttribute('val');
+    // (what the outline doesn't say itself is the theme line's that its style names, ECMA-376 Part 1, 20.1.4.2.19
+    // lnRef, idx counted from 1; and a line's width is 9525 EMU, 0.75 pt, where nothing gives one, 20.1.2.2.24 ln)
+    const themed = kids(kid(this.themeFills, 'lnStyleLst'), 'ln')[Number(kid(style, 'lnRef')?.getAttribute('idx') ?? 0) - 1] ?? null;
+    const w = ln?.getAttribute('w') ?? themed?.getAttribute('w');
+    const own = kid(ln, 'prstDash') ?? kid(ln, 'custDash');
+    const dash = (own ?? kid(themed, 'prstDash'))?.getAttribute('val');
     return { fill, line, width: w ? fromEmu(w) : 0.75, dashed: !!dash && dash !== 'solid', dotted: dash === 'sysDot' || dash === 'dot', shaded };
   }
 

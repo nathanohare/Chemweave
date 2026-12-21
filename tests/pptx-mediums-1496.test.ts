@@ -331,6 +331,34 @@ describe('a placeholder\'s fill and outline', () => {
   });
 });
 
+describe('an outline that takes its width from the theme', () => {
+  // 20.1.4.2.19 lnRef: its idx names one of the theme's lines (20.1.4.1.21 lnStyleLst), counted from 1
+  const fmt = `<a:lnStyleLst><a:ln w="6350">${solid('000000')}<a:prstDash val="solid"/></a:ln><a:ln w="19050">${solid('000000')}<a:prstDash val="dash"/></a:ln><a:ln>${solid('000000')}</a:ln></a:lnStyleLst>`;
+  const style = (idx: string) => `<p:style><a:lnRef idx="${idx}"><a:srgbClr val="203864"/></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></p:style>`;
+  const box = (idx: string, ln = '') => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Rectangle 1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(50, 50, 100, 40)}<a:prstGeom prst="hexagon"><a:avLst/></a:prstGeom>${ln}</p:spPr>${style(idx)}</p:sp>`;
+  const one = (xml: string, more: More = { fmt }) => shapes(readPptx(deck(() => xml, more)))[0];
+
+  it('has the width and dash of the theme\'s line', () => {
+    expect(one(box('2'))).toMatchObject({ lineWidth: 1.5, dashed: true });
+    expect(one(box('1')).lineWidth).toBe(0.5);
+    expect(one(box('1')).dashed).toBeUndefined();
+  });
+
+  it('is its own where the outline says one, and 0.75 pt where nothing does', () => {
+    expect(one(box('2', '<a:ln w="38100"/>')).lineWidth).toBe(3);
+    expect(one(box('2', '<a:ln><a:prstDash val="solid"/></a:ln>')).dashed).toBeUndefined();
+    // (a line's w is 9525 EMU, 0.75 pt, when left out: 20.1.2.2.24)
+    for (const idx of ['3', '9', 'x', '-1']) expect(one(box(idx)).lineWidth).toBe(0.75);
+    expect(one(box('2'), {}).lineWidth).toBe(0.75);
+  });
+
+  it('is an arrow\'s too', () => {
+    const cxn = `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="2" name="Straight Arrow Connector 1"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${xf(50, 50, 100, 0)}<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln><a:tailEnd type="triangle"/></a:ln></p:spPr>${style('1')}</p:cxnSp>`;
+    const a = readPptx(deck(() => cxn, { fmt: fmt.replace('6350', '31750') })).slides[0].contents.arrows[0];
+    expect(a.lineWidth).toBe(2.5);
+  });
+});
+
 describe('a filled PowerPoint box holding only an equation', () => {
   // [MS-ODRAWXML] a14:m: Office Math in a text box
   const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math', A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
