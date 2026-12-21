@@ -132,7 +132,7 @@ describe('a mention of a figure whose picture is missing', () => {
     const got = await compileSi(await SiProject.open(f), host);
     const text = plainText(got.doc.runs);
     const label = /As (Figure S\d+) shows/.exec(text)![1];
-    expect(text).toMatch(new RegExp(`Picture missing\\n${label}.*Structure of the product`));
+    expect(/Picture missing\n(Figure S\d+).*Structure of the product/.exec(text)![1]).toBe(label);
     expect(got.notes.some((n) => /A mention points to/.test(n))).toBe(false);
   });
 });
