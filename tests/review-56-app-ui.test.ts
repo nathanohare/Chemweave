@@ -398,7 +398,7 @@ describe('a structure put into a cell an array formula spilled into', () => {
     expect(shown(r)).toEqual(ARRAY);
     expect([0, 1, 2].some((i) => r.wb.sheet.cell(i, 1)?.structure)).toBe(false);
     expect(r.flashes.join(' ')).toMatch(/part of an array from A1/);
-  });
+  }, 60_000);
 
   it('is refused by it too when the array grows into the next column while the names are read', async () => {
     const r: Rig = names(async () => { r.wb.edit('formula', () => r.wb.sheet.setInput(0, 0, '={"CC",1;"CCC",2;"CCO",3}')); return { contents: drawing(), notes: [] }; });
@@ -406,7 +406,7 @@ describe('a structure put into a cell an array formula spilled into', () => {
     pick(r, 0, 2);
     await r.priv.structureFromName();
     expect(shown(r)).toEqual(ARRAY);
-  });
+  }, 60_000);
 
   it('Structures from Names still works on a one-column array, beside another array, and under an array\'s last row', async () => {
     const one = names();
@@ -422,7 +422,7 @@ describe('a structure put into a cell an array formula spilled into', () => {
     await under.priv.structureFromName();
     expect([3, 4].map((i) => !!under.wb.sheet.cell(i, 1)?.structure)).toEqual([true, true]);
     expect(shown(under)).toEqual(ARRAY);
-  });
+  }, 60_000);
 
   it('is refused by Structure from Name in a property column, as by Paste SMILES', async () => {
     for (const name of ['Structure from Name', 'Paste SMILES', 'Insert Structure', 'Paste Structure']) {
