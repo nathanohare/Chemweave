@@ -27,6 +27,9 @@ export const normalize = (text: unknown): string => String(text ?? '').replace(N
 const NUM = String.raw`\d{1,3}(?:\.\d+)?`;
 export const RATIO = String.raw`(?:[<>≥≤]\s*)?${NUM}\s*:\s*${NUM}`;
 
+/** A dr, of two diastereomers or more ("90:10", "90:5:5"). */
+const DR = String.raw`${RATIO}(?:\s*:\s*${NUM}){0,6}`;
+
 // Order matters: specific patterns first, then the generic bare percentage. Units that collide
 // with compound labels (3h, 8g, 1d) need a space before the unit: "24 h" is a time, "3h" a compound.
 const PATTERNS: [string, string, true?][] = [
@@ -36,8 +39,8 @@ const PATTERNS: [string, string, true?][] = [
   ['de', String.raw`(?<v>[<>≥≤]?\s*${NUM})\s*%\s*de\b`],
   ['er', String.raw`(?<v>${RATIO})\s*(?:e\.?r\.?|er)\b`],
   ['er', String.raw`\b(?:e\.?r\.?|er)\s*[=:]?\s*(?<v>${RATIO})`],
-  ['dr', String.raw`(?<v>${RATIO})\s*(?:d\.?r\.?|dr)\b`],
-  ['dr', String.raw`\b(?:d\.?r\.?|dr)\s*[=:]?\s*(?<v>${RATIO})`],
+  ['dr', String.raw`(?<v>${DR})\s*(?:d\.?r\.?|dr)\b`],
+  ['dr', String.raw`\b(?:d\.?r\.?|dr)\s*[=:]?\s*(?<v>${DR})`],
   ['rr', String.raw`(?<v>${RATIO})\s*(?:r\.?r\.?|rr)\b`],
   ['rr', String.raw`\b(?:r\.?r\.?|rr)\s*[=:]?\s*(?<v>${RATIO})`],
   ['ez', String.raw`(?<v>${RATIO})\s*(?:E\s*/\s*Z|Z\s*/\s*E)\b`],
@@ -441,7 +444,7 @@ export function findTables(lines: Line[]): Table[] {
 }
 
 /** Any ratio in a cell, with a dr label before or after it ("dr 10:1", "10:1 d.r."): RATIO, labelled. */
-const ANY_RATIO = /(?:\bd\.?r\.?\s*[=:]?\s*)?(?:[<>≥≤]\s*)?\d{1,3}(?:\.\d+)?\s*:\s*\d{1,3}(?:\.\d+)?(?:\s*d\.?r\.?(?![a-z]))?/gi;
+const ANY_RATIO = /(?:\bd\.?r\.?\s*[=:]?\s*)?(?:[<>≥≤]\s*)?\d{1,3}(?:\.\d+)?(?:\s*:\s*\d{1,3}(?:\.\d+)?){1,7}(?:\s*d\.?r\.?(?![a-z]))?/gi;
 
 /** An er labelled as one in a cell ("97:3 er", "er = 97:3"): the prose patterns' own. */
 function labelledEr(text: string): RegExpExecArray | null {
@@ -461,7 +464,7 @@ export function rowFields(cells: Record<string, string>): Values {
     const f = headerField(k);
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
-    const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(RATIO).exec(vv) : null;
+    const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,
     // and an ee typed beside its er, "94 (97:3 er)", is kept)

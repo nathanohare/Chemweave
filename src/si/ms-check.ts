@@ -505,8 +505,19 @@ function drRange(text: string): [number, number] {
   return [(a - ha) / (b + hb), (a + ha) / Math.max(b - hb, 1e-9)];
 }
 
+/** The parts of the first ratio written in a text ("90:10:5" has three), with its sign; [] when there is none. */
+function ratioParts(text: string): [string, ...number[]] | [] {
+  const m = /([<>≥≤]?)\s*(\d+(?:[.,]\d+)?(?:\s*:\s*\d+(?:[.,]\d+)?)+)/.exec(oneSpace(P.normalize(str(text))));
+  return m ? [m[1], ...m[2].split(':').map((x) => parseFloat(x.trim().replace(',', '.')))] : [];
+}
+
 /** Two dr values agree when written the same; written two ways they agree within 2 %, or at the precision printed. */
 export function sameDr(a: string, b: string): boolean {
+  // (a ratio of three or more diastereomers agrees only with one of as many, each part in the same proportion)
+  const [sa, ...pa] = ratioParts(a), [sb, ...pb] = ratioParts(b);
+  if (pa.length > 2 || pb.length > 2) {
+    return sa === sb && pa.length === pb.length && pa.every((x, i) => Math.abs(x * pb[0] - pb[i] * pa[0]) <= 1e-9 * Math.max(1, x * pb[0]));
+  }
   const ra = ratioOf(a), rb = ratioOf(b);
   if (!ra || !rb) return P.normalize(a).replace(/ /g, '') === P.normalize(b).replace(/ /g, '');
   if (ra[0] !== rb[0] || ra[2] === 0 || rb[2] === 0) return sameTuple(ra, rb);
