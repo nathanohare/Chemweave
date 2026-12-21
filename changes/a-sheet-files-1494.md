@@ -9,3 +9,4 @@ Fixed: Spreadsheet: a picture or shape turned about 90 or 270 degrees keeps its 
 Fixed: Spreadsheet: a filter with (Blanks) unticked in Excel hides the empty rows when it is applied again, not the rows with 0, and is saved the same.
 Fixed: Spreadsheet: a property column whose formula reads a block of its own row (=SUM(B2:C2)) keeps the right row after rows are put in or taken out under its header in Excel.
 Fixed: Spreadsheet: a dashboard's tiles follow their data when rows or columns are put in or taken out, or the data's sheet is renamed, in Excel.
+Fixed: Spreadsheet: Sankey charts, treemaps and decomposition trees, and fits Excel has none of (Arrhenius, Eyring, second order), are kept when rows or columns are put in or taken out, or the data's sheet is renamed, in Excel.

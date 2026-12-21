@@ -2840,9 +2840,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const editAs = anchor?.localName === 'oneCellAnchor' ? 'oneCell' : anchor?.localName === 'absoluteAnchor' ? 'absolute' : anchor?.getAttribute('editAs');
           const placement = editAs === 'oneCell' || editAs === 'absolute' ? { placement: editAs as Chart['placement'] } : {};
           const name = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('name') ?? '';
-          const mine = ms?.charts?.find((c) => name === `Chart ${c.id}`);
-          const got = readChartXml(cdoc, at, w, h, mine?.id ?? newChartId());
+          const was = ms?.charts?.find((c) => name === `Chart ${c.id}`);
+          const got = readChartXml(cdoc, at, w, h, was?.id ?? newChartId());
           if (!got) { foreignPictures++; continue; }
+          // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
+          const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
+          const mine = now && sameChartData(now, got.chart, excelFitKind) ? now : was;
           // its alt text, as set here or in Excel
           const descr = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
           const alt = descr ? { alt: descr } : {};

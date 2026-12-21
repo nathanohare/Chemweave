@@ -11,7 +11,7 @@ import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { readOds } from '../src/io/ods';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
 import { isError } from '../src/sheet/values';
-import { chartFromRange } from '../src/sheet/chart';
+import { chartFromRange, type Chart } from '../src/sheet/chart';
 import { newDashboard, newTileId, type Dashboard, type Tile } from '../src/sheet/dashboard';
 import { newObjectId, type SheetObject } from '../src/sheet/sheet-objects';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
@@ -578,5 +578,41 @@ describe('1494 ▸ a dashboard\'s tiles after Excel moves or renames their data'
 
   it('are as they were when Excel changed nothing', async () => {
     expect(refs((await reopen(await file())).book.sheets[1].dashboard)).toEqual(['=Data!A1:C6', '=Data!$A$1:$C$6', '=SUM(Data!C2:C6)', '=Data!$C$2:$C$6', 'Data!C2']);
+  });
+});
+
+// ---------------------------------------------------------------- V11-35
+
+describe('1494 ▸ charts Excel has no kind or fit for, after Excel moves or renames their data', () => {
+  const file = async (kind: Chart['kind'], R: { r1: number; c1: number; r2: number; c2: number }, change: (c: Chart) => Chart = (c) => c, elsewhere = false) => {
+    const wb = new Workbook(elsewhere ? ['Data', 'Plots'] : ['Data']);
+    put(wb.sheets[0], RUNS);
+    put(wb.sheets[0], [...RUNS.map(() => []), ...[['x', 'y'], ['1', '2'], ['2', '4.1'], ['3', '7.9'], ['4', '16.2']]]);
+    wb.sheets[elsewhere ? 1 : 0].setCharts([change(chartFromRange(wb.sheets[0], R, kind))]);
+    return saved(wb);
+  };
+  const levels = { r1: 0, c1: 0, r2: 5, c2: 2 }, xy = { r1: 6, c1: 0, r2: 10, c2: 1 };
+  const withFit = (c: Chart): Chart => ({ ...c, series: c.series.map((s) => ({ ...s, fit: { kind: 'arrhenius' } }) as typeof s) });
+
+  it.each([['sankey', false], ['treemap', true], ['decomp', false]] as const)('a %s chart stays one (on another sheet: %s)', async (kind, elsewhere) => {
+    for (const change of [(f: Files) => excelRows(f, 1, 'Data', 1, 2), (f: Files) => excelRows(f, 1, 'Data', 3, 1), (f: Files) => excelRows(f, 1, 'Data', 2, -1), (f: Files) => excelRename(f, 'Data', 'Runs')]) {
+      const f = await file(kind, levels, undefined, elsewhere);
+      change(f);
+      const { book } = await reopen(f);
+      const c = book.sheets[elsewhere ? 1 : 0].charts[0];
+      expect(c.kind).toBe(kind);
+      // reading the cells Excel's own chart part reads
+      expect(text(f, 'xl/charts/chart1.xml')).toContain(`<c:f>${c.series[0].y.slice(1)}</c:f>`);
+    }
+  });
+
+  it('an Arrhenius fit stays; a chart pointed at other cells in Excel is Excel\'s', async () => {
+    const f = await file('scatter', xy, withFit);
+    excelRows(f, 1, 'Data', 2, 1);
+    const c = (await reopen(f)).book.sheets[0].charts[0];
+    expect(c.series[0]).toMatchObject({ y: '=Data!$B$9:$B$12', fit: { kind: 'arrhenius' } });
+    const other = await file('scatter', xy, withFit);
+    edit(other, 'xl/charts/chart1.xml', (t) => t.replace(/\$B\$8:\$B\$11/g, '$B$8:$B$10').replace(/\$A\$8:\$A\$11/g, '$A$8:$A$10'));
+    expect((await reopen(other)).book.sheets[0].charts[0].series[0].fit?.kind).not.toBe('arrhenius');
   });
 });
