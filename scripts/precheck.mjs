@@ -37,6 +37,7 @@ export const LINT_TESTS = [
   'tests/popup-host-lint.test.ts',
   'tests/privacy-check.test.ts',
   'tests/css-order.test.ts',
+  'tests/focus-outline.test.ts',
   'tests/old-webkit.test.ts',
   'tests/io-min-max.test.ts',
   'tests/io-push-spread-lint.test.ts',

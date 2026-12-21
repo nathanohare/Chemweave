@@ -1727,7 +1727,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             role: 'slider',
             'aria-label': kindLabel,
             'aria-valuenow': sp.xFrac,
-            style: 'cursor:ew-resize;outline:none',
+            style: 'cursor:ew-resize',
           });
           const tip = svgEl('title');
           tip.textContent = `${kindLabel} — drag left or right along the reaction coordinate`;
