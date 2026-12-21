@@ -18,3 +18,4 @@ Fixed: Canvas and Slides: resizing a text box or cropping a picture no longer sh
 Fixed: Text: Linking the formula of a common small molecule, such as CO2, N2 or NH3, to a structure makes it a caption, not a bold compound ID.
 Fixed: Schemes: Arrange Scheme no longer moves structures while Lock Structures is on; it says why instead. A scheme of text alone can still be arranged.
 Fixed: Smart Schemes: Deleting or cutting a species, or pasting into a dashed species box, no longer moves the scheme's structures while Lock Structures is on; it says why instead.
+Fixed: Arrange: Bring Forward and Send Backward step past a group in one press, as past one object, and no longer put an object between its members.

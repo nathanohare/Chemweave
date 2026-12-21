@@ -13,6 +13,7 @@ import { tableCells } from '../src/editor/table-figs';
 import { shapeBox } from '../src/objects';
 import { ENERGY_DEFAULTS, energyPlotGeometry, plotFromBox, putEnergy } from '../src/design/energy';
 import { makeSmart, slotToHolder } from '../src/chem/smart-scheme';
+import { stackItems } from '../src/editor/stacking';
 import { newDSplitPlate, plateFromBox, putPlate } from '../src/design/plates';
 
 /** An editor on a page with no canvas (a context that does nothing, text five points a character). */
@@ -511,5 +512,35 @@ describe('Lock Structures', () => {
     expect(ed.boxHeld(box)).toBe(false);
     expect(ed.fillSpeciesBox(box, drawing)).toBe(true);
     expect(doc.atoms.size).toBe(7);
+  });
+});
+
+describe('Bring Forward and Send Backward beside a group', () => {
+  /** Shapes from back to front, those of a group with its number. */
+  function stack(groups: (number | undefined)[]): { doc: Doc; ed: any; ids: number[]; order: () => number[] } {
+    const { doc, ed } = editor();
+    const ids: number[] = [];
+    doc.edit('Draw', () => groups.forEach((grp, i) => { ids.push(doc.addShape({ kind: 'rect', x1: i * 5, y1: 0, x2: i * 5 + 40, y2: 30, z: i + 1, stack: i + 1, ...(grp ? { grp } : {}) } as never).id); }));
+    return { doc, ed, ids, order: () => stackItems(doc).map((it) => ids.indexOf(it.ids[0])) };
+  }
+
+  it('steps past the whole group in one press, either way', () => {
+    const { ed, ids, order } = stack([undefined, 7, 7, 7, undefined]);
+    sel(ed, { shapes: [ids[0]] });
+    ed.setObjectLayer('forward');
+    expect(order()).toEqual([1, 2, 3, 0, 4]);
+    ed.setObjectLayer('backward');
+    expect(order()).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('steps a whole group past another, and a member of a group within it', () => {
+    const { ed, ids, order } = stack([7, 7, 8, 8]);
+    sel(ed, { shapes: [ids[0], ids[1]] });
+    ed.setObjectLayer('forward');
+    expect(order()).toEqual([2, 3, 0, 1]);
+    const inner = stack([7, 7, 7]);
+    sel(inner.ed, { shapes: [inner.ids[0]] });
+    inner.ed.setObjectLayer('forward');
+    expect(inner.order()).toEqual([1, 0, 2]);
   });
 });

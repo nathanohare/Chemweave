@@ -97,24 +97,41 @@ function picked(it: StackItem, sel: Selection): boolean {
   }
 }
 
-/** The new order after moving the picked objects, or null when none are picked. */
-export function restackOrder(items: StackItem[], isPicked: (it: StackItem) => boolean, how: StackMove): StackItem[] | null {
+/**
+ * The new order after moving the picked objects, or null when none are picked. `groupOf` gives the
+ * outermost group an object is in: a step goes past the whole of it, as past one object.
+ */
+export function restackOrder(items: StackItem[], isPicked: (it: StackItem) => boolean, how: StackMove, groupOf: (it: StackItem) => number | undefined = () => undefined): StackItem[] | null {
   const mine = items.filter(isPicked);
   if (!mine.length) return null;
   const rest = items.filter((it) => !isPicked(it));
   if (how === 'front') return [...rest, ...mine];
   if (how === 'back') return [...mine, ...rest];
-  // one step: past the next object (not picked) in that direction
-  const next = [...items];
+  // one step: past the next object (not picked) in that direction. The members of a group that are
+  // next to each other count as one object, but not in a group something picked is in, where the
+  // step is among its members.
+  const inside = new Set(mine.map(groupOf));
+  const next: StackItem[][] = [];
+  items.forEach((it, i) => {
+    const g = groupOf(it);
+    if (i && g !== undefined && !inside.has(g) && groupOf(items[i - 1]) === g) next[next.length - 1].push(it);
+    else next.push([it]);
+  });
   const step = how === 'forward' ? 1 : -1;
   const idx = how === 'forward' ? [...next.keys()].reverse() : [...next.keys()];
   for (const i of idx) {
-    if (!isPicked(next[i])) continue;
+    if (!isPicked(next[i][0])) continue;
     const j = i + step;
-    if (j < 0 || j >= next.length || isPicked(next[j])) continue;
+    if (j < 0 || j >= next.length || isPicked(next[j][0])) continue;
     [next[i], next[j]] = [next[j], next[i]];
   }
-  return next;
+  return next.flat();
+}
+
+/** The outermost group an object is in (a structure's is on its atoms). */
+function groupOf(doc: Doc, it: StackItem): number | undefined {
+  const id = it.ids[0];
+  return (it.kind === 'shape' ? doc.shapes.get(id) : it.kind === 'arrow' ? doc.arrows.get(id) : it.kind === 'caption' ? doc.captions.get(id) : doc.atoms.get(id))?.grp;
 }
 
 /**
@@ -124,7 +141,7 @@ export function restackOrder(items: StackItem[], isPicked: (it: StackItem) => bo
 export function restack(doc: Doc, sel: Selection, how: StackMove): boolean {
   const units = stackUnits(doc);
   const byItem = new Map(units.map((u) => [u.item, u]));
-  const next = restackOrder(units.map((u) => u.item), (it) => picked(it, sel), how);
+  const next = restackOrder(units.map((u) => u.item), (it) => picked(it, sel), how, (it) => groupOf(doc, it));
   if (!next) return false;
   place(doc, flatten(next.map((it) => byItem.get(it)!)));
   return true;
