@@ -18,7 +18,7 @@ const body = (head: string) => { const at = main.indexOf(head); expect(at).toBeG
 
 describe('File ▸ Print with a cropped picture', () => {
   it('cuts the picture down before any page is made, for documents, slides and drawings', () => {
-    const p = body('async function printNow(');
+    const p = body('function printSource(');
     expect(p).toContain('cropPagesForSvg(');
     // (no page is drawn from a picture recorded with its crop still on it)
     expect(p).not.toMatch(/itemsToSvg\(pic\.items/);
@@ -26,7 +26,7 @@ describe('File ▸ Print with a cropped picture', () => {
     // a document's pages are cut before their SVGs are made
     const doc = p.slice(p.indexOf('if (docFile) {'));
     expect(doc.indexOf('cropPagesForSvg(')).toBeGreaterThan(0);
-    expect(doc.indexOf('cropPagesForSvg(')).toBeLessThan(doc.indexOf('pages.map(pageSvgOf)'));
+    expect(doc.indexOf('cropPagesForSvg(')).toBeLessThan(doc.indexOf('pageSvgOf(p)'));
   });
 
   it('a page\'s cropped picture is sent as the part shown only, and each picture is read once', async () => {
@@ -100,11 +100,11 @@ describe('File ▸ Print of a sheet with a cropped picture', () => {
   });
 
   it('File ▸ Print cuts a sheet\'s pictures before its pages are made', () => {
-    const p = body('async function printNow(');
-    const sheet = p.slice(p.indexOf('if (sheetActive()) {', p.indexOf('fxPicturesReady')));
+    const p = body('function printSource(');
+    const sheet = p.slice(p.indexOf('if (sheetActive()) {'), p.indexOf('const docFile'));
     expect(sheet.indexOf('printedObjects(')).toBeGreaterThan(0);
     expect(sheet.indexOf('printedObjects(')).toBeLessThan(sheet.indexOf('printedSheet('));
-    expect(sheet.slice(sheet.indexOf('printedSheet('), sheet.indexOf('printPages(')).includes('cut })')).toBe(true);
+    expect(sheet.slice(sheet.indexOf('printedSheet(')).includes('cut: objects })')).toBe(true);
   });
 });
 
@@ -184,12 +184,17 @@ describe('File ▸ Print of a sheet: pictures cut to a shape, copies, other shee
   });
 
   it('File ▸ Print prints nothing when another sheet was gone to while the pictures were cut', () => {
-    const p = body('async function printNow(');
-    const sheet = p.slice(p.indexOf('if (sheetActive()) {', p.indexOf('fxPicturesReady')));
-    expect(sheet).toMatch(/if \(sheetMode\.view\.sheet !== cut\.sheet\)/);
-    expect(sheet.indexOf('sheetMode.view.sheet !== cut.sheet')).toBeLessThan(sheet.indexOf('printedSheet('));
+    const p = body('function printSource(');
+    const sheet = p.slice(p.indexOf('if (sheetActive()) {'), p.indexOf('const docFile'));
+    expect(sheet).toMatch(/if \(sheetMode\.view\.sheet !== objects\.sheet\) return \{ error/);
+    // (Entire Workbook has its own check, before each sheet's cells are made)
+    const [book, one] = [sheet.slice(0, sheet.indexOf('const how = ')), sheet.slice(sheet.indexOf('const how = '))];
+    expect(book.indexOf('wb.sheets[i] !== objects.sheet')).toBeGreaterThan(0);
+    expect(book.indexOf('wb.sheets[i] !== objects.sheet')).toBeLessThan(book.indexOf('printedSheet('));
+    expect(one.indexOf('sheetMode.view.sheet !== objects.sheet')).toBeLessThan(one.indexOf('printedSheet('));
     // and the other modes print nothing for a tab left while their pictures were cut
-    const print = p.slice(p.indexOf('const print = '), p.indexOf('printPages(what)'));
+    const now = body('async function printNow(');
+    const print = now.slice(now.indexOf('print: (what, device)'), now.indexOf('printPages(what, device)'));
     expect(print).toContain('if (focusTab() !== tab) return;');
   });
 });
