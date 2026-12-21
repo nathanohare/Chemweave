@@ -1,15 +1,16 @@
 // OpenDocument spreadsheets (.ods: LibreOffice Calc, Google Sheets, Numbers' exports), read
 // from the zip's content.xml as the OpenDocument 1.3 standard (OASIS) lays it out. Cells,
 // values, formulas (OpenFormula, turned into Excel's way of writing them), merged cells, column
-// widths, row heights, and bold, italic, colours and alignment are read. Files are only read:
+// widths, row heights, defined names, and bold, italic, colours and alignment are read. Files are only read:
 // saving writes .xlsx.
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
-import { Workbook, CellStyle } from '../sheet/workbook';
+import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
 import { quoteSheets, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { normalizeFormula } from '../sheet/formula';
 import { dateSerial } from '../sheet/dates';
+import { isBuiltInName, nameProblem, type DefinedName } from '../sheet/names';
 import { kids, kid, unzipPackage, PackageError } from './ooxml';
 import { textInput } from './xlsx';
 import { readTyped } from '../sheet/values';
@@ -304,6 +305,29 @@ export const REPEATED_CELLS = 2_000_000;
  */
 export const REPEATED_MERGES = 10_000;
 
+/**
+ * The names a spreadsheet (or one sheet, `sheet`) defines: its table:named-expressions (OpenDocument 1.3
+ * Part 3, 9.4.11), with a table:named-range for a block of cells and a table:named-expression for a formula or
+ * a constant. Each once in its scope, whatever its case, and none of Excel's own (print areas).
+ */
+function readNames(el: Element, renamed: ReadonlyMap<string, string>, sheet?: Sheet): DefinedName[] {
+  const out: DefinedName[] = [];
+  const seen = new Set<string>();
+  for (const list of kids(el, 'named-expressions')) for (const n of kids(list)) {
+    const name = tAttr(n, 'name') ?? '';
+    // (a range's address is a reference without its brackets: $Sheet1.$B$2:.$B$10)
+    const at = n.localName === 'named-range' ? tAttr(n, 'cell-range-address')?.trim() : '';
+    const text = at ? `[${at}]` : n.localName === 'named-expression' ? tAttr(n, 'expression')?.trim() : '';
+    if (!name || !text || isBuiltInName(name) || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push({ name, formula: normalizeFormula(excelFromOpenFormula(text, renamed)), ...(sheet ? { sheet } : {}) });
+  }
+  return out;
+}
+
+/** Is a name one Excel would refuse (one that reads as a cell, such as TAX2024, which a file with one would be damaged for)? */
+const unusableName = (name: string): boolean => (/^[\x20-\x7e]*$/.test(name) ? nameProblem(name) !== null : !/^[\p{L}_][\p{L}\p{M}\p{N}_.]*$/u.test(name));
+
 /** Open an OpenDocument spreadsheet. */
 export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[] } {
   spacesCut = 0;
@@ -340,7 +364,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.autoChem = false;
   const warnings: string[] = [];
   if (stylesLost) warnings.push('The styles of this file were damaged and were left out; the values were read.');
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
+  let lostNames = 0, pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
   // (and the blocks array formulas fill, all together: each is made cell by cell, whatever size the file says)
@@ -576,11 +600,17 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         }
       }
     });
+    const names = tables.flatMap((t, si) => readNames(t, renamed, book.sheets[si]));
+    names.push(...readNames(sheet, renamed));
+    const usable = names.filter((n) => !unusableName(n.name));
+    lostNames = names.length - usable.length;
+    if (usable.length) book.setNames(usable);
   });
   // (values and formatting alone each have a budget of their own, and each warning names its own)
   const VALUES = `values the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`;
   const LOOKS = `formatting alone that the file repeats is read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all, besides the cells with values.`;
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
+  if (lostNames) warnings.push(`${lostNames} name${lostNames > 1 ? 's' : ''} ${lostNames > 1 ? 'were' : 'was'} left out, as Excel can't use ${lostNames > 1 ? 'them' : 'it'} (${lostNames > 1 ? 'names' : 'a name'} that can be read as a cell, or with a character Excel doesn't take).`);
   if (pictures) warnings.push(`${pictures} picture${pictures > 1 ? 's' : ''}, chart${pictures > 1 ? 's' : ''} or shape${pictures > 1 ? 's were' : ' was'} left out.`);
   if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: ${VALUES}`);
   // (rows of formatting alone said apart from rows of values; review of PR #1085)

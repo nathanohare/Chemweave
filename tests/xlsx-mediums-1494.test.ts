@@ -67,3 +67,45 @@ describe('1494 ▸ array formulas in .ods files', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------- V09-18
+
+describe('1494 ▸ defined names in .ods files', () => {
+  const names = (inner: string) => `<table:named-expressions>${inner}</table:named-expressions>`;
+  const range = (name: string, at: string) => `<table:named-range table:name="${name}" table:base-cell-address="$Data.$A$1" table:cell-range-address="${at}"/>`;
+  const expr = (name: string, f: string) => `<table:named-expression table:name="${name}" table:base-cell-address="$Data.$A$1" table:expression="${f}"/>`;
+  const oF = (f: string) => `<table:table-cell table:formula="of:${f}" office:value-type="float" office:value="0"/>`;
+
+  it('are read for the workbook and for one sheet, and the formulas using them work', async () => {
+    const f = ods(
+      oTable('Data', oRow(oNum(1) + oF('=SUM(Masses)')) + oRow(oNum(2) + oF('=[.A1]*Factor')) + oRow(oNum(4) + oF('=Local')) + names(range('Local', '$Data.$A$3')))
+      + oTable('My notes', oRow(oNum(8) + oF('=SUM(Masses;Other)')))
+      + names(range('Masses', '$Data.$A$1:.$A$3') + expr('Factor', 'of:=2.5') + range('Other', "$'My notes'.$A$1:$'My notes'.$A$1") + range('_xlnm.Print_Area', '$Data.$A$1')),
+    );
+    const { book, warnings } = readOds(f);
+    const [data, notes] = book.sheets;
+    expect([0, 1, 2].map((r) => shows(data, r, 1))).toEqual([7, 2.5, 4]);
+    expect(shows(notes, 0, 1)).toBe(15);
+    expect(book.names.map((n) => [n.name, n.formula, n.sheet?.name])).toEqual([
+      ['Local', '=Data!$A$3', 'Data'], ['Masses', '=Data!$A$1:$A$3', undefined], ['Factor', '=2.5', undefined], ['Other', "='My notes'!$A$1:$A$1", undefined],
+    ]);
+    expect(warnings.some((w) => /name/.test(w))).toBe(false);
+    const back = (await reopen(await saved(book))).book;
+    expect(shows(back.sheets[0], 0, 1)).toBe(7);
+    expect(back.names.map((n) => n.name).sort()).toEqual(['Factor', 'Local', 'Masses', 'Other']);
+  });
+
+  it('follow a sheet that is given another name here', () => {
+    const long = 'A sheet name longer than the thirty-one characters Excel takes';
+    const { book } = readOds(ods(oTable(long, oRow(oNum(3) + oF('=Mass'))) + names(range('Mass', `$'${long}'.$A$1`))));
+    expect(book.sheets[0].name).not.toBe(long);
+    expect(shows(book.sheets[0], 0, 1)).toBe(3);
+  });
+
+  it('that Excel would refuse are left out and said; damaged ones are passed over', () => {
+    const { book, warnings } = readOds(ods(oTable('Data', oRow(oNum(3)))
+      + names(range('TAX2024', '$Data.$A$1') + range('Größe', '$Data.$A$1') + range('Good', '$Data.$A$1') + range('GOOD', '$Data.$A$1') + range('', '$Data.$A$1') + range('Empty', '') + '<table:named-expression/><table:other table:name="x"/>')));
+    expect(book.names.map((n) => n.name)).toEqual(['Größe', 'Good']);
+    expect(warnings.join(' ')).toContain('1 name was left out');
+  });
+});
