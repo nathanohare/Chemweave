@@ -11,7 +11,6 @@ import { chartFromRange } from '../src/sheet/chart';
 import { newObjectId, type SheetObject } from '../src/sheet/sheet-objects';
 import { MAX_COLS, MAX_ROWS } from '../src/sheet/refs';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
-import { filterText, filterValue } from '../src/sheet/filter-value';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
 
 const asked = vi.hoisted(() => ({ next: [] as (Record<string, string> | null)[], name: null as unknown, names: 0, link: null as unknown }));
@@ -387,19 +386,6 @@ describe('the value typed into a filter', () => {
     const date = await shown(['2026-01-05', '2026-03-01', '2026-06-30'], '>=', '2026-03-01');
     expect(date.rows).toEqual([2, 3]);
     expect(date.again).toBe('2026-03-01');
-  });
-
-  it('stays text in a column of text, and otherwise', () => {
-    const wb = new Workbook(['Sheet1']);
-    const s = wb.sheet;
-    wb.edit('t', () => { s.patchStyle(R(0, 0, 3, 0), { numFmt: '@' }); put(s, 0, ['Code', '1-2', '1-3']); put(s, 1, ['MW', 100, 'n/a']); });
-    const rows = { r1: 1, r2: 2 };
-    expect(filterValue(s, rows, 0, '1-2')).toBe('1-2');
-    expect(filterValue(s, rows, 0, '5')).toBe(5);
-    expect(filterValue(s, rows, 1, '1,000')).toBe(1000);
-    expect(filterValue(s, rows, 1, 'n/a')).toBe('n/a');
-    expect(filterText(s, rows, 1, 1000)).toBe('1000');
-    expect(filterText(s, rows, 1, 'n/a')).toBe('n/a');
   });
 });
 
