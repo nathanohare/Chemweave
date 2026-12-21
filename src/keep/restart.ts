@@ -428,7 +428,11 @@ export async function settleRestart(store: KeepStore): Promise<void> {
 export async function forgetRestart(store: KeepStore, made?: number): Promise<void> {
   if (made === undefined) return clear(store);
   const mine = `${stemOf(made)}-`;
-  const list = await readList(store);
+  // (a list that is there but can't be read, locked or on a failing disk, may name copies that are the
+  // only ones: nothing is written over it or deleted)
+  let kept: Uint8Array | null;
+  try { kept = await getChecked(store, `${FOLDER}/${LIST}`); } catch { return; }
+  const list = kept ? parseRestart(new TextDecoder().decode(kept)) : null;
   // (the attempt didn't get as far as writing its own list: only its own copies go, and any of them left half written)
   if (!list || list.made !== made) {
     for (const f of await store.list(FOLDER).catch(() => [])) if (!f.folder && (f.name.startsWith(mine) || f.name.startsWith(`.~saving.${mine}`))) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});

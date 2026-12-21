@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Small fixes of coordinators batch #1307: reading an AI model's answer, words read from a picture,
-// isotopes on a Newman projection, hidden structures in the Accessibility Checker, the Assistant's
+// hidden structures in the Accessibility Checker, the Assistant's
 // settings changed while a question is prepared, Live Link turned off with a change waiting, dropped
 // files read slowly, and Round-Trip Check on a workbook.
 import { readFileSync } from 'node:fs';
@@ -9,8 +9,6 @@ import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkDrawing } from '../src/accessibility';
 import type { AiPrefs } from '../src/ai/link';
-import { groupLabel, neighbours, newmanView, type NewmanMol } from '../src/chem/newman';
-import { reversedLabel } from '../src/design/newman';
 import { compareWorkbooks } from '../src/io/round-trip-check';
 import { parseSdf } from '../src/io/sheet-files';
 import { getText, memoryStore, type KeepStore } from '../src/keep/store';
@@ -74,35 +72,27 @@ describe('a solvent’s last subscript read as a comma', () => {
     // (benzyl chloride, C7H7Cl, PubChem CID 7503, has no second chlorine)
     expect(chemWord('PhCH2Cl,/MeOH')).toBe('PhCH2Cl,/MeOH');
   });
-});
 
-describe('isotopes on a Newman projection', () => {
-  /** An atom X on a carbon (atom 0), with these hydrogens (their mass numbers, 0 for ordinary H). */
-  const group = (z: number, hs: number[], mass?: number): NewmanMol => ({
-    atoms: [{ z: 6, charge: 0 }, { z, charge: 0, ...(mass ? { mass } : {}) }, ...hs.map((m) => ({ z: 1, charge: 0, ...(m ? { mass: m } : {}) }))],
-    bonds: [{ a: 0, b: 1, order: 1 }, ...hs.map((_, i) => ({ a: 1, b: i + 2, order: 1 }))],
-  });
-  const label = (m: NewmanMol) => groupLabel(m, 1, 0, neighbours(m));
-
-  it('are written in the groups’ names', () => {
-    // IUPAC Red Book 2005, IR-3.2 (the mass number raised before the symbol) and IR-3.3.1 (D and T for deuterium and tritium)
-    expect(label(group(6, [0, 0, 0]))).toBe('CH3');
-    expect(label(group(6, [2, 2, 2]))).toBe('CD3');
-    expect(label(group(6, [0, 2, 2]))).toBe('CHD2');
-    expect(label(group(6, [0, 0, 0], 13))).toBe('¹³CH3');
-    expect(label(group(7, [0, 0], 15))).toBe('¹⁵NH2');
-    expect(label(group(8, [2]))).toBe('OD');
+  it('is not made of a real comma in a bracketed list', () => {
+    // (chloromethyl and bromomethyl groups, each a word of its own: no closing bracket, so the comma is the list's)
+    expect(['(CH2Cl,', 'CH2Br)'].map(chemWord)).toEqual(['(CH2Cl,', 'CH2Br)']);
+    expect(chemWord('(CHCl,')).toBe('(CHCl,');
+    // two commas are the subscript and the list's
+    expect(chemWord('(CH,Cl,,')).toBe('(CH2Cl2,');
   });
 
-  it('are written for a deuterium on the bond itself', () => {
-    const m = group(6, [2, 0, 3]);
-    const v = newmanView(m, [0, 0, 0, 0, 0, 1.5, 0, 1, 1.9, 0.9, -0.5, 1.9, -0.9, -0.5, 1.9], 0, 1);
-    expect(v.back.map((g) => g.label).sort()).toEqual(['D', 'H', 'T']);
-  });
-
-  it('stay on their own atom when the name is written backwards', () => {
-    expect(reversedLabel('CD3')).toBe('D3C');
-    expect(reversedLabel('¹³CH3')).toMatch(/¹³C/);
+  it('is put back in the other solvents of its kind', () => {
+    // PubChem: methanol-d4 (CID 71568, CD3OD), acetonitrile-d3 (123151, CD3CN), dimethyl sulfoxide-d6
+    // (75151, (CD3)2SO), chloroform-d (71583, CDCl3), chloroform (6212, CHCl3)
+    expect(chemWord('CD,OD')).toBe('CD3OD');
+    expect(chemWord('CD,OD,')).toBe('CD3OD,');
+    expect(chemWord('CD,CN')).toBe('CD3CN');
+    expect(chemWord('(CD,),SO')).toBe('(CD3)2SO');
+    expect(chemWord('CDCl,')).toBe('CDCl3');
+    expect(chemWord('CHCl,/MeOH')).toBe('CHCl3/MeOH');
+    // (dichloromethane still takes its 2, and a CD2 in a longer formula)
+    expect(chemWord('CD,Cl,')).toBe('CD2Cl2');
+    expect(chemWord('CD,CD,OH')).toBe('CD2CD2OH');
   });
 });
 

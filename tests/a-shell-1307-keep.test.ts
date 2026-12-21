@@ -62,6 +62,12 @@ describe('Restore Version ▸ what the tab has now, kept first', () => {
     disk.bytes = bytes('a,b');     // (put back to an older version by another program)
     expect(await restore({}, false)).toEqual(['restored', 'saved', 'saved']);
   });
+
+  it('keeps the tab when no time and size could be read, as it was opened or now', async () => {
+    disk.stamp = null;
+    disk.bytes = bytes('a,b,c');
+    expect(await restore({ stamp: null } as Partial<Tab>, false)).toEqual(['restored', 'saved', 'saved']);
+  });
 });
 
 /** A real workspace with one new drawing. */
@@ -194,5 +200,20 @@ describe('an update that fails after setting a damaged restart list aside', () =
     const plain = memoryStore();
     await forgetRestart(plain, 4000);
     expect(await plain.get('restart/tabs.json')).toBeNull();
+  });
+
+  it('writes nothing over a list that is there but couldn’t be read', async () => {
+    const store = memoryStore();
+    await store.put('restart/tabs.json', bytes('{'));
+    await store.put('restart/told-0.cdxml', bytes('unsaved'));
+    await keepForRestart(workspace(), store, { liveView: () => null }, 3000).catch(() => {});
+    // (a copy set aside is there, and the list on disk is now one with tabs, held by another program)
+    const list = bytes(JSON.stringify({ kind: 'restart', made: 2000, tabs: [{ name: 'A', copy: 'told-0.cdxml' }], active: 0 }));
+    await store.put('restart/tabs.json', list);
+    const locked: KeepStore = { ...store, get: async (k) => (k === 'restart/tabs.json' ? null : store.get(k)), getChecked: async (k) => { if (k === 'restart/tabs.json') throw new Error('locked'); return store.get(k); } };
+    const before = [...store.files.keys()].sort();
+    await forgetRestart(locked, 3000);
+    expect(await store.get('restart/tabs.json')).toEqual(list);
+    expect([...store.files.keys()].sort()).toEqual(before);
   });
 });

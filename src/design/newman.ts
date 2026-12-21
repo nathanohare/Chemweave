@@ -10,7 +10,7 @@ import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
-import { tokenize } from '../chem/labels';
+import { massHead, tokenize, type Token } from '../chem/labels';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
@@ -104,13 +104,90 @@ const RAD = Math.PI / 180;
 /** Unit vector at `deg` clockwise from up, on the page (y down). */
 const dir = (deg: number): Vec => ({ x: Math.sin(deg * RAD), y: -Math.cos(deg * RAD) });
 
-/** The label written the other way round, for a group on the left (CH3 → H3C, CO2Me → MeO2C). */
-export function reversedLabel(label: string): string {
+const MASS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const isMass = (t: Token | undefined): boolean => t?.kind === 'other' && MASS.includes(t.text);
+const isBondSign = (t: Token): boolean => t.kind === 'other' && (t.text === '=' || t.text === '≡');
+/** Does a label say an isotope: D, T, a mass number raised before a symbol (¹³CH3), or the R* of a labeled group too long to write? */
+const saysIsotope = (toks: Token[]): boolean => toks.some((t, i) => (t.text === '*' && toks[i - 1]?.text === 'R') || (t.kind === 'el' && (t.text === 'D' || t.text === 'T')) || (isMass(t) && toks[i + 1]?.kind === 'el'));
+
+/**
+ * The pieces of a label with isotopes in it, last first: a mass number stays before its own atom, a
+ * bracketed group is turned round inside its brackets, and an R's * and a charge stay after theirs
+ * (¹³CH3 → H3¹³C, C(CD3)3 → (D3C)3C, CD=CH2 → H2C=DC). Null when it has other punctuation in it.
+ */
+function reversedTokens(toks: Token[]): string | null {
+  const out: string[] = [];
+  const count = (t: Token) => (t.count > 1 || t.explicit ? String(t.count) : '');
+  // (with a double or triple bond in it a charge written last stays on its atom: CD=NH2+ → H2N+=DC)
+  const last = toks[toks.length - 1];
+  const own = toks.some(isBondSign) ? last?.charge : '';
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.kind !== 'other') { out.push(t.text + count(t)); continue; }
+    if (isMass(t)) {
+      let j = i, digits = '';
+      while (isMass(toks[j])) digits += toks[j++].text;
+      if (toks[j]?.kind === 'el') { out.push(digits + toks[j].text + count(toks[j])); i = j; continue; }
+      // (the digits of a charge, N²+, stay with its atom)
+      if (!toks[j] || !sign(out, digits)) return null;
+      i = j - 1;
+    } else if (t.text === '(') {
+      let j = i + 1;
+      for (let depth = 1; j < toks.length; j++) { if (toks[j].kind !== 'other') continue; if (toks[j].text === '(') depth++; else if (toks[j].text === ')' && --depth === 0) break; }
+      const inner = j < toks.length ? reversedTokens(toks.slice(i + 1, j)) : null;
+      if (inner === null) return null;
+      out.push('(' + inner + ')' + count(toks[j]));
+      i = j;
+    } else if (isBondSign(t)) out.push(t.text);
+    else if (t.text === '*' && out.length) out[out.length - 1] += t.text;
+    else if (!sign(out, t.text)) return null;
+  }
+  if (own && !sign(out, own)) return null;
+  return out.reverse().join('');
+}
+
+/** Puts a charge with the last atom written (not one of its hydrogens): ND2+CH3 → H3CD2N+. False when there is none. */
+function sign(out: string[], charge: string): boolean {
+  let k = out.length - 1;
+  while (k > 0 && /^[HDT]\d*$/.test(out[k])) k--;
+  if (k < 0) return false;
+  out[k] += charge;
+  return true;
+}
+
+/** The label written the other way round, for a group on the left (CH3 → H3C, CO2Me → MeO2C). `isotopes`: it is one with isotopes in it, whatever its text says (its mass number kept apart). */
+export function reversedLabel(label: string, isotopes = false): string {
   const toks = tokenize(label);
-  if (toks.length < 2 || toks.some((t) => t.kind === 'other')) return label;
+  if (toks.length < 2) return label;
   // the charge stays at the end, after the whole group (CO2− → O2C−, not O2−C), as ChemDraw writes it
   const charge = toks[toks.length - 1].charge;
+  if (isotopes || saysIsotope(toks)) { const back = reversedTokens(toks); return back === null ? label : back + (toks.some(isBondSign) ? '' : charge); }
+  if (toks.some((t) => t.kind === 'other')) return label;
   return toks.map((t, i) => t.text + (t.count > 1 || t.explicit ? String(t.count) : '') + (i === toks.length - 1 ? '' : t.charge)).reverse().join('') + charge;
+}
+
+/**
+ * A group's label as a sawhorse's atom keeps it: the joining atom's element, its mass number (the
+ * atom's own, drawn raised before its symbol) and the rest as text. `left`: the group is left of its
+ * atom, where a label turns round by itself unless it has punctuation the label layout keeps as
+ * written (a double bond, a mass number inside it); such a label is written turned round here, so
+ * the bond meets the joining atom.
+ */
+export function sawhorseLabel(label: string, left: boolean): { el: string; label: string; isotope?: number } {
+  const lead = /^[⁰¹²³⁴⁵⁶⁷⁸⁹]*(?=[A-Z])/.exec(label)?.[0] ?? '';
+  const bare = label.slice(lead.length);
+  const el = /^[A-Z][a-z]?/.exec(bare)?.[0] ?? 'C';
+  const kept = /[^A-Za-z0-9()+−-]|\([^)]*\(|[+−].*[A-Za-z]/.test(bare);
+  const turned = (t: string) => (left && kept && saysIsotope(tokenize(label)) ? reversedLabel(t, true) : t);
+  const dt = el === 'D' ? 2 : el === 'T' ? 3 : 0;
+  if (dt && bare === el) return { el, label: bare, isotope: dt };
+  if (!lead) return { el, label: turned(label) };
+  const isotope = Number([...lead].map((c) => MASS.indexOf(c)).join(''));
+  if (bare === el) return { el, label: bare, isotope };
+  // (the atom's mass number is drawn only on a label the reader can see the atom in: else it stays in the text)
+  const text = turned(bare), head = massHead(text);
+  if (head && !head.dummy && !head.iso && head.z === elementNumber(el)) return { el, label: text, isotope };
+  return { el, label: turned(label) };
 }
 
 /** Angles the back groups are drawn at: turned by `offset` when they would sit on a front group. */
@@ -170,7 +247,7 @@ export function layoutNewman(d: Pick<NewmanData, 'front' | 'back' | 'turn' | 'lo
   // (a projection made for a chosen dihedral keeps its angles: its labels make room by the other ways)
   const fanMax = look.fixed ? 0 : eclipsed ? 26 : 26 - Math.abs(near);
   let scale = 1, offset = eclipsed ? look.offset : 0;
-  const sym = (t: string, last: boolean) => (last ? /[A-Z][a-z]?$/.exec(t)?.[0] ?? t.slice(-1) : /^[A-Z][a-z]?/.exec(t)?.[0] ?? t.slice(0, 1));
+  const sym = (t: string, last: boolean) => (last ? /[A-Z][a-z]?$/.exec(t)?.[0] ?? t.slice(-1) : /^[⁰¹²³⁴⁵⁶⁷⁸⁹]*[A-Z][a-z]?/.exec(t)?.[0] ?? t.slice(0, 1));
   const lay = (): NewmanPlace[] => jobs.map((j, i) => {
     const u = dir(j.angle + (j.back ? offset : 0));
     const from = j.back ? { x: c.x + u.x * R, y: c.y + u.y * R } : c;
@@ -455,21 +532,21 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       const p = page(seen[i]);
       const rl = look.ranks[rk[i]];
       const ring = g.ring !== undefined && ringBoth;
-      // (a mass number written before the symbol passed over: ¹⁵NH2 joins by its N)
-      const el = /^[⁰¹²³⁴⁵⁶⁷⁸⁹]*([A-Z][a-z]?)/.exec(g.label)?.[1] ?? 'C';
+      // (left as the label's layout reads the bond: its direction from the group back to its atom)
+      const { el, label, isotope } = sawhorseLabel(g.label, (page(own).x - p.x) / (Math.hypot(page(own).x - p.x, page(own).y - p.y) || 1) > 1e-3);
       // a label such as Ac (acetyl), Pr (propyl) or Ar (aryl) is a group on a carbon, not actinium, praseodymium or argon (review F063)
       const group = GROUP_LIKE.has(el) || el === 'Ar';
-      const plain = ring || (g.label === el && elementNumber(el) !== undefined && !group);
+      const plain = ring || (label === el && elementNumber(el) !== undefined && !group);
       // the label's bold (its face) and italic (each of its characters marked italic, as a label is
       // drawn in italics; review F437), as a Newman projection writes them
       const bold = rl.bold || tx?.bold, italic = !ring && (rl.italic || tx?.italic);
       // (an element written alone gets its symbol as a label, so its letters can be italic)
       const labelled = !plain || italic;
       const a = doc.addAtom(p.x, p.y, ring || group ? 6 : elementNumber(el) ?? 6, {
-        // (with the SMILES of a charged group its label can't hold, NH2+CH3: chargedGroupSmiles)
-        ...(labelled ? { label: g.label, ...(g.group ? { group: g.group } : {}) } : {}), ...(rl.color !== '#000000' && !ring ? { color: rl.color } : {}),
+        // (with the SMILES of a group its label can't hold, NH2+CH3 or C¹⁸OOH: groupSmiles)
+        ...(isotope && !ring ? { isotope } : {}), ...(labelled ? { label, ...(g.group ? { group: g.group } : {}) } : {}), ...(rl.color !== '#000000' && !ring ? { color: rl.color } : {}),
         ...(scale && Math.abs(scale - 1) > 0.01 ? { s: scale } : {}), ...(tx?.font ? { font: tx.font } : {}), ...(bold ? { face: 1 } : {}),
-        ...(italic ? { labelMarks: writeMark({ italic: true }).repeat(g.label.length) } : {}),
+        ...(italic ? { labelMarks: writeMark({ italic: true }).repeat(label.length) } : {}),
       });
       out.atoms!.push(a.id);
       const display = marks?.wedge === i ? 'wedge' : marks?.hash === i ? 'hashWedge' : 'solid';

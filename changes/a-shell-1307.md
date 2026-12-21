@@ -10,14 +10,14 @@ Fixed: Customize the Ribbon: the ▾ on a copy of a button in a group of your ow
 Fixed: Customize the Ribbon: the menus of Smart Scheme, Shape Fill, Section, Zotero, Check Figure for Journal and Check Accessibility open under the button's copy in a group of your own when it was the one pressed.
 Fixed: Spreadsheet: menus such as Insert Cells and Delete Cells open under a button's copy in a group of your own when the ribbon's own button is on a tab that isn't showing.
 Fixed: Customize the Ribbon: copies of the Align and Distribute buttons show the layout preview on hover, and right-clicking a copy offers to add its command to the Quick Access Toolbar.
-Fixed: Customize the Ribbon: the tip of a copied Align or Distribute button changes with the selection, as the button's own does.
+Fixed: Customize the Ribbon: the tip of a copied Align or Distribute button changes when another way to align or distribute is chosen in its menu, as the button's own does.
 Fixed: Canvas: Delete and Backspace pressed in a pop-up over the page, such as Shape Styles, Insert ▸ Shapes or a color palette, no longer delete what is selected in the drawing.
 Fixed: Canvas: Delete no longer reaches the drawing from a ribbon list opened with every button in it grayed out.
 Fixed: Slides: a click outside a window while a ribbon list, a Smart Scheme format pop-up or a diagram's settings is open closes only that, not the window too.
 Fixed: Slides: Esc closes the References box also while a tip is left showing in another window.
 Fixed: Import Structures: an AI model's answer that isn't quite JSON is read past a mention of "smiles" with no value and past a first try broken off, and its \/ and \u escapes are read.
-Fixed: Import Structures: CD2Cl2 read from a picture as "CD,Cl," gets both its subscripts back, as does CH2Cl2 in brackets or before a slash ("CH,Cl,/MeOH").
-Fixed: Canvas: a Newman or sawhorse projection writes D and T for deuterium and tritium, and CD3 or ¹³CH3 for a small labeled group, instead of H and CH3.
+Fixed: Import Structures: CD2Cl2 read from a picture as "CD,Cl," gets both its subscripts back, as does CH2Cl2 in closed brackets or before a slash ("CH,Cl,/MeOH"); CD3OD, CD3CN, (CD3)2SO, CDCl3 and CHCl3 read the same way get their 3.
+Fixed: Canvas: a Newman or sawhorse projection writes the isotopes in its groups (D, CDO, CO2D, N(CD3)2, ¹³CH3, C¹⁸OOH) instead of the plain group's name, or R* for a labeled group too long to write; a sawhorse keeps each one on its own atom, so its formula and mass are right.
 Fixed: Canvas: Check Accessibility no longer lists structures in a hidden figure, which Go To then selected unseen.
 Fixed: Assistant: turning on Local Only, or turning the Assistant off, while a question is being prepared stops the question, which goes back in the box.
 Fixed: Assistant: an assistant's change still waiting its turn in an SI project is not made once Live Link is turned off, the assistant is no longer allowed, or its request has waited too long.

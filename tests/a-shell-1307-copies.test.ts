@@ -51,13 +51,21 @@ describe('a copy of a ribbon button, in the app’s own code', () => {
   it('opens its options from its ▾, and runs its command from the rest of it', () => {
     const copy = copyOf('align-hcenter');
     const alignMenu = vi.fn(), distributeMenu = vi.fn();
-    run("for (const b of document.querySelectorAll<HTMLElement>(['distribute-h'", '/**\n * Show Reaction Roles', { alignMenu, distributeMenu });
+    const optionsMenu = run('function optionsMenu(', '/** The Align Center and Middle buttons', { alignMenu, distributeMenu }, 'optionsMenu');
+    run("for (const b of document.querySelectorAll<HTMLElement>(['distribute-h'", '/**\n * Show Reaction Roles', { optionsMenu });
     copy.querySelector<HTMLElement>('.cr-drop')!.click();
     expect(alignMenu).toHaveBeenCalledTimes(1);
     expect((alignMenu.mock.calls[0][0] as DOMRect).left).toBe(300);
     expect(ran).not.toHaveBeenCalled();
     copy.click();
     expect(ran).toHaveBeenCalledWith('align-hcenter');
+    // (another command whose button has a ▾ isn't given the Distribute menu: it runs)
+    ran.mockClear();
+    copyOf('arrange-row').querySelector<HTMLElement>('.cr-drop')!.click();
+    expect(distributeMenu).not.toHaveBeenCalled();
+    expect(ran).toHaveBeenCalledWith('arrange-row');
+    copyOf('distribute-v').querySelector<HTMLElement>('.cr-drop')!.click();
+    expect(distributeMenu).toHaveBeenCalledTimes(1);
   });
 
   for (const [cmd, next] of [['shape-fill-menu', 'section-menu'], ['section-menu', 'view-normal']]) it(`has the menu of ${cmd} open under it`, () => {

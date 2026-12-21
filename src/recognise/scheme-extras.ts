@@ -319,8 +319,15 @@ export function chemWord(w: string): string {
     // (a real comma may follow it: CH,Cl,, rt and Br,, Ph3P). CH2Cl, CD2Cl, CH3CHCl and a carbonate only as the
     // whole word (the first two in brackets or before a slash too: (CH2Cl2), CH2Cl2/MeOH): a formula read right that ends so keeps its comma (ClCH2CH2Cl, PhCH2Cl, Me2CO, (CD3)2CO,)
     const carbonate = /^(Li|Na|K|Rb|Cs|Ag|Tl|\(NH4\))2CO$/.test(before);
+    // (a solvent's opening bracket with no closing one: a list goes on after a real comma, (CH2Cl, CH2Br); two commas are the subscript and a real one)
+    const listed = /^\(/.test(before) && !after;
+    // a solvent's methyl groups, as whole words: CD3OD, CD3CN, (CD3)2SO, (CD3)2CO
+    const methyl = (/^\(?CD$/.test(before) && /^(?:OD|CN)(?![A-Za-z0-9])/.test(after)) || (/^\(C[HD]$/.test(before) && /^\)[,2]?[SC][O0](?![A-Za-z0-9])/.test(after));
+    // chloroform, whose formula CHCl alone is no molecule: CDCl3, CHCl3
+    const chloroform = /^\(?C[HD]Cl$/.test(before) && (!after ? !listed : /^[,)/]/.test(after));
     const last = (!after || after === ',' || (/^\(?C[HD]2Cl$/.test(before) && /^[)/]/.test(after))) && (carbonate || /(BH|AlH|^\(?C[HD]2Cl|^CH3CHCl|\((OMe|OEt)\)|^Br|^I)$/.test(before)) && /[A-Z]/.test(before);
-    if (c === ',' && (inner || last)) out += /\dCO$/.test(before) ? '3' : sub(before, after);
+    if (c === ',' && (methyl || chloroform)) out += '3';
+    else if (c === ',' && (inner || (last && !listed))) out += /\dCO$/.test(before) ? '3' : sub(before, after);
     else if (c === ';' && (inner || /(O|Ph)$/.test(before))) out += sub(before, after);
     else out += c;
   }

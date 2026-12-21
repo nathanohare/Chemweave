@@ -303,10 +303,22 @@ export function addFileNicknames(more: Record<string, string>): { added: string[
   return putNicknames(more, true);
 }
 
+/**
+ * A label written as a formula over a group with isotopes in it, as a sawhorse projection's groups are
+ * (OCD3, C6D5, CH2¹³CH3, and CO2CH3 on a ¹³C, its mass number kept on the atom): it is no name for the
+ * group. Taken as one, it would be drawn as one word, and CO2CH3 typed on another atom would be labeled.
+ */
+function isotopeFormulaName(name: string, smi: string): boolean {
+  if (!/\[\d+[A-Z]/.test(smi)) return false;
+  const rest = name.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹()=≡+−*]/g, '').replace(NAMED_GROUPS, '');
+  return (rest.match(/[A-Z][a-z]?\d*|^\d+/g) ?? []).join('') === rest && (rest.match(/[A-Z][a-z]?/g) ?? []).every((x) => elementNumber(x) !== undefined);
+}
+
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
   const added: string[] = [], kept: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || typeof smi !== 'string' || !smi) continue;
+    if (fromFile && isotopeFormulaName(name, smi)) continue;
     if (fromFile && name in NICKNAMES && !FROM_FILE.has(name)) {
       if (!sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
       continue;
@@ -686,6 +698,14 @@ export interface LabelSpec {
   isoAt?: number;
 }
 
+/**
+ * The atom a label joins by, for a mass number kept on the drawn atom: the label read without what a
+ * mass number doesn't depend on, the mass numbers and charges written inside it (CH2¹³CH3,
+ * CH2NH2+CH3) and an R's *.
+ */
+export const massHead = (label: string): MiniAtom | undefined =>
+  labelGraph(label.replace(/([A-Za-z0-9(=≡])[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Z])/g, '$1').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]*[+−](?=[A-Z(])/g, '').replace(/R\*$/, 'R'))?.atoms[0];
+
 /** Tokens to show for an atom: its custom label, or element + hydrogens. Null = no label (plain carbon). */
 export function labelSpec(z: number, label: string | null, charge: number, isotope: number, bondOrderSum: number, degree: number, showCharge = true, showCarbon = false): LabelSpec | null {
   const shown = showCharge ? charge : 0;
@@ -693,7 +713,7 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     // the atom's own mass number (a ¹³C typed CH2) is drawn when the atom that joins the label to
     // the structure is the atom's element and the label doesn't give a mass of its own, as the
     // molfile writer writes it on that atom (not on OMe on a carbon, which joins by its O)
-    const head = isotope > 0 ? labelGraph(label)?.atoms[0] : undefined;
+    const head = isotope > 0 ? massHead(label) : undefined;
     const own = !!head && !head.dummy && !head.iso && head.z === z;
     const tokens = tokenize(label);
     return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(tokens, z) } : {}) };

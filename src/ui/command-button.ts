@@ -62,16 +62,15 @@ export function setCommandTip(cmd: string, tip: string): void {
 
 /**
  * Pressing the ▾ on a button matching `within` opens the command's options (`open`, with the
- * button's place) and doesn't run the command. Listened for before the button hears the click, as
+ * button's place) and doesn't run the command, unless `open` says it has none (false). Listened for before the button hears the click, as
  * a copy runs its command from a listener on itself.
  */
-export function onDropArrow(within: string, open: (cmd: string, r: DOMRect) => void): void {
+export function onDropArrow(within: string, open: (cmd: string, r: DOMRect) => boolean): void {
   document.addEventListener('click', (e) => {
     const at = e.target instanceof Element && e.target.closest('.cr-drop') ? commandAt(e.target, within) : null;
-    if (!at) return;
+    if (!at || !open(at.cmd, at.button.getBoundingClientRect())) return;
     e.stopPropagation();
     e.preventDefault();
-    open(at.cmd, at.button.getBoundingClientRect());
   }, true);
 }
 

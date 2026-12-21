@@ -330,7 +330,7 @@ import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
 import type { Model3d } from './chem/model3d-build';
 import { withBondRotamers } from './chem/bond-rotamers';
-import { groupLabel, neighbours, newmanConformers, newmanView, norm360, poseMol, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
+import { groupLabel, groupName, neighbours, newmanConformers, newmanView, norm360, poseMol, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
@@ -990,7 +990,7 @@ const canvasRibbon = new CanvasRibbon({
   icon: (it) => ('cmd' in it ? commandIcon(it.cmd) ?? RIBBON_ONLY_ICONS[it.cmd] ?? ICONS[it.cmd] : ICONS[it.tool]),
   textGroups: (font, paragraph) => { canvasTextRows = { font, paragraph }; },
   pasteMenu: (r) => pasteOptions(r),
-  itemMenu: (cmd, r) => { if (cmd === 'distribute-h' || cmd === 'distribute-v') distributeMenu(r); else if (cmd === 'align-hcenter' || cmd === 'align-vcenter') alignMenu(r); },
+  itemMenu: (cmd, r) => { optionsMenu(cmd, r); },
 }, $('#sheet-ribbon'));
 refreshDistributeTips();
 refreshAlignTips();
@@ -1306,6 +1306,15 @@ function alignMenu(r: DOMRect): void {
   ]);
 }
 
+/** Opens the options of a command whose button has a ▾; false when it has none. */
+function optionsMenu(cmd: string, r: DOMRect): boolean {
+  switch (cmd) {
+    case 'align-hcenter': case 'align-vcenter': alignMenu(r); return true;
+    case 'distribute-h': case 'distribute-v': distributeMenu(r); return true;
+    default: return false;
+  }
+}
+
 /** The Align Center and Middle buttons' tooltips say what they line up. */
 function refreshAlignTips(): void {
   const by = focalPrefs.align === 'focal' ? 'focal points' : focalPrefs.align === 'box' ? 'box centers' : 'focal points when set, else box centers';
@@ -1331,9 +1340,7 @@ for (const b of document.querySelectorAll<HTMLElement>(['distribute-h', 'distrib
   b.insertAdjacentHTML('beforeend', '<span class="cr-drop" aria-hidden="true">▾</span>');
 }
 // (the Canvas ribbon opens its own buttons' menus, below a flyout's row too: canvas-ribbon.ts)
-onDropArrow('.ribbon:not(#canvas-ribbon) [data-cmd], .ribbon [data-own-cmd]', (cmd, r) => {
-  if (cmd === 'align-hcenter' || cmd === 'align-vcenter') alignMenu(r); else distributeMenu(r);
-});
+onDropArrow('.ribbon:not(#canvas-ribbon) [data-cmd], .ribbon [data-own-cmd]', optionsMenu);
 
 /**
  * Show Reaction Roles (Ctrl+Shift+8, as Word's Show/Hide ¶): every reaction step's starting
@@ -3203,7 +3210,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const nb = neighbours(m);
       // an end named by what is on it (its groups other than H): the OH, CH3 end
       const end = (a: number, other: number) => {
-        const gs = nb[a].filter((n) => n.atom !== other && m.atoms[n.atom].z !== 1).map((n) => drawn(n.atom) ?? groupLabel(m, n.atom, a, nb));
+        const gs = nb[a].filter((n) => n.atom !== other && m.atoms[n.atom].z !== 1).map((n) => groupName(m, n.atom, a, drawn(n.atom), nb).label);
         return gs.length ? `the ${gs.join(', ')} end` : `the ${groupLabel(m, a, other, nb)} end`;
       };
       const cap = (t: string) => t[0].toUpperCase() + t.slice(1);

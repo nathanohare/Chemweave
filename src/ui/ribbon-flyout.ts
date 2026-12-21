@@ -34,7 +34,7 @@ function show(menu: HTMLElement, by: HTMLElement): void {
   openMenu = menu;
   // (the list itself takes the focus when no button in it can, and from a click on a heading or a
   // grayed button in it: left on the ribbon button or the page, Delete would reach the drawing)
-  if (!menu.hasAttribute('tabindex')) { menu.tabIndex = -1; menu.style.outline = 'none'; }
+  if (!menu.hasAttribute('tabindex')) menu.tabIndex = -1;
   (menu.querySelector<HTMLElement>('button:not([disabled])') ?? menu).focus({ preventScroll: true });
 }
 

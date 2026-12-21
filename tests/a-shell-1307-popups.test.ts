@@ -110,6 +110,8 @@ describe('a ribbon list with no button that can be pressed', () => {
     expect(document.activeElement).toBe(menu);
     // (and a click on its heading keeps the focus in it: the list can take it)
     expect(menu.tabIndex).toBe(-1);
+    // (its ring isn't taken away by hand: app.css shows it for :focus-visible)
+    expect(menu.style.outline).toBe('');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(document.activeElement).toBe(btn);
   });

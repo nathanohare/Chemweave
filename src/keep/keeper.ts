@@ -967,7 +967,8 @@ export class Keeper {
       this.ws.flushTab?.(tab);
       // (nor is it so for a tab saved here in a kind that keeps only part of it, a workbook as .csv, or one whose
       // file is no longer as the tab opened or saved it: what the tab has is then in no version, so it is kept)
-      const inFile = !tab.dirty && kept.length > 0 && !(tab.savedAt && this.ws.partOnly?.(tab)) && sameStamp(await stampOf(tab.ref), tab.stamp);
+      // (no time and size on either side says nothing: such a file isn't known to be the tab's)
+      const inFile = !tab.dirty && !!tab.stamp && kept.length > 0 && !(tab.savedAt && this.ws.partOnly?.(tab)) && sameStamp(await stampOf(tab.ref), tab.stamp);
       let disk = inFile ? await readRef(tab.ref) : null;
       // (typing put in while the file was read: the tab no longer matches it, so it is kept below)
       if (disk) { this.ws.flushTab?.(tab); if (tab.dirty) disk = null; }

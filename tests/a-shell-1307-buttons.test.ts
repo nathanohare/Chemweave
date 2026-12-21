@@ -31,7 +31,7 @@ afterEach(() => { document.body.replaceChildren(); });
 describe('a ribbon button copied into a group of your own', () => {
   it('opens its options from its ▾ rather than running the command', () => {
     const { copy } = ribbon();
-    const open = vi.fn();
+    const open = vi.fn(() => true);
     onDropArrow('.ribbon:not(#canvas-ribbon) [data-cmd], .ribbon [data-own-cmd]', open);
     copy.querySelector<HTMLElement>('.cr-drop')!.click();
     expect(open).toHaveBeenCalledTimes(1);
