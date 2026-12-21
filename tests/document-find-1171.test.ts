@@ -1,9 +1,10 @@
 // Find in a document: raised and lowered letters, the dashes a charge or a hyphen is written with,
 // whole words beside astral letters, half-raised charges, and a paragraph of thousands of formula runs.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TextRun } from '../src/model';
-import { findAll, findIn } from '../src/document/find';
+import * as rt from '../src/richtext';
+import { findAll, findIn, replaceable } from '../src/document/find';
 import { findRows, type KbTable } from '../src/kb/tables';
 
 const find = (runs: TextRun[], q: string, opts = {}) => findIn(runs, runs.map((r) => r.text).join(''), q, opts);
@@ -14,6 +15,25 @@ describe('Find: raised and lowered letters', () => {
     expect(find([{ text: 'add ⁿBuLi, ⁱPrOH' }], 'iproh')).toEqual([[11, 16]]);
     expect(find([{ text: 'Cₙ and ᵗBu' }], 'Cn')).toEqual([[0, 2]]);
     expect(find([{ text: 'Cₙ and ᵗBu' }], 'TBu', { matchCase: true })).toEqual([]);
+  });
+  it('a capital finds them only while capitals don\'t count', () => {
+    const runs = [{ text: 'ⁿBuLi and ⁱPrOH, Cₙ' }];
+    expect(find(runs, 'NBuLi')).toEqual([[0, 5]]);
+    expect(find(runs, 'IPrOH')).toEqual([[10, 15]]);
+    expect(find(runs, 'CN')).toEqual([[17, 19]]);
+    expect(find(runs, 'NBuLi', { matchCase: true })).toEqual([]);
+    expect(find(runs, 'IPrOH', { matchCase: true })).toEqual([]);
+    expect(find(runs, 'nBuLi', { matchCase: true })).toEqual([[0, 5]]);
+  });
+  it('Replace All leaves the matches a plain letter found in a raised or lowered one', () => {
+    const left = (text: string, q: string) => replaceable(text, q, find([{ text }], q)).map(([a, b]) => text.slice(a, b));
+    expect(find([{ text: '98ᵃ a' }], 'a')).toEqual([[2, 3], [4, 5]]);
+    expect(replaceable('98ᵃ a', 'a', [[2, 3], [4, 5]])).toEqual([[4, 5]]);
+    expect(left('nBuLi ⁿBuLi', 'NBuLi')).toEqual(['nBuLi']);
+    expect(left('nBuLi ⁿBuLi', 'ⁿBuLi')).toEqual(['ⁿBuLi']);
+    expect(left('H₂O H2O', 'H2O')).toEqual(['H₂O', 'H2O']);
+    // (an astral letter before it: places are code units, the search's letters whole ones)
+    expect(replaceable('\u{1D6FF}ᵃ', '\u{1D6FF}a', [[0, 3]])).toEqual([]);
   });
   it('a raised letter finds a letter set in superscript, not one on the line or lowered', () => {
     const runs: TextRun[] = [{ text: 'n', sup: true }, { text: 'BuLi, nBuLi, ' }, { text: 'n', sub: true }, { text: 'BuLi, ⁿBuLi' }];
@@ -65,13 +85,18 @@ describe('Find: a charge only half raised', () => {
 });
 
 describe('Find: a paragraph of thousands of formula runs', () => {
-  it('is searched in one reading of the paragraph', () => {
-    const runs: TextRun[] = [];
-    for (let i = 0; i < 6000; i++) runs.push({ text: 'CO2', formula: true, bold: i % 2 === 0 });
-    const t0 = performance.now();
-    expect(find(runs, 'O₂').length).toBe(6000);
-    expect(find(runs, 'O²').length).toBe(0);
-    expect(performance.now() - t0).toBeLessThan(3000);
+  it('is searched in one reading of the paragraph, however many runs it has', () => {
+    const read = vi.spyOn(rt, 'formulaParts'), readRun = vi.spyOn(rt, 'formulaRunParts');
+    const readings = (n: number) => {
+      const runs: TextRun[] = Array.from({ length: n }, (_, i) => ({ text: 'CO2', formula: true, bold: i % 2 === 0 }));
+      read.mockClear();
+      readRun.mockClear();
+      expect(find(runs, 'O₂').length).toBe(n);
+      expect(find(runs, 'O²').length).toBe(0);
+      return read.mock.calls.length + readRun.mock.calls.length;
+    };
+    expect([readings(60), readings(1200)]).toEqual([2, 2]);
+    vi.restoreAllMocks();
   });
   it('formula style still reads across runs, and each paragraph on its own', () => {
     const runs: TextRun[] = [{ text: 'NO', formula: true }, { text: '3-\nCl', formula: true }, { text: '-', formula: true }];

@@ -8,7 +8,7 @@ import { cleanPara, fitParas, paraCount, paraRange, splitParagraphs } from '../t
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, styleOf, type DocObject, type DocText } from './document';
 import type { CellBlock } from './table-styles';
-import { hasTitlePg, linkedHf, sectionsOf } from './sections';
+import { linkedHf, sameHf, sectionsOf } from './sections';
 
 /** What separates the cells in the text: tabs, commas, semicolons, each paragraph its own cell, or another character. */
 export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string };
@@ -112,9 +112,9 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const out = [...paras.slice(0, first), tp, ...(atEnd ? [N] : []), ...paras.slice(last + 1)];
   // a section break inside the text taken in moves to the paragraph after the table, so the text
   // after it keeps that section's page setup, and its own headers and footers when it has none
-  // (not at the end of the document: with no text after it the section would be a page holding only
-  // the empty paragraph under the table)
-  const inside = atEnd ? [] : paras.slice(first + 1, last + 1).map((p) => p.section).filter((x) => !!x);
+  // (at the end of the document it goes on the empty paragraph under the table as a Continuous break: the
+  // section is kept, with no page of its own there unless its paper is another size)
+  const inside = paras.slice(first + 1, last + 1).map((p) => p.section).filter((x) => !!x);
   if (inside.length) {
     const at = first + 1;
     // (what those sections had from the breaks before them goes with it too: the page setup the
@@ -127,14 +127,21 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
     const next = out[at]?.section;
     if (!next) {
       const br = inside[inside.length - 1];
-      out[at] = { ...(out[at] ?? N), section: { ...br, page: was.page, ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg) } : {}) } };
+      out[at] = { ...(out[at] ?? N), section: { ...br, ...(atEnd ? { kind: 'continuous' as const } : {}), page: was.page, ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg) } : {}) } };
     } else out[at] = { ...out[at], section: { ...next, page: next.page ?? was.page, ...(!next.hf && ownHf ? { hf: linkedHf(ownHf, next.titlePg) } : {}) } };
-    // (sections linked on through it had the Different First Page of the header and footer that went into
-    // the table, not this section's own: said on each now)
-    if (ownHf && !next?.hf && out[at].section?.hf !== ownHf) {
-      for (let p = at + 1; p < out.length && !out[p]?.section?.hf; p++) {
-        const s = out[p]?.section;
-        if (s && s.titlePg === undefined) out[p] = { ...out[p], section: { ...s, titlePg: hasTitlePg(ownHf) } };
+    // (sections linked on through it showed the header and footer that went into the table: each shows
+    // what it did, still linked where its own Different First Page can say so, else with that header
+    // and footer as its own, which the ones after it link to)
+    if (ownHf && !next?.hf) {
+      let owner = out[at].section!.hf!;
+      for (const s of secs) {
+        if (s.first <= last + 1) continue;
+        if (!s.linked) break;
+        const p = s.first - last + first;
+        const { titlePg: own, ...br } = out[p].section!;
+        const says = [own, true, false], k = says.findIndex((x) => sameHf(linkedHf(owner, x), s.hf));
+        if (k < 0) { out[p] = { ...out[p], section: { ...br, hf: s.hf } }; owner = s.hf; }
+        else if (k > 0) out[p] = { ...out[p], section: { ...br, titlePg: says[k] } };
       }
     }
   }

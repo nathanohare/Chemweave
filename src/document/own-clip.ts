@@ -20,7 +20,9 @@ export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<
   /** Copied in a header or footer, a note or a text box (not the document's text or a table cell): pasted into a box of the same kind, its figures and fields come back with it. */
   box?: OwnBox;
   /** The text each field showed where it was copied (this window's copy only): a field the box it is pasted into can't hold goes in as that text. */
-  shown?: Record<number, string> }
+  shown?: Record<number, string>;
+  /** Its figures and fields in text the markup view left out when it was copied (a tracked deletion in No Markup): what a paste leaves out is not said of them. */
+  hidden?: number[] }
 
 /** The kinds of box typed into apart from the document's text: a header or footer, a note, a text box. */
 export type OwnBox = 'hf' | 'note' | 'textbox';
@@ -236,5 +238,5 @@ export function checkedOwn(v: unknown): OwnCopy | null {
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
-  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
+  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }

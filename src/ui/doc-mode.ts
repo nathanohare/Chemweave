@@ -58,7 +58,7 @@ import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './rul
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { countText, documentText, rangeText } from '../document/word-count';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -336,8 +336,8 @@ const BOX_TAKES: Record<OwnBox, (kind: string) => boolean> = {
 
 /** What a table cell takes none of in a paste (a table goes in as a table in the cell). */
 const NOT_IN_CELL = LISTS_AND_BOXES.filter((k) => k !== 'table');
-/** What a copy's text for other programs leaves out (of a note, all but its number). */
-const NOT_AS_TEXT = ['drawing', 'picture', 'math', ...NOT_IN_CELL];
+/** What a copy's text for other programs leaves out (of a note or a citation, all but its number). */
+const NOT_AS_TEXT = ['drawing', 'picture', 'math', 'cite', ...NOT_IN_CELL];
 /** What a paste left out, and what it was pasted into, for the message that says so. */
 const LEFT_OUT_NAMES: Partial<Record<DocObject['kind'], string>> = {
   drawing: 'structures', picture: 'pictures', textbox: 'text boxes', table: 'tables', note: 'notes', math: 'equations', cite: 'citations',
@@ -2365,7 +2365,8 @@ export class DocumentMode {
     // (copied in a header, note or text box: which, and the text its fields showed)
     const all = box ? copiedFieldTexts(f.t, sel.runs) : null;
     const shown = all ? Object.fromEntries(Object.keys(objects).flatMap((k) => (all.has(Number(k)) ? [[k, all.get(Number(k))!]] : []))) : undefined;
-    const where = box ? { box } : {};
+    const hidden = runs.flatMap((r) => (r.obj !== undefined && goneInView(r, f.review) ? [r.obj] : []));
+    const where = { ...(box ? { box } : {}), ...(hidden.length ? { hidden } : {}) };
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
     this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where });
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
@@ -2579,10 +2580,11 @@ export class DocumentMode {
       const h = plain ? '' : html || read?.html || '';
       const t = text0 || read?.text || '';
       const r = h ? htmlToRich(h) : null;
+      const before = box.ed.t;
       if (r) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? r.paras : undefined);
       else if (t) box.ed.pastePlain(t);
       // (this window's copy from the document's text: its fields and tables came as their text)
-      if (own && !plain && kind) { const made = own; this.sayLeftOut(made, kind, (id) => !NOT_AS_TEXT.includes(made.objects[id]?.kind)); }
+      if (own && !plain && kind && !this.pasteRefused(f, box.ed, before, !!(r ? rt.plainText(r.runs) : t))) { const made = own; this.sayLeftOut(made, kind, (id) => !NOT_AS_TEXT.includes(made.objects[id]?.kind)); }
       return;
     }
     // (Keep Text Only after a drawing copied here that the browser would not take: that drawing is what
@@ -2709,24 +2711,32 @@ export class DocumentMode {
     if (f.t === was) return;
     // (the box's text joins the paste's step of Undo)
     b.recorded = true;
+    const before = b.ed.t, bed = b.ed;
     b.ed.replace(b.ed.start, b.ed.end, rt.normalizeRuns(runs), own.paras.length > 1 ? own.paras : undefined, 'edit');
     // a header's typing goes on in the same step, as after Insert; a note's or text box's starts
     // again from here, so the paste is the document's step of Undo alone (not also one of the
     // box's own, whose Undo would leave the figures behind and make a step over the paste)
     if (!b.hf) this.boxAgain();
-    this.sayLeftOut(own, kind, (id) => { const to = ids.get(id); return (to !== undefined && placed.has(to)) || !!own.shown?.[id]; });
+    if (!this.pasteRefused(f, bed, before, runs.length > 0)) this.sayLeftOut(own, kind, (id) => { const to = ids.get(id); return (to !== undefined && placed.has(to)) || !!own.shown?.[id]; });
+  }
+
+  /** Did a protected document turn away a paste into the box typed into: its text is as it was `before` (`any`: there was something to put in; with nothing, only the protection tells). */
+  private pasteRefused(f: DocFile, ed: TextEditing, before: TextEditing['t'], any: boolean): boolean {
+    const p = f.t.protect;
+    return !!p && (ed.t === before || rt.plainText(ed.t.runs) === rt.plainText(before.runs)) && (any || p.edit !== 'trackedChanges');
   }
 
   /** Say what a paste of this window's own copy left out of the header, note, text box or table cell typed into (`kept`: what went in, itself or as its text). */
   private sayLeftOut(own: OwnCopy, kind: OwnBox | 'cell', kept: (id: number) => boolean): void {
     const out = new Set(own.runs.flatMap((r) => {
       const o = r.obj === undefined ? undefined : own.objects[r.obj];
-      return o && !kept(r.obj!) ? [LEFT_OUT_NAMES[o.kind] ?? 'fields'] : [];
+      return o && !own.hidden?.includes(r.obj!) && !kept(r.obj!) ? [LEFT_OUT_NAMES[o.kind] ?? 'fields'] : [];
     }));
     if (!out.size) return;
     const names = [...out].sort();
     const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-    this.host.flash(`Left out of the paste into ${BOX_NAMES[kind]}: ${list}.`, 6000);
+    const numbers = kind !== 'cell' && out.has('citations') ? ' The numbers of the citations went in as text.' : '';
+    this.host.flash(`Left out of the paste into ${BOX_NAMES[kind]}: ${list}.${numbers}`, 6000);
   }
 
   /** As cellAgain, for the note or text box typed into: its typing starts again from here. */
@@ -2773,10 +2783,11 @@ export class DocumentMode {
     f.ed.update({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, 'paste');
     if (b) {
       b.recorded = true;
+      const before = b.ed.t, bed = b.ed;
       b.ed.replace(b.ed.start, b.ed.end, runs, own.paras.length > 1 ? own.paras : undefined, 'edit');
       b.recorded = false;
       this.cellAgain();
-      this.sayLeftOut(own, 'cell', (id) => !NOT_IN_CELL.includes(own.objects[id]?.kind));
+      if (!this.pasteRefused(f, bed, before, runs.length > 0)) this.sayLeftOut(own, 'cell', (id) => !NOT_IN_CELL.includes(own.objects[id]?.kind));
       return;
     }
     const ed = f.ed;

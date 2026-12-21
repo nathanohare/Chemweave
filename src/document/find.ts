@@ -274,6 +274,16 @@ export function findIn(runs: TextRun[], text: string, query: string, opts: FindO
   return out;
 }
 
+/**
+ * The found places Replace All changes: not those where a plain letter of the search found a raised
+ * or lowered character (a search for "a" finds the footnote marker of 98ᵃ, which replacing every a
+ * must not take away).
+ */
+export function replaceable(text: string, query: string, hits: [number, number][]): [number, number][] {
+  const plain = [...query].map((c) => !letterPlace(c));
+  return hits.filter(([a, b]) => ![...text.slice(a, b)].some((c, i) => plain[i] && letterPlace(c) !== null));
+}
+
 /** Leave out places in text deleted while tracking changes (still there, struck through, but gone from what the text says). */
 export function withoutDeleted(runs: TextRun[], hits: [number, number][]): [number, number][] {
   const del: [number, number][] = [];

@@ -104,6 +104,13 @@ export function linkedHf(owner: HeaderFooter, titlePg?: boolean): HeaderFooter {
   return { ...owner, firstPage: true, first: owner.first ?? { header: ['', '', ''], footer: ['', '', ''] }, onFirst: false };
 }
 
+/** Do two headers and footers show the same (a setting left out and one that is off are the same)? */
+export function sameHf(a: HeaderFooter, b: HeaderFooter): boolean {
+  if (a === b) return true;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof HeaderFooter>;
+  return [...keys].every((k) => a[k] === b[k] || (!a[k] && !b[k]) || JSON.stringify(a[k]) === JSON.stringify(b[k]));
+}
+
 /** The section a paragraph is in. */
 export function sectionAt(secs: Section[], para: number): Section {
   let at = secs[0];
