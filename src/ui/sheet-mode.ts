@@ -1892,6 +1892,12 @@ export class SheetMode {
     const cell = s.cell(r, c);
     // (only the rows a property column works out: its header and the cells above it are ordinary cells)
     const calculated = !cell?.structure && !!s.defAt(r, c);
+    // (nor in a cell an array formula spilled into: a drawing there would block the array, #SPILL!)
+    const spill = cell?.input || cell?.structure ? null : s.spillAt(r, c);
+    if (spill && !spill.blocked) {
+      this.host.flash(`${cellName(r, c)} holds part of an array from ${cellName(spill.row, spill.col)}: change the formula there, or draw in another cell.`, 6000);
+      return;
+    }
     if (!cell?.structure && (cell?.input || calculated)) {
       this.host.flash(`${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}: press Delete first to draw a structure there.`, 6000);
       return;

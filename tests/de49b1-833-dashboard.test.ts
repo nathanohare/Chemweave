@@ -198,3 +198,79 @@ describe('a column chart tile changed to a scatter chart on the Chart tab', () =
     }
   });
 });
+
+// ---------------------------------------------------------------- outside review round
+
+describe('a Structure Gallery tile with one card over its limit', () => {
+  it('says "1 more structure", not "1 more structures"', () => {
+    const wb = workbook(11);
+    const tile: GalleryTile = { id: 4, kind: 'gallery', x: 0, y: 0, w: 12, h: 12, source: { table: 'T1' }, structure: 'Name', maxCards: 10 };
+    const el = show(wb, tile);
+    expect(el.querySelectorAll('.dash-card')).toHaveLength(10);
+    expect(el.textContent).toContain('1 more structure not shown');
+    expect(el.textContent).not.toContain('1 more structures');
+  });
+});
+
+describe('a headline number counting rows', () => {
+  it('names no column, on the dashboard and in the sheet saved for Excel, as it counts rows whatever the column', async () => {
+    const wb = workbook(6);
+    const k: KpiTile = { id: 7, kind: 'kpi', x: 0, y: 0, w: 3, h: 2, source: { table: 'T1' }, column: 'Score', agg: 'count' };
+    const el = show(wb, k as unknown as GalleryTile);
+    expect(el.textContent).toContain(AGGREGATE_NAMES.count);
+    expect(el.textContent).not.toContain(`${AGGREGATE_NAMES.count} of Score`);
+    const { dashboardStandIn } = await import('../src/io/xlsx-dashboard');
+    const stand = dashboardStandIn(wb, wb.sheets[1]).sheet;
+    const texts = [...stand.cells.keys()].map((key) => stand.cells.get(key)?.input ?? '');
+    expect(texts).toContain(AGGREGATE_NAMES.count);
+    expect(texts.join('|')).not.toContain(' of Score');
+    // (another statistic still names its column)
+    wb.sheets[1].dashboard = { ...newDashboard(), tiles: [{ ...k, agg: 'sum' }] };
+    const sums = dashboardStandIn(wb, wb.sheets[1]).sheet;
+    expect([...sums.cells.values()].map((c) => c.input)).toContain(`${AGGREGATE_NAMES.sum} of Score`);
+  });
+});
+
+describe('a bar chart tile with rows combined', () => {
+  it('puts the "Sum" title on its horizontal axis, the one with the values, and Same labels changes it there', async () => {
+    const wb = workbook(6);
+    const { dui, sheet, pick } = ui(wb, { ...newDashboard(), tiles: [] });
+    answers.list = [{ kind: 'bar', x: 'Group', group: 'sum', 'y:Score': 'true' }];
+    await dui.addTile('chart', 'bar');
+    const bar = sheet.dashboard!.tiles[0] as ChartTile;
+    expect(bar.chart.x.title).toBe('Sum Score');
+    expect(bar.chart.y.title).toBeUndefined();
+    pick(bar);
+    choose(dui.panel(), 'Same labels', 'max');
+    const now = sheet.dashboard!.tiles[0] as ChartTile;
+    expect(now.chart.x.title).toBe(`${AGGREGATE_NAMES.max} Score`);
+    expect(now.chart.y.title).toBeUndefined();
+    // made a column chart on the Chart tab, the title goes to the vertical axis, which now has the values
+    const target = (dui as unknown as { host: { charts: { target: { set: (c: ChartTile['chart'], l: string) => void } } } }).host.charts.target;
+    dui.bindChart(now.id);
+    target.set({ ...now.chart, kind: 'column' }, 'Chart Type');
+    const col = sheet.dashboard!.tiles[0] as ChartTile;
+    expect(col.chart.y.title).toBe(`${AGGREGATE_NAMES.max} Score`);
+    expect(col.chart.x.title).toBeUndefined();
+  });
+});
+
+describe('a chart tile over a block whose number column has a blank header', () => {
+  it('changes its "Sum Column2" axis title with Same labels, as the title was made by the program', async () => {
+    const wb = new Workbook(['Data', 'Dash']);
+    const s = wb.sheets[0];
+    wb.edit('fill', () => {
+      s.setInput(0, 0, 'Group');
+      for (let r = 1; r <= 6; r++) { s.setInput(r, 0, r % 2 ? 'odd' : 'even'); s.setInput(r, 1, String(r)); }
+    });
+    const { dui, sheet, pick } = ui(wb, { ...newDashboard(), tiles: [] });
+    (dui as unknown as { pickSource: () => Promise<unknown> }).pickSource = async () => ({ range: 'Data!A1:B7' });
+    answers.list = [{ kind: 'column', x: 'Group', group: 'sum', 'y:Column2': 'true' }];
+    await dui.addTile('chart', 'column');
+    const col = sheet.dashboard!.tiles[0] as ChartTile;
+    expect(col.chart.y.title).toBe(`${AGGREGATE_NAMES.sum} Column2`);
+    pick(col);
+    choose(dui.panel(), 'Same labels', 'max');
+    expect((sheet.dashboard!.tiles[0] as ChartTile).chart.y.title).toBe(`${AGGREGATE_NAMES.max} Column2`);
+  });
+});

@@ -76,9 +76,15 @@ export class RichInput {
   get value(): string { return this.text; }
 
   /** New text, keeping the looks of what stayed the same (the formula bar typed in). */
-  set value(v: string) {
+  set value(v: string) { this.setTypedValue(v); }
+
+  /**
+   * New text typed elsewhere (the formula bar), with the caret where it is once the change is made:
+   * the caret says which of two alike characters changed (deleting the first a of "aa" keeps the second's look).
+   */
+  setTypedValue(v: string, caret?: number): void {
     if (v === this.text) return;
-    this.looks = spliceLooks(this.text, v, this.looks);
+    this.looks = spliceLooks(this.text, v, this.looks, null, caret);
     this.text = v;
     this.typing = null;
     const end = Math.min(this.sel.end, v.length);

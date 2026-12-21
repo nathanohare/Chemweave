@@ -292,6 +292,9 @@ export function shownRows(res: Resolved, mask: Map<Sheet, Set<number>>): number[
 }
 
 /** A headline number: an aggregate of a column over the rows the slicers leave, or a formula. */
+/** A headline number's automatic name: its statistic and column ("Average of Score"); a count of rows names no column, as it counts the rows whatever the column. */
+export const kpiName = (t: KpiTile): string => `${AGGREGATE_NAMES[t.agg]}${t.column && t.agg !== 'count' ? ` of ${t.column}` : ''}`;
+
 export function kpiValue(wb: Workbook, t: KpiTile, mask: Map<Sheet, Set<number>>): Value {
   if (t.formula?.trim()) return wb.formulaAt(wb.sheet, t.formula, { row: 0, col: 0 }, 0, 0);
   const res = resolveSource(wb, t.source);

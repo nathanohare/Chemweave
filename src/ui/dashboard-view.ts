@@ -6,7 +6,7 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, GALLERY_CARDS, AGGREGATE_NAMES, sourceName, tileChartData,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, kpiName, distinctValues, columnOf, slicerText, GALLERY_CARDS, sourceName, tileChartData,
 } from '../sheet/dashboard';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
@@ -256,7 +256,7 @@ export class DashboardView {
   private kpiTile(t: KpiTile, head: HTMLElement, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
     const wb = this.host.wb!;
     const v = kpiValue(wb, t, mask);
-    if (!t.title) head.textContent = t.formula ? t.formula : `${AGGREGATE_NAMES[t.agg]}${t.column ? ` of ${t.column}` : ''}`;
+    if (!t.title) head.textContent = t.formula ? t.formula : kpiName(t);
     const big = document.createElement('div');
     big.className = 'dash-kpi';
     const text = v === null ? '–' : isError(v) ? formatValue(v).text : formatValue(v, t.numFmt ?? (typeof v === 'number' && !Number.isInteger(v) ? '0.0' : undefined)).text;
@@ -386,7 +386,7 @@ export class DashboardView {
       box.append(card);
     }
     body.append(box);
-    if (rows.length > max) this.missing(body, `${rows.length - max} more structures not shown (the tile's settings set how many).`);
+    if (rows.length > max) this.missing(body, `${rows.length - max} more ${rows.length - max === 1 ? 'structure' : 'structures'} not shown (the tile's settings set how many).`);
   }
 
   private textTile(t: TextTile, body: HTMLElement): void {

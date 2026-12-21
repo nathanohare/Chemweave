@@ -2863,7 +2863,7 @@ export class SheetView {
   setTyping(text: string, start = text.length, end = start): void {
     if (!this.editing) this.beginFromBar();
     this.pointRef = null;
-    this.input.value = text;
+    this.input.setTypedValue(text, end);
     this.input.setSelectionRange(start, end);
     this.fitInput();
   }

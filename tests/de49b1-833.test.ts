@@ -394,3 +394,51 @@ describe('a structure drawn after its sheet was deleted', () => {
     expect(gone.cell(0, 0)?.structure).toBeUndefined();
   });
 });
+
+// ---------------------------------------------------------------- outside review round
+
+describe('Draw Structure in a cell an array formula spilled into', () => {
+  beforeEach(() => { stubBrowser(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('is refused, in an ordinary column and above a property column\'s first row, as a drawing there would block the array', () => {
+    const r = rig();
+    const opened: string[] = [];
+    (r.priv.host as { editStructure: unknown }).editStructure = (_c: unknown, title: string) => { opened.push(title); };
+    const s = r.wb.sheet;
+    r.wb.edit('Set up', () => {
+      s.setInput(0, 0, '=SEQUENCE(3)');
+      s.setInput(0, 1, '=SEQUENCE(2)');
+      s.setColDef(1, { formula: '=LEN(A6)', firstRow: 5 });
+    });
+    expect(s.spillAt(1, 0)?.row).toBe(0);
+    expect(s.spillAt(1, 1)?.row).toBe(0);
+    r.priv.drawStructure(1, 0);
+    r.priv.drawStructure(1, 1);
+    expect(opened).toEqual([]);
+    expect(r.flashes.join(' ')).toMatch(/A2 holds part of an array from A1/);
+    expect(r.flashes.join(' ')).toMatch(/B2 holds part of an array from B1/);
+    // (a cell next to the array still takes one)
+    r.priv.drawStructure(4, 0);
+    expect(opened).toEqual(['Structure in A5']);
+  });
+});
+
+describe('deleting one of two alike characters in the formula bar', () => {
+  beforeEach(() => { stubBrowser(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('Backspace on the bold first a of "aa" leaves the plain second one plain, as in the cell', () => {
+    const r = rig();
+    const s = r.wb.sheet;
+    r.wb.edit('Type', () => s.typeInput(0, 0, 'aa', [{ text: 'a', bold: true }, { text: 'a' }]));
+    const v = r.priv.view;
+    v.selectCell(0, 0);
+    v.beginFromBar();
+    expect(v.input.charLooks.map((l: { bold?: boolean }) => !!l.bold)).toEqual([true, false]);
+    // the formula bar's text is now "a", its caret at the start
+    v.setTyping('a', 0, 0);
+    expect(v.input.value).toBe('a');
+    expect(v.input.charLooks.map((l: { bold?: boolean }) => !!l.bold)).toEqual([false]);
+  });
+});
