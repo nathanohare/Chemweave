@@ -1589,14 +1589,15 @@ export class SiProject {
       const companions = kind === 'figure' && stem !== main ? TEXT_FIGURE_VECTORS.map((x) => `${stem}.${x}`).filter((x) => x !== main && !others.has(x)) : [];
       const plain = parseMarkup(caption).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
       // (an older project's edited copy: its original goes too, with how it was edited, so Restore
-      // brings back both, unless another figure of the section shows that original)
+      // brings back both, unless another figure of the section shows that original; its vector copies, as
+      // the picture's own, stay when another figure shows one of them: outside review of #1295)
       const edit = kind === 'figure' ? pictureEditOf(fig) : null;
       const origPaths: string[] = [];
       if (edit && file !== edit.original) {
         const shared = Object.entries(figs).some(([k, v]) => k !== id && isObj(v) && (str(v.file) === edit.original || (isObj(v[EDIT_KEY]) && str((v[EDIT_KEY] as Json).original) === edit.original)));
         const om = join(s.folder, edit.original);
         const os = om.replace(/\.[^./]+$/, '');
-        if (!shared && nameOf(om) !== nameOf(main) && (await this.folder.exists(om))) origPaths.push(om, ...(os !== om ? TEXT_FIGURE_VECTORS.map((x) => `${os}.${x}`).filter((x) => x !== om) : []));
+        if (!shared && nameOf(om) !== nameOf(main) && (await this.folder.exists(om))) origPaths.push(om, ...(os !== om ? TEXT_FIGURE_VECTORS.map((x) => `${os}.${x}`).filter((x) => x !== om && !others.has(x)) : []));
       }
       const origHere: string[] = [];
       for (const x of origPaths) if (await this.folder.exists(x)) origHere.push(x);

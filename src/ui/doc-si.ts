@@ -4,6 +4,7 @@
 // check the manuscript against the SI. The SI itself (compiling it, its pages) comes from the app
 // (SiAccess); the document side is si/manuscript.ts.
 
+import { pathKey, samePath } from '../io/same-path';
 import type { DocFile } from '../document/doc-file';
 import type { DocObject, DocText, SiLink } from '../document/document';
 import type { TextRun } from '../model';
@@ -100,12 +101,13 @@ const allowedSi = new Set<string>();
 
 /** May the linked SI at this path be read without the person asking? */
 export function siReadAllowed(link: SiLink, si: SiAccess): boolean {
-  return allowedSi.has(link.path) || si.open().some((l) => l.path === link.path);
+  // (by the path as the file system reads it: C:\SI\a.chemsi and c:/si/a.chemsi are one project; outside review of #1295)
+  return allowedSi.has(pathKey(link.path)) || si.open().some((l) => samePath(l.path, link.path));
 }
 
 /** The person asked for the SI at this path to be read (or linked it): it is read from now on. */
 export function allowSiRead(path: string): void {
-  allowedSi.add(path);
+  allowedSi.add(pathKey(path));
 }
 
 export class DocSiUI {

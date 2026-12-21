@@ -299,8 +299,11 @@ export class SiRichBox {
         this.host.refused?.('There is no text to paste: the drawing copied last has none.');
         return;
       }
-      const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host)) : '';
-      if (clean && hasFormatting(clean)) { document.execCommand('insertHTML', false, clean); return; }
+      const left = { out: false };
+      const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host), left) : '';
+      // (with an inline structure left out, the text without it: the copied text/plain still has the structure's label or "?")
+      if (clean && (hasFormatting(clean) || left.out)) { document.execCommand('insertHTML', false, clean); return; }
+      if (left.out) return;
       // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, where the caret was, while the box still has the focus)
       if (!raw && !html && pasteLacksText(e.clipboardData)) {
         const sel = getSelection();

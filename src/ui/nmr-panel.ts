@@ -1106,6 +1106,8 @@ export class NmrPanel {
       solvent: { ids: NMR_SOLVENTS, label: solventLabel, get: () => this.solvent, set: (v) => this.setSolvent(v) },
       checkData: () => this.openCheck(this.winItem),
       qualityChanged: () => this.sectionsAgain(),
+      // (the Peak Report writes the frequency chosen: shown again at the new one, as Copy and the SI text use it)
+      mhzChanged: () => this.sectionsAgain(),
       ...this.host.openSettings ? { openSettings: () => this.host.openSettings!() } : {},
     });
     this.win.open(near);

@@ -516,8 +516,10 @@ describe('the changes asked for in review', () => {
   it('sets the HRMS species and formula, but not its report files; drops spaces around values', async () => {
     const o = await open();
     const b = byPrinted(o, '2b');
-    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { species: 'frag:CC', formula: 'C8H8FNO' } })).done).toBe('Set HRMS of 2b.');
-    expect(fileOf(o, b).values).toMatchObject({ hrms: { species: 'frag:CC', formula: 'C8H8FNO' } });
+    // (a piece's key can't be checked while the structure isn't read, as here with no chemistry engine: refused, with when to try again; outside review of #1295)
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { species: 'frag:CC', formula: 'C8H8FNO' } })).error).toMatch(/try again in a moment/);
+    expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { species: 'whole', formula: 'C8H8FNO' } })).done).toBe('Set HRMS of 2b.');
+    expect(fileOf(o, b).values).toMatchObject({ hrms: { species: 'whole', formula: 'C8H8FNO' } });
     expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'hrms', value: { reports: ['spectrum.pdf'] } })).error).toMatch(/report files, which can't be added through the live link/);
     expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: ' 57 ', mass_unit: ' mg' } })).done).toBe('Set Yield of 2b.');
     expect(fileOf(o, b).values).toMatchObject({ yield: { percent: '57', mass_unit: 'mg' } });

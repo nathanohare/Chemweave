@@ -14,6 +14,7 @@ import { newId } from './ids';
 import { compoundAnchor } from './flag-threads';
 import { parseAdduct, parseMFormulaAndCharge } from './chem';
 import { NMR_HEADING } from './blocks';
+import { plainMarkup } from './markup';
 import { allBoxes } from './scheme-edit';
 import { customShown, readCustomText } from './custom-text';
 import { parseNumber, type SiWarning } from './checks';
@@ -238,16 +239,28 @@ function partProblems(def: FieldDef, part: Part, text: string): string[] {
   return [];
 }
 
+/**
+ * What is inside each `start{…}` of a text that isn't escaped: an odd number of backslashes just before it escapes it.
+ * (a run of backslashes is taken whole, once: a pattern such as (\\*)@\{ tried again from every backslash of a long run,
+ * which takes time as the square of its length; outside review of #1295)
+ */
+function* unescaped(text: string, start: string): Generator<string> {
+  let runEnd = -1, runLen = 0;
+  for (const m of text.matchAll(new RegExp(`\\\\+|${start}\\{([^{}]*)\\}`, 'g'))) {
+    if (m[0].startsWith('\\')) { runEnd = m.index + m[0].length; runLen = m[0].length; continue; }
+    if (runEnd === m.index && runLen % 2 === 1) continue;
+    yield m[1];
+  }
+}
+
 /** The problems with the mentions (@{c-…}) and citations (@cite{r-…}) in a text: each must name something in the project. */
 export function linkProblems(ctx: LiveSiContext, where: string, text: string): string[] {
   const out: string[] = [];
   // No lookbehind: Safari 15.4 can't parse it (scripts/check-old-webkit.mjs).
   // (\@{…} is literal text, but \\@{…} is a backslash and then a mention, as parseMarkup reads it:
   // only an odd number of backslashes before it escapes it)
-  const escaped = (bs: string): boolean => bs.length % 2 === 1;
-  for (const m of text.matchAll(/(\\*)@\{([^{}]*)\}/g)) {
-    if (escaped(m[1])) continue;
-    const id = m[2].trim();
+  for (const inner of unescaped(text, '@')) {
+    const id = inner.trim();
     const kind = id.split('-')[0];
     const scheme = kind === 'k' && ctx.p.schemes.some((k) => k.id === id);
     // (a scheme page printed without its label isn't in the label table: a mention of it prints as "??")
@@ -257,9 +270,8 @@ export function linkProblems(ctx: LiveSiContext, where: string, text: string): s
       : ctx.objects ? ctx.objects.has(id) : true;
     if (!there) out.push(`${where}: the mention @{${id}} names nothing in this project (it would print as "??"). Mention a compound by its internal id, as app_read_si lists them.`);
   }
-  for (const m of text.matchAll(/(\\*)@cite\{([^{}]*)\}/g)) {
-    if (escaped(m[1])) continue;
-    for (const r of m[2].split(',').map((x) => x.trim()).filter(Boolean)) if (!ctx.p.reference(r)) out.push(`${where}: @cite{${r}} names no reference of this project (references.json).`);
+  for (const inner of unescaped(text, '@cite')) {
+    for (const r of inner.split(',').map((x) => x.trim()).filter(Boolean)) if (!ctx.p.reference(r)) out.push(`${where}: @cite{${r}} names no reference of this project (references.json).`);
   }
   return out;
 }
@@ -276,6 +288,11 @@ function hrmsExtraProblems(ctx: LiveSiContext, c: SiCompound, k: string, text: s
   }
   if (k !== 'species') return [];
   const keys = ctx.speciesKeys?.(c) ?? null;
+  // (a piece's key while the compound's structure is still being read can't be checked: one that isn't a piece of it
+  // would be kept, and the page would fall back to Automatic without a word; outside review of #1295)
+  if (keys === null && ctx.speciesKeys && text.startsWith('frag:')) {
+    return [`HRMS ▸ species: the structure of ${displayId(ctx.ids, c.id)} is still being read (or can't be read), so the piece "${text}" can't be checked: try again in a moment, or give "whole" or "" for Automatic.`];
+  }
   if (keys === null) {
     // (the structure not read yet: only the forms the page's choices have)
     return text === 'whole' || (text.startsWith('frag:') && text.length > 5) ? [] : [`HRMS ▸ species: "${text}" is not one of the choices of “M is”: give "whole" or a piece's "frag:…" key, as app_read_si gives it, or "" for Automatic.`];
@@ -293,7 +310,7 @@ const FIXED_PARTS: Record<string, Record<string, string>> = {
   hrms: {
     reports: 'HRMS ▸ reports lists the instrument\'s report files, which can\'t be added through the live link: ask the user to add them on the compound\'s page.',
     // (kept beside the boxes by the compound's page: app_read_si gives them, so they may come back as they are)
-    ion_label: 'HRMS ▸ ion_label is the Printed Ion Label typed on the compound\'s page, which can\'t be set through the live link: ask the user to change it there.',
+    ion_label: 'HRMS ▸ ion_label is the ion typed in “Printed as” on the compound\'s page, which can\'t be set through the live link: ask the user to change it there.',
     print_reports: 'HRMS ▸ print_reports is the compound\'s own choice whether its HRMS reports are printed, which can\'t be set through the live link: ask the user to change it on the compound\'s page.',
     found_from: 'HRMS ▸ found_from names the report file "found" was filled from, which can\'t be set through the live link.',
   },
@@ -634,7 +651,8 @@ export function nucleusOf(v: unknown): string {
  * such as 7Li); null when the text starts with no heading.
  */
 const headingInText = (text: string): { heading: string; nucleus: string } | null => {
-  const m = NMR_HEADING.exec(text.replace(/\^\{(\d+)\}/g, '$1'));
+  // (read as printing reads it, from the text the markup gives: "13C{1H\} NMR" as stored, with its escaped brace, too)
+  const m = NMR_HEADING.exec(plainMarkup(text));
   return m ? { heading: m[0].trim(), nucleus: nucleusOf(m[0]) } : null;
 };
 
@@ -693,19 +711,29 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
     const id = displayId(ctx.ids, it.c.id);
     const what = `The ${it.nucleus} report of ${id}`;
     const mine = l.reports.filter((r) => nucleusOf(r.nucleus) === it.nucleus || partText(r.nucleus) === it.nucleus);
-    if (mine.some((r) => partText(r.text).trim() === it.text)) { said.push(`${id}: the ${it.nucleus} report is there already.`); continue; }
-    const empty = mine.find((r) => !partText(r.text).trim() && !l!.touched.has(r));
+    // (a report of the same text: there already, unless an id names another one or a label is given for it that it
+    // hasn't, which is then set on it, as for one of other text; outside review of #1295)
+    // (one set earlier in this call, the same report given twice, is there already as before)
+    const sameText = mine.find((r) => partText(r.text).trim() === it.text);
+    const sameLabel = (r: Json): boolean => it.label === undefined || partText(r.label).trim() === it.label;
+    if (sameText && (!it.id || partText(sameText.id) === it.id) && (sameLabel(sameText) || l.touched.has(sameText))) { said.push(`${id}: the ${it.nucleus} report is there already.`); continue; }
+    const empties = mine.filter((r) => !partText(r.text).trim() && !l!.touched.has(r));
+    const empty = empties[0];
     const typedOnes = mine.filter((r) => !l!.touched.has(r) && r !== empty);
     const typedOne = typedOnes[0];
-    let into = empty ?? (replace ? typedOne : undefined);
+    let into = (it.id ? undefined : sameText) ?? empty ?? (replace ? typedOne : undefined);
     if (it.id) {
       // (the report named by its id, as app_read_si lists it)
       const named = l.reports.find((r) => partText(r.id) === it.id);
       if (!named || !mine.includes(named)) { conflicts.push(`${id} has no ${it.nucleus} report with the id "${it.id}". Its ${it.nucleus} reports: ${listed(mine.map((r) => `"${partText(r.id)}"`)) || 'none'}.`); continue; }
       if (l.touched.has(named)) { conflicts.push(`${id}: the ${it.nucleus} report "${it.id}" is set twice in this call (named twice, or filled by another report of the call): give each report once.`); continue; }
-      if (partText(named.text).trim() && !replace) { conflicts.push(keepTyped(what, partText(named.text).trim())); continue; }
+      if (partText(named.text).trim() && partText(named.text).trim() !== it.text && !replace) { conflicts.push(keepTyped(what, partText(named.text).trim())); continue; }
       into = named;
-    } else if (!empty && replace && typedOnes.length > 1) {
+    } else if (!sameText && empties.length > 1 && new Set(empties.map((r) => partText(r.label).trim())).size > 1) {
+      // (empty reports of the nucleus with labels of their own, "major isomer" and "minor isomer" say: which one to fill can't be told)
+      conflicts.push(`${id} has ${empties.length} empty ${it.nucleus} reports (${listed(empties.map((r) => `"${partText(r.id)}"${partText(r.label).trim() ? ` (${partText(r.label).trim()})` : ''}`))}), so which one to fill can't be told: give the "id" of the one to fill, as app_read_si lists it.`);
+      continue;
+    } else if (!empty && !sameText && replace && typedOnes.length > 1) {
       // (two reports of the nucleus, in two solvents say: which one is meant can't be told)
       conflicts.push(`${id} has ${typedOnes.length} ${it.nucleus} reports (${listed(typedOnes.map((r) => `"${partText(r.id)}"`))}), so which one to replace can't be told: give the "id" of the one to replace, as app_read_si lists it, or set the whole list with app_set_si_field.`);
       continue;
@@ -718,7 +746,7 @@ function placeNmr(ctx: LiveSiContext, items: NmrItem[], replace: boolean): Plann
       if (it.label !== undefined) into.label = it.label;
       l.touched.add(into);
       l.changed = true;
-      said.push(`${id}: ${!partText(was).trim() ? 'filled the empty' : 'replaced the'} ${it.nucleus} report.${flagReminder(it.c, 'nmr', it.text)}`);
+      said.push(partText(was).trim() === it.text ? `${id}: set the label of the ${it.nucleus} report.` : `${id}: ${!partText(was).trim() ? 'filled the empty' : 'replaced the'} ${it.nucleus} report.${flagReminder(it.c, 'nmr', it.text)}`);
       continue;
     }
     const entry: Json = { id: newId('r'), nucleus: it.nucleus, label: it.label ?? '', text: it.text };
