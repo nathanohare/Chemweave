@@ -6,7 +6,7 @@ import type { Measure, TextFrame } from '../text/layout';
 import { TextEditing, type ChangeKind } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
 import { cellMargins } from './table-styles';
-import { DocLayouter, boxTextTop, movedLayout, type DocLayout } from './doc-layout';
+import { DocLayouter, boxTextTop, movedLayout, showsPages, type DocLayout } from './doc-layout';
 import { reviewAuthor, revisionDate, type ReviewView } from './revisions';
 import { setPart } from '../table';
 import { FigurePictures } from './figures';
@@ -422,9 +422,13 @@ export class DocFile {
       return this.markupPrinter.layout(this.t);
     }
     if (!continuous(this.shown.kind)) return this.layout();
+    return this.printed(this.t);
+  }
+
+  /** Text laid out on the pages it prints on, while a view without pages shows. */
+  private printed(t: DocText): DocLayout {
     this.printer ??= { layouter: new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) }), memo: null };
     this.printer.layouter.review = this.layouter.review;
-    const t = this.t;
     if (this.printer.memo?.t !== t) {
       const lay = this.printer.layouter.layout(t);
       this.printer.memo = { t, lay };
@@ -446,6 +450,12 @@ export class DocFile {
     if (this.memo?.frame !== frame || this.memo.view !== v) {
       const t = frame as DocText;
       let lay: DocLayout;
+      // (a contents, an index or a page field shows the printed pages' numbers in the views without pages too)
+      const printed = () => {
+        if (!showsPages(t)) return {};
+        const pr = this.printed(t);
+        return { printed: { numbers: pr.paraTops.map((pt) => pr.pages[pt.page]?.number ?? ''), count: pr.pages.length } };
+      };
       if (!continuous(v.kind)) {
         lay = this.layouter.layout(t);
         paragraphPages.set(t, lay.paraTops.map((pt) => lay.pages[pt.page]?.number ?? ''));
@@ -457,8 +467,8 @@ export class DocFile {
           firstLine = new Set();
           fitParas(t.paras, paraCount(rt.plainText(t.runs))).forEach((ps, p) => { if (!outlineLevel(t, ps)) firstLine!.add(p); });
         }
-        lay = this.layouter.layout(screenText(t, v), { hidden, firstLine, notesAtEnd: true });
-      } else lay = this.layouter.layout(screenText(t, v), { notesAtEnd: true });
+        lay = this.layouter.layout(screenText(t, v), { hidden, firstLine, notesAtEnd: true, ...printed() });
+      } else lay = this.layouter.layout(screenText(t, v), { notesAtEnd: true, ...printed() });
       this.memo = { frame, view: v, lay };
     }
     return this.memo.lay;

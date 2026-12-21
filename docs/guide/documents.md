@@ -359,7 +359,7 @@ For legal writing (cases, statutes, rules and other authorities), as Word does i
 - **Insert Endnote** (Ctrl+Alt+D) does the same with a note after the end of the text.
 - Click a note to change it; double-click a number in the text to go to its note. Delete a note by deleting its number.
 - **Note Options…** chooses how footnotes and endnotes are numbered (1, 2, 3; i, ii, iii; a, b, c; *, †, ‡) and turns all footnotes into endnotes or back. Right-click a number to convert just that one.
-- A line and its footnote stay on the same page. In Draft, Web Layout and Outline the footnotes show after the text.
+- A line and its footnote stay on the same page. In columns, a footnote is at the foot of the column its number is in (one too tall for a column goes under all of them). In Draft, Web Layout and Outline the footnotes show after the text.
 - Word files keep them as Word's own footnotes and endnotes, both ways, with any citations in them (as Zotero, Mendeley and EndNote put citations in footnotes).
 
 ## Links and bookmarks
