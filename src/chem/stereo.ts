@@ -6,7 +6,7 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { v2000Counts, v2000Lines } from './engine-guard';
@@ -180,8 +180,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   return out;
 }
 
-/** The bonds of a drawing that are in a ring: all but its bridges (Tarjan's bridge finding). */
-export function ringBondIds(doc: Doc): Set<number> {
+/**
+ * The bonds of a drawing that are in a ring: all but its bridges (Tarjan's bridge finding). With `skip`, the bonds
+ * it says are not walked (none of them closes a ring, and none is in the set).
+ */
+export function ringBondIds(doc: Doc, skip?: (b: Bond) => boolean): Set<number> {
   const order = new Map<number, number>(), low = new Map<number, number>();
   const bridges = new Set<number>();
   let t = 0;
@@ -196,7 +199,7 @@ export function ringBondIds(doc: Doc): Set<number> {
         const bid = top.bonds[top.k++];
         if (bid === top.via) continue;
         const o = doc.bonds.get(bid);
-        if (!o) continue;
+        if (!o || skip?.(o)) continue;
         const w = o.a1 === top.atom ? o.a2 : o.a1;
         if (order.has(w)) { low.set(top.atom, Math.min(low.get(top.atom)!, order.get(w)!)); continue; }
         order.set(w, t); low.set(w, t); t++;
@@ -211,9 +214,22 @@ export function ringBondIds(doc: Doc): Set<number> {
     }
   }
   const out = new Set<number>();
-  for (const id of doc.bonds.keys()) if (!bridges.has(id)) out.add(id);
+  for (const [id, b] of doc.bonds) if (!bridges.has(id) && !skip?.(b)) out.add(id);
   return out;
 }
+
+/**
+ * A hydrogen or ionic bond: a contact between atoms, not a bond of the molecule's skeleton, so a "ring" it
+ * closes is no ring for a mirror image (mirrorRule). A partial bond is not one: a transition state's ring
+ * closed by partial bonds (a Zimmerman-Traxler or Cope chair) is drawn as a ring, its bold front edge kept.
+ */
+export const contactBond = (b: Bond): boolean => b.display === 'hydrogen' || b.display === 'ionic';
+
+/**
+ * A bond the chemistry engine gets no bond for: a contact (contactBond) or a partial bond. None closes a
+ * ring across a double bond or is one of its groups for E and Z (Clean Up's covalentIndexes).
+ */
+export const notCovalent = (b: Bond): boolean => contactBond(b) || b.order === PARTIAL;
 
 /** A display turned over: a wedge becomes a hashed wedge and back, a plain bold bond a plain hashed one and back, and a dashed one (read as away from the viewer) bold. */
 export function turnedDisplay(d: BondDisplay): BondDisplay {
@@ -249,7 +265,9 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     const at = stereoAnchor(doc, b);
     if (at === null) return b.display;
     if (isWedge(b.display)) return turnedDisplay(b.display);
-    rings ??= ringBondIds(doc);
+    // (a ring closed only by a hydrogen or ionic bond is no ring; one closed by a partial bond, as a
+    // transition state's chair, is: see contactBond)
+    rings ??= ringBondIds(doc, contactBond);
     if (!rings.has(b.id)) return turnedDisplay(b.display);
     return stereoSense(b) !== 'either' && isCentre(at) ? turnedDisplay(b.display) : b.display;
   };
@@ -260,9 +278,14 @@ export function turnedHDot(h: 'dot' | 'dash'): 'dot' | 'dash' {
   return h === 'dot' ? 'dash' : 'dot';
 }
 
-/** True when a structure could have a stereo label: a stereo bond, or a double bond with something on both ends. */
+/**
+ * True when a structure could have a stereo label: a stereo bond, a double bond with something on
+ * both ends, or an H-Dot or H-Dash (a ring-fusion hydrogen toward or away from the reader, which
+ * the molfile writer turns into a hashed or wedged bond).
+ */
 export function mayHaveStereo(doc: Doc, atoms: Iterable<number>): boolean {
   for (const id of atoms) {
+    if (doc.atoms.get(id)?.hDot) return true;
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
       if (b.a1 !== id) continue;

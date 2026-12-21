@@ -11,11 +11,10 @@ import { figureHeld } from '../editor/frames';
 import { atomCharge } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
-import { groupFormula } from './group-formula';
-import { givenPairs } from './given-pairs';
-import { ALKENE_LIGANDS, ligandBonding } from './ligand-bonding';
+import { groupFormula } from './label-tip';
+import { drawnComplex, givenPairs } from './given-pairs';
 import { atomLabelGraph, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
@@ -135,7 +134,7 @@ const HALIDES = new Set(['F', 'Cl', 'Br', 'I']);
 const CATION_ENTRIES = ['NH4', 'NBu4', 'Bu4N', 'NEt4', 'Et4N', 'NMe4', 'Me4N', 'PPh4', 'Ph4P', 'HNEt3', 'Et3NH', 'pyH', 'PyH', 'BMIM', 'EMIM', 'PPN'];
 
 /** The most of one ion a salt written as one formula is read with. */
-const MAX_SALT_COUNT = 24;
+export const MAX_SALT_COUNT = 24;
 
 /** A salt written as one formula: a cation (with a count) and an anion from the list (NaBF4, K2CO3, Ca(OTf)2, NBu4PF6). */
 function readSalt(body: string): Species | null {
@@ -228,6 +227,8 @@ function writtenH(body: string, freeL = false): number | null {
  * least two parts or a count, and no atom with too many bonds.
  */
 function readFormula(body: string, written: number): Species | null {
+  const original = body;
+  if (!NICKNAMES[body]) body = metalFormula(body);
   if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(body)) return null;
   // (a count of 0, or one written starting with 0, is no count: Na0Cl0 is not sodium chloride)
   if (/[A-Za-z)\]]0/.test(body)) return null;
@@ -274,50 +275,7 @@ function readFormula(body: string, written: number): Species | null {
   }
   const h = writtenH(body, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
-  return { body, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
-}
-
-/** Elements whose atom gives a metal a lone pair (groups 15 to 17), as given-pairs.ts counts them. */
-const LONE_PAIR_Z = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
-
-/**
- * A metal formula as drawn (Species.drawn): each neutral ligand's lone pairs given to its metal kept
- * as coordination bonds, from the atoms its drawing bonds to a metal (givenPairs with files, as a
- * label's file has them: one N of pyrazine, both P and the N of a PNP pincer). A π ligand's bond
- * (cod, nbd, dba: a bond from one atom would misstate it; only carbon monoxide's C is a lone-pair
- * donor) is left out, so it is drawn free beside the metal, as before. Undefined, so the formula is
- * drawn as its salt and free ligands, when nothing is left bonded or a ligand holds a metal of its
- * own written apart (dppf's iron, which would be left as a lone ion).
- */
-function drawnComplex(g: MiniGraph, body: string, ext = 0, at = 0): MiniGraph | undefined {
-  const d = givenPairs(g, body, { files: true, ext, at });
-  if (!d) return undefined;
-  const metal = (i: number) => isMetal(d.atoms[i].z) && !d.atoms[i].dummy;
-  // each ligand's atoms: joined without passing a metal
-  const part = d.atoms.map((_, i) => i);
-  const find = (i: number): number => (part[i] === i ? i : (part[i] = find(part[i])));
-  for (const b of d.bonds) if (b.order !== 9 && !metal(b.a) && !metal(b.b)) part[find(b.a)] = find(b.b);
-  const names = new Map<string, string>();
-  for (const t of tokenize(body)) if (t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]) names.set(groupFormula(parseSmiles(NICKNAMES[t.text]), 0), t.text);
-  const sideOn = new Set<number>();
-  for (const b of d.bonds) {
-    if (b.order !== 9 || sideOn.has(find(b.a))) continue;
-    const atoms = d.atoms.map((_, i) => i).filter((i) => !metal(i) && find(i) === find(b.a));
-    const at = new Map(atoms.map((x, k) => [x, k]));
-    const name = names.get(groupFormula({ atoms: atoms.map((x) => d.atoms[x]), bonds: d.bonds.filter((e) => e.order !== 9 && at.has(e.a) && at.has(e.b)).map((e) => ({ ...e, a: at.get(e.a)!, b: at.get(e.b)! })) }, 0));
-    if (name && (ALKENE_LIGANDS.has(name) || ligandBonding(name)?.pi)) sideOn.add(find(b.a));
-  }
-  // (and any other bond from a carbon that isn't carbon monoxide's)
-  d.bonds = d.bonds.filter((b) => b.order !== 9 || (!sideOn.has(find(b.a)) && (LONE_PAIR_Z.has(d.atoms[b.a].z) || (d.atoms[b.a].z === 6 && d.atoms[b.a].charge === -1))));
-  if (!d.bonds.some((b) => b.order === 9)) return undefined;
-  const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
-  if (d.atoms.some((_, i) => metal(i) && !bonded.has(i)) && d.atoms.filter((_, i) => metal(i)).length > 1) return undefined;
-  return d;
-}
-
-/** The same coordination bonds for a label, its preview and a structure drawn from text. */
-export function complexForDrawing(g: MiniGraph, body: string, ext = 0, at = 0): MiniGraph {
-  return drawnComplex(g, body, ext, at) ?? givenPairs(g, body, { ext, at }) ?? g;
+  return { body: original, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
 }
 
 /** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2). */
@@ -669,7 +627,13 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
 }
 
 /** The species' atoms placed around a point, for counting with the rest of a drawing. */
-export interface PlacedSpecies { graph: MiniGraph; drawn?: MiniGraph; x: number; y: number; /** The text read, as written (no charge). */ text?: string }
+export interface PlacedSpecies {
+  graph: MiniGraph; x: number; y: number;
+  /** The text read, as written (no charge). */
+  text?: string;
+  /** Its atoms and bonds as Expand Label draws it (Species.drawn, else its graph), for a file: a metal formula's neutral ligands joined to it. */
+  drawn?: MiniGraph;
+}
 
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
@@ -693,7 +657,7 @@ export function placeSpecies(doc: Doc, caps: Iterable<Caption>, m: Measure = pla
     const sp = reagents ? reagentSpecies(doc, c, m) : captionSpecies(doc, c, m);
     if (!sp) continue;
     const b = m.captionBox(c);
-    out.push({ graph: sp.graph, ...(sp.drawn ? { drawn: sp.drawn } : {}), x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, text: sp.body });
+    out.push({ graph: sp.graph, x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, text: sp.body, drawn: sp.drawn ?? sp.graph });
   }
   return out;
 }
@@ -735,6 +699,18 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
     if (charge(f)) out.push(f);
   }
   return out;
+}
+
+/**
+ * The structure an atom is in, with the drawn counterions grouped with it (groupedIonFragments), as
+ * one set in atom-id order: whichever atom of a grouped salt is picked, the set is the same, so what
+ * is built from it in this order (a molfile, the NMR panel's key for a pasted report) does not
+ * change with the pick.
+ */
+export function saltFragment(doc: Doc, atomId: number): Set<number> {
+  const f = doc.fragmentOf(atomId);
+  for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
+  return new Set([...f].sort((x, y) => x - y));
 }
 
 /**

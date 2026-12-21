@@ -3,15 +3,14 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, outsideValence, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, statedH } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
-import { repeatGroups, type RepeatGroup } from './polymer';
 import { makePin, pointShape, repinned, shapeAxis } from './pins';
 
 /** A variable part of a generic structure, and what it can be. */
@@ -198,11 +197,11 @@ function elementAtom(t: string): { z: number; isotope: number } | null {
 /**
  * The structure with these choices made, as a Doc of its own with the same atom and bond ids as
  * the source (so a caller can tell which atoms came from where). An R group typed H at the end of
- * a plain bond is left out (its place goes back to an implicit hydrogen); one on a wedge, a hash
- * or inside a chain becomes a drawn H, so the stereo and the structure stay. An empty choice
+ * a plain bond can be left out when its neighbor gains an implicit hydrogen. On a metal, a
+ * wedge, a hash or inside a chain the H stays drawn. An empty choice
  * leaves the site as drawn.
  */
-export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick, groups: readonly RepeatGroup[] = repeatGroups(src)): Doc {
+export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
   const ids = new Set([...atomIds].filter((id) => src.atoms.has(id)));
   const tmp = new Doc();
   tmp.style = src.style;
@@ -425,8 +424,20 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
           if (!tmp.atoms.has(id)) continue;
           if (t !== 'H') { relabel(id, t); continue; }
           const bonds = [...(tmp.adj.get(id) ?? [])].map((bid) => tmp.bonds.get(bid)!);
-          // left out only at the end of a plain bond; otherwise a drawn H keeps the stereo and the chain
-          if (bonds.length <= 1 && bonds.every((bb) => bb.display === 'solid' && bb.order === 1)) {
+          const b = bonds[0];
+          const neighbor = b && tmp.atoms.get(b.a1 === id ? b.a2 : b.a1);
+          // A variable attachment with no substituent disappears. At an ordinary atom the
+          // bond can disappear only if its removal returns exactly one implicit hydrogen: never on
+          // a metal or tin (statedH: their hydrogens are written, not worked out), nor on an atom
+          // bonded to a metal, whose freed valence the metal bond can take instead (Pd–PHMe2 would
+          // become the phosphido Pd–PMe2; Doc.valenceSum)
+          const implicit = (a: Atom): boolean => {
+            if (a.multi || a.label || !hasImplicitH(a.z) || statedH(a.z) || isMetal(a.z)) return false;
+            if ([...(tmp.adj.get(a.id) ?? [])].some((bid) => { const bb = tmp.bonds.get(bid)!; return isMetalAtom(tmp.atoms.get(bb.a1 === a.id ? bb.a2 : bb.a1)); })) return false;
+            const used = tmp.valenceSum(a.id);
+            return implicitHydrogens(a.z, used - 1, a.charge) === implicitHydrogens(a.z, used, a.charge) + 1;
+          };
+          if (bonds.length === 1 && b.display === 'solid' && b.order === 1 && neighbor && (neighbor.variable || implicit(neighbor))) {
             const pt = [...(tmp.centresOf.get(id) ?? [])];
             tmp.removeAtom(id);
             for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);
@@ -439,14 +450,6 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     });
     // a variable attachment whose group was left out (R = H) has nothing to place
     for (const [id, a] of [...tmp.atoms]) if (a.multi && a.variable && !tmp.degree(id)) tmp.removeAtom(id);
-    // Recompute membership from the variant's atoms when comparing it with the other choices.
-    const brackets = new Set(groups.filter((g) => g.inner.some((id) => ids.has(id))).flatMap((g) => [g.label, g.other]));
-    for (const s of brackets) {
-      const { id: _id, ...shape } = structuredClone(s);
-      tmp.addShape(shape);
-    }
-    const flag = structureFlag(src, ids);
-    if (flag?.symbol && tmp.atoms.size) addChiralFlag(tmp, tmp.atoms.keys(), flag.symbol as ChiralFlag);
   });
   return tmp;
 }
@@ -495,9 +498,6 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
   const flag = structureFlag(doc, src);
   // what is stuck to the source, taken before the copies add their own
   const stuck = [...doc.shapes.values()].filter((s) => s !== flag && !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
-  for (const g of repeatGroups(doc)) if (g.inner.some((id) => src.has(id))) {
-    for (const s of [g.label, g.other]) if (!stuck.includes(s)) stuck.push(s);
-  }
   const maps = variants.map(() => new Map<number, number>());
   const made = variants.map((v, k) => copyVariant(doc, v, 0, 0, maps[k]));
   const m = measure();

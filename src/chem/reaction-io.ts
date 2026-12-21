@@ -10,10 +10,17 @@ export interface ReactionParts<T> {
 
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
-  const t = text.trim().replace(/\s+\|.*\|$/, '');
-  if (!t || /\s/.test(t)) return false;
-  // A dative bond's arrow is part of its molecule.
-  const parts = t.replace(/->|<-/g, '-').split('>');
+  // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
+  // ending in \|$, which is tried again from each space before a bar, " | | | …")
+  let t = text.trim();
+  const sp = t.search(/\s/);
+  if (sp >= 0) {
+    const extras = t.slice(sp).trimStart();
+    if (!(extras.length >= 2 && extras.startsWith('|') && extras.endsWith('|') && !/[\n\r\u2028\u2029]/.test(extras))) return false;
+    t = t.slice(0, sp);
+  }
+  if (!t) return false;
+  const parts = t.split('>');
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
 }
 
@@ -118,10 +125,7 @@ export function cxLeftOutNote(text: string): string {
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
   const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
-  const t = m ? m[1] : text.trim();
-  const partsAt = [0];
-  for (let i = 0; i < t.length; i++) if (t[i] === '>' && t[i - 1] !== '-') partsAt.push(i + 1);
-  const [r, a, p] = partsAt.map((start, i) => t.slice(start, (partsAt[i + 1] ?? t.length + 1) - 1));
+  const [r, a, p] = (m ? m[1] : text.trim()).split('>');
   const each = (s: string | undefined) => (s ?? '').split('.').filter(Boolean);
   const parts = { reactants: each(r), agents: each(a), products: each(p) };
   if (!m) return parts;

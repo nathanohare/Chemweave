@@ -5,10 +5,11 @@
 
 import { sdTitle } from '../io/sd-text';
 import { Doc, type Atom, type Contents } from '../model';
-import { addChiralFlag, flagOwners, isChiralFlag, type ChiralFlag } from '../chem/chiral-flag';
+import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
+import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
@@ -17,11 +18,12 @@ import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
-import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
+import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem, unitMissText, type UnitMiss } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
 import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
+import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
@@ -249,7 +251,7 @@ export function sdRecords(text: string): { name: string; molblock: string; field
     const end = molblockEnd(body);
     if (end < 0) { out.push({ name: body.split('\n')[0].trim(), molblock: '', fields: '' }); continue; }
     const molblock = body.slice(0, end) + '\n';
-    out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').replace(/\s+$/, '') });
+    out.push({ name: molblock.split('\n')[0].trim(), molblock, fields: body.slice(end).replace(/^[^\n]*\n?/, '').trimEnd() });
   }
   return out;
 }
@@ -397,6 +399,10 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     const t = text();
     const fmt = chemFormatOf(file, t);
     if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
+    // (a CML or Marvin file nested deeper than the limit is refused saying why, as an Office file is;
+    // the readers refuse it too, but only as a structure they could not read. The command puts the
+    // file's name before the message: it is not named again in it)
+    if ((fmt === 'cml' || fmt === 'mrv') && nestedDeeperThan(t, partNestingLimit())) throw partTooDeep('This file', 'objects');
     const f = fmt === 'mol' ? await flatten3D(t) : null;
     const placeless = { atoms: 0 };
     const d = sceneDoc(fmt, f ? f.molblock : t, placeless);
@@ -567,7 +573,7 @@ function carried(drawn: Doc, n: NonNullable<Drawing['numbered']>): Doc | null {
       const want = drawnOwners.get(minOf(frag))?.symbol as ChiralFlag | undefined;
       const first = to.get(id)!, mine = out.fragmentOf(first), key = minOf(mine), old = outOwners.get(key);
       if (old?.symbol === want) continue;
-      if (old) { out.removeShape(old.id); outOwners.delete(key); }
+      if (removeStructureFlags(out, mine) > 0) outOwners.delete(key);
       const added = want ? addChiralFlag(out, mine, want) : null;
       if (added !== null) { const flag = out.shapes.get(added)!; outOwners.set(key, flag); if (!pinned(flag)) loose = true; }
       if (loose) outOwners = flagOwners(out);
@@ -676,27 +682,15 @@ export interface WriteOptions {
 /** The formats that hold structures (and some arrows and text) only. */
 const CHEMISTRY_ONLY = new Set<OutFormat>(['mol', 'sdf', 'rxn', 'mrv', 'cml', 'ket', 'smi']);
 
-/**
- * A note for a MOL, SD, RXN, MRV, CML or KET file of drawings with a numbered repeat group (×3):
- * these writers keep neither the brackets nor the number, so the file holds one unit, not the
- * molecule `info` describes (drawing the groups out in these files is chemweavecoordinators #688).
- */
-function numberedNote(docs: Doc[], format: OutFormat): string[] {
-  if (format === 'smi' || !CHEMISTRY_ONLY.has(format)) return [];
-  // (a group with no atoms inside, as the CDXML writer leaves it out, is no unit)
-  const n = docs.reduce((k, doc) => k + repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.length).length, 0);
-  return n ? [`${n} numbered repeat group${n === 1 ? '' : 's'} written as one unit, without ${n === 1 ? 'its' : 'their'} brackets and number: a ${format} file from here doesn't draw ${n === 1 ? 'it' : 'them'} out; save as cdxml or cdx to keep ${n === 1 ? 'it' : 'them'}`] : [];
-}
-
 /** One drawing in a format. Throws with why when the drawing has nothing that format can hold. */
 export async function writeDrawing(d: Drawing, format: OutFormat, png: PngOptions = {}, o: WriteOptions = {}): Promise<Written> {
   // (a figure object, such as a TLC plate, has no place in a chemistry file: said, as Save As says it)
   const figs = CHEMISTRY_ONLY.has(format) ? figuresIn(d.doc) : '';
   const out = figs ? withoutFigureAtoms(d) : d;
   const w = await writeDrawingAs(out, format, png, o);
-  // (of the drawings the file holds: an SD file of several structures holds each one's own record)
-  const held = format === 'sdf' && out.each ? out.each.map((e) => e.doc) : [out.doc];
-  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : []), ...numberedNote(held, format)];
+  // (a numbered repeat group is drawn out in these files, or kept with its brackets in a molfile;
+  // one the writer couldn't draw out is in its own notes)
+  const notes = [...w.notes, ...(figs ? [`figure objects left out (${figs}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [])];
   return notes.length !== w.notes.length ? { ...w, notes } : w;
 }
 
@@ -719,9 +713,20 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const v3000 = !!o.v3000;
   const chem = (w: { text: string; unknown: string[]; notes?: string[] }): Written => ({ data: w.text, notes: [...unknownNote(w.unknown), ...(w.notes ?? [])] });
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
+  // (pictures with picture corrections, which the command line can't work in, having no browser to
+  // draw them with: one whose settings hide part of it is left out, as picture-fx.ts fxSrcToShare
+  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections)
+  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
+  const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
+  const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
+  const fxNotes = (): string[] => [
+    ...(fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []),
+    ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),
+  ];
   const picture = () => {
     const p = recordPicture(doc, 4, undefined, cliMeasure);
-    if (!p) throw new Error(`${d.name}: the drawing is empty.`);
+    if (!p) throw new Error(fxHidden ? `${d.name}: ${fxNotes()[0]}.` : `${d.name}: the drawing is empty.`);
     return p;
   };
   /** A note for pictures in the drawing that a format here can't hold. */
@@ -750,13 +755,13 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
       // svg.ts cropPicturesForSvg says; the command line can't read a picture's pixels to cut it down, so it is left out)
       const p = picture();
       const cut = await cropPicturesForSvg(p.items, async () => null);
-      return { data: itemsToSvg(cut.items, p.box), notes: cut.missed ? [`${cut.missed} cropped picture${cut.missed === 1 ? ' was' : 's were'} left out of the SVG file, which would keep the cropped-away part: export it from the app, or as png (the command line's pdf shows pictures as gray boxes)`] : [] };
+      return { data: itemsToSvg(cut.items, p.box), notes: [...fxNotes(), ...(cut.missed ? [`${cut.missed} cropped picture${cut.missed === 1 ? ' was' : 's were'} left out of the SVG file, which would keep the cropped-away part: export it from the app, or as png (the command line's pdf shows pictures as gray boxes)`] : [])] };
     }
     case 'png': {
       const want = png.dpi ?? 300;
       const r = await picturePng(picture(), png);
       // (a dpi with decimals is made to the nearest whole one: that is not "too big")
-      return { data: r.png, notes: [...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
+      return { data: r.png, notes: [...fxNotes(), ...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }
     case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
     case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }
@@ -777,7 +782,6 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
     });
     const w = format === 'smi' ? await smilesLines(records) : await sdFile(records, !!o.v3000);
     const note = figs.size ? [`figure objects left out (${[...figs].map(([k, c]) => `${c} ${k}`).join(', ')}): a ${format} file holds structures only; save as cdxml, cdx, pptx or docx to keep them`] : [];
-    note.push(...numberedNote(records.map((r) => r.doc), format));
     // (nothing to write is said, not written as an empty file)
     if (w.data === '') throw new Error([...w.notes, ...note].join('; ') || 'no structure to write.');
     return { ...w, notes: [...w.notes, ...note] };
@@ -801,6 +805,14 @@ export interface StructureInfo {
   inchi: string | null;
   inchiKey: string | null;
   atoms: number;
+  /**
+   * Its number as set_stereo's "structure" and describe_objects count the drawing's structures
+   * (each connected set of atoms, from 1). A salt listed as one entry, its counterions grouped with
+   * it (Format ▸ Group), has the number of the structure that starts it; `includes` gives the others'.
+   */
+  structure: number;
+  /** The numbers of the other structures counted in this entry (grouped counterions, a record's other parts). */
+  includes?: number[];
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
@@ -819,25 +831,13 @@ const round = (x: number, places: number) => Number(x.toFixed(places));
  * Drawn counterions grouped (Format ▸ Group) with a charged structure counted with it as one salt, as
  * the Analysis panel counts them (groupedIonFragments): two Na⁺ grouped with one SO₄²⁻ are one sodium sulfate.
  */
-function mergeGroupedIons(doc: Doc, sets: Set<number>[], factRows?: Map<number, number>): Set<number>[] {
+function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
   const seen = new Set<number>();
   const out: Set<number>[] = [];
   for (const ids of sets) {
     if ([...ids].some((id) => seen.has(id))) continue;
     const f = new Set(ids);
-    const parts = [ids];
-    for (const g of groupedIonFragments(doc, f)) {
-      if ([...g].some((id) => seen.has(id))) continue;
-      parts.push(g);
-      for (const x of g) f.add(x);
-    }
-    if (factRows) {
-      // The largest fragment identifies a salt. Prefer the cation when sizes tie.
-      const charge = (p: Set<number>) => [...p].reduce((q, id) => q + ionCharge(doc.atoms.get(id)!), 0);
-      const owner = parts.reduce((best, p) =>
-        p.size > best.size || (p.size === best.size && charge(p) > charge(best)) ? p : best);
-      for (const id of owner) factRows.set(id, out.length);
-    }
+    for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
     for (const x of f) seen.add(x);
     out.push(f);
   }
@@ -845,17 +845,45 @@ function mergeGroupedIons(doc: Doc, sets: Set<number>[], factRows?: Map<number, 
 }
 
 /**
+ * For each structure set (structureSets, as describe_objects and Compare Drawings list them), the
+ * index of its entry in `structures(doc)`, or -1 for a counterion grouped into a salt listed with
+ * another structure (the salt's facts are given once, on the structure that starts it). Pairing
+ * the two lists by position instead would give a structure after a grouped salt the facts of the
+ * next one.
+ */
+export function factIndexOfSets(doc: Doc, sets: Set<number>[] = structureSets(doc)): number[] {
+  const merged = mergeGroupedIons(doc, sets);
+  const of = new Map<number, number>();
+  merged.forEach((m, k) => { for (const id of m) of.set(id, k); });
+  const given = new Set<number>();
+  return sets.map((ids) => {
+    const first = ids.values().next().value;
+    const k = first === undefined ? undefined : of.get(first);
+    if (k === undefined || given.has(k)) return -1;
+    given.add(k);
+    return k;
+  });
+}
+
+/**
  * The structures of a drawing, as the app's Analysis panel would describe them: each connected
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
-export async function structures(d: Drawing | Doc, factRows?: Map<number, number>): Promise<StructureInfo[]> {
+export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
-  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, structureSets(doc), factRows);
+  // (a grouped salt is one entry here but several structures there: each entry says their numbers)
+  const numbered = structureSets(doc);
+  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, numbered);
+  const numberOf = new Map<number, number>();
+  numbered.forEach((f, k) => { for (const id of f) numberOf.set(id, k + 1); });
+  const numbersIn = (ids: Set<number>): Pick<StructureInfo, 'structure' | 'includes'> => {
+    const nums = [...new Set([...ids].map((id) => numberOf.get(id)).filter((n): n is number => n !== undefined))].sort((a, b) => a - b);
+    return { structure: nums[0] ?? 0, ...(nums.length > 1 ? { includes: nums.slice(1) } : {}) };
+  };
   const out: StructureInfo[] = [];
   const groups = repeatGroups(doc);
-  const owners = flagOwners(doc);
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {
@@ -880,20 +908,14 @@ export async function structures(d: Drawing | Doc, factRows?: Map<number, number
     const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
-    // The groups left here are handled by the unit arithmetic below.
-    const raw = smilesMolfile(x?.doc ?? doc, x?.ids ?? ids, species, [], owners);
+    const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const at = new Map(raw.map.map((id, k) => [id, k]));
     const moved = new Map<number, [number, number]>();
     for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
     const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
-    const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
-    if (groups.some((g) => g.count === null && g.inner.some((id) => ids.has(id)))) {
-      out.push({ ...base, smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null,
-        note: 'A polymer with an unspecified repeat count has no whole-molecule formula or mass.' });
-      continue;
-    }
+    const base = { atoms: ids.size, ...numbersIn(ids), unreadLabels: ex.unknownLabels };
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given
@@ -922,9 +944,12 @@ export async function structures(d: Drawing | Doc, factRows?: Map<number, number
       // (with what holds each hapto complex together, from the drawing the molfile was written from:
       // the drawn-out one, so a metal copied by a unit is joined to its own rings)
       const joins = haptoJoins(x ? x.doc : doc, raw);
-      const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results);
-      if (!units || units.some((u) => !u)) {
-        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
+      const misses: (UnitMiss | null)[] = [];
+      const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results, undefined, misses);
+      // (saying why a unit wasn't weighed, in the Analysis panel's words: `left` holds numbered groups only)
+      const lostAt = units ? units.findIndex((u) => !u) : 0;
+      if (!units || lostAt >= 0) {
+        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: unitMissText(misses[lostAt] ?? 'engine', true) });
         continue;
       }
       const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;

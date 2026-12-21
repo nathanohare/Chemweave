@@ -284,7 +284,7 @@ describe('Cut and Paste near the edge of the sheet (#372)', () => {
 
 describe('Saving a document as RTF or OpenDocument (#369)', () => {
   it('says the structures are kept only as pictures', () => {
-    expect(documentSaveNote('Report.rtf')).toMatch(/any structures are kept as pictures/);
-    expect(documentSaveNote('Report.odt')).toMatch(/any structures are kept as pictures/);
+    expect(documentSaveNote('Report.rtf', false)).toMatch(/any structures are kept as pictures/);
+    expect(documentSaveNote('Report.odt', false)).toMatch(/any structures are kept as pictures/);
   });
 });

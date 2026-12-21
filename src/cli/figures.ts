@@ -23,7 +23,7 @@ import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
-import { putEnergy, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
+import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
 import { putNewman, structureKey, newmanCentres, isEclipsed, NEWMAN_LOOK, type NewmanData } from '../design/newman';
 import { newmanView, sameAtomOrder, norm360, norm180, torsion as dihedralOf, type NewmanGroup, type NewmanMol } from '../chem/newman';
@@ -31,8 +31,8 @@ import { fitProfile, extrema } from '../chem/torsion-profile';
 import { readCif } from '../chem/cif';
 import { CrystalError } from '../chem/crystal';
 import { crystalFromBlock } from '../ui/crystal-dialog';
-import { addChiralFlag, structureFlag, type ChiralFlag } from '../chem/chiral-flag';
-import { drawnOutMolfile, toMolfile } from '../chem/molfile';
+import { addChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
+import { toMolfile } from '../chem/molfile';
 import { addMolfile, readMolfile } from '../io/chem-formats';
 import { shapeMathSize, shapeMathPicture } from '../deck/equation';
 import type { ChartKind } from '../sheet/chart';
@@ -288,7 +288,9 @@ function energyOf(p: Args, L: number): EnergyData {
     const q = obj(x) ? x : {};
     const pts = list(q.levels ?? q.points ?? q.species, `paths[${i}].levels`).map((s, j) => {
       if (!obj(s)) throw new Error(`Each level is {"label": ..., "energy": number or null}.`);
-      const g = s.energy === null || s.energy === undefined || s.energy === '' ? (s.g ?? null) : s.energy;
+      const given = s.energy === null || s.energy === undefined || s.energy === '' ? (s.g ?? null) : s.energy;
+      // (a level marked as having no value, "-" or "n/a" as a table has it, is left out as the window leaves it out)
+      const g = typeof given === 'string' && noValueMark(given) ? null : given;
       return { label: text(s.label), g: g === null ? null : num(g, `paths[${i}].levels[${j}].energy`) };
     });
     if (!pts.length) throw new Error('A pathway needs at least one level.');
@@ -415,10 +417,10 @@ function ringBond(doc: Doc, a: number, b: number): boolean {
   return false;
 }
 
-/** How many atoms other than hydrogen a molfile has, including a small V3000 stereo group. */
+/** How many atoms other than hydrogen a molfile has (its atom block; a V3000 molfile is far past the limit here). */
 function heavyAtoms(molblock: string): number {
   const lines = molblock.split(/\r?\n/);
-  if (/V3000/.test(lines[3] ?? '')) return readMolfile(molblock)?.atoms.filter((a) => a.sym !== 'H').length ?? Infinity;
+  if (/V3000/.test(lines[3] ?? '')) return Infinity;
   const n = Number(lines[3]?.slice(0, 3));
   let k = 0;
   for (let i = 0; i < n; i++) if ((lines[4 + i]?.slice(31, 34).trim() ?? '') !== 'H') k++;
@@ -431,10 +433,7 @@ function heavyAtoms(molblock: string): number {
  * time limit; and the molfile and its atom map it was made from.
  */
 async function modelOf(doc: Doc, ids: number[], front: number, back: number) {
-  const ex = drawnOutMolfile(doc, ids);
-  if (ex.repeatProblem) throw new Error(ex.repeatProblem);
-  const axis = doc.bondBetween(front, back);
-  if (axis && ex.movedBonds?.has(axis.id)) throw new Error('Select a bond that does not cross a repeat bracket.');
+  const ex = toMolfile(doc, ids, '');
   if (ex.generic.length) throw new Error('A structure with R groups or labels that can\'t be read has no 3-D shape. Give it as SMILES with atoms only.');
   const heavy = heavyAtoms(ex.molblock);
   if (heavy > MODEL3D_MAX_HEAVY) throw new Error(`This structure has ${Number.isFinite(heavy) ? heavy : 'too many'} atoms other than hydrogen; 3-D models are made here for up to ${MODEL3D_MAX_HEAVY}, since a bigger one takes minutes. Draw the part round the bond (cut the rest down to methyl groups), or use the Chemweave app.`);
@@ -818,8 +817,7 @@ export async function setStereo(doc: Doc, o: { structure?: unknown; flag?: unkno
   doc.edit(flagName !== undefined && !groups.length ? 'Chiral Flag' : 'Stereo Group', () => {
     for (const c of changes) doc.updateAtom(c.id, { enhStereo: c.e });
     if (flagName !== undefined) {
-      const near = structureFlag(doc, ids);
-      if (near) doc.removeShape(near.id);
+      removeStructureFlags(doc, ids);
       if (flagNow) flagId = addChiralFlag(doc, ids, flagNow as ChiralFlag, width);
     }
   });

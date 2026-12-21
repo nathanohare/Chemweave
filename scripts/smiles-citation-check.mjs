@@ -133,6 +133,72 @@ export function chemistryValue(line, above = []) {
   return null;
 }
 
+/** Where the code that works out chemistry values lives: a test's expected value made by calling it is the code checking itself. */
+const CHEM_SOURCE = /^(?:\.\.\/)+src\/(?:chem\/|kb\/|si\/(?:chem|ms-|nmr)|text\/chemtext|sheet\/isotopes)/;
+
+/** The names a test file imports from the chemistry code (CHEM_SOURCE); a namespace import `* as c` adds "c.*". */
+export function chemImports(text) {
+  const out = new Set();
+  const re = /^import\s+(type\s+)?(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\{([^}]*)\}|\*\s*as\s+([A-Za-z_$][\w$]*))?\s*from\s*['"]([^'"]+)['"]/gm;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m[1] || !CHEM_SOURCE.test(m[5])) continue;
+    if (m[2]) out.add(m[2]);
+    if (m[4]) out.add(`${m[4]}.*`);
+    for (const part of (m[3] ?? '').split(',')) { const name = part.trim().replace(/^type\s+/, '').split(/\s+as\s+/).pop(); if (name && !/^type\s/.test(part.trim())) out.add(name); }
+  }
+  return out;
+}
+
+const STRINGS = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\$]|\\.)*`/g;
+const isChem = (name, names) => names.has(name) || (name.includes('.') && names.has(`${name.split('.')[0]}.*`));
+
+/**
+ * The chemistry function `text` starts by calling on inputs that are all written out (literals, an
+ * object of literals, and calls of the chemistry code on such inputs), past a wrapper that only
+ * reshapes the value ([…], +, Math.round(…), Number(…)); or null.
+ */
+export function writtenOutCall(text, names) {
+  const t = text.replace(/^\s*(?:await\s+)?(?:\[\s*|[+-]\s*|(?:Math\.\w+|Number|String|BigInt)\s*\(\s*)*/, '');
+  const call = /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(/.exec(t);
+  if (!call || !isChem(call[1], names)) return null;
+  // (the call's inputs, up to its closing parenthesis)
+  let depth = 0, end = -1;
+  const start = call[0].length - 1;
+  for (let k = start; k < t.length; k++) { const ch = t[k]; if (ch === '(') depth++; else if (ch === ')' && --depth === 0) { end = k; break; } }
+  const args = t.slice(start + 1, end < 0 ? undefined : end).replace(STRINGS, "''");
+  const bare = args.replace(/\b(?:true|false|null|undefined)\b/g, '')
+    .replace(/[A-Za-z_$][\w$]*\s*:(?!:)/g, '') // (an option's name: { charge: 1 })
+    .replace(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?(?=\s*\()/g, (n) => (isChem(n, names) ? '' : n));
+  return /[A-Za-z_$]/.test(bare.replace(/''/g, '')) ? null : call[1];
+}
+
+/**
+ * Whether a line's expected value is made by the chemistry code itself from a fixed input:
+ * expect(x).toBe(exactMass('C6H6')) or const expected = writeSmiles(parse('CCO')). Comparing two
+ * spellings the code reads alike (expect(f('P 2_1/c')).toBe(f('P 21/c'))) is a test that it treats
+ * them the same, and comparing results for inputs that aren't written out (mass(turned), mass(drawn))
+ * a test that it doesn't change; neither is counted.
+ */
+export function selfReference(line, names) {
+  if (!names.size) return null;
+  const { code: raw } = split(line);
+  // (found with the strings blanked, the same length, so text inside a string isn't read as code)
+  const code = raw.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, (q) => q[0] + ' '.repeat(q.length - 2) + q[0]);
+  let value = null;
+  const matcher = /\)\s*(?:\.\s*(?:not|resolves|rejects)\s*)*\.\s*to(?:Be|Equal|StrictEqual|BeCloseTo|Contain|Match)\s*\(/.exec(code);
+  const open = /\bexpect\s*\(/.exec(code);
+  if (matcher && open) {
+    if (writtenOutCall(raw.slice(open.index + open[0].length, matcher.index + 1), names)) return null;
+    value = raw.slice(matcher.index + matcher[0].length);
+  }
+  const decl = /\b(?:const|let)\s+(?:expected|want|wants|expect\w*)\s*(?::[^=]+)?=\s*(.*)$/.exec(code);
+  if (!value && decl) value = raw.slice(decl.index + decl[0].length - decl[1].length);
+  if (!value) return null;
+  const name = writtenOutCall(value, names);
+  return name ? `an expected value made by ${name}() itself` : null;
+}
+
 /** Whether line `i` (0-based) of `lines` has a source on it or within the eight lines above. */
 export function cited(lines, i) {
   for (let k = i; k >= Math.max(0, i - 8); k--) if (CITES.test(split(lines[k]).comment)) return true;
@@ -142,10 +208,11 @@ export function cited(lines, i) {
 /** The problems in one file's new text, for the line numbers (1-based) the branch added. */
 export function problems(path, text, added) {
   const lines = text.split('\n');
+  const names = chemImports(text);
   const out = [];
   for (const n of added) {
-    const what = chemistryValue(lines[n - 1] ?? '', lines.slice(Math.max(0, n - 301), n - 1));
-    if (what && !cited(lines, n - 1)) out.push(`${path}:${n}: ${what} has no source within eight lines above it (R8: a PubChem CID, DOI, book or "no source needed: <why>")`);
+    const what = selfReference(lines[n - 1] ?? '', names) ?? chemistryValue(lines[n - 1] ?? '', lines.slice(Math.max(0, n - 301), n - 1));
+    if (what && !cited(lines, n - 1)) out.push(`${path}:${n}: ${what} has no source within eight lines above it (R8: a PubChem CID, DOI, book or "no source needed: <why>"; a value the code under test works out is not a source)`);
   }
   return out;
 }

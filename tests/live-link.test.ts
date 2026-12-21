@@ -245,7 +245,10 @@ describe('live link: the app side', () => {
     expect((await handleCall({ client: 'A', op: 'read', tab: 2 }, t.h, s)).name).toBe('2');
     expect((await handleCall({ client: 'A', op: 'read', tab: ' Notes ' }, t.h, s)).name).toBe('Notes');
     expect(await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>', replace: true }, t.h, s)).toEqual({ done: 'Added the drawing.' });
-    expect(t.made[0]).toEqual({ op: 'insert', args: ['<CDXML/>', true, 'A'] });
+    expect(t.made[0]).toEqual({ op: 'insert', args: ['<CDXML/>', true, 'A', []] });
+    // (what the file left out goes to the window to say too: text only, a few short lines)
+    await handleCall({ client: 'A', op: 'insert', cdxml: '<CDXML/>', notes: ['1 atom with no place in the file (no coordinates) was left out', 7, ''] }, t.h, s);
+    expect(t.made[1]).toEqual({ op: 'insert', args: ['<CDXML/>', false, 'A', ['1 atom with no place in the file (no coordinates) was left out']] });
     expect(await handleCall({ client: 'A', op: 'text', text: 'Scheme 1' }, t.h, s)).toEqual({ done: 'Added the text.' });
     expect((await handleCall({ client: 'A', op: 'insert', cdxml: ' ' }, t.h, s)).error).toMatch(/no drawing/);
     expect((await handleCall({ client: 'A', op: 'erase' }, t.h, s)).error).toMatch(/Update Chemweave/);
@@ -309,7 +312,7 @@ describe('live link: the MCP server side', () => {
     writeFileSync(app.file, JSON.stringify({ port: app.port, key: 'k'.repeat(64), pid: 2 ** 22 + 12345 }));
     await expect(callApp({ op: 'tabs' }, app.file)).rejects.toThrow(NOT_ON);
     expect(app.seen).toEqual([]);
-  });
+  }, 30_000); // (up to 3.5 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('says how to turn the link on when the app isn\'t listening', async () => {
     await expect(callApp({ op: 'tabs' }, join(tmpdir(), 'no-such-dir-cw', 'live-link.json'))).rejects.toThrow(NOT_ON);
@@ -349,6 +352,34 @@ describe('live link: the MCP server side', () => {
       expect(tools.result.tools.map((t) => t.name)).toEqual(expect.arrayContaining(['app_list_tabs', 'app_read_drawing', 'app_add_structures', 'app_add_file', 'app_add_text']));
     } finally {
       delete process.env.CHEMWEAVE_LIVE_FILE;
+    }
+  }, 120_000);
+  it('says what a file left out when it adds the file to the open window, and when it shows it', async () => {
+    // ethanol's three heavy atoms (PubChem CID 702), the oxygen with no place in the file (CML's x2 and y2 are optional)
+    const dir = mkdtempSync(join(tmpdir(), 'cw-addfile-'));
+    const from = join(dir, 'partial.cml');
+    writeFileSync(from, `<?xml version="1.0"?><cml xmlns="http://www.xml-cml.org/schema"><molecule id="m1"><atomArray>
+      <atom id="a1" elementType="C" x2="0" y2="0"/><atom id="a2" elementType="C" x2="1.5" y2="0"/><atom id="a3" elementType="O"/>
+      </atomArray><bondArray><bond atomRefs2="a1 a2" order="1"/><bond atomRefs2="a2 a3" order="1"/></bondArray></molecule></cml>`);
+    const app = await fakeApp(() => [200, { done: 'Added the drawing in "Canvas 1".' }]);
+    process.env.CHEMWEAVE_LIVE_FILE = app.file;
+    type Result = { result: { content: { type: string; text?: string }[]; isError?: boolean } };
+    try {
+      await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code', version: '2' } } }, 'test');
+      const r = await answer({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'app_add_file', arguments: { path: from, replace: true } } }, 'test') as Result;
+      expect(r.result.isError).toBeUndefined();
+      expect(r.result.content[0].text).toContain('Added the drawing');
+      expect(r.result.content[0].text).toMatch(/Note: .*1 atom with no place in the file \(no coordinates\) was left out/);
+      // (and the open window is told, to say with the change)
+      expect(JSON.parse(app.seen[app.seen.length - 1].body).notes.join(' ')).toMatch(/1 atom with no place in the file/);
+      // (each a sentence of its own without the file's path, which would use up the window's
+      // 300 characters before the note itself; outside review of #1285)
+      expect(JSON.parse(app.seen[app.seen.length - 1].body).notes).toEqual(['1 atom with no place in the file (no coordinates) was left out.']);
+      const v = await answer({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'view_drawing', arguments: { path: from } } }, 'test') as Result;
+      expect(v.result.content[0].text).toMatch(/Note: .*1 atom with no place in the file \(no coordinates\) was left out/);
+    } finally {
+      delete process.env.CHEMWEAVE_LIVE_FILE;
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
   it('reads the drawing in a tab with the server\'s own reader, with a picture of it', async () => {

@@ -6,7 +6,6 @@
 // No OpenChemLib here, so the drawing code and the window can use it cheaply.
 
 import { elementNumber, SYMBOLS } from './elements';
-import { readV3000Mol } from './axial';
 
 export type V3 = [number, number, number];
 
@@ -109,12 +108,8 @@ export function ringThrough(mol: NewmanMol, a: number, b: number, nb = neighbour
  */
 export function sameAtomOrder(mol: NewmanMol, molblock: string): boolean {
   const lines = molblock.split(/\r?\n/);
-  if (lines[3]?.includes('V3000')) {
-    const table = readV3000Mol(lines);
-    return !!table && table.atoms.length <= mol.atoms.length && table.atoms.every((a, i) => !a.z || mol.atoms[i].z === a.z);
-  }
   const n = parseInt((lines[3] ?? '').slice(0, 3), 10);
-  if (!Number.isFinite(n)) return true;
+  if (!Number.isFinite(n) || (lines[3] ?? '').includes('V3000')) return true;
   if (mol.atoms.length < n) return false;
   for (let i = 0; i < n; i++) {
     const z = elementNumber((lines[4 + i] ?? '').slice(31, 34).trim());

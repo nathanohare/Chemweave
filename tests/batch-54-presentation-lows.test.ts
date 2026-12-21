@@ -124,4 +124,22 @@ describe('3-D Rotation: Key Views ▸ Play', () => {
       vi.useRealTimers();
     }
   });
+  it('plays the views there were when it was pressed, though one is added while it plays', async () => {
+    vi.useFakeTimers();
+    try {
+      document.body.replaceChildren();
+      const first = axisView('y', 60);
+      void askKeyViews({ base: new Doc(), views: [first], dur: 0.2 });
+      paints.views = [];
+      document.querySelector<HTMLButtonElement>('[data-act=play]')!.click();
+      // Add Key View while it plays (the view showing then is the drawing's own)
+      document.querySelector<HTMLButtonElement>('[data-act=add]')!.click();
+      await vi.advanceTimersByTimeAsync(5000);
+      const end = paints.views[paints.views.length - 1];
+      end.forEach((x, i) => expect(x).toBeCloseTo(first[i], 6));
+      document.querySelector<HTMLButtonElement>('[data-act=cancel]')!.click();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

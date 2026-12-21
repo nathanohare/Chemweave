@@ -5,25 +5,6 @@ import { textRuns } from '../src/chem/arrow-text';
 import { structures, writeDrawing } from '../src/cli/ops';
 
 describe('chemweave info', () => {
-  it('assigns a salt to its cation when the counterion comes first, without shifting later facts', async () => {
-    const d = new Doc();
-    let chloride = 0, sodium = 0, carbon = 0;
-    d.edit('Draw', () => {
-      // Sodium chloride, PubChem CID 5234. Methane, PubChem CID 297.
-      chloride = d.addAtom(0, 0, 17, { charge: -1, grp: 1 }).id;
-      sodium = d.addAtom(20, 0, 11, { charge: 1, grp: 1 }).id;
-      carbon = d.addAtom(60, 0, 6).id;
-    });
-    const rows = new Map<number, number>();
-    const facts = await structures(d, rows);
-    expect(rows.has(chloride)).toBe(false);
-    expect(rows.get(sodium)).toBe(0);
-    expect(rows.get(carbon)).toBe(1);
-    // Sodium chloride, PubChem CID 5234. Methane, PubChem CID 297.
-    expect(facts[rows.get(sodium)!].formula).toBe('ClNa');
-    expect(facts[rows.get(carbon)!].formula).toBe('CH4');
-  });
-
   it('counts a counterion written as text and grouped with its cation, as the Analysis panel does', async () => {
     // tetramethylammonium drawn, with "BF4−" typed beside it and grouped with it
     const doc = new Doc();

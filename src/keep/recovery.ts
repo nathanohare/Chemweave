@@ -5,7 +5,7 @@
 // for updates), the copies stay and the next start offers to reopen them.
 
 import type { KeepStore } from './store';
-import { getText, getTextChecked, putText, keyPart } from './store';
+import { getText, getChecked, putText, keyPart } from './store';
 
 /** When a file on disk last changed, and its size (to notice changes made elsewhere). */
 export interface FileStamp {
@@ -338,27 +338,32 @@ export class Recovery {
     const held = await this.held();
     for (const e of await this.store.list(FOLDER)) {
       if (!e.folder || e.name === keyPart(this.session)) continue;
-      let failed = false;
-      const raw = await getTextChecked(this.store, `${FOLDER}/${e.name}/${MANIFEST}`).catch(() => { failed = true; return null; });
-      const s = parseSession(raw);
-      // with no list to go by: what the folder holds (null when it can't be listed just now), and its
-      // age by the newest file in it (a folder's own time doesn't change with its files' on every system)
-      const inside = s ? undefined : await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
-      const last = s?.beat ?? (inside?.length ? Math.max(e.modified, ...inside.map((f) => f.modified)) : e.modified);
-      if (this.alive(s ?? { session: e.name, beat: last }, now, held)) continue; // still running (another window of the app)
-      // A failed read gives no reliable age for the session. Keep its copies even when old.
-      if (!s && inside === null) continue;
-      const unreadable = failed || (raw === null && !!inside?.some((f) => f.name === MANIFEST));
+      const s = parseSession(await getText(this.store, `${FOLDER}/${e.name}/${MANIFEST}`).catch(() => null));
+      if (s && this.alive(s, now, held)) continue;
+      // A copy is written before its manifest. Even a valid list can be one write behind.
+      const inside = await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
+      // (a folder that can't be listed just now is never deleted, but one older than `days` isn't offered)
+      if (!inside) { if (s?.tabs.length && now - s.beat <= days * 86_400_000) out.push(s); continue; }
+      let last = s?.beat ?? inside.reduce((t, f) => Math.max(t, f.modified), e.modified);
+      if (!s && this.alive({ session: e.name, beat: last }, now, held)) continue;
+      if (s) {
+        const named = new Set(s.tabs.map((t) => t.file));
+        const extra = rebuiltSession(e.name, inside.filter((f) => !named.has(f.name)), false);
+        if (extra) {
+          s.tabs.push(...extra.tabs);
+          s.beat = last = Math.max(last, extra.beat);
+          s.offered = false;
+        }
+      }
       // (offered all the same, made up from the copies in its folder, rather than kept unseen until
       // it is `days` old)
-      if (!s && (unreadable || now - last <= days * 86_400_000) && inside!.some((f) => f.name !== MANIFEST && f.name !== OFFERED)) {
-        const made = rebuiltSession(e.name, inside!, unreadable || (!this.store.getChecked && raw !== null));
+      if (!s && now - last <= days * 86_400_000 && inside!.some((f) => f.name !== MANIFEST && f.name !== OFFERED)) {
+        const made = rebuiltSession(e.name, inside!, inside!.some((f) => f.name === MANIFEST) && !(await this.damaged(e.name)));
         if (made?.rebuilt === 'unreadable' && inside!.some((f) => f.name === OFFERED)) made.offered = true;
         if (made) out.push(made);
         // (anything else in the folder, with no copy to offer, waits until it is `days` old)
         continue;
       }
-      if (unreadable) continue;
       if (!s || !s.tabs.length || now - last > days * 86_400_000) {
         await this.store.remove(`${FOLDER}/${e.name}`);
         continue;
@@ -366,6 +371,15 @@ export class Recovery {
       out.push(s);
     }
     return out.sort((a, b) => b.beat - a.beat);
+  }
+
+  /**
+   * Whether a session's list, there but not a list, was read and is damaged (true), rather than
+   * couldn't be read just now (false: a store that can't tell the two apart says this too).
+   */
+  private async damaged(session: string): Promise<boolean> {
+    if (!this.store.getChecked) return false;
+    try { return !!(await getChecked(this.store, `${FOLDER}/${session}/${MANIFEST}`)); } catch { return false; }
   }
 
   /** A left-over copy's bytes. */

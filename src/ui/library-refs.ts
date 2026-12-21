@@ -6,7 +6,7 @@
 import { preferredStyle, setPreferredStyle } from '../document/cite-styles';
 import { duplicateFinder, type Reference } from '../document/references';
 import {
-  applyRefList, restoreRefs, collectionAndInside, collectionsOf, newId, parseTags, tagsOf, type LibraryData, type LibReference,
+  applyRefList, restoreRefs, collectionAndInside, collectionsOf, newId, formatTags, parseTags, tagsOf, type LibraryData, type LibReference,
 } from '../library/library';
 import { pdfFileName, type Library } from '../library/library-store';
 import { applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
@@ -162,15 +162,16 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     const common = (f: (r: LibReference) => string[] | undefined) => p.map((r) => f(r) ?? []).reduce((a, b) => a.filter((x) => b.includes(x)));
     // a collection only some of them are in shows unchecked; it is changed only if its box is changed
     const startedIn = new Map(cols.map((c) => [c.id, p.every((r) => r.collections?.includes(c.id))]));
+    const before = common((r) => r.tags);
+    const original = formatTags(before);
     const fields = [
-      { name: 'tags', label: 'Tags', value: common((r) => r.tags).join(', '), placeholder: 'e.g. C–H activation, review', help: 'Separated by commas. Tags only some of them have are kept on those.' },
+      { name: 'tags', label: 'Tags', value: original, placeholder: 'e.g. C–H activation, review', help: 'Separate tags with commas. Put a tag containing a comma in double quotes. Tags on only some references are kept.' },
       ...cols.map((c) => ({ name: `col:${c.id}`, label: c.path, type: 'checkbox' as const, value: String(startedIn.get(c.id)) })),
       { name: 'newcol', label: 'New collection', value: '', placeholder: 'a name, to make one and put them in it' },
     ];
     const got = await ask(p.length === 1 ? 'Tags and Collections' : `Tags and Collections (${p.length} references)`, fields, { ok: 'Apply', note: cols.length ? 'Check the collections they belong in.' : 'Collections group references (Zotero\'s collections come in as collections too).' });
     if (!got) return;
-    const before = common((r) => r.tags);
-    const typed = parseTags(got.tags);
+    const typed = got.tags === original ? before : parseTags(got.tags);
     const t = Date.now();
     // (the new collection's id is made once: a change made again on the library, after a move that failed, gives it the same one)
     let newColId: string | undefined;
@@ -250,7 +251,8 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     const f = await host.pickPdf();
     if (!f) return;
     // (a plain file name made from the id: an id from a shared library file can hold ../ or a drive)
-    const name = pdfFileName(r.id);
+    // (not a file another reference's PDF is kept under)
+    const name = pdfFileName(r.id, lib.now.references.filter((x) => x.id !== r.id && x.pdf).map((x) => x.pdf!));
     try {
       await lib.place.writeFile(name, f.bytes);
     } catch (e) {
@@ -271,10 +273,7 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   };
 
   const zotero = async () => {
-    let had: ZoteroLink | null;
-    try { had = await host.zotero.read(); } catch {
-      ctx.flash('Couldn’t read the saved Zotero connection. Try again before changing it.', 6000); return;
-    }
+    const had = await host.zotero.read();
     const got = await ask('Sync with Zotero', [
       { name: 'library', label: 'Library', value: had?.library.replace(/^users\//, '') ?? '', placeholder: 'your user ID, or groups/12345', help: 'Your user ID is on zotero.org/settings/keys ("Your userID for use in API calls").' },
       { name: 'key', label: 'API key', value: had?.key ?? '', type: 'password', help: 'Make one at zotero.org/settings/keys, with "Allow library access" (read-only is enough). It is kept on this computer only.' },

@@ -4,7 +4,7 @@
 // (".png", ".pdf"), with Mnova's own copy beside it ("pasted 1H.emf"), named on the item as
 // "original" so it can be converted again later.
 
-import { SPECTRUM_TYPES, SPECTRUM_TYPE_LABELS, partText } from './fields';
+import { SPECTRUM_TYPES, SPECTRUM_TYPE_LABELS, partText, reportNucleus } from './fields';
 import { offPage, valuesOf, type Json, type SiCompound } from './project';
 
 export type SpectrumType = (typeof SPECTRUM_TYPES)[number];
@@ -44,7 +44,7 @@ export function guessPastedType(c: SiCompound, fluorinated = false): SpectrumTyp
   for (const n of ['1H', '13C', '19F', '31P', '11B'] as const) {
     if (have.has(n)) continue;
     if (n === '1H' || n === '13C' || (n === '19F' && fluorinated)) return n;
-    if (reports.some((r) => partText(r.nucleus) === n && (noneTyped || partText(r.text).trim()))) return n;
+    if (reports.some((r) => reportNucleus(partText(r.nucleus)) === n && (noneTyped || partText(r.text).trim()))) return n;
   }
   return 'Other';
 }

@@ -433,7 +433,7 @@ describe('Paste Spectrum (F980, F981)', () => {
     await mode.saved();
     expect(flashes.some((m) => /Could not save/.test(m))).toBe(true);
     expect(flashes.some((m) => /^Pasted a/.test(m))).toBe(false);
-  });
+  }, 30_000); // (up to 3.0 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 });
 
 describe('Report files dropped on a compound (F977)', () => {

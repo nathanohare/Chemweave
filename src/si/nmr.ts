@@ -15,63 +15,15 @@
 
 // ---------------------------------------------------------------- solvents
 import { markFloat } from './pyjson';
+import { SYMBOLS } from '../chem/elements';
 import { after, notAfter } from '../regex-behind';
-import { peakCount, peakMultiplicity } from '../chem/nmr/peak-details';
+import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
+import { bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences } from '../chem/nmr/frequency';
+import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
+import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
-/** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
-export const SOLVENT_NAMES: Record<string, string[]> = {
-  CDCl3: ['cdcl3', 'chloroform-d', 'chloroform-d1', 'deuterochloroform', 'd-chloroform', 'cdcl3-d'],
-  'DMSO-d6': ['dmso-d6', 'd6-dmso', '(cd3)2so', 'cd3socd3', 'dimethylsulfoxide-d6', 'dimethylsulphoxide-d6', 'dmso', '[d6]dmso'],
-  CD3OD: ['cd3od', 'methanol-d4', 'd4-methanol', 'meod', 'meod-d4', 'd4-meoh', 'meoh-d4', 'd4-meod', 'cd3od-d4', '[d4]methanol'],
-  'acetone-d6': ['acetone-d6', 'd6-acetone', '(cd3)2co', 'cd3cocd3', '[d6]acetone'],
-  C6D6: ['c6d6', 'benzene-d6', 'd6-benzene', '[d6]benzene'],
-  CD2Cl2: ['cd2cl2', 'dichloromethane-d2', 'd2-dichloromethane', 'methylenechloride-d2', 'dcm-d2', 'd2-dcm', '[d2]dichloromethane'],
-  CD3CN: ['cd3cn', 'acetonitrile-d3', 'd3-acetonitrile', 'mecn-d3', 'd3-mecn', '[d3]acetonitrile'],
-  D2O: ['d2o', 'deuteriumoxide'],
-  'THF-d8': ['thf-d8', 'd8-thf', 'tetrahydrofuran-d8', 'c4d8o', '[d8]thf'],
-  'toluene-d8': ['toluene-d8', 'd8-toluene', 'c7d8', 'c6d5cd3', '[d8]toluene'],
-  CD3NO2: ['cd3no2', 'nitromethane-d3'],
-  'pyridine-d5': ['pyridine-d5', 'd5-pyridine', 'c5d5n', '[d5]pyridine'],
-};
-/** Every spelling → its solvent's usual name ("meod" → "CD3OD"). */
-const ALIASES = new Map<string, string>(Object.entries(SOLVENT_NAMES).flatMap(([name, list]) => list.map((a) => [a, name] as [string, string])));
-
-/** Subscript digits made plain and any dash made "-". */
-const plainChars = (t: string): string => t.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080)).replace(/[‐‑‒–—−]/g, '-');
-/** How spellings are compared: "CD₃ OD" → "cd3od". */
-export const plainSolvent = (t: string): string => plainChars(t).toLowerCase().replace(/\s+/g, '');
-
-const ALNUM = /[\p{L}\p{N}]/u;
-
-/** The first NMR solvent a text names (the longest spelling where two start at the same place). */
-export function findSolvent(text: string): { name: string; written: string; start: number; end: number } | null {
-  // (one UTF-16 unit for each of the text's, so the places found are the text's places: a character
-  // outside the Basic Multilingual Plane, such as 𝛿 pasted from a PDF, keeps its two)
-  const low = [...plainChars(text)].map((c) => { const l = c.toLowerCase(); return c.length === 1 ? l.slice(0, 1) || c : l.length === c.length ? l : c; }).join('');
-  const chars: string[] = [], where: number[] = [];
-  for (let i = 0; i < low.length; i++) if (!/\s/.test(low[i])) { chars.push(low[i]); where.push(i); }
-  const squeezed = chars.join('');
-  let best: [number, number, string] | null = null;
-  for (const alias of ALIASES.keys()) {
-    let i = squeezed.indexOf(alias);
-    while (i !== -1) {
-      const begin = where[i], end = where[i + alias.length - 1] + 1;
-      const before = begin > 0 ? String.fromCodePoint(low.codePointAt(begin - 2 >= 0 && /[\uDC00-\uDFFF]/.test(low[begin - 1]) ? begin - 2 : begin - 1)!) : '';
-      const after = end < low.length ? String.fromCodePoint(low.codePointAt(end)!) : '';
-      if (!(ALNUM.test(before) || ALNUM.test(after))) {
-        const key: [number, number, string] = [i, -alias.length, alias];
-        if (!best || key[0] < best[0] || (key[0] === best[0] && (key[1] < best[1] || (key[1] === best[1] && key[2] < best[2])))) best = key;
-        break;
-      }
-      i = squeezed.indexOf(alias, i + 1);
-    }
-  }
-  if (!best) return null;
-  const [start, negLen, alias] = best;
-  const begin = where[start], end = where[start - negLen - 1] + 1;
-  return { name: ALIASES.get(alias)!, written: plainChars(text.slice(begin, end)).replace(/\s+/g, ' ').trim(), start: begin, end };
-}
+export { SOLVENT_NAMES, findSolvent, plainSolvent };
 
 /** The usual name of a solvent typed on its own ("cdcl3" → "CDCl3"); the text (trimmed) if it isn't one. */
 export function canonicalSolvent(t: string): string {
@@ -106,24 +58,273 @@ export const integration = (p: Peak): number | null => peakCount(p.details, 'H')
 
 const num = (t: string): number => Number(t.replace('−', '-'));
 
-/** The spectrometer frequency a report gives ("400 MHz"), or null. */
+/** The spectrometer frequency a report gives ("400 MHz"), or null: its header's, else one written before the
+ *  first shift, never a later one ("(cf. lit. 300 MHz, acetone)"). */
 export function frequency(text: string): number | null {
-  const m = /(\d{2,4}(?:\.\d+)?)\s*MHz/i.exec(text);
-  return m ? Number(m[1]) : null;
+  const f = reportFrequency(text);
+  return f === null ? null : Number(f);
 }
 
-/** The usual name of the first NMR solvent a report names, or ''. */
-export const solventOf = (text: string): string => findSolvent(text)?.name ?? '';
+/** The usual name of the solvent a report names, or '': the header's ("(400 MHz, acetone)", read as
+ *  Check NMR Data reads it, plain names too) first, else the one `namedSolvent` finds. */
+export const solventOf = (text: string): string => headerSolvent(text)?.name ?? namedSolvent(text)?.name ?? '';
+
+/** The solvent a report names when its header names none: one named in the header's text and the preamble before the first shift,
+ *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first named in the
+ *  rest of the text, outside the brackets of a peak ("exchanges in D2O") and before a literature comparison ("lit. in DMSO-d6"). The
+ *  "in" rule is for the preamble only (outside review of PRs #1262 and #1269). One reader for the SI Project checks and the spectrum
+ *  pages. */
+export function namedSolvent(text: string): { name: string; written: string } | null {
+  const t = plainChars(text);
+  const head = reportHeader(t);
+  // (each part of the header and the preamble read only up to where it turns to a reference, as the header's own reader
+  // reads it: "2H NMR (61 MHz, CDCl3 capillary)" names no solvent of the sample; outside review of PR #1282)
+  const where = withoutReferences(`${head ? `${head.before}, ${head.after}, ` : ''}${t.slice(0, preambleEnd(t))}`);
+  const lit = t.search(/(?:^|[^A-Za-z])(?:lit|cf|compare|literature)\b/i);
+  // (the rest only up to a reference kept outside the sample, "external reference (TMS, CDCl3)", "CDCl3 capillary": after
+  // "TMS as internal standard in CDCl3" or "referenced to TMS in CDCl3" the solvent named is the sample's; cut before a
+  // formula's brackets are read past, "CDCl3 (capillary)")
+  // (each reference taken out only to the end of its own bracket, part or sentence, so the text after it is still read and
+  // a peak's bracket stays closed: withoutOutsideReferences; outside review of PR #1290)
+  // (and a compound named as the standard, "C6D6 as internal standard", is no solvent of the sample, though what follows
+  // it may be, "TMS as internal standard in CDCl3"; outside review of PR #1315)
+  const rest = withoutOutsideReferences(lit < 0 ? t : t.slice(0, lit)).replace(/(\d)\s{0,3}\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
+    .replace(/[^\s,;()[\]]{1,40}\s{1,3}as\s{1,3}(?:an?\s{1,3})?internal\s{1,3}(?:standard|reference)/gi, ' ');
+  return preferredSolvent(where) ?? preferredSolvent(rest, false);
+}
+
+/** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", read as Check NMR Data
+ *  reads it (`reportSolvent`: only the header before the first shift, or a solvent on its own before it): `name`,
+ *  the deuterated solvent's usual name; `written`, the solvent as the author wrote it; `plain`, whether the
+ *  deuteration was left out or wrong, so `name` is the reading; and the note for a name that leaves out the
+ *  deuteration of acetone or gives methanol one D (the maintainer's decision, 2026-12); null when the header
+ *  names none. The plain names (chloroform, benzene) read as their deuterated solvent only here, where the
+ *  header names the solvent: elsewhere in a report acetone or benzene is more likely an impurity. */
+export function headerSolvent(text: string): { name: string; written: string; plain: boolean; note: string | null } | null {
+  const found = reportSolvent(plainChars(text));
+  return found ? { name: found.solvent, written: found.written, plain: found.plain, note: found.note } : null;
+}
+/** The first part of the report's header that names no frequency, shift unit, temperature, concentration, time or
+ *  reference, as written ("CHCl3" in "(61 MHz, CHCl3)", "(61 MHz, 0.1 M, in CHCl3, ref. CDCl3)" and "2H NMR (CHCl3) δ
+ *  7.26"), whether it is a known solvent or not; '' when there is none. For a report of a nucleus run in a protiated
+ *  solvent, whose solvent is not read as a deuterated one: the first named, never a deuterated reference after it. */
+export function headerWritten(text: string): string {
+  const t = plainChars(text);
+  const head = reportHeader(t);
+  // (a comma between digits is a locant's, "1,2-dichloroethane", not a part's end)
+  // (each part read up to where it turns to a reference, "CHCl3 ref. TMS" (withoutReference), with no amount in brackets
+  // after it, "CH3OH (0.5 mL)", and as the solvent in its brackets when what is before them names none, "sample (CHCl3)")
+  // (split at commas outside brackets only, so a reference's bracket stays with its word: "external reference (TMS, CDCl3)")
+  const partsOf = (inside: string) => headerParts(inside.replace(/(\d),(?=\d)/g, '$1\u0001')).map((x) => x.replace(/\u0001/g, ',')).map((x) => cleanPart(x))
+    .filter((x) => x && !isShiftUnit(x) && !NUMBER_UNIT.test(x) && !ISOTOPE.test(plainDigits(x)) && !/NMR/i.test(x) && !/^(?:TMS|r\.?t\.?|room\s+temp)(?![a-z])/i.test(x));
+  const firstPart = (inside: string): string | undefined => partsOf(inside)[0];
+  if (head) return firstPart(`${head.before},${head.after}`) ?? '';
+  // (a bracket with no frequency in the preamble, "2H NMR (CHCl3) δ 7.26": its contents, when it names a solvent, by a
+  // deuterated or a plain name ("chloroform", "MeOH"), or a formula; "(major isomer)" is none. A bracket around the
+  // whole, "((CH3)2SO)", is read whole, so its formula's own brackets stay)
+  // (read from after the NMR label and its colon, so a solvent in the label's own part is read: "2H NMR: CHCl3, 61 MHz",
+  // "2H NMR in CHCl3"; outside review of PR #1315)
+  const end = preambleEnd(t), label = /NMR\s{0,3}:?/i.exec(t);
+  let n = 0;
+  const pre = t.slice(label ? label.index + label[0].length : 0, end);
+  for (const b of pre.matchAll(/\(((?:[^()]|\([^()]{0,40}\)){1,80})\)/g)) {
+    if (++n > 20) break;
+    // (not a reference's bracket, "external reference (TMS, CDCl3)"; outside review of PR #1282)
+    if (bracketOfReference(pre, b.index)) continue;
+    const part = firstPart(b[1]);
+    if (part && solventLike(part)) return part;
+  }
+  // (else the preamble's own parts, outside brackets, "2H NMR, 61 MHz, CHCl3, external reference (TMS, CDCl3)": the
+  // first that is a known solvent, else the first that is a formula and nothing else, never the reference's (cleanPart);
+  // of "X in Y", Y: "sample 3b in CHCl3" is CHCl3. A compound, "3a-d5", "Me3Si derivative", an instrument, "Bruker
+  // AV400", or a setting, "D1 = 2 s", is none; outside review of PR #1290)
+  // (Y of "X in Y" read first, so "of 3b in CHCl3" is CHCl3; then the first that is a known solvent or a formula, in the
+  // order written: "CHCl3, CDCl3" is CHCl3; outside review of PR #1315)
+  const found = partsOf(withoutFrequencies(pre)).map(afterIn).filter((x) => !/^(?:of|for)\s/i.test(x));
+  return found.find((x) => knownSolvent(x) || onlyFormulas(x)) ?? '';
+}
+/** What a part of a preamble names after its last "in": "sample 3b in CHCl3" → "CHCl3"; else the part. In one pass, so a
+ *  long part with many "in" is read in linear time (outside review of PR #1315). */
+function afterIn(x: string): string {
+  let last: RegExpExecArray | null = null;
+  for (const m of x.matchAll(/\sin\s+(?=\S)/gi)) last = m;
+  return last ? x.slice(last.index + last[0].length).trim() : x;
+}
+/** Whether a part of a header is a known solvent and nothing else: "CHCl3", "chloroform", "acetone-d6", "MeOH", "water". */
+function knownSolvent(x: string): boolean {
+  if (nmrSolventOf(x, true, true) || PROTIATED_NAME.test(x)) return true;
+  const f = preferredSolvent(x, false);
+  return !!f && f.start === 0 && f.end === x.length;
+}
+/** Whether a part of a header is formulas only, one or several with "/" or "+" between, and no spaces in a formula:
+ *  "CHCl3", "CH2Cl2/CHCl3", "(CH3)2SO"; not "Me3Si derivative" or "3a-d5". */
+const onlyFormulas = (x: string): boolean => x.split(/\s{0,3}[/+]\s{0,3}/).every((w) => (formulaShaped(w) && !ACQUISITION_SETTING.test(w)) || knownSolvent(w));
+/** A spectrometer's acquisition setting written as a word, its name and value with no space: "NS16" (scans), "DS4", "TD64",
+ *  "SI32", "SW20", "RG101": no formula of a solvent (outside review of PR #1315). */
+const ACQUISITION_SETTING = /^(?:NS|DS|TD|SI|SW|RG|AQ)\d{1,6}$/;
+/** Element symbols, and the short groups a solvent's formula is written with ("Et2O"), for `formulaShaped`. */
+const FORMULA_SYMBOLS: ReadonlySet<string> = new Set([...SYMBOLS.filter(Boolean), 'D', 'Me', 'Et', 'Bu', 'Ph']);
+/** Whether a word is a formula: element symbols (or Me, Et, Bu, Ph) with counts and brackets, two symbols at least and a
+ *  digit ("CH2Cl2", "Et2O", "C2H5OH", "CH3CH2OH", "(CH3)2SO"); not "AB123", "C12" or "run". CHCl3 in any case, "CHCL3",
+ *  as the author wrote it. */
+export function formulaShaped(w: string): boolean {
+  if (/^chcl3(?:-d)?$/i.test(w)) return true;
+  if (!/\d/.test(w) || w.length > 40) return false;
+  let symbols = 0, other = false;
+  const rest = w.replace(/[()]\d*|([A-Z][a-z]?)\d*/g, (_g, sym?: string) => {
+    if (sym) { if (FORMULA_SYMBOLS.has(sym)) symbols++; else other = true; }
+    return '';
+  });
+  return !rest && !other && symbols >= 2;
+}
+
+/** Whether a part of a header names a solvent: a deuterated or a plain name ("chloroform", "MeOH", "water", "EtOH"), or
+ *  a formula ("CHCl3", "(CH3)2SO", "1,2-dichloroethane"). */
+const solventLike = (x: string): boolean => !!(preferredSolvent(x) || nmrSolventOf(x, true, true) || PROTIATED_NAME.test(x) || /[A-Za-z)\]]\d/.test(x) || /^\d[\d,]{0,8}-[A-Za-z]{3,}/.test(x));
+/** Whether a part inside a header's bracket is a solvent, as kept beside another: a known solvent, formulas only (with a
+ *  ratio after them or not, "CHCl3/CH2Cl2 9:1"), a part that names a known solvent ("10% CD3OD"), or a name with locants
+ *  ("1,2-dichloroethane"); never a setting, "D1 = 2 s", an instrument, "AV400", or a compound, "3a-d5" (outside review of
+ *  PR #1315). */
+const bracketSolvent = (x: string): boolean => knownSolvent(x) || onlyFormulas(x.replace(/\s{1,3}\(?\d{1,4}(?:\.\d{1,3})?\s{0,3}:\s{0,3}\d{1,4}(?:\.\d{1,3})?\)?$/, '')) || !!preferredSolvent(x) || /^\d[\d,]{0,8}-[A-Za-z]{3,}/.test(x);
+/** Plain names of common solvents that are not in the table of NMR solvents, for a report run in a protiated solvent (2H). */
+const PROTIATED_NAME = /^(?:water|ethanol|EtOH|DMF|dimethylformamide|hexanes?|n-hexane|diethyl\s+ether|Et2O|ether|MeCN|ethyl\s+acetate|EtOAc)$/i;
+/** A part of a header as headerWritten reads it: no "in" before it, no reference after it, no amount in brackets after it
+ *  ("CH3OH (0.5 mL)"), and the solvent in its brackets when what is before them names none ("sample (CHCl3)"). */
+function cleanPart(part: string): string {
+  let x = part.trim().replace(/^(?:in|using|with)\s+/i, '');
+  // (brackets around a bracket of the whole part, "((CHCl3))", read as the one inside, "(CHCl3)"; at most 4 levels)
+  for (let n = 0; n < 4 && x.startsWith('(') && closesAtEnd(x); n++) {
+    const y = x.slice(1, -1).trim();
+    if (!(y.startsWith('(') && closesAtEnd(y))) break;
+    x = y;
+  }
+  // (a reference after an amount in the trailing bracket, "CHCl3 (0.5 mL, ref. TMS)", is taken out of the bracket only, so
+  // it stays closed; a bracket that is all reference, "CDCl3 (capillary)", is the reference of what is before it; outside
+  // review of PR #1290)
+  const r = /^(.*?)\s{0,3}\(([^()]{1,60})\)$/.exec(x);
+  // (the bracket's parts before the one that turns to a reference; none when its first does, "acetone-d6 (TMS ref.)", whose
+  // bracket is all reference: the part is then cut at the bracket, "acetone-d6")
+  let inside = '';
+  if (r && r[1] && referenceAt(r[1]) < 0) {
+    // (a locant's comma is no part's end, "1,2-dichloroethane ref. TMS"; and the part that turns to a reference keeps
+    // what it names before it, "0.5 mL, CHCl3 ref. TMS"; outside review of PR #1315)
+    const ps = headerParts(r[2].replace(/(\d),(?=\d)/g, '$1\u0001')).map((y) => y.replace(/\u0001/g, ',')), k = ps.findIndex((y) => referenceAt(y) >= 0);
+    inside = (k < 0 ? r[2] : [...ps.slice(0, k), k > 0 ? withoutReference(ps[k]) : ''].filter((y) => y.trim()).join(',')).trim();
+  }
+  // (a bracket around the whole part stays one after its reference is cut, so its amount is still taken out below:
+  // "(CHCl3, 0.5 mL, ref. TMS)" is "CHCl3"; outside review of PR #1315)
+  const whole = x.startsWith('(') && closesAtEnd(x);
+  x = (inside && inside !== r![2].trim() ? `${r![1]} (${inside})` : withoutReference(x));
+  if (whole && x && !(x.startsWith('(') && closesAtEnd(x))) x = `(${x})`;
+  // (spaces, colons, points and "=" taken off both ends by a walk, so a long run of them is read in linear time)
+  let lo = 0, hi = x.length;
+  while (lo < hi && /[\s:.=]/.test(x[lo])) lo++;
+  while (hi > lo && /[\s:.=]/.test(x[hi - 1])) hi--;
+  x = x.slice(lo, hi);
+  const b = /^(.*?)\s{0,3}\(([^()]{1,60})\)$/.exec(x);
+  if (b && !b[1]) {
+    // (the part is one bracket: its solvents, each a part of its own, never its amount: "(CHCl3, 0.5 mL)" is "CHCl3")
+    const inner = headerParts(b[2].replace(/(\d),(?=\d)/g, '$1\u0001')).map((y) => y.replace(/\u0001/g, ',').trim()).filter(Boolean);
+    const solvents = inner.filter((y) => !NUMBER_UNIT.test(y) && bracketSolvent(y));
+    if (solvents.length) x = solvents.join(', ');
+  } else if (b && b[1]) {
+    // (the bracket read part by part, "sample (CHCl3, 0.5 mL)": its solvent, never its amount; a locant's comma,
+    // "1,2-dichloroethane", is no part's end; outside review of PR #1290)
+    const inner = headerParts(b[2].replace(/(\d),(?=\d)/g, '$1\u0001')).map((y) => y.replace(/\u0001/g, ',').trim()).filter(Boolean);
+    if (inner.every((y) => NUMBER_UNIT.test(y))) x = b[1].trim();
+    else if (!solventLike(b[1].trim())) {
+      // (every solvent of the bracket, "sample (CHCl3, CH2Cl2)" is "CHCl3, CH2Cl2"; outside review of PR #1290)
+      const solvents = inner.filter((y) => !NUMBER_UNIT.test(y) && bracketSolvent(y));
+      if (solvents.length) x = solvents.join(', ');
+    }
+  }
+  return x;
+}
+/** Whether the "(" a text starts with is closed by its last character: "((CHCl3))", not "(CD3)2(CO)". */
+function closesAtEnd(x: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < x.length; i++) {
+    if (x[i] === '(') depth++;
+    else if (x[i] === ')' && --depth === 0) return i === x.length - 1;
+  }
+  return false;
+}
+/** A part of a header that is only the shift's name or unit: "δ", "ppm", "δ/ppm", "δ ppm", "δ (ppm)", "δ in ppm", "ppm
+ *  (δ)", "δH", "δ H", "δ2H", "δ 13C", "δ29Si", "δ7Li", "δ(2H)", "δ{2H}", "δ(D)", "chemical shift"; read with plain digits
+ *  too, "δ²H" (isShiftUnit). */
+const SHIFT_UNIT = /^(?:chemical\s{1,3}shifts?\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[({]\s{0,3}(?:\d{1,3}\s{0,3})?[A-Z][a-z]?\s{0,3}[)}]|(?:\d{1,3}\s{0,3})?(?:[A-Z][a-z]?)?)\s{0,3}(?:\/|in\s)?\s{0,3}\(?\s{0,3})?(?:ppm\)?)?(?:\s{0,3}\(\s{0,3}(?:δ|𝛿)\s{0,3}\))?$/i;
+const isShiftUnit = (x: string): boolean => SHIFT_UNIT.test(x) || SHIFT_UNIT.test(plainDigits(x));
+/** A part of a header that is a nucleus, "2H", "13C{1H}", "²H" (with plain digits), "D": no solvent. */
+const ISOTOPE = /^(?:\d{1,3}[A-Z][a-z]?|D)(?:\s{0,3}\{[^}]{0,20}\})?$/;
+/** A part of a header that is only a number with its unit: a temperature, concentration, amount, time, percentage,
+ *  pressure or count of scans ("25 °C", "25 C", "0.1 M", "24 h", "5 mg", "10%", "1 atm", "16 scans"). */
+const NUMBER_UNIT = /^[-+−]?[\d.,]{1,12}\s{0,3}(?:[°º˚]\s{0,3}[CK]?|℃|C|deg(?:rees?)?\s{0,3}C|[Kh%]|hrs?|min|m?M|m?g|m?L|µL|m?mol|equiv|atm|mm|wt\s{0,3}%|scans?)?$/;
+/** The note for a report whose header gives acetone with no deuteration, or methanol-d; null otherwise. */
+export const solventAssumption = (text: string): string | null => headerSolvent(text)?.note ?? null;
 
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
 export function dataPart(text: string): string {
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   text = text.replace(/\[[^\]]*\]/g, ' ');
-  const d = text.indexOf('δ');
+  // (the header is no peak list, also with a δ in it: "13C NMR (δ, ppm, 101 MHz, DMSO, 25 °C): 170.5")
+  const head = reportHeader(text), read = text;
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
-  const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
+  if (head) text = text.slice(0, head.index) + ' '.repeat(head.length) + text.slice(head.index + head.length);
+  // (a bracket of the preamble with a δ in it and no frequency, "13C NMR (δ, ppm, DMSO, 25 °C): 170.5", is the header
+  // too: blanked, so its temperature is no shift)
+  text = withoutDeltaBrackets(text);
+  const d = text.indexOf('δ');
+  // (with no δ, what follows the preamble: not a compound's number, "13C NMR of 3 (101 MHz, CDCl3): 170.5, 21.0"; but
+  // from the header's end when a peak list starts there that the scanner did not read as one: "(101 MHz, CDCl3) 170,
+  // 128.4", "C=O 170, CH 128.4" or "C1 (170.5)" (listStartsAt). Never when the preamble ends at a colon: what stands
+  // before it, "of 3:", ", 1024 scans:", "3 signals:", is no shift)
+  let e = preambleEnd(text);
+  const headEnd = head && !head.late ? head.index + head.length : -1;
+  if (headEnd >= 0 && headEnd < e && e < text.length && text[e] !== ':' && listStartsAt(text, headEnd)) e = headEnd;
+  let data = d >= 0 ? text.slice(d + 1) : e < text.length ? text.slice(e) : m ? text.slice(m[0].length) : text;
+  // (a header after the shifts with only conditions after it, "7 (ArH), 2 (CH3) (400 MHz, CDCl3), 25 °C" or ", 2019":
+  // the list ends at the header, as in Check NMR Data)
+  if (head?.late && lastNumberEnd(read) < head.index + head.length) {
+    const cut = data.length - (text.length - head.index);
+    if (cut >= 0) data = data.slice(0, cut);
+  }
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
-  return unlabelled(data.replace(/(^|[^\d.,])\d{2,4}(?:[.,]\d+)?\s*MHz\b/gi, '$1 '), d >= 0);
+  // (and a note on which compound it is, "of 3 (major isomer)", before the first shift, as in Check NMR Data)
+  return unlabelled(withoutHeadingNote(withoutFrequencies(data)), d >= 0);
+}
+
+/** How many numbers between `from` and `to` may be shifts: none after a letter (a formula's "CDCl3"), and none that is a
+ *  condition, "25 °C" (isCondition). */
+function shiftsIn(text: string, from: number, to: number): number {
+  let n = 0;
+  for (const x of text.slice(from, to).matchAll(/[-−]?\d{1,5}(?:[.,]\d{1,6})?/g)) {
+    const at = from + x.index;
+    if (/[\w.]/.test(text[at - 1] ?? '') || isCondition(text, at, at + x[0].length)) continue;
+    n++;
+  }
+  return n;
+}
+/** The text with each bracket that opens before the end of the preamble and holds the first δ blanked, up to 8 of them;
+ *  never one with the peak list in it. */
+function withoutDeltaBrackets(text: string): string {
+  for (let n = 0; n < 8; n++) {
+    const d = text.indexOf('δ');
+    if (d < 0) return text;
+    // (the innermost bracket open at the δ)
+    const open: number[] = [];
+    for (let i = 0; i < d; i++) { if (text[i] === '(') open.push(i); else if (text[i] === ')') open.pop(); }
+    const at = open.length ? open[open.length - 1] : -1;
+    if (at < 0 || at >= preambleEnd(text)) return text;
+    let depth = 0, close = -1;
+    for (let i = at; i < text.length; i++) { if (text[i] === '(') depth++; else if (text[i] === ')' && --depth === 0) { close = i; break; } }
+    if (close < 0) return text;
+    // (not a bracket that holds the peak list after its δ, "(δ 170.5, 128.4)", "(CDCl3, δ 170.5, 128.4)", or the one
+    // shift alone, "(δ 170.5)": only one that holds no shift after its δ, "(δ, ppm, DMSO, 25 °C)", or a reference's
+    // one, "(CDCl3, δ 77.16 as reference)")
+    if (shiftsIn(text, d + 1, close) >= 2 || /^[\s:]*[-−]?\d{1,5}(?:[.,]\d{1,6})?\s*(?:ppm\s*)?$/.test(text.slice(d + 1, close))) return text;
+    text = text.slice(0, at) + ' '.repeat(close + 1 - at) + text.slice(close + 1);
+  }
+  return text;
 }
 
 /**
@@ -160,7 +361,7 @@ export function peaks(text: string): Peak[] {
   const out: Peak[] = [];
   // (a number run into letters or other digits, as in "13C" or "400MHz", is not a shift)
   const pattern = notAfter(new RegExp(`(${NUMBER})(?:\\s*[–—−-]\\s*(${NUMBER}))?(?!\\w|\\.\\d)\\s*`, 'g'), /[\w.]/);
-  let pos = 0;
+  let pos = 0, base = 0;
   for (;;) {
     pattern.lastIndex = pos;
     const m = pattern.exec(data);
@@ -168,18 +369,26 @@ export function peaks(text: string): Peak[] {
     const mEnd = m.index + m[0].length;
     pos = mEnd;
     // numbers inside brackets (J values, "2C") are part of the details
-    const before = data.slice(0, m.index);
+    // (counted from the end of a bracket never closed, whose "(" would otherwise hide every later peak)
+    const before = data.slice(base, m.index);
     if (before.split('(').length - 1 > before.split(')').length - 1) continue;
+    // (a number with a unit after it, or a year, is a condition and no shift: "170.5, 128.4; 16 scans", "…, 25 °C"
+    // (isCondition, as Check NMR Data reads it; outside review of PR #1282)
+    if (!data.startsWith('(', mEnd) && isCondition(data, m.index, m.index + m[0].trimEnd().length)) continue;
     let details = '';
     if (data.startsWith('(', mEnd)) {
-      let depth = 0;
+      let depth = 0, close = -1;
       for (let i = mEnd; i < data.length; i++) {
         if (data[i] === '(') depth++;
-        else if (data[i] === ')') {
-          depth--;
-          if (depth === 0) { details = data.slice(mEnd + 1, i).trim(); pos = i + 1; break; }
-        }
+        else if (data[i] === ')' && --depth === 0) { close = i; break; }
       }
+      // (a bracket never closed, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)": its details are what follows its "(" up to the next peak,
+      // a bare decimal after its Hz or the end, as Check NMR Data reads it, so its multiplicity and count are kept; outside review
+      // of PR #1269)
+      const stop = bracketStop(data, mEnd + 1, close >= 0 ? close : data.length, close < 0);
+      if (stop >= 0) { details = (close < 0 ? data.slice(mEnd + 1, stop).replace(/\)\s*$/, '') : data.slice(mEnd + 1, stop)).trim(); pos = stop; base = stop; }
+      else if (close >= 0) { details = data.slice(mEnd + 1, close).trim(); pos = close + 1; }
+      else { details = data.slice(mEnd + 1).trim(); pos = data.length; base = pos; }
     }
     out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details });
   }
@@ -207,15 +416,19 @@ export interface Coupling {
 /** Every coupling constant in a report, in order. */
 export function couplings(text: string): Coupling[] {
   const out: Coupling[] = [];
-  for (const m of text.matchAll(COUPLING)) {
-    const which = (m[1] ?? m[2]).trim();
-    if (which.length > 12 || /[A-Za-z]{4,}/.test(which)) continue;
+  // (read as Check NMR Data reads it: thin and narrow no-break spaces are spaces, and every hyphen and minus a "-")
+  // (the label is given as typed: the plain text has the same length, so its place is the text's)
+  for (const m of plainJSpaces(text).matchAll(COUPLING)) {
+    const plain = m[1] ?? m[2], at = m.index! + m[0].indexOf(plain);
+    const which = text.slice(at, at + plain.length).trim();
+    const read = plain.trim();
+    if (read.length > 12 || /[A-Za-z]{4,}/.test(read)) continue;
     // (a label that closes a bracket it never opened, or holds an integration, runs on past the
     // peak's details: "(d, J 8, 2H), dr = 95")
     // (a nucleus's mass number, "1H-19F", "13C,1H" or "F-1H", is no integration)
     // (a label written J_1H-19F or J_{1H-19F}: its nuclei read without the _ and braces)
-    const bare = which.replace(/^_?\{?|\}$/g, '').replace(/\([^()]*\)/g, '')
-      .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
+    const bare = read.replace(/^_?\{?|\}$/g, '').replace(/\([^()]*\)/g, '')
+      .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑‒\/,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
     if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
     for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }

@@ -470,9 +470,10 @@ function formatDate(v: number, sec: Section): string {
       } else if (/^d+$/.test(low)) out += low.length === 1 ? String(D) : low.length === 2 ? String(D).padStart(2, '0') : low.length === 3 ? DAYS[wd].slice(0, 3) : DAYS[wd];
       else if (/^h+$/.test(low)) { const hh = ampm ? ((h + 11) % 12) + 1 : h; out += low.length >= 2 ? String(hh).padStart(2, '0') : String(hh); }
       else if (/^s+$/.test(low)) out += low.length >= 2 ? String(s).padStart(2, '0') : String(s);
-      else if (/^\[h+\]$/.test(low)) out += String(Math.floor(secs / 3600));
-      else if (/^\[m+\]$/.test(low)) out += String(Math.floor(secs / 60));
-      else if (/^\[s+\]$/.test(low)) out += String(Math.floor(secs));
+      // (elapsed time: [hh] is at least two digits, 06:00, as hh is)
+      else if (/^\[h+\]$/.test(low)) out += String(Math.floor(secs / 3600)).padStart(low.length - 2, '0');
+      else if (/^\[m+\]$/.test(low)) out += String(Math.floor(secs / 60)).padStart(low.length - 2, '0');
+      else if (/^\[s+\]$/.test(low)) out += String(Math.floor(secs)).padStart(low.length - 2, '0');
       else if (low === 'am/pm') out += h < 12 ? (t[0] === 'a' ? 'am' : 'AM') : (t[0] === 'a' ? 'pm' : 'PM');
       else if (low === 'a/p') out += h < 12 ? 'A' : 'P';
       else if (/^\.0+$/.test(low)) out += (ms / 1000).toFixed(Math.min(low.length - 1, 99)).slice(1);

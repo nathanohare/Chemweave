@@ -432,8 +432,9 @@ describe('the command line\'s Office export of a picture with Picture Format set
     const src = `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`;
     doc.bulk(() => doc.addShape({ kind: 'picture', x1: 20, y1: 30, x2: 100, y2: 80, src, px: { w: 40, h: 30 }, fx: { bg: { tol: 0.3 } } } as Omit<Shape, 'id'>));
     const written = await writeOffice({ name: 'Example', doc }, format);
-    expect(written.notes?.join(' ')).toMatch(/Picture Format settings/);
-    expect(written.notes?.join(' ')).toMatch(/original photo/);
+    // (PowerPoint keeps the original photo with the settings; Word has no place for them and leaves a removed-background picture out)
+    expect(written.notes?.join(' ')).toMatch(format === 'pptx' ? /Picture Format settings/ : /removed background/);
+    expect(written.notes?.join(' ')).toMatch(format === 'pptx' ? /original photo/ : /left out of the Word file/);
     // (and a picture with none says nothing)
     const plain = new Doc();
     plain.bulk(() => plain.addShape({ kind: 'picture', x1: 20, y1: 30, x2: 100, y2: 80, src, px: { w: 40, h: 30 } } as Omit<Shape, 'id'>));
@@ -570,11 +571,14 @@ describe('a deeply nested diagram outline in a PowerPoint file', () => {
 });
 
 describe('the command line\'s note for a picture with settings Office works itself', () => {
-  it.each(['pptx', 'docx'] as const)('says nothing for a brightness change in a %s file', async (format) => {
+  it.each(['pptx', 'docx'] as const)('says nothing about a brightness change in a PowerPoint file, and that it is not applied in a Word file (%s)', async (format) => {
     const doc = new Doc();
     const src = `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`;
     doc.bulk(() => doc.addShape({ kind: 'picture', x1: 20, y1: 30, x2: 100, y2: 80, src, px: { w: 40, h: 30 }, fx: { bright: 0.3 } } as Omit<Shape, 'id'>));
-    expect((await writeOffice({ name: 'Example', doc }, format)).notes?.join(' ') ?? '').not.toMatch(/Picture Format settings/);
+    const notes = (await writeOffice({ name: 'Example', doc }, format)).notes?.join(' ') ?? '';
+    // (PowerPoint shows it as Office's own; the picture in a Word file is drawn without Picture Format settings, which its note says)
+    if (format === 'pptx') expect(notes).not.toMatch(/Picture Format settings/);
+    else expect(notes).toMatch(/saved as the plain photo/);
   }, 60000);
 
   it('counts only the pictures with a removed background or sharpening', async () => {

@@ -89,11 +89,6 @@ export interface NameTools {
 
 /** The systematic name of a structure (a molfile), only if OPSIN reads it back as the same structure. */
 export async function confirmedName(molblock: string, tools: NameTools): Promise<NameCheck> {
-  // The graph and canonical SMILES used for the round trip describe one configuration.
-  // They cannot verify a name for an enhanced stereo group.
-  if (/^M {2}V30 +MDLV30\/STER(?:AC|EL)\d+\b/m.test(molblock)) {
-    return { ok: false, message: 'The namer can’t yet describe this structure’s racemic or relative stereochemistry.' };
-  }
   const { graph, smiles } = await tools.graph(molblock);
   if (!graph || !smiles) return { ok: false, message: 'This structure can\'t be read (check valences).' };
   if (graph.atoms.some((a) => a.el === '*')) return { ok: false, message: 'Structures with R groups or other unknown atoms have no name.' };
@@ -137,8 +132,126 @@ export function iupacEnclosures(name: string): string {
 }
 
 /**
+ * The and/or stereo groups a CXSMILES names (|&1:1,3,o2:5|: Daylight / ChemAxon CXSMILES, enhanced
+ * stereo): each group's kind (a for absolute, & for and, o for or) and its atoms.
+ */
+export function cxStereoGroups(smiles: string): { kind: 'a' | '&' | 'o'; atoms: number[] }[] {
+  const bar = smiles.indexOf('|');
+  if (bar < 0) return [];
+  const end = smiles.indexOf('|', bar + 1);
+  const out: { kind: 'a' | '&' | 'o'; atoms: number[] }[] = [];
+  let cur: { kind: 'a' | '&' | 'o'; atoms: number[] } | null = null;
+  for (const part of smiles.slice(bar + 1, end < 0 ? undefined : end).split(',')) {
+    const head = /^([a&o])\d*:(\d+)$/.exec(part);
+    if (head) { cur = { kind: head[1] as 'a' | '&' | 'o', atoms: [Number(head[2])] }; out.push(cur); continue; }
+    if (cur && /^\d+$/.test(part)) cur.atoms.push(Number(part));
+    else cur = null;
+  }
+  return out;
+}
+
+/** Why a racemic or relative structure's name can't be given: `mixed` when it has absolute centres beside its racemic or relative ones. */
+export type StereoGroupProblem = 'mixed' | 'unmatched';
+
+/**
+ * A checked name for a structure whose SMILES (a CXSMILES) puts its stereocentres in one and group
+ * (a racemate, Rac) or one or group (relative configuration, Rel): the namer names the enantiomer
+ * drawn, so the name gets rac- or rel- (IUPAC 2013 Recommendations, P-93.1.3), its R and S
+ * descriptors given so the first is R, as P-93.1.3 cites them. The prefix goes on the word that
+ * holds the descriptors, so a salt is "sodium rac-(2R)-…", not "rac-sodium …".
+ * The name as it is when the SMILES has no such group, when the structure is its own mirror image
+ * and its one group holds every centre (`achiral`: a meso compound, a cis/trans ring, pseudoasymmetric r/s centres: P-93.1.3 uses rac-
+ * and rel- with R and S, and such a name already says the configuration), or, when `achiral` isn't
+ * known, when the name has no R or S to put them on (cis/trans, r/s), as before rac- was added.
+ * Pseudoasymmetric r and s are kept as they are: a mirror image doesn't change them (P-92.1.4).
+ * A problem when its groups can't be said so (an absolute centre beside a racemic one, two
+ * groups, or a group that doesn't match the centres the name describes).
+ */
+export function stereoGroupNaming(name: string, smiles: string, achiral?: boolean): { name: string } | { problem: StereoGroupProblem } {
+  const groups = cxStereoGroups(smiles);
+  if (!groups.some((g) => g.kind !== 'a')) return { name };
+  // (its own mirror image as a whole only when one group holds every centre: a meso diol with one
+  // centre racemic is the meso compound and a chiral diastereomer, which its plain name isn't)
+  if (achiral && groups.length === 1 && stereoAtoms(smiles).every((i) => groups[0].atoms.includes(i))) return { name };
+  if (groups.some((g) => g.kind === 'a')) return { problem: 'mixed' };
+  const sets = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs](?:,(?:\d+[a-z]?[′″']*)?[RSEZrs])*)\)/g;
+  const letters: number[] = [];
+  let pseudo = 0;
+  let first = -1;
+  let m: RegExpExecArray | null;
+  while ((m = sets.exec(name))) {
+    const start = m.index + 1;
+    for (const i of descriptorLetters(m[1], true)) {
+      const c = name[start + i];
+      if (c === 'R' || c === 'S') { letters.push(start + i); if (first < 0) first = m.index; } else if (c === 'r' || c === 's') pseudo++;
+    }
+  }
+  if (!letters.length) return achiral === undefined ? { name } : { problem: 'unmatched' };
+  if (groups.length !== 1) return { problem: 'unmatched' };
+  const size = groups[0].atoms.length;
+  // (centres the name describes beyond the group's are absolute ones)
+  if (letters.length > size) return { problem: 'mixed' };
+  if (letters.length !== size && letters.length + pseudo !== size) return { problem: 'unmatched' };
+  const out = [...name];
+  if (out[letters[0]] === 'S') for (const i of letters) out[i] = out[i] === 'R' ? 'S' : 'R';
+  const at = name.lastIndexOf(' ', first) + 1;
+  const flipped = out.join('');
+  return { name: `${flipped.slice(0, at)}${groups[0].kind === '&' ? 'rac' : 'rel'}-${flipped.slice(at)}` };
+}
+
+/**
+ * The atoms of a SMILES (its CXSMILES part left off) with a tetrahedral @ or @@, by their index
+ * in the SMILES's atom order, which CXSMILES atom lists use (Daylight SMILES theory; ChemAxon
+ * CXSMILES): bracket atoms and the organic subset, Cl and Br before C and B.
+ */
+export function stereoAtoms(smiles: string): number[] {
+  const out: number[] = [];
+  let i = 0;
+  for (const m of smiles.split(' ')[0].matchAll(/\[[^\]]*\]|Cl|Br|[BCNOPSFIbcnops*]/g)) {
+    if (m[0].startsWith('[') && /@/.test(m[0])) out.push(i);
+    i++;
+  }
+  return out;
+}
+
+/** stereoGroupNaming's name, or null when it can't be given. */
+export function stereoGroupName(name: string, smiles: string, achiral?: boolean): string | null {
+  const r = stereoGroupNaming(name, smiles, achiral);
+  return 'name' in r ? r.name : null;
+}
+
+/**
+ * The SMILES of the mirror image of `smiles` (its CXSMILES part left off): every tetrahedral
+ * centre's @ and @@ swapped (Daylight SMILES theory: @ and @@ are the two senses of a centre;
+ * double-bond / and \ are unchanged by reflection).
+ */
+export function mirrorSmiles(smiles: string): string {
+  const plain = smiles.split(' ')[0];
+  return plain.replace(/@@?/g, (x) => (x === '@' ? '@@' : '@'));
+}
+
+/**
+ * stereoGroupNaming for a name the namer gave, with whether the structure is its own mirror image
+ * worked out by the engine (its canonical SMILES and its mirror image's the same); not known when
+ * the engine can't say.
+ */
+export async function namedWithStereoGroups(name: string, smiles: string, tools: Pick<NameTools, 'canonical'>): Promise<{ name: string } | { problem: StereoGroupProblem }> {
+  if (!cxStereoGroups(smiles).some((g) => g.kind !== 'a')) return { name };
+  const plain = smiles.split(' ')[0];
+  let achiral: boolean | undefined;
+  // (a centre of another class, @SP1 or @TB1, isn't mirrored by swapping @ and @@: not known)
+  if (!/@(?:TH|AL|SP|TB|OH)\d/.test(plain)) {
+    try {
+      const [a, b] = await Promise.all([tools.canonical(plain), tools.canonical(mirrorSmiles(plain))]);
+      if (a && b) achiral = a === b;
+    } catch { /* not known */ }
+  }
+  return stereoGroupNaming(name, smiles, achiral);
+}
+
+/**
  * A name as caption text, with the italics IUPAC uses (P-16.6, P-93): stereodescriptors (R, S,
- * E, Z, r, s, cis, trans, rel), element-symbol locants (N, O, S, …), indicated hydrogen (1H),
+ * E, Z, r, s, cis, trans, rac, rel), element-symbol locants (N, O, S, …), indicated hydrogen (1H),
  * tert and sec, and the letters of fusion locants ([b], [2,3-c]).
  */
 export function nameRuns(name: string): TextRun[] {
@@ -152,7 +265,7 @@ export function nameRuns(name: string): TextRun[] {
     // (the last letter of each item, r and s too: descriptorLetters)
     for (const i of descriptorLetters(m[1], true)) mark(start + i, start + i + 1);
   }
-  const words = notAfter(/(cis|trans|rel|tert|sec)(?=-)/g, /[A-Za-z]/);
+  const words = notAfter(/(cis|trans|rac|rel|tert|sec)(?=-)/g, /[A-Za-z]/);
   while ((m = words.exec(name))) mark(m.index, m.index + m[1].length);
   // element-symbol locants: N-methyl, N,N-diethyl, N′-, O-acetyl, S-benzyl, N1-
   const atomLocants = notAfter(/(N|O|S|P|Se|Te|B|Si|As)(?=\d*[′″']*[,\-])/g, /[A-Za-z]/);

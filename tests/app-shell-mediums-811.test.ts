@@ -40,12 +40,16 @@ describe('Cropped pictures in exported files', () => {
   });
   it('Export to PDF cuts them down before writing', () => {
     const b = body('async function exportPdf(');
-    expect(b.indexOf('cropPicturesForSvg(')).toBeGreaterThan(0);
-    expect(b.indexOf('cropPicturesForSvg(')).toBeLessThan(b.indexOf('writePdf('));
+    // (each page's, by the helper Print uses too: svg.ts cropPagesForSvg)
+    expect(b.indexOf('cropPagesForSvg(')).toBeGreaterThan(0);
+    expect(b.indexOf('cropPagesForSvg(')).toBeLessThan(b.indexOf('writePdf('));
     // (inside the try: a picture too big to cut gives a message, not a progress window left open)
-    expect(b.lastIndexOf('try {', b.indexOf('cropPicturesForSvg('))).toBeGreaterThan(b.indexOf('watch?.show()'));
+    expect(b.lastIndexOf('try {', b.indexOf('cropPagesForSvg('))).toBeGreaterThan(b.indexOf('watch?.show()'));
     // (a picture's pixels are let go after its last cropped copy, not all held until the file is written)
-    expect(b).toMatch(/if \(left > 0\) read\.set\(src, got\); else read\.delete\(src\);/);
+    const svg = readFileSync('src/render/svg.ts', 'utf8');
+    const helper = svg.slice(svg.indexOf('export async function cropPagesForSvg('));
+    expect(helper.slice(0, helper.indexOf('\n}\n'))).toMatch(/if \(left > 0\) read\.set\(src, got\); else read\.delete\(src\);/);
+    expect(helper).toContain('cropPicturesForSvg(');
   });
   it('keeps a cropped picture at its own resolution, above 300 dpi', async () => {
     const { cropPicturesForSvg } = await import('../src/render/svg');

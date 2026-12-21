@@ -24,6 +24,7 @@ import type { Selection } from '../editor/editor';
 import { splitSlide } from './split-slide';
 import { plainText } from '../richtext';
 import { SAME_VIEW, viewBetween } from './turn3d';
+import { minOf } from '../io/min-max';
 
 // ---------------------------------------------------------------- transitions
 
@@ -436,9 +437,25 @@ export function splitParas(parts: Part[], anims: Anim[], paraCount: (captionId: 
   if (!split.size) return parts;
   return parts.flatMap((p) => {
     if (p.kind !== 'text' || p.para !== undefined) return [p];
-    const id = Math.min(...p.sel.captions);
+    const id = minOf(p.sel.captions);
     if (!split.has(id)) return [p];
     return Array.from({ length: Math.max(1, paraCount(id)) }, (_, k): Part => ({ kind: 'text', sel: p.sel, para: k }));
+  });
+}
+
+/**
+ * An effect on a whole text box that is also played a paragraph at a time (another of its
+ * animations is by paragraph): the box is in one part for each paragraph then, so the effect is
+ * put on each of them, all at once (the first as it was, the rest With it, after the same delay).
+ */
+export function wholeOnParas(anims: Anim[], parts: Part[]): Anim[] {
+  const split = new Set(parts.filter((p) => p.para !== undefined && p.kind === 'text').map((p) => minOf(p.sel.captions)));
+  if (!split.size) return anims;
+  return anims.flatMap((a) => {
+    if (a.target.kind !== 'caption' || a.target.para !== undefined || !split.has(a.target.id)) return [a];
+    const mine = parts.filter((p) => p.para !== undefined && p.sel.captions.has(a.target.id));
+    if (!mine.length || parts.some((p) => p.para === undefined && partHolds(p, a.target))) return [a];
+    return mine.map((p, k) => ({ ...a, target: { ...a.target, para: p.para }, ...(k ? { start: 'with' as const } : {}) }));
   });
 }
 
@@ -630,9 +647,12 @@ export function partStates(parts: Part[], anims: Anim[], done: number, t: number
       out.set(p, { visible: true, running: { anim: it.anim, p: Math.max(0, Math.min(1, (at - it.start) / span)) } });
     }
   };
+  // (a click's effects in the order they start, while it plays and once it has played alike: one
+  // set with a delay is over one With it that starts at once, before the click ends and after)
+  const byStart = (st: Step) => [...st.items].sort((a, b) => a.start - b.start);
   const play = (list: Step[], n: number, tt: number) => list.forEach((st, k) => {
-    if (k < n) for (const it of st.items) apply(it, Infinity);
-    else if (k === n && tt >= 0) for (const it of [...st.items].sort((a, b) => a.start - b.start)) apply(it, tt);
+    if (k < n) for (const it of byStart(st)) apply(it, Infinity);
+    else if (k === n && tt >= 0) for (const it of byStart(st)) apply(it, tt);
   });
   play(steps, done, t);
   if (fired?.size) {
@@ -660,9 +680,9 @@ const NS_P159 = 'http://schemas.microsoft.com/office/powerpoint/2015/09/main';
 
 /** A slide's transition as PowerPoint writes it: its own duration for PowerPoint 2010 and later, a named speed for older ones. */
 export function transitionXml(t: Transition | undefined): string {
-  if (!t || (t.kind === 'none' && !t.advanceAfter)) return '';
+  if (!t || (t.kind === 'none' && t.advanceAfter === undefined)) return '';
   const spd = t.dur <= 0.5 ? 'fast' : t.dur <= 0.75 ? 'med' : 'slow';
-  const adv = t.advanceAfter ? ` advTm="${Math.round(t.advanceAfter * 1000)}"` : '';
+  const adv = t.advanceAfter !== undefined ? ` advTm="${Math.round(t.advanceAfter * 1000)}"` : '';
   if (t.kind === 'morph') {
     // PowerPoint 2019 and 365 morph; older ones fade
     return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:p159="${NS_P159}" xmlns:p14="${NS_P14}" Requires="p159">` +
@@ -698,7 +718,7 @@ export function readTransition(sld: Element, warn: (s: string) => void): Transit
       warn('Slide transitions other than Fade, Push, Wipe, Cover and Morph were imported as Fade.');
     }
   }
-  return { kind, ...(dir ? { dir } : {}), dur: +dur.toFixed(3), ...(adv ? { advanceAfter: Number(adv) / 1000 } : {}) };
+  return { kind, ...(dir ? { dir } : {}), dur: +dur.toFixed(3), ...(adv && /^\s*\d+(\.\d*)?\s*$/.test(adv) ? { advanceAfter: Number(adv) / 1000 } : {}) };
 }
 
 // ---------------------------------------------------------------- PowerPoint: animations

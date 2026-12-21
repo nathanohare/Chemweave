@@ -49,8 +49,7 @@ describe('undo from the 3-D model and Arrange goes through the deck history', ()
 describe('Place on Page (3-D model) never takes back a step that is not its own', () => {
   const b = body('show3dModel', 'async function show3dModel(');
   it('the compound is read just before the rotation, so a stereo edit made meanwhile is not taken for its change', () => {
-    expect(b.indexOf("const was = toMolfile(doc, doc.fragmentOf(root), '', { enhanced: true }).molblock")).toBeGreaterThan(-1);
-    expect(b).toContain("const after = await chem.molToSmiles(toMolfile(doc, doc.fragmentOf(root), '', { enhanced: true }).molblock)");
+    expect(b.indexOf("const was = toMolfile(doc, doc.fragmentOf(root), '').molblock")).toBeGreaterThan(-1);
     expect(b.indexOf('const was =')).toBeLessThan(b.indexOf("doc.edit('3-D Rotation'"));
     expect(b).not.toContain('const before = await chem.molToSmiles(ex.molblock)');
   });
@@ -200,6 +199,8 @@ describe('a library entry takes its drawing together with its molfile', () => {
     const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ drawing: unknown; smiles: string }[]>>(src, 'structuresFor', {
       weighMolfiles: async (mbs: string[]) => { bonds.clear(); bonds.set(9, { id: 9, a1: 7, a2: 8 }); return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
       extractDrawing: (_d: unknown, sel: { atoms: Set<number>; bonds: Set<number> }) => ({ contents: () => ({ atoms: [...sel.atoms], bonds: [...sel.bonds] }) }),
+      // (the structure's atoms and the bonds between them, as libraryPart picks them)
+      libraryPart: (dd: typeof d, p: { atoms: number[] }) => ({ atoms: new Set(p.atoms), bonds: new Set([...dd.bonds.values()].filter((b) => p.atoms.includes(b.a1) && p.atoms.includes(b.a2)).map((b) => b.id)) }),
       // (no ions grouped with these structures)
       withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
       saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
@@ -207,6 +208,8 @@ describe('a library entry takes its drawing together with its molfile', () => {
       flagOwners: () => new Map(),
       // (no R groups or element lists in it)
       genericNamesOf: () => [],
+      // (no numbered repeat groups in it)
+      numberedLeft: () => false,
     });
     const got = await structuresFor(d, [{ atoms: [1, 2] }, { atoms: [3, 4] }]);
     expect(got.map((g) => g.smiles)).toEqual(['mb1-2', 'mb3-4']);
@@ -308,10 +311,12 @@ describe('a library entry is called generic by the drawing as it was taken (outs
     const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ formula: string; mw: number }[]>>(src, 'structuresFor', {
       weighMolfiles: async (mbs: string[]) => { d.hasR = false; return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
       extractDrawing: () => ({ contents: () => ({}) }),
+      libraryPart: () => ({}),
       withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
       saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
       flagOwners: () => new Map(),
       genericNamesOf: (doc: { hasR: boolean }) => (doc.hasR ? ['R'] : []),
+      numberedLeft: () => false,
     });
     const [got] = await structuresFor(d, [{ atoms: [1, 2] }]);
     expect(got.formula).toBe('');

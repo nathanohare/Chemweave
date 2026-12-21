@@ -9,23 +9,24 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
-import { drawnOutMolfile } from '../src/chem/molfile';
-import { repeatGroups } from '../src/chem/polymer';
-import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached';
-import { captionReading } from '../src/chem/species';
+import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
+import { REPEAT_LEFT_NAME, repeatGroups } from '../src/chem/polymer';
+import { bracketsAround } from '../src/objects';
+import { descriptorSig, nameSig, weighInputs } from '../src/editor/attached';
+import { captionReading, placeSpecies } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { patternIds } from '../src/si/compound-ids';
 import { INDEX_VERSION, indexText, parseIndex } from '../src/library/file-index';
-import { extractDrawing } from '../src/io/clipboard';
-import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
+import { moveItemShape, plainMeasure, setRoleLimits } from '../src/chem/reaction';
 import { StepCache } from '../src/chem/step-cache';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
 import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
-import { addChiralFlag, flagOwners, isChiralFlag, structureFlag } from '../src/chem/chiral-flag';
+import { addChiralFlag, flagOwners, isChiralFlag } from '../src/chem/chiral-flag';
 import { genericNamesOf } from '../src/chem/markush';
 import { readSdRecords } from '../src/io/sheet-files';
-import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
+import { extractDrawing } from '../src/io/clipboard';
+import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
@@ -72,9 +73,8 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     const flashes: string[] = [];
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
-      // Ethanol, PubChem CID 702.
-      chem: { ready: true, molToSmiles: async () => 'CCO' }, drawnOutMolfile, repeatGroups, flagOwners, structureFlag, sameDrawing: () => ({ left: () => false }),
-      namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc,
+      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, drawnOutMolfile, REPEAT_LEFT_NAME, sameDrawing: () => ({ left: () => false }),
+      namer: { ready: true }, scheduleAnalysis: () => {}, nameSig, repeatGroups, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
       nameOf: async () => {
         if (edit === true) doc.edit('N', () => doc.updateAtom(o, { z: 7 }));
@@ -83,6 +83,7 @@ describe('Structure to Name gives no name to a structure edited while it was nam
       },
       editor: { measure: () => plainMeasure(doc), changed: () => {} },
       lookCaption: () => ({ x: 0, y: 0, runs: textRuns('ethanol'), justify: 'left' }), nameRuns: () => [], placeAttached: () => {},
+      weighInputs, placeSpecies,
     });
     return { doc, flashes, go: structureToName };
   };
@@ -107,6 +108,22 @@ describe('Structure to Name gives no name to a structure edited while it was nam
       return { chain, me, bond: doc.addBond(chain[1], me, 1).id };
     });
     const r = run((d) => d.edit('move', () => { d.removeBond(bond); d.addBond(chain[2], me, 1); }), { doc, o: me, frag: doc.fragmentOf(me) });
+    await r.go();
+    expect(r.doc.captions.size).toBe(0);
+  });
+  // (outside review of #1243)
+  it('a repeat group count changed while the namer runs: no name is added', async () => {
+    // CH3–[CH2]4–CH3 (hexane) made CH3–[CH2]6–CH3 (octane): the same atoms and bonds
+    const doc = new Doc();
+    const { mid, label } = doc.edit('hexane', () => {
+      const chain = [0, 1, 2].map((i) => doc.addAtom(i * L, i % 2 ? -L / 2 : 0, 6).id);
+      for (let i = 1; i < 3; i++) doc.addBond(chain[i - 1], chain[i], 1);
+      const [l, r] = bracketsAround({ x1: L * 0.5, y1: -L, x2: L * 1.5, y2: L * 0.5 }, 'square');
+      doc.addShape(l);
+      return { mid: chain[1], label: doc.addShape({ ...r, repeat: '4' }).id };
+    });
+    expect(repeatGroups(doc).map((g) => g.inner.length)).toEqual([1]);
+    const r = run((d) => d.edit('count', () => d.updateShape(label, { repeat: '6' })), { doc, o: mid, frag: doc.fragmentOf(mid) });
     await r.go();
     expect(r.doc.captions.size).toBe(0);
   });
@@ -264,7 +281,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, extractDrawing, flagOwners, genericNamesOf,
+    withSalts, saltMolfile, extractDrawing, libraryPart, flagOwners, genericNamesOf, numberedLeft,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');
@@ -460,7 +477,7 @@ describe('Attach Descriptors keeps the signature of the structure it weighed', (
     const before = descriptorSig(doc, frag, plainMeasure(doc), [], false);
     const sigs: string[] = [];
     const attachDescriptors = runnable<(frags: Set<number>[]) => Promise<void>>(body('async function attachDescriptors('), 'attachDescriptors', {
-      chosenStructures: () => [frag], WHY: {}, flash: () => {}, chem: { ready: true }, sameDrawing: () => ({ left: () => false }),
+      chosenStructures: () => [frag], oneBySalt: (f: Set<number>[]) => f, saltFragment: () => frag, WHY: {}, flash: () => {}, chem: { ready: true }, sameDrawing: () => ({ left: () => false }),
       repeatGroups: () => [], newDescriptors: () => ['formula'], descriptorSig, descriptorName: async () => null, doc,
       // ethanol, C2H6O, weighed; the oxygen made a nitrogen before the answer comes back
       weighed: async () => { doc.edit('N', () => doc.updateAtom(o, { z: 7 })); return { r: { formula: 'C2H6O' } }; },
@@ -492,6 +509,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      moveWithBrackets: runnable(body('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape }),
     });
     // (handled: Paste doesn't go on to put the file's lines in a text box)
     expect(await pasteReaction(rxn, { x: 0, y: 0 })).toBe(true);
@@ -510,6 +528,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => { throw new Error('Clean Up Reaction failed'); }, placeClear: () => {}, changed: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      moveWithBrackets: runnable(body('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape }),
     });
     await pasteReaction(rxn, { x: 0, y: 0 });
     expect(doc.atoms.size).toBe(0);
@@ -609,7 +628,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     { role: 'Product', name: 'B', atoms: [2], molblock: METHANE, formula: 'CH4', smiles: 'C' },
   ];
   const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
-    chem: { ready: true }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
+    chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
     reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
   });
   it('copies it as an RXN file', async () => {
@@ -628,7 +647,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     const copied: string[] = [], flashes: string[] = [];
     const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
     await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
-      chem: { ready: true }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
+      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
       reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
     })('smiles');
     expect(copied).toHaveLength(0);

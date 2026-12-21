@@ -163,6 +163,14 @@ function chargeAfter(text: string, m: Found, look: (i: number) => CharLook): Set
   // (only what the run itself carries counts: formula style shows SO42- as SO₄₂⁻ with no choice made)
   const own = (i: number) => { const l = look(i); return l.derived ? 'base' : l.pos; };
   if (own(m.end) === 'sup' && edits.some((e) => own(e.start + m.start) === 'sub')) return new Set();
+  // a charge the rule leaves to the person (NO31-: a count of 31, or NO₃ with a charge of 1-) that
+  // they raised by hand, the sign and the digits before it: theirs, not lowered with the count
+  if (!edits.length && own(m.end) === 'sup') {
+    const raised = new Set<number>();
+    for (let i = m.end - 1; i > m.start && /\d/.test(text[i]) && own(i) === 'sup'; i--) raised.add(i);
+    if (raised.size) raised.add(m.end);
+    return raised;
+  }
   return new Set(edits.map((e) => e.start + m.start));
 }
 

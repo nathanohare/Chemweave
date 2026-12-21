@@ -307,6 +307,14 @@ export function structureFromCif(block: CifBlock): Structure {
  * top of each other that a formula would count in full. The sites are given back so the figure can say
  * which they are (review of PR #1074).
  */
+/**
+ * The atom that stands for a site shared by several elements: the one with the largest share, the
+ * first listed on a tie (as the figure draws the site, and as the molecule's formula counts it).
+ */
+export function siteMain<T>(site: readonly T[], share: (a: T) => number): T {
+  return site.reduce((m, a) => (share(a) > share(m) ? a : m), site[0]);
+}
+
 function oneAtomPerSite(atoms: XAtomSite[]): { kept: XAtomSite[]; shared: SharedSite[] } {
   const at = (a: XAtomSite) => `${a.part}|${a.frac.map((v) => Math.round((v - Math.floor(v + 1e-6)) * 2000) % 2000).join(',')}`;
   const bySite = new Map<string, XAtomSite[]>();
@@ -315,7 +323,7 @@ function oneAtomPerSite(atoms: XAtomSite[]): { kept: XAtomSite[]; shared: Shared
   const shared: SharedSite[] = [];
   for (const l of bySite.values()) {
     if (new Set(l.map((a) => a.element)).size < 2) continue;
-    const main = l.reduce((m, a) => (a.occupancy > m.occupancy ? a : m), l[0]);
+    const main = siteMain(l, (a) => a.occupancy);
     for (const a of l) if (a !== main) drop.add(a);
     shared.push({ label: main.label, shares: l.map((a) => ({ element: a.element, occupancy: a.occupancy })) });
   }
@@ -501,7 +509,14 @@ function formulaMarked(text: string): string {
 
 /** A Hermann–Mauguin symbol as printed: "P 21/c" → "*P*2_{1}/*c*", "P -1" → "*P*1̄"; a monoclinic full symbol in its short form ("P 1 21/c 1" → *P*2_{1}/*c*). */
 export function spaceGroupMarked(text: string): string {
-  let parts = cifPlain(text).replace(/_/g, ' ').split(/\s+/).filter(Boolean);
+  // (a screw axis written with an underscore, "P 2_1/c", is 2₁ as "P 21/c" writes it: never split
+  // into 2 and 1; one straight after it, "P2_12_12_1", is the next part. An underscore between two
+  // numbers that is not a screw axis n_m, m less than n ("P_21_21_21"), is a space as any other;
+  // so is every underscore of a symbol written with them for spaces from its lattice letter on,
+  // "P_4_2_2" or "P_43_21_2")
+  const plain = cifPlain(text);
+  const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? n + m + (more ? ' ' : '') : all));
+  let parts = screws.replace(/_/g, ' ').split(/\s+/).filter(Boolean);
   if (parts.length === 4 && parts.filter((p) => p === '1').length === 2) parts = [parts[0], ...parts.slice(1).filter((p) => p !== '1')];
   return parts.map((p) => p.replace(/-(\d)/g, '$1̅').replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), '$1_{$2}').replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
 }

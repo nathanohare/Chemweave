@@ -106,12 +106,18 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     expect(s.formula).toBe('');
     expect(s.error).toMatch(/numbered repeat group/);
   }, 30000);
-  it('says why a structure is left out of a SMILES file, and that a MOL file holds one unit', async () => {
+  it('says why a structure is left out of a SMILES file, and that a Marvin document holds one unit of a group too big to draw out', async () => {
     const big = await smilesLines([{ name: 'Long', doc: butane('5000') }]);
     expect(big.data).toBe('');
     expect(big.notes.join('\n')).toMatch(/^Long: left out: .*numbered repeat group/);
+    // (a group drawn out is the whole molecule in the file, and a molfile keeps one too big to draw
+    // out with its brackets and number (a structural repeat unit): nothing to say for either)
     const mol = await writeDrawing({ name: 'Octane', doc: butane('3') }, 'mol');
-    expect(mol.notes.join('\n')).toMatch(/1 numbered repeat group written as one unit/);
+    expect(mol.notes.join('\n')).not.toMatch(/numbered repeat group/);
+    expect((await writeDrawing({ name: 'Long', doc: butane('5000') }, 'mol')).notes.join('\n')).not.toMatch(/numbered repeat group/);
+    expect((await writeDrawing({ name: 'Octane', doc: butane('3') }, 'mrv')).notes.join('\n')).not.toMatch(/numbered repeat group/);
+    // (a Marvin document from here has no brackets: the unit alone, which is said)
+    expect((await writeDrawing({ name: 'Long', doc: butane('5000') }, 'mrv')).notes.join('\n')).toMatch(/1 numbered repeat group written as one unit/);
     expect((await writeDrawing({ name: 'Butane', doc: butane('n') }, 'mol')).notes.join('\n')).not.toMatch(/numbered repeat group/);
   }, 30000);
   it('refuses a count too big to give a formula of whole numbers, rather than C2e+25 or Infinity', async () => {
@@ -168,11 +174,11 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     three.edit('n', () => { const n = [...three.atoms.values()][2]; three.updateAtom(n.id, { z: 7, charge: 1 }); });
     expect((await structures(three))[0].charge).toBe(3);
   }, 30000);
-  it('counts only the numbered groups a MOL file holds: none for empty brackets', async () => {
-    const empty = butane('3');
+  it('counts only the numbered groups a Marvin document holds: none for empty brackets', async () => {
+    const empty = butane('5000');
     // (a second pair of brackets labeled 4 round nothing, far from the structure)
     empty.edit('e', () => { const [l, r] = bracketsAround({ x1: 500, y1: 84, x2: 525, y2: 108 }, 'square'); empty.addShape(l); empty.addShape({ ...r, repeat: '4' }); });
-    expect((await writeDrawing({ name: 'Octane', doc: empty }, 'mol')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
+    expect((await writeDrawing({ name: 'Long', doc: empty }, 'mrv')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
   }, 30000);
   it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
     for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');

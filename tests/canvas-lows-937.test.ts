@@ -665,19 +665,19 @@ describe('Copy as RXN keeps AND and OR groups', () => {
   }
   const roles = ['Starting material', 'Product'];
   async function run(doc: Doc, groups: number[][], roleOf = (i: number) => roles[i]) {
-    const { toMolfile, speciesMolfiles } = await import('../src/chem/molfile');
+    const { toMolfile, savedMolfile, speciesMolfiles } = await import('../src/chem/molfile');
     const reaction = await import('../src/chem/reaction-io');
     let v3000Builds = 0;
     const said: string[] = [];
     const copied: string[] = [];
     const stepSpecies = runnable<(got: unknown, maps?: boolean, enhanced?: boolean, v3000?: boolean) => Promise<unknown[]>>(mainBody('async function stepSpecies('), 'stepSpecies', {
-      doc, speciesMolfiles, toMolfile: (...a: Parameters<typeof toMolfile>) => { if (a[3]?.v3000) v3000Builds++; return toMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, hasWildcard: () => false,
-      repeatGroups: (await import('../src/chem/polymer')).repeatGroups,
+      doc, speciesMolfiles, toMolfile: (...a: Parameters<typeof toMolfile>) => { if (a[3]?.v3000) v3000Builds++; return toMolfile(...a); },
+      savedMolfile: (...a: Parameters<typeof savedMolfile>) => { if (a[3]?.v3000) v3000Builds++; return savedMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, hasWildcard: () => false,
       stepMembers: () => groups.map((atoms, i) => ({ role: roleOf(i), atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: 'C4H10O', charge: 0, mw: 74.12, smiles: 'CCO' })) }) },
     });
     const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', {
-      chem: { ready: true }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
+      chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
       reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
@@ -690,7 +690,8 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     expect(text.startsWith('$RXN V3000')).toBe(true);
     // BIOVIA CTfile Formats, V3000 collections: an AND group is MDLV30/STERACn over its atoms
     expect(text).toContain('M  V30 MDLV30/STERAC1 ATOMS=(1 2)');
-    expect(said.join(' ')).toMatch(/RXN V3000.*V2000 can't hold AND and OR stereo groups/);
+    // (the reason as the molfile writer gives it, the same words as Save As MOL's message)
+    expect(said.join(' ')).toMatch(/RXN V3000.*V2000 can't hold and\/or stereo groups/);
     // and Paste reads it back: one starting material, one product, the group on the same atom
     const back = reaction.parseRxn(text)!;
     expect(back.reactants).toHaveLength(1);
@@ -748,7 +749,9 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       enhancedGroupsFor: model.enhancedGroupsFor, enhancedGroupsFrom: model.enhancedGroupsFrom, usedStereoGroups: model.usedStereoGroups, rxnWrittenHere: reaction.rxnWrittenHere, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
-      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
+      pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
+      moveWithBrackets: runnable(mainBody('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape: (await later('chem/reaction')).moveItemShape }),
     });
     expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);
     expect(said).toEqual([]);

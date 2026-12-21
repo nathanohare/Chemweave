@@ -8,8 +8,7 @@
 // weights come from the chemistry engine (`analyze`), asked once for every row.
 
 import type { Doc } from '../model';
-import { drawnOutMolfile, toMolfile, type MolExport } from './molfile';
-import { repeatGroups } from './polymer';
+import { drawnOutMolfile, toMolfile } from './molfile';
 import { chemText, readSpecies, type StepMember } from './species';
 import { isCondition, reagentPieces, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
@@ -26,10 +25,11 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   // rows drawn with an R group or an element list stand for several compounds: the engine weighs
   // only their core, so they get no formula or weight (left for the person to type)
   // (the molfile's own wildcard atoms, an unlabeled * too, or a label the drawing reads as generic)
-  const groups = repeatGroups(doc);
-  const read = (row: StoichRow, ex: MolExport, atoms: Iterable<number> = []) => {
-    if (ex.repeatProblem) { rows.push({ ...row, name: row.name || 'Repeat group' }); return; }
+  // (and one with a numbered repeat group too large to draw out: its molfile is one unit of it)
+  const left = new Set<StoichRow>();
+  const read = (row: StoichRow, ex: { molblock: string; map: number[]; generic?: unknown[]; repeatLeft?: boolean }, atoms: Iterable<number> = []) => {
     if (ex.generic?.length || genericNamesOf(doc, atoms).length) row.generic = true;
+    if (ex.repeatLeft) { row.generic = true; left.add(row); }
     at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row);
   };
   for (const w of members) {
@@ -60,10 +60,11 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     // to none, so a neutral molecule drawn that way is still a molecule of its own)
     const charged = frags.some((f) => f.reduce((q, a) => q + (doc.atoms.get(a)?.charge ?? 0), 0) !== 0);
     if (frags.length > 1 && !charged) {
-      for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f, {}, groups), f);
+      // (each numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, not the propane drawn)
+      for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f), f);
       continue;
     }
-    read({ role: w.role, name }, drawnOutMolfile(doc, w.atoms, { species: w.species }, groups, name.replace(/\s+/g, ' ').slice(0, 80)), w.atoms);
+    read({ role: w.role, name }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
   const res = mols.length ? await analyze(mols).catch(() => null) : null;
@@ -74,7 +75,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     if (one && !one.error && hasWildcard(one)) row.generic = true;
     if (row.generic) {
       const core = one && !one.error ? one.formula : '';
-      if (!row.name) row.name = core ? `${core} (core only)` : 'Generic structure';
+      if (!row.name) row.name = left.has(row) ? 'Structure with a repeat group that can\'t be drawn out' : core ? `${core} (core only)` : 'Generic structure';
       return;
     }
     if (!one || one.error) return;

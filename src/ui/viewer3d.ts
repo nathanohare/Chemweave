@@ -20,7 +20,7 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
-import { chargeAndMultiplicity, qmInput, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
@@ -45,10 +45,10 @@ export type Style3d = 'ball-stick' | 'sticks' | 'wire' | 'spacefill';
 type Tier = 'quick' | 'search' | 'xtb';
 const TIERS: Tier[] = ['quick', 'search', 'xtb'];
 const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search', xtb: 'xTB Refine' };
-const TIER_TIPS: Record<Tier, string> = {
+export const TIER_TIPS: Record<Tier, string> = {
   quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field. Takes seconds.',
   search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed. Finds shapes Quick misses; under a minute for most molecules.',
-  xtb: 'Re-optimizes the lowest conformers with GFN2-xTB, a fast quantum-chemical method, for more reliable energies than a force field. Takes minutes; desktop app with xtb installed.',
+  xtb: 'Ranks the lowest conformers by GFN2-xTB, a fast quantum-chemical method more reliable than a force field: each is re-optimized, or, with "Optimize each conformer" cleared, only its energy is calculated. Takes minutes; desktop app with xtb installed.',
 };
 
 /** The model's background: light grey, so white hydrogens stand out. */
@@ -112,8 +112,8 @@ export class Viewer3d {
   private run = 0;
 
   constructor(private flash: (msg: string) => void) {
-    // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning)
-    this.box = new FloatBox('3-D Model', () => {}, () => { this.setSpin(false); this.abandon(); });
+    // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning, and closes its Export menu)
+    this.box = new FloatBox('3-D Model', () => {}, () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); });
     this.box.el.classList.add('viewer3d');
     this.box.el.querySelector<HTMLElement>('.fb-pin')!.hidden = true;
     const b = this.box.body;
@@ -321,9 +321,8 @@ export class Viewer3d {
     this.conf = Math.max(0, Math.min(k, m.conformers.length - 1));
     const n = m.conformers.length, c = m.conformers[this.conf], e = c.energy;
     const method = m.method ?? 'MMFF94s+';
-    const xtb = method.startsWith('GFN2');
     this.info.textContent = `${n} conformer${n === 1 ? '' : 's'} · ${method}${m.starts ? ` · from ${m.starts} starts` : ''}`;
-    this.info.title = `ΔE: energy above the lowest (${method})${e !== null ? `; this one ${xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`}` : ''}. Population: Boltzmann population at 25 °C among the conformers listed.`;
+    this.info.title = conformerTip(method, e, m.conformers[0]?.energy ?? null);
     for (const [i, row] of [...this.list.querySelectorAll('tbody tr')].entries()) {
       row.classList.toggle('sel', i === this.conf);
       row.setAttribute('aria-selected', String(i === this.conf));
@@ -363,9 +362,9 @@ export class Viewer3d {
     // what the method does is help, behind the "i"; the line under the switch only says what it found
     setInfo(this.tierInfo, this.tier === 'quick' ? 'Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.'
       : this.tier === 'search' ? 'Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.'
-      : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method, using the xtb program on this computer (desktop app only), and ranks them again.');
+      : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method (or, with "Optimize each conformer" cleared, only calculates their energies), using the xtb program on this computer (desktop app only), and ranks them again.');
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
-      : this.tier === 'xtb' ? (m ? `The lowest ${n} re-optimized with ${m.method}.` : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
+      : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
     this.note.textContent = text ? text + ' ' : '';
     if (m && this.tier !== 'quick') this.note.append(this.again);
@@ -693,8 +692,9 @@ export class Viewer3d {
   /** Export ▾: Gaussian/ORCA input, or every conformer as an XYZ or SD file. */
   private exportMenu(): void {
     const t = this.tools, m = this.model;
-    // (an open menu is closed properly, which also takes its listeners off the page)
-    this.closeMenu?.();
+    // (Export ▾ pressed again while its menu is open closes it, as a menu button does; closed
+    // properly, which also takes its listeners off the page)
+    if (this.closeMenu) { this.closeMenu(); return; }
     document.querySelector('.v3d-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'menu popup-menu v3d-menu';
@@ -811,8 +811,7 @@ export class Viewer3d {
       if (refined !== m) {
         this.replaceModel(refined, 'xtb');
         const n = refined.conformers.length;
-        this.flash(this.stopped ? `xTB stopped. Kept the ${n} conformer${n === 1 ? '' : 's'} refined so far.`
-          : `Refined ${n} conformer${n === 1 ? '' : 's'} with ${refined.method}; ranked again by their xTB energies.`);
+        this.flash(xtbDoneText(n, refined.method ?? 'GFN2-xTB', this.stopped));
       } else if (this.stopped) this.flash('xTB stopped.');
     } catch (e) {
       if (run !== this.run) return;
@@ -862,11 +861,22 @@ export class Viewer3d {
     if (got.method.trim() && method !== got.method.trim()) this.flash(`“${got.method.trim()}” is not spelled for ${prog === 'gaussian' ? 'Gaussian' : 'ORCA'}: wrote ${method} instead. Type another method in Method to change it.`);
     const o: QmOptions = {
       program: prog, method, job: (['opt freq', 'opt', 'sp', 'freq'] as const).find((j) => j === got.job) ?? 'opt freq',
-      solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: Math.round(parseFloat(got.charge) || 0), multiplicity: Math.max(1, Math.round(parseFloat(got.mult) || 1)),
+      solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: 0, multiplicity: 1,
       cores: Math.max(1, Math.round(parseFloat(got.cores) || 1)), memory: Math.max(1, Math.round(parseFloat(got.memory) || 4)), title: '',
     };
     Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
     t.prefs.save();
+    // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start;
+    // the other settings are kept first, as the xTB dialog keeps its own)
+    // (the charge and multiplicity as typed: 1.4 or "abc" is not rounded to a number, nor 0 to a singlet)
+    const ion = qmCharge(m, got.charge);
+    if ('error' in ion) { this.flash(`${ion.error} No file was written. Change Charge and save again; the other settings were kept.`); return; }
+    o.charge = ion.charge;
+    const spin = qmMultiplicity(m, got.mult);
+    if ('error' in spin) { this.flash(`${spin.error} No file was written. Change Multiplicity and save again; the other settings were kept.`); return; }
+    o.multiplicity = spin.multiplicity;
+    const impossible = chargeProblem(m, o.charge, o.multiplicity);
+    if (impossible) { this.flash(`${impossible} No file was written. Change Charge or Multiplicity and save again; the other settings were kept.`); return; }
     const base = (this.box.title || 'conformer').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformer';
     const which = got.which === 'all' ? m.conformers.map((_, i) => i) : [this.conf];
     const files = which.map((i) => {
@@ -933,3 +943,30 @@ function fadeAmount(): number {
   const lum = (c: string) => (parseInt(c.slice(1, 3), 16) * 0.299 + parseInt(c.slice(3, 5), 16) * 0.587 + parseInt(c.slice(5, 7), 16) * 0.114) / 255;
   return Math.max(0, Math.min(0.9, lum(depthShadePrefs.far) - lum(depthShadePrefs.near)));
 }
+
+/**
+ * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in
+ * hartrees for xTB, kcal/mol for the force field), never beside the ΔE wording as if it were one.
+ */
+export function conformerTip(method: string, e: number | null, lowest: number | null): string {
+  const xtb = method.startsWith('GFN2');
+  const de = e !== null && lowest !== null ? e - lowest : null;
+  const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`;
+  const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${de.toFixed(2)} kcal/mol (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
+  return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;
+}
+
+/** What xTB Refine says it did: re-optimized the lowest few, or only worked out their energies at the shapes they had. */
+export function xtbFoundText(n: number, method: string): string {
+  const single = method.includes('single points');
+  return single ? `Energies of the lowest ${n} from ${method}, with their shapes kept.` : `The lowest ${n} re-optimized with ${method}.`;
+}
+
+/** What the message says when xTB Refine ends (or is stopped): refined, or only their energies worked out. */
+export function xtbDoneText(n: number, method: string, stopped = false): string {
+  const single = method.includes('single points');
+  const s = n === 1 ? '' : 's';
+  if (stopped) return single ? `xTB stopped. Kept the energies of the ${n} conformer${s} calculated so far.` : `xTB stopped. Kept the ${n} conformer${s} refined so far.`;
+  return single ? `Calculated the energies of ${n} conformer${s} with ${method}; ranked again by them.` : `Refined ${n} conformer${s} with ${method}; ranked again by their xTB energies.`;
+}
+

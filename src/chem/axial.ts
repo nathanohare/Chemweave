@@ -37,36 +37,26 @@ export interface Mol { atoms: MAtom[]; bonds: MBond[]; nbrs: Nb[][] }
  * as 4 on a single bond and 3 on a double). Atoms are numbered by their IDs, which needn't run
  * without gaps. Null when unreadable.
  */
-export function readV3000Mol(lines: string[], strict = false): { atoms: (MAtom & { sym: string; val: number })[]; bonds: MBond[] } | null {
+function readV3000Mol(lines: string[]): { atoms: MAtom[]; bonds: MBond[] } | null {
   const body = joinV3000(lines).filter((l) => l.startsWith('M  V30 ')).map((l) => l.slice(7).trim());
   const a0 = body.indexOf('BEGIN ATOM'), a1 = body.indexOf('END ATOM');
   const b0 = body.indexOf('BEGIN BOND'), b1 = body.indexOf('END BOND');
   if (a0 < 0 || a1 < a0 || (b0 >= 0) !== (b1 > b0)) return null;
-  if (strict) {
-    const counts = body[1]?.split(/\s+/);
-    if (counts?.[0] !== 'COUNTS' || a0 !== 2 || Number(counts[1]) !== a1 - a0 - 1 || Number(counts[2]) !== (b0 < 0 ? 0 : b1 - b0 - 1)) return null;
-    if (body[0] !== 'BEGIN CTAB' || body.indexOf('END CTAB') <= Math.max(a1, b1)) return null;
-    if ((b0 >= 0 && b0 <= a1) || (b0 < 0 && b1 >= 0)) return null;
-  }
   const key = (w: string[], k: string) => { const f = w.find((t) => t.startsWith(`${k}=`)); return f ? parseInt(f.slice(k.length + 1), 10) || 0 : 0; };
   const ids = new Map<string, number>();
-  const atoms: (MAtom & { sym: string; val: number })[] = [];
+  const atoms: MAtom[] = [];
   for (const t of body.slice(a0 + 1, a1)) {
     const w = t.split(/\s+/);
     const sym = (w[1] ?? '').replace(/^"|"$/g, '');
     if (ids.has(w[0])) return null;
-    const dummy = ['*', 'R', 'R#', 'A'].includes(sym);
-    const z = dummy ? 0 : sym === 'D' || sym === 'T' ? 1 : elementNumber(sym);
-    if (strict && (z === undefined || w.length < 6 || !Number.isFinite(Number(w[4])) || !/^[1-9]\d*$/.test(w[0]))) return null;
     ids.set(w[0], atoms.length);
-    atoms.push({ z: z ?? 0, sym: sym === 'D' || sym === 'T' ? 'H' : sym, val: key(w, 'VAL'), x: Number(w[2]), y: Number(w[3]), charge: key(w, 'CHG'), iso: key(w, 'MASS') || (sym === 'D' ? 2 : sym === 'T' ? 3 : 0), h: 0 });
+    atoms.push({ z: sym === '*' || sym === 'R' || sym === 'A' ? 0 : elementNumber(sym) ?? 0, x: parseFloat(w[2]), y: parseFloat(w[3]), charge: key(w, 'CHG'), iso: key(w, 'MASS') || (sym === 'D' ? 2 : sym === 'T' ? 3 : 0), h: 0 });
   }
   const bonds: MBond[] = [];
   for (const t of b0 >= 0 ? body.slice(b0 + 1, b1) : []) {
     const w = t.split(/\s+/);
     const a = ids.get(w[2]), b = ids.get(w[3]), order = parseInt(w[1], 10), cfg = key(w, 'CFG');
     if (a === undefined || b === undefined) return null;
-    if (strict && (a === b || !/^(?:1|2|3|4|9)$/.test(w[1]) || w.some((x) => x.startsWith('ENDPTS=')))) return null;
     bonds.push({ a, b, order, stereo: cfg === 1 ? 1 : cfg === 3 ? 6 : cfg === 2 ? (order === 2 ? 3 : 4) : 0 });
   }
   return atoms.every((a) => Number.isFinite(a.x) && Number.isFinite(a.y)) ? { atoms, bonds } : null;
