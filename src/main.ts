@@ -13767,7 +13767,7 @@ function whoId(o: object): number {
 }
 
 const preflightPane = madeLater(async (): Promise<PreflightPane> => {
-  const [m, { preflight }, { enlargeText, thickenLines, useArial, fixUntilDone }] = await Promise.all([import('./ui/preflight-pane'), import('./preflight'), import('./preflight-fix')]);
+  const [m, { preflight }, { enlargeText, thickenLines, useArial, fixAsItIsNow }] = await Promise.all([import('./ui/preflight-pane'), import('./preflight'), import('./preflight-fix')]);
   const pane: PreflightPane = new m.PreflightPane({
     figure: () => {
       if (sheetActive() || docActive()) return null;
@@ -13818,11 +13818,12 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       };
       // all the steps are one undo
       const label = { fit: 'Make It Fit', text: 'Enlarge Small Text', lines: 'Thicken Thin Lines', fonts: 'Change Fonts to Arial', style: 'Drawing Style' }[issue.fix ?? 'style'];
-      const done = doc.edit(label, () => fixUntilDone(issue, apply, again));
-      if (done && issue.fix === 'fit') flash(`Scaled to ${Math.round(scaled * 100)} % to fit ${r.size.name.replace(/ \(.*/, '').toLowerCase()}. Text in captions keeps its size.`, 6000);
-      if (done) editor.changed();
+      const how = doc.edit(label, () => fixAsItIsNow(issue, apply, again));
+      if (how === 'done' && issue.fix === 'fit') flash(`Scaled to ${Math.round(scaled * 100)} % to fit ${r.size.name.replace(/ \(.*/, '').toLowerCase()}. Text in captions keeps its size.`, 6000);
+      if (how === 'done') editor.changed();
+      else if (how === 'gone') flash('The figure no longer has this problem.');
       else if (issue.fix !== 'fit') flash('This is in a picture, chart or table: change it there.');
-      return done;
+      return how !== 'stuck';
     },
     // (a slide is its own figure, and a canvas slide's picked keyframe its own too; otherwise the tab whose drawing
     // is showing: one Doc holds whichever tab is in front)

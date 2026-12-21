@@ -147,6 +147,17 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
 }
 
 /**
+ * The finding of a new check that `was` is now: the same rule's, else one with the same fix that
+ * still needs it. Undefined when the figure no longer has the problem.
+ */
+export function findingNow(was: PreflightIssue, r: PreflightResult | null): PreflightIssue | undefined {
+  const same = r?.issues.filter((i) => i.fix === was.fix) ?? [];
+  return same.find((i) => i.rule === was.rule && i.level === was.level && i.title === was.title)
+    ?? same.find((i) => i.rule === was.rule && (i.level === was.level || i.level === 'error' || i.level === 'warning'))
+    ?? (was.fix ? same.find((i) => i.level === 'error' || i.level === 'warning') : undefined);
+}
+
+/**
  * Put a finding right, then check again and go on while the same kind of finding is still there
  * (at most `passes` times): one fix can undo another's work by a hair (a caption made bigger
  * widens the figure, which the journal then shrinks, lines and all), and a figure whose captions
@@ -162,4 +173,15 @@ export function fixUntilDone(first: PreflightIssue, apply: (issue: PreflightIssu
     issue = check()?.issues.find((i) => i.fix === kind && (i.level === 'error' || i.level === 'warning'));
   }
   return any;
+}
+
+/**
+ * Put a finding right as the figure is now: `was` may be from before the last edit, with other sizes
+ * and places. 'gone' when the figure no longer has the problem (nothing is changed), 'stuck' when it
+ * has it and nothing could be changed.
+ */
+export function fixAsItIsNow(was: PreflightIssue, apply: (issue: PreflightIssue) => boolean, check: () => PreflightResult | null): 'done' | 'gone' | 'stuck' {
+  const now = findingNow(was, check());
+  if (!now) return 'gone';
+  return fixUntilDone(now, apply, check) ? 'done' : 'stuck';
 }

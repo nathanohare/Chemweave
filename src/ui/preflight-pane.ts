@@ -8,6 +8,7 @@
 import { FloatBox } from './float-box';
 import { addInfo, setInfo } from './info-tip';
 import { JOURNALS, journalById, preflight, preflightSummary, type PreflightIssue, type PreflightResult, type PrintSize } from '../preflight';
+import { findingNow } from '../preflight-fix';
 import type { Item } from '../render/vector';
 import type { Rect } from '../geom';
 
@@ -215,7 +216,7 @@ export class PreflightPane {
     ex.className = 'primary';
     ex.textContent = 'Export for Journal…';
     ex.title = r.journal.vectorPreferred ? 'Save it as a PDF (shapes, not dots), as the journal asks' : `Save it as a picture at ${r.dpi} dpi, as the journal asks for this figure type`;
-    ex.addEventListener('click', () => { if (this.current()) this.host.exportFor(r); });
+    ex.addEventListener('click', () => { if (this.current()) this.host.exportFor(this.check() ?? r); });
     btns.append(ex);
     const src = document.createElement('p');
     src.className = 'muted small pf-source';
@@ -239,6 +240,13 @@ export class PreflightPane {
     return false;
   }
 
+  /** The figure checked again as it is now, without showing it (null when it can't be). */
+  private check(): PreflightResult | null {
+    const fig = this.host.figure();
+    const j = journalById(this.choice.journal) ?? JOURNALS[0];
+    try { return fig && preflight(fig.items, fig.box, j, this.choice.size, this.choice.how); } catch { return null; }
+  }
+
   private item(i: PreflightIssue, r: PreflightResult, page: boolean): HTMLElement {
     const row = document.createElement('div');
     row.className = `a11y-item pf-item pf-${i.level}`;
@@ -252,7 +260,12 @@ export class PreflightPane {
       go.className = 'a11y-go';
       go.textContent = 'Select';
       go.title = 'Select what this is about on the drawing';
-      go.addEventListener('click', () => { if (this.current()) this.host.select(i.where!); });
+      go.addEventListener('click', () => {
+        if (!this.current()) return;
+        // (where it is now: the drawing may have been edited since the check)
+        const now = findingNow(i, this.check());
+        if (now?.where?.length) this.host.select(now.where); else this.refresh();
+      });
       row.append(go);
     }
     if (i.fix && !(i.fix === 'fit' && page)) {

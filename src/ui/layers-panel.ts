@@ -393,6 +393,7 @@ export class LayersPanel {
     e.preventDefault();
     // (the shapes' rows only: the Selection Pane's text, structure and arrow rows above them are not in `order`)
     const rows = [...this.list.querySelectorAll<HTMLElement>('.layer[data-id]')];
+    const at = this.shown, contents = this.doc?.contentsKey;
     const startY = e.clientY;
     let to = from;
     let moved = false;
@@ -418,6 +419,10 @@ export class LayersPanel {
       row.style.transform = '';
       // a drag the system cancelled (a touch gesture took over) is dropped, not carried out where it was last
       if (ev?.type === 'pointercancel' || !moved || to === from || to === from + 1) return;
+      // nor is one carried out on another drawing or slide brought up from the keyboard meanwhile (its
+      // objects may have the same numbers), or once one of the objects is gone (as in renameWith)
+      const now = this.doc;
+      if (at !== this.shown || !now || now.contentsKey !== contents || order.some((x) => !now.shapes.has(x.id))) { this.key = ''; this.refresh(); return; }
       const sel = this.hooks.selected();
       const ids = sel.includes(s.id) ? sel : [s.id];
       const next = reorderLayers(order.map((x) => x.id), ids, to);
