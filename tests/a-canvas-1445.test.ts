@@ -166,6 +166,62 @@ describe('two Knowledge Base imports saved at the same time', () => {
     expect(store.flashes.some((m) => /couldn't be saved/.test(m))).toBe(true);
   });
 
+  it('says a write that takes long is still being saved, waits for it, and saves the next change after it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const store = slowStore();
+    vi.stubGlobal('navigator', { ...navigator, locks: queuingLocks().locks });
+    let finish = () => {};
+    let first = true;
+    const host = {
+      ...store.host,
+      writeImported: async (json: string) => {
+        if (first) { first = false; await new Promise<void>((r) => { finish = r; }); }
+        await store.host.writeImported(json);
+      },
+    };
+    const kb = new KnowledgeBaseWindow(host) as unknown as Saver;
+    const done: string[] = [];
+    const a = kb.saveImported((kept) => [...kept, table('user-a')]).then((ok) => { done.push('a'); return ok; });
+    const b = kb.saveImported((kept) => [...kept, table('user-b')]).then((ok) => { done.push('b'); return ok; });
+    await vi.advanceTimersByTimeAsync(40000);
+    expect(done).toEqual([]);
+    expect(store.flashes).toHaveLength(1);
+    expect(store.flashes[0]).toMatch(/still being saved/);
+    // (a change asked for while it is still going says so at once, rather than wait without a word)
+    const c = kb.saveImported((kept) => [...kept, table('user-c')]);
+    expect(store.flashes).toHaveLength(2);
+    expect(store.flashes[1]).toMatch(/still being saved/);
+    finish();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await Promise.all([a, b, c])).toEqual([true, true, true]);
+    expect(store.overlapped()).toBe(false);
+    expect(store.kept()).toEqual(['user-a', 'user-b', 'user-c']);
+    // (once it is done, a change says nothing about waiting)
+    const d = kb.saveImported((kept) => kept.filter((t) => t.id !== 'user-a'));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await d).toBe(true);
+    expect(store.flashes).toHaveLength(2);
+  });
+
+  it.each(['kept', 'failed'])('says only that the change was not saved when the copy of a damaged file is %s after the wait is over', async (how) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const store = slowStore();
+    let writes = 0;
+    const host: KnowledgeBaseHost = {
+      ...store.host,
+      readImported: async () => '[{"id":"user-a"',
+      keepDamaged: async () => { await tick(20000); if (how === 'failed') throw new Error('disk full'); return 'kb/imported-tables.damaged.json'; },
+      writeImported: async () => { writes++; },
+    };
+    const kb = new KnowledgeBaseWindow(host) as unknown as Saver;
+    const save = kb.saveImported((kept) => [...kept, table('user-b')]);
+    await vi.advanceTimersByTimeAsync(25000);
+    expect(await save).toBe(false);
+    expect(writes).toBe(0);
+    expect(store.flashes).toHaveLength(1);
+    expect(store.flashes[0]).toMatch(/the change was not saved/);
+  });
+
   it('goes on saving after a save that failed', async () => {
     const store = slowStore();
     let fail = true;

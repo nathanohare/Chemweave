@@ -150,26 +150,45 @@ let importSeq = 0;
 /** The last change to the imported tables still being saved in this window: each change waits for the one before. */
 let savingImported: Promise<unknown> = Promise.resolve();
 
-/** How long one change to the imported tables may take before the next goes ahead (a store that never answers). */
+/** How long one change to the imported tables may take before its write starts (a store that never answers): the next then goes ahead. */
 const SAVE_WAIT_MS = 15000;
+
+/** A write in this window has gone on past SAVE_WAIT_MS and isn't done yet: a change asked for now waits for it, and says so. */
+let writeIsSlow = false;
+
+/** One change's turn: whether it was given up as too slow, and its start of writing. */
+interface SaveTurn {
+  isLate(): boolean;
+  /** Call right before the write: false when the change was given up (write nothing). From here on it is never given up. */
+  startWrite(): boolean;
+}
 
 /**
  * Run `job` once every change to the imported tables started before it is done: in this window by a
  * chain of saves, and across windows by a browser lock where the browser has locks (Web Locks API:
  * same-origin windows and tabs wait their turn). So two imports that both read the kept list before
- * either writes can't write over each other. A job that hasn't finished after SAVE_WAIT_MS gives
- * `late()` (what the caller gets then) and lets the next change go ahead; `job` hears through its
- * argument that it is late, so it writes nothing after that.
+ * either writes can't write over each other. A job that hasn't started to write after SAVE_WAIT_MS
+ * gives `late()` (what the caller gets then) and lets the next change go ahead; `job` hears through
+ * its turn that it is late, so it writes nothing after that. Once it has started to write it is
+ * waited for however long it takes, as the write can still land: `slow()` then says it is still
+ * being saved, and the next change waits.
  */
-function oneAtATime<T>(job: (isLate: () => boolean) => Promise<T>, late: () => T): Promise<T> {
+function oneAtATime<T>(job: (turn: SaveTurn) => Promise<T>, late: () => T, slow: () => void): Promise<T> {
+  if (writeIsSlow) slow();
   const locks = typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null;
   const timed = (): Promise<T> => {
-    let over = false;
+    let over = false, writing = false, slowHere = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const wait = new Promise<T>((resolve) => { timer = setTimeout(() => { over = true; resolve(late()); }, SAVE_WAIT_MS); });
+    const wait = new Promise<T>((resolve) => {
+      timer = setTimeout(() => {
+        if (writing) { writeIsSlow = slowHere = true; slow(); return; }
+        over = true;
+        resolve(late());
+      }, SAVE_WAIT_MS);
+    });
     let work: Promise<T>;
-    try { work = job(() => over); } catch (e) { work = Promise.reject(e); }
-    return Promise.race([work, wait]).finally(() => clearTimeout(timer));
+    try { work = job({ isLate: () => over, startWrite: () => (writing = !over) }); } catch (e) { work = Promise.reject(e); }
+    return Promise.race([work, wait]).finally(() => { clearTimeout(timer); if (slowHere) writeIsSlow = false; });
   };
   const run = (): Promise<T> => {
     if (!locks?.request) return timed();
@@ -453,21 +472,23 @@ export class KnowledgeBaseWindow {
    * doesn't write over it.
    */
   private saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
-    return oneAtATime((isLate) => this.saveImportedNow(change, isLate), () => {
+    return oneAtATime((turn) => this.saveImportedNow(change, turn), () => {
       this.host.flash('Your imported tables couldn\'t be saved: the computer took too long to answer, so the change was not saved. Try again.', 9000);
       return false;
+    }, () => {
+      this.host.flash('Your imported tables are still being saved: the computer is taking a long time to answer. Changes to them are saved in turn, so don\'t make this one again.', 9000);
     });
   }
 
-  private async saveImportedNow(change: (kept: KbTable[]) => KbTable[], isLate: () => boolean = () => false): Promise<boolean> {
+  private async saveImportedNow(change: (kept: KbTable[]) => KbTable[], turn: SaveTurn): Promise<boolean> {
     let text: string | null;
     try {
       text = await this.host.readImported();
     } catch {
-      if (!isLate()) this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left unchanged). Try again.', 9000);
+      if (!turn.isLate()) this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left unchanged). Try again.', 9000);
       return false;
     }
-    if (isLate()) return false;
+    if (turn.isLate()) return false;
     let raw: unknown[] = [];
     if (text && text.trim()) {
       let got: unknown = null;
@@ -476,6 +497,8 @@ export class KnowledgeBaseWindow {
       else {
         let copy: string | null = null;
         try { copy = (await this.host.keepDamaged?.(text)) ?? null; } catch { copy = null; }
+        // (given up while the copy was made: the person was told the change was not saved, and no new list is started)
+        if (turn.isLate()) return false;
         if (!copy) {
           this.host.flash('Your imported tables file is damaged and a copy of it couldn\'t be kept, so the change was not saved (the file is left unchanged).', 9000);
           return false;
@@ -486,7 +509,7 @@ export class KnowledgeBaseWindow {
     const isTable = (t: unknown): t is KbTable => !!t && typeof (t as KbTable).id === 'string' && Array.isArray((t as KbTable).rows) && Array.isArray((t as KbTable).columns);
     const next = change(raw.filter(isTable));
     // (a change given up as too slow writes nothing: a later change may already have been saved)
-    if (isLate()) return false;
+    if (!turn.startWrite()) return false;
     // (entries not read as tables, perhaps from a later version, go back as they were)
     await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isTable(t)), ...next], null, 1));
     // (a table this window shows already stays the same table, so what is showing stays put)
