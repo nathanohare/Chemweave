@@ -101,7 +101,7 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SY
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
-  Handle, type HandleId, arrowEllipseFrame, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
+  Handle, type HandleId, arcSpan, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
 } from '../objects';
@@ -112,7 +112,7 @@ import { crossedBonds, lineAcross } from '../chem/fragments';
 import { imageFor } from '../render/images';
 import { cropFraction } from '../render/crop';
 import { gridOffsets, inferGrid, sharedAnchors, usualGap, withLabels, type GridHow } from './grid-arrange';
-import { BEND, BRUSH, ROTATE, handleCursor, turnedHandleCursor, pointerFor } from './cursors';
+import { BEND, BRUSH, ROTATE, handleCursor, turnedHandleCursor, arcHandleCursor, pointerFor } from './cursors';
 import { flatten, prepareTurn, stillMeans, structuresOf, type PerspectiveHost, type Prepared } from './perspective';
 import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '../chem/perspective';
 import type { TextEditing } from '../text/editing';
@@ -408,6 +408,8 @@ interface Drag {
   panOrigin?: { ox: number; oy: number };
   /** The arrow or shape handle being dragged. */
   handle?: Handle;
+  /** The arrow as it was when its bend, width or height handle was pressed: the whole drag is worked out from it. */
+  arrow0?: Arrow;
   /** A text box being resized by a handle (Slides, Design): its frame and place when the drag began. */
   capFrom?: { frame: Rect; x: number; y: number };
   /** Pressed on a text box's border (Slides, Design): a drag moves it, a click selects it without typing. */
@@ -1946,11 +1948,15 @@ export class Editor {
         if (r) {
           // (a handle drawn off the shaft bends the arrow as if it were on it)
           const at = h.off ? sub(p, h.off) : p;
+          d.arrow0 ??= structuredClone(r);
           // an S's handles and joins: smooth joins stay smooth (Alt: a sharp corner), Shift turns in 15° steps
           const pts = h.which[0] === 'b' ? bezPoints(r) : null;
           let patch = pts
             ? { bez: bezFrom(r.tail, r.head, dragPathPoint(pts, Number(h.which.slice(1)) + 1, at, { corner: e.altKey, step: e.shiftKey })) }
-            : dragArrowHandle(r, h.which, at, e.altKey);
+            : h.which === 'tail' || h.which === 'head' ? dragArrowHandle(r, h.which, at, e.altKey)
+            : dragArrowHandle(d.arrow0!, h.which, at, e.altKey, e.shiftKey);
+          // (turned over and back in one drag: the head it had when the drag began)
+          if (h.which[0] !== 'b' && h.which !== 'tail' && h.which !== 'head' && !patch.headStyle && r.headStyle !== d.arrow0!.headStyle) patch = { ...patch, headStyle: d.arrow0!.headStyle, tailStyle: d.arrow0!.tailStyle };
           // a half head keeps its barb on the outside of an S's last bend
           if (h.which[0] === 'b' && headBend(r) !== headBend({ ...r, ...patch })) Object.assign(patch, { headStyle: swapHalf(r.headStyle), tailStyle: swapHalf(r.tailStyle) });
           // bent by hand, it keeps that bend from now on (Clean Up Arrow lets it find its own way again)
@@ -9859,6 +9865,11 @@ export class Editor {
     if (this.overBorder && !o.handle && !o.onRotate) { this.r.overlay.style.cursor = 'move'; return; }
     // a curved arrow tool over a selected S's line: a drag there reshapes it
     if (!onRotate && !handle && h?.kind === 'arrow' && this.curvedTool() && this.isSelected(h) && bezPoints(this.doc.arrows.get(h.id)!)) { this.r.overlay.style.cursor = BEND; return; }
+    if (!onRotate && handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb')) {
+      const r = this.doc.arrows.get(handle.id)!;
+      this.r.overlay.style.cursor = arcHandleCursor(handle.which, angleOf(sub(r.head, r.tail)) / DEG);
+      return;
+    }
     this.r.overlay.style.cursor = onRotate ? ROTATE : handle ? (handle.kind === 'caption' ? turnedHandleCursor(handle.which, this.doc.captions.get(handle.id)?.rot ?? 0) : handleCursor(handle.which)) : pointerFor({
       tool: this.tool.kind,
       over: !h ? null : h.kind === 'atom' || h.kind === 'bond' ? 'chem' : 'object',
@@ -10578,32 +10589,34 @@ export class Editor {
         const to = k % 3 === 1 ? pts[k - 1] : k % 3 === 2 ? pts[k + 1] : null;
         if (to) { ctx.moveTo(hd.at.x, hd.at.y); ctx.lineTo(to.x, to.y); }
       }
-      // an arc arrow's whole ellipse (or circle), dashed, with spokes out to its axis diamonds
+      // an arc arrow's width (across its two sides half way up) and height (from between its ends to its top)
       for (const hd of handles) {
         if (hd.kind !== 'arrow' || hd.which !== 'ea') continue;
         const r = doc.arrows.get(hd.id);
-        const f = r && arrowEllipseFrame(r);
-        if (!f) continue;
-        for (let i = 0; i <= 72; i++) {
-          const t = (i / 72) * Math.PI * 2;
-          const q = add(f.c, add(mul(f.u, Math.cos(t)), mul(f.v, Math.sin(t))));
-          if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y);
-        }
-        for (const ax of [f.u, f.v]) { ctx.moveTo(f.c.x, f.c.y); ctx.lineTo(f.c.x + ax.x, f.c.y + ax.y); }
+        const a = r && arcSpan(r);
+        if (!a) continue;
+        const across = sub(hd.at, add(a.mid, mul(a.top, 0.5)));
+        ctx.moveTo(hd.at.x, hd.at.y); ctx.lineTo(hd.at.x - 2 * across.x, hd.at.y - 2 * across.y);
+        ctx.moveTo(a.mid.x, a.mid.y); ctx.lineTo(a.mid.x + a.top.x, a.mid.y + a.top.y);
       }
       ctx.stroke();
       ctx.restore();
-      // while a diamond is dragged: how wide the ellipse is for its height
+      // while a diamond is dragged: how wide the curve is for its height
       const dh = this.drag?.mode === 'handle' ? this.drag.handle : undefined;
       if (dh && dh.kind === 'arrow' && (dh.which === 'ea' || dh.which === 'eb')) {
         const r = doc.arrows.get(dh.id);
-        const f = r && arrowEllipseFrame(r);
-        const at = f && add(f.c, dh.which === 'ea' ? f.u : f.v);
-        if (f && at) {
+        const span = r && arcSpan(r);
+        if (span) {
+          const at = dh.which === 'ea' ? arcShoulder(span) : add(span.mid, span.top);
           ctx.save();
           ctx.font = `${11 * px}px system-ui, sans-serif`;
           ctx.fillStyle = PREVIEW;
-          ctx.fillText(`Width/Height ${Math.round((len(f.u) / Math.max(len(f.v), 1e-6)) * 100)}%`, at.x + 8 * px, at.y - 8 * px);
+          // beside the width diamond; past the top for the height, clear of the curve
+          const text = `Width/Height ${Math.round(arcRatio(span) * 100)}%`;
+          const out = norm(span.top);
+          const x = dh.which === 'ea' ? at.x + 8 * px : at.x + out.x * 14 * px - (out.x < -0.3 ? ctx.measureText(text).width : out.x > 0.3 ? 0 : ctx.measureText(text).width / 2);
+          const y = dh.which === 'ea' ? at.y - 8 * px : at.y + out.y * 14 * px + 4 * px;
+          ctx.fillText(text, x, y);
           ctx.restore();
         }
       }
