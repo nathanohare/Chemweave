@@ -3725,7 +3725,7 @@ export class SiMode {
       idOf: (id) => { const c = p.compounds.find((x) => x.id === id); return c ? this.idOf(c) : '??'; },
       redraw: () => { this.shownKey = ''; this.refresh(); },
       copyRich: (t, h) => this.host.copyRich(t, h),
-      change: (f) => this.change(p, 'Edit', f),
+      change: (f, label = 'Edit') => this.change(p, label, f),
     });
     this.xrayPage = page;
     out.append(page.el);
@@ -5701,7 +5701,8 @@ export class SiMode {
     // eslint-disable-next-line prefer-const
     let body: ReturnType<typeof idTableBody>;
     body = idTableBody(groups, {
-      readOnly: p.readOnly,
+      // (as it is when a row is used: the project can become read-only while the page is open)
+      get readOnly() { return p.readOnly; },
       onChange: (tables) => {
         const changed = sections.map((s, i) => [s.id, i, tables[i]] as const).filter(([, i, ids]) => !same(saved[i], ids));
         if (!changed.length) return;

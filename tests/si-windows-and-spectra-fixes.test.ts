@@ -29,6 +29,12 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.
 const crystal = vi.hoisted(() => ({ ask: null as null | ((d: unknown, size: number, o: { pickFile(): Promise<unknown> }) => Promise<unknown>) }));
 vi.mock('../src/ui/crystal-dialog', () => ({ askCrystal: (d: unknown, s: number, o: never) => crystal.ask!(d, s, o) }));
 
+const lookup = vi.hoisted(() => ({ fetch: null as null | ((doi: string) => Promise<unknown>) }));
+vi.mock('../src/document/references', async (orig) => {
+  const m = await orig<typeof import('../src/document/references')>();
+  return { ...m, fetchDoi: (doi: string) => (lookup.fetch ? lookup.fetch(doi) : m.fetchDoi(doi)) };
+});
+
 const FIXTURE = join(__dirname, 'fixtures', 'si-example');
 async function openProject(): Promise<{ p: SiProject; j: JournalFolder }> {
   const f = new MemoryFolder('Example');
@@ -78,6 +84,22 @@ describe('The ID table of a project open read-only', () => {
     grip.dispatchEvent(new MouseEvent('pointerup', { clientY: 500 }));
     expect(t.read()).toEqual([['1a', '1b', '1c']]);
   });
+  it('nor when the project became read-only while the page was open', () => {
+    const changed = vi.fn();
+    let locked = false;
+    const t = idTableBody([{ title: '', ids: ['1a', '1b'], who: ['A', 'B'], warn: () => '' }], { get readOnly() { return locked; }, onChange: changed });
+    document.body.replaceChildren(t.el);
+    locked = true;
+    const inputs = [...t.el.querySelectorAll('input')];
+    inputs[0].focus();
+    const [, del] = [...t.el.querySelectorAll<HTMLButtonElement>('button')];
+    expect(del.disabled).toBe(true);
+    del.disabled = false;
+    del.click();
+    inputs.at(-1)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    expect(t.el.querySelectorAll('input').length).toBe(inputs.length);
+    expect(t.read()).toEqual([['1a', '1b']]);
+  });
 });
 
 describe('A figure’s label saved after the person went on to a table', () => {
@@ -125,6 +147,7 @@ describe('The Trash window', () => {
     Element.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this.dataset.id ?? ''); };
     try {
       await openTrash(p, () => {});
+      seen.length = 0;
       const list = document.querySelector<HTMLElement>('.si-trash-row')!.parentElement!;
       list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }));
       expect(seen).toEqual([document.querySelector<HTMLElement>('.si-trash-row.on')!.dataset.id]);
@@ -145,7 +168,7 @@ describe('Another CIF chosen in the crystal structure window', () => {
     j.settle();
     const page = new SiXrayPage({
       project: p, section: s, flash: () => {}, pickFiles: async () => [{ name: 'y.cif', bytes: new TextEncoder().encode(cif('y')) }], label: (r) => r, mentionable: () => [], compounds: () => [], idOf: () => '??', redraw: () => {}, copyRich: async () => {},
-      change: (f) => j.step('Edit', f),
+      change: (f, label = 'Edit') => j.step(label, f),
     });
     document.body.replaceChildren(page.el);
     await vi.waitFor(() => expect((page as unknown as Any).drawn).toBeTruthy(), { timeout: 3000 });
@@ -167,7 +190,7 @@ describe('Another CIF chosen in the crystal structure window', () => {
     const { j, s, page } = await xray();
     await (page as unknown as { chooseCif(): Promise<void> }).chooseCif();
     expect(s.data.file).toBe('y.cif');
-    expect(j.history(false)).toBe('Edit');
+    expect(j.history(false)).toBe('Choose CIF');
   });
 });
 
@@ -200,7 +223,7 @@ describe('A spectrum’s settings on the Spectra page', () => {
     expect(document.activeElement).toBe(now);
     expect(now.value).toBe('My header');
     // (saved when it is left, though the browser saw no typing in the new box)
-    now.dispatchEvent(new Event('blur'));
+    now.blur();
     await tick(60);
     expect(item.title).toBe('My header');
     expect(effective(sectionDefaults(null, p.settings), item, '1').id_size).toBe(14);
@@ -216,6 +239,47 @@ describe('A spectrum’s settings on the Spectra page', () => {
     await m.commitAll();
     await tick(60);
     expect(JSON.stringify(await stored(p, `${c.folder}/compound.json`))).toContain('My caption');
+  });
+  it('the space at the end of a header being typed stays in the box when a save draws it again', async () => {
+    const { x, item } = await page();
+    const header = control(x, 'Header');
+    header.focus();
+    header.value = 'Spectrum of ';
+    x.commit();
+    await tick(60);
+    expect(item.title).toBe('Spectrum of');
+    expect(control(x, 'Header').value).toBe('Spectrum of ');
+  });
+  it('a number cleared to type another is not reset by Save or by another window chosen', async () => {
+    const { x, item } = await page();
+    set(control(x, 'Structure'), '150', 'change');
+    await tick(60);
+    const box = control(x, 'Structure');
+    box.focus();
+    box.value = '';
+    x.commit();
+    // (the browser says blur when the window loses the keys, with the box still its active element)
+    box.dispatchEvent(new Event('blur'));
+    await tick(60);
+    expect(JSON.stringify(item)).toContain('struct_scale');
+  });
+  it('a number that can’t be read leaves the setting as it was', async () => {
+    const { x, item } = await page();
+    set(control(x, 'Structure'), '150', 'change');
+    await tick(60);
+    const box = control(x, 'Structure');
+    Object.defineProperty(box, 'validity', { value: { badInput: true } });
+    set(box, '', 'change');
+    await tick(60);
+    expect(JSON.stringify(item)).toContain('struct_scale');
+    expect(control(x, 'Structure').value).toBe('150');
+  });
+  it('a spectrum chosen in the list with the keys keeps them there', async () => {
+    const { x } = await page();
+    const b = x.el.querySelector<HTMLButtonElement>('.si-spectra-item')!;
+    b.focus();
+    b.click();
+    expect(document.activeElement).toBe(x.el.querySelector('.si-spectra-item.on'));
   });
   it('an emptied number follows the section again, not the smallest value', async () => {
     const { x, item } = await page();
@@ -306,13 +370,14 @@ describe('Import SI’s window', () => {
     await done();
   });
 
-  it('counts only the compounds it made for their structures, not those already in the section', () => {
+  it('counts the structures of the compounds it made and of those that had none, not of those with their own', () => {
     const plan = I.newPlan();
-    plan.compounds = [{ ...I.newCompound('2') }, { ...I.newCompound('3'), structure: 'mol' }, { ...I.newCompound('4') }] as never;
-    const result = { section_id: '', created: ['c-4'], merged: { 2: ['structure'], 3: ['structure'] }, gps: [], notes: [], spectra: 0, sections: [], general: false, references: 0, references_known: 0, figures: 0, tables: 0, cover: [] };
+    plan.compounds = [{ ...I.newCompound('2') }, { ...I.newCompound('3'), structure: 'mol' }, { ...I.newCompound('4') }, { ...I.newCompound('5'), structure: 'mol' }, { ...I.newCompound('6') }] as never;
+    const result = { section_id: '', created: ['c-4'], merged: { 2: ['structure'], 3: ['structure'], 5: [], 6: [] }, merged_structures: { drawn: ['5'], picture: [], none: ['6'] }, gps: [], notes: [], spectra: 0, sections: [], general: false, references: 0, references_known: 0, figures: 0, tables: 0, cover: [] };
     const said = importSummary(result, plan).join('\n');
-    expect(said).toContain('1 have no structure yet');
-    expect(said).not.toContain('got their structure');
+    // (4 was made without one; 5 got one, 6 still has none; 2 and 3 have their own)
+    expect(said).toContain('1 of 3 compound(s) got their structure');
+    expect(said).toContain('2 have no structure yet');
   });
 
   const releveled = (): I.ImportPlan => {
@@ -333,6 +398,47 @@ describe('Import SI’s window', () => {
     expect(label(d, 'References (').textContent).toBe(`References (${plan.references.length})`);
     label(d, 'References (').click();
     expect(d.querySelectorAll('.si-imp-refs tr').length).toBe(plan.references.length + 1);
+    await done();
+  });
+
+  it('has no references once their heading is set to Not a heading (they are in the text then)', async () => {
+    const plan = releveled();
+    const { d, done } = open(plan);
+    setLevel(d, 'References', '0');
+    await tick(20);
+    expect(plan.references).toEqual([]);
+    expect(label(d, 'References (').parentElement!.style.display).toBe('none');
+    expect(d.querySelector('.si-imp-intro')!.textContent).not.toContain('reference');
+    await done();
+  });
+
+  it('a compound renamed on its page has the new name on the other pages', async () => {
+    const plan = I.newPlan();
+    plan.compounds = [{ ...I.newCompound('2'), name: 'Phenol' }] as never;
+    plan.spectra = [newSpectrum('pdf', png, '1H', { ext: '.png' })];
+    const { d, done } = open(plan);
+    label(d, 'Spectra not matched').click();
+    label(d, 'Phenol').click();
+    set(d.querySelector<HTMLInputElement>('.si-imp-form input[aria-label="Name"]')!, 'Anisole', 'input', 'change');
+    label(d, 'Spectra not matched').click();
+    expect(d.querySelector('.si-imp-side select[aria-label="Compound"]')!.textContent).toContain('Anisole');
+    await done();
+  });
+
+  it('a DOI changed while it was being looked up doesn’t get the other paper’s record', async () => {
+    const plan = I.newPlan();
+    plan.references = [ref('1', '10.1000/one')] as never;
+    const { d, done } = open(plan);
+    label(d, 'References').click();
+    let reply = (_: unknown): void => {};
+    lookup.fetch = () => new Promise((r) => { reply = r; });
+    [...d.querySelectorAll<HTMLButtonElement>('button')].find((b) => /Look Up/.test(b.textContent ?? ''))!.click();
+    set(d.querySelector<HTMLInputElement>('.si-imp-refs input[aria-label="DOI"]')!, '10.1000/two', 'input');
+    reply({ ...ref('1', '10.1000/one').ref, title: 'Paper one' });
+    await tick(10);
+    lookup.fetch = null;
+    const got = plan.references[0] as unknown as { ref: Json; looked_up: string };
+    expect([got.ref.doi, got.ref.title, got.looked_up]).toEqual(['10.1000/two', '', '']);
     await done();
   });
 

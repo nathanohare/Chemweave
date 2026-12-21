@@ -28,7 +28,7 @@ export interface SiXrayHost {
   /** Put text on the clipboard as plain text and HTML (the crystal data table); false when the clipboard couldn't be used (the app has said so). */
   copyRich(text: string, html: string): Promise<boolean | void>;
   /** A change to the project's files, run with the project's other changes in order (when the host keeps them in order). */
-  change?<T>(f: () => Promise<T>): Promise<T>;
+  change?<T>(f: () => Promise<T>, label?: string): Promise<T>;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -89,9 +89,12 @@ export class SiXrayPage {
     const set = (to: Json): void => { for (const [k, v] of Object.entries(to)) { if (v === undefined) delete data[k]; else data[k] = v; } };
     set(change);
     const s = this.s;
+    let failed = 'The change could not be saved';
     const write = async (): Promise<void> => {
       if (first) {
+        failed = 'The CIF could not be used';
         await first();
+        failed = 'The change could not be saved';
         // (a new CIF starts with its own first block and view: saved so, then with this change)
         for (const k of keys) this.saved.set(k, now(k));
         set(change);
@@ -102,12 +105,12 @@ export class SiXrayPage {
       for (const [k, v] of wrote) this.saved.set(k, v);
     };
     let ok = true;
-    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) {
+    try { await (this.host.change ? this.host.change(write, first ? 'Choose CIF' : undefined) : write()); } catch (e) {
       ok = false;
       // (as it is saved, so the page shows that; a key changed again since, by a later change
       // still being saved, keeps that one)
       set(Object.fromEntries(keys.filter((k) => data[k] === change[k]).map((k) => [k, this.saved.get(k)])));
-      this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
+      this.host.flash(`${failed}: ${e instanceof Error ? e.message : String(e)}`, 8000);
     } finally {
       if (--this.saving === 0) this.saved.clear();
     }
@@ -347,7 +350,7 @@ export class SiXrayPage {
     try {
       // (in the project's queue, after the saves on their way)
       const attach = (): Promise<string> => this.host.project.attachSectionFile(this.s, f.name, f.bytes);
-      const name = await (this.host.change ? this.host.change(attach) : attach());
+      const name = await (this.host.change ? this.host.change(attach, 'Choose CIF') : attach());
       this.host.flash(`${name} is the structure’s CIF now (a copy is kept in the project folder).`);
     } catch (e) {
       this.host.flash(`The CIF could not be used: ${e instanceof Error ? e.message : String(e)}`, 8000);

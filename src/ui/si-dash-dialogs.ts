@@ -81,7 +81,7 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
     b.title = tip;
     // (the row picked keeps the keys' place: the button is not focused by a mouse press)
     b.addEventListener('mousedown', (e) => e.preventDefault());
-    b.addEventListener('click', () => void run());
+    b.addEventListener('click', () => { if (!opts.readOnly) void run(); });
     bar.append(b);
     return b;
   };
@@ -167,6 +167,7 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
       changed();
       const at = i + (e.shiftKey ? -1 : 1);
       if (at < 0) return;
+      if (at >= inputsOf(g).length && opts.readOnly) return;
       if (at >= inputsOf(g).length) { pad(g, at); addRow(g, at); }
       const next = inputsOf(g)[at];
       next.focus();

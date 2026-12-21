@@ -85,6 +85,8 @@ export interface ApplyResult {
   section_id: string;                 // the (first) Data section
   created: string[];                  // new compounds' internal ids
   merged: Record<string, string[]>;   // ID -> fields kept as they were
+  /** The merged compounds (their IDs) whose empty structure the SI filled, as a structure or as a picture; and those that still have none. */
+  merged_structures: { drawn: string[]; picture: string[]; none: string[] };
   gps: string[];                      // new general procedures' ids
   notes: string[];
   spectra: number;
@@ -97,7 +99,7 @@ export interface ApplyResult {
   cover: string[];                    // cover values filled in
 }
 
-const newResult = (): ApplyResult => ({ section_id: '', created: [], merged: {}, gps: [], notes: [], spectra: 0, sections: [], general: false, references: 0, references_known: 0, figures: 0, tables: 0, cover: [] });
+const newResult = (): ApplyResult => ({ section_id: '', created: [], merged: {}, merged_structures: { drawn: [], picture: [], none: [] }, gps: [], notes: [], spectra: 0, sections: [], general: false, references: 0, references_known: 0, figures: 0, tables: 0, cover: [] });
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 
 function usedKeys(compounds: ImportedCompound[], mode: PrintMode): string[] {
@@ -159,7 +161,13 @@ async function write(project: SiProject, plan: ImportPlan, sourceName: string, o
     for (const c of compounds) {
       const target = existing.get(c.cid);
       if (target) {
+        const drawnYet = (): 'drawn' | 'picture' | 'none' => {
+          const image = valuesOf(target).structure;
+          return project.hasStructure(target) ? 'drawn' : isObj(image) && String(image.image_override ?? '') ? 'picture' : 'none';
+        };
+        const had = drawnYet();
         result.merged[c.cid] = await mergeCompound(project, target, c, gpIds, mode, sourceName, opts, citer, result.notes);
+        if (had === 'none') result.merged_structures[drawnYet()].push(c.cid);
         byObj.set(c, target);
         if (!byCid.has(c.cid)) byCid.set(c.cid, target);
       } else {

@@ -145,16 +145,21 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     const nC = plan.compounds.length, nG = plan.gps.length;
     const h = el('h2', '', `Import SI: ${read.file_name}`);
     addInfo(h, 'Review what was extracted, correct any errors, and uncheck items you do not want, then click Import. Nothing is written until you click Import, and the entire import is one Edit ▸ Undo step.');
-    const intro = el('p', 'si-imp-intro', `Found ${nC} compound${nC === 1 ? '' : 's'} and ${nG} general procedure${nG === 1 ? '' : 's'}.`);
+    const intro = el('p', 'si-imp-intro');
+    /** What was found, in a line (counted again after a heading's level changed). */
+    const countFound = (): void => {
+      intro.textContent = `Found ${nC} compound${nC === 1 ? '' : 's'} and ${nG} general procedure${nG === 1 ? '' : 's'}.`;
+      const other = (plan.sections as ImportedSection[]).filter((s) => s.kind !== 'data' && s.kind !== 'references');
+      if (other.length || plan.references.length || plan.cover) {
+        const bits = [...(other.length ? [`${other.length} other section(s)`] : []), ...(plan.references.length ? [`${plan.references.length} reference(s)`] : []), ...(plan.cover ? ['the cover page'] : [])];
+        intro.textContent += ` Also: ${bits.join(', ')}.`;
+      }
+    };
+    countFound();
     const notes = [...read.notes, ...plan.warnings];
-    const other = (plan.sections as ImportedSection[]).filter((s) => s.kind !== 'data' && s.kind !== 'references');
     if (plan.spectra.length) {
       const matched = plan.spectra.length - spectraOf(null).length;
       notes.push(`${plan.spectra.length} spectra found, ${matched} matched to their compound (shown on its page)${matched < plan.spectra.length ? `; ${plan.spectra.length - matched} not matched.` : '.'}`);
-    }
-    if (other.length || plan.references.length || plan.cover) {
-      const bits = [...(other.length ? [`${other.length} other section(s)`] : []), ...(plan.references.length ? [`${plan.references.length} reference(s)`] : []), ...(plan.cover ? ['the cover page'] : [])];
-      intro.textContent += ` Also: ${bits.join(', ')}.`;
     }
     const noteList = el('ul', 'si-imp-notes');
     for (const n of notes) noteList.append(el('li', '', plan.warnings.includes(n) ? WARN + n : n));
@@ -168,14 +173,16 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     const pages = new Map<HTMLElement, () => HTMLElement>();
     const built = new Map<HTMLElement, HTMLElement>();
     let current: HTMLElement | null = null;
-    const show = (item: HTMLElement): void => {
+    /** Show an item's page: from its top, or (`stay`: the same page made again) where it was scrolled to. */
+    const show = (item: HTMLElement, stay = false): void => {
+      const top = stay ? pane.scrollTop : 0;
       current?.classList.remove('on');
       current = item;
       item.classList.add('on');
       let page = built.get(item);
       if (!page) { page = pages.get(item)!(); built.set(item, page); }
       pane.replaceChildren(page);
-      pane.scrollTop = 0;
+      pane.scrollTop = top;
     };
     const group = (title: string, page?: () => HTMLElement): { head: HTMLElement; list: HTMLElement } => {
       const head = el('div', 'si-imp-item si-imp-head');
@@ -206,13 +213,15 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       return { item: it, label, box };
     };
 
+    /** A name or an ID changed on its page: the other pages may show it, and are made again when next shown (not the references' page, where a lookup can be running). */
+    const renamed = (): void => { for (const it of [...built.keys()]) if (it !== current && it !== referencesGroup?.head) built.delete(it); };
     const gpNames = new Map(plan.gps.map((g) => [g.key, g.name]));
     let first: HTMLElement | null = null;
     if (plan.gps.length) {
       const { list } = group('General procedures');
       for (const g of plan.gps) {
         const users = plan.compounds.filter((c) => c.gp_key === g.key).map((c) => c.cid);
-        const { item: it, label } = item(list, `${g.name}${g.title ? `: ${g.title}` : ''}`, g, () => gpPage(g, users, (t) => { label.textContent = t; }));
+        const { item: it, label } = item(list, `${g.name}${g.title ? `: ${g.title}` : ''}`, g, () => gpPage(g, users, (t) => { label.textContent = t; renamed(); }));
         first ??= it;
       }
     }
@@ -222,7 +231,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       for (const c of plan.compounds) {
         const flag = c.warnings.length || c.unrecognised.length ? WARN : '';
         const tip = [...c.warnings, ...(c.unrecognised.length ? ['Some of its text was not recognized (see “Not recognized”).'] : [])].join('\n');
-        const { item: it, label } = item(list, `${flag}${c.cid}  ${c.name}`.trimEnd(), c, () => compoundPage(c, gpNames.get(c.gp_key) ?? '', (t) => { label.textContent = `${flag}${t}`; }), tip);
+        const { item: it, label } = item(list, `${flag}${c.cid}  ${c.name}`.trimEnd(), c, () => compoundPage(c, gpNames.get(c.gp_key) ?? '', (t) => { label.textContent = `${flag}${t}`; renamed(); }), tip);
         first ??= it;
         compoundItems.add(it);
       }
@@ -230,7 +239,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     // the other text: sections, cover page, references
     let sectionsList: HTMLElement | null = null;
     let sectionsHead: HTMLElement | null = null;
-    const sectionItems = new Map<string, { label: HTMLButtonElement; box: HTMLInputElement; item: HTMLElement; section: ImportedSection }>();
+    const sectionItems = new Map<string, { label: HTMLButtonElement; box: HTMLInputElement; item: HTMLElement; is: string }>();
     const refreshSectionsPage = (): void => { if (sectionsHead && built.has(sectionsHead)) { const page = sectionsPage(); built.set(sectionsHead, page); if (current === sectionsHead) pane.replaceChildren(page); } };
     const sectionChanged = (s: ImportedSection, fromOwnPage: boolean): void => {
       const got = sectionItems.get(s.key);
@@ -242,19 +251,25 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     };
     const fillSections = (): void => {
       if (!sectionsList) return;
-      const was = current ? [...sectionItems.values()].find((v) => v.item === current)?.section : undefined;
+      const was = current ? [...sectionItems.values()].find((v) => v.item === current)?.is : undefined;
       for (const [, v] of sectionItems) { pages.delete(v.item); built.delete(v.item); }
       sectionItems.clear();
       sectionsList.replaceChildren();
-      for (const s of plan.sections as ImportedSection[]) {
+      const all = plan.sections as ImportedSection[];
+      const alike = new Map<string, number>();
+      for (const s of all) {
         if (s.kind === 'data' || s.kind === 'references') continue;
         const got = item(sectionsList, s.name || '(no name)', s, () => sectionPage(s), '', () => refreshSectionsPage());
-        sectionItems.set(s.key, { ...got, section: s });
+        // (what it is, whatever its key and its name: its kind, heading and the heading above it, and which of those alike)
+        const is = JSON.stringify([s.kind, s.heading, all.find((x) => x.key === s.parent)?.heading ?? '']);
+        const n = alike.get(is) ?? 0;
+        alike.set(is, n + 1);
+        sectionItems.set(s.key, { ...got, is: `${is}${n}` });
       }
       // (the page on screen was a section's as it was before: the same section's as it is now, or the list of them)
       if (was) {
-        const now = [...sectionItems.values()].find((v) => v.section === was) ?? [...sectionItems.values()].find((v) => v.section.kind === was.kind && v.section.heading === was.heading);
-        if (now) show(now.item); else if (sectionsHead) show(sectionsHead);
+        const now = [...sectionItems.values()].find((v) => v.is === was);
+        if (now) show(now.item, true); else if (sectionsHead) show(sectionsHead);
       }
     };
     if (plan.sections.length) {
@@ -507,7 +522,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     function referencesPage(refs: ImportedReference[]): HTMLElement {
       const f = el('div', 'si-imp-form');
       const h3 = el('h3', 'si-imp-title', 'References');
-      addInfo(h3, 'Each reference as read (hover over a row for the entry as printed). Numbered citations in the imported text are linked to them; one the project has already (the same DOI, or with no DOI the same details) is not added again.');
+      addInfo(h3, 'Each reference as read (hover over a row for the entry as printed). Numbered citations in the imported text are linked to them; one the project has already (the same DOI) is not added again.');
       const table = el('table', 'si-imp-table si-imp-refs');
       const draw = (): void => {
         table.replaceChildren();
@@ -560,16 +575,18 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
           try {
             const ref = r.ref as unknown as Record<string, unknown>;
             const before = asked.get(r) ?? { ...ref };
-            const found = await fetchDoi(String(ref.doi));
+            const doi = ref.doi;
+            const found = await fetchDoi(String(doi));
             if (closed) return;
+            // (its DOI changed meanwhile: this is another paper's record, and that one isn't looked up yet)
+            if (ref.doi !== doi) { r.looked_up = ''; continue; }
             // (filled in place: the boxes of the table write to this very object, and what was typed in one during the lookup is kept)
             const next: Record<string, unknown> = { ...found, id: ref.id ?? found.id };
             for (const key of new Set([...Object.keys(ref), ...Object.keys(next)])) {
               if (JSON.stringify(ref[key]) !== JSON.stringify(before[key])) continue;
               if (key in next) ref[key] = next[key]; else delete ref[key];
             }
-            // (its DOI changed meanwhile: that one isn't looked up yet)
-            if (ref.doi === before.doi || ref.doi === next.doi) r.looked_up = 'done';
+            r.looked_up = 'done';
             done++;
           } catch (e) {
             r.looked_up = e instanceof Error ? e.message : String(e);
@@ -649,6 +666,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
         if (closed) return;
         plan.level_overrides.set(p, level);
         outline(plan, plan.body_size);
+        countFound();
         // (at once: a section opened and changed while a PDF's figures are cut out is the new one)
         fillSections();
         refreshSectionsPage();
@@ -656,10 +674,10 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
         destinationChanged();
         try { await host.afterOutline?.(plan); } catch { /* (a figure not cut out keeps its caption as text) */ }
         if (closed) return;
-        // (the figures cut out now: the sections' pages show them; not one being typed in)
+        // (the figures cut out now: the sections' pages show them; one being typed in, when it is next shown)
         for (const { item: it } of sectionItems.values()) {
-          if (it !== current) built.delete(it);
-          else if (!pane.contains(document.activeElement)) { built.delete(it); show(it); }
+          built.delete(it);
+          if (it === current && !pane.contains(document.activeElement)) show(it, true);
         }
       }).finally(() => {
         if (--pendingLevels === 0) { go.disabled = !canImport(); go.title = ''; }
@@ -811,14 +829,16 @@ export function importSummary(result: ApplyResult, plan: ImportPlan): string[] {
   const withNotes = plan.compounds.filter((c) => c.keep && c.unrecognised.length).length;
   if (withNotes) lines.push(`${withNotes} compound(s) have text that was not recognized: it is in their Notes field.`);
   lines.push(...result.notes);
-  // (the compounds made now: one already in the section keeps the structure it has)
+  // (the compounds made now, and those already in the section that had no structure: one that has its own keeps it)
   const kept = plan.compounds.filter((c) => c.keep && !Object.hasOwn(result.merged, c.cid));
-  const withStructure = kept.filter((c) => c.structure && c.use_structure).length;
-  const withPicture = kept.filter((c) => c.picture_pdf && !c.structure && c.use_structure).length;
-  if (kept.length) {
-    const got = withStructure ? `${withStructure} of ${kept.length} compound(s) got their structure from the SI’s ChemDraw drawings` : '';
+  const { drawn, picture, none } = result.merged_structures;
+  const all = kept.length + drawn.length + picture.length + none.length;
+  const withStructure = kept.filter((c) => c.structure && c.use_structure).length + drawn.length;
+  const withPicture = kept.filter((c) => c.picture_pdf && !c.structure && c.use_structure).length + picture.length;
+  if (all) {
+    const got = withStructure ? `${withStructure} of ${all} compound(s) got their structure from the SI’s ChemDraw drawings` : '';
     const pics = withPicture ? `${withPicture} got a picture of their structure cut out of the PDF (paste the structure itself from ChemDraw for its formula and masses)` : '';
-    const missing = kept.length - withStructure - withPicture;
+    const missing = all - withStructure - withPicture;
     lines.push([got, pics].filter(Boolean).join('; ') + (missing ? `${got || pics ? '; ' : ''}${missing} have no structure yet: paste them from ChemDraw.` : '.'));
   }
   if (result.spectra) lines.push(`${result.spectra} spectra attached to their compounds.`);

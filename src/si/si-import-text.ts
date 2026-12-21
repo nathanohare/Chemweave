@@ -329,6 +329,8 @@ export function outline(plan: ImportPlan, bodySize: number): void {
   for (const s of plan.sections as ImportedSection[]) for (const f of s.figures.values()) { const k = figureIdentity(f); oldFigures.set(k, [...(oldFigures.get(k) ?? []), f]); }
   const oldRefs = new Map<string, ReturnType<typeof readList>[number]>();
   for (const r of plan.references as ReturnType<typeof readList>) oldRefs.set(`${r.number}\u0000${r.text}`, r);
+  // (none, unless there is still a reference list: its heading may be plain text now)
+  plan.references = [];
   const sections: ImportedSection[] = [];
   let counter = 0;
   const make = (kind: ImportedSection['kind'], name: string, kw: Partial<ImportedSection> = {}): ImportedSection => {

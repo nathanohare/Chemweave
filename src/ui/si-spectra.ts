@@ -363,6 +363,7 @@ export class SiSpectraPage {
   }
 
   private renderList(): void {
+    const keys = this.list.contains(document.activeElement);
     this.list.replaceChildren();
     if (!this.entries.length) { this.list.append(el('p', 'muted si-note', 'No spectra yet: add them in the compound’s Spectra field.')); return; }
     this.entries.forEach((e, i) => {
@@ -377,6 +378,8 @@ export class SiSpectraPage {
       b.addEventListener('click', () => { this.index = i; this.remember(); this.render(); });
       this.list.append(b);
     });
+    // (the keys stay in the list, on the spectrum chosen)
+    if (keys) this.list.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
   }
 
   /**
@@ -575,15 +578,22 @@ export class SiSpectraPage {
   private typed(box: HTMLInputElement, save: () => void): void {
     const drawn = this.drawn;
     // (its default value: what is saved, or on its way to be)
-    const flush = (): void => {
-      if (drawn !== this.drawn || box.value === box.defaultValue) return;
+    const flush = (left = false): void => {
+      if (drawn !== this.drawn) return;
+      // (a number not finished: "1e", or cleared to type another. It is saved when it is left, and what can't be read is put back then)
+      if (box.type === 'number' && !box.value) {
+        if (!left) return;
+        if (box.validity?.badInput) { box.value = box.defaultValue; return; }
+      }
+      if (box.value === box.defaultValue) return;
       box.defaultValue = box.value;
       save();
     };
-    box.addEventListener('change', flush);
-    // (one drawn again while it was typed in has its text put back, which the browser reports no change for)
-    box.addEventListener('blur', flush);
-    this.flushers.push(flush);
+    box.addEventListener('change', () => flush(true));
+    // (one drawn again while it was typed in has its text put back, which the browser reports no change for;
+    // another window chosen leaves the box the keys' own, so it isn't left yet)
+    box.addEventListener('blur', () => { if (document.activeElement !== box) flush(true); });
+    this.flushers.push(() => flush());
   }
 
   /** The settings, drawn again; the keys stay in the control they were in, with what was typed in it and not saved yet. */
@@ -604,7 +614,8 @@ export class SiSpectraPage {
     const back = control(key) ?? control(key.replace(/^reset:/, ''));
     back?.focus({ preventScroll: true });
     if (!typing || !(back instanceof HTMLInputElement)) return;
-    if (typing.now !== typing.was) back.value = typing.now;
+    // (text saved while it is typed: the space at its end, which isn't saved, stays in the box)
+    if (typing.now !== typing.was || (back.type === 'text' && typing.now.trim() === back.value)) back.value = typing.now;
     if (typing.from !== null) back.setSelectionRange(typing.from, typing.to);
   }
 
