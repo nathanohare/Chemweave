@@ -10,11 +10,12 @@ import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model
 import type { DocObject, DocText } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
-import { maxOf } from './min-max';
+import { maxOf, pushAll } from './min-max';
 import { hyperlinkParts } from './field-link';
 import { linkFromTarget } from '../links';
 import { tableColumnLimit, wideTableNote } from '../table';
 import { LIST_SCHEMES, ListCounter, ownSchemeId, paraCount, type NumFormat } from '../text/paragraphs';
+import { trimEndNewlines } from '../text/space-runs';
 
 export { isDoc } from './doc-sniff';
 
@@ -736,7 +737,7 @@ class DocReader {
       }
       let r = rt.normalizeRuns(runs);
       const text = rt.plainText(r);
-      const trimmed = text.replace(/^\s+/, '').replace(/\n+$/, '');
+      const trimmed = trimEndNewlines(text.trimStart());
       const lead = text.length - text.replace(/^\s+/, '').length;
       r = rt.sliceRuns(r, lead, lead + trimmed.length);
       // (each paragraph after the first follows a break: those cut from its start are passed over)
@@ -874,7 +875,7 @@ class DocReader {
       const c = this.chpAt(lookup(chp, fc) ?? NO_CHP, lookup(pap, fc));
       const code = ch.charCodeAt(0);
       const started = bookmarks.get(cp);
-      if (started) pendingMarks.push(...started);
+      if (started) pushAll(pendingMarks, started);
       if (code === 0x13) { fields.begin(); continue; }
       if (code === 0x14 && fields.length) { fields.separate(); continue; }
       if (code === 0x15 && fields.length) { fields.end(); continue; }

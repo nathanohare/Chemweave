@@ -14,6 +14,7 @@
 import { formulaMatches } from './chemtext';
 import { pyFloat } from './pyjson';
 import { after, guarded, guardedAt, notAfter } from '../regex-behind';
+import { oneSpace } from '../text/space-runs';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -114,7 +115,8 @@ function pyStr(v: unknown): string {
  * label-like snippets: in running text a bare % is too ambiguous.
  */
 export function parseValues(text: string): Values {
-  const t = normalize(text);
+  // (runs of spaces read as one: the patterns below would retry from each space of a long run)
+  const t = oneSpace(normalize(text));
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
@@ -201,7 +203,8 @@ const words = (s: string): string[] => s.split(/\s+/).filter(Boolean);
 
 /** {text, ids, values…, footnotes} for one snippet. */
 export function annotateText(text: string): Rec {
-  const [clean, notes] = splitFootnotes(normalize(text));
+  // (runs of spaces read as one: the patterns below would retry from each space of a long run)
+  const [clean, notes] = splitFootnotes(oneSpace(normalize(text)));
   const vals = parseValues(clean);
   let idText = clean;
   if ('alternative_results' in vals) idText = clean.replace(/\((?=[^()]*%)[^()]*\)/g, ' '); // IDs inside "(40% recovered 8c)" aren't the label
