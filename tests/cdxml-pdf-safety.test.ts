@@ -11,6 +11,7 @@ import { zlibSync } from 'fflate';
 import { readCdxml, GROUP_TAG } from '../src/io/cdxml';
 import { NICKNAMES, addNicknames, removeNickname } from '../src/chem/labels';
 import { drawingInPdf } from '../src/io/picture-drawing';
+import { pdfAttachments } from '../src/io/pdf-attached';
 import { chemFormatOf, readScene, sceneToDoc } from '../src/io/chem-formats';
 import { ACS_1996 } from '../src/style';
 
@@ -420,4 +421,27 @@ describe('a PDF saved again with an attached drawing removed', () => {
     expect(drawingInPdf(big)).toBe(a);
     expect(performance.now() - t0).toBeLessThan(3000);
   }, 30_000);
+});
+
+describe('a PDF whose object stream entry for an attachment cannot be read', () => {
+  const a = cdxml('<t id="2"><s>first</s></t>');
+  const latin1 = (t: string) => Uint8Array.from(t, (c) => c.charCodeAt(0));
+  it('looks through the file\'s bytes instead of finding nothing', () => {
+    // the catalog (1), pages (2) and file specification (3) are in object stream 5, where 3's
+    // entry is no value (a damaged file); the cross-reference stream 6 says 3 is in it
+    let text = '%PDF-1.5\n';
+    const at: Record<number, number> = {};
+    const put = (n: number, body: string) => { at[n] = text.length; text += `${n} 0 obj\n${body}\nendobj\n`; };
+    put(4, stream(a));
+    const o1 = catalog('(a) 3 0 R'), o3at = o1.length + 1 + PAGES.length + 1;
+    const head = `1 0 2 ${o1.length + 1} 3 ${o3at} `, objs = head + o1 + ' ' + PAGES + ' ' + 'endobj';
+    put(5, `<< /Type /ObjStm /N 3 /First ${head.length} /Length ${objs.length} >>\nstream\n${objs}\nendstream`);
+    const rows = String.fromCharCode(2, 0, 5, 0, 2, 0, 5, 1, 2, 0, 5, 2);
+    put(6, `<< /Type /XRef /Size 7 /W [1 2 1] /Index [1 3] /Length ${rows.length} >>\nstream\n${rows}\nendstream`);
+    const x = text.length;
+    const e = (n: number) => `${String(at[n]).padStart(10, '0')} 00000 n \n`;
+    text += `xref\n0 7\n0000000000 65535 f \n0000000000 00000 f \n0000000000 00000 f \n0000000000 00000 f \n${e(4)}${e(5)}${e(6)}trailer\n<< /Size 7 /Root 1 0 R /XRefStm ${at[6]} >>\nstartxref\n${x}\n%%EOF\n`;
+    expect(pdfAttachments(latin1(text), text)).toBeNull();
+    expect(drawingInPdf(latin1(text))).toBe(a);
+  });
 });

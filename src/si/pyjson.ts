@@ -42,8 +42,7 @@ export function copyFloats(from: object, to: object): void {
 export function cloneJson<T>(v: T): T {
   if (v === null || typeof v !== 'object') return v;
   const out = (Array.isArray(v) ? v.map((x) => cloneJson(x)) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cloneJson(x)]))) as object;
-  // ("__proto__" stays an ordinary key, as when it was read)
-  if (!Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, '__proto__')) Object.defineProperty(out, '__proto__', { value: cloneJson((v as Record<string, unknown>).__proto__), enumerable: true, writable: true, configurable: true });
+  // ("__proto__" stays an ordinary key, as when it was read: Object.fromEntries makes it an own key, each value copied once)
   copyFloats(v, out);
   return out as T;
 }

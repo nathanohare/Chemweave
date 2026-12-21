@@ -8,6 +8,7 @@ import { foldIntoInfo } from './info-tip';
 import { Doc } from '../model';
 import { Master, SlideSize, LayoutId, layoutFrames, frameFields, textStyles, slideColours } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
+import { repaintWhenPictures } from '../render/images';
 import { forgetTextWidths } from '../render/renderer';
 import { SLIDE_TEMPLATES, SlideTemplate, applyTemplate, themeFromMaster, newThemeId, templateName } from '../deck/templates';
 import { editTheme } from './theme-editor';
@@ -155,6 +156,10 @@ export function pickSlideTemplate(m: Master, size: SlideSize, defaultId: string 
         // (widths measured with the stand-in font are forgotten first, or centered titles sit off center)
         .then(() => { if (!d.isConnected) return; forgetTextWidths(); for (const r of repaint) r(); });
     }
+    // and once pictures still loading (a look's background picture) are in
+    // (let go when the window closes, not only once another picture loads)
+    const unwatch = repaintWhenPictures(d, () => { for (const r of repaint) r(); });
+    d.addEventListener('close', unwatch);
   });
 }
 

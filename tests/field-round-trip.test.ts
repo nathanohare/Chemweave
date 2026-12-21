@@ -510,6 +510,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   // ---- a spreadsheet's cells (the excel column)
   Cell: {
     input: { v: 'Sample text' },
+    subtotal: { v: true, with: { input: '=SUBTOTAL(9,B1:B2)' } },
     array: { v: { rows: 1, cols: 1 }, with: { input: '=1+1' } },
     // (PubChem CID 702 is ethanol, C2H6O: https://pubchem.ncbi.nlm.nih.gov/compound/702)
     compound: { v: { cid: 702, name: 'Ethanol', fields: { Formula: 'C2H6O' } } },

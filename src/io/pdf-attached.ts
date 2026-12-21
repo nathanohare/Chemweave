@@ -300,12 +300,14 @@ class Reader {
       if (!got) throw new GiveUp();
       v = got.v;
     } else if (w) {
+      // (the cross-reference says it is in an object stream and it can't be read there: a damaged
+      // file, read through its bytes instead, as for an object not where the table says)
       const stm = this.objStm(w.stm);
       const off = stm?.offsets.get(n);
-      if (stm && off !== undefined) {
-        const got = this.value(stm.text, off);
-        if (got.kw === undefined) v = got.v;
-      }
+      if (!stm || off === undefined) throw new GiveUp();
+      const got = this.value(stm.text, off);
+      if (got.kw !== undefined) throw new GiveUp();
+      v = got.v;
     }
     this.objects.set(n, v);
     return v;

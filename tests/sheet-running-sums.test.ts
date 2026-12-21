@@ -50,7 +50,7 @@ describe('running totals', () => {
       if (typeof plain !== 'number') continue;
       expect(v).toBeCloseTo(plain - (typeof d.value(0, 0) === 'number' ? (d.value(0, 0) as number) : 0) + 1000, 6);
     }
-  });
+  }, 30_000); // (up to 2.6 s on a slow Checks machine, near the 5 s default; only the time limit changed)
 
   it('add left to right exactly as a plain sum does (no rounding drift)', () => {
     const wb = new Workbook();

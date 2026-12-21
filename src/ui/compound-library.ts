@@ -16,9 +16,11 @@ import {
 import type { Library } from '../library/library-store';
 import type { Contents } from '../model';
 import { ask } from './ask';
+import { typedChemistryText } from '../chem/text-molfile';
 import { molfileToSave, molNoteSentences, type MolNoteSource } from '../io/chem-formats';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996 } from '../style';
+import { trimEndNewlines } from '../text/space-runs';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = Object.assign(document.createElement(tag), props);
@@ -139,7 +141,7 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
 
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
 export function compoundSdf(c: LibCompound): string {
-  const lines = c.molfile.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+  const lines = trimEndNewlines(c.molfile.replace(/\r\n?/g, '\n')).split('\n');
   lines[0] = sdTitle(c.label || c.name || '');
   // (each item's lines as SD export writes them: no blank line, none starting $$$$; sheet-files.ts sdValue)
   const item = (k: string, v: string) => (sdValue(v) ? `> <${k}>\n${sdValue(v)}\n\n` : '');
@@ -499,11 +501,12 @@ export class CompoundLibraryWindow {
 
   private async addByText(): Promise<void> {
     const got = await ask('Add by Name or SMILES', [
-      { name: 'text', label: 'Name, SMILES, or CAS RN', value: '' },
+      { name: 'text', label: 'Name, SMILES, CAS RN, or molfile', value: '', type: 'textarea', growRows: true, enterSubmits: true },
       { name: 'label', label: 'Number', value: '', placeholder: 'its compound number, if it has one' },
-    ], { ok: 'Add', note: 'A systematic or common name (4-bromoanisole, caffeine), a SMILES string or a CAS RN (50-78-2). Names are read on this computer; CAS RNs are looked up on PubChem.' });
-    if (!got?.text.trim()) return;
-    const s = await this.host.fromText(got.text);
+    ], { ok: 'Add', note: 'A systematic or common name (4-bromoanisole, caffeine), a SMILES string, a CAS RN (50-78-2), or a pasted molfile. Names are read on this computer; CAS RNs are looked up on PubChem.' });
+    const text = typedChemistryText(got?.text ?? '');
+    if (!got || !text) return;
+    const s = await this.host.fromText(text);
     if ('error' in s) { this.host.flash(s.error, 8000); return; }
     const { notes = [], ...structure } = s;
     this.keep([{ ...structure, label: got.label.trim() || undefined }], '', notes);
