@@ -45,6 +45,25 @@ function deck(layout = 'title-content'): { host: Doc; d: Deck } {
   return { host, d };
 }
 
+describe('Notes Page view drawn again, and closed', () => {
+  it('lets go of its wait for pictures still loading each time, not only once another picture loads', async () => {
+    const { imageWaiters } = await import('../src/render/images');
+    const { d } = deck();
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const before = imageWaiters();
+    const view = new NotesPageView(parent, { deck: () => d, open: noop });
+    view.show(true);
+    view.rebuild();
+    view.rebuild();
+    // (one wait, for the pages showing now)
+    expect(imageWaiters()).toBe(before + 1);
+    view.show(false);
+    expect(imageWaiters()).toBe(before);
+    parent.remove();
+  });
+});
+
 describe('Notes Page view after Undo', () => {
   it('shows the note Undo brought back, so leaving its box keeps it', () => {
     const { d } = deck();

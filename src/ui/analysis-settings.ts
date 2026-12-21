@@ -205,7 +205,12 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
       read();
       if (a === 'reset-rows') { w.rows = parseAnalysisPrefs({ calcs: w.calcs }).rows; touched(); draw(); return; }
       if (a === 'del-calc') {
-        removeCalc(w, b.dataset.id);
+        const key = `calc:${b.dataset.id}`;
+        w.calcs = w.calcs.filter((c) => c.id !== b.dataset.id);
+        w.rows = w.rows.filter((r) => r.key !== key);
+        w.descriptors = w.descriptors.filter((r) => r.key !== key);
+        w.ribbon.lines = w.ribbon.lines.map((x) => (x === key ? '' : x)) as AnalysisPrefs['ribbon']['lines'];
+        if (w.ribbon.simple === key) w.ribbon.simple = '';
         touched(); draw();
         return;
       }
@@ -236,23 +241,10 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
 /** What the lab calculation window gives back: the calculation, and where it shows. */
 export interface CalcChoice { calc: LabCalc; panel: boolean; ribbon: boolean; descriptors: boolean }
 
-/** Remove a calculation from the settings, advancing `nextCalc` so its id is not reused. */
-export function removeCalc(w: AnalysisPrefs, id: string | undefined): void {
-  if (!id || !w.calcs.some((c) => c.id === id)) return;
-  w.nextCalc = Math.max(w.nextCalc ?? 1, Number(nextCalcId(w)));
-  const key = `calc:${id}`;
-  w.calcs = w.calcs.filter((c) => c.id !== id);
-  w.rows = w.rows.filter((r) => r.key !== key);
-  w.descriptors = w.descriptors.filter((r) => r.key !== key);
-  w.ribbon.lines = w.ribbon.lines.map((x) => (x === key ? '' : x)) as AnalysisPrefs['ribbon']['lines'];
-  if (w.ribbon.simple === key) w.ribbon.simple = '';
-}
-
 /** Put a calculation (new or changed) into the settings, showing where it was asked to. */
 export function placeCalc(p: AnalysisPrefs, got: CalcChoice): void {
   const at = p.calcs.findIndex((c) => c.id === got.calc.id);
   if (at >= 0) p.calcs[at] = got.calc; else p.calcs.push(got.calc);
-  if (/^\d+$/.test(got.calc.id)) p.nextCalc = Math.max(p.nextCalc ?? 1, Number(got.calc.id) + 1);
   const key = `calc:${got.calc.id}` as RowKey;
   const row = p.rows.find((x) => x.key === key);
   if (row) row.on = got.panel;

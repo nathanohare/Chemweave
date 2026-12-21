@@ -12,12 +12,12 @@ import { embedDrawingOf, snapshotOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { isDeviceName } from '../si/ids';
+import { pathKey } from './same-path';
 import { cxLeftOutNote } from '../chem/reaction-io';
-import { addQueryCounts, chemFormatOf, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
-import { allSpecies } from '../chem/species';
+import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
-import { fxPicturesReady, type FxPicture } from '../render/picture-fx';
+import { fxPicturesReady } from '../render/picture-fx';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -109,13 +109,33 @@ export function uniqueName(stem: string, ext: string, used: Set<string>): string
  * As uniqueName, and also not the name of a file already in the folder written to (`taken` says
  * whether one is), so converting into a folder never writes over a file there: the new file
  * gets a " (2)" name instead. A folder that can't be checked (`taken` fails) stops it, with why.
+ * Given the `folder`, the name is also held from other conversions into it until releaseBatchName.
  */
-export async function freeBatchName(stem: string, ext: string, used: Set<string>, taken: (name: string) => Promise<boolean>): Promise<string> {
+export async function freeBatchName(stem: string, ext: string, used: Set<string>, taken: (name: string) => Promise<boolean>, folder = ''): Promise<string> {
   for (let tries = 0; tries < 10000; tries++) {
     const name = uniqueName(stem, ext, used);
-    if (!(await taken(name))) return name;
+    // (a name another conversion running now into the same folder has chosen and not yet written is
+    // taken too: each run's own `used` doesn't know the other's, and the folder doesn't show it yet.
+    // Held only for a folder named, whose writer says with releaseBatchName when it is written)
+    const key = folder ? claimKey(folder, name) : null;
+    if (key !== null && claimed.has(key)) continue;
+    if (key !== null) claimed.add(key);
+    let free: boolean;
+    try { free = !(await taken(name)); } catch (e) { if (key !== null) claimed.delete(key); throw e; }
+    if (free) return name;
+    if (key !== null) claimed.delete(key);
   }
   throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
+}
+
+/** Names freeBatchName has handed out whose files aren't written yet, by folder. */
+const claimed = new Set<string>();
+// (the folder as two spellings of it share it: C:\\Out and c:/out/ are one folder)
+const claimKey = (folder: string, name: string) => `${pathKey(folder)}\u0000${name.toLowerCase()}`;
+
+/** Say that the file freeBatchName named in `folder` is written (or won't be): the folder itself now says whether it is taken. */
+export function releaseBatchName(folder: string, name: string): void {
+  claimed.delete(claimKey(folder, name));
 }
 
 const stemOf = (file: string) => file.replace(/\.[^.\\/]+$/, '');
@@ -213,16 +233,16 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
   const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
   // (pictures with effects still loading would go into a picture plain)
-  if (format === 'svg' || format === 'png') {
-    await fxPicturesReady([...d.shapes.values()].flatMap((s): FxPicture[] => (s.kind === 'picture' ? [s] : s.picFill?.src ? [{ src: s.picFill.src }] : [])));
-  }
+  if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
     // (as Save As MOL writes it)
     case 'mol': {
-      if (!d.atoms.size) return null;
-      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) });
+      // (a drawing whose chemistry is only in its captions, as Export Molfile writes it)
+      const species = drawingSpecies(d);
+      if (!d.atoms.size && !species.length) return null;
+      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species });
       mols?.push(ex);
       return ex.molblock;
     }
@@ -252,9 +272,11 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 /** A line of a SMILES list for one drawing (null when it has no structure, or one SMILES can't show). */
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
-  if (!d.atoms.size) return null;
-  const { molblock, unknownLabels } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
-  if (unknownLabels.length) return null;
+  // (a drawing whose chemistry is only in its captions too)
+  const species = drawingSpecies(d);
+  if (!d.atoms.size && !species.length) return null;
+  const { molblock, unknownLabels, repeatLeft } = smilesMolfile(d, d.atoms.keys(), species);
+  if (unknownLabels.length || repeatLeft) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;
 }

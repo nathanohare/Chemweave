@@ -11,6 +11,7 @@
 //
 // Structures can sit in items, as they can in a table's cells: see "Structures held in items".
 
+import { maxOf, minOf } from '../io/min-max';
 import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type ParaStyle, type Shape, type TextRun } from '../model';
 import { POINTS, selectionBox, type Measure, type Selection } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
@@ -283,7 +284,7 @@ function grid(n: number, w: number, h: number, g: number, aspect = 1.6): { c: nu
 
 /** Leaves under an item (1 for an item with none). */
 const leaves = (it: DiagramItem): number => (it.kids.length ? it.kids.reduce((a, k) => a + leaves(k), 0) : 1);
-const depth = (it: DiagramItem): number => 1 + Math.max(0, ...it.kids.map(depth));
+const depth = (it: DiagramItem): number => 1 + Math.max(0, maxOf(it.kids.map(depth)));
 
 /** The layout's parts, each item's shape marked with the space its held structure needs. */
 function lay(d: DiagramData): DiagramLaid {
@@ -578,7 +579,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
       const summary = (k: number): TimeSpan | null => {
         const under = withKids(rows[k]).slice(1).map((it) => spans[rowNo.get(it)!]).filter((s): s is TimeSpan => !!s);
         if (!under.length) return null;
-        return { from: Math.min(...under.map((s) => s.from)), to: Math.max(...under.map((s) => s.to)), point: false };
+        return { from: minOf(under.map((s) => s.from)), to: maxOf(under.map((s) => s.to)), point: false };
       };
       const toneOf = new Map<DiagramItem, number>();
       items.forEach((top, k) => { for (const it of withKids(top)) toneOf.set(it, k); });
@@ -758,7 +759,7 @@ function layoutParts(d: DiagramData): DiagramLaid {
     case 'org': case 'tree-h': {
       const across = d.layout === 'tree-h';
       const total = items.reduce((a, it) => a + leaves(it), 0);
-      const levels = Math.max(...items.map(depth));
+      const levels = maxOf(items.map(depth));
       // each level a band along the way the tree grows (down, or to the right); each leaf a slot across it
       const k = across ? 0.35 : 0.55;
       const band = (across ? w : h) / (levels + k * (levels - 1));
@@ -992,7 +993,7 @@ function textOf(p: PartShape, size: number, ink: string, head: number | null): {
   };
   const heading = p.head?.text;
   if (heading) { put(heading, head ?? size, lines.length > 0, p.head?.parts); paras.push({}); }
-  const base = Math.min(...lines.map((x) => x.depth));
+  const base = minOf(lines.map((x) => x.depth));
   for (const it of lines) {
     put(it.text, size, false, it.parts);
     // lines under an item are bullets; in centred text on its own (a timeline's labels) just lines
@@ -1049,7 +1050,8 @@ function sizes(d: DiagramData, laid: DiagramLaid): Map<PartShape, { size: number
   for (const p of laid.shapes) {
     if (!p.head && !p.lines?.length) continue;
     const k = p.group ?? (p.head ? 'items' : 'lines');
-    groups.set(k, [...(groups.get(k) ?? []), p]);
+    const list = groups.get(k);
+    if (list) list.push(p); else groups.set(k, [p]);
   }
   // shapes holding their item and its lines: the item at the main size, its lines a little smaller
   const mixed = (p: PartShape) => !!p.head && !!p.lines?.length;
@@ -1074,7 +1076,7 @@ function sizes(d: DiagramData, laid: DiagramLaid): Map<PartShape, { size: number
   }
   // all mixed shapes in a group take the smallest line size, so they match
   const mixedSizes = [...out].filter(([p]) => mixed(p)).map(([, v]) => v.size);
-  if (mixedSizes.length) { const s = Math.min(...mixedSizes); for (const [p, v] of out) if (mixed(p)) v.size = s; }
+  if (mixedSizes.length) { const s = minOf(mixedSizes); for (const [p, v] of out) if (mixed(p)) v.size = s; }
   // if a mixed shape still doesn't fit, everything comes down together
   if (!d.size) {
     for (let tries = 0; tries < 40; tries++) {
@@ -1322,7 +1324,7 @@ const justAtoms = (atoms: Set<number>): Selection => ({ atoms, bonds: new Set(),
 function structureMiddle(doc: Doc, atoms: Set<number>): Vec {
   const xs: number[] = [], ys: number[] = [];
   for (const id of atoms) { const a = doc.atoms.get(id); if (a) { xs.push(a.x); ys.push(a.y); } }
-  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+  return { x: (minOf(xs) + maxOf(xs)) / 2, y: (minOf(ys) + maxOf(ys)) / 2 };
 }
 
 interface ItemSlot { shape: Rect; room: Rect }
@@ -1454,10 +1456,10 @@ function fragmentAnchors(doc: Doc, atoms: Set<number>): number[] {
 }
 
 /** The atoms of the structures a diagram's items hold now (to move with it). */
-export function diagramContents(doc: Doc, frame: Shape, frags?: Set<number>[]): number[] {
+export function diagramContents(doc: Doc, frame: Shape): number[] {
   if (!(frame.diagram && frame.frame)) return [];
   const slots = itemSlots(frame, (id) => doc.shapes.get(id));
-  return [...holders(doc, slots, frags ?? doc.fragments(), () => true, frame).values()].flatMap((atoms) => [...atoms]);
+  return [...holders(doc, slots, doc.fragments(), () => true, frame).values()].flatMap((atoms) => [...atoms]);
 }
 
 function placeHeldContents(doc: Doc, c: Contents): { atoms: Set<number>; captions: number[]; shapes?: number[] } {

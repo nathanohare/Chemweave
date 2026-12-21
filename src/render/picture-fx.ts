@@ -5,7 +5,7 @@
 // functions on RGBA pixels (top row first), so it can be tested without a browser.
 
 import type { BackgroundRemoval, PictureFx, Recolor } from '../model';
-import { flipSteps, geoDef, GEO_BY_PRST, moveSteps, traceSteps } from '../design/geo';
+import { geoDef, GEO_BY_PRST, moveSteps, traceSteps } from '../design/geo';
 import { dataUrl, imageFor, loadImage, paintTurn, picturesDecoded } from './images';
 
 type Px = Uint8ClampedArray | Uint8Array;
@@ -16,6 +16,12 @@ export const SEPIA_LIGHT = '#efdcbc';
 export const WASHOUT = { bright: 0.7, contrast: -0.7 };
 /** How near a colour counts for Remove Background unless chosen. */
 export const BG_TOL = 0.12;
+
+/** Adjust values as they are kept (a:gd with a plain name and a `val` number): nothing else is written into a file. */
+const ADJUST_GD = /^(<a:gd name="[A-Za-z0-9]{1,24}" fmla="val -?\d{1,10}"\/>){1,12}$/;
+
+/** Is this text adjust values as `readAdjustGd` keeps them (safe to write)? */
+export const isAdjustGd = (gd: unknown): gd is string => typeof gd === 'string' && ADJUST_GD.test(gd);
 
 /** Settings worth showing: none of them left at their resting value. */
 export function tidyFx(fx: PictureFx | undefined): PictureFx | undefined {
@@ -34,6 +40,9 @@ export function tidyFx(fx: PictureFx | undefined): PictureFx | undefined {
   const bg = soundBg(fx.bg);
   if (bg) out.bg = bg;
   if (typeof fx.shape === 'string' && fx.shape && fx.shape !== 'rect') out.shape = fx.shape;
+  // (its adjust values, only for the shape they were read for, and only as plain `val` guides: they are written into a file)
+  const adj = fx.shapeAdj;
+  if (out.shape && adj && typeof adj === 'object' && adj.prst === out.shape && isAdjustGd(adj.gd)) out.shapeAdj = { prst: adj.prst, gd: adj.gd };
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -256,7 +265,14 @@ export function removeBackground(d: Px, w: number, h: number, bg: BackgroundRemo
   const bins = new Map<number, number>();
   const bin = (i: number) => (d[i * 4 + 3] < 8 ? -1 : ((d[i * 4] >> 4) << 8) | ((d[i * 4 + 1] >> 4) << 4) | (d[i * 4 + 2] >> 4));
   for (const i of edge) bins.set(bin(i), (bins.get(bin(i)) ?? 0) + 1);
-  const common = [...bins].filter(([k, c]) => k >= 0 && c >= edge.length * 0.1).map(([k]) => [((k >> 8) & 15) * 16 + 8, ((k >> 4) & 15) * 16 + 8, (k & 15) * 16 + 8]);
+  const commonBins = [...bins].filter(([k, c]) => k >= 0 && c >= edge.length * 0.1).map(([k]) => k);
+  const common = commonBins.map((k) => [((k >> 8) & 15) * 16 + 8, ((k >> 4) & 15) * 16 + 8, (k & 15) * 16 + 8]);
+  // and the mean color of the edge pixels in each of those bins: at a low tolerance pure white or
+  // black, 7 or 8 levels from their bin's middle on each channel, are near no middle but near their
+  // mean; an edge pixel that is near neither is not a seed, however low the tolerance
+  const sums = new Map(commonBins.map((k) => [k, [0, 0, 0, 0]]));
+  for (const i of edge) { const t = sums.get(bin(i)); if (t) { t[0] += d[i * 4]; t[1] += d[i * 4 + 1]; t[2] += d[i * 4 + 2]; t[3]++; } }
+  for (const [r, g, b, c] of sums.values()) common.push([r / c, g / c, b / c]);
   const seeds = edge.filter((i) => d[i * 4 + 3] < 8 || common.some(([r, g, b]) => near(i, r, g, b)));
   for (const [fx, fy] of bg.drop ?? []) seeds.push(at(fx, fy));
   const gone = new Uint8Array(n);
@@ -336,18 +352,17 @@ export function shapeDef(prst: string | undefined): ReturnType<typeof geoDef> | 
 export const knownShape = (prst: string): boolean => prst === 'rect' || !!shapeDef(prst);
 
 /** The outline of the shape a picture is cut to, on a canvas (or anything drawn like one), filling x, y, w, h. */
-export function traceShape(ctx: Parameters<typeof traceSteps>[0], prst: string, x: number, y: number, w: number, h: number, flipH = false, flipV = false): boolean {
+export function traceShape(ctx: Parameters<typeof traceSteps>[0], prst: string, x: number, y: number, w: number, h: number): boolean {
   const def = shapeDef(prst);
   if (!def) return false;
-  const body = flipSteps(def.draw(w, h).body, w, h, flipH, flipV);
-  traceSteps(ctx, moveSteps(body, x, y));
+  traceSteps(ctx, moveSteps(def.draw(w, h).body, x, y));
   return true;
 }
 
 // ---------------------------------------------------------------- shown pictures
 
 /** What a picture's showing depends on. */
-export interface FxPicture { src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number }; shapeFlipH?: boolean; shapeFlipV?: boolean }
+export interface FxPicture { src?: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }
 
 interface Made { canvas: HTMLCanvasElement; url?: string; /** The paint it was last used in (see `paintTurn`). */ used: number }
 /**
@@ -369,8 +384,7 @@ const pixelsOf = (m: Made) => m.canvas.width * m.canvas.height;
 /** A version's key: the size it is worked at (not the size asked for: a small picture is the same for any), its settings and crop. */
 function keyOf(p: FxPicture, fx: PictureFx, size: { w: number; h: number }): string {
   const c = p.crop;
-  const flip = p.shapeFlipH || p.shapeFlipV ? `|${p.shapeFlipH ? 'H' : ''}${p.shapeFlipV ? 'V' : ''}` : '';
-  return `${size.w}x${size.h}|${JSON.stringify(fx)}|${c ? [c.l, c.t, c.r, c.b].join() : ''}${flip}`;
+  return `${size.w}x${size.h}|${JSON.stringify(fx)}|${c ? [c.l, c.t, c.r, c.b].join() : ''}`;
 }
 
 /** Biggest side a picture is worked on at (larger ones are shrunk first). */
@@ -434,7 +448,7 @@ function workOn(img: CanvasImageSource, w: number, h: number, p: FxPicture, fx: 
     // cut to the shape: only what is inside its outline (filling the part shown) stays
     g.globalCompositeOperation = 'destination-in';
     g.beginPath();
-    traceShape(g, fx.shape, area.x0, area.y0, area.x1 - area.x0, area.y1 - area.y0, !!p.shapeFlipH, !!p.shapeFlipV);
+    traceShape(g, fx.shape, area.x0, area.y0, area.x1 - area.x0, area.y1 - area.y0);
     g.fill();
     g.globalCompositeOperation = 'source-over';
   }

@@ -3,8 +3,8 @@
 // the bonds), at the drawing's own label size for the bond length, so a picture looks like the
 // structure you get.
 
-import type { Template } from '../chem/templates';
-import { Doc, outsideValence } from '../model';
+import { placedHDot, templateEnhStereo, type Template } from '../chem/templates';
+import { Doc, enhancedText, outsideValence } from '../model';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
@@ -93,8 +93,10 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
 
   // Labels in bond-length units, relative to their atom.
   const stub = new Set(t.stubs ?? []);
+  // (an atom the picture shows no label or mark on: a sugar's substituent end in a small picture, an attachment point)
+  const unmarked = (i: number) => (ringOnly && nbrs[i].length < 2) || stub.has(i);
   const layouts: (LabelLayout | null)[] = t.atoms.map(([x, y, el, charge, text, more], i) => {
-    if ((ringOnly && nbrs[i].length < 2) || stub.has(i)) return null;
+    if (unmarked(i)) return null;
     const z = elementNumber(el) ?? 6;
     // (its own mass number and radical, as placing the template gives the atom: a ¹³C, a CH radical; an aromatic atom's
     // valence, asked of the drawing, holds its radical already)
@@ -108,6 +110,32 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     return layoutLabel(spec, dirs, FONT, (s, sz) => arialWidth(s, sz));
   });
 
+  // An atom's enhanced stereo (abs, &1, or1), as the drawing shows it beside the atom: on the side away from its
+  // bonds, a little smaller than a label (bond-length units, relative to the atom), so a saved template that
+  // keeps one shows it
+  const ES_SIZE = FONT * 0.8;
+  const esMarks = t.atoms.map(([x, y, , , , more], i) => {
+    // (only one Chemweave reads, as placing the template gives the atom: not an "&0" or "&x" from a settings file edited by hand)
+    const es = templateEnhStereo(more);
+    if (!es || unmarked(i)) return null;
+    // (the middle of the widest gap between its bonds, so it is never put on a bond, even where the bonds' directions
+    // cancel, three at 120° or four in a cross; on equal gaps, within rounding, the one nearest above the atom)
+    const angs = nbrs[i].map((j) => Math.atan2(t.atoms[j][1] - y, t.atoms[j][0] - x)).sort((a, b) => a - b);
+    let dir = -Math.PI / 2, gap = -Infinity;
+    angs.forEach((a, n) => {
+      const g = n + 1 < angs.length ? angs[n + 1] - a : angs[0] + 2 * Math.PI - a;
+      const c = a + g / 2;
+      if (g - 1e-3 * Math.sin(c) > gap - 1e-3 * Math.sin(dir) + 1e-9) { gap = g; dir = c; }
+    });
+    const ux = Math.cos(dir), uy = Math.sin(dir);
+    const text = enhancedText(es), w = arialWidth(text, ES_SIZE);
+    // (the text's middle, so far out that its box clears the atom by half a label height)
+    // (and clear of the atom's own label, when it has one)
+    const own = Math.max(0, ...(layouts[i]?.boxes ?? []).map((b) => Math.max(-b.x1, b.x2, -b.y1, b.y2)));
+    const reach = own + 0.5 * ES_SIZE + Math.abs(ux) * w / 2 + Math.abs(uy) * ES_SIZE / 2;
+    return { text, w, cx: ux * reach, cy: uy * reach };
+  });
+
   // Fit bonds, labels and drawn lines together, keeping their proportions.
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
   for (const [, ax, ay, bx, by] of t.shapes ?? []) { x1 = Math.min(x1, ax, bx); x2 = Math.max(x2, ax, bx); y1 = Math.min(y1, ay, by); y2 = Math.max(y2, ay, by); }
@@ -116,11 +144,32 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     for (const b of layouts[i]?.boxes ?? []) {
       x1 = Math.min(x1, x + b.x1); x2 = Math.max(x2, x + b.x2); y1 = Math.min(y1, y + b.y1); y2 = Math.max(y2, y + b.y2);
     }
+    const e = esMarks[i];
+    if (e) { x1 = Math.min(x1, x + e.cx - e.w / 2); x2 = Math.max(x2, x + e.cx + e.w / 2); y1 = Math.min(y1, y + e.cy - ES_SIZE / 2); y2 = Math.max(y2, y + e.cy + ES_SIZE / 2); }
   });
   const pad = small ? 2 : 3;
   const h = showCode ? size - CODE_H : size;
-  const k = Math.min((size - 2 * pad) / Math.max(1, x2 - x1), (h - 2 * pad) / Math.max(1, y2 - y1), t.z && !small ? size / 3.4 : small ? 13 : maxBond);
-  const ox = size / 2 - ((x1 + x2) / 2) * k, oy = h / 2 - ((y1 + y2) / 2) * k;
+  const kOf = (b: number[]) => Math.min((size - 2 * pad) / Math.max(1, b[2] - b[0]), (h - 2 * pad) / Math.max(1, b[3] - b[1]), t.z && !small ? size / 3.4 : small ? 13 : maxBond);
+  // (with an H-Dash's two bars, drawn in pixels below or above its atom, inside too: they reach further, in bond
+  // lengths, the smaller the picture is drawn, so the fit is worked out again with them, twice to settle)
+  const lwPer = ACS_1996.lineWidth / ACS_1996.bondLength;
+  const dashed = t.atoms.map(([, , , , , more], i) => placedHDot(more, false) === 'dash' && !layouts[i] && !unmarked(i));
+  const downOf = (i: number) => nbrs[i].some((j) => { const dy = t.atoms[j][1] - t.atoms[i][1]; return dy > 0 && Math.abs(t.atoms[j][0] - t.atoms[i][0]) < 0.02 * dy; });
+  const withDashes = (k: number): number[] => {
+    const b = [x1, y1, x2, y2];
+    const u = Math.max(0.5, lwPer * k) / k, w = Math.max(2, 2.5 * lwPer * k) / k;
+    t.atoms.forEach(([x, y], i) => {
+      if (!dashed[i]) return;
+      const far = downOf(i) ? y - 6.5 * u : y + 6.5 * u;
+      b[0] = Math.min(b[0], x - u / 2 - w / 2); b[2] = Math.max(b[2], x - u / 2 + w / 2);
+      b[1] = Math.min(b[1], far); b[3] = Math.max(b[3], far);
+    });
+    return b;
+  };
+  let bounds = [x1, y1, x2, y2];
+  if (dashed.some(Boolean)) for (let pass = 0; pass < 2; pass++) bounds = withDashes(kOf(bounds));
+  const k = kOf(bounds);
+  const ox = size / 2 - ((bounds[0] + bounds[2]) / 2) * k, oy = h / 2 - ((bounds[1] + bounds[3]) / 2) * k;
   const P = (i: number) => ({ x: t.atoms[i][0] * k + ox, y: t.atoms[i][1] * k + oy });
 
   // Bonds stop short of labels, with the drawing's clearance.
@@ -304,6 +353,23 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       parts.push(`<circle cx="${f(c.center.x)}" cy="${f(c.center.y)}" r="${f(c.radius)}" stroke-width="1"/>`);
     }
   }
+  // a ring-fusion H's H-Dot or H-Dash, as the drawing draws it on its carbon (Renderer.drawHDot): a filled dot on the
+  // atom, or two short bars under it (over it when a bond runs straight down), so cis- and trans-decalin tell apart
+  const lw = (ACS_1996.lineWidth / ACS_1996.bondLength) * k;
+  t.atoms.forEach(([, , , , , more], i) => {
+    const hd = placedHDot(more, false);
+    if (!hd || layouts[i] || unmarked(i)) return;
+    const p = P(i);
+    if (hd === 'dot') { parts.push(`<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${f(Math.max(1, 2.5 * lw))}" fill="currentColor" stroke="none"/>`); return; }
+    const down = downOf(i);
+    const u = Math.max(0.5, lw), w = Math.max(2, 2.5 * lw);
+    for (const s of [3.5, 6]) parts.push(`<rect x="${f(p.x - u / 2 - w / 2)}" y="${f(p.y + (down ? -s : s) * u - u / 2)}" width="${f(w)}" height="${f(u)}" fill="currentColor" stroke="none"/>`);
+  });
+  esMarks.forEach((e, i) => {
+    if (!e) return;
+    const p = P(i);
+    parts.push(`<text x="${f(p.x + e.cx * k)}" y="${f(p.y + e.cy * k)}" dominant-baseline="central" text-anchor="middle" font-size="${f(ES_SIZE * k)}" fill="currentColor" stroke="none">${esc(e.text)}</text>`);
+  });
   layouts.forEach((lay, i) => {
     if (!lay) return;
     const p = P(i);

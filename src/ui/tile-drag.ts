@@ -39,6 +39,8 @@ export interface TileDragOptions {
   click?(): void;
   /** Where it was let go. */
   drop(where: TileDrop): void;
+  /** The press was taken away (pointercancel: a touch turned into a scroll, the window lost it): nothing is dropped or clicked; the grid is put back. */
+  cancel?(): void;
 }
 
 /** Change a grid, its icons sliding from where they were to where they go (no slide with animations Off). */
@@ -75,6 +77,8 @@ export function dragTile(e: PointerEvent, o: TileDragOptions): void {
   if (!dragPress(e)) return;
   const { grid, layer, from } = o;
   const x0 = e.clientX, y0 = e.clientY;
+  // (where the icon pressed sat, to put it back if the press is taken away)
+  const home = { parent: o.el.parentNode, next: o.el.nextSibling };
   let ghost: HTMLElement | null = null;
   /** The icon making room in the grid: the one dragged, or a stand-in for one from the list. */
   let hole: HTMLElement | null = from !== null ? o.el : null;
@@ -134,13 +138,25 @@ export function dragTile(e: PointerEvent, o: TileDragOptions): void {
     if (showing && next === before) return;
     flip(grid, () => { h.hidden = false; grid.insertBefore(h, before); });
   };
-  const up = () => {
+  const up = (ev?: Event) => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);
     layer.classList.remove('dragging');
     mark(into, false);
     mark(target, false);
+    // a press taken away is neither a click nor a drop (it could take a command off the ribbon)
+    if (ev?.type === 'pointercancel') {
+      ghost?.remove();
+      if (hole && from === null) hole.remove();
+      else if (from !== null) {
+        o.el.hidden = false;
+        o.el.classList.remove('hole');
+        if (home.parent && (!home.next || home.next.parentNode === home.parent)) home.parent.insertBefore(o.el, home.next);
+      }
+      o.cancel?.();
+      return;
+    }
     if (!ghost) { if (!refused) o.click?.(); return; }
     ghost.remove();
     if (into) o.drop({ kind: 'into', el: into });

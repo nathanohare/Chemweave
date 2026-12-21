@@ -51,6 +51,9 @@ const TIGHT = new Set(['%']);
 /** A heading's unit: in brackets at its end ("Temp (°C)"), or the whole heading ("equiv"). Null when it has none we know. */
 export function headingUnit(heading: string): { label: string; unit: string } | null {
   const h = heading.trim();
+  // (no heading is this long: a cell of thousands of spaces before a bracket is not searched,
+  // as the pattern below would take time growing with the square of its length)
+  if (h.length > 255) return null;
   const m = /^(.*?)\s*\(([^()]+)\)$/.exec(h);
   if (m && m[2] in UNIT_DECIMALS) return { label: m[1], unit: m[2] };
   if (h in UNIT_DECIMALS) return { label: h, unit: h };

@@ -23,10 +23,31 @@ const GROUPS: [string, ChartKind[]][] = [
 
 const W = 300, H = 186;
 
+/**
+ * The most rows and columns a picture in the pane is drawn from: a picture this small shows no
+ * more, and a large sparse selection (A1 and ZZ100000, say) would otherwise build every point of
+ * it at once. Insert still charts the whole selection.
+ */
+export const PREVIEW_ROWS = 2000, PREVIEW_COLS = 40;
+
+/** The part of a range a picture in the pane is drawn from: its first rows and columns. */
+export function previewRange(r: Range): Range {
+  return { r1: r.r1, c1: r.c1, r2: Math.min(r.r2, r.r1 + PREVIEW_ROWS - 1), c2: Math.min(r.c2, r.c1 + PREVIEW_COLS - 1) };
+}
+
 /** A chart button's tooltip: no article to get wrong (an area chart), and the name keeps its capitals. */
 export function chartTip(k: ChartKind): string {
   return `Insert Chart: ${CHART_NAMES[k]}`;
 }
+
+/** A number for each workbook the gallery has drawn from, so another one is told apart by more than its sheet's name. */
+const bookIds = new WeakMap<object, number>();
+let lastBookId = 0;
+const bookId = (wb: object | null | undefined): number => {
+  if (!wb) return 0;
+  if (!bookIds.has(wb)) bookIds.set(wb, ++lastBookId);
+  return bookIds.get(wb)!;
+};
 
 export class ChartGallery {
   private box: FloatBox;
@@ -89,7 +110,11 @@ export class ChartGallery {
   refresh(ifMoved = false): void {
     if (!this.box.open) return;
     const src = this.source();
-    const key = src ? `${src.sheet.name}!${src.range.r1},${src.range.c1}:${src.range.r2},${src.range.c2}` : '';
+    // (with the workbook itself and its count of changes: a value typed in the cells charted draws the pictures again
+    // too, and so does another workbook whose sheet, cells and count happen to be the same; and its count of
+    // recalculations, so a chemistry answer arriving later draws them again, not left at #BUSY!; outside review of #1304)
+    const wb = this.view().wb;
+    const key = src ? `${bookId(wb)}:${src.sheet.name}!${src.range.r1},${src.range.c1}:${src.range.r2},${src.range.c2}#${wb?.edits ?? 0}.${wb?.recalcs ?? 0}` : '';
     if (ifMoved && key === this.drawnFor) return;
     this.drawnFor = key;
     clearTimeout(this.settle);
@@ -129,7 +154,7 @@ export class ChartGallery {
           let pic: HTMLCanvasElement | null = null;
           try {
             if (src && v.wb) {
-              const c = { ...chartFromRange(src.sheet, src.range, k), w: W, h: H };
+              const c = { ...chartFromRange(src.sheet, previewRange(src.range), k), w: W, h: H };
               pic = chartCanvas(c, chartData(v.wb, src.sheet, c), 1);
             }
           } catch { pic = null; }

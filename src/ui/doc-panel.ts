@@ -34,6 +34,8 @@ export interface DocPanelHost {
 }
 
 
+/** The least width and height of a page, in points (0.1 in, Word's least paper size). */
+const MIN_PAPER = 7.2;
 const PLACES: [NumberPlace, string][] = [
   ['none', 'None'], ['footer-center', 'Bottom, center'], ['footer-right', 'Bottom, right'], ['footer-left', 'Bottom, left'],
   ['header-right', 'Top, right'], ['header-center', 'Top, center'], ['header-left', 'Top, left'],
@@ -46,6 +48,7 @@ export { parseLength, showLength };
 export { DOC_BOXES, docBoxPrefs, parseDocPins, type DocBoxKey } from './mode-prefs';
 import { DOC_BOXES, docBoxPrefs, type DocBoxKey } from './mode-prefs';
 import { scrollToItem } from './motion';
+import { pictureScale } from '../document/picture-scale';
 const BOX_TITLES: Record<DocBoxKey, string> = { para: 'Paragraph', style: 'Style', page: 'Page Setup', hf: 'Header, Footer and Page Numbers' };
 
 export class DocPanel {
@@ -193,7 +196,7 @@ export class DocPanel {
       const id = this.host.picked();
       const n = Number(v.replace('%', ''));
       // (not a number, or too large to be one, isn't taken; below 5%, the least dragging its handles gives, is 5%)
-      if (id !== null && Number.isFinite(n) && n > 0) this.host.setScale(id, Math.max(5, n) / 100);
+      if (id !== null && Number.isFinite(n) && n > 0) this.host.setScale(id, Math.min(10000, Math.max(5, n)) / 100);
     }), 'Its own size is 100%. A figure wider than the space between the margins is made to fit.');
     this.row(s, 'Width (in)', this.input('fig-width', (v) => {
       const id = this.host.picked();
@@ -426,7 +429,8 @@ export class DocPanel {
       if ((v === 'landscape') !== (w > h)) page({ w: h, h: w });
     }));
     const len = (key: keyof PageSetup, label: string, title?: string) =>
-      this.row(s, label, this.input('pg-' + key, (v) => { const n = parseLength(v, 'in'); if (n !== null && n >= 0) page({ [key]: n }); }), title);
+      // (a page at least 0.1 in wide and high, Word's own least paper size: at 0 nothing can be laid out on it)
+      this.row(s, label, this.input('pg-' + key, (v) => { const n = parseLength(v, 'in'); if (n !== null && n >= (key === 'w' || key === 'h' ? MIN_PAPER : 0)) page({ [key]: n }); }), title);
     len('w', 'Width (in)');
     len('h', 'Height (in)');
     len('top', 'Top margin (in)');
@@ -497,7 +501,7 @@ export class DocPanel {
       const o = t.objects[id];
       const lay = f.layout();
       const sz = lay.sizes.get(id);
-      const scale = o && (o.kind === 'drawing' || o.kind === 'picture') ? o.scale ?? 1 : 1;
+      const scale = o && (o.kind === 'drawing' || o.kind === 'picture') ? pictureScale(o.scale) : 1;
       const isBox = o?.kind === 'textbox';
       const fl = floatOf(o);
       const show = (key: string, on: boolean) => { const el = this.fields.get(key); const row = el?.closest('label'); if (row) row.style.display = on ? '' : 'none'; };

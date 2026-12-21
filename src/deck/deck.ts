@@ -13,8 +13,10 @@ import type { KeptParts } from '../io/kept-parts';
 import type { KeptOle, KeptPicture } from '../io/ole-kept';
 import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
+import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, type Entity } from '../model';
+import type { EnergyData } from '../design/energy';
+import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
@@ -23,7 +25,7 @@ import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '..
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
-import { syncSlideAnims, type Transition, type Anim } from './animation';
+import type { Transition, Anim } from './animation';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -39,6 +41,8 @@ import { MASTER_PAGE, masterPageDoc, layoutPageDoc, masterBase, masterBoxes, rea
 export interface DeckSettings {
   show?: ShowSetup;
   customShows?: CustomShow[];
+  /** File > Print's settings, as PowerPoint keeps them (print-settings.ts). */
+  print?: DeckPrint;
   /** The drawing guides and grid (View > Guides, Grid and Guides). */
   view?: SlideView;
   /** The presentation's references, their citation style and how the slide lines look (see slide-refs.ts). */
@@ -971,7 +975,23 @@ const copyMotion = (m: Motion): Motion => ({
 export interface SlideCopy { layout: LayoutId; contents: Contents; notes: string; motion: Motion; /** The slide's number in the deck it was copied from (links to slides, #slide=id, name slides by it). */ id?: number }
 
 /** Slides copied out of a deck, with the size and master they were made for (and the references their lines show). */
-export interface SlideSource { size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean }
+export interface SlideSource {
+  size: SlideSize; master: Master; slides: SlideCopy[]; refs?: Reference[]; /** The deck they were copied from (see Deck.uid). */ origin?: number; /** They come from another version of this presentation (Compare): its slide numbers are this deck's. */ version?: boolean;
+  /**
+   * Numbers set aside here (Deck.reserveSlideIds) for slides of the deck they come from that go in
+   * along with them, one paste at a time (Compare's Accept All): a slide among them takes its number,
+   * and a link to one of them points at it, whichever goes in first.
+   */
+  ids?: Map<number, number>;
+  /**
+   * Compare: where links to the other version's slides go here (the slides of this deck matched
+   * with them), and every number the other version gives its slides. Its numbers are this deck's
+   * only by chance when it was read from a file (they are its places there), so a link to one of
+   * its slides that `links` doesn't place is let go rather than left naming another slide here.
+   */
+  links?: Map<number, number>;
+  theirs?: readonly number[];
+}
 
 /** Give a slide's drawing a master's drawing style and text styles (a title slide's in its own colours), and its background's colour. */
 function styleWith(d: Doc, m: Master, layout: LayoutId, own?: Background): void {
@@ -1027,8 +1047,33 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
       ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+      // (an energy diagram's plot and drawn structures, kept to be drawn and found again on the diagram: at the size they now are)
+      ...(k !== 1 && s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
     });
   }
+}
+
+/**
+ * An energy diagram scaled by k, as its frame and what it drew are: its plot's size and margins,
+ * and the structures drawn for its species (kept as drawn, so they are found again on the diagram
+ * when it is next drawn, not drawn a second time beside the scaled ones).
+ */
+function scaleEnergy(e: EnergyData, k: number): EnergyData {
+  // (everything in it, as on the slide: its atoms, bonds and their own widths, and its text,
+  // arrows, shapes and what is pinned to it, about its own origin)
+  const scaled = (c: Contents): Contents => {
+    const t = new Doc();
+    t.restoreContents(c);
+    const o = { w: 0, h: 0 };
+    t.bulk(() => scaleContents(t, o, o, k, true));
+    return t.contents();
+  };
+  const mg = e.margins;
+  return {
+    ...e, w: e.w * k, h: e.h * k,
+    ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}),
+    paths: e.paths.map((pa) => ({ ...pa, points: pa.points.map((q) => (q.drawn ? { ...q, drawn: scaled(q.drawn) } : q)) })),
+  };
 }
 
 /** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
@@ -1317,7 +1362,7 @@ interface MasterView {
 }
 
 type HistoryEntry =
-  | { kind: 'slide'; slide: Slide; animsBefore?: Anim[] | undefined; animsAfter?: Anim[] | undefined }
+  | { kind: 'slide'; slide: Slide }
   | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
 
 let deckUids = 0;
@@ -1403,31 +1448,11 @@ export class Deck {
     this.host.swap(this.current.doc);
     this.attached = true;
     this.host.onCommit = () => this.noteSlideEdit();
-    this.host.onAmend = () => {
-      const s = this.current;
-      if (s) {
-        const pruned = this.pruneSlideAnims(s, this.host, this.host.lastBefore);
-        const last = this.undoList[this.undoList.length - 1];
-        if (pruned && last?.kind === 'slide' && last.slide === s) {
-          if (!('animsBefore' in last)) last.animsBefore = pruned.was;
-          last.animsAfter = pruned.now;
-        }
-      }
-      this.redoList.length = 0;
-      this.edits++;
-      if (this.view) this.syncView();
-      this.onChange();
-    };
+    this.host.onAmend = () => { this.redoList.length = 0; this.edits++; if (this.view) this.syncView(); this.onChange(); };
     // a step taken back as if never made goes from the deck's history too
     this.host.onDrop = () => {
       const last = this.undoList[this.undoList.length - 1];
-      if (last?.kind === 'slide' && last.slide === this.current) {
-        this.undoList.pop();
-        if ('animsBefore' in last) {
-          if (last.animsBefore?.length) last.slide.anims = copyMotion({ anims: last.animsBefore }).anims; else delete last.slide.anims;
-          this.onMotion();
-        }
-      }
+      if (last?.kind === 'slide' && last.slide === this.current) this.undoList.pop();
       this.edits++;
       if (this.view) this.syncView();
       this.onChange();
@@ -1568,25 +1593,11 @@ export class Deck {
 
   // ---------------------------------------------------------------- undo across slides
 
-  /** Remove or retarget animations on slide `s` after its drawing `d` changed. */
-  private pruneSlideAnims(s: Slide, d: Doc, before?: ReadonlyMap<string, Entity | null>): { was: Anim[] | undefined; now: Anim[] | undefined } | null {
-    if (!s.anims?.length || this.view) return null;
-    const was = copyMotion(s).anims;
-    const synced = syncSlideAnims(d, s.anims, before);
-    const next = s.canvas ? syncCamera(synced, s.canvas.keys) : synced;
-    const now = next.length ? copyMotion({ anims: next }).anims : undefined;
-    if (JSON.stringify(was ?? []) === JSON.stringify(now ?? [])) return null;
-    if (now) s.anims = copyMotion({ anims: now }).anims; else delete s.anims;
-    this.onMotion();
-    return { was, now };
-  }
-
   /** The app's document recorded an edit on the current slide. */
   private noteSlideEdit(): void {
     const s = this.current;
     if (!s) return;
-    const pruned = this.pruneSlideAnims(s, this.host, this.host.lastBefore);
-    this.undoList.push(pruned ? { kind: 'slide', slide: s, animsBefore: pruned.was, animsAfter: pruned.now } : { kind: 'slide', slide: s });
+    this.undoList.push({ kind: 'slide', slide: s });
     if (this.undoList.length > 2000) this.undoList.shift();
     this.redoList.length = 0;
     this.edits++;
@@ -1734,10 +1745,6 @@ export class Deck {
         this.undoList.push(e);
         return false;
       }
-      if ('animsBefore' in e) {
-        if (e.animsBefore?.length) e.slide.anims = copyMotion({ anims: e.animsBefore }).anims; else delete e.slide.anims;
-        this.onMotion();
-      }
     } else {
       this.showSlide(e.slide);
       e.undo();
@@ -1757,10 +1764,6 @@ export class Deck {
       if (i < 0) return this.redoStep();
       this.go(i);
       if (!this.host.redo()) { this.redoList.push(e); return false; }
-      if ('animsAfter' in e) {
-        if (e.animsAfter?.length) e.slide.anims = copyMotion({ anims: e.animsAfter }).anims; else delete e.slide.anims;
-        this.onMotion();
-      }
     } else {
       this.showSlide(e.slide);
       e.redo();
@@ -1891,8 +1894,7 @@ export class Deck {
       d.bulk(() => { got = fn(d); });
       // (keyframes given without a look keep the canvas's look; a canvas slide keeps one move to each keyframe after the first)
       const canvas = got.canvas && s.canvas && got.canvas.keys.length ? copyCanvas({ ...s.canvas, ...got.canvas }) : was.canvas;
-      const synced = syncSlideAnims(d, got.anims);
-      now = { anims: copyMotion({ anims: canvas ? syncCamera(synced, canvas.keys) : synced }).anims ?? [], canvas };
+      now = { anims: copyMotion({ anims: canvas ? syncCamera(got.anims, canvas.keys) : got.anims }).anims ?? [], canvas };
       put(now);
     }, () => put(was), () => put(now));
   }
@@ -2275,28 +2277,17 @@ export class Deck {
   private contentEdit(label: string, indices: number[], fn: () => void, undoDeck: () => void, redoDeck: () => void): void {
     const slides = indices.map((i) => this.slides[i]);
     const before = indices.map((i) => this.docOf(i).contents());
-    const animsBefore = slides.map((s) => copyMotion(s).anims);
     fn();
-    slides.forEach((s, k) => {
-      const i = this.slides.indexOf(s);
-      if (i >= 0 && JSON.stringify(copyMotion(s).anims ?? []) === JSON.stringify(animsBefore[k] ?? [])) this.pruneSlideAnims(s, this.docOf(i));
-    });
     const after = indices.map((i) => this.docOf(i).contents());
-    const animsAfter = slides.map((s) => copyMotion(s).anims);
-    const animsChanged = slides.some((_, k) => JSON.stringify(animsBefore[k] ?? []) !== JSON.stringify(animsAfter[k] ?? []));
-    const put = (states: Contents[], anims: (Anim[] | undefined)[]) => {
+    const put = (states: Contents[]) => {
       slides.forEach((s, k) => {
         const i = this.slides.indexOf(s);
         if (i >= 0) this.docOf(i).restoreContents(states[k]);
-        if (animsChanged) {
-          if (anims[k]?.length) s.anims = copyMotion({ anims: anims[k] }).anims; else delete s.anims;
-        }
       });
-      if (animsChanged) this.onMotion();
       this.onSwitch();
     };
     this.onSwitch();
-    this.record(label, () => { undoDeck(); put(before, animsBefore); }, () => { redoDeck(); put(after, animsAfter); }, slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => { undoDeck(); put(before); }, () => { redoDeck(); put(after); }, slides.length === 1 ? slides[0] : undefined);
   }
 
   /** Change the master (fonts, colours, background, logo, numbers, drawing style). */
@@ -2539,6 +2530,11 @@ export class Deck {
     return Math.max(0, this.shownAfter(-1));
   }
 
+  /** `n` slide numbers no slide has had or will be given otherwise (see SlideSource.ids). */
+  reserveSlideIds(n: number): number[] {
+    return Array.from({ length: Math.max(0, n) }, () => this.nextSlideId++);
+  }
+
   /** Copies of some slides (the current one by default), with this deck's size and master, for pasting into a deck. */
   copySlides(indices: number[] = [this.index]): SlideSource {
     const sorted = [...new Set(indices)].filter((i) => i >= 0 && i < this.slides.length).sort((a, b) => a - b);
@@ -2684,8 +2680,12 @@ export class Deck {
         if (restyle) applyStyle(d, this.master.drawing, keep ? 'new-only' : 'restyle');
         if (resized) scaleContents(d, from.size, this.size, 1, keep);
       });
+      // (a canvas slide's camera goes where the drawing under it went, as Slide Size moves it)
+      if (resized && motion.canvas) motion.canvas = { ...motion.canvas, keys: motion.canvas.keys.map((x) => scaleKeyframe(x, from.size, this.size, 1)) };
       const lay = here(c.layout);
       const made = this.makeSlide(lay, d.contents(), c.notes, motion, target);
+      const kept = c.id !== undefined ? from.ids?.get(c.id) : undefined;
+      if (kept !== undefined && !this.slides.some((x) => x.id === kept)) made.id = kept;
       // (kept formatting: the placeholders stay where they were among the source's own shapes, a
       // white title on its band, say, rather than moving to this size's places off the band)
       if (resized && !keep) made.doc.bulk(() => this.fitPlaceholders(made.doc, lay, target));
@@ -2701,10 +2701,11 @@ export class Deck {
         if (n === null) return link;
         const here = this.slides.some((x) => x.id === n);
         if (sameDeck && here) return link;
-        const copy = copyOf.get(n);
+        const copy = copyOf.get(n) ?? from.ids?.get(n) ?? from.links?.get(n);
         if (copy !== undefined) return `#slide=${copy}`;
-        // (another version of this presentation numbers its slides as this one does: links to slides here stay)
-        return sameDeck || (from.version && here) ? link : null;
+        // (another version of this presentation numbers its slides as this one does: links to slides here stay,
+        // unless the number is one of its own slides that isn't matched with that slide here)
+        return sameDeck || (from.version && here && !from.theirs?.includes(n)) ? link : null;
       }));
     }
     return { slides, master };
@@ -2801,7 +2802,7 @@ export class Deck {
       slides.forEach((s, k) => { if (vals[k]) s.transition = { ...vals[k]! }; else delete s.transition; });
       this.onMotion();
     };
-    const after = slides.map(() => (t && (t.kind !== 'none' || t.advanceAfter) ? { ...t } : undefined));
+    const after = slides.map(() => (t && (t.kind !== 'none' || t.advanceAfter !== undefined) ? { ...t } : undefined));
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     put(after);
     this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
@@ -2812,10 +2813,13 @@ export class Deck {
    * seconds, keeping its transition. One undo step.
    */
   setTimings(times: Map<number, number>, label = 'Rehearse Timings'): void {
+    // (to a tenth of a second, and never 0: After 0 seconds would skip the slide in the next show,
+    // where it was shown when rehearsed, however briefly)
+    const rehearsed = (t: number) => Math.max(0.1, +t.toFixed(1));
     const slides = [...times.keys()].map((i) => this.slides[i]).filter(Boolean);
     if (!slides.length) return;
     const before = slides.map((s) => (s.transition ? { ...s.transition } : undefined));
-    const after = [...times.entries()].filter(([i]) => this.slides[i]).map(([i, t]): Transition => ({ ...(this.slides[i].transition ?? { kind: 'none', dur: 0.7 }), advanceAfter: Math.max(0, +t.toFixed(1)) }));
+    const after = [...times.entries()].filter(([i]) => this.slides[i]).map(([i, t]): Transition => ({ ...(this.slides[i].transition ?? { kind: 'none', dur: 0.7 }), advanceAfter: rehearsed(t) }));
     const put = (vals: (Transition | undefined)[]) => {
       slides.forEach((s, k) => { if (vals[k]) s.transition = { ...vals[k]! }; else delete s.transition; });
       this.onMotion();
@@ -3352,12 +3356,14 @@ export class Deck {
   /**
    * The references pasted slides bring (from another deck): those this deck has (the same DOI, or
    * title and year) are used, the rest are added; the slides' lines point at this deck's
-   * references. Returns the deck's references to use, or undefined when nothing changes.
+   * references (from another version of this file, those it changed take its details). Returns the
+   * deck's references to use, or undefined when nothing changes.
    */
   private adoptRefs(from: SlideSource, slides: Slide[]): DeckRefs | undefined {
     if (!from.refs?.length) return undefined;
     const mine = this.settings.refs?.list ?? [];
-    const { list, added, ids } = mergeReferences(mine, from.refs);
+    // (another version of this file: a reference it has corrected comes in corrected, as Compare lists it)
+    const { list, added, ids, updated } = mergeReferences(mine, from.refs, !!from.version);
     for (const s of slides) if (s.refs) s.refs = [...new Set(s.refs.map((id) => ids.get(id) ?? id))];
     // and the citations in their text name the same references (a renamed or matched id)
     const moved = (id: string) => ids.get(id) ?? id;
@@ -3366,6 +3372,6 @@ export class Deck {
       const cited = [...d.captions.values()].filter((c) => c.runs.some((r) => r.cite && moved(r.cite) !== r.cite));
       if (cited.length) d.bulk(() => { for (const c of cited) d.updateCaption(c.id, { runs: c.runs.map((r) => (r.cite && moved(r.cite) !== r.cite ? { ...r, cite: moved(r.cite) } : r)) }); });
     }
-    return added.length ? { ...(this.settings.refs ?? {}), list } : undefined;
+    return added.length || updated.length ? { ...(this.settings.refs ?? {}), list } : undefined;
   }
 }

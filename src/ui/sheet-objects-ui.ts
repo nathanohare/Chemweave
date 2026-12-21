@@ -150,7 +150,7 @@ export class SheetObjects {
       ta.remove();
       if (this.typing === ta) this.typing = null;
       const cur = this.view.sheet?.objects.find((x) => x.id === id);
-      const text = ta.value.replace(/\s+$/, '');
+      const text = ta.value.trimEnd();
       if (keep && cur && text !== (cur.text ?? '')) this.view.replaceObject({ ...cur, text: text || undefined }, o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape');
       this.view.focus();
     };

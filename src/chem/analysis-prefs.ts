@@ -50,8 +50,6 @@ export interface AnalysisPrefs {
   autoPubchem: boolean;
   /** How the floating Lab Calculator lays out its fields: two-column bidirectional boxes, or guided with a known-quantity picker. */
   labCalcLook: LabCalcLook;
-  /** Next calculation number to hand out, so a deleted calculation's id is not given to a new one. */
-  nextCalc?: number;
 }
 
 export const DEFAULT_ROWS: AnalysisPrefs['rows'] = [
@@ -92,7 +90,6 @@ const isDesc = (k: unknown, calcs: LabCalc[]): k is DescKey =>
   typeof k === 'string' && (own(DESC_NAMES, k) || (k.startsWith('calc:') && calcs.some((c) => `calc:${c.id}` === k)));
 const dp = (v: unknown, d: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 8 ? v : d);
 const UNITS: CalcUnit[] = ['mmol', 'mol', 'equiv', 'mg', 'g', 'uL', 'mL'];
-const maxCalcNum = (calcs: LabCalc[]) => calcs.reduce((m, c) => (/^\d+$/.test(c.id) ? Math.max(m, Number(c.id)) : m), 0);
 
 function parseCalc(v: unknown): LabCalc | null {
   if (!v || typeof v !== 'object') return null;
@@ -177,8 +174,6 @@ export function parseAnalysisPrefs(v: unknown): AnalysisPrefs {
   if (typeof o.autoName === 'boolean') out.autoName = o.autoName;
   if (typeof o.autoPubchem === 'boolean') out.autoPubchem = o.autoPubchem;
   if (o.labCalcLook === 'standard' || o.labCalcLook === 'compact' || o.labCalcLook === 'guided') out.labCalcLook = o.labCalcLook;
-  const minNext = maxCalcNum(out.calcs) + 1;
-  if (typeof o.nextCalc === 'number' && Number.isInteger(o.nextCalc) && o.nextCalc > minNext) out.nextCalc = o.nextCalc;
   return out;
 }
 
@@ -209,7 +204,7 @@ export function calcOf(p: AnalysisPrefs, key: string): LabCalc | undefined {
 
 /** A free id for a new calculation. */
 export function nextCalcId(p: AnalysisPrefs): string {
-  let n = Math.max(1, p.nextCalc ?? 1, maxCalcNum(p.calcs) + 1);
+  let n = 1;
   while (p.calcs.some((c) => c.id === String(n))) n++;
   return String(n);
 }

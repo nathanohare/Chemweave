@@ -286,6 +286,7 @@ export class RibbonEditor {
       ghost: () => { const g = document.createElement('div'); g.className = 'rbe-tab-ghost'; g.textContent = this.tabName(key); return g; },
       stand: () => this.tabChip(key, -1),
       click: () => { this.tab = key; this.group = null; this.draw(); },
+      cancel: () => this.draw(),
       drop: (w) => {
         if (w.kind !== 'at' || w.at === i) { this.draw(); return; }
         const order = tabOrder(this.info().plan, this.prefs());
@@ -463,6 +464,7 @@ export class RibbonEditor {
       // a group dropped on another tab moves there
       target: isGroupKey && !this.group ? (x, y) => [...this.els.tabs.querySelectorAll<HTMLElement>('.rbe-tab')].find((t) => t.dataset.key !== this.tab && inside(t, x, y)) ?? null : undefined,
       click: () => { if (from !== null && isGroupKey) { this.group = key; this.draw(); } },
+      cancel: () => this.draw(),
       drop: (w) => {
         const keys = this.keys();
         if (w.kind === 'target') {

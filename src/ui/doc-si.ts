@@ -4,8 +4,10 @@
 // check the manuscript against the SI. The SI itself (compiling it, its pages) comes from the app
 // (SiAccess); the document side is si/manuscript.ts.
 
+import { pathKey, samePath } from '../io/same-path';
 import type { DocFile } from '../document/doc-file';
 import type { DocObject, DocText, SiLink } from '../document/document';
+import type { TextRun } from '../model';
 import type { TextLayout } from '../text/layout';
 import type { TextEditing } from '../text/editing';
 import type { RunStyle } from '../richtext';
@@ -43,6 +45,47 @@ export interface DocSiHost {
   reveal?(): void;
   /** Stop typing into the table cell or text box (what was typed stays), before the document is changed under it. */
   stopBox?(): void;
+  /** In a table cell: its typing starts again from here, so what was typed so far is the document's step of Undo. */
+  cellAgain?(): void;
+}
+
+/**
+ * The number a new compound number at the caret would get: the compound numbers shown (`shown`)
+ * before it, in the order numbering counts them (each table's cells, and each text box's text,
+ * just after its place in the text, as flatRuns has them), plus one. `box`: the table cell or text
+ * box typed into, with the text typed there so far and the caret in it.
+ */
+export function newNumberAt(t: Pick<DocText, 'runs' | 'objects'>, shown: ReadonlySet<number>, caret: number, box: { id: number; cell?: { r: number; c: number }; runs: readonly TextRun[]; caret: number } | null = null): number {
+  let before = 0;
+  const seen = new Set<number>();
+  // (true once the caret is reached)
+  const walk = (runs: readonly TextRun[], stop: number | null): boolean => {
+    let pos = 0;
+    for (const r of runs) {
+      if (stop !== null && pos >= stop) return true;
+      if (r.obj !== undefined && shown.has(r.obj)) before++;
+      const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
+      if (o && !seen.has(r.obj!)) {
+        if (o.kind === 'table') {
+          seen.add(r.obj!);
+          for (let ri = 0; ri < o.table.rows.length; ri++) {
+            for (let ci = 0; ci < o.table.rows[ri].length; ci++) {
+              if (box?.cell && box.id === r.obj && box.cell.r === ri && box.cell.c === ci) { walk(box.runs, box.caret); return true; }
+              if (walk(o.table.rows[ri][ci].runs, null)) return true;
+            }
+          }
+        } else if (o.kind === 'textbox' || o.kind === 'note') {
+          seen.add(r.obj!);
+          if (box && !box.cell && box.id === r.obj) { walk(box.runs, box.caret); return true; }
+          if (walk(o.runs, null)) return true;
+        }
+      }
+      pos += r.text.length;
+    }
+    return false;
+  };
+  walk(t.runs, box ? null : caret);
+  return before + 1;
 }
 
 const short = (s: string, n = 48): string => (s.length > n ? s.slice(0, n - 2).trimEnd() + '…' : s);
@@ -58,12 +101,13 @@ const allowedSi = new Set<string>();
 
 /** May the linked SI at this path be read without the person asking? */
 export function siReadAllowed(link: SiLink, si: SiAccess): boolean {
-  return allowedSi.has(link.path) || si.open().some((l) => l.path === link.path);
+  // (by the path as the file system reads it: C:\SI\a.chemsi and c:/si/a.chemsi are one project; outside review of #1295)
+  return allowedSi.has(pathKey(link.path)) || si.open().some((l) => samePath(l.path, link.path));
 }
 
 /** The person asked for the SI at this path to be read (or linked it): it is read from now on. */
 export function allowSiRead(path: string): void {
-  allowedSi.add(path);
+  allowedSi.add(pathKey(path));
 }
 
 export class DocSiUI {
@@ -223,7 +267,8 @@ export class DocSiUI {
       const ed = this.host.ed();
       const style = ed.typingStyle();
       this.host.insertObject({ kind: 'seq', name: COMPOUND, si: { '': target.key } }, 'Insert Compound Number', { bold: true });
-      ed.setStyle({ bold: style.bold });
+      // (in a table cell the number starts the cell's typing again, with a new editor)
+      this.host.ed().setStyle({ bold: style.bold });
       return;
     }
     const seq = Number(choice.as);
@@ -233,29 +278,30 @@ export class DocSiUI {
   /** The number a new compound number at the caret would get. */
   private newNumberAt(): number {
     const f = this.f!;
-    const shown = compoundNumbers(f.t);
-    const at = f.ed.start;
-    let before = 0;
-    let pos = 0;
-    for (const r of f.t.runs) {
-      if (pos >= at) break;
-      if (r.obj !== undefined && shown.some((n) => n.seq === r.obj)) before++;
-      pos += r.text.length;
-    }
-    return before + 1;
+    const shown = new Set(compoundNumbers(f.t).map((n) => n.seq));
+    // (in a table cell or a text box: its own text, with its own caret; a header or footer counts as before)
+    const b = f.box && !f.box.hf ? f.box : null;
+    return newNumberAt(f.t, shown, f.ed.start, b ? { id: b.id, cell: b.cell, runs: b.ed.t.runs, caret: b.ed.start } : null);
   }
 
   /** A mention of compound number `seq` with `letters` after it (linking that letter to `key` when `link`). */
   private mention(seq: number, letters: string, key: string, link: boolean): void {
     const f = this.f!;
-    const ed = this.host.ed();
     // the link, the number and its letter are one step of Undo
     f.ed.together(() => {
       if (link) f.ed.update(linkNumber(f.t, seq, letters, key), 'Link Compound Number');
-      const style = ed.typingStyle();
+      const style = this.host.ed().typingStyle();
       this.host.insertObject({ kind: 'ref', target: seq }, 'Insert Compound Number', { bold: true });
-      if (letters) { ed.setStyle({ bold: true }); ed.type(letters); }
-      ed.setStyle({ bold: style.bold });
+      // (the editor typed into after it: in a table cell, putting the number in starts the cell's typing again with a new one)
+      const ed = this.host.ed();
+      if (letters) {
+        ed.setStyle({ bold: true });
+        ed.type(letters);
+        // (and again after the letter: typed into the cell's own Undo, the first Undo would take back
+        // only the letter, and the next drop the step with the number in it)
+        this.host.cellAgain?.();
+      }
+      this.host.ed().setStyle({ bold: style.bold });
     });
   }
 
@@ -283,8 +329,9 @@ export class DocSiUI {
 
   /** References ▸ SI Reference: a table's, figure's or scheme's label in the SI, or the SI page it or a compound is on. */
   async insertReference(): Promise<void> {
+    const f0 = this.f;
     const got = await this.view();
-    if (!got) return;
+    if (!got || this.f !== f0) return;
     const targets = got.view.targets;
     const labelled = targets.filter((x) => x.kind !== 'compound');
     const options = [
@@ -298,14 +345,25 @@ export class DocSiUI {
     ], { ok: 'Insert', note: 'Labels and pages come from the SI as compiled now, and follow it when it changes. A compound’s label is its ID.' });
     this.host.focus();
     const target = targets.find((x) => x.key === pick?.key);
-    if (!target || !pick) return;
+    // (another document shown while the window was open: the fields made from this one's SI are not put into it)
+    if (!target || !pick || this.f !== f0) return;
     if (pick.what === 'page' && !got.view.pages.has(target.key)) { this.host.flash(`${target.label} isn’t printed in the SI yet, so it has no page.`); return; }
     if (pick.what === 'page') { this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference'); return; }
-    this.host.insertObject(siField(target.kind === 'compound' ? 'id' : 'label', target, got.view), 'Insert SI Reference', target.kind === 'compound' ? { bold: true } : {});
-    if (pick.what === 'both' && got.view.pages.has(target.key)) {
-      this.host.ed().type(', page ');
-      this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference');
-    }
+    const f = f0;
+    if (!f) return;
+    const bold = target.kind === 'compound';
+    // the label, ", page " and the page are one step of Undo, and the typing after them is as before (a compound's ID is bold, the text after it not)
+    f.ed.together(() => {
+      const style = this.host.ed().typingStyle();
+      this.host.insertObject(siField(bold ? 'id' : 'label', target, got.view), 'Insert SI Reference', bold ? { bold: true } : {});
+      // (the editor typed into after it: in a table cell, putting the field in starts the cell's typing again with a new one)
+      if (bold) this.host.ed().setStyle({ bold: style.bold });
+      if (pick.what === 'both' && got.view.pages.has(target.key)) {
+        this.host.ed().type(', page ');
+        this.host.cellAgain?.();
+        this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference');
+      }
+    });
   }
 
   /** References ▸ Check Against SI: the findings, with the SI's value offered for a table's. */
@@ -399,6 +457,8 @@ export class DocSiUI {
 /** One row of the panel: an SI compound the manuscript mentions, or a compound the SI doesn't have. */
 /** A yield as printed, with its % sign. */
 const pc = (v: string, what: string): string => (what === 'yield' && /^\d+(\.\d+)?$/.test(v.trim()) ? v.trim() + '%' : v);
+/** The Use SI Value button's label: the SI's value as the panel shows it (a yield's % added only to a bare number: "85%" or "quant." stay as they are). */
+export const useSiLabel = (x: { si: string; what: string }): string => `Use ${pc(x.si, x.what)} Here`;
 
 /** A finding in a few words, for a row of the panel. */
 function shortFinding(x: SiFinding): string {
@@ -518,7 +578,7 @@ export class DocSiPanel {
         const box = el('div', 'msi-finding');
         box.append(el('div', 'muted', `${cur.id}${x.where ? ' · ' + x.where : ''}`), el('div', '', x.message));
         const btns = el('div', 'msi-btns');
-        if (x.at) btns.append(button(`Use ${x.si}${x.what === 'yield' ? '%' : ''} Here`, 'Put the SI’s value in the manuscript', () => { if (this.ui.useSiValue(x)) this.refresh(); }));
+        if (x.at) btns.append(button(useSiLabel(x), 'Put the SI’s value in the manuscript', () => { if (this.ui.useSiValue(x)) this.refresh(); }));
         if (x.what === 'id') btns.append(button('Renumber SI', 'Give the SI’s compounds the manuscript’s IDs', () => void this.ui.renumberSi().then(() => this.refresh())));
         if (x.key) btns.append(button('Open in SI', 'Show the compound’s page in the SI', () => si.openCompound(link, x.key)));
         if (btns.childElementCount) box.append(btns);

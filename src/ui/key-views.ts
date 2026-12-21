@@ -162,7 +162,8 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
       show();
       const run = ++playing;
       let from = SAME_VIEW;
-      for (const v of views) {
+      // (the views as they were when Play was pressed: one added or removed meanwhile doesn't change the run)
+      for (const v of [...views]) {
         await new Promise((r) => setTimeout(r, 350));
         if (run !== playing) return;
         await glide(from, v, secs, run);

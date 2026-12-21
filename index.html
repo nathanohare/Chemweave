@@ -93,7 +93,7 @@
     <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Print</button>
     <div class="menu sub" role="menu" hidden>
         <button role="menuitem" data-cmd="print" title="Print the sheet, its print area or the selected cells">Print…</button>
-        <button role="menuitem" data-cmd="print-preview" title="Every page of the spreadsheet as it will print, with its header and footer">Print Preview</button>
+        <button role="menuitem" data-cmd="print-preview" title="Every page as it will print, with the print settings beside it">Print Preview</button>
     <hr />
         <button role="menuitem" data-cmd="page-setup" title="Paper, orientation, scaling, margins, centering, print area, titles and page order in one window">Page Setup…</button>
     <div class="submenu">
@@ -189,10 +189,10 @@
     <button role="menuitem" data-cmd="copy-smiles">Copy as SMILES</button>
     <button role="menuitem" data-cmd="copy-mol">Copy as Molfile Text</button>
     <button role="menuitem" data-cmd="copy-cdxml">Copy as CDXML Text</button>
-    <button role="menuitem" data-cmd="copy-svg" title="Copy the selection (or the whole drawing) as SVG, which stays sharp at any size in Word, PowerPoint, Inkscape and Illustrator. ChemDraw can't read SVG: use Copy for ChemDraw">Copy as SVG</button>
+    <button role="menuitem" data-cmd="copy-svg" title="Copy the selection as SVG, which stays sharp at any size in Word, PowerPoint, Inkscape and Illustrator. ChemDraw can't read SVG: use Copy for ChemDraw">Copy as SVG</button>
     <hr />
-    <button role="menuitem" data-cmd="copy-reaction-smiles" title="Copy the selected reaction step as reaction SMILES (reactants&gt;reagents&gt;products), readable by ELNs and reaction databases">Copy Reaction as SMILES</button>
-    <button role="menuitem" data-cmd="copy-rxn" title="The selected reaction step (or the only one) as an MDL RXN file, with reagents as agents">Copy Reaction as RXN</button>
+    <button role="menuitem" data-cmd="copy-reaction-smiles" title="Copy the selected reaction step (or, with something else selected, the only step) as reaction SMILES (reactants&gt;reagents&gt;products), readable by ELNs and reaction databases">Copy Reaction as SMILES</button>
+    <button role="menuitem" data-cmd="copy-rxn" title="Copy the selected reaction step (or, with something else selected, the only step) as an MDL RXN file, with reagents as agents">Copy Reaction as RXN</button>
     </div>
     </div>
     <button role="menuitem" data-cmd="format-painter" title="Format Painter: copy the formatting of the selection to the next object you click or drag over. Double-click to apply repeatedly until Esc">Format Painter</button>
@@ -3278,7 +3278,7 @@
         <h3>Everywhere</h3>
         <ul>
           <li>Mouse wheel scrolls, <kbd>Ctrl</kbd>+wheel zooms, middle or right drag pans; the View menu zooms too</li>
-          <li>Copy puts the selection (or the whole drawing) on the clipboard; in the Windows app it pastes into ChemDraw, and into Word and PowerPoint as a picture. Paste takes drawings from ChemDraw, and SMILES or molfile text</li>
+          <li>Copy puts the selection on the clipboard; in the Windows app it pastes into ChemDraw, and into Word and PowerPoint as a picture. Paste takes drawings from ChemDraw, and SMILES or molfile text</li>
           <li>File menu: New ▸ Blank canvas, Blank presentation, Blank spreadsheet, Blank document or Blank design, Open, Save and Save As (.cdxml, .cdx, .pptx, .xlsx, .csv, .sdf), Export PDF, Export Molfile. Each file has a tab; <kbd>Ctrl</kbd>+<kbd>Tab</kbd> moves between them. You can also drop files on the window</li>
         </ul>
         <h3>Spreadsheets</h3>

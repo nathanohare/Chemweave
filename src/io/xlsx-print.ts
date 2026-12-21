@@ -6,9 +6,12 @@
 
 import { xml, xmlAttr, hex6, kids, kid, rAttr } from './ooxml';
 import { applyColorMods, dmlFraction } from './dml-color';
+import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
+import { presetColorHex } from '../css-colors';
+import { trimEndNewlines } from '../text/space-runs';
 
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
 const num = (v: string | null | undefined, d: number) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
@@ -99,12 +102,24 @@ export function readBlock(ref: string): Range | null {
   const [a, b = a] = t.split(':');
   const cell = /^([A-Z]{1,3})(\d+)$/;
   const ma = cell.exec(a), mb = cell.exec(b);
+  // Excel never writes a row or column outside the sheet, so such a block is from a damaged file: drop it.
+  const rowOk = (r: number) => Number.isInteger(r) && r >= 0 && r < MAX_ROWS;
+  const colOk = (c: number) => c >= 0 && c < MAX_COLS;
   if (ma && mb) {
     const r1 = Number(ma[2]) - 1, r2 = Number(mb[2]) - 1, c1 = colIndex(ma[1]), c2 = colIndex(mb[1]);
+    if (!rowOk(r1) || !rowOk(r2) || !colOk(c1) || !colOk(c2)) return null;
     return { r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) };
   }
-  if (/^\d+$/.test(a) && /^\d+$/.test(b)) return { r1: Number(a) - 1, r2: Number(b) - 1, c1: 0, c2: MAX_COLS - 1 };
-  if (/^[A-Z]{1,3}$/.test(a) && /^[A-Z]{1,3}$/.test(b)) return { r1: 0, r2: MAX_ROWS - 1, c1: colIndex(a), c2: colIndex(b) };
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    const r1 = Number(a) - 1, r2 = Number(b) - 1;
+    if (!rowOk(r1) || !rowOk(r2)) return null;
+    return { r1: Math.min(r1, r2), r2: Math.max(r1, r2), c1: 0, c2: MAX_COLS - 1 };
+  }
+  if (/^[A-Z]{1,3}$/.test(a) && /^[A-Z]{1,3}$/.test(b)) {
+    const c1 = colIndex(a), c2 = colIndex(b);
+    if (!colOk(c1) || !colOk(c2)) return null;
+    return { r1: 0, r2: MAX_ROWS - 1, c1: Math.min(c1, c2), c2: Math.max(c1, c2) };
+  }
   return null;
 }
 
@@ -209,7 +224,7 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
     const prst = pictureClip(o) ?? 'rect';
     body = `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
       `<xdr:blipFill><a:blip r:embed="${pic}"/>${crop ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
-      `<xdr:spPr>${xfrm}<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
+      `<xdr:spPr>${xfrm}<a:prstGeom prst="${prst}">${avLst(adjustGdFor(prst, o.clipAdj))}</a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
   } else if (isLine(o)) {
     body = `<xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr>` +
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${PRESET[o.shape!]}"><a:avLst/></a:prstGeom>${ln}</xdr:spPr></xdr:cxnSp>`;
@@ -256,7 +271,8 @@ export function drawingColour(el: Element | null, theme: string[]): string | und
   if (el.localName === 'srgbClr') hex = v ?? undefined;
   else if (el.localName === 'schemeClr') hex = v && SCHEME[v] !== undefined ? theme[SCHEME[v]] : undefined;
   else if (el.localName === 'sysClr') hex = el.getAttribute('lastClr') ?? (v === 'window' ? 'FFFFFF' : '000000');
-  else if (el.localName === 'prstClr') hex = ({ black: '000000', white: 'FFFFFF', red: 'FF0000', green: '008000', blue: '0000FF', yellow: 'FFFF00', gray: '808080' } as Record<string, string>)[v ?? ''];
+  // (every preset ECMA-376 names: ST_PresetColorVal, Part 1, 20.1.10.48)
+  else if (el.localName === 'prstClr') hex = presetColorHex(v ?? '') ?? undefined;
   if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return undefined;
   return applyColorMods(hex, kids(el));
 }
@@ -283,9 +299,9 @@ export interface ReadAnchor {
  * not our structures' pictures). `image` gives a picture's data: URL from its relationship;
  * `place` turns an anchor element into a corner and size. Counts what can't be shown.
  */
-export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean): { objects: SheetObject[]; skipped: number } {
+export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean): { objects: SheetObject[]; skipped: number; reshaped: number } {
   const objects: SheetObject[] = [];
-  let skipped = 0;
+  let skipped = 0, reshaped = 0;
   for (const anchor of kids(dr.documentElement)) {
     if (!/Anchor$/.test(anchor.localName)) continue;
     const el = kids(anchor).find((k) => ['pic', 'sp', 'cxnSp', 'grpSp', 'graphicFrame', 'AlternateContent'].includes(k.localName));
@@ -339,7 +355,15 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       // cut to a shape in Excel (Picture Format ▸ Crop to Shape, a:prstGeom)
       const prst = kid(spPr, 'prstGeom')?.getAttribute('prst');
       const clip = prst ? pictureClip({ ...o, clip: prst }) : null;
-      if (clip) o.clip = clip;
+      if (clip) {
+        o.clip = clip;
+        // (its adjust values, written back while the picture is still cut to the shape: a rounded corner's size, a star's depth)
+        const gd = readAdjustGd(kid(spPr, 'prstGeom'));
+        if (gd) o.clipAdj = { prst: clip, gd };
+      } else if ((prst && prst !== 'rect') || kid(spPr, 'custGeom')) {
+        // (a shape this program doesn't draw, or one drawn by hand: shown as a rectangle, and said so)
+        reshaped++;
+      }
       if (ln && lineCol && lineCol !== 'none') { o.line = lineCol; if (lineW) o.lineW = lineW; }
       objects.push(o);
       continue;
@@ -348,9 +372,11 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     let kind = prst ? KIND_OF[prst] : undefined;
     if (!kind) { skipped++; continue; }
     if (el.localName === 'cxnSp' || kind === 'line') {
-      kind = kid(ln, 'tailEnd') && kid(ln, 'tailEnd')!.getAttribute('type') !== 'none' ? 'arrow' : kid(ln, 'headEnd') && kid(ln, 'headEnd')!.getAttribute('type') !== 'none' ? 'arrow' : 'line';
+      // (a line end with no type is none, the schema's default: ECMA-376 Part 1, 20.1.8.38 and 20.1.8.57)
+      const head = (name: string) => (kid(ln, name)?.getAttribute('type') ?? 'none') !== 'none';
+      kind = head('tailEnd') || head('headEnd') ? 'arrow' : 'line';
       // an arrow head at the start only: the line turned round
-      if (kind === 'arrow' && !(kid(ln, 'tailEnd') && kid(ln, 'tailEnd')!.getAttribute('type') !== 'none')) { o.flipH = !o.flipH; o.flipV = !o.flipV; }
+      if (kind === 'arrow' && !head('tailEnd')) { o.flipH = !o.flipH; o.flipV = !o.flipV; }
     }
     o.shape = kind;
     const txBox = isOn(kid(el, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox'));
@@ -371,7 +397,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       const paras = kids(tx, 'p');
       const text = paras.map((p) => kids(p).filter((r) => r.localName === 'r' || r.localName === 'fld' || r.localName === 'br').map((r) => (r.localName === 'br' ? '\n' : kid(r, 't')?.textContent ?? '')).join('')).join('\n');
       if (text.trim()) {
-        o.text = text.replace(/\n+$/, '');
+        o.text = trimEndNewlines(text);
         const rPr = tx.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/main', 'rPr')[0];
         if (rPr) {
           const sz = rPr.getAttribute('sz');
@@ -396,5 +422,5 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     }
     objects.push(o);
   }
-  return { objects, skipped };
+  return { objects, skipped, reshaped };
 }

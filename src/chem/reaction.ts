@@ -65,12 +65,29 @@ export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = 
 
 /**
  * Move a scheme item's shape (a picture, table or holder) by `d`, with its outline points if it has them
- * (a ring fill's corners) and the place it was stuck at if it is stuck to atoms (so it is not taken as
- * moved by hand, as shiftDrawing has it). Call inside an edit.
+ * (a ring fill's corners) and, if it is stuck to atoms that move by `d` with it (`moved`, those of the
+ * change), the place it was stuck at (so it is not taken as moved by hand, as shiftDrawing has it). Moved
+ * on its own, with its atoms staying, it is moved by hand: it stays stuck where it now is, or comes loose.
+ * Call inside an edit.
  */
-export function moveItemShape(doc: Doc, id: number, d: Vec): void {
+export function moveItemShape(doc: Doc, id: number, d: Vec, moved: ReadonlySet<number> = NO_ATOMS): void {
   const s = doc.shapes.get(id);
-  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d) } : {}) });
+  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) });
+}
+const NO_ATOMS: ReadonlySet<number> = new Set();
+
+/** The atoms of items that are all moved by the same distance (what moveItemShape is given as `moved`). */
+export function atomsOf(items: Iterable<Item>): Set<number> {
+  const out = new Set<number>();
+  for (const it of items) for (const id of it.atoms) out.add(id);
+  return out;
+}
+
+/** The atoms of the items a plan's shifts move by `d` (as far as a shape moved by `d` in the same plan: see moveItemShape). */
+export function atomsShiftedBy(find: (ref: string) => Item | undefined, shifts: ReadonlyMap<string, Vec>, d: Vec): Set<number> {
+  const out = new Set<number>();
+  for (const [ref, e] of shifts) if (Math.hypot(e.x - d.x, e.y - d.y) < 1e-9) for (const id of find(ref)?.atoms ?? []) out.add(id);
+  return out;
 }
 
 const isPlus = (t: string) => t === '+' || t === '＋';
@@ -258,7 +275,7 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
   if (st.manual) return st;
   const straight = !r.sweep && !r.bez?.length;
   const hasText = items.some((it) => it.caption !== undefined);
-  if (!straight && !hasText && st.reactants.length > 0 && st.products.length > 0) return st;
+  if (!straight && !hasText) return st;
   const now = interpretArrow(r, items, bond);
   let out = st;
   if (straight) {
@@ -332,15 +349,9 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
     };
   }
   const known = new Set([...out.reactants, ...out.products, ...out.above, ...out.below, ...(out.plusses ?? []), ...(out.inside ?? [])]);
-  const reactants = out.reactants.length ? out.reactants : now.reactants.filter((ref) => !known.has(ref));
-  for (const ref of reactants) known.add(ref);
-  const products = out.products.length ? out.products : now.products.filter((ref) => !known.has(ref));
-  for (const ref of products) known.add(ref);
   const added = (refs: string[]) => refs.filter((ref) => ref[0] === 'c' && !known.has(ref));
   const above = added(now.above), below = added(now.below);
-  return reactants !== out.reactants || products !== out.products || above.length || below.length
-    ? { ...out, reactants, products, above: [...out.above, ...above], below: [...out.below, ...below] }
-    : out;
+  return above.length || below.length ? { ...out, above: [...out.above, ...above], below: [...out.below, ...below] } : out;
 }
 
 /**
@@ -431,7 +442,12 @@ export function chartArrow(doc: Doc, arrowId: number): boolean {
 
 /** A reaction arrow (isReactionArrow) that is not part of a chart drawn in a frame (chartArrow): one that can be a reaction step. */
 export function isStepArrow(doc: Doc, r: Arrow): boolean {
-  return isReactionArrow(r) && !chartArrow(doc, r.id);
+  return isStepArrowAmong(r, doc.chartArrowIds());
+}
+
+/** isStepArrow with the chart arrows given: an arrow as it was, with the charts' arrows as they were (a file's, as read). */
+export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): boolean {
+  return isReactionArrow(r) && !chartArrowIds.has(r.id);
 }
 
 /**
@@ -444,7 +460,7 @@ export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean
   // (not an arrow hidden in the Selection Pane, which isn't drawn, unless for a file)
   for (const r of doc.arrows.values()) if (isStepArrow(doc, r) && (o.keepHidden || !isHidden(r)) && !held.has(r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
   linkRows(all, items, doc.style.bondLength);
-  return all.filter(({ arrow, roles }) => isStep(roles) || !!arrow.step?.manual);
+  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
 }
 
 /**

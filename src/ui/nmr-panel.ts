@@ -3,7 +3,7 @@
 // The shifts come from the lookup in src/chem/nmr (public/nmr/nmr-hose.dat), loaded on first use.
 
 import type { NamerGraph } from '../chem/namer-graph';
-import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners } from '../chem/nmr/coupling';
+import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners, type JGraph } from '../chem/nmr/coupling';
 import { envCodes, groupKeys } from '../chem/nmr/env';
 import { hasC13Signal, ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
@@ -19,7 +19,7 @@ import type { Model3d } from '../chem/model3d-build';
 import { checkData, measuredLines, parsePeakLists, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
 import { knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
-import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
+import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
 import { fixedText, plainFixed } from './minus-text';
 import { upgradeInfoIcons } from './info-tip';
@@ -34,6 +34,13 @@ export const NMR_SOLVENT_LABEL: Record<NmrSolvent, string> = {
 export const solventLabel = (id: string): string => (NMR_SOLVENT_LABEL as Record<string, string>)[id] ?? id;
 /** Any solvent's name with its digits after a letter as subscripts (CD3NO2 is CD₃NO₂), for a message about one the prediction doesn't list. */
 const subscripted = (id: string): string => solventLabel(id).replace(/([A-Za-z])(\d+)/g, (_w, l: string, d: string) => l + [...d].map((c) => String.fromCharCode(0x2080 + Number(c))).join(''));
+
+/** What the paste box says it has read: each list's nucleus, number of peaks and solvent (with subscripts), or why none. */
+export function peakReadNote(text: string): string {
+  const lists = parsePeakLists(text).map((l) => `${nucLabel(l.nuc)} list · ${l.peaks.length} peak${l.peaks.length === 1 ? '' : 's'}${l.solvent ? ` · ${subscripted(l.solvent)}` : ''}`);
+  return lists.length ? lists.join(', ') : text.trim() ? 'No peaks read yet' : 'Paste a ¹H or ¹³C peak or multiplet report';
+}
+
 /** What to tell when a pasted list's solvent is not the one the prediction is for (undefined when they match):
  *  to select it above only when it is one of the solvents the prediction can use. */
 export function solventNote(listSolvent: string | undefined, predicted: string): string | undefined {
@@ -158,6 +165,33 @@ export function groupRows(spec: PredictedSpectrum, rows: NmrRow[], rowOf: number
     const k = rowOf[g.atoms[0]] ?? -1;
     return g.pair === 'lo' && k >= 0 && rows[k + 1]?.pair === 'lo' && rows[k + 1].atoms[0] === g.atoms[0] ? k + 1 : k;
   });
+}
+
+/** Whether the hydrogens on an atom exchange with the solvent and are often not seen: an H on O, N,
+ *  S, Se or Te (alcohols, amines, thiols, selenols, tellurols), or on a halogen, a hydrogen halide's
+ *  acidic H (HF, HCl, HBr, HI; outside review of PR #1250). A hydrogen on Si, P or B (Si-H, P-H, B-H)
+ *  does not, and Check Data judges it as a C-H. */
+export function isExchangeableH(graph: JGraph, atom: number): boolean {
+  const a = graph.atoms[atom];
+  return a.h > 0 && ['O', 'N', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(a.el);
+}
+
+/**
+ * The rows Check Data compares a pasted peak list with: the predicted shifts of the structure's
+ * hydrogens (1H) or carbons (13C), one per row of its list, and the index of the list row each came from.
+ */
+export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleus): { rowIdx: number[]; rows: PredictedRow[] } {
+  const rowIdx: number[] = [], rows: PredictedRow[] = [];
+  s.rows.forEach((r, k) => {
+    const a = s.graph.atoms[r.atoms[0]];
+    const name = a.el === 'C' ? r.numbers.map((x) => `C${x}`).join(', ') : r.label;
+    // (a hydrogen on Si, P or B has no predicted pattern, only the broad singlet put on every hydrogen not on a
+    // carbon: no multiplicity or J is compared for it, so a P-H doublet is no mismatch; outside review of PR #1250)
+    const exchangeable = isExchangeableH(s.graph, r.atoms[0]), patterned = a.el === 'C' || exchangeable;
+    if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, ...(patterned ? { mult: r.mult, j: r.j } : {}), exchangeable, range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
+    if (nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
+  });
+  return { rowIdx, rows };
 }
 
 /** "dd, J = 15.5, 6.8 Hz" as an SI writes it (empty without a multiplicity). */
@@ -320,25 +354,25 @@ function mergedH(rows: NmrRow[]): { v: number; n: number; k: number[]; m: string
   return merged;
 }
 
-/** The peak report: the 1H and 13C lines as a journal prints them, each peak hoverable. */
-export function nmrReportHtml(rows: NmrRow[], solvent: string, mhz = 400): string {
+/** The peak report: the 1H and 13C lines as a journal prints them, each peak hoverable, at the spectrometer frequency chosen (the spectrum window's, 400 MHz until one is chosen). */
+export function nmrReportHtml(rows: NmrRow[], solvent: string, mhz = nmrSpectrumMhz()): string {
   const sol = esc(solvent).replace(/(\d+)/g, '<sub>$1</sub>');
   const merged = mergedH(rows);
   const cs = [...rows.entries()].filter(([, r]) => r.c13).sort((a, b) => b[1].c13!.value - a[1].c13!.value);
   const h = merged.map((x) => `<span data-row="${x.k.join(',')}">${fixedText(x.v, 2)} (${x.m ? `${esc(x.m).replace(/J = /, '<i>J</i> = ')}, ` : ''}${x.n}H)</span>`).join(', ');
   const c = cs.map(([k, r]) => `<span data-row="${k}">${fixedText(r.c13!.value, 1)}</span>`).join(', ');
   const x = xShifts(rows).map(([n, l]) => `<p class="nmr-report"><sup>${n.slice(0, 2)}</sup>${n.slice(2)} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => `<span data-row="${e.k}">${fixedText(e.v, 1)}</span>`).join(', ')}.</p>`).join('');
-  return `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h || '—'}.</p><p class="nmr-report"><sup>13</sup>C NMR (${Math.round(mhz / 3.97)} MHz, ${sol}) δ ${c || '—'}.</p>${x}`;
+  return `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h || '—'}.</p><p class="nmr-report"><sup>13</sup>C NMR (${NUC_MHZ('13C', mhz)} MHz, ${sol}) δ ${c || '—'}.</p>${x}`;
 }
 
 const X_NUC_SUP: Record<XNucleus, string> = { '19F': '¹⁹F', '31P': '³¹P' };
 
-/** The predicted spectra as an SI writes them (ACS style), highest shift first. */
-export function siText(rows: NmrRow[], solvent: string, mhz = 400): string {
+/** The predicted spectra as an SI writes them (ACS style), highest shift first, at the spectrometer frequency chosen, as the Peak Report (copied, and kept in the library). */
+export function siText(rows: NmrRow[], solvent: string, mhz = nmrSpectrumMhz()): string {
   const sol = solventLabel(solvent);
   const merged = mergedH(rows);
   const cs = rows.filter((r) => r.c13).map((r) => r.c13!.value).sort((a, b) => b - a);
-  const c = Math.round(mhz / 3.97);
+  const c = NUC_MHZ('13C', mhz);
   const x = xShifts(rows).map(([n, l]) => `; ${X_NUC_SUP[n]} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => plainFixed(e.v, 1)).join(', ')}`).join('');
   return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${plainFixed(h.v, 2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => plainFixed(v, 1)).join(', ')}${x}.`;
 }
@@ -532,6 +566,9 @@ export class NmrPanel {
   attach(panel: HTMLElement, items: (Item | null)[]): void {
     this.items = items;
     this.shown.clear();
+    // (the Spectrum window lets go of the last selection's spectrum, so it can't be shown or exported
+    // as this one's: it shows this one's once its prediction is made)
+    this.win?.refresh();
     this.hot = [];
     this.hovered = { i: -1, row: null, from: 'list' };
     const seq = ++this.seq;
@@ -804,11 +841,7 @@ export class NmrPanel {
   }
 
   /** What the paste box has: the lists read from the text. */
-  private readNote(st: CheckState): string {
-    const text = parsePeakLists(st.text).map((l) => `${nucLabel(l.nuc)} list · ${l.peaks.length} peak${l.peaks.length === 1 ? '' : 's'}${l.solvent ? ` · ${solventLabel(l.solvent)}` : ''}`);
-    const all = text;
-    return all.length ? all.join(', ') : st.text.trim() ? 'No peaks read yet' : 'Paste a ¹H or ¹³C peak or multiplet report';
-  }
+  private readNote(st: CheckState): string { return peakReadNote(st.text); }
 
   /** Reads the pasted lists and compares each with the prediction. */
   /** @param again the list was checked before and the prediction changed (the solvent): the same view stays, no word about an empty list */
@@ -822,13 +855,7 @@ export class NmrPanel {
     const made = new Map<CheckNucleus, CheckEntry>();
     for (const list of lists) {
       if (made.has(list.nuc)) continue;
-      const rowIdx: number[] = [], rows: PredictedRow[] = [];
-      s.rows.forEach((r, k) => {
-        const a = s.graph.atoms[r.atoms[0]];
-        const name = a.el === 'C' ? r.numbers.map((x) => `C${x}`).join(', ') : r.label;
-        if (list.nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, mult: r.mult, j: r.j, exchangeable: a.el !== 'C', range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
-        if (list.nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
-      });
+      const { rowIdx, rows } = checkRows(s, list.nuc);
       const solvent = list.solvent ?? this.solvent;
       const known = await knownPeaks(solvent, list.nuc, await this.host.importedTables?.().catch(() => null) ?? null);
       const res = checkData(list, rows, known);
@@ -1079,6 +1106,8 @@ export class NmrPanel {
       solvent: { ids: NMR_SOLVENTS, label: solventLabel, get: () => this.solvent, set: (v) => this.setSolvent(v) },
       checkData: () => this.openCheck(this.winItem),
       qualityChanged: () => this.sectionsAgain(),
+      // (the Peak Report writes the frequency chosen: shown again at the new one, as Copy and the SI text use it)
+      mhzChanged: () => this.sectionsAgain(),
       ...this.host.openSettings ? { openSettings: () => this.host.openSettings!() } : {},
     });
     this.win.open(near);

@@ -6,7 +6,7 @@ import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { fromDataUrl, showableSrc } from '../render/images';
-import { picturePart, pictureTypeOf } from '../io/picture-parts';
+import { picturePart, pictureTypeOf, dibAsBmp } from '../io/picture-parts';
 import { shapeDef } from '../render/picture-fx';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
@@ -43,6 +43,8 @@ export interface SheetObject {
   crop?: { l: number; t: number; r: number; b: number };
   /** Pictures: cut to an Office preset shape (Excel's Picture Format ▸ Crop to Shape, a:prstGeom). */
   clip?: string;
+  /** Pictures: the clip shape's adjust values (a rounded corner's size, a star's depth: prstGeom's avLst) as the file wrote them for that preset, written back while the picture is still cut to it. Not drawn. */
+  clipAdj?: { prst: string; gd: string };
   name?: string;
   /** Alt text. */
   descr?: string;
@@ -180,7 +182,15 @@ export function lineEnds(o: SheetObject, w: number, h: number): [number, number,
   return [x1, y1, x2, y2];
 }
 
-let nextClipId = 1;
+/**
+ * A short name for a picture's clip path: from the picture's own id and its outline, so a picture's SVG is the same each time
+ * it is made, and two pictures on one page never share a name (their outlines may match, or the hash of two may).
+ */
+function clipId(id: number, path: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < path.length; i++) h = Math.imul(h ^ path.charCodeAt(i), 0x01000193);
+  return `sh-clip-${id}-${(h >>> 0).toString(36)}`;
+}
 
 /** The outline of a picture's clip shape (`prst`, an Office preset) at `w` × `h` as an SVG path; null for a rectangle. */
 export function pictureClipPath(prst: string | null | undefined, w: number, h: number): string | null {
@@ -219,7 +229,7 @@ export function objectSvg(o: SheetObject): string {
   if (o.kind === 'picture' && o.src && !shown) {
     const box = `<rect x="0" y="0" width="${o.w}" height="${o.h}" fill="${NO_PICTURE}"/>`;
     if (clip) {
-      const cid = `sh-clip-${nextClipId++}`;
+      const cid = clipId(o.id, clip);
       defs = `<defs><clipPath id="${cid}"><path d="${clip}"/></clipPath></defs>`;
       parts.push(`<g clip-path="url(#${cid})">${box}</g>`);
     } else parts.push(box);
@@ -233,7 +243,7 @@ export function objectSvg(o: SheetObject): string {
       img = `<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(shown)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`;
     }
     if (clip) {
-      const cid = `sh-clip-${nextClipId++}`;
+      const cid = clipId(o.id, clip);
       defs = `<defs><clipPath id="${cid}"><path d="${clip}"/></clipPath></defs>`;
       parts.push(`<g clip-path="url(#${cid})">${img}</g>`);
     } else parts.push(img);
@@ -247,7 +257,11 @@ export function objectSvg(o: SheetObject): string {
     if (head) parts.push(`<path d="${head}" fill="${line}"/>`);
   }
   const rot = o.rot ? ` transform="rotate(${o.rot} ${o.w / 2} ${o.h / 2})"` : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible">${defs}<g${rot}>${parts.join('')}</g></svg>`;
+  // a flipped picture is mirrored whole, its clip shape too (a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6: about the
+  // center of the box), then turned
+  const flip = o.kind === 'picture' && (o.flipH || o.flipV) ? ` transform="translate(${o.flipH ? o.w : 0} ${o.flipV ? o.h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
+  const body = flip ? `<g${flip}>${parts.join('')}</g>` : parts.join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible">${defs}<g${rot}>${body}</g></svg>`;
 }
 
 function lineD(o: SheetObject): string {
@@ -278,12 +292,14 @@ export function dataUrlBytes(src: string): { bytes: Uint8Array; ext: string; mim
 
 /**
  * A picture file's bytes as a data: URL, its type by its name's extension (as the writer names
- * them: picture-parts.ts), else by its first bytes; null for what is no picture.
+ * them: picture-parts.ts), else as the file's content types give it (`declared`), else by its first
+ * bytes; null for what is no picture. A packed DIB (no file header) gets one, as a page shows no other.
  */
-export function bytesDataUrl(bytes: Uint8Array, name: string): string | null {
-  const mime = pictureTypeOf(name, bytes);
+export function bytesDataUrl(bytes: Uint8Array, name: string, declared?: string | null): string | null {
+  const mime = pictureTypeOf(name, bytes, declared);
   if (!mime) return null;
+  const file = mime === 'image/bmp' && !(bytes[0] === 0x42 && bytes[1] === 0x4d) ? dibAsBmp(bytes) ?? bytes : bytes;
   let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < file.length; i += 0x8000) bin += String.fromCharCode(...file.subarray(i, i + 0x8000));
   return `data:${mime};base64,${btoa(bin)}`;
 }

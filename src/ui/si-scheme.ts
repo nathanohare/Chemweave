@@ -251,6 +251,8 @@ export class SiSchemePage {
         mentionable: () => this.host.mentionable(),
         refused: (m) => this.host.flash(m),
         picture: (ref) => this.inlinePics.get(ref.slice(STRUCT.length)) ?? null,
+        // (a structure of this scheme's own: one copied from another scheme lives in that one's folder)
+        hasStructure: (ref) => Object.hasOwn(E.editorData(this.k).inline, ref.slice(STRUCT.length)),
         changed: (t) => void this.act('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), false, true).then((ok) => { if (!ok) rb.unsaved(); }),
       }, true, which === 'top' ? 'Conditions above' : 'Conditions below');
       rb.el.classList.add('si-scheme-cond', `si-cond-${which}`);
@@ -591,6 +593,8 @@ export function readSchemeLayout(v: Record<string, string>): Partial<SchemeLayou
     const x = v[key];
     if (x === undefined) continue;
     const def = SCHEME_DEFAULTS[key];
+    // (a number box left empty, or holding no number, keeps the value it had rather than becoming 0)
+    if (typeof def === 'number' && (!x.trim() || !Number.isFinite(Number(x)))) continue;
     out[key] = typeof def === 'boolean' ? x === 'true' : typeof def === 'number' ? Number(x) : x;
   }
   return out as Partial<SchemeLayout>;

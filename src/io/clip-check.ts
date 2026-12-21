@@ -116,7 +116,7 @@ const para = { list: oneOf('bullet', 'number'), level: 0, cont: true, soft: true
   noHyphen: true, numLook: { bold: true, italic: true }, marks: [''], tabs: [null], scheme: '', bullet: '', numType: '', startAt: 0, restart: true,
   border: null, shade: '', xe: [null], ta: [null], cc: '' } satisfies Record<keyof ParaStyle, Spec>;
 const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt, turn: pt } satisfies Record<keyof Pin, Spec>;
-const frame = { atoms: ids, captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true, empty: true } satisfies Record<keyof Frame, Spec>;
+const frame = { atoms: ids, captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true } satisfies Record<keyof Frame, Spec>;
 const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, typedOver: { text: '', fromFile: true } } satisfies Record<keyof StereoLabel, Spec>;
 const numberLabel = { dx: 0, dy: 0, size: length, color: '', face: 0 } satisfies Record<keyof NonNullable<Atom['numberLabel']>, Spec>;
 const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft: true, smooth: true, centre: true, softAmount: 0, softSide: '',
@@ -125,7 +125,7 @@ const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft:
   glowTransparency: 0 } satisfies Record<keyof HighlightStyle, Spec>;
 const enh = { type: oneOf('abs', 'and', 'or'), group: 0 } satisfies Record<keyof EnhancedStereo, Spec>;
 const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'), gap: 0, shift: 0, align: oneOf('left', 'right'),
-  role: oneOf('label', 'caption', 'descriptors'), show: [''], adduct: '', sig: '', keepText: true } satisfies Record<keyof Attachment, Spec>;
+  role: oneOf('label', 'caption', 'descriptors'), show: [''], adduct: '', sig: '', keepText: true, formulaFallback: true } satisfies Record<keyof Attachment, Spec>;
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
@@ -135,10 +135,11 @@ const look = { line: 0, lineColor: '', round: 0, shadow: '' } satisfies Record<k
 // (recolor and bg are objects whose colors are text: a number there would stop the picture being drawn)
 const recolor = { kind: oneOf('grey', 'sepia', 'washout', 'bw', 'tint'), level: 0, dark: '', light: '' } satisfies Record<string, Spec>;
 const background = { tol: 0, keep: [[0]], drop: [[0]] } satisfies Record<keyof BackgroundRemoval, Spec>;
-const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '' } satisfies Record<keyof PictureFx, Spec>;
+const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '', shapeAdj: { prst: '', gd: '' } } satisfies Record<keyof PictureFx, Spec>;
 const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
   hide: true, across: true, narration: true, full: true, length: 0 } satisfies Record<keyof Media, Spec>;
-const orb = { kind: '', look: '', flip: true, colours: [''], part: 0, id: 0 } satisfies Record<keyof OrbitalTag, Spec>;
+const orb = { kind: '', look: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v) } satisfies Record<keyof OrbitalTag, Spec>;
+// (an orbital number that is no id a file keeps is left off the tag, as reading a file does: soundOrbitalIds)
 const glow = { color: '', size: 0, transparency: 0 } satisfies Record<keyof ShapeGlow, Spec>;
 const bevel = { kind: '', w: 0, h: 0 } satisfies Record<keyof ShapeBevel, Spec>;
 const reflection = { size: 0, opacity: 0, dist: 0, blur: 0 } satisfies Record<keyof ShapeReflection, Spec>;
@@ -311,6 +312,12 @@ export function soundContents(c: unknown): Contents | null {
     const { ecount, ...rest } = a;
     const sound = sanitizeEcount(ecount);
     return sound ? { ...rest, ecount: sound } : rest;
+  });
+  // an orbital's number that is no whole number within the size ids have is left off its tag: the tag stays, its parts told apart by their order
+  got.shapes = got.shapes.map((s) => {
+    if (!obj(s.orb) || s.orb.id === undefined || (typeof s.orb.id === 'number' && Number.isInteger(s.orb.id) && s.orb.id > 0 && s.orb.id <= MAX_OBJECT_ID)) return s;
+    const { id: _id, ...orb } = s.orb as Obj;
+    return { ...s, orb: orb as unknown as OrbitalTag };
   });
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   got.shapes = got.shapes.map((s) => (obj(s.plate) ? { ...s, plate: soundPlateDSplit(s.plate) } : s));

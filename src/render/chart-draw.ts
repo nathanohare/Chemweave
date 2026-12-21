@@ -16,6 +16,9 @@ import { itemsToSvg } from './svg';
 const least = (xs: number[]) => xs.reduce((a, b) => (b < a ? b : a), Infinity);
 const most = (xs: number[]) => xs.reduce((a, b) => (b > a ? b : a), -Infinity);
 
+/** The most entries a pie chart's legend lists (one for each slice, up to this). */
+export const PIE_LEGEND_MAX = 1000;
+
 type Ctx = CanvasRenderingContext2D | VectorContext;
 export interface Box { x: number; y: number; w: number; h: number }
 
@@ -106,6 +109,39 @@ export function textRuns(text: string): Run[] {
     buf += ch;
   }
   flush();
+  return out;
+}
+
+/**
+ * A fit's equation (y = 2e^0.5x, k = A·e^(−Ea/RT)) as markup: each power raised whole (e^{0.5x},
+ * e^{−Ea/RT}), not only its first character, and any other _, ^ or \\ kept as it is.
+ */
+export function fitMarkup(eq: string): string {
+  let out = '';
+  for (let i = 0; i < eq.length; i++) {
+    const ch = eq[i];
+    if (ch === '\\' || ch === '_' || ch === '{' || ch === '}') { out += ch === '_' || ch === '\\' ? `\\${ch}` : ch; continue; }
+    if (ch !== '^' || i + 1 >= eq.length) { out += ch === '^' ? '\\^' : ch; continue; }
+    let end: number;
+    let power: string;
+    if (eq[i + 1] === '(') {
+      // (a bracketed power: up to its closing bracket, the brackets left out once it is raised)
+      let depth = 0;
+      end = i + 1;
+      // bounded: by the equation's length
+      for (; end < eq.length; end++) { if (eq[end] === '(') depth++; else if (eq[end] === ')' && --depth === 0) break; }
+      power = eq.slice(i + 2, Math.min(end, eq.length));
+    } else {
+      end = i + 1;
+      // bounded: by the equation's length
+      while (end < eq.length && !/[\s)·]/.test(eq[end])) end++;
+      power = eq.slice(i + 1, end);
+      end--;
+    }
+    if (!power || power.includes('}')) { out += '\\^'; continue; }
+    out += `^{${power}}`;
+    i = end;
+  }
   return out;
 }
 
@@ -355,6 +391,11 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined }];
 }
 
+/** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
+function pairedXs(d: SeriesData): number[] {
+  return d.xs.filter((x, j) => Number.isFinite(x) && Number.isFinite(d.ys[j]));
+}
+
 /** The fitted line of each series (worked out once and shared by the drawing and the side panel). */
 export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
   return chart.series.map((s, i) => {
@@ -368,7 +409,51 @@ export function chartFits(chart: Chart, data: SeriesData[]): (Fit | null)[] {
 interface LegendItem { name: string; color: string; kind: 'line' | 'box' | 'fit'; marker?: MarkerShape; dash?: number[]; line?: boolean }
 
 /** Is the chart 100% stacked (columns, bars or areas, each category's stack as shares of its whole)? */
-export const percentStacked = (chart: Chart): boolean => !!chart.stacked && !!chart.percent && (chart.kind === 'column' || chart.kind === 'bar' || chart.kind === 'area');
+export const percentStacked = (chart: Chart): boolean => !!chart.stacked && !!chart.percent && (chart.kind === 'column' || chart.kind === 'bar' || chart.kind === 'area' || chart.kind === 'line');
+
+/**
+ * Where each point of a stacked column, bar or area chart ends on the value axis: the top of its piece of the
+ * stack (on columns and bars positive and negative values stack apart, as the bars are drawn; an area's run on).
+ */
+function stackEnds(data: SeriesData[], ncat: number, kind: Chart['kind']): number[][] {
+  const pos = new Array<number>(ncat).fill(0), neg = new Array<number>(ncat).fill(0);
+  return data.map((d) => d.ys.map((v, j) => {
+    if (kind === 'area') { pos[j] += Number.isFinite(v) ? v : 0; return pos[j]; }
+    if (!Number.isFinite(v)) return v;
+    if (v >= 0) { pos[j] += v; return pos[j]; }
+    neg[j] += v; return neg[j];
+  }));
+}
+
+/** Is the chart a stacked line chart (Excel's stacked and 100% stacked lines, each line over the ones before it)? */
+export const stackedLines = (chart: Chart): boolean => !!chart.stacked && chart.kind === 'line';
+
+/** Each series' values added to those of the series before it, category by category (a gap stays a gap): where stacked lines are drawn. */
+export function stackLines(data: SeriesData[]): SeriesData[] {
+  const run: number[] = [];
+  return data.map((d) => ({ ...d, ys: d.ys.map((v, j) => (Number.isFinite(v) ? (run[j] = (run[j] ?? 0) + v) : v)) }));
+}
+
+/**
+ * What each series of a stacked line chart sits on, category by category: the values of the series before it
+ * (what its own values are added to when it is drawn).
+ */
+function stackBases(data: SeriesData[]): number[][] {
+  const run: number[] = [];
+  return data.map((d) => {
+    const base = d.ys.map((_, j) => run[j] ?? 0);
+    d.ys.forEach((v, j) => { if (Number.isFinite(v)) run[j] = (run[j] ?? 0) + v; });
+    return base;
+  });
+}
+
+/** What a line's fitted curve sits on at the category x (1 is the first), between the categories as the lines are drawn between them. */
+function baseAt(base: number[] | undefined, x: number): number {
+  if (!base?.length) return 0;
+  const p = Math.min(Math.max(x - 1, 0), base.length - 1), j = Math.floor(p), t = p - j;
+  const a = base[j], b = base[Math.min(j + 1, base.length - 1)];
+  return a + (b - a) * t;
+}
 
 /**
  * Each value as its share of its category's whole, the sum of the category's values without their
@@ -404,12 +489,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const raw = chart.kind === 'histogram' ? histogramData(chart, data0) : data0;
   // 100% stacked: each category's stack as shares of its whole (labels still say the values)
   const pct = percentStacked(chart);
-  const data = pct ? percentData(raw) : raw;
+  const shares = pct ? percentData(raw) : raw;
+  const data = stackedLines(chart) ? stackLines(shares) : shares;
+  // (a stacked line chart's fitted lines are worked out from each series' own values, or its shares for 100%, as the chart
+  // pane does; they are drawn on top of what the series before it add up to)
+  const bases = stackedLines(chart) ? stackBases(shares) : null;
+  const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
   const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, ...more });
   const kind = chart.kind;
-  const fits = chartFits(chart, data);
+  const fits = chartFits(chart, shares);
 
   // background and border
   ctx.setLineDash([]);
@@ -432,7 +522,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const legend: LegendItem[] = [];
   if (kind === 'pie') {
     const pal = chartPalette(chart);
-    (data[0]?.cats ?? []).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
+    // (no more entries than could be seen: a pie of a few hundred thousand rows has as many categories)
+    (data[0]?.cats ?? []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
   } else if (!hasLevels(kind)) {
     data.forEach((d, i) => {
       const s = chart.series[i];
@@ -450,7 +541,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const widths = legend.map((l) => measure(ctx, l.name, opt(fs, { plain: true })) + sw + 6);
     const rowH = fs * 1.5;
     if (chart.legend === 'right') {
-      const lw = Math.min(Math.max(...widths), w * 0.4);
+      const lw = Math.min(most(widths), w * 0.4);
       const lh = rowH * legend.length;
       const lx = right - lw;
       let ly = Math.max(top, top + (bottom - top - lh) / 2);
@@ -510,9 +601,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const growX = (v: number) => { if (Number.isFinite(v) && (v > 0 || !chart.x.log)) { if (v < xlo) xlo = v; if (v > xhi) xhi = v; } };
   // a bar whose end is an exact power of ten would sit on the log axis's lowest tick and have no height: when the axis
   // minimum is automatic (not set by hand) it starts a power of ten lower, as Excel's does, so the bar shows
-  const startBelowPower = () => {
-    const lowest = lim.l[0], set = (horizontal ? chart.x : chart.y).min;
-    if (logSide.l && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) growY(lowest / 10);
+  const startBelowPower = (side: 'l' | 'r' = 'l') => {
+    const lowest = lim[side][0], set = side === 'r' ? chart.y2?.min : (horizontal ? chart.x : chart.y).min;
+    if (logSide[side] && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) grow(lowest / 10, side);
   };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
   if (stackable) {
@@ -522,6 +613,16 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
     }
+    // (an error bar stands on the end of its piece of the stack, as it is drawn (endOf): the axis reaches its ends too)
+    const tops = stackEnds(data, ncat, kind);
+    data.forEach((d, i) => d.ys.forEach((v, j) => {
+      if (!Number.isFinite(v)) return;
+      const e = tops[i][j];
+      // (on a log axis a piece whose end is zero or less has no error bar drawn: its ends don't stretch the axis)
+      if (logSide.l && !(e > 0)) return;
+      if (d.plus) growY(e + (d.plus[j] || 0));
+      if (d.minus) growY(e - (d.minus[j] || 0));
+    }));
     // (a first piece that is an exact power of ten would sit on the axis's lowest tick and have no height: the axis
     // starts a power of ten lower, as Excel's does for a bar that starts at the minimum, so the piece shows)
     startBelowPower();
@@ -530,9 +631,13 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
-      d.ys.forEach((v, j) => { grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
-    });    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule)
-    if (kind === 'column' || kind === 'bar') startBelowPower();
+      // (an XY point with no x of its own isn't drawn, so it doesn't stretch the value axis either)
+      d.ys.forEach((v, j) => { if (xy && !Number.isFinite(d.xs[j])) return; grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
+    });
+    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule, and so do a histogram's
+    // bins and a combo chart's columns, on whichever value axis they are measured)
+    if (kind === 'column' || kind === 'bar' || kind === 'histogram') startBelowPower();
+    else if (combo) for (const side of ['l', 'r'] as const) if (data.some((_, i) => isBar(i) && (onRight(i) ? 'r' : 'l') === side)) startBelowPower(side);
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
@@ -565,10 +670,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i];
     if (!f || !s.fit) return;
-    const xs = xy ? data[i].xs.filter(Number.isFinite) : data[i].ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(data[i]) : data[i].ys.map((_, j) => j + 1);
     const a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (xy) { growX(a); growX(b); }
-    growY(fitAt(f, a)); growY(fitAt(f, b));
+    growY(lift(i, a, fitAt(f, a))); growY(lift(i, b, fitAt(f, b)));
   });
   for (const L of [lim.l, lim.r]) if (L[0] === Infinity) { L[0] = 0; L[1] = 1; }
   if (xlo === Infinity) { xlo = 0; xhi = 1; }
@@ -591,11 +696,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (yTitle) left += fs * 1.5 + 2;
   if (y2Title) right -= fs * 1.5 + 2;
   const tickFs = fs * 0.92;
-  const cats = boxes ? boxes.cats : data[0]?.cats ?? [];
+  // (an axis set to show one level, Chart.oneLevel: each label is its outer groups' labels and its own on one line, "2019 Jan",
+  // the outermost first, each group's label over every category it covers; the outer levels draw no groups of their own)
+  const cats = boxes ? boxes.cats : chart.oneLevel && !xy ? oneLineCats(data[0]?.cats ?? [], data[0]?.levels) : data[0]?.cats ?? [];
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
   // (a level with no labels, such as one left out past the budget, takes no room)
-  const outer = boxes || xy ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
-  const outerW = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
+  const outer = boxes || xy || chart.oneLevel ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
+  const outerWide = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
+  // (all the levels together take no more than a quarter of the width, each label cut to its share: several
+  // long levels' widths added up pushed the plot past the chart's right edge)
+  const outerRoom = Math.max(0, w * 0.25 - outer.length * 8), outerSum = outerWide.reduce((t, x) => t + x, 0);
+  const outerW = outerSum > outerRoom ? outerWide.map((x) => (x * outerRoom) / outerSum) : outerWide;
   const leftLabels = horizontal ? cats.slice(0, ncat) : vAxis.ticks.map(vAxis.label);
   const leftW = leftLabels.reduce((m, l) => Math.max(m, measure(ctx, l, opt(tickFs, { plain: true }))), 0);
   left += Math.min(leftW, w * 0.35) + 6;
@@ -623,15 +734,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
    * (positive and negative values stack apart on columns and bars, as the bars are drawn), so data
    * labels and error bars sit on the end of each piece, as in Excel.
    */
-  const ends: number[][] | null = stackable ? (() => {
-    const pos = new Array<number>(ncat).fill(0), neg = new Array<number>(ncat).fill(0);
-    return data.map((d) => d.ys.map((v, j) => {
-      if (kind === 'area') { pos[j] += Number.isFinite(v) ? v : 0; return pos[j]; }
-      if (!Number.isFinite(v)) return v;
-      if (v >= 0) { pos[j] += v; return pos[j]; }
-      neg[j] += v; return neg[j];
-    }));
-  })() : null;
+  const ends: number[][] | null = stackable ? stackEnds(data, ncat, kind) : null;
   const endOf = (i: number, j: number, v: number) => (ends ? ends[i][j] : v);
   /** Where an error bar's end falls: on a log axis an end at or below zero runs off the axis' lower edge (not to NaN, which drops the bar). */
   const errAt = (v: number, i = -1) => {
@@ -700,14 +803,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     const lower = new Array<number>(ncat).fill(0);
     const fills = data.map((d) => {
       const up = d.ys.map((v, j) => (Number.isFinite(v) ? v : 0) + (stackable ? lower[j] : 0));
-      const low = stackable ? lower.slice(0, up.length) : new Array<number>(up.length).fill(0);
+      const low = stackable ? lower.slice() : new Array<number>(ncat).fill(0);
       if (stackable) up.forEach((v, j) => (lower[j] = v));
       return { d, up, low };
     });
     for (const f of fills) {
-      if (!f.up.length) continue;
       ctx.beginPath();
       f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), clampY(valAt(v), plot)) : ctx.moveTo(catAt(j), clampY(valAt(v), plot))));
+      // (back along the bottom from the series' own last category: a shorter series ends where its values do)
       for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
       ctx.closePath();
       ctx.fillStyle = stackable ? f.d.color : withAlpha(f.d.color, 0.75);
@@ -894,10 +997,10 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i], d = data[i];
     if (!f || !s.fit || !d) return;
-    const xs = xy ? d.xs.filter(Number.isFinite) : d.ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     const a = least(xs), b = most(xs);
     for (let k = 0; k <= 40; k++) {
-      const x = a + ((b - a) * k) / 40, y = fitAt(f, x);
+      const x = a + ((b - a) * k) / 40, y = lift(i, x, fitAt(f, x));
       const [px, py] = at(xAxis ? X(xAxis.frac(x)) : catAt(x - 1), y);
       if (Number.isFinite(px) && Number.isFinite(py)) taken.push([px, py]);
     }
@@ -905,7 +1008,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   chart.series.forEach((s, i) => {
     const f = fits[i], d = data[i];
     if (!f || !s.fit || !d) return;
-    const xs = xy ? d.xs.filter(Number.isFinite) : d.ys.map((_, j) => j + 1);
+    const xs = xy ? pairedXs(d) : d.ys.map((_, j) => j + 1);
     let a = least(xs) - (s.fit.backward ?? 0), b = most(xs) + (s.fit.forward ?? 0);
     if (f.kind === 'log' || f.kind === 'power') a = Math.max(a, least(xs.filter((x) => x > 0)) * 0.01);
     const toX = (x: number) => (xAxis ? X(xAxis.frac(x)) : catAt(x - 1));
@@ -915,7 +1018,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     // (on a log x axis the samples are evenly spread along the axis, so the curve is as smooth at the left as at the right)
     const along = !!xAxis?.log && a > 0 && b > 0;
     for (let k = 0; k <= n; k++) {
-      const x = along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n, y = fitAt(f, x);
+      const x = along ? a * Math.pow(b / a, k / n) : a + ((b - a) * k) / n, y = lift(i, x, fitAt(f, x));
       pts.push(Number.isFinite(y) && (!vAxis.log || y > 0) ? at(toX(x), y) : [NaN, NaN]);
     }
     const color = s.fit.color ?? d.color;
@@ -924,10 +1027,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     polyline(ctx, pts, plot);
     ctx.setLineDash([]);
     // a chemistry fit's equation comes with what it works out (k, Ea, ΔH‡…)
-    const lines = [...(s.fit.showEq ? [fitEquation(f), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
+    // (the equation's powers are raised whole, e^{0.5x}; what it works out and R² are plain text)
+    const lines = [...(s.fit.showEq ? [fitMarkup(fitEquation(f)), ...fitResults(f)] : []), s.fit.showR2 ? r2Text(f) : ''].filter(Boolean);
     if (!lines.length) return;
     const lfs = fs * 0.95;
-    const bw = Math.max(...lines.map((l) => measure(ctx, l, opt(lfs)))), bh = lines.length * lfs * 1.3;
+    const lineOpt = (k: number, more: Partial<TextOpts> = {}) => opt(lfs, { ...more, plain: !(s.fit!.showEq && k === 0) });
+    const bw = most(lines.map((l, k) => measure(ctx, l, lineOpt(k)))), bh = lines.length * lfs * 1.3;
     let bx: number, by: number;
     if (s.fit.labelAt) { bx = plot.x + s.fit.labelAt.x * plot.w; by = plot.y + s.fit.labelAt.y * plot.h; }
     else {
@@ -949,7 +1054,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       }
       bx = best.x; by = best.y;
     }
-    lines.forEach((l, k) => text(ctx, l, bx, by + lfs * (1 + k * 1.3), opt(lfs, { color })));
+    lines.forEach((l, k) => text(ctx, l, bx, by + lfs * (1 + k * 1.3), lineOpt(k, { color })));
     fitLabels.push({ series: i, box: { x: bx - 2, y: by - 2, w: bw + 4, h: bh + 4 } });
   });
 
@@ -962,7 +1067,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
       const fmt = chart.series[i].labelFmt;
-      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
+      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : stackedLines(chart) ? formatValue(raw[i].ys[j], fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
       const e = endOf(i, j, v);
       if (horizontal) {
         text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));
@@ -991,7 +1096,12 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     else {
       const widest = cats.slice(0, ncat).reduce((m, c) => Math.max(m, measure(ctx, c, tick)), 1);
       labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, l, p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
-      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, t, tick) + 8, (t, p) => text(ctx, t, p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' })));
+      // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
+      // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
+      const fits = (t: string) => fitText(ctx, t, Math.max(10, w - 2 * pad), tick);
+      const inside = (t: string, p: number) => { const half = measure(ctx, fits(t), tick) / 2; return Math.min(Math.max(p, pad + half), w - pad - half); };
+      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, fits(t), tick) + 8,
+        (t, p) => text(ctx, fits(t), p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' }), inside));
     }
   }
 
@@ -1006,17 +1116,29 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 }
 
 /**
+ * Category labels with their outer levels' labels in front of them on one line, the outermost first and a space between
+ * (the labels of an axis set to show one level, c:noMultiLvlLbl). A group's label, given where the group starts, is
+ * carried over the categories it covers; a level with no label there adds nothing.
+ */
+function oneLineCats(cats: string[], levels: string[][] | undefined): string[] {
+  if (!levels?.length) return cats;
+  const carried = levels.map((l) => { let now = ''; return cats.map((_, j) => (now = l[j] || now)); });
+  return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c].filter(Boolean).join(' '));
+}
+
+/**
  * Label the groups of an outer level of categories: each label in the middle of the categories it
  * covers, from where it is given to the next label given (as Excel's multi-level category axis);
  * one that would overlap the label before (`size`: its room along the axis) is left off, as labelCats does.
  */
-function labelGroups(labels: string[], at: (j: number) => number, size: (label: string) => number, draw: (label: string, pos: number) => void): void {
+function labelGroups(labels: string[], at: (j: number) => number, size: (label: string) => number, draw: (label: string, pos: number) => void, place?: (label: string, pos: number) => number): void {
   let last: { pos: number; size: number } | null = null;
   for (let j = 0; j < labels.length; j++) {
     if (!labels[j]) continue;
     let end = j;
     while (end + 1 < labels.length && !labels[end + 1]) end++;
-    const pos = (at(j) + at(end)) / 2, room = size(labels[j]);
+    // (`place`: where the label can be drawn, kept inside the chart: the overlap is judged from that, not from the middle of its group)
+    const mid = (at(j) + at(end)) / 2, pos = place ? place(labels[j], mid) : mid, room = size(labels[j]);
     if (!last || Math.abs(pos - last.pos) >= (room + last.size) / 2) { draw(labels[j], pos); last = { pos, size: room }; }
     j = end;
   }
@@ -1095,7 +1217,8 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   }
   ctx.strokeStyle = AXIS;
   ctx.beginPath();
-  for (let j = 0; j < n; j++) { ctx.moveTo(cx, cy); const [x, y] = at(j, a.max); ctx.lineTo(x, y); }
+  // (to the outer ring whichever way the axis runs: with its order reversed, the maximum is at the middle)
+  for (let j = 0; j < n; j++) { ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(j)) * R, cy + Math.sin(ang(j)) * R); }
   ctx.stroke();
   // the series
   data.forEach((d, i) => {

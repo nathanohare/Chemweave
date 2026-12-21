@@ -13,7 +13,8 @@
 // is Word's TOC field for a caption label (\c "Figure").
 
 import { chartPictureNow } from '../render/chart-box-paint';
-import { allHf, hfFieldText, numbersFor, withoutPageFields, zonesFor } from '../document/hf-bodies';
+import { bookmarksOf, captionRefName } from '../document/bookmarks';
+import { allHf, hfFieldText, numbersFor, pageTotalOf, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
 import { blipEffectsXml, imgPropsXml, pictureGeomXml } from './picture-xml';
@@ -23,8 +24,9 @@ import { BORDER_SPACE, cleanBorders } from '../document/para-borders';
 import { fieldInstr } from '../document/fields';
 import type { DocStyle } from '../style';
 import * as rt from '../richtext';
+import { RepeatCache, textKey } from './repeat-cache';
 import { Package, REL, NS, xml, xmlAttr, hex6, emu, MediaFiles, bytesHash, structureAltText } from './ooxml';
-import { fragment, wordTablePrint } from './native-print';
+import { fragment, wordTableScan } from './native-print';
 import { contentsAlt } from '../accessibility';
 import { THEMES, THEME_COLORS, THEME_FONTS, type DocDesign } from '../document/themes';
 import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
@@ -65,14 +67,15 @@ import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { PICTURE_LOST_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
 
 export interface DocxDeps {
   /** A drawing's picture for Word: PNG bytes, an SVG Word shows instead when it can, and its own size in points. */
   /** A drawing's picture: just round what is drawn, or a figure's whole area (`frame`, never cut short of what is drawn). */
-  picture(contents: Contents, style: DocStyle, frame?: FigureFrame): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array } | null>;
+  picture(contents: Contents, style: DocStyle, frame?: FigureFrame): Promise<{ png: Uint8Array; svg?: string; w: number; h: number; x?: number; y?: number; /** The same picture as an EMF, for a ChemDraw object to show until it is opened. */ emf?: Uint8Array; /** What the saved file should say about it (`warn`), such as a cropped picture kept whole in the drawing for editing. */ note?: string } | null>;
   /** A PNG of an SVG picture, for Word versions that can't show SVG (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
@@ -220,11 +223,17 @@ export function wordTheme(d: DocDesign | undefined): WorkbookTheme | null {
   return { name: d.theme ?? f?.name ?? c?.name ?? 'Chemweave', major: f?.heading ?? office.major, minor: f?.body ?? office.minor, colors };
 }
 
-/** The paragraph before paragraph `i` that ListCounter counts from: the one before it, past the continuation paragraphs of a list item (which leave the count as it is). */
-function itemBefore(ps: readonly (ParaStyle | undefined)[], i: number): ParaStyle | undefined {
-  let j = i - 1;
-  while (j > 0 && ps[j]?.list && ps[j]?.cont) j--;
-  return ps[j];
+/**
+ * For each paragraph `i`, the paragraph before it that ListCounter counts from: the one before it, past the continuation
+ * paragraphs of a list item (which leave the count as it is). Each answer builds on the one before, so asking for every
+ * paragraph in turn takes time in proportion to their number, however many continuation paragraphs one item has.
+ */
+function itemBeforeOf(ps: readonly (ParaStyle | undefined)[]): (i: number) => ParaStyle | undefined {
+  const at: number[] = [];
+  return (i) => {
+    for (let k = at.length; k <= i; k++) { const j = k - 1; at[k] = j > 0 && ps[j]?.list && ps[j]?.cont ? at[j] : j; }
+    return ps[at[i]];
+  };
 }
 
 export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise<Uint8Array> {
@@ -266,6 +275,21 @@ function cmtWrap(tbl: string, start: string, end: string): string {
   if (!first || last < 0) return tbl;
   const at = first.index + first[0].length;
   return tbl.slice(0, at) + start + tbl.slice(at, last) + end + tbl.slice(last);
+}
+
+/** The longest drawing (its contents as text) worth fingerprinting for a repeat. */
+const MAX_KEY = 2_000_000;
+
+/**
+ * What a drawing is, to tell the same structure used again (a copy pasted twice) from another: a fingerprint of its
+ * contents and frame, which with the document's style are all its picture and ChemDraw data are made from. Null for
+ * one too long to be worth comparing (it is made each time, as before).
+ */
+function drawingKey(contents: Contents, frame?: unknown): string | null {
+  try {
+    const k = JSON.stringify([contents, frame ?? null]);
+    return k.length <= MAX_KEY ? textKey(k) : null;
+  } catch { return null; }
 }
 
 class DocxWriter {
@@ -331,6 +355,8 @@ class DocxWriter {
   private wordUsed = new Set<string>();
   /** The number shown here on the list item being written (a body paragraph's; unset elsewhere). */
   private shownN: number | undefined;
+  /** What the fields' look-ups work out from the whole text, once for every field of a header or footer. */
+  private fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
   private get keptNumCount(): number { return this.t.kept?.numbering?.nums.length ?? 0; }
   private get keptAbsCount(): number { return this.t.kept?.numbering?.abs.length ?? 0; }
   /** The one list each kind of bulleted list (and each numbered list in table cells) shares. */
@@ -347,6 +373,9 @@ class DocxWriter {
 
   /** A new numbered list, counting from 1 (or from its first item's own number, at `level`). */
   private newList(key: string, start?: number, level = 0): number {
+    // (a level further in starts again alone, as Word writes it: one start override on that level; restarting all nine would
+    // number the next item of the outer level from 1 too)
+    if (level > 0) return this.addNum(key, false, { level, value: start ?? 1 });
     return this.addNum(key, true, start !== undefined ? { level, value: start } : undefined);
   }
 
@@ -358,6 +387,41 @@ class DocxWriter {
    * begins at a level further in (Word keeps counting such a level on from the list before).
    */
   private numberedList(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
+    let got = this.pickNumbered(p, info, before, cur);
+    if (p.list !== 'number' || p.cont) return got;
+    const level = Math.max(0, Math.min(8, p.level ?? 0));
+    // (a level further in that Word would go on counting from earlier items of the list, past deeper ones, where ListCounter counts it
+    // afresh, a. bullet i. then a. again: a list that starts the level again, as for the item after a bullet; worked out as Word counts)
+    if (level > 0 && got > 0 && info?.n !== undefined && got === cur && this.ownNext(got, level, false) !== info.n) got = this.newList(`n${p.scheme ?? ''}`, info.n, level);
+    if (got > 0) this.ownNext(got, level, true);
+    return got;
+  }
+
+  /** Word's counts of the lists made here, by their levels (abstractNum): each level's last number, and a list's own start for a level not yet counted in it. */
+  private ownCounts = new Map<number, { c: (number | undefined)[]; pend: (number | undefined)[] }>();
+  private ownUsed = new Set<number>();
+  /**
+   * The number Word gives the next item of list `num` (made here) at `level`, as wordNext counts a kept list's: lists on the same levels count on
+   * from each other, a list's start override (w:startOverride) taking effect at its first item, and an item starting the levels further in again
+   * (w:lvlRestart's default); `commit` counts the item.
+   */
+  private ownNext(num: number, level: number, commit: boolean): number {
+    const n = this.nums[num - 1];
+    if (!n || n.kept !== undefined) return NaN;
+    const was = this.ownCounts.get(n.abs) ?? { c: [], pend: [] };
+    const st = commit ? was : { c: [...was.c], pend: [...was.pend] };
+    if (commit) this.ownCounts.set(n.abs, st);
+    if (!this.ownUsed.has(num)) {
+      if (n.restart) for (let i = 0; i < 9; i++) st.pend[i] = n.at?.level === i ? n.at.value : 1;
+      else if (n.at) st.pend[n.at.level] = n.at.value;
+      if (commit) this.ownUsed.add(num);
+    }
+    if (st.pend[level] !== undefined) { st.c[level] = st.pend[level]; st.pend[level] = undefined; } else st.c[level] = st.c[level] === undefined ? 1 : st.c[level]! + 1;
+    for (let m = level + 1; m < 9; m++) st.c[m] = undefined;
+    return st.c[level]!;
+  }
+
+  private pickNumbered(p: ParaStyle, info: ListInfo | undefined, before: ParaStyle | undefined, cur: number): number {
     if (p.list !== 'number') return cur;
     const key = `n${p.scheme ?? ''}`;
     const level = Math.max(0, Math.min(8, p.level ?? 0));
@@ -462,13 +526,19 @@ class DocxWriter {
     return id;
   }
 
+  /** How many pages the document has as laid out here: what a header's or footer's NUMPAGES field shows in the saved file (1 when not laid out). */
+  private pageTotal = 1;
+
+  /** The count each caption number reached (a hidden one with no cached number is written as this). */
+  private seqCounts = new Map<number, number>();
   constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
     // (the page numbers are labels, as the numbers are formatted: "iii", "S-3": without the count, the changes of label, or a
     // plain number's own value where a paragraph spans pages and so skips some, whichever is more)
-    const counted = pageCount ?? (pages ? Math.max(pages.filter((x, i) => i === 0 || x !== pages[i - 1]).length, pages.length ? maxOf(pages.map((x) => Number(x) || 0)) : 0) : undefined);
-    this.shown = fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted));
+    const counted = pageTotalOf(pages, pageCount);
+    this.pageTotal = counted === undefined ? 1 : Math.max(1, counted);
+    this.shown = fieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted), undefined, this.seqCounts);
     this.charStyles = charStylesOf(t);
     for (const o of Object.values(t.objects)) {
       if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels)) this.tocTargets.add(e.para);
@@ -485,8 +555,13 @@ class DocxWriter {
       }
     };
     walk(objectsInText(t.runs));
+    // (a name a paragraph keeps as its own bookmark, one a link goes to, is not given to a caption's as well: a count before the number then, as rtf.ts has it)
+    // (those on paragraphs in table cells and text boxes too: they are written as bookmarks as well)
+    const kept = new Set<string>();
+    for (const b of bookmarksOf(t)) kept.add(b.name.toLowerCase());
     for (const o of Object.values(t.objects)) {
-      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.bookmarks.set(o.target, `_Ref${100000000 + o.target}`);
+      // (a target already named is not searched for again: a file with many references to one caption costs one search)
+      if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq' && !this.bookmarks.has(o.target)) this.bookmarks.set(o.target, captionRefName(o.target, kept));
     }
     this.model = { app: 'Chem Illustrator', version: 1, drawingStyle: t.drawingStyle, drawings: {}, tables: {} };
     // (kept even when empty while citations are in the text, so they open again as citations)
@@ -500,7 +575,7 @@ class DocxWriter {
     for (const id of compoundSeqs(t)) {
       const o = t.objects[id];
       if (o?.kind !== 'seq' || !o.si || !Object.keys(o.si).length) continue;
-      const name = this.bookmarks.get(id) ?? `_Ref${100000000 + id}`;
+      const name = this.bookmarks.get(id) ?? captionRefName(id, kept);
       this.bookmarks.set(id, name);
       (this.model.siLinks ??= {})[name] = o.si;
     }
@@ -603,7 +678,7 @@ class DocxWriter {
     const pr = this.t.props ?? {};
     const kept = this.t.kept?.docProps;
     pkg.add('docProps/core.xml', corePropsXml(kept, { set: { title: pr.title || title || null, subject: pr.subject ?? null, creator: pr.author ?? null, keywords: pr.keywords ?? null, created: pr.created } }), DOCX_CT.core);
-    pkg.add('docProps/app.xml', appPropsXml(kept, '', { Company: pr.company ?? null }), DOCX_CT.app);
+    pkg.add('docProps/app.xml', appPropsXml(kept, '', { Company: pr.company ?? null, Manager: pr.manager }), DOCX_CT.app);
     // Zotero's document preferences (its style and settings) as custom document properties, with
     // other programs' data kept from the file read: custom XML (Chem4Word's structures written
     // afresh where they were changed here), custom properties and add-ins' settings
@@ -666,6 +741,7 @@ class DocxWriter {
     const out: string[] = [];
     let lastWasTable = false, lastFloats = false;
     let listNum = 0;
+    const itemBeforeBody = itemBeforeOf(paras);
     // the last paragraph or table written with something in it (where comments carried past the last text end up)
     let lastContent: { at: number; table: boolean } | null = null;
     // the last plain paragraph written, and where: a line after a line break (Shift+Enter) joins it
@@ -697,7 +773,7 @@ class DocxWriter {
         // Word joins two tables with nothing between them into one: an empty paragraph keeps them
         // apart. Two floating tables are placed apart and stay two tables, as Word writes them (a label sheet's).
         if (lastWasTable && !(lastFloats && only.table.float)) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align))));
+        out.push(this.tableMarkXml(ps, only.table) + this.cmtCarried(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = !!only.table.float;
@@ -708,7 +784,7 @@ class DocxWriter {
       const table = only?.kind === 'drawing' ? soleTable(only.contents) : null;
       if (table) {
         if (lastWasTable) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.cmtCarried(this.cmtRound(runs[0], this.table(main, runs[0].obj!, table, ps.align ?? styleOf(t, ps).align))));
+        out.push(this.tableMarkXml(ps) + this.cmtCarried(this.cmtRound(runs[0], this.table(main, runs[0].obj!, table, ps.align ?? styleOf(t, ps).align))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = false;
@@ -720,7 +796,7 @@ class DocxWriter {
       // holding Word's clearing break (docx-read.ts isClearPara; not before a table, which Word can't clear so)
       if (ps.clear && p > 0) { out.push(CLEAR_PARA); lastWasTable = false; plain = null; }
       // numbered lists: a new Word list where our numbers start again
-      listNum = this.numberedList(ps, lists[p], itemBefore(paras, p), listNum);
+      listNum = this.numberedList(ps, lists[p], itemBeforeBody(p), listNum);
       // the number shown here, which an item of a list kept from the file must get from Word too (G2-13)
       this.shownN = ps.list === 'number' && !ps.cont ? lists[p]?.n : undefined;
       // a bibliography: its entries as paragraphs of their own, with any text round it in paragraphs before and after
@@ -1081,10 +1157,13 @@ class DocxWriter {
     const out: string[] = contMark ? [contMark] : [];
     // the end of a move's range, put after the run it ends with
     const moveEnds: string[] = [];
-    let open: { id: number; seq: number } | null = null;
-    if (seqs.length) {
-      open = { id: this.bookmarkId++, seq: seqs[0] };
-      out.push(`<w:bookmarkStart w:id="${open.id}" w:name="${this.bookmarks.get(seqs[0])}"/>`);
+    // (each number a reference points at is bookmarked from the start of the paragraph to its own number, as rtf.ts does a line: a second one's bookmark
+    // holds the text before it, which is what its reference shows; they overlap, which Word allows)
+    const open = new Map<number, number>();
+    for (const seq of new Set(seqs)) {
+      const id = this.bookmarkId++;
+      open.set(seq, id);
+      out.push(`<w:bookmarkStart w:id="${id}" w:name="${this.bookmarks.get(seq)}"/>`);
     }
     // the paragraph's bookmarks (Insert > Document > Bookmark), round the whole paragraph
     // (not one a legacy form field in it writes round itself, under the same name, as Word has it: that
@@ -1169,7 +1248,8 @@ class DocxWriter {
       if (mark !== null) out.push(`<w:bookmarkStart w:id="${mark}" w:name="${this.bookmarks.get(r.obj)}"/>`);
       out.push(this.tracked(r.rev, await this.objectRun(main, r, st), r));
       if (mark !== null) out.push(`<w:bookmarkEnd w:id="${mark}"/>`);
-      if (open && r.obj === open.seq) { out.push(`<w:bookmarkEnd w:id="${open.id}"/>`); open = null; }
+      const closing = open.get(r.obj);
+      if (closing !== undefined) { out.push(`<w:bookmarkEnd w:id="${closing}"/>`); open.delete(r.obj); }
       out.push(this.cmtAfter(r), ...moveEnds.splice(0));
     }
     controlTo(undefined);
@@ -1460,6 +1540,8 @@ class DocxWriter {
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
       // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
+      // (a hidden one, which Word counts but does not show: hidden text (w:vanish) holding its cached number, so Update Field keeps it hidden)
+      if (o.hidden) return field(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), ` SEQ ${xml(name)} ${o.switches !== undefined ? `${xml(o.switches)} ` : '\\* ARABIC \\* CHARFORMAT '}`, o.text || String(this.seqCounts.get(id) ?? ''));
       return field(rPr, ` SEQ ${xml(name)} ${o.switches !== undefined ? `${xml(o.switches)} ` : '\\* ARABIC \\* CHARFORMAT '}`, shown);
     }
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
@@ -1656,9 +1738,10 @@ class DocxWriter {
    */
   private ownLists(ps: ParaStyle[]): { num: number; n?: number }[] {
     const info = listInfo(ps);
+    const itemBefore = itemBeforeOf(ps);
     let cur = 0;
     return ps.map((p, i) => {
-      cur = this.numberedList(p, info[i], itemBefore(ps, i), cur);
+      cur = this.numberedList(p, info[i], itemBefore(i), cur);
       return { num: cur, n: p.list === 'number' && !p.cont ? info[i]?.n : undefined };
     });
   }
@@ -1710,7 +1793,7 @@ class DocxWriter {
   /** A chart: Word's own chart (with its data as a workbook inside, for Edit Data), kept here too in our part. */
   private chartNo = 0;
   private async chart(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, box: ChartBox, rPr: string): Promise<string> {
-    const size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
+    const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
     const { rid, print, keptBook } = await addChart(this.pkg, main, 'word', ++this.chartNo, box, size.w, size.h);
     // (under its number in the file, not the id it has while open: the reader gives it a new one, and the
     // same file saved again writes the same; without its workbook's bytes, which are embedded beside it)
@@ -1748,47 +1831,62 @@ class DocxWriter {
    * (an OLE compound file, or an Office file of its own) named by its program, so Word opens it
    * in that program on a double-click. Always in line with the text.
    */
-  private async embedded(main: string, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
-    let mime: string, bytes: Uint8Array;
-    try {
-      ({ mime, bytes } = await this.wordPicture(fromDataUrl(o.src)));
-    } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
-      return '';
-    }
-    const size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
-    let ext = MIME_EXT[mime];
-    if (!ext || ext === 'svg') {
-      if (mime !== 'image/svg+xml' || !this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
-      const k = 300 / 72;
-      const png = await this.svgPng(bytes, size, k);
-      if (!png) return '';
-      bytes = png;
-      ext = 'png';
-    }
+  private async embedded(main: string, id: number, o: Extract<DocObject, { kind: 'picture' }>, e: Embedded, rPr: string): Promise<string> {
     let part: ReturnType<typeof embeddedPart>;
     try {
       part = embeddedPart(e);
     } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
-      return '';
+      // (the object's own data can't be read: nothing of it to keep, so it goes in as the picture it shows, said so
+      // once that picture is written; one that can't be either is left out, which picture says)
+      const { embed: _e, ...plain } = o;
+      const got = await this.picture(main, id, plain, rPr);
+      if (got) this.deps.warn?.(OBJECT_LOST_NOTE);
+      return got;
     }
-    const img = this.media(main, bytes, ext);
+    const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
+    // its picture, or (one that can't be made) a light gray stand-in at its size: the object itself is still saved, to open in its program
+    let shown: { bytes: Uint8Array; ext: string } | null = null;
+    try {
+      const { mime, bytes } = await this.wordPicture(fromDataUrl(o.src));
+      const ext = MIME_EXT[mime];
+      if (ext && ext !== 'svg') shown = { bytes, ext };
+      else if (mime === 'image/svg+xml' && this.deps.svgToPng) {
+        // (one that can't be drawn is said so below, as the gray stand-in)
+        const png = await this.svgPng(bytes, size, 300 / 72, false);
+        if (png?.length) shown = { bytes: png, ext: 'png' };
+      }
+    } catch { shown = null; }
+    if (!shown) { this.deps.warn?.(PICTURE_STANDIN_OBJECT_NOTE); shown = { bytes: placeholderPng(), ext: 'png' }; }
+    const img = this.media(main, shown.bytes, shown.ext);
     return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
-  /** A drawing's picture from the `picture` dependency; null (said so, the drawing is left out) when it throws, never an aborted save. */
-  private async drawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
-    let pic: Awaited<ReturnType<DocxDeps['picture']>>;
+  /**
+   * A drawing's picture from the `picture` dependency. When it throws, or gives nothing for a drawing with something in it, a
+   * light gray stand-in at the drawing's size is made (said so, once), so the drawing stays in the file with its editable
+   * chemistry and opens again here; never an aborted save. Null only for a drawing with nothing in it and no picture.
+   */
+  private drawingPictures = new WeakMap<object, ReturnType<DocxDeps['picture']>>();
+  private drawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
+    // (asked for once for a drawing, whether it goes in as a ChemDraw object or, when that can't be, as a picture: the converter runs once and the note is said once)
+    let got = this.drawingPictures.get(o);
+    if (!got) { got = this.makeDrawingPicture(o); this.drawingPictures.set(o, got); }
+    return got;
+  }
+
+  private async makeDrawingPicture(o: Extract<DocObject, { kind: 'drawing' }>): ReturnType<DocxDeps['picture']> {
+    let pic: Awaited<ReturnType<DocxDeps['picture']>> = null;
     try {
-      pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
-    } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
-      return null;
-    }
-    // (a converter that gives nothing for a drawing with something in it leaves it out too: said so; a figure still waiting for its structures has nothing to show)
-    if (!pic && !emptyContents(o.contents)) this.deps.warn?.(PICTURE_LOST_NOTE);
-    return pic;
+      // (a structure repeated in the document, its contents and frame the same, is drawn once for this save: the pictures
+      // and the EMF are a function of them and the style; each use still gets its own part and relationships. A picture
+      // that failed is not kept: it is asked for again)
+      pic = (await this.drawn.get(drawingKey(o.contents, o.frame), () => this.deps.picture(o.contents, this.t.drawingStyle, o.frame))) ?? null;
+    } catch { pic = null; }
+    if (pic) { if (pic.note) this.deps.warn?.(pic.note); return pic; }
+    // (a figure still waiting for its structures has nothing to show)
+    if (emptyContents(o.contents)) return null;
+    this.deps.warn?.(PICTURE_STANDIN_NOTE);
+    return placeholderPicture(o.contents, o.frame);
   }
 
   /** A drawing's SMILES for its alternative text; null when there is none or the converter fails (it throws at once or rejects: never an aborted save). */
@@ -1796,12 +1894,12 @@ class DocxWriter {
     try { return await this.deps.smiles?.(contents, style) ?? null; } catch { return null; }
   }
 
-  /** An SVG picture as a PNG `size` big at `k` pixels a point; null (said so) where it can't be drawn, so that one picture is left out and the file is saved without it. */
-  private async svgPng(svg: Uint8Array, size: { w: number; h: number }, k: number): Promise<Uint8Array | null> {
+  /** An SVG picture as a PNG `size` big at `k` pixels a point; null where it can't be drawn (said so, unless `say` is false: the caller says what it does instead), so that one picture is left out and the file is saved without it. */
+  private async svgPng(svg: Uint8Array, size: { w: number; h: number }, k: number, say = true): Promise<Uint8Array | null> {
     try {
       return await this.deps.svgToPng!(new TextDecoder().decode(svg), Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k)));
     } catch {
-      this.deps.warn?.(PICTURE_LOST_NOTE);
+      if (say) this.deps.warn?.(PICTURE_LOST_NOTE);
       return null;
     }
   }
@@ -1842,7 +1940,13 @@ class DocxWriter {
     let cdx: Uint8Array | null = null;
     const notes: string[] = [];
     try {
-      cdx = this.deps.cdx?.(o.contents, t.drawingStyle, notes) ?? null;
+      // (the ChemDraw data of a repeated structure is made once for this save, and its notes said again for each use)
+      const made = await this.cdxMade.get(drawingKey(o.contents), () => {
+        const own: string[] = [];
+        const data = this.deps.cdx?.(o.contents, t.drawingStyle, own) ?? null;
+        return data ? { cdx: data, notes: own } : (notes.push(...own), null);
+      });
+      if (made) { cdx = made.cdx; notes.push(...made.notes); }
     } catch {
       cdx = null;
     }
@@ -1853,12 +1957,15 @@ class DocxWriter {
     const smiles = await this.smilesOf(o.contents, t.drawingStyle);
     const alt = o.alt?.trim() || contentsAlt(o.contents) || structureAltText(smiles) || '';
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
-    const size = shownSize({ w: pic.w, h: pic.h }, o.scale ?? 1, this.textW);
+    const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
     const img = this.media(main, pic.png, 'png');
     return this.objectXml(main, { bytes: chemdrawObject(cdx, prog, pic.emf ? { emf: pic.emf, w: pic.w, h: pic.h } : null), type: OLE_TYPE, rel: OLE_REL, path: 'oleObject{n}.bin' }, prog, img, { w: pic.w, h: pic.h }, size, rPr, false, alt);
   }
 
   private oleCount = 0;
+  /** The pictures and ChemDraw data made so far for this save, by what a drawing holds (drawingKey). */
+  private drawn = new RepeatCache<NonNullable<Awaited<ReturnType<DocxDeps['picture']>>>>((p) => p.png.length + (p.emf?.length ?? 0) + (p.svg?.length ?? 0));
+  private cdxMade = new RepeatCache<{ cdx: Uint8Array; notes: string[] }>((m) => m.cdx.length);
   /**
    * Whether the theme written is the one read (not one made from a Design choice here): only then do
    * runs and styles keep their links to its colours and fonts (review F2-R03).
@@ -1881,7 +1988,7 @@ class DocxWriter {
 
   private async picture(main: string, id: number, o: DocObject, rPr: string): Promise<string> {
     if (o.kind === 'picture' && o.chart) return this.chart(main, id, o, o.chart, rPr);
-    if (o.kind === 'picture' && o.embed) return this.embedded(main, o, o.embed, rPr);
+    if (o.kind === 'picture' && o.embed) return this.embedded(main, id, o, o.embed, rPr);
     // a structure saved as a ChemDraw object: one that came from a ChemDraw object, or any when
     // structures are saved as ChemDraw objects (in the line only, and not turned: as Word keeps objects)
     if (o.kind === 'drawing' && !floatOf(o) && !o.rot && !o.flipH && !o.flipV && !o.frame && !lookOf(o)) {
@@ -1911,7 +2018,7 @@ class DocxWriter {
       this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png, ...(ahash ? { ahash } : {}), ...(svg ? { svg: bytesHash(svg) } : {}), ...(o.frame ? { frame: o.frame } : {}), ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
       blip = this.media(main, pic.png, 'png');
       if (svg) svgId = this.media(main, svg, 'svg');
-      size = shownSize({ w: pic.w, h: pic.h }, o.scale ?? 1, this.textW);
+      size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
       // cropping and color changes Word made, while the structure (and so its picture) is as it was
       const wl = o.wordLook;
       if (wl && Math.abs(wl.w - pic.w) < 0.01 && Math.abs(wl.h - pic.h) < 0.01 && wl.print === contentsPrint(o.contents)) {
@@ -1931,7 +2038,7 @@ class DocxWriter {
       }
       const ext = MIME_EXT[mime];
       if (!ext) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
-      size = shownSize({ w: o.w, h: o.h }, o.scale ?? 1, this.textW);
+      size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
       // what Word can't show live goes in worked in, with the original as the picture's layer
       let baked: Uint8Array | null = null;
       // (a picture that can't be worked in is saved as it is: a converter that throws at once, not only one that rejects, is no aborted save)
@@ -2065,8 +2172,40 @@ class DocxWriter {
     const tbl = `<w:tbl>${tblPr}${grid}${rows.join('')}</w:tbl>`;
     // with a print of how its text looks as written, to tell whether Word changed it (native-print.ts)
     const el = fragment(tbl);
-    if (el) entry.pr = wordTablePrint(el);
+    if (el) {
+      const linkOf = (rid: string) => this.pkg.targetOf(main, rid);
+      const scan = wordTableScan(el, true, linkOf);
+      entry.pr = scan.print;
+      entry.cp = scan.cells;
+    }
     return `${titlePara}${tbl}${notesPara}`;
+  }
+
+  /** A table's paragraph's bookmarks (moved onto it as the file was read), written just before the table so links to them still find it. */
+  private tableMarkXml(ps: ParaStyle | undefined, table?: TableData): string {
+    let out = '';
+    // (not a name a legacy form field in its cells writes round itself, as for a paragraph's own; and each name once)
+    const forms = new Set<string>();
+    if (table && ps?.marks?.length) {
+      // (those in a table inside a cell too)
+      const todo = table.rows.flatMap((row) => row.flatMap((cell) => objectsInText(cell.runs)));
+      const walked = new Set<number>();
+      for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+        if (walked.has(id)) continue;
+        walked.add(id);
+        const o = this.t.objects[id];
+        if (o?.kind === 'form') { const n = formName(o); if (n && !this.formNames.has(n)) forms.add(n); }
+        else for (const inner of innerObjects(o)) todo.push(inner);
+      }
+    }
+    const seen = new Set<string>();
+    for (const name of ps?.marks ?? []) {
+      if (!name || forms.has(name) || seen.has(name)) continue;
+      seen.add(name);
+      const id = this.bookmarkId++;
+      out += `<w:bookmarkStart w:id="${id}" w:name="${xml(name)}"/><w:bookmarkEnd w:id="${id}"/>`;
+    }
+    return out;
   }
 
   /**
@@ -2132,6 +2271,7 @@ class DocxWriter {
         // a cell's numbered lists made here, as the text's: a new Word list where the number starts
         // again (at its start number), one on the same levels for an item with its own (review F2c-R03)
         let cellList = 0;
+        const itemBeforeCell = itemBeforeOf(ps);
         // other programs' content controls round paragraphs in the cell (#758)
         const blockTo = this.blockControls(paras);
         for (let i = 0; i < n; i++) {
@@ -2141,12 +2281,12 @@ class DocxWriter {
           blockTo(ps[i]?.cc, pr.map((x) => x.obj));
           if (inner?.kind === 'table') {
             if (lastTable) paras.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-            paras.push(await this.docTable(main, inner.table, ps[i]?.align ?? ca));
+            paras.push(this.tableMarkXml(ps[i], inner.table) + await this.docTable(main, inner.table, ps[i]?.align ?? ca));
             lastTable = true;
             continue;
           }
           const cps = { ...ps[i], align: ps[i]?.align ?? ca };
-          cellList = this.numberedList(cps, shownHere[i], itemBefore(ps, i), cellList);
+          cellList = this.numberedList(cps, shownHere[i], itemBeforeCell(i), cellList);
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
           if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
           else paras.push(await this.paragraph(main, cps, pr, cellList));
@@ -2338,14 +2478,25 @@ class DocxWriter {
       this.shownN = lists[p].n;
       blockTo(ps[p]?.cc, runs.map((r) => r.obj));
       // what its fields show when saved (Word works them out again on each page)
-      for (const r of runs) {
-        const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
-        if (o?.kind === 'field' && !this.shown.has(r.obj!)) this.shown.set(r.obj!, hfFieldText(o, t, String(t.hf.start ?? 1), 1));
-      }
+      const showFields = (rs: TextRun[]) => {
+        // (those in a text box, and in a table inside a cell, too)
+        const todo = objectsInText(rs);
+        const walked = new Set<number>();
+        for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+          if (walked.has(id)) continue;
+          walked.add(id);
+          const o = t.objects[id];
+          if (o?.kind === 'field' && !this.shown.has(id)) this.shown.set(id, hfFieldText(o, t, String(t.hf.start ?? 1), this.pageTotal, this.pages ? (p) => this.pages![p] ?? '' : undefined, this.fieldCache, 0, this.shown));
+          else for (const inner of innerObjects(o)) todo.push(inner);
+        }
+      };
+      showFields(runs);
       const solo = runs.filter((r) => r.obj !== undefined || r.text);
       const tbo = solo.length === 1 && solo[0].obj !== undefined ? t.objects[solo[0].obj] : undefined;
       if (tbo?.kind === 'table') {
-        out.push(await this.docTable(part, tbo.table, ps[p].align ?? 'left'));
+        // (the fields in a table's cells too)
+        for (const row of tbo.table.rows) for (const cell of row) showFields(cell.runs);
+        out.push(this.tableMarkXml(ps[p], tbo.table) + await this.docTable(part, tbo.table, ps[p].align ?? 'left'));
         // Word ends a header with a paragraph
         if (p === runsOf.length - 1) { blockTo(undefined); out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>'); }
         continue;
@@ -2767,11 +2918,18 @@ function tableRun(r: TextRun, font: string, size: number, para?: readonly TextRu
   const parts: string[] = [fontsXml(r.font ?? font)];
   if (r.bold) parts.push('<w:b/><w:bCs/>');
   if (r.italic) parts.push('<w:i/><w:iCs/>');
+  // (capitals and the color behind the text too, which a cell Word changed comes back with: its runs are read as Word has them;
+  // in CT_RPr's order, ECMA-376 Part 1, 17.3.2.28)
+  if (r.allCaps) parts.push('<w:caps/>');
+  if (r.smallCaps) parts.push('<w:smallCaps/>');
   if (r.strike) parts.push(strikeXml(r));
   if (r.color) parts.push(`<w:color w:val="${hex6(r.color)}"/>`);
   const s = r.size ?? size;
   parts.push(`<w:sz w:val="${half(s)}"/><w:szCs w:val="${half(s)}"/>`);
+  const hl = r.highlight ? highlightName(r.highlight) : null;
+  if (hl) parts.push(`<w:highlight w:val="${hl}"/>`);
   if (r.underline) parts.push(underlineXml(r));
+  if (r.highlight && !hl) parts.push(`<w:shd w:val="clear" w:color="auto" w:fill="${hex6(r.highlight)}"/>`);
   if (r.formula && !r.sub && !r.sup) {
     return rt.formulaPartsIn(para, r).map((p) => run(`<w:rStyle w:val="${FORMULA_STYLE}"/>${parts.join('')}${p.pos !== 'base' ? `<w:vertAlign w:val="${p.pos === 'sub' ? 'subscript' : 'superscript'}"/>` : ''}`, p.text)).join('');
   }
@@ -2954,7 +3112,8 @@ function formField(o: Extract<DocObject, { kind: 'form' }>, rPr: string, names: 
     instr = ' FORMCHECKBOX ';
   } else if (o.type === 'drop') {
     const items = (o.items ?? []).slice(0, 25);
-    const at = Math.max(0, items.indexOf(o.value ?? ''));
+    // (no choice is the first entry, as formShown shows it; a blank choice is the blank entry)
+    const at = o.value === undefined ? 0 : Math.max(0, items.indexOf(o.value));
     kindXml = `<w:ddList>${at ? `<w:result w:val="${at}"/>` : ''}${items.map((x) => `<w:listEntry w:val="${xml(x)}"/>`).join('')}</w:ddList>`;
     instr = ' FORMDROPDOWN ';
   } else {

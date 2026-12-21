@@ -7,8 +7,12 @@ import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
 import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
-import { carriesFrameContents, heldFrameMembers } from './compound-parts';
+import { frameMembers } from './frames';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
+// (design/diagrams imports this file too: only its functions are used here, when called, so the
+// cycle is harmless)
+import { diagramContents } from '../design/diagrams';
+import { addStructureParts } from './compound-parts';
 
 export interface Selection {
   atoms: Set<number>;
@@ -117,12 +121,11 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const carried = { atoms: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
   const keys = ['atoms', 'captions', 'arrows', 'shapes'] as const;
   let framed: Unit[] = [];
-  let frags: Set<number>[] | undefined;
   for (const id of sel.shapes) {
     const s = doc.shapes.get(id);
-    if (!carriesFrameContents(s) || carried.shapes.has(id)) continue;
-    const mem = heldFrameMembers(doc, s, s.diagram ? (frags ??= doc.fragments()) : undefined);
-    let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...[...mem.shapes].filter((x) => x !== id)], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
+    if (!s?.frame?.fit || carried.shapes.has(id)) continue;
+    const mem = heldBy(doc, s);
+    let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s), ...frameFocus(doc, [...mem.atoms], shapeBox(s)) };
     // a frame round some of another's contents (one nested in another by hand) is one object with
     // it, so what they share moves once
     const shares = (v: Unit) => keys.some((k) => { const mine = new Set(u[k]); return v[k].some((x) => mine.has(x)); });
@@ -373,16 +376,34 @@ export interface Snapshot {
 }
 
 /**
+ * What a frame holds: its members, and for a diagram the structures sitting in its items too,
+ * found by where they are (a frame read from a file may not list them), as Move, Copy, Cut and
+ * Delete take them (withCompoundParts).
+ */
+export function heldBy(doc: Doc, s: Shape, stay?: ReadonlySet<number>): Selection {
+  const mem = frameMembers(doc, s.frame!);
+  if (s.diagram) {
+    for (const a of diagramContents(doc, s)) {
+      // (`stay`: atoms drawn before the diagram was put over them, which are not its own)
+      if (mem.atoms.has(a) || stay?.has(a)) continue;
+      for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
+    }
+    // (with the text linked to its structures and the marks and arrows stuck to them, as Cut and Copy take them)
+    addStructureParts(doc, mem);
+  }
+  return mem;
+}
+
+/**
  * The selection with what its auto-fit frames hold, so a flip, rotation or scaling takes a
  * frame's contents with it (and the frame fits round them again after, still following them).
  */
-export function withFrameContents(doc: Doc, sel: Selection): Selection {
-  const frames = [...sel.shapes].map((id) => doc.shapes.get(id)).filter(carriesFrameContents);
-  if (!frames.length) return sel;
+export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<number>): Selection {
+  const fits = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => !!s?.frame?.fit);
+  if (!fits.length) return sel;
   const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
-  let frags: Set<number>[] | undefined;
-  for (const sh of frames) {
-    const mem = heldFrameMembers(doc, sh, sh.diagram ? (frags ??= doc.fragments()) : undefined);
+  for (const f of fits) {
+    const mem = heldBy(doc, f, stay);
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) all[k].add(id);
   }
   return all;

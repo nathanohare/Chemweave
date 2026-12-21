@@ -6,7 +6,7 @@
 // "@" offers the project's compounds to mention.
 
 import { startsAsCdxml } from '../io/cdxml-sniff';
-import { copyWasRefused } from '../io/clipboard';
+import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 import { popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
@@ -20,6 +20,8 @@ export interface SiRichHost {
   mentionable?(): { id: string; label: string; text: string }[];
   /** A structure in the text (@struct{s-…}, in a scheme's conditions) as an SVG picture; null shows its label. */
   picture?(ref: string): string | null;
+  /** Whether a structure in the text (@struct{s-…}) pasted here is one this box has (its scheme's own); without this, none is. */
+  hasStructure?(ref: string): boolean;
   /** Typing stopped (or the box was left) with this text. */
   changed(text: string): void;
   /**
@@ -39,6 +41,15 @@ export interface SiRichHost {
   objectTitle?(kind: 'figure' | 'table', id: string): string;
   /** Something typed was refused, and why (a figure's or table's tag deleted from the keyboard). */
   refused?(why: string): void;
+}
+
+/**
+ * Which SI links a paste into a box keeps: mentions and citations always; an inline structure
+ * (@struct{…}) only in a box whose host has it (a structure is kept in its own scheme's folder, so
+ * pasted into another scheme or a procedure box it would show as "?" and be dropped from the SI).
+ */
+export function refKeeper(host: Pick<SiRichHost, 'hasStructure'>): (ref: string) => boolean {
+  return (ref) => !ref.startsWith(STRUCT) || host.hasStructure?.(ref) === true;
 }
 
 const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it.';
@@ -288,8 +299,22 @@ export class SiRichBox {
         this.host.refused?.('There is no text to paste: the drawing copied last has none.');
         return;
       }
-      const clean = html ? cleanPastedHtml(html, multiline) : '';
-      if (clean && hasFormatting(clean)) { document.execCommand('insertHTML', false, clean); return; }
+      const left = { out: false };
+      const clean = html ? cleanPastedHtml(html, multiline, refKeeper(this.host), left) : '';
+      // (with an inline structure left out, the text without it: the copied text/plain still has the structure's label or "?")
+      if (clean && (hasFormatting(clean) || left.out)) { document.execCommand('insertHTML', false, clean); return; }
+      if (left.out) return;
+      // (in the Windows app, a drawing copied here as an object for Word has its SMILES only as "SMILES": that, where the caret was, while the box still has the focus)
+      if (!raw && !html && pasteLacksText(e.clipboardData)) {
+        const sel = getSelection();
+        const at = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
+        void nativeText().catch(() => '').then((s) => {
+          if (!s || !el.contains(document.activeElement)) return;
+          if (at?.startContainer.isConnected) { const now = getSelection(); now?.removeAllRanges(); now?.addRange(at); }
+          document.execCommand('insertText', false, multiline ? s : s.replace(/\s*\n\s*/g, ' '));
+        });
+        return;
+      }
       document.execCommand('insertText', false, multiline ? plain : plain.replace(/\s*\n\s*/g, ' '));
     });
   }

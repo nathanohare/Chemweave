@@ -20,7 +20,7 @@ import { joinWideEnds, lineMitres, endTip, LINE_MITRE_LIMIT, type WideEnd, type 
 import { CAP, chargeInk, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
-import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, type PathStep } from '../objects';
+import { bracketPath, shaftOffset, shapeOrder, elbowRoute, boxOf, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { attachDiamondSize, attachStarSize, hasAttachDiamond, isMapNumber, mapBox } from './atom-marks';
@@ -32,7 +32,7 @@ import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringSh
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape, type FxPicture } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } from './picture-fx';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
@@ -2203,14 +2203,14 @@ export class Renderer {
   }
 
   /** A picture, cropped as set, with its frame, corners and shadow; a grey box until its image has loaded. */
-  private drawPicture(ctx: CanvasRenderingContext2D, s: Shape & FxPicture, x: number, y: number, w: number, h: number): void {
+  private drawPicture(ctx: CanvasRenderingContext2D, s: Shape, x: number, y: number, w: number, h: number): void {
     const look = s.look;
     // a picture cut to a shape (Picture Format) has that shape's outline in place of rounded corners
     const cut = s.fx?.shape && shapeDef(s.fx.shape) ? s.fx.shape : null;
     const r = cut ? 0 : pictureRadius(look, w, h);
     const outline = (dx = 0, dy = 0) => {
       ctx.beginPath();
-      if (!cut || !traceShape(ctx, cut, x + dx, y + dy, w, h, !!s.shapeFlipH, !!s.shapeFlipV)) ctx.roundRect(x + dx, y + dy, w, h, r);
+      if (!cut || !traceShape(ctx, cut, x + dx, y + dy, w, h)) ctx.roundRect(x + dx, y + dy, w, h, r);
     };
     const edge = () => {
       if (!look?.line) return;
@@ -2313,18 +2313,12 @@ export class Renderer {
       const into = (style: Arrow['headStyle']) => style === 'none' ? 0 : shaftInto(hl, r.headType, ctx.lineWidth, isHalf(style) ? r.headWidth : undefined, r.headCenter);
       const back = into(headStyle);
       const tback = into(tailStyle);
+      ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
+      ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
-      if (r.line === 'wavy') {
-        ctx.beginPath();
-        wavyLine(ctx, s, e, lw);
-        ctx.stroke();
-      } else {
-        ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
-        ctx.beginPath();
-        ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
+      ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
       // (a short arrow's heads are shortened as its shaft is, so they don't reach back past its tail)
       this.arrowHead(ctx, head, dir, headStyle, r, hl);
       this.arrowHead(ctx, tail, mul(dir, -1), tailStyle, r, hl);
@@ -2341,12 +2335,21 @@ export class Renderer {
     } else {
       shaft(r.tail, r.head, r.headStyle, r.tailStyle);
     }
-    const d = sub(r.head, r.tail), L = len(d);
-    if ((r.noGo || r.dipole) && L > 0.1 && !r.elbow) {
+    const d = sub(r.head, r.tail);
+    // the line as drawn: an elbow connector's legs, or a Bézier arrow's curve as short straight pieces
+    // (so a cross or a dipole's stroke sits on the line, not on the straight chord from tail to head)
+    // (only for an arrow with a cross or a dipole stroke: it is worked out on every paint)
+    const marks = r.noGo || r.dipole;
+    const elbowed = r.elbow && !r.equilibrium && !r.shaftSpacing;
+    const bz = marks && !elbowed && r.bez?.length ? bezPoints(r) : null;
+    const route = !marks ? null : elbowed ? elbowRoute(r) : bz ? sampleBez(bz) : null;
+    const L = route ? polylineLength(route) : len(d);
+    if (marks && L > 0.1) {
       // a point part way along (on the arc of a curved arrow) and the way the arrow runs there
-      const arc = r.sweep && !r.bez?.length && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
-      let u = mul(d, 1 / L), n = perp(u);
+      const arc = r.sweep && !route && !r.equilibrium && !r.shaftSpacing ? arcCenter(r.tail, r.head, r.sweep) : null;
+      let u = mul(d, 1 / Math.max(len(d), 1e-9)), n = perp(u);
       const at = (t: number) => {
+        if (route) { const q = polylineAt(route, t); u = q.dir; n = perp(u); return q.at; }
         if (!arc) return add(r.tail, mul(d, t));
         const ang = angleOf(sub(r.tail, arc.center)) + r.sweep * t;
         u = mul(fromAngle(ang + Math.PI / 2, 1), Math.sign(r.sweep)); n = perp(u);
@@ -2392,21 +2395,14 @@ export class Renderer {
     const lastLen = len(sub(pts[n - 1], pts[n - 2])), firstLen = len(sub(pts[1], pts[0]));
     const e = r.headStyle === 'none' ? pts[n - 1] : sub(pts[n - 1], mul(dirEnd, Math.min(hl * 0.7, lastLen * 0.6)));
     const s0 = r.tailStyle === 'none' ? pts[0] : sub(pts[0], mul(dirStart, Math.min(hl * 0.7, firstLen * 0.6)));
+    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
     ctx.lineJoin = 'miter';
-    if (r.line === 'wavy') {
-      const legs = [s0, ...pts.slice(1, n - 1), e];
-      ctx.beginPath();
-      for (let i = 0; i < legs.length - 1; i++) wavyLine(ctx, legs[i], legs[i + 1], lw, i > 0);
-      ctx.stroke();
-    } else {
-      ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
-      ctx.beginPath();
-      ctx.moveTo(s0.x, s0.y);
-      for (let i = 1; i < n - 1; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.lineTo(e.x, e.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    ctx.beginPath();
+    ctx.moveTo(s0.x, s0.y);
+    for (let i = 1; i < n - 1; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.lineTo(e.x, e.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
     this.arrowHead(ctx, pts[n - 1], dirEnd, r.headStyle, r);
     this.arrowHead(ctx, pts[0], dirStart, r.tailStyle, r);
   }
@@ -2424,20 +2420,14 @@ export class Renderer {
     const hw = h + r.headWidth;
     const stop = sub(r.head, mul(dir, (hl * h) / hw));
     const base = sub(r.head, mul(dir, hl));
-    if (r.line === 'wavy') {
-      ctx.beginPath();
-      for (const k of [h, -h]) wavyLine(ctx, { x: r.tail.x + n.x * k, y: r.tail.y + n.y * k }, { x: stop.x + n.x * k, y: stop.y + n.y * k }, lw);
-      ctx.stroke();
-    } else {
-      ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
-      ctx.beginPath();
-      for (const k of [h, -h]) {
-        ctx.moveTo(r.tail.x + n.x * k, r.tail.y + n.y * k);
-        ctx.lineTo(stop.x + n.x * k, stop.y + n.y * k);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
+    ctx.setLineDash(r.line === 'dashed' ? (r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]) : []);
+    ctx.beginPath();
+    for (const k of [h, -h]) {
+      ctx.moveTo(r.tail.x + n.x * k, r.tail.y + n.y * k);
+      ctx.lineTo(stop.x + n.x * k, stop.y + n.y * k);
     }
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.lineJoin = 'miter';
     ctx.beginPath();
     ctx.moveTo(base.x + n.x * hw, base.y + n.y * hw);
@@ -2465,26 +2455,13 @@ export class Renderer {
     const start = hasTail ? sub(tail, mul(tDir, into(r.tailStyle))) : tail;
     const end = hasHead ? sub(head, mul(hDir, into(r.headStyle))) : head;
     ctx.lineJoin = 'round';
-    const ang0 = a0 + (hasTail ? s * back : 0);
-    if (r.line === 'wavy') {
-      const span = sweep - s * ((hasTail ? back : 0) + (hasHead ? back : 0));
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      wavyAlong(ctx, Math.abs(span) * radius, ctx.lineWidth, (t) => {
-        const ang = ang0 + span * t;
-        return { p: add(center, fromAngle(ang, radius)), n: perp(mul(fromAngle(ang + Math.PI / 2, 1), s)) };
-      }, true);
-      ctx.lineTo(end.x, end.y);
-      ctx.stroke();
-    } else {
-      ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.arc(center.x, center.y, radius, ang0, a1 - (hasHead ? s * back : 0), sweep < 0);
-      ctx.lineTo(end.x, end.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.arc(center.x, center.y, radius, a0 + (hasTail ? s * back : 0), a1 - (hasHead ? s * back : 0), sweep < 0);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
     this.roundTail(ctx, r, hasTail, tail);
     this.arrowHead(ctx, head, hDir, r.headStyle, r);
     this.arrowHead(ctx, tail, tDir, r.tailStyle, r);
@@ -2510,27 +2487,16 @@ export class Renderer {
     const end = hasHead ? sub(r.head, mul(hDir, into(r.headStyle))) : r.head;
     const path = bezSlice(pts, tT, tH);
     ctx.lineJoin = 'round';
-    if (r.line === 'wavy') {
-      const segs = path.length >= 4 ? (path.length - 1) / 3 : 0;
-      const steps = segs ? Math.min(MAX_HASHES, Math.max(16, segs * 24)) : 0;
-      const samples: Vec[] = [start];
-      for (let i = 0; i <= steps && segs; i++) samples.push(bezPathAt(path, (segs * i) / steps));
-      samples.push(end);
-      ctx.beginPath();
-      wavyPolyline(ctx, samples, ctx.lineWidth);
-      ctx.stroke();
-    } else {
-      ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      if (path.length) {
-        ctx.lineTo(path[0].x, path[0].y);
-        for (let i = 1; i + 2 < path.length; i += 3) ctx.bezierCurveTo(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, path[i + 2].x, path[i + 2].y);
-      }
-      ctx.lineTo(end.x, end.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+    ctx.setLineDash(r.line === 'dashed' ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    if (path.length) {
+      ctx.lineTo(path[0].x, path[0].y);
+      for (let i = 1; i + 2 < path.length; i += 3) ctx.bezierCurveTo(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, path[i + 2].x, path[i + 2].y);
     }
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
     if (r.ellipse) this.roundTail(ctx, r, hasTail, r.tail);
     this.arrowHead(ctx, r.head, hDir, r.headStyle, r);
     this.arrowHead(ctx, r.tail, tDir, r.tailStyle, r);
@@ -2539,7 +2505,7 @@ export class Renderer {
 
   /** ChemDraw rounds the end of an arc arrow's line where it has no head (its tail, usually). */
   private roundTail(ctx: CanvasRenderingContext2D, r: Arrow, hasTail: boolean, at: Vec): void {
-    if (hasTail || r.line === 'dashed' || r.line === 'wavy') return;
+    if (hasTail || r.line === 'dashed') return;
     ctx.beginPath();
     ctx.arc(at.x, at.y, ctx.lineWidth / 2, 0, Math.PI * 2);
     ctx.fill();
@@ -2858,16 +2824,12 @@ export class Renderer {
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
     if (got && got.version === doc.version && got.doc === doc) return got.groups;
-    // (not the structures of a hidden figure or a hidden ChemDraw object, which aren't drawn)
+    // (not the structures of a hidden figure, which aren't drawn: figureHeld)
     const held = figureHeld(doc).hidden.atoms;
-    const hideAtom = (a: Atom) => !!a.ole?.hidden || held.has(a.id);
-    const hideId = (id: number) => { const a = doc.atoms.get(id); return !a || hideAtom(a); };
     const groups = layer
-      ? this.highlightGroups(doc, [...layer].flatMap((id) => { const a = doc.atoms.get(id); return !a || hideAtom(a) ? [] : [a]; }), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !hideId(b.a1) && !hideId(b.a2)))
+      ? this.highlightGroups(doc, [...layer].flatMap((id) => (held.has(id) ? [] : doc.atoms.get(id) ?? [])), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !held.has(b.a1) && !held.has(b.a2)))
       : (() => {
-        const anyHidden = held.size > 0 || [...doc.atoms.values()].some((a) => a.ole?.hidden);
-        return anyHidden
-          ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !hideAtom(a)), [...doc.bonds.values()].filter((b) => !hideId(b.a1) && !hideId(b.a2)))
+        return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
           : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
       })();
     const e = { doc, version: doc.version, groups };
@@ -3105,11 +3067,7 @@ export class Renderer {
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
     const vector = 'picture' in ctx;
     const cut = vector && prst && prst !== 'rect' ? prst : undefined;
-    const pic: Shape & FxPicture = {
-      id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h,
-      ...(s.flipH ? { shapeFlipH: true } : {}), ...(s.flipV ? { shapeFlipV: true } : {}),
-      ...(cut || clear ? { fx: { ...(cut ? { shape: cut } : {}), ...(clear ? { alpha: clear } : {}) } } : {}),
-    };
+    const pic: Shape = { id: s.id, kind: 'picture', src: f.src, px: f.px, x1: x, y1: y, x2: x + w, y2: y + h, ...(cut || clear ? { fx: { ...(cut ? { shape: cut } : {}), ...(clear ? { alpha: clear } : {}) } } : {}) };
     ctx.save();
     if (!vector) {
       ctx.beginPath();
@@ -3432,48 +3390,6 @@ const MAX_HASHES = 400;
  * pieces on screen (coordinators #805).
  */
 const hashDash = (g: number): number[] => { const d = Math.max(0.1, g); return [d, d]; };
-
-/** Draw quadratic-curve waves along a parametric curve of length `totalLen`. */
-function wavyAlong(ctx: CanvasRenderingContext2D, totalLen: number, lw: number, at: (t: number) => { p: Vec; n: Vec }, join = false): void {
-  const p0 = at(0).p;
-  if (join) ctx.lineTo(p0.x, p0.y); else ctx.moveTo(p0.x, p0.y);
-  if (totalLen < 0.5) { const p1 = at(1).p; ctx.lineTo(p1.x, p1.y); return; }
-  const pitch = Math.max(lw * 3.3, 3.3), amp = Math.max(lw * 2.1, 2.1);
-  const waves = Math.min(MAX_HASHES, Math.max(2, Math.round(totalLen / pitch)));
-  for (let i = 0; i < waves; i++) {
-    const c = at((i + 1) / waves).p;
-    const mid = at((i + 0.5) / waves);
-    const m = add(mid.p, mul(mid.n, (i % 2 ? -1 : 1) * amp * 2));
-    ctx.quadraticCurveTo(m.x, m.y, c.x, c.y);
-  }
-}
-
-/** Draw a wavy straight segment from `s` to `e`. */
-function wavyLine(ctx: CanvasRenderingContext2D, s: Vec, e: Vec, lw: number, join = false): void {
-  const d = sub(e, s), l = len(d);
-  if (l < 1e-6) { if (!join) ctx.moveTo(s.x, s.y); return; }
-  const nrm = perp(mul(d, 1 / l));
-  wavyAlong(ctx, l, lw, (t) => ({ p: add(s, mul(d, t)), n: nrm }), join);
-}
-
-/** Draw uniform-wavelength waves along a sampled polyline. */
-function wavyPolyline(ctx: CanvasRenderingContext2D, pts: Vec[], lw: number): void {
-  if (pts.length < 2) return;
-  const cum = [0];
-  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + len(sub(pts[i], pts[i - 1])));
-  const total = cum[cum.length - 1];
-  let k = 1;
-  wavyAlong(ctx, total, lw, (t) => {
-    const want = Math.max(0, Math.min(total, t * total));
-    while (k < cum.length - 1 && cum[k] < want) k++;
-    if (k > 1 && cum[k - 1] > want) k = 1;
-    while (k < cum.length - 1 && cum[k] < want) k++;
-    const seg = cum[k] - cum[k - 1];
-    const u = seg > 1e-6 ? (want - cum[k - 1]) / seg : 0;
-    const d = sub(pts[k], pts[k - 1]);
-    return { p: add(pts[k - 1], mul(d, u)), n: seg > 1e-6 ? perp(mul(d, 1 / seg)) : { x: 0, y: -1 } };
-  });
-}
 
 interface Tile {
   canvas: OffscreenCanvas | HTMLCanvasElement;

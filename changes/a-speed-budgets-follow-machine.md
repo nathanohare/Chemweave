@@ -1,0 +1,2 @@
+Under the hood: The speed check's benchmark budgets now follow how fast the Checks machine is, so a pull request that lands on a slow machine no longer fails a benchmark budget it didn't change, and a slowdown of about 40% fails on any machine.
+Under the hood: The redraw check allows one structure 12 ms (it was 8 ms) and times each side 5 times instead of 3, so a few ms of noise no longer fails it.

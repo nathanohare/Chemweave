@@ -146,17 +146,6 @@ function writeNmrSolvent(v: string): void {
 
 /** Tables imported in this session, to keep their ids apart. */
 let importSeq = 0;
-let importedSaveQueue: Promise<unknown> = Promise.resolve();
-
-/** Run `fn` one save at a time in this process and, where Web Locks exist, across windows on the same origin. */
-function withImportedLock<T>(fn: () => Promise<T>): Promise<T> {
-  const step = () => (typeof navigator !== 'undefined' && navigator.locks?.request
-    ? navigator.locks.request('chemweave-kb-imported', fn)
-    : fn());
-  const run = importedSaveQueue.then(step, step);
-  importedSaveQueue = run.then(() => undefined, () => undefined);
-  return run;
-}
 
 export interface KnowledgeBaseHost {
   flash(msg: string, ms?: number): void;
@@ -421,39 +410,37 @@ export class KnowledgeBaseWindow {
    * An entry this version doesn't recognize as a table is written back as it was. False when nothing
    * was saved.
    */
-  private saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
-    return withImportedLock(async () => {
-      let text: string | null;
-      try {
-        text = await this.host.readImported();
-      } catch {
-        this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left unchanged). Try again.', 9000);
-        return false;
-      }
-      let raw: unknown[] = [];
-      if (text && text.trim()) {
-        let got: unknown = null;
-        try { got = JSON.parse(text); } catch { /* damaged: below */ }
-        if (Array.isArray(got)) raw = got;
-        else {
-          let copy: string | null = null;
-          try { copy = (await this.host.keepDamaged?.(text)) ?? null; } catch { copy = null; }
-          if (!copy) {
-            this.host.flash('Your imported tables file is damaged and a copy of it couldn\'t be kept, so the change was not saved (the file is left unchanged).', 9000);
-            return false;
-          }
-          this.host.flash(`Your imported tables file was damaged: a copy is kept as ${copy}, and a new list of imported tables is started.`, 12000);
+  private async saveImported(change: (kept: KbTable[]) => KbTable[]): Promise<boolean> {
+    let text: string | null;
+    try {
+      text = await this.host.readImported();
+    } catch {
+      this.host.flash('Your imported tables couldn\'t be read, so the change was not saved (the tables kept on this computer are left unchanged). Try again.', 9000);
+      return false;
+    }
+    let raw: unknown[] = [];
+    if (text && text.trim()) {
+      let got: unknown = null;
+      try { got = JSON.parse(text); } catch { /* damaged: below */ }
+      if (Array.isArray(got)) raw = got;
+      else {
+        let copy: string | null = null;
+        try { copy = (await this.host.keepDamaged?.(text)) ?? null; } catch { copy = null; }
+        if (!copy) {
+          this.host.flash('Your imported tables file is damaged and a copy of it couldn\'t be kept, so the change was not saved (the file is left unchanged).', 9000);
+          return false;
         }
+        this.host.flash(`Your imported tables file was damaged: a copy is kept as ${copy}, and a new list of imported tables is started.`, 12000);
       }
-      const isTable = (t: unknown): t is KbTable => !!t && typeof (t as KbTable).id === 'string' && Array.isArray((t as KbTable).rows) && Array.isArray((t as KbTable).columns);
-      const next = change(raw.filter(isTable));
-      // (entries not read as tables, perhaps from a later version, go back as they were)
-      await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isTable(t)), ...next], null, 1));
-      // (a table this window shows already stays the same table, so what is showing stays put)
-      const mine = new Map(this.tables.filter((t) => t.personal).map((t) => [t.id, t]));
-      this.tables = [...this.tables.filter((t) => !t.personal), ...next.map((t) => mine.get(t.id) ?? { ...t, personal: true })];
-      return true;
-    });
+    }
+    const isTable = (t: unknown): t is KbTable => !!t && typeof (t as KbTable).id === 'string' && Array.isArray((t as KbTable).rows) && Array.isArray((t as KbTable).columns);
+    const next = change(raw.filter(isTable));
+    // (entries not read as tables, perhaps from a later version, go back as they were)
+    await this.host.writeImported(JSON.stringify([...raw.filter((t) => !isTable(t)), ...next], null, 1));
+    // (a table this window shows already stays the same table, so what is showing stays put)
+    const mine = new Map(this.tables.filter((t) => t.personal).map((t) => [t.id, t]));
+    this.tables = [...this.tables.filter((t) => !t.personal), ...next.map((t) => mine.get(t.id) ?? { ...t, personal: true })];
+    return true;
   }
 
   /** The table list on the left, each with how many rows match the search. */
@@ -1226,7 +1213,9 @@ export class KnowledgeBaseWindow {
       { name: 'paste', label: 'Or paste the table', value: '', type: 'textarea', placeholder: 'Tab- or comma-separated; first line is the header', help: 'Leave this empty to choose a CSV or tab-separated file. Columns named "1H" or "13C" (ppm) are searched as chemical shifts.' },
     ], { ok: 'Import', note: 'A custom table, kept on this computer only and never shared with Chemweave. The first line names the columns.' });
     if (!how) return;
-    let text = how.paste.trim(), name = how.title.trim();
+    // (the paste as it is, not trimmed: a leading tab is the heading of an unnamed first column, and
+    // taking it off would move every heading one column left of its values)
+    let text = how.paste.trim() ? how.paste : '', name = how.title.trim();
     if (!text) {
       const f = await this.host.pickTable();
       if (!f) return;

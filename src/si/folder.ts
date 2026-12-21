@@ -7,6 +7,12 @@ export interface SiFolder {
   /** A file's text (null when there is no such file). */
   readText(rel: string): Promise<string | null>;
   readBytes(rel: string): Promise<Uint8Array | null>;
+  /**
+   * As readBytes, but 'link' for a file read as absent because it, or a folder on the way to it,
+   * is a link below the project folder (never read through). Left out by a folder that has no
+   * such links (one in memory).
+   */
+  readOrLink?(rel: string): Promise<Uint8Array | null | 'link'>;
   /** Write a file whole (through a temporary file, so a failure never leaves half of one); folders it needs are made. */
   writeText(rel: string, text: string): Promise<void>;
   writeBytes(rel: string, bytes: Uint8Array): Promise<void>;
@@ -37,6 +43,41 @@ export interface SiFolder {
  * settings and keys). The project's own copies (snapshots, packing) never take either.
  */
 export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; link?: boolean; appData?: boolean }
+
+/**
+ * Where, at the project folder's top, Chemweave's own files for its special folder `name` (`build`,
+ * `snapshots`) land when there is no folder by that very name: a folder by it in other (ASCII)
+ * letter case (Build/) that the folder finds by the lower-case name too. That is a disk that
+ * doesn't tell case apart (Windows, macOS as set up out of the box), where Chemweave writes build/
+ * into the person's Build/. Chemweave never makes a Build/ itself, so that folder is the person's
+ * own and stays in the project's copies; only what Chemweave put in it is left out (ownInSpecial).
+ * On a disk that tells case apart, and in the web's folder in memory, null. Null when there is a
+ * folder by that very name, which is the one left out whole (build/ from every copy, snapshots/
+ * from snapshots; a project file keeps snapshots/).
+ */
+export async function sharedSpecialFolder(folder: SiFolder, top: Iterable<{ name: string; folder: boolean }>, name: 'build' | 'snapshots'): Promise<string | null> {
+  let other: string | null = null;
+  for (const e of top) {
+    if (e.name === name) return null;
+    // (ASCII letters only, tested before lower-casing: "\u212a" (KELVIN SIGN) lower-cases to "k")
+    if (other === null && e.folder && /^[a-z]+$/i.test(e.name) && e.name.toLowerCase() === name) other = e.name;
+  }
+  // (asked only when there is one: a disk that tells case apart has no `name` beside it, nor does
+  // memory, which keeps every name as written)
+  return other !== null && (await folder.exists(name).catch(() => false)) ? other : null;
+}
+
+/**
+ * What Chemweave itself puts in its special folder, by the name inside it: in build/, the undo
+ * holding folder (UNDO_HOLDING); in snapshots/, the snapshots, by the very names Save Snapshot
+ * gives them (snapshot.ts saveSnapshot: date, time to the second, the label as a slug, a number
+ * in brackets for a second one), so a zip of the person's own named by a date is kept. Left out
+ * of the project's copies from a shared folder (sharedSpecialFolder).
+ */
+export function ownInSpecial(name: 'build' | 'snapshots', entry: string, folder: boolean): boolean {
+  return name === 'build' ? folder && entry === 'chemweave-undo' : !folder && OWN_SNAPSHOT.test(entry);
+}
+const OWN_SNAPSHOT = /^\d{4}-\d{2}-\d{2}_\d{6}(?:_[a-z0-9_-]{1,48})?(?: \(\d+\))?\.zip$/;
 
 /** Changes that are never held up: the lock itself, and Chemweave's own working files in build/. */
 const unguarded = (rel: string): boolean => /^(\.lock$|build(\/|$))/.test(rel);
@@ -255,6 +296,10 @@ export class DiskFolder implements SiFolder {
     return a.startsWith(base + '/') ? a.slice(base.length + 1) : a;
   }
   async readBytes(rel: string): Promise<Uint8Array | null> {
+    const got = await this.readOrLink(rel);
+    return got === 'link' ? null : got;
+  }
+  async readOrLink(rel: string): Promise<Uint8Array | null | 'link'> {
     if (inside(rel) === null) return null;
     // (one call for a file that is there; whether it is there is only asked when reading fails)
     const path = this.abs(rel);
@@ -263,7 +308,7 @@ export class DiskFolder implements SiFolder {
       // project's own, and read as if it weren't there; coordinators #808)
       return new Uint8Array(await this.invoke<ArrayBuffer>('si_read_file', { root: this.where, path }));
     } catch (e) {
-      if (/\(through a link\)/.test(String(e instanceof Error ? e.message : e))) return null;
+      if (/\(through a link\)/.test(String(e instanceof Error ? e.message : e))) return 'link';
       // "no such file" (os error 2; Windows' "no such folder" is 3) is not a failure
       if (/\(os error [23]\)/.test(String(e instanceof Error ? e.message : e))) return null;
       if (!(await this.exists(rel).catch(() => true))) return null;

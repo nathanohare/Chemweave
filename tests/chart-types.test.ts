@@ -58,7 +58,8 @@ describe('histograms', () => {
   it('takes a number of bins, or an overflow and underflow bin', () => {
     expect(histogram(xs, { count: 3 }).counts).toEqual([8, 1, 1]);
     const h = histogram(xs, { width: 2, overflow: 5, underflow: 1.5 });
-    expect(h.labels).toEqual(['≤ 1.5', '(1.5, 3.5]', '(3.5, 5.5]', '> 5']);
+    // (the last ordinary bin ends at the overflow value, 5: what is past it is counted in "> 5")
+    expect(h.labels).toEqual(['≤ 1.5', '(1.5, 3.5]', '(3.5, 5]', '> 5']);
     expect(h.counts).toEqual([1, 5, 3, 1]);
   });
 
