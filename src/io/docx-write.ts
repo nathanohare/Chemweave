@@ -33,7 +33,7 @@ import { DEFAULT_THEME, type WorkbookTheme } from '../sheet/themes';
 import { themeXml } from './xlsx-view';
 import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
-import { fromDataUrl } from '../render/images';
+import { dataUrl, fromDataUrl } from '../render/images';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -2067,6 +2067,12 @@ class DocxWriter {
         if (!png) return '';
         blip = this.media(main, png, 'png');
         if (!baked) svgId = this.media(main, bytes, 'svg');
+        // (with effects worked in, Word shows the bitmap made and keeps a bitmap of the original: the SVG goes in our part)
+        else {
+          const src = dataUrl(bytes, mime), first = this.svgOriginals.get(src);
+          if (first === undefined) this.svgOriginals.set(src, id);
+          (this.model.pictureSvg ??= {})[id] = { ...(first === undefined || first === id ? { src } : { same: first }), layer: bytesHash(png), shown: bytesHash(baked) };
+        }
       } else blip = this.media(main, bytes, ext);
       if (baked) { layer = blip; blip = this.media(main, baked, 'png'); }
       fx = o.fx;
@@ -2094,6 +2100,9 @@ class DocxWriter {
     if (group) return `<w:r>${r}<mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing>${this.placed(o, cx, cy, group(docPr))}</w:drawing></mc:Choice><mc:Fallback>${picture}</mc:Fallback></mc:AlternateContent></w:r>`;
     return `<w:r>${r}${picture}</w:r>`;
   }
+
+  /** The SVG originals in our part so far (pictureSvg), by the first picture with each: written once. */
+  private svgOriginals = new Map<string, number>();
 
   private mediaCount = 0;
   private mediaFiles = new MediaFiles();

@@ -200,6 +200,12 @@ export interface DocxModel {
   chartPrints?: Record<number, string>;
   /** How near a colour Remove Background takes, for each picture by its id ("Picture 4"), which Word has no place for. */
   pictureTol?: Record<number, number>;
+  /**
+   * The SVG original of each picture that went in with effects worked into it, by the picture's id ("Picture 4"): Word's
+   * layer for the original holds a bitmap. With the prints of that bitmap (`layer`) and of the picture shown (`shown`), so
+   * it is used only while the file's picture is the one written; `same` in place of `src`: the id whose SVG it shares.
+   */
+  pictureSvg?: Record<number, { src?: string; same?: number; layer: string; shown: string }>;
   /** Design's theme, style set and paragraph spacing, by name. */
   design?: import('../document/document').DocDesign;
   /**
