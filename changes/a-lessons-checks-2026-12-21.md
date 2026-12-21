@@ -1,0 +1,1 @@
+Under the hood: Files: the readers share one way to drop a byte order mark and to read an on/off setting, and new checks catch a copy of code already written, a regular expression that can hang on a long line, a reader sized by a number from the file, an edited print that older saved files hold, and wording slips in these notes.

@@ -113,7 +113,7 @@ describe('an SVG picture of text with a lone surrogate half', () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>a\uD800b</text></svg>';
     expect(() => encodeURIComponent(svg)).toThrow();
     const url = svgDataUrl(svg);
-    expect(decodeURIComponent(url.slice(url.indexOf(',') + 1))).toBe(svg.replace('\uD800', '\uFFFD'));
+    expect(decodeURIComponent(url.slice(url.indexOf(',') + 1))).toBe('<svg xmlns="http://www.w3.org/2000/svg"><text>a\uFFFDb</text></svg>');
   });
   it('is how every picture of a drawing becomes an address for an image in the app', async () => {
     const { readFileSync } = await import('node:fs');

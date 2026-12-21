@@ -176,6 +176,6 @@ A design keeps a reference list, as a presentation does. **References** on the r
 - **Save** (Ctrl+S) writes a one-slide PowerPoint file (.pptx). In PowerPoint the shapes look the same and connectors are PowerPoint connectors. Open it here again and everything is editable, with connectors still attached to their shapes.
 - **Export Picture** (ribbon **Share** group, or **File ▸ Export ▸ Export Picture…**) saves a PNG or TIFF at the resolution you type, or an SVG, EMF or EPS. Choose the page color or a see-through background. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line art. A very large page at a very high dpi is reduced to what fits in memory, and a message says which dpi was used.
 - **Export PDF** (ribbon **Share** group, or **File ▸ Export ▸ Export PDF…**) saves the page at its exact size.
-- **File ▸ Print…** (Ctrl+P) prints the page at its own size.
+- **File ▸ Print…** (Ctrl+P) prints every page, or the ones you pick, at its own size or fitted to a paper.
 
 Next: [Getting started](getting-started.md) · [Canvas](drawing.md) · [Keyboard and mouse](keyboard-and-mouse.md) · [Presentation](slides.md) · [Document](documents.md) · [Spreadsheet](sheets.md) · [Files and sharing](files-and-sharing.md) · [Feedback](feedback.md)
