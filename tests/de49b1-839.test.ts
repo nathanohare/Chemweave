@@ -196,7 +196,7 @@ describe('references.json', () => {
       const f = exampleFolder();
       f.files.set('references.json', new TextEncoder().encode(held));
       const p = await SiProject.open(f);
-      expect(p.warnings.some((w) => w.includes('references.json is not a list'))).toBe(true);
+      expect(p.warnings.some((w) => w.includes(held === 'null' ? 'references.json is not a list' : 'references.json has an entry that isn’t a reference'))).toBe(true);
       await expect(p.addReference({ title: 'Another' })).rejects.toThrow(/not saved over/);
       expect(new TextDecoder().decode(f.files.get('references.json'))).toBe(held);
     }

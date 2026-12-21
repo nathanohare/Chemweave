@@ -6498,7 +6498,7 @@ const ws: Workspace = new Workspace(doc, {
       const si = tab.si;
       const st = siFileStates.get(si) ?? siWebStates.get(si);
       const keep = !st?.discarded;
-      void (async () => { await siMode?.saved(si).catch(() => {}); await siSnapshots?.closing(si, keep).catch(() => {}); siMode?.closed(si); await closeSiProject(si); })();
+      void (async () => { await siMode?.saved(si).catch(() => {}); await siSnapshots?.closing(si, keep).catch(() => {}); siMode?.closed(si); await closeSiProject(si); siClosed(si, st); })();
     }
     // a drawing being edited for Word: Word hears that the editing is over
     const id = embeddedTabs.get(tab);
@@ -12692,6 +12692,7 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   await siSavesDone(st);
   // a project open read-only (someone else has it open, or it was taken over) opens read-only again
   const readOnly = p.readOnly;
+  const autoSave = tab.autoSave;
   // the file is read first: if it can't be (gone, offline, damaged), the tab stays as it is
   const files = await siFiles();
   let w: SiWorkingT;
@@ -12704,7 +12705,15 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   st.counter.saved = st.counter.changes;
   ws.noteChange(tab);
   if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; st.autoPaused = paused; ws.noteChange(tab); await files.discard(w).catch(() => {}); return; }
-  await openSiWorking(w, file, { stamp, readOnly });
+  keepAutoSave(await openSiWorking(w, file, { stamp, readOnly }), autoSave);
+}
+
+/** AutoSave switched on or off for a tab stays so when its project is reloaded in a new one. */
+function keepAutoSave(p: SiProjectT | null, autoSave: Tab['autoSave']): void {
+  const tab = p ? siTabOf(p) : undefined;
+  if (!tab || autoSave === null) return;
+  tab.autoSave = autoSave;
+  renderTabs();
 }
 
 /** File ▸ Save As for an SI project: another file, which the project then saves to. */
@@ -12771,7 +12780,9 @@ setInterval(() => {
 async function toggleSiAutoSave(t: Tab): Promise<void> {
   const web = t.si ? siWebStates.get(t.si) : undefined;
   if (!t.si || (!siFileStates.has(t.si) && !web)) { flash(siNoSaveWhy(), 6000); return; }
-  const on = t.autoSave === false;
+  if (t.si.readOnly) { flash('This SI project is open read-only, so AutoSave is off. File ▸ Save As saves a copy you can edit.', 6000); return; }
+  // (as the menu shows it: a project with no file yet has AutoSave off, though it was never switched off)
+  const on = !siAutoSaveOn(t);
   if (on && web && web.ref.kind !== 'handle') {
     // (the web version: AutoSave writes back to a file, which only Chrome and Edge can do)
     if (!canSaveBack()) { flash('This browser can’t write back to a file, so AutoSave isn’t available here: Save (Ctrl+S) downloads a copy. Chrome and Edge save to the file itself.', 8000); return; }
@@ -13233,12 +13244,13 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
     const bytes = await readRef(ref);
     if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
     const name = st.name;
-    const saved = st.counter.saved;
+    const saved = st.counter.saved, autoSave = tab.autoSave;
     st.discarded = true;
     st.counter.saved = st.counter.changes;
     ws.noteChange(tab);
     if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
-    await openSiWeb(bytes, name, ref, undefined, false, undefined, stamp);
+    const opened = await openSiWeb(bytes, name, ref, undefined, false, undefined, stamp);
+    keepAutoSave(opened, autoSave);
   } finally {
     st.autoPaused = paused;
     siWebReloading.delete(st);
@@ -13441,7 +13453,12 @@ const siAccess: SiAccess = {
     siCompiled.set(link.path, { version, view });
     return view;
   },
-  reread: async (link) => { await rereadLinkedSi(link.path, true); },
+  reread: async (link) => {
+    // (an SI that could not be read is kept as that, so typing doesn't try it, and say so, again and again; asked for, it is tried again)
+    const had = siCompiled.get(link.path);
+    if (had && (await had.view) === null && siCompiled.get(link.path) === had) siCompiled.delete(link.path);
+    await rereadLinkedSi(link.path, true);
+  },
   openCompound: (link, key) => {
     const tab = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path));
     if (tab) { openSiCompound(tab, key); return; }
@@ -13538,6 +13555,11 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
     siFileStates.delete(si);
     await (await siFiles()).discard(st.working).catch(() => {});
   }
+}
+
+/** An SI project closed with changes that never reached its file (Don't Save, Reload Project): the documents linked to it follow the file again, not what was thrown away. */
+function siClosed(si: SiProjectT, st: { discarded: boolean; counter: { dirty: boolean } } | undefined): void {
+  if (st && (st.discarded || st.counter.dirty)) siChanged(si.key);
 }
 
 /** Every open SI project's changes are in its folder (what is being typed in the one showing too). */
@@ -13768,8 +13790,12 @@ const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-lib
 
 // ---------------------------------------------------------------- accessibility (Review > Check Accessibility, Alt Text…)
 
+const NO_SI_ACCESSIBILITY = 'SI projects can’t be checked for accessibility. Compile to Document, then use Check Accessibility there.';
+
 /** What makes the file showing hard to use with a screen reader or to read. */
 function accessibilityIssues(): Issue[] {
+  // (said in the pane, open from another tab: never the empty drawing behind the project checked instead)
+  if (siActive()) throw new Error(NO_SI_ACCESSIBILITY);
   if (sheetActive()) return ws.active.book ? checkWorkbook(ws.active.book) : [];
   if (docActive()) { const t = docMode.file?.t; return t ? checkDocument(t, t.pageColor) : []; }
   const deck = deckNow();
@@ -14345,7 +14371,7 @@ const COMMANDS: Record<string, () => unknown> = {
     void preflightPane.get().then((p) => { if (p.open) p.refresh(); else p.show(document.querySelector<HTMLElement>('[data-cmd="preflight"]:not([hidden])')); })
       .catch((e) => flash(`Check Figure for Journal could not open: ${String(e)}`));
   },
-  'check-accessibility': () => { finishTyping(); if (accessibility.open) accessibility.refresh(); else accessibility.show(document.querySelector<HTMLElement>('[data-cmd="check-accessibility"]:not([hidden])')); },
+  'check-accessibility': () => { finishTyping(); if (siActive() && !accessibility.open) { flash(NO_SI_ACCESSIBILITY, 8000); return; } if (accessibility.open) accessibility.refresh(); else accessibility.show(document.querySelector<HTMLElement>('[data-cmd="check-accessibility"]:not([hidden])')); },
   'alt-text': () => { finishTyping(); void drawingAltText(); },
   'new-slides': () => { finishTab(); ws.newSlides(); offerTemplates('slides'); },
   'new-design': () => newDesign(),

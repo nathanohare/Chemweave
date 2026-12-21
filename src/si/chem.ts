@@ -238,7 +238,18 @@ function groupBody(t: string, whole: string): Counts {
     for (const [k, n] of inner) out.set(k, (out.get(k) ?? 0) + n * (digits ? Number(digits) : 1));
     i = j + digits.length;
   }
-  if (flat) for (const [k, n] of labeledFormula(flat)) out.set(k, (out.get(k) ?? 0) + n);
+  if (flat) {
+    let own: Counts;
+    // (a count of 0 or an unknown element outside the groups is told with the whole formula typed, not only the part
+    // left once the groups are out, and has nothing to do with a charge)
+    try { own = labeledFormula(flat); } catch (e) {
+      if (!(e instanceof ChemError)) throw e;
+      const part = `“${flat}”`, said = e.message;
+      const message = said.startsWith(`${part} `) ? `“${whole}”${said.slice(part.length)}` : said.endsWith(` in ${part}.`) ? `${said.slice(0, -part.length - 1)}“${whole}”.` : said;
+      throw / has the count 0 |^Unknown (?:element|isotope) /.test(message) ? new GroupError(message) : new ChemError(message);
+    }
+    for (const [k, n] of own) out.set(k, (out.get(k) ?? 0) + n);
+  }
   return out;
 }
 

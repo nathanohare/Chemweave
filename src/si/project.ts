@@ -513,9 +513,11 @@ export class SiProject {
     // or a list with an entry that isn't one, is kept as it is too: adding a reference would
     // otherwise write a list over it, or one without those entries)
     const notList = refs.ok && refs.data !== undefined && !(Array.isArray(refs.data) && refs.data.every(isObj));
-    if (notList) this.warnings.push(`${REFERENCES_FILE} is not a list of references; the reference list is shown empty and is not saved over.`);
+    // (a list with a bad entry in it still gives its good ones, which are listed and cited)
+    const partly = notList && Array.isArray(refs.data) && refs.data.some(isObj);
+    if (notList) this.warnings.push(partly ? `${REFERENCES_FILE} has an entry that isn’t a reference; the others are listed, and the file is not saved over.` : `${REFERENCES_FILE} is not a list of references; the reference list is shown empty and is not saved over.`);
     this.references = refs.ok && Array.isArray(refs.data) ? refs.data.filter(isObj) : [];
-    this.refsUnread = !refs.ok ? 'could not be read when the project opened' : notList ? 'is not a list of references' : '';
+    this.refsUnread = !refs.ok ? 'could not be read when the project opened' : partly ? 'has an entry that isn’t a reference' : notList ? 'is not a list of references' : '';
     const flagText = await this.folder.readText(FLAGS_FILE).catch(() => undefined);
     const flagFile = flagText === undefined ? null : parseFlagFile(flagText);
     this.flagFile = flagFile ?? emptyFlagFile();
@@ -547,6 +549,8 @@ export class SiProject {
   }
   /** Why references.json is not saved over ('' when it is read): as said when the project opened. */
   private refsUnread = '';
+  /** Why no reference can be added, changed or taken off, in a sentence; '' when one can. */
+  get referencesHeld(): string { return this.refsUnread && `${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`; }
 
   private async loadSections(tree: unknown[], files: string[]): Promise<SiSection[]> {
     const found = new Map<string, SiSection>();
@@ -1003,7 +1007,7 @@ export class SiProject {
 
   async saveReferences(): Promise<void> {
     this.checkWritable();
-    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`);
+    if (this.referencesHeld) throw new SiProjectError(this.referencesHeld);
     await this.writeJson(REFERENCES_FILE, this.references);
   }
 
@@ -2624,7 +2628,7 @@ export class SiProject {
   /** Add a reference (from My Library, or typed): it gets an id of its own; one already there with the same DOI is used instead. */
   async addReference(ref: Json): Promise<string> {
     this.checkWritable();
-    if (this.refsUnread) throw new SiProjectError(`${REFERENCES_FILE} ${this.refsUnread}, so it is not saved over. Repair it, then reopen the project.`);
+    if (this.referencesHeld) throw new SiProjectError(this.referencesHeld);
     const doi = str(ref.doi).trim().toLowerCase();
     const same = doi ? this.references.find((r) => str(r.doi).trim().toLowerCase() === doi) : undefined;
     if (same) return str(same.id);

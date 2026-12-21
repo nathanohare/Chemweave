@@ -1256,6 +1256,14 @@ function xlsxPartWanted(name: string): boolean {
   return name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name);
 }
 
+const sheetNumber = (part: string): number => Number(/(\d+)\.xml$/.exec(part)![1]);
+/** The numbers of the sheets' parts, in the order xlsxRows gives the sheets. */
+function xlsxSheetNumbers(content: Uint8Array): number[] {
+  const out: number[] = [];
+  unzipSync(content, { filter: (f) => { if (xlsxPartWanted(f.name) && f.name.startsWith('xl/worksheets/')) out.push(sheetNumber(f.name)); return false; } });
+  return out.sort((a, b) => a - b);
+}
+
 /** Every sheet of an .xlsx workbook as rows of cell texts (shared and inline strings resolved). */
 export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: number[]): string[][][] {
   // (fflate unpacks an entry into a buffer of its stated size, so the stated sizes are checked, each
@@ -1276,7 +1284,7 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
   if (files['xl/sharedStrings.xml']) {
     for (const si of elements(dec.decode(files['xl/sharedStrings.xml']), 'si')) shared.push([...si.inner.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)].map((m) => xmlText(m[1])).join(''));
   }
-  const sheets = Object.keys(files).filter((n) => n.startsWith('xl/worksheets/')).sort((a, b) => Number(/(\d+)\.xml$/.exec(a)![1]) - Number(/(\d+)\.xml$/.exec(b)![1]));
+  const sheets = Object.keys(files).filter((n) => n.startsWith('xl/worksheets/')).sort((a, b) => sheetNumber(a) - sheetNumber(b));
   const out: string[][][] = [];
   let budget = XLSX_MAX_CELLS;
   for (const name of sheets) {
@@ -1317,6 +1325,38 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
   return out;
 }
 
+/** The names of a workbook's sheets by the number of their part (xl/worksheets/sheet2.xml: 2), as xl/workbook.xml and its relations give them; none that can't be read. */
+function xlsxSheetNames(content: Uint8Array): Map<number, string> {
+  const out = new Map<number, string>();
+  const wanted = (name: string): boolean => name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels';
+  // (a list of names is small: one stating more than this isn't read)
+  const files = unzipSync(content, { filter: (f) => wanted(f.name) && zipEntryBytes(f) <= 4_000_000 });
+  if (!files['xl/workbook.xml'] || !files['xl/_rels/workbook.xml.rels']) return out;
+  const dec = new TextDecoder();
+  const parts = new Map<string, number>();
+  for (const m of dec.decode(files['xl/_rels/workbook.xml.rels']).matchAll(/<(?:\w+:)?Relationship\s([^<>]*)>/g)) {
+    const n = /(?:^|\/)worksheets\/sheet(\d+)\.xml$/.exec(attr(m[1], 'Target') ?? '');
+    if (n) parts.set(attr(m[1], 'Id') ?? '', Number(n[1]));
+  }
+  for (const m of dec.decode(files['xl/workbook.xml']).matchAll(/<(?:\w+:)?sheet\s([^<>]*)>/g)) {
+    const n = parts.get(/(?:^|\s)\w+:id\s*=\s*["']([^"']*)["']/.exec(m[1])?.[1] ?? '');
+    if (n !== undefined) out.set(n, xmlText(attr(m[1], 'name') ?? ''));
+  }
+  return out;
+}
+
+/** A sheet named for values that were not measured on the sample: a simulated or calculated pattern, a calibration or lock mass list. */
+const NOT_SAMPLE_NAME = /theor(?:etical|y|\b)|simul|calc(?:ulated|d)?\b|calibra|lock[\s_-]?mass/i;
+/** The same as a sheet's title, the text it starts with ("Calibration: internal" is only a setting, of a sample's own peaks). */
+const NOT_SAMPLE_TITLE = /^\W{0,3}(?:theoretical|simulated|calculated|calibration|calibrant|lock[\s-]?mass)\b(?!\s?[:=])/i;
+/** Whether a sheet's m/z values are not the sample's, by its name or its title: never one whose name or a header says they were measured. */
+function notTheSample(name: string, rows: string[][], d: ReportData): boolean {
+  if (d.measured.size) return false;
+  if (NOT_SAMPLE_NAME.test(name)) return !/found|measured|observed|experimental|sample/i.test(name);
+  const title = rows.find((r) => r.some((c) => c.trim()))?.filter((c) => c.trim());
+  return title?.length === 1 && NOT_SAMPLE_TITLE.test(title[0].trim());
+}
+
 export function readXlsx(content: Uint8Array): ReportData {
   let sheets: string[][][];
   try { sheets = xlsxRows(content); } catch (e) { if (e instanceof ReportReadError) throw e; throw new ReportReadError('This Excel file could not be read (it may be damaged).'); }
@@ -1324,13 +1364,22 @@ export function readXlsx(content: Uint8Array): ReportData {
   const calcSheets: ReportData[] = [];
   /** The sheets whose m/z are under a header naming them (a sheet of numbers alone, such as a calibration list, is read only when no sheet has one). */
   const headed = new Set<ReportData>();
-  for (const rows of sheets) {
+  /** The sheets that say they hold no peaks of the sample (a simulated isotope pattern): left out beside a sheet that has them. */
+  const others = new Set<ReportData>();
+  let names = new Map<number, string>();
+  if (sheets.length > 1) try { names = xlsxSheetNames(content); } catch { /* (read without their names) */ }
+  const numbers = names.size ? xlsxSheetNumbers(content) : [];
+  for (const [i, rows] of sheets.entries()) {
     const d = tableValues(rows, false, 'Excel file');
+    if (d && d.mz.length && notTheSample(names.get(numbers[i]) ?? '', rows, d)) others.add(d);
     if (d && d.mz.length) { tables.push(d); if (hasMassHeader(rows)) headed.add(d); }
     // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
     else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
+  // (a simulated pattern's m/z is nearer the calculated mass than what was observed, so it would be taken for the found one)
+  if (others.size && others.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => !others.has(d)));
+  if (tables.every((d) => !others.has(d))) for (const d of others) headed.delete(d);
   // (the m/z of every sheet with a table of them, each sheet's found values kept as found)
   if (headed.size && headed.size < tables.length) tables.splice(0, tables.length, ...tables.filter((d) => headed.has(d)));
   if (tables.length === 1) return tables[0];
