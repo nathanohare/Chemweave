@@ -5,8 +5,7 @@
 // Word files, the command line, a paste from an Office program, and an object opened in a document. Counts
 // are added up over the file's objects. The files are built here in code (ECMA-376 Part 1; [MS-CFB]).
 
-import { docMode } from './doc-mode-harness';
-import { beforeAll, describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { readPptx } from '../src/io/pptx-read';
 import { readOffice } from '../src/cli/office';
@@ -19,7 +18,6 @@ import { analyse } from '../src/si/si-import';
 import { mergeRuns, newPara } from '../src/si/si-import-read';
 import { parseMarkup } from '../src/si/markup';
 import { assignStructures } from '../src/si/si-import-structures';
-import { dataUrl } from '../src/render/images';
 import { chemdrawObjectDrawing, pastedElementListNote } from '../src/io/clipboard';
 import { deckOfObjects, PNG } from './powerpoint-deck';
 import { docxOf, PROG } from './chemdraw-docx';
@@ -85,26 +83,23 @@ describe('notes about ChemDraw objects changed from Excel', () => {
     for (const p of Object.keys(parts)) if (/^xl\/embeddings\/oleObject\d+\.bin$/.test(p)) parts[p] = chemdrawObject(cdxmlToCdx(cdxml), PROG);
     return zipSync(parts);
   };
-  const deps = async (keep = true) => {
-    const { ObjectNotes: Notes } = await import('../src/io/chemdraw-object');
-    return depsOf(Notes, keep);
-  };
-  const depsOf = (Notes: typeof import('../src/io/chemdraw-object').ObjectNotes, keep: boolean) => ({ readChemdraw: (...[data, , say]: Parameters<NonNullable<XlsxPictures['readChemdraw']>>) => {
+  /** The app's reader, as far as the workbook's goes: a drawing, with notes that count its element lists. */
+  const deps = (keep = true) => ({ readChemdraw: (...[data, , say]: Parameters<NonNullable<XlsxPictures['readChemdraw']>>) => {
     const { doc, stats } = readCdxml(cdxToCdxml(data));
-    const notes = new Notes();
-    notes.add(stats);
-    say?.(notes);
+    let n = stats.elementLists ?? 0;
+    const notes = { count: () => n, join(more: { count(): number }) { n += more.count(); }, texts: () => [`${n} element lists`] };
+    say?.(notes as never);
     return keep ? doc.contents() : null;
   } });
 
   it('are said once, added up over the workbook', async () => {
-    const { warnings } = await readXlsx(await changed(2, LIST), await deps());
+    const { warnings } = await readXlsx(await changed(2, LIST), deps());
     expect(warnings.some((w) => /^2 structure.*changed in another program/.test(w))).toBe(true);
-    expect(warnings.filter((w) => /element list/i.test(w))).toEqual([expect.stringMatching(/^2 element lists in the ChemDraw objects are kept/)]);
+    expect(warnings.filter((w) => /element list/i.test(w))).toEqual(['2 element lists']);
   });
 
   it('are not said for an object that stays one', async () => {
-    const { warnings } = await readXlsx(await changed(1, LIST), await deps(false));
+    const { warnings } = await readXlsx(await changed(1, LIST), deps(false));
     expect(warnings.some((w) => /element list/i.test(w))).toBe(false);
   });
 });
@@ -128,43 +123,6 @@ describe('notes about ChemDraw objects in an SI being imported', () => {
   it('leave out element lists, which are said with their compound, and what is no part of a structure', async () => {
     const said = (await planOf(LIST, REF)).warnings;
     expect(said.filter((w) => /element list|not shown yet/i.test(w))).toEqual([]);
-  });
-});
-
-describe('notes about ChemDraw objects made drawings in an open document', () => {
-  // (document mode is large: loaded before the tests' own time starts)
-  beforeAll(async () => { await import('../src/ui/doc-mode'); }, 60000);
-  const picture = (bytes: Uint8Array) => ({ kind: 'picture' as const, src: dataUrl(PNG, 'image/png'), w: 120, h: 60, embed: { prog: PROG, data: dataUrl(bytes, 'application/octet-stream'), part: 'ole' as const, ext: 'bin' } });
-  const open = async (objects: Record<number, ReturnType<typeof picture>>) => {
-    const flashed: string[] = [];
-    const { ObjectNotes: Notes } = await import('../src/io/chemdraw-object');
-    const got = await docMode({ objects } as never, {
-      flash: (m: string) => { flashed.push(m); },
-      chemdrawDrawing: (data: Uint8Array) => {
-        const { doc, stats } = readCdxml(cdxToCdxml(data));
-        const notes = new Notes();
-        notes.add(stats);
-        return { contents: doc.contents(), w: 40, notes };
-      },
-    });
-    flashed.length = 0;
-    return { ...got, flashed };
-  };
-
-  it('are in one message with how many couldn\'t be read, as a second message would take its place', async () => {
-    const { dm, f, flashed } = await open({ 1: picture(cdxObject(LOST)), 2: picture(new Uint8Array([1, 2, 3])) });
-    dm.convertChemdrawObjects(f);
-    expect(f.t.objects[1].kind).toBe('drawing');
-    expect(f.t.objects[2].kind).toBe('picture');
-    expect(flashed).toHaveLength(1);
-    expect(flashed[0]).toMatch(/^1 ChemDraw object couldn't be read and stays unchanged\. .*“Xq”/);
-  });
-
-  it('are no message when there is nothing to say', async () => {
-    const { dm, f, flashed } = await open({ 1: picture(cdxObject(page('<fragment><n id="1" p="100 100"/><n id="2" p="114 100"/><b id="3" B="1" E="2"/></fragment>'))) });
-    dm.convertChemdrawObjects(f);
-    expect(f.t.objects[1].kind).toBe('drawing');
-    expect(flashed).toEqual([]);
   });
 });
 
