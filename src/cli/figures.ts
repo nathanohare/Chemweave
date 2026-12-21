@@ -32,7 +32,7 @@ import { readCif } from '../chem/cif';
 import { CrystalError } from '../chem/crystal';
 import { crystalFromBlock } from '../ui/crystal-dialog';
 import { addChiralFlag, structureFlag, type ChiralFlag } from '../chem/chiral-flag';
-import { toMolfile } from '../chem/molfile';
+import { drawnOutMolfile, toMolfile } from '../chem/molfile';
 import { addMolfile, readMolfile } from '../io/chem-formats';
 import { shapeMathSize, shapeMathPicture } from '../deck/equation';
 import type { ChartKind } from '../sheet/chart';
@@ -415,10 +415,10 @@ function ringBond(doc: Doc, a: number, b: number): boolean {
   return false;
 }
 
-/** How many atoms other than hydrogen a molfile has (its atom block; a V3000 molfile is far past the limit here). */
+/** How many atoms other than hydrogen a molfile has, including a small V3000 stereo group. */
 function heavyAtoms(molblock: string): number {
   const lines = molblock.split(/\r?\n/);
-  if (/V3000/.test(lines[3] ?? '')) return Infinity;
+  if (/V3000/.test(lines[3] ?? '')) return readMolfile(molblock)?.atoms.filter((a) => a.sym !== 'H').length ?? Infinity;
   const n = Number(lines[3]?.slice(0, 3));
   let k = 0;
   for (let i = 0; i < n; i++) if ((lines[4 + i]?.slice(31, 34).trim() ?? '') !== 'H') k++;
@@ -431,7 +431,10 @@ function heavyAtoms(molblock: string): number {
  * time limit; and the molfile and its atom map it was made from.
  */
 async function modelOf(doc: Doc, ids: number[], front: number, back: number) {
-  const ex = toMolfile(doc, ids, '');
+  const ex = drawnOutMolfile(doc, ids);
+  if (ex.repeatProblem) throw new Error(ex.repeatProblem);
+  const axis = doc.bondBetween(front, back);
+  if (axis && ex.movedBonds?.has(axis.id)) throw new Error('Select a bond that does not cross a repeat bracket.');
   if (ex.generic.length) throw new Error('A structure with R groups or labels that can\'t be read has no 3-D shape. Give it as SMILES with atoms only.');
   const heavy = heavyAtoms(ex.molblock);
   if (heavy > MODEL3D_MAX_HEAVY) throw new Error(`This structure has ${Number.isFinite(heavy) ? heavy : 'too many'} atoms other than hydrogen; 3-D models are made here for up to ${MODEL3D_MAX_HEAVY}, since a bigger one takes minutes. Draw the part round the bond (cut the rest down to methyl groups), or use the Chemweave app.`);

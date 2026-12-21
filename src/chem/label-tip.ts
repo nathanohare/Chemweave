@@ -4,6 +4,7 @@
 
 import { groupFormula } from './group-formula';
 import { givenPairs } from './given-pairs';
+import { complexForDrawing } from './species';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
@@ -74,7 +75,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string): La
   const formula = groupFormula(givenPairs(g, text, { ext: Math.round(sum) }) ?? g, sum);
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
   // hydrogens as the formula; review of PR #1083)
-  const shown = givenPairs(g, text, { ext: Math.round(sum), files: true }) ?? g;
+  const shown = own ? g : complexForDrawing(g, text, Math.round(sum));
   // the bonds to the structure, as * atoms on the label's first atom
   const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };
   for (const o of ext.length ? ext : [1]) {

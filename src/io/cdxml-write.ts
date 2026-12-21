@@ -1525,7 +1525,8 @@ class CdxmlWriter {
     const old = [...this.page.getElementsByTagName('bracketedgroup')].filter(ours);
     const elId = (kind: Kind, id: number, names: string[]) => this.source(kind, id, names)?.getAttribute('id') ?? String(id);
     const made = repeatGroups(this.doc).filter((g) => g.inner.length).map((g) => {
-      const count = g.count;
+      // Preserve an imported invalid label as text, without writing a zero multiplier.
+      const count = g.count || null;
       const e = this.el('bracketedgroup', {
         id: '', BracketedObjectIDs: g.inner.map((id) => this.nodeId(id)).join(' '),
         BracketUsage: count === null ? 'SRU' : 'MultipleGroup', SRULabel: count === null ? g.text : null, RepeatCount: count,
@@ -2932,7 +2933,7 @@ class CdxmlWriter {
         set('BracketType', s.pair ? t + 'Pair' : t);
         set('BoundingBox', box(s));
         // a repeat group's label: the usage, and the label text as ChemDraw shows it by the bracket
-        set('BracketUsage', s.repeat ? (repeatCount(s.repeat) === null ? 'SRU' : 'MultipleGroup') : null);
+        set('BracketUsage', s.repeat ? (repeatCount(s.repeat) ? 'MultipleGroup' : 'SRU') : null);
         for (const c of kids(g)) if (c.nodeName === 'objecttag' && (c.getAttribute('Name') === 'bracketusage' || c.getAttribute('Name') === 'parameterizedBracketLabel')) g.removeChild(c);
         if (s.repeat) {
           const look = s.repeatLook;

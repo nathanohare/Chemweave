@@ -49,7 +49,8 @@ describe('undo from the 3-D model and Arrange goes through the deck history', ()
 describe('Place on Page (3-D model) never takes back a step that is not its own', () => {
   const b = body('show3dModel', 'async function show3dModel(');
   it('the compound is read just before the rotation, so a stereo edit made meanwhile is not taken for its change', () => {
-    expect(b.indexOf("const was = toMolfile(doc, doc.fragmentOf(root), '').molblock")).toBeGreaterThan(-1);
+    expect(b.indexOf("const was = toMolfile(doc, doc.fragmentOf(root), '', { enhanced: true }).molblock")).toBeGreaterThan(-1);
+    expect(b).toContain("const after = await chem.molToSmiles(toMolfile(doc, doc.fragmentOf(root), '', { enhanced: true }).molblock)");
     expect(b.indexOf('const was =')).toBeLessThan(b.indexOf("doc.edit('3-D Rotation'"));
     expect(b).not.toContain('const before = await chem.molToSmiles(ex.molblock)');
   });

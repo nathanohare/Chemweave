@@ -88,7 +88,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, drawnGraphSig, nearestStructure, placeAttached, descriptorSigNow, stereoSig, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
+import { repeatCount, repeatGroups, expandNumbered, lipDirection, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -97,7 +97,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
-import { smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
+import { drawnOutMolfile, smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
@@ -418,7 +418,7 @@ import { canReadStructures, importPictureFiles, importPdfDrawings, MOST_PAGES, p
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
-import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
+import { keepStore, getText, getTextChecked, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
@@ -2934,7 +2934,8 @@ async function show3dModel(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash(WHY.model3d); return; }
   const ids = [...doc.fragmentOf(root)];
-  const ex = toMolfile(doc, ids, '');
+  const ex = drawnOutMolfile(doc, ids);
+  if (ex.repeatProblem) { flash(ex.repeatProblem); return; }
   if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
@@ -2951,10 +2952,14 @@ async function show3dModel(): Promise<void> {
     if (request !== model3dRequest) return;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
+      if (ex.repeated || repeatGroups(doc).some((g) => g.count !== 1 && g.inner.some((id) => ex.map.includes(id)))) {
+        flash('Draw out the repeat groups before placing the 3-D view on the page.');
+        return;
+      }
       if (!ids.every((id) => doc.atoms.has(id)) || compoundKey(doc.fragmentOf(root)) !== key) { flash('The structure has changed since the model was built. Open 3-D Model again.'); return; }
       // the compound as drawn now, taken just before the rotation: a stereo edit made while the window
       // was open is part of what the rotation must keep, not a change it made
-      const was = toMolfile(doc, doc.fragmentOf(root), '').molblock;
+      const was = toMolfile(doc, doc.fragmentOf(root), '', { enhanced: true }).molblock;
       const stepBefore = doc.topStep;
       let unshown = 0;
       doc.edit('3-D Rotation', () => ({ unshown } = placeView(doc, ex.map, v.view)));
@@ -2964,7 +2969,7 @@ async function show3dModel(): Promise<void> {
       // the drawing must still mean the same compound: a view where a wedge can't read right is taken back
       // (an engine that stopped leaves the placed view as it is: nothing to compare it with)
       const before = await chem.molToSmiles(was).catch(() => null);
-      const after = await chem.molToSmiles(toMolfile(doc, doc.fragmentOf(root), '').molblock).catch(() => null);
+      const after = await chem.molToSmiles(toMolfile(doc, doc.fragmentOf(root), '', { enhanced: true }).molblock).catch(() => null);
       if (unshown || (before && after && after !== before)) {
         // only while the rotation is still the last change: never an edit made during the check (review F307),
         // and never an earlier step of the person's when the rotation made none
@@ -2992,7 +2997,10 @@ let lastNewman = { kind: null as NewmanChoice['kind'] | null, source: 'stable' a
 /** Work on one structure for its Newman projections: its molfile, and the conformers (searched once per method). */
 function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
   const ids = [...srcDoc.fragmentOf(frontId)];
-  const ex = toMolfile(srcDoc, ids, '');
+  const ex = drawnOutMolfile(srcDoc, ids);
+  if (ex.repeatProblem) throw new Error(ex.repeatProblem);
+  const axis = srcDoc.bondBetween(frontId, backId);
+  if (axis && ex.movedBonds?.has(axis.id)) throw new Error('Select a bond that does not cross a repeat bracket.');
   if (ex.generic.length) throw new Error('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.');
   const fi = ex.map.indexOf(frontId), bi = ex.map.indexOf(backId);
   if (fi < 0 || bi < 0) throw new Error('Select a bond between two atoms drawn as atoms, not inside a label.');
@@ -3872,10 +3880,15 @@ async function structureToName(): Promise<void> {
   // a structure as it is named: its atoms and what each is bonded to, and its stereochemistry (not
   // where it is), so one edited while the name is worked out (an element changed, a methyl moved
   // along the chain, a wedge flipped) doesn't get the old name
-  const sigOf = (f: Set<number>) => `${drawnGraphSig(doc, f)}/${stereoSig(doc, f)}`;
+  const sigOf = (f: Set<number>, groups: RepeatGroup[]) => {
+    const units = groups.filter((g) => g.inner.some((id) => f.has(id))).map((g) => [g.text, g.inner]);
+    return JSON.stringify([drawnGraphSig(doc, f), stereoSig(doc, f), structureFlag(doc, f)?.symbol, units]);
+  };
+  const groups = repeatGroups(doc), owners = flagOwners(doc);
   for (const f of frags) {
-    const sig = sigOf(f);
-    const ex = toMolfile(doc, f, '');
+    const sig = sigOf(f, groups);
+    const ex = drawnOutMolfile(doc, f, { flagOwners: owners }, groups);
+    if (ex.repeatProblem) { unreadable = ex.repeatProblem; continue; }
     if (ex.generic.length) { unreadable = 'A structure with R groups or labels that can\'t be read has no name. Replace them with atoms first.'; continue; }
     const smiles = await chem.molToSmiles(ex.molblock).catch((e: unknown) => { unreadable = e instanceof Error ? e.message : String(e); return ''; });
     if (here.left()) return;
@@ -3894,7 +3907,8 @@ async function structureToName(): Promise<void> {
   if (here.left()) return;
   scheduleAnalysis(true);
   // (a structure deleted, or edited, while it was named gets no name: the name is for what was read, as Name to Structure does)
-  const unchanged = (t: (typeof todo)[number]) => sigOf(t.frag) === t.sig;
+  const now = repeatGroups(doc);
+  const unchanged = (t: (typeof todo)[number]) => sigOf(t.frag, now) === t.sig;
   const found = todo.flatMap((t, i) => { const s = states[i]; return s.kind === 'found' && unchanged(t) ? [{ ...t, name: s.name }] : []; });
   const edited = todo.filter((t, i) => states[i].kind === 'found' && !unchanged(t)).length;
   const none = states.find((s): s is Extract<NameState, { kind: 'none' }> => s.kind === 'none');
@@ -4162,14 +4176,17 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
   const v3Of: [StepSpecies, () => string][] = [];
+  const groups = repeatGroups(doc);
   for (const w of stepMembers(doc, step.roles, items, m)) {
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
     // (`enhanced`: the engine is shown the and/or stereo groups too, so the SMILES keeps them as
     // CXSMILES; the molfile kept for RXN stays V2000)
-    const { file: ex, engine } = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
-    at.push(rows.length);
-    mols.push({ molblock: engine.molblock, map: engine.map });
+    const { file: ex, engine } = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced, groups });
+    if (!engine.repeatProblem) {
+      at.push(rows.length);
+      mols.push({ molblock: engine.molblock, map: engine.map });
+    }
     // (for an RXN file: why this species needs V3000, and its V3000 molfile, made only if the file is to be V3000)
     const andOr = v3000 && w.atoms.some((id) => { const e = doc.atoms.get(id)?.enhStereo; return !!e && e.type !== 'abs'; });
     const because = andOr ? 'AND and OR stereo groups' : ex.v3000Because;
@@ -4233,9 +4250,10 @@ async function assistantItems(): Promise<SendItem[] | null> {
   // (what is read below waits for the chemistry engine: if another tab, slide or page comes to the front meanwhile, none of it is used)
   const tab = focusTab(), key = doc.contentsKey;
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
+  const groups = repeatGroups(doc), owners = flagOwners(doc);
   const smilesOf = async (atoms: Set<number>): Promise<string | null> => {
-    const ex = toMolfile(doc, atoms, '');
-    return ex.generic.length ? null : chem.molToSmiles(ex.molblock).catch(() => null);
+    const ex = drawnOutMolfile(doc, atoms, { flagOwners: owners }, groups);
+    return ex.repeatProblem || ex.generic.length ? null : chem.molToSmiles(ex.molblock).catch(() => null);
   };
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
@@ -4404,7 +4422,9 @@ const liveHost: LiveHost = {
     // (what the person hid in the Selection Pane or Layers panel is not sent)
     const cdxml = writeCdxml(withoutHidden(d), { name: t.name, textMeasure: measureText });
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
-    const mols = d === doc && t === focusTab() && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
+    const picked = d === doc && t === focusTab() && editor.sel.atoms.size ? chosenStructures() : [];
+    const groups = picked.length ? repeatGroups(doc) : [], owners = picked.length ? flagOwners(doc) : undefined;
+    const mols = picked.map((f) => drawnOutMolfile(doc, f, { flagOwners: owners }, groups)).filter((ex) => !ex.repeatProblem && !ex.generic.length).map((ex) => ex.molblock);
     const selected: string[] = [];
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
     return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
@@ -5637,7 +5657,8 @@ async function copySmiles(): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const { atoms, species } = chemistryInSelection();
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept)
-  const { molblock } = smilesMolfile(doc, atoms, species);
+  const { molblock, repeatProblem } = smilesMolfile(doc, atoms, species);
+  if (repeatProblem) { flash(repeatProblem); return; }
   const here = sameDrawing('The SMILES', 'copied');
   const smiles = await smilesForCopy(molblock, {
     problem: () => {
@@ -8513,7 +8534,7 @@ const libraryRefs = libraryHolder(library, {
   openFile: (name, bytes, path) => openLibraryFile(name, bytes, path),
   get: webText,
   zotero: {
-    read: async () => { try { return JSON.parse((await getText(keepStore(), ZOTERO_KEY)) ?? 'null') as ZoteroLink | null; } catch { return null; } },
+    read: async () => JSON.parse((await getTextChecked(keepStore(), ZOTERO_KEY)) ?? 'null') as ZoteroLink | null,
     write: (link) => (link ? putText(keepStore(), ZOTERO_KEY, JSON.stringify(link)) : keepStore().remove(ZOTERO_KEY)),
   },
   styleChanged: () => storeSettings(),
@@ -8553,6 +8574,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
     const bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     // (with its chiral flag, which its molfile has, so the structure put back from the library has it too)
     const flags = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
+    for (const id of p.brackets ?? []) flags.add(id);
     return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: flags }).contents();
   });
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
@@ -8950,7 +8972,9 @@ const findHost = {
     // (said above the Find in Files window, never under its backdrop)
     if (r.notes.length) noteOnTop('Note: ' + r.notes.join(' '));
     const d = structureDoc(r.contents, ACS_1996);
-    const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys()).molblock]);
+    const ex = drawnOutMolfile(d, d.atoms.keys());
+    if (ex.repeatProblem) return { error: ex.repeatProblem };
+    const [w] = await weighMolfiles([ex.molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
   },
   deps: {
@@ -8960,7 +8984,7 @@ const findHost = {
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
   },
   index: {
-    read: async () => parseIndex(await getText(keepStore(), INDEX_KEY)),
+    read: async () => parseIndex(await getTextChecked(keepStore(), INDEX_KEY)),
     write: (ix) => putText(keepStore(), INDEX_KEY, indexText(ix)),
   },
   open: (h) => openAt(h.path, h.structure.spot, h.structure.atoms),
@@ -13196,7 +13220,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first (it gets a blue frame), then Copy as SMILES.'); return; }
     if (!chem.ready) { flash(engineDownText('')); return; }
-    const { molblock } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
+    const { molblock, repeatProblem } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
+    if (repeatProblem) { flash(repeatProblem); return; }
     // (the same tab and the same structure picked after every wait: not another one's SMILES)
     const tab = ws.active, picked = docMode?.pickedObject();
     let told = false;
@@ -17593,7 +17618,11 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const first = doc.bonds.get(bondIds[0])!;
   const frag = doc.fragmentOf(first.a1);
   const bonds = bondIds.map((id) => doc.bonds.get(id)!).filter((b) => frag.has(b.a1));
-  const ex = toMolfile(doc, frag);
+  if (repeatGroups(doc).some((g) => g.count !== 1 && g.inner.some((id) => frag.has(id)))) {
+    flash('Draw out the repeat groups before using Mass Fragmentation. A cut through a repeat unit is ambiguous.', 6000);
+    return;
+  }
+  const ex = toMolfile(doc, frag, '', { enhanced: true });
   const index = new Map<number, number>();
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const cuts = bonds.map((b) => [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined])
@@ -17967,13 +17996,13 @@ type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [nu
  * polymer's n, and a numbered group that can't be drawn out, are left for `withUnits`.
  */
 function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]): AnalysisExport {
-  const species = { species: placeSpecies(doc, ions, editor.measure()) };
+  const species = { species: placeSpecies(doc, ions, editor.measure()), enhanced: true, coordination: true };
   const names = genericNames(f);
   const x = expandNumbered(doc, f, groups);
   // (with what holds each hapto complex together, from the drawing the molfile was written from, so
   // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
   if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
-  const ex = toMolfile(x.doc, x.ids, '', species);
+  const ex = toMolfile(x.doc, x.ids, '', { ...species, flagOwners: flagOwners(doc) });
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const at = new Map(ex.map.map((id, k) => [id, k]));
@@ -18314,6 +18343,10 @@ async function setRepeatGroup(): Promise<void> {
   });
   if (!got || here.left()) return;
   const text = got.text.trim();
+  if (text && repeatCount(text) === 0) {
+    flash('Enter a positive whole number or a single letter for a polymer repeat unit.');
+    return;
+  }
   doc.edit('Repeat Brackets', () => {
     for (const s of br) if (s.repeat && s.id !== closing.id) doc.updateShape(s.id, { repeat: undefined });
     doc.updateShape(closing.id, { repeat: text || undefined });
@@ -18460,12 +18493,13 @@ async function expandGeneric(): Promise<void> {
   }
   if (picks.length > EXPAND_MAX) { flash(`That makes more than ${EXPAND_MAX} structures. Give fewer choices and expand again.`, 8000); return; }
   if (picks.every((p) => p.every((v) => v === ''))) { flash('Nothing to expand: type at least one choice.'); return; }
-  const variants = picks.map((p) => buildVariant(doc, ids, sites, p));
+  const groups = repeatGroups(doc);
+  const variants = picks.map((p) => buildVariant(doc, ids, sites, p, groups));
   // structures that come out the same (Me on either of two equivalent positions) are drawn once
   let keep = variants.map((_, i) => i).filter((i) => variants[i].atoms.size);
   let unchecked = 0, failed = false;
   if (got.dedupe === 'true') {
-    const mols = variants.map((v) => toMolfile(v, v.atoms.keys()));
+    const mols = variants.map((v) => drawnOutMolfile(v, v.atoms.keys()));
     // (only the SMILES are needed, not the analysis's properties)
     const res = await chem.smiles(mols.map((m) => ({ molblock: m.molblock }))).catch(() => null);
     if (here.left()) return;
@@ -18475,7 +18509,7 @@ async function expandGeneric(): Promise<void> {
     const seen = new Set<string>();
     keep = keep.filter((i) => {
       const r = res?.results[i];
-      if (!r || r.error || !r.smiles || mols[i].unknownLabels.length) { if (res) unchecked++; return true; }
+      if (mols[i].repeatProblem || !r || r.error || !r.smiles || mols[i].unknownLabels.length) { if (res) unchecked++; return true; }
       // a choice left generic (X, Ar, OAr, OR) reads as any atom, so it can't be told apart
       // (the molfile says which labels it wrote as generic atoms: Ar, Het and a label with an R or Ar in it among them)
       if (mols[i].generic.length || generic(variants[i])) return true;
@@ -21933,7 +21967,10 @@ requestAnimationFrame(() => {
 });
 
 // Hooks for the automated speed tests.
-(window as any).__app = { liveHost, splitDrop: (dragged: Tab, side: SplitSide) => splitDrop(dragged, side), openMemorySi, whyCannotRun, assistant: { items: assistantItems, apply: applyAssistantAction, markStep: markAssistantStep }, doc, editor, renderer, settingsWindow, toolboxes, chem, live, command, setRibbonLook, setPageLook, getPageLook: () => ({ ...pageLook }), addMolfile, keeper, cdxml: (name: string) => writeCdxml(doc, { name, textMeasure: measureText }), openText, picture: (dpi = 150) => { const p = recordPicture(doc, 0); if (!p) return null; const c = pictureCanvas(doc, p, dpi); return { url: c.canvas.toDataURL('image/png'), box: p.box, dpi: c.dpi }; }, stressTest, pasteChemistry, smiles: async (loose = false) => chem.molToSmiles(toMolfile(doc, doc.atoms.keys(), '', { species: allSpecies(doc, editor.measure()) }).molblock, loose), placePicture, sample: sampleMolecule, ws, slideList, get presenter() { return shows?.presenter; }, Doc, keymap, names, get sheetMode() { return sheetMode; }, get siMode() { return siMode; }, sheetChem, get docMode() { return docMode; }, loadModes: () => Promise.all([loadSheetMode(), loadDocMode()]), docxBytes: async () => (await import('./io/docx-write')).writeDocx(docMode.file!.t, docFiles),
+(window as any).__app = { liveHost, splitDrop: (dragged: Tab, side: SplitSide) => splitDrop(dragged, side), openMemorySi, whyCannotRun, assistant: { items: assistantItems, apply: applyAssistantAction, markStep: markAssistantStep }, doc, editor, renderer, settingsWindow, toolboxes, chem, live, command, setRibbonLook, setPageLook, getPageLook: () => ({ ...pageLook }), addMolfile, keeper, cdxml: (name: string) => writeCdxml(doc, { name, textMeasure: measureText }), openText, picture: (dpi = 150) => { const p = recordPicture(doc, 0); if (!p) return null; const c = pictureCanvas(doc, p, dpi); return { url: c.canvas.toDataURL('image/png'), box: p.box, dpi: c.dpi }; }, stressTest, pasteChemistry, smiles: async (loose = false) => {
+  const ex = drawnOutMolfile(doc, doc.atoms.keys(), { species: allSpecies(doc, editor.measure()) });
+  return ex.repeatProblem ? null : chem.molToSmiles(ex.molblock, loose);
+}, placePicture, sample: sampleMolecule, ws, slideList, get presenter() { return shows?.presenter; }, Doc, keymap, names, get sheetMode() { return sheetMode; }, get siMode() { return siMode; }, sheetChem, get docMode() { return docMode; }, loadModes: () => Promise.all([loadSheetMode(), loadDocMode()]), docxBytes: async () => (await import('./io/docx-write')).writeDocx(docMode.file!.t, docFiles),
   // (the deck as File > Save writes it, every part of it: audit G2-23)
   pptxBytes: async () => { if (!deckNow()) throw new Error('no deck showing'); return (await ws.encode(ws.active, 'x.pptx')).data as Uint8Array; } };
 

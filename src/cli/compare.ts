@@ -170,8 +170,9 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
   const inFigure = { captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
   // (each structure's formula and SMILES first: the measuring below is done all at once)
   let facts: StructureInfo[] | null = null;
+  const factRows = new Map<number, number>();
   if (chemistry && doc.atoms.size) {
-    facts = await structures(doc).catch((e) => { notes.push(`the structures' formulas and SMILES could not be calculated (${(e as Error).message}); they are compared by their atoms, bonds and stereo only`); return null; });
+    facts = await structures(doc, factRows).catch((e) => { notes.push(`the structures' formulas and SMILES could not be calculated (${(e as Error).message}); they are compared by their atoms, bonds and stereo only`); return null; });
     const failed = facts?.filter((f) => f.error).length ?? 0;
     if (failed) notes.push(`${failed} structure${failed === 1 ? '\'s' : 's\''} formula and SMILES could not be calculated; ${failed === 1 ? 'it is' : 'they are'} compared by atoms, bonds and stereo only`);
   }
@@ -206,14 +207,15 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
     const inFigureAtoms = figureAtoms(doc);
     const atomOrder = new Map([...doc.atoms.keys()].map((id, i) => [id, i]));
     const flags = flagsByAtom(doc, doc.atoms.keys());
-    for (const [i, frag] of structureSets(doc).entries()) {
+    for (const frag of structureSets(doc)) {
       const ids = [...frag].filter((id) => !doc.atoms.get(id)!.multi && !inFigureAtoms.has(id));
       ids.sort((a, b) => atomOrder.get(a)! - atomOrder.get(b)!);
       if (!ids.length) continue;
       const atoms = ids.map((id) => doc.atoms.get(id)!);
       const boxes = atoms.flatMap((a) => { const b = m.atomBoxes(a); return b.length ? b : [{ x1: a.x, y1: a.y, x2: a.x, y2: a.y }]; });
       const bonds = new Set(ids.flatMap((id) => doc.adj.get(id) ?? []));
-      const fact = facts?.[i];
+      const row = factRows.get(ids[0]);
+      const fact = row === undefined ? undefined : facts?.[row];
       // stereo groups with their atoms, numbered from 1 in the file's atom order ("&1: 3, 6")
       const groups = new Map<string, number[]>();
       atoms.forEach((a, k) => { if (a.enhStereo) { const g = enhancedText(a.enhStereo); groups.set(g, [...(groups.get(g) ?? []), k + 1]); } });

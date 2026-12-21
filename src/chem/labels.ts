@@ -1989,6 +1989,10 @@ class LabelBuilder {
       && sub.g.atoms[0].z === 6 && sub.g.atoms[1].z === 8 && sub.g.atoms[0].hCount === undefined && !sub.g.atoms[0].charge;
     const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || whole());
     const chain = !it.hang && !onMetal && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
+    // Dicobalt octacarbonyl has an unbridged isomer with four terminal CO on each Co.
+    // Use that representation for the condensed formula. Keep the existing Co–Co bond.
+    const dicobalt = co && it.count === 8 && b === 1 && this.g.atoms.length === 2
+      && this.g.atoms.every((a) => a.z === 27 && !a.dummy) && this.g.bonds.length === 1;
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
     for (let r = 0; r < it.count; r++) {
       const off = this.g.atoms.length;
@@ -1998,7 +2002,7 @@ class LabelBuilder {
       for (const i of sub.heads) this.heads.add(i + off);
       // (each copy of a repeated group, (CH2)3, makes its tokens stand for no one atom)
       for (const [at, i] of sub.pos) this.mark(at, i < 0 ? -1 : i + off);
-      if (this.backbone >= 0) this.bond(this.backbone, off + join);
+      if (this.backbone >= 0) this.bond(dicobalt && r < 4 ? 0 : this.backbone, off + join);
       if (chain) this.backbone = off + end;
     }
     this.setCharge(this.backbone, it.charge);

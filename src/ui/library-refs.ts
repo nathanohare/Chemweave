@@ -271,7 +271,10 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   };
 
   const zotero = async () => {
-    const had = await host.zotero.read();
+    let had: ZoteroLink | null;
+    try { had = await host.zotero.read(); } catch {
+      ctx.flash('Couldn’t read the saved Zotero connection. Try again before changing it.', 6000); return;
+    }
     const got = await ask('Sync with Zotero', [
       { name: 'library', label: 'Library', value: had?.library.replace(/^users\//, '') ?? '', placeholder: 'your user ID, or groups/12345', help: 'Your user ID is on zotero.org/settings/keys ("Your userID for use in API calls").' },
       { name: 'key', label: 'API key', value: had?.key ?? '', type: 'password', help: 'Make one at zotero.org/settings/keys, with "Allow library access" (read-only is enough). It is kept on this computer only.' },

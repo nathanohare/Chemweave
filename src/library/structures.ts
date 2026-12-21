@@ -8,6 +8,8 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
+import { finiteStructure, repeatGroups } from '../chem/polymer';
+import { flagOwners as ownersOf } from '../chem/chiral-flag';
 import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
@@ -88,9 +90,10 @@ export function structuresIn(doc: Doc): { atoms: number[]; label?: string }[] {
  * as text (BF4−) grouped with it (Format > Group), as the Analysis panel counts them; a neutral one
  * is never merged. A structure taken into another's salt is not listed again on its own.
  */
-export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): (P & { ions: Caption[] })[] {
+export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): (P & SaltReading)[] {
+  const groups = repeatGroups(doc), owners = ownersOf(doc);
   const taken = new Set<number>();
-  const out: (P & { ions: Caption[] })[] = [];
+  const out: (P & SaltReading)[] = [];
   for (const p of parts) {
     if (p.atoms.some((a) => taken.has(a))) continue;
     const atoms = new Set(p.atoms);
@@ -114,9 +117,23 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
       if (q) whole = { ...p, label: (q as { label?: string }).label };
     }
     for (const a of atoms) taken.add(a);
-    out.push({ ...whole, atoms: [...atoms], ions });
+    const mine = groups.filter((g) => g.inner.some((id) => atoms.has(id)));
+    const molecule = finiteStructure(doc, atoms, mine);
+    // A polymer with an unspecified length has no whole-molecule key or molecular weight.
+    if (!molecule) continue;
+    const brackets = [...new Set(mine.flatMap((g) => [g.label.id, g.other.id]))];
+    out.push({ ...whole, atoms: [...atoms], ions, owners,
+      ...(brackets.length ? { brackets } : {}),
+      ...(molecule.doc !== doc ? { expanded: { doc: molecule.doc, ids: molecule.ids } } : {}) });
   }
   return out;
+}
+
+interface SaltReading {
+  ions: Caption[];
+  owners?: Map<number, Shape>;
+  brackets?: number[];
+  expanded?: { doc: Doc; ids: number[] };
 }
 
 /**
@@ -124,11 +141,13 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * formula and weight), or with `forFile` the one written for files and kept (molfileToKeep: labels
  * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
  */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[]): string {
+export function saltMolfile(doc: Doc, s: { atoms: number[] } & SaltReading, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[]): string {
   const species = placeSpecies(doc, s.ions);
+  const d = s.expanded?.doc ?? doc, ids = s.expanded?.ids ?? s.atoms;
+  const owners = flagOwners ?? s.owners;
   // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's
   // (engineMolfileOf): a racemate is the same library entry whichever way it was added)
-  return forFile ? molfileToKeep(doc, s.atoms, species, flagOwners, mols) : toMolfile(doc, s.atoms, '', { species, enhanced: true }).molblock;
+  return forFile ? molfileToKeep(d, ids, species, owners, mols) : toMolfile(d, ids, '', { species, enhanced: true, coordination: true, flagOwners: owners }).molblock;
 }
 
 /** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */

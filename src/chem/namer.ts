@@ -89,6 +89,11 @@ export interface NameTools {
 
 /** The systematic name of a structure (a molfile), only if OPSIN reads it back as the same structure. */
 export async function confirmedName(molblock: string, tools: NameTools): Promise<NameCheck> {
+  // The graph and canonical SMILES used for the round trip describe one configuration.
+  // They cannot verify a name for an enhanced stereo group.
+  if (/^M {2}V30 +MDLV30\/STER(?:AC|EL)\d+\b/m.test(molblock)) {
+    return { ok: false, message: 'The namer can’t yet describe this structure’s racemic or relative stereochemistry.' };
+  }
   const { graph, smiles } = await tools.graph(molblock);
   if (!graph || !smiles) return { ok: false, message: 'This structure can\'t be read (check valences).' };
   if (graph.atoms.some((a) => a.el === '*')) return { ok: false, message: 'Structures with R groups or other unknown atoms have no name.' };

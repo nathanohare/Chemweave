@@ -30,7 +30,7 @@ export interface RepeatGroup {
   other: Shape;
   /** The label as typed: n, x, 3… */
   text: string;
-  /** A number: the group is there that many times. Null for a letter (a polymer). */
+  /** A positive count, null for a polymer's letter, or zero for an invalid count. */
   count: number | null;
   /** The region between the two spines. */
   poly: Vec[];
@@ -42,10 +42,11 @@ export interface RepeatGroup {
   crossing: { bond: number; inner: number; spine: number }[];
 }
 
-/** A repeat count read from a label: "3" is 3, "n" or "x" is null. */
+/** Zero marks an invalid label. It must never be weighed as one unit or expanded. */
 export function repeatCount(text: string): number | null {
   const t = text.trim();
-  return /^\d+$/.test(t) && Number(t) > 0 ? Number(t) : null;
+  if (/^\p{L}$/u.test(t)) return null;
+  return /^\d+$/.test(t) ? Number(t) : 0;
 }
 
 const spineOf = (s: Shape): [Vec, Vec] => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
@@ -217,7 +218,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   const mine = groups.filter((g) => g.inner.some((id) => ids.has(id)));
   const todo: RepeatGroup[] = [];
   const left: RepeatGroup[] = mine.filter((g) => g.count === null);
-  const used = new Set<number>();
+  const used = new Map<number, RepeatGroup>();
   // (each atom's group drawn out so far, and the atoms a group holds once the groups inside it
   // are drawn out: its own and the copies made of theirs)
   const takenBy = new Map<number, RepeatGroup>();
@@ -229,21 +230,33 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   const innerSets = new Map<RepeatGroup, Set<number>>();
   const innerOf = (q: RepeatGroup) => { let s = innerSets.get(q); if (!s) innerSets.set(q, (s = new Set(q.inner))); return s; };
   const within = (p: RepeatGroup, q: RepeatGroup) => p !== q && p.inner.every((id) => innerOf(q).has(id));
+  const adjacent = (g: RepeatGroup, h: RepeatGroup, bond: number) => {
+    if (g.crossing.length !== 2 || h.crossing.length !== 2 || g.inner.some((id) => innerOf(h).has(id))) return false;
+    const end = (q: RepeatGroup) => q.crossing.find((c) => c.bond === bond)?.inner;
+    const outer = (c: RepeatGroup['crossing'][number]) => {
+      const b = doc.bonds.get(c.bond)!;
+      return b.a1 === c.inner ? b.a2 : b.a1;
+    };
+    // Sharing the two ends of one link is safe for chains, including a chain of three groups.
+    return end(g) !== end(h) && [g, h].every((q) => outer(q.crossing[0]) !== outer(q.crossing[1]))
+      && g.crossing.filter((c) => h.crossing.some((d) => d.bond === c.bond)).length === 1;
+  };
   for (const g of mine.filter((x) => x.count !== null).sort((p, q) => p.inner.length - q.inner.length)) {
     // (a count of 1 is the structure as drawn)
     if (g.count === 1) continue;
     const n = g.count!;
+    if (n < 1 || !Number.isSafeInteger(n)) { left.push(g); continue; }
     const nested = todo.filter((h) => within(h, g));
     const unit = g.inner.length + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (unitSize.get(h)! - h.inner.length), 0);
     const ok = (g.crossing.length === 1 || g.crossing.length === 2)
       && g.inner.every((id) => ids.has(id) && !doc.atoms.get(id)!.multi && (!takenBy.has(id) || within(takenBy.get(id)!, g)))
-      && g.crossing.every((c) => !used.has(c.bond) && ids.has(doc.bonds.get(c.bond)!.a1) && ids.has(doc.bonds.get(c.bond)!.a2))
+      && g.crossing.every((c) => (!used.has(c.bond) || adjacent(g, used.get(c.bond)!, c.bond)) && ids.has(doc.bonds.get(c.bond)!.a1) && ids.has(doc.bonds.get(c.bond)!.a2))
       && size + (n - 1) * unit <= REPEAT_ATOM_CAP;
     if (!ok) { left.push(g); continue; }
     size += (n - 1) * unit;
     unitSize.set(g, unit * n);
     g.inner.forEach((id) => takenBy.set(id, g));
-    g.crossing.forEach((c) => used.add(c.bond));
+    g.crossing.forEach((c) => used.set(c.bond, g));
     todo.push(g);
   }
   if (!todo.length) return null;
@@ -280,7 +293,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       // the units are laid out one period apart (the way between the brackets), so none sit on another
       const mid = (s: [Vec, Vec]) => ({ x: (s[0].x + s[1].x) / 2, y: (s[0].y + s[1].y) / 2 });
       const m0 = mid(g.spines[0]), m1 = mid(g.spines[1]);
-      const step = g.other === g.label ? { x: 0, y: 0 } : { x: m1.x - m0.x, y: m1.y - m0.y };
+      const step = { x: m1.x - m0.x, y: m1.y - m0.y };
       const chain = g.crossing.length === 2;
       // the end that joins the one before (on the first bracket's side) and the end that joins the next
       const [left0, right0] = chain ? (g.crossing[0].spine <= g.crossing[1].spine ? [g.crossing[0], g.crossing[1]] : [g.crossing[1], g.crossing[0]]) : [g.crossing[0], g.crossing[0]];
@@ -317,9 +330,19 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         for (let k = 1; k < unit.length; k++) for (const c of [left0, right0]) join(c, unit[k].get(c.inner)!, outer(c));
       } else if (chain) {
         // the outside bond at the far end moves to the last unit, and each unit joins the next
-        tmp.removeBond(right0.bond);
-        join(right0, unit[unit.length - 1].get(right0.inner)!, outer(right0));
-        moved.set(right0.bond, [unit[unit.length - 1].get(right0.inner)!, outer(right0)]);
+        // An adjacent group may already have moved the other end. Keep this bond's ID and direction.
+        const edge = tmp.bonds.get(right0.bond)!;
+        const fromFirst = edge.a1 === right0.inner;
+        const far = fromFirst ? edge.a2 : edge.a1;
+        const end = unit[unit.length - 1].get(right0.inner)!;
+        tmp.removeBond(edge.id);
+        const beyond = tmp.fragmentOf(far);
+        if (!beyond.has(right0.inner)) {
+          tmp.moveAtoms([...beyond], step.x * (unit.length - 1), step.y * (unit.length - 1));
+        }
+        const { a1, a2, order, display, ...rest } = edge;
+        tmp.addBond(fromFirst ? end : a1, fromFirst ? a2 : end, order, display, rest);
+        moved.set(edge.id, [end, far]);
         for (let k = 1; k < unit.length; k++) join(right0, unit[k - 1].get(right0.inner)!, unit[k].get(left0.inner)!);
       } else {
         for (let k = 1; k < unit.length; k++) join(g.crossing[0], unit[k].get(g.crossing[0].inner)!, outer(g.crossing[0]));
@@ -328,6 +351,21 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
     }
   });
   return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved };
+}
+
+export const REPEAT_PROBLEM = 'Chemweave can’t draw out this repeat group. Check that its label is a positive whole number and that one or two bonds cross the brackets.';
+
+/** A whole molecule for an operation that cannot use a polymer unit or arithmetic alone. */
+export function finiteStructure(doc: Doc, atomIds: Iterable<number>, groups: readonly RepeatGroup[] = repeatGroups(doc)) {
+  const ids = [...atomIds];
+  const selected = new Set(ids);
+  const mine = groups.filter((g) => g.count !== 1 && g.inner.some((id) => selected.has(id)));
+  if (!mine.length) {
+    return { doc, ids, copies: new Set<number>(), moved: new Map<number, [number, number]>() };
+  }
+  if (mine.some((g) => g.count === null || g.count === 0)) return null;
+  const x = expandNumbered(doc, ids, mine);
+  return x && !x.left.length ? x : null;
 }
 
 /** A repeat group's unit as the chemistry engine weighed it (cut out at its crossing bonds). */
@@ -390,6 +428,7 @@ export function leftUnitsProblem(groups: readonly RepeatGroup[], left: readonly 
   const counted = left.filter((g) => numbered(g) && mine(g));
   if (!counted.length) return null;
   const why = (s: string) => `This structure has a numbered repeat group ${s}, so its formula, mass and SMILES aren't given.`;
+  if (counted.some((g) => g.count === 0)) return why('without a positive whole number');
   const huge = counted.find((g) => !Number.isSafeInteger(g.count) || g.count! > REPEAT_COUNT_MAX);
   if (huge) { const t = huge.text.trim(); return why(`labeled ${t.length > 12 ? `${t.slice(0, 12)}…` : t}, more than ${REPEAT_COUNT_MAX.toLocaleString('en-US')} units, too many to count`); }
   const overlap = (g: RepeatGroup, h: RepeatGroup) => g.inner.some((id) => h.inner.includes(id));

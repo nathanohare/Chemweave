@@ -219,8 +219,9 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
     // (as Save As MOL writes it)
     case 'mol': {
-      if (!d.atoms.size) return null;
-      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) });
+      const species = allSpecies(d);
+      if (!d.atoms.size && !species.length) return null;
+      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species });
       mols?.push(ex);
       return ex.molblock;
     }
@@ -250,9 +251,10 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
 /** A line of a SMILES list for one drawing (null when it has no structure, or one SMILES can't show). */
 export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string | null> {
   const d = it.doc;
-  if (!d.atoms.size) return null;
-  const { molblock, unknownLabels } = smilesMolfile(d, d.atoms.keys(), allSpecies(d));
-  if (unknownLabels.length) return null;
+  const species = allSpecies(d);
+  if (!d.atoms.size && !species.length) return null;
+  const { molblock, unknownLabels, repeatProblem } = smilesMolfile(d, d.atoms.keys(), species);
+  if (repeatProblem || unknownLabels.length) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;
 }

@@ -95,7 +95,7 @@ function keep(byKey: Map<string, { map: number[]; result: Promise<PoseResult> }>
 }
 
 function poseFor(doc: Doc, ids: number[], host: PerspectiveHost): { ex: MolExport; result: Promise<PoseResult> } {
-  const ex = toMolfile(doc, ids);
+  const ex = toMolfile(doc, ids, '', { enhanced: true });
   let byKey = built.get(doc);
   if (!byKey) built.set(doc, (byKey = new Map()));
   const key = structureKey(doc, ids);
@@ -402,7 +402,7 @@ export async function prepareTurn(doc: Doc, structures: number[][], real: boolea
     }
   }
   const turn = new PerspectiveTurn(pieces);
-  if (host) turn.before = Promise.all(pieces.map((p) => host.smiles(toMolfile(doc, p.ids).molblock).catch(() => null)));
+  if (host) turn.before = Promise.all(pieces.map((p) => host.smiles(toMolfile(doc, p.ids, '', { enhanced: true }).molblock).catch(() => null)));
   return { turn, notes };
 }
 
@@ -412,7 +412,7 @@ export async function stillMeans(doc: Doc, turn: PerspectiveTurn, host: Perspect
   if (!before) return null;
   // (with the atoms the turn added to each structure: a crowded centre's hydrogen, drawn wedged
   // when no bond could carry its wedge, is what says the centre's configuration now)
-  const after = await Promise.all(turn.pieces.map((p) => host.smiles(toMolfile(doc, structuresOf(doc, p.ids).flat()).molblock).catch(() => null)));
+  const after = await Promise.all(turn.pieces.map((p) => host.smiles(toMolfile(doc, structuresOf(doc, p.ids).flat(), '', { enhanced: true }).molblock).catch(() => null)));
   const same = await Promise.all(before.map(async (s, i) => {
     const a = after[i];
     if (!s || !a || s === a) return true;

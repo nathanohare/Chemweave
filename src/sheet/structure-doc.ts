@@ -3,7 +3,7 @@
 
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
-import { toMolfile } from '../chem/molfile';
+import { drawnOutMolfile } from '../chem/molfile';
 
 /** A document holding a cell's drawing (new things drawn in it get ids of their own). */
 export function structureDoc(contents: Contents, style: DocStyle): Doc {
@@ -44,7 +44,8 @@ export function isBlankDrawing(c: Contents): boolean {
 export function structureMolfile(contents: Contents, style: DocStyle, opts: { attachKinds?: boolean } = {}): { molblock: string | null; problem?: string } {
   if (!contents.atoms.length) return { molblock: null, problem: 'There is no structure in this cell' };
   const d = structureDoc(contents, style);
-  const m = toMolfile(d, d.atoms.keys(), '', opts.attachKinds ? { attachKinds: true } : {});
+  const m = drawnOutMolfile(d, d.atoms.keys(), opts.attachKinds ? { attachKinds: true } : {});
+  if (m.repeatProblem) return { molblock: null, problem: m.repeatProblem };
   if (m.unknownLabels.length) return { molblock: null, problem: `Can't read the label${m.unknownLabels.length > 1 ? 's' : ''} ${m.unknownLabels.join(', ')}` };
   return { molblock: m.molblock };
 }

@@ -9,7 +9,9 @@ import { itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
 import { compoundLabels } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
-import { toMolfile } from './molfile';
+import { drawnOutMolfile } from './molfile';
+import { repeatGroups } from './polymer';
+import { flagOwners } from './chiral-flag';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -217,8 +219,16 @@ export type AnalyzeMols = (mols: { molblock: string; map: number[] }[]) => Promi
  */
 export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, analyze: AnalyzeMols, genericKeys = new Map<string, number>()): Promise<Map<number, string>> {
   const out = new Map<number, string>();
-  const list = [...frags].filter((f) => f.size);
-  const mols = list.map((f) => { const ex = toMolfile(doc, f, '', { genericKeys }); return { molblock: ex.molblock, map: ex.map }; });
+  const groups = repeatGroups(doc), owners = flagOwners(doc);
+  const list: Set<number>[] = [];
+  const mols: { molblock: string; map: number[] }[] = [];
+  for (const f of frags) {
+    if (!f.size) continue;
+    const ex = drawnOutMolfile(doc, f, { genericKeys, flagOwners: owners }, groups);
+    if (ex.repeatProblem) continue;
+    list.push(f);
+    mols.push({ molblock: ex.molblock, map: ex.map });
+  }
   if (!mols.length) return out;
   const res = await analyze(mols).catch(() => null);
   list.forEach((f, i) => {

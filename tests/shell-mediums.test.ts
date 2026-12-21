@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc, type Caption } from '../src/model';
-import { toMolfile } from '../src/chem/molfile';
+import { drawnOutMolfile } from '../src/chem/molfile';
+import { repeatGroups } from '../src/chem/polymer';
 import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached';
 import { captionReading } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
@@ -21,7 +22,7 @@ import { StepCache } from '../src/chem/step-cache';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
 import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
-import { addChiralFlag, flagOwners, isChiralFlag } from '../src/chem/chiral-flag';
+import { addChiralFlag, flagOwners, isChiralFlag, structureFlag } from '../src/chem/chiral-flag';
 import { genericNamesOf } from '../src/chem/markush';
 import { readSdRecords } from '../src/io/sheet-files';
 import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
@@ -71,7 +72,8 @@ describe('Structure to Name gives no name to a structure edited while it was nam
     const flashes: string[] = [];
     const structureToName = runnable<() => Promise<void>>(src, 'structureToName', {
       chosenStructures: () => [frag], WHY: { name: 'Select a structure.' }, flash: (m: string) => flashes.push(m),
-      chem: { ready: true, molToSmiles: async () => 'CCO' }, toMolfile, sameDrawing: () => ({ left: () => false }),
+      // Ethanol, PubChem CID 702.
+      chem: { ready: true, molToSmiles: async () => 'CCO' }, drawnOutMolfile, repeatGroups, flagOwners, structureFlag, sameDrawing: () => ({ left: () => false }),
       namer: { ready: true }, scheduleAnalysis: () => {}, drawnGraphSig, stereoSig, doc,
       // the oxygen made a nitrogen while the namer runs (the atom ids stay the same)
       nameOf: async () => {

@@ -672,6 +672,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     const copied: string[] = [];
     const stepSpecies = runnable<(got: unknown, maps?: boolean, enhanced?: boolean, v3000?: boolean) => Promise<unknown[]>>(mainBody('async function stepSpecies('), 'stepSpecies', {
       doc, speciesMolfiles, toMolfile: (...a: Parameters<typeof toMolfile>) => { if (a[3]?.v3000) v3000Builds++; return toMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, hasWildcard: () => false,
+      repeatGroups: (await import('../src/chem/polymer')).repeatGroups,
       stepMembers: () => groups.map((atoms, i) => ({ role: roleOf(i), atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: 'C4H10O', charge: 0, mw: 74.12, smiles: 'CCO' })) }) },
     });

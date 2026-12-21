@@ -11,6 +11,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
+import { repeatGroups, type RepeatGroup } from './polymer';
 import { makePin, pointShape, repinned, shapeAxis } from './pins';
 
 /** A variable part of a generic structure, and what it can be. */
@@ -201,7 +202,7 @@ function elementAtom(t: string): { z: number; isotope: number } | null {
  * or inside a chain becomes a drawn H, so the stereo and the structure stay. An empty choice
  * leaves the site as drawn.
  */
-export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
+export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick, groups: readonly RepeatGroup[] = repeatGroups(src)): Doc {
   const ids = new Set([...atomIds].filter((id) => src.atoms.has(id)));
   const tmp = new Doc();
   tmp.style = src.style;
@@ -438,6 +439,14 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     });
     // a variable attachment whose group was left out (R = H) has nothing to place
     for (const [id, a] of [...tmp.atoms]) if (a.multi && a.variable && !tmp.degree(id)) tmp.removeAtom(id);
+    // Recompute membership from the variant's atoms when comparing it with the other choices.
+    const brackets = new Set(groups.filter((g) => g.inner.some((id) => ids.has(id))).flatMap((g) => [g.label, g.other]));
+    for (const s of brackets) {
+      const { id: _id, ...shape } = structuredClone(s);
+      tmp.addShape(shape);
+    }
+    const flag = structureFlag(src, ids);
+    if (flag?.symbol && tmp.atoms.size) addChiralFlag(tmp, tmp.atoms.keys(), flag.symbol as ChiralFlag);
   });
   return tmp;
 }
@@ -486,6 +495,9 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
   const flag = structureFlag(doc, src);
   // what is stuck to the source, taken before the copies add their own
   const stuck = [...doc.shapes.values()].filter((s) => s !== flag && !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
+  for (const g of repeatGroups(doc)) if (g.inner.some((id) => src.has(id))) {
+    for (const s of [g.label, g.other]) if (!stuck.includes(s)) stuck.push(s);
+  }
   const maps = variants.map(() => new Map<number, number>());
   const made = variants.map((v, k) => copyVariant(doc, v, 0, 0, maps[k]));
   const m = measure();

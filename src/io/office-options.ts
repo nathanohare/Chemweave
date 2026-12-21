@@ -13,7 +13,7 @@ import { FIGURE_MARGIN } from '../document/figures';
 import { structureDoc } from '../sheet/structure-doc';
 import { writeCdxml } from './cdxml-write';
 import { cdxmlToCdx } from './cdx';
-import { toMolfile } from '../chem/molfile';
+import { drawnOutMolfile } from '../chem/molfile';
 import { allSpecies } from '../chem/species';
 import type { FontSource } from './font-embed';
 import type { PptxOptions } from './pptx-write';
@@ -106,7 +106,8 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'],
 
 /** A drawing's structures as SMILES (for a picture's alt text), or null when it has none or a label isn't read as chemistry. */
 export async function drawingSmilesWith(d: Doc, molToSmiles: (molblock: string) => Promise<string | null>): Promise<string | null> {
-  if (!d.atoms.size) return null;
-  const { molblock, unknownLabels } = toMolfile(d, d.atoms.keys(), '', { species: allSpecies(d) });
-  return unknownLabels.length ? null : molToSmiles(molblock);
+  const species = allSpecies(d);
+  if (!d.atoms.size && !species.length) return null;
+  const { molblock, unknownLabels, repeatProblem } = drawnOutMolfile(d, d.atoms.keys(), { species });
+  return repeatProblem || unknownLabels.length ? null : molToSmiles(molblock);
 }

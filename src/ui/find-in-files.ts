@@ -240,7 +240,8 @@ export class FindInFilesWindow {
       const listed = await this.host.listFolder(folder, SEARCHED_EXTENSIONS, this.sub.checked);
       this.host.lastFolder.set(folder);
       if (!listed.files.length) { this.status.textContent = 'No ChemDraw, Word, PowerPoint or Excel files are in that folder.'; return; }
-      const ix = await this.host.index.read().catch(() => emptyIndex());
+      const saved = await this.host.index.read().catch(() => null);
+      const ix = saved ?? emptyIndex();
       const t0 = Date.now();
       let lastPaint = 0;
       const r = await searchFiles(listed.files, smiles, mode, ix, {
@@ -254,7 +255,7 @@ export class FindInFilesWindow {
         },
         hit: (h) => { this.hits.push(h); },
       });
-      if (r.read) await this.host.index.write(ix).catch(() => {});
+      if (saved && r.read) await this.host.index.write(ix).catch(() => {});
       const files = new Set(r.hits.map((h) => h.path)).size;
       const secs = ((Date.now() - t0) / 1000).toFixed(1);
       const narrowed = r.query ? queryNotes(r.query).map((n) => ` ${n.charAt(0).toUpperCase()}${n.slice(1)}.`).join('') : '';

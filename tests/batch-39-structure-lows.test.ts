@@ -80,13 +80,15 @@ describe('Aromatic Rings: Circle or Kekulé counts every ring it changes and und
 });
 
 describe('Expand Label leaves no attach character behind and no error on a molfile it can\'t read', () => {
-  it('expands nothing, and throws nothing, for a V3000 molfile', () => {
+  it('leaves a truncated V3000 table alone and expands the complete table', () => {
+    // BIOVIA CTfile Formats (2020), V3000 atom and bond blocks and R-group attachment points.
     const doc = new Doc();
     let l = 0;
     doc.edit('d', () => { const na = doc.addAtom(0, 0, 11), a = doc.addAtom(20, 0, 6, { label: 'CH3' }); doc.addBond(na.id, a.id); l = a.id; });
     const v3 = '\n  RDKit          2D\n\n  0  0  0  0  0  0  0  0  0  0999 V3000\nM  V30 BEGIN CTAB\nM  V30 COUNTS 2 1 0 0 0\nM  V30 BEGIN ATOM\nM  V30 1 R# 0 0 0 0\nM  V30 2 C 1.5 0 0 0\nM  V30 END ATOM\nM  V30 BEGIN BOND\nM  V30 1 1 1 2\nM  V30 END BOND\nM  V30 END CTAB\nM  END\n';
     let out: unknown = 'not run';
-    doc.edit('Expand Label', () => { out = expand.expandWithMolblock(doc, l, v3); });
+    const truncated = v3.slice(0, v3.indexOf('M  V30 END BOND'));
+    doc.edit('Expand Label', () => { out = expand.expandWithMolblock(doc, l, truncated); });
     expect(out).toEqual([]);
     expect(doc.atoms.get(l)?.label).toBe('CH3');
     // (nor one with only the * read)
@@ -94,6 +96,11 @@ describe('Expand Label leaves no attach character behind and no error on a molfi
     doc.edit('Expand Label', () => { out = expand.expandWithMolblock(doc, l, star); });
     expect(out).toEqual([]);
     expect(doc.atoms.get(l)?.label).toBe('CH3');
+    doc.edit('Expand Label', () => { out = expand.expandWithMolblock(doc, l, v3); });
+    expect(out).toHaveLength(1);
+    expect(doc.atoms.size).toBe(2);
+    expect(doc.bonds.size).toBe(1);
+    expect([...doc.atoms.values()].some((a) => a.label === 'CH3')).toBe(false);
   });
 
   it('drops the label\'s own attach character from the bond it hung by', () => {

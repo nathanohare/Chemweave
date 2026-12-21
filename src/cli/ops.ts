@@ -819,13 +819,25 @@ const round = (x: number, places: number) => Number(x.toFixed(places));
  * Drawn counterions grouped (Format ▸ Group) with a charged structure counted with it as one salt, as
  * the Analysis panel counts them (groupedIonFragments): two Na⁺ grouped with one SO₄²⁻ are one sodium sulfate.
  */
-function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
+function mergeGroupedIons(doc: Doc, sets: Set<number>[], factRows?: Map<number, number>): Set<number>[] {
   const seen = new Set<number>();
   const out: Set<number>[] = [];
   for (const ids of sets) {
     if ([...ids].some((id) => seen.has(id))) continue;
     const f = new Set(ids);
-    for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
+    const parts = [ids];
+    for (const g of groupedIonFragments(doc, f)) {
+      if ([...g].some((id) => seen.has(id))) continue;
+      parts.push(g);
+      for (const x of g) f.add(x);
+    }
+    if (factRows) {
+      // The largest fragment identifies a salt. Prefer the cation when sizes tie.
+      const charge = (p: Set<number>) => [...p].reduce((q, id) => q + ionCharge(doc.atoms.get(id)!), 0);
+      const owner = parts.reduce((best, p) =>
+        p.size > best.size || (p.size === best.size && charge(p) > charge(best)) ? p : best);
+      for (const id of owner) factRows.set(id, out.length);
+    }
     for (const x of f) seen.add(x);
     out.push(f);
   }
@@ -836,13 +848,14 @@ function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
  * The structures of a drawing, as the app's Analysis panel would describe them: each connected
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
-export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
+export async function structures(d: Drawing | Doc, factRows?: Map<number, number>): Promise<StructureInfo[]> {
   const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
-  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, structureSets(doc));
+  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, structureSets(doc), factRows);
   const out: StructureInfo[] = [];
   const groups = repeatGroups(doc);
+  const owners = flagOwners(doc);
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
   const usedIons = new Set<number>();
   for (const ids of sets) {
@@ -867,7 +880,8 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
-    const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);
+    // The groups left here are handled by the unit arithmetic below.
+    const raw = smilesMolfile(x?.doc ?? doc, x?.ids ?? ids, species, [], owners);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const at = new Map(raw.map.map((id, k) => [id, k]));
@@ -875,6 +889,11 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
     const ex = x ? { ...raw, map: raw.map.map((id) => (x.copies.has(id) ? -1 : id)) } : raw;
     const base = { atoms: ids.size, unreadLabels: ex.unknownLabels };
+    if (groups.some((g) => g.count === null && g.inner.some((id) => ids.has(id)))) {
+      out.push({ ...base, smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null,
+        note: 'A polymer with an unspecified repeat count has no whole-molecule formula or mass.' });
+      continue;
+    }
     // a numbered group that can't be drawn out (too big, or not one way to repeat) is counted by
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given

@@ -49,7 +49,8 @@ import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '.
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
-import { stepMembers } from '../chem/species';
+import { allSpecies, stepMembers } from '../chem/species';
+import { repeatGroups } from '../chem/polymer';
 import { smilesMolfile } from '../chem/molfile';
 import { writeMolFile } from './chem-formats';
 
@@ -517,14 +518,15 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
   const items = schemeItems(part, m, { keepHidden: true });
   const steps = reactionSteps(part, items, { keepHidden: true });
   if (!steps.length) return null;
+  const groups = repeatGroups(part);
   const lines: string[] = [];
   for (const step of steps) {
     const parts: Record<'reactants' | 'agents' | 'products', string[]> = { reactants: [], agents: [], products: [] };
     let shared = true;
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
-      const ex = smilesMolfile(part, new Set(w.atoms), w.species);
-      if (ex.generic.length) return null;
+      const ex = smilesMolfile(part, new Set(w.atoms), w.species, groups);
+      if (ex.repeatProblem || ex.generic.length) return null;
       // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
       let sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
       // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
@@ -540,12 +542,14 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
 
 /** The structures' SMILES in a drawing, or null (no structures, generic labels, no engine yet); a reaction scheme's reaction SMILES. */
 async function structureSmiles(part: Doc): Promise<string | null> {
-  if (!smilesMaker || !part.atoms.size) return null;
+  if (!smilesMaker) return null;
   try {
     const rxn = await reactionSmilesOf(part).catch(() => null);
     if (rxn) return rxn;
-    const ex = smilesMolfile(part, part.atoms.keys());
-    return ex.generic.length ? null : (await smilesMaker(ex.molblock))?.trim() || null;
+    const species = allSpecies(part);
+    if (!part.atoms.size && !species.length) return null;
+    const ex = smilesMolfile(part, part.atoms.keys(), species);
+    return ex.repeatProblem || ex.generic.length ? null : (await smilesMaker(ex.molblock))?.trim() || null;
   } catch {
     return null;
   }
@@ -1123,7 +1127,7 @@ export type Pasted =
  * and dots), with an atom in it: "Yield", "picture.png" or a web address isn't one (review F553).
  */
 function smilesShaped(t: string): boolean {
-  const part = /Cl|Br|[BCNOPSFIbcnops*]|\[[^[\]]*\]|%\d\d|[\d\-=#$:/\\.~()@+]/y;
+  const part = /->|<-|Cl|Br|[BCNOPSFIbcnops*]|\[[^[\]]*\]|%\d\d|[\d\-=#$:/\\.~()@+]/y;
   let atom = false;
   part.lastIndex = 0;
   while (part.lastIndex < t.length) {

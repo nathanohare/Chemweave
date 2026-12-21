@@ -41,6 +41,7 @@ import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, 
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
+import { finiteStructure, REPEAT_PROBLEM } from '../chem/polymer';
 import { minOf, maxOf } from './min-max';
 import { atomCharge } from '../label-charge';
 
@@ -1938,9 +1939,12 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   const ids = [...doc.atoms.keys()];
   const plainMols: MolNoteSource[] = [];
   if (!ids.length) return molfileToKeep(doc, ids, [], undefined, notes ? plainMols : undefined);
+  const whole = finiteStructure(doc, ids);
+  if (!whole) throw new Error(REPEAT_PROBLEM);
+  const owners = flagOwners(doc);
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
   // ions taken balance what is written, not a count of our own that could differ from it)
-  const plain = molfileToKeep(doc, ids, [], undefined, notes ? plainMols : undefined);
+  const plain = molfileToKeep(whole.doc, whole.ids, [], owners, notes ? plainMols : undefined);
   const left = (readMolfile(plain, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
   if (!left) { if (notes) notes.push(...molNoteSentences(plainMols, { v3000: false })); return plain; }
   // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
@@ -1973,7 +1977,7 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   }
   if (ions.length) {
     const ionMols: MolNoteSource[] = [];
-    const out = molfileToKeep(doc, ids, ions, undefined, notes ? ionMols : undefined);
+    const out = molfileToKeep(whole.doc, whole.ids, ions, owners, notes ? ionMols : undefined);
     if (notes) notes.push(...molNoteSentences(ionMols, { v3000: false }));
     return out;
   }

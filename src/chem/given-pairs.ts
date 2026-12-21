@@ -18,13 +18,13 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
  * gets one (as files were written before PR #1146: every N of pyrazine, both P but not the N of a PNP).
  * `chelates: false`: in a file, a chelating ligand's other donor atoms get no coordination bond (as
  * files written before they did).
- * `ext`: the bond orders the label makes to the structure, all at its first atom (a C(O)Fe
- * acyl's carbon has one, so it is not carbon monoxide).
+ * `ext`: the bond orders the label makes to the structure, at `at` (the first atom by default). A C(O)Fe
+ * acyl's carbon has one, so it is not carbon monoxide.
  */
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
 const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; at?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
@@ -33,8 +33,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   const bonds = kekulize(g);
   const metal = (i: number) => isMetal(g.atoms[i].z);
   const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
-  // (the label's own bonds to the structure, on its first atom: off the metal)
-  const outward = (i: number) => (i === 0 ? Math.max(0, opts.ext ?? 0) : 0);
+  // Keep the text's atom order while identifying ligands, even when another atom joins the drawing.
+  const outward = (i: number) => (i === (opts.at ?? 0) ? Math.max(0, opts.ext ?? 0) : 0);
   const d: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
   let changed = false;
   const given = new Set<number>();

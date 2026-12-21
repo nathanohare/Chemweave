@@ -13,7 +13,7 @@ import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
 import { graphSmilesOf } from './group-smiles';
-import { groupFormula } from './label-tip';
+import { groupFormula } from './group-formula';
 import { givenPairs } from './given-pairs';
 import { ALKENE_LIGANDS, ligandBonding } from './ligand-bonding';
 import { atomLabelGraph, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
@@ -289,8 +289,8 @@ const LONE_PAIR_Z = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
  * drawn as its salt and free ligands, when nothing is left bonded or a ligand holds a metal of its
  * own written apart (dppf's iron, which would be left as a lone ion).
  */
-function drawnComplex(g: MiniGraph, body: string): MiniGraph | undefined {
-  const d = givenPairs(g, body, { files: true });
+function drawnComplex(g: MiniGraph, body: string, ext = 0, at = 0): MiniGraph | undefined {
+  const d = givenPairs(g, body, { files: true, ext, at });
   if (!d) return undefined;
   const metal = (i: number) => isMetal(d.atoms[i].z) && !d.atoms[i].dummy;
   // each ligand's atoms: joined without passing a metal
@@ -313,6 +313,11 @@ function drawnComplex(g: MiniGraph, body: string): MiniGraph | undefined {
   const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
   if (d.atoms.some((_, i) => metal(i) && !bonded.has(i)) && d.atoms.filter((_, i) => metal(i)).length > 1) return undefined;
   return d;
+}
+
+/** The same coordination bonds for a label, its preview and a structure drawn from text. */
+export function complexForDrawing(g: MiniGraph, body: string, ext = 0, at = 0): MiniGraph {
+  return drawnComplex(g, body, ext, at) ?? givenPairs(g, body, { ext, at }) ?? g;
 }
 
 /** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2). */
@@ -664,7 +669,7 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
 }
 
 /** The species' atoms placed around a point, for counting with the rest of a drawing. */
-export interface PlacedSpecies { graph: MiniGraph; x: number; y: number; /** The text read, as written (no charge). */ text?: string }
+export interface PlacedSpecies { graph: MiniGraph; drawn?: MiniGraph; x: number; y: number; /** The text read, as written (no charge). */ text?: string }
 
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
@@ -688,7 +693,7 @@ export function placeSpecies(doc: Doc, caps: Iterable<Caption>, m: Measure = pla
     const sp = reagents ? reagentSpecies(doc, c, m) : captionSpecies(doc, c, m);
     if (!sp) continue;
     const b = m.captionBox(c);
-    out.push({ graph: sp.graph, x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, text: sp.body });
+    out.push({ graph: sp.graph, ...(sp.drawn ? { drawn: sp.drawn } : {}), x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, text: sp.body });
   }
   return out;
 }

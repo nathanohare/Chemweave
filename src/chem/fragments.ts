@@ -5,6 +5,7 @@
 
 import type { Doc, TextRun } from '../model';
 import { toMolfile } from './molfile';
+import { repeatGroups } from './polymer';
 import type { Vec, Rect } from '../geom';
 
 /** Whether segments ab and cd cross (touching at an end doesn't count). */
@@ -117,5 +118,6 @@ export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<numb
   for (const id of frag) if (!doc.atoms.has(id)) return false;
   const now = doc.fragmentOf(root);
   if (now.size !== frag.size || [...now].some((id) => !frag.has(id))) return false;
-  return withoutPlaces(toMolfile(doc, frag).molblock) === withoutPlaces(molblock);
+  if (repeatGroups(doc).some((g) => g.count !== 1 && g.inner.some((id) => frag.has(id)))) return false;
+  return withoutPlaces(toMolfile(doc, frag, '', { enhanced: true }).molblock) === withoutPlaces(molblock);
 }

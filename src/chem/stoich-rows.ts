@@ -8,7 +8,8 @@
 // weights come from the chemistry engine (`analyze`), asked once for every row.
 
 import type { Doc } from '../model';
-import { toMolfile } from './molfile';
+import { drawnOutMolfile, toMolfile, type MolExport } from './molfile';
+import { repeatGroups } from './polymer';
 import { chemText, readSpecies, type StepMember } from './species';
 import { isCondition, reagentPieces, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
@@ -25,7 +26,9 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   // rows drawn with an R group or an element list stand for several compounds: the engine weighs
   // only their core, so they get no formula or weight (left for the person to type)
   // (the molfile's own wildcard atoms, an unlabeled * too, or a label the drawing reads as generic)
-  const read = (row: StoichRow, ex: { molblock: string; map: number[]; generic?: unknown[] }, atoms: Iterable<number> = []) => {
+  const groups = repeatGroups(doc);
+  const read = (row: StoichRow, ex: MolExport, atoms: Iterable<number> = []) => {
+    if (ex.repeatProblem) { rows.push({ ...row, name: row.name || 'Repeat group' }); return; }
     if (ex.generic?.length || genericNamesOf(doc, atoms).length) row.generic = true;
     at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row);
   };
@@ -57,10 +60,10 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     // to none, so a neutral molecule drawn that way is still a molecule of its own)
     const charged = frags.some((f) => f.reduce((q, a) => q + (doc.atoms.get(a)?.charge ?? 0), 0) !== 0);
     if (frags.length > 1 && !charged) {
-      for (const f of frags) read({ role: w.role, name: '' }, toMolfile(doc, new Set(f), ''), f);
+      for (const f of frags) read({ role: w.role, name: '' }, drawnOutMolfile(doc, f, {}, groups), f);
       continue;
     }
-    read({ role: w.role, name }, toMolfile(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species }), w.atoms);
+    read({ role: w.role, name }, drawnOutMolfile(doc, w.atoms, { species: w.species }, groups, name.replace(/\s+/g, ' ').slice(0, 80)), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
   const res = mols.length ? await analyze(mols).catch(() => null) : null;

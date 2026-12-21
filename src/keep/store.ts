@@ -44,6 +44,12 @@ export function getChecked(store: KeepStore, key: string): Promise<Uint8Array | 
   return store.getChecked ? store.getChecked(key) : store.get(key);
 }
 
+/** Read before replacing stored text. A failed read must not look like a missing file. */
+export async function getTextChecked(store: KeepStore, key: string): Promise<string | null> {
+  const b = await getChecked(store, key);
+  return b === null ? null : new TextDecoder().decode(b);
+}
+
 /** The desktop app's word for a kept copy that isn't there (keep.rs, keep_get). */
 const NOT_KEPT = 'not kept: ';
 
