@@ -2253,7 +2253,9 @@ export class Sheet {
       if (JSON.stringify(rs) !== JSON.stringify(this.rangeStyles)) this.setRangeStyles(rs);
     }
     if (this.tables.length) {
-      const ts = this.tables.map((t) => ({ ...t, range: moveRange(t.range)! })).filter((t) => t.range);
+      // (the Total Row deleted: the table has none from then on, rather than its last record being taken for it)
+      const totalsGone = (t: TableDef) => axis === 'row' && count < 0 && !!t.totals && t.range.r2 >= at && t.range.r2 < at - count;
+      const ts = this.tables.map((t) => ({ ...t, ...(totalsGone(t) ? { totals: false } : {}), range: moveRange(t.range)! })).filter((t) => t.range);
       if (JSON.stringify(ts) !== JSON.stringify(this.tables)) this.setTables(ts);
     }
     if (this.validations.length) {
@@ -2371,6 +2373,15 @@ export class Sheet {
     const first = across ? r.c1 : r.r1, last = across ? r.c2 : r.r2;
     const hidden = across ? this.hiddenCols : this.hiddenRows;
     if (last - first + 1 <= 4 * (this.cells.size + this.values.size + this.notes.size + hidden.size) + 1000) return null;
+    // frozen panes: rows or columns put in above the freeze line, or taken out, move the line with the cells beside it
+    {
+      const line = (n: number) => (count > 0 ? (at < n ? Math.min(n + count, edge - 1) : n) : n - Math.max(0, Math.min(n, at - count) - at));
+      const F = this.frozen, { rows, cols, top = 0, left = 0 } = F;
+      if (axis === 'row' ? rows && line(rows) !== rows : cols && line(cols) !== cols) {
+        if (axis === 'row') this.setFrozen(line(rows), cols, line(top), left);
+        else this.setFrozen(rows, line(cols), top, line(left));
+      }
+    }
     const held = new Set<number>();
     const add = (k: number) => { const row = rowOf(k), col = colOf(k); if (inRange(r, row, col)) held.add(across ? col : row); };
     for (const k of this.cells.keys()) add(k);
