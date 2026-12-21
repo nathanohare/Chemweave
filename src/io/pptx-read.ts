@@ -43,7 +43,7 @@ import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, opacityOf, themeColorHex } from './dml-color';
-import { readAdjustGd, readPictureFx } from './picture-xml';
+import { readAdjustGd, readPictureFx, withLayerFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
 import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { templateName } from '../deck/templates';
@@ -2534,27 +2534,27 @@ class Reader {
       const bytes = target ? this.r.bytes(target) : null;
       if (!bytes || bytesHash(bytes) !== t.print) t = {};
     }
+    // (`whole`: the settings when the original comes in; without it, only the live ones, as the
+    // layer's are worked into the picture already)
     let layer = got.layer;
-    let fx = got.fx;
+    let fx = got.fx, whole = got.layerFx ? withLayerFx(got) : null;
     if (!layer && typeof t.orig === 'string' && t.fx && typeof t.fx === 'object') {
       const bg = t.fx.bg && typeof t.fx.bg === 'object' ? t.fx.bg as BackgroundRemoval : undefined;
       const sharpen = typeof t.fx.sharpen === 'number' ? Math.max(-1, Math.min(1, t.fx.sharpen)) : undefined;
       if (bg || sharpen) {
         layer = t.orig;
-        fx = { ...fx, ...(bg ? { bg: { ...(Array.isArray(bg.keep) ? { keep: bg.keep } : {}), ...(Array.isArray(bg.drop) ? { drop: bg.drop } : {}) } } : {}), ...(sharpen ? { sharpen } : {}) };
+        whole = { ...fx, ...(bg ? { bg: { ...(Array.isArray(bg.keep) ? { keep: bg.keep } : {}), ...(Array.isArray(bg.drop) ? { drop: bg.drop } : {}) } } : {}), ...(sharpen ? { sharpen } : {}) };
       }
     }
     // settings that were not worked into the picture (it is the original itself)
-    let asIs = false;
     if (!layer && t.orig === undefined && t.fx && typeof t.fx === 'object') {
       const bg = t.fx.bg && typeof t.fx.bg === 'object' ? t.fx.bg as BackgroundRemoval : undefined;
       const sharpen = typeof t.fx.sharpen === 'number' ? Math.max(-1, Math.min(1, t.fx.sharpen)) : undefined;
       if (bg || sharpen) {
-        asIs = true;
         fx = { ...fx, ...(bg ? { bg: { ...(Array.isArray(bg.keep) ? { keep: bg.keep } : {}), ...(Array.isArray(bg.drop) ? { drop: bg.drop } : {}) } } : {}), ...(sharpen ? { sharpen } : {}) };
       }
     }
-    if (!fx) return undefined;
+    if (!fx && !whole) return undefined;
     // the original: in our tag (files saved since), or a picture beside it (older files; PowerPoint
     // drops it when it saves, and gives its id to some other part)
     let bytes: Uint8Array | null = null, mime: string | undefined;
@@ -2567,15 +2567,13 @@ class Reader {
       bytes = target ? this.r.bytes(target) : null;
       mime = target && bytes ? this.mediaMime(target, bytes) : undefined;
     }
-    if (bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
+    if (whole && bytes && mime && SHOWABLE.has(mime) && !img.mime.includes('svg')) {
+      fx = whole;
       img.src = dataUrl(bytes, mime);
       img.px = imageSize(bytes, mime) ?? img.px;
       img.mime = mime;
-    } else if (!asIs) {
-      delete fx.sharpen;
-      delete fx.bg;
     }
-    if (fx.bg && typeof t.tol === 'number' && t.tol > 0 && t.tol <= 1) fx.bg.tol = t.tol;
+    if (fx?.bg && typeof t.tol === 'number' && t.tol > 0 && t.tol <= 1) fx.bg.tol = t.tol;
     return tidyFx(fx);
   }
 

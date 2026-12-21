@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+//
+// PowerPoint files, medium findings of coordinators issue 1496: what a deck made in PowerPoint has
+// that came in changed or was dropped without a word (picture corrections worked in already,
+// background pictures' recolor, table cells' no fill, theme colors, black and not-bold text, tables
+// with no lines, placeholders' fills, outline widths from the theme, a box round an equation, small
+// blank lines, and the room for a structure in a table cell).
+// Every file here is built in the test (ECMA-376 Part 1, the sections named at each test).
+
+import { describe, it, expect } from 'vitest';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { Doc, type Shape, type TableData } from '../src/model';
+import { defaultMaster } from '../src/deck/deck';
+import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx, type PptxRead } from '../src/io/pptx-read';
+import { readDocx } from '../src/io/docx';
+import { Package, NS, REL } from '../src/io/ooxml';
+import { layoutTable } from '../src/table';
+import { layoutText } from '../src/text/layout';
+import { arialWidth } from '../src/text-metrics';
+import { styledRuns, slideCellLook } from '../src/deck/table-styles';
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+const opts: PptxOptions = {
+  async picture(d) { const b = d.bounds(); return b ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box: b } : null; },
+  async svgToPng() { return PNG; },
+};
+const measure = (t: string, s: number, _f: string, st: string) => arialWidth(t, s, /bold/.test(st));
+const X = `xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"`;
+const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const E = 12700;
+const GRP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
+const xf = (x: number, y: number, w: number, h: number) => `<a:xfrm><a:off x="${x * E}" y="${y * E}"/><a:ext cx="${w * E}" cy="${h * E}"/></a:xfrm>`;
+const ct = (t: string) => `application/vnd.openxmlformats-officedocument.${t}+xml`;
+const S = 'ppt/slides/slide1.xml';
+const rect = '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+const solid = (hex: string) => `<a:solidFill><a:srgbClr val="${hex}"/></a:solidFill>`;
+
+interface More {
+  parts?: { path: string; bytes: Uint8Array; type?: string }[];
+  /** The theme's six accents, its fmtScheme's contents, and its text color (dk1). */
+  accents?: string[]; fmt?: string; dk1?: string;
+  /** The slide's background, and shapes on the layout. */
+  bg?: string; layout?: string;
+}
+
+/** A one-slide deck as PowerPoint saves one, with `body` in the slide's shape tree; the ids of `parts` (pictures) are handed to it and to `bg`. */
+function deck(body: (rids: string[]) => string, more: More = {}): Uint8Array {
+  const pkg = new Package();
+  pkg.defaultType('png', 'image/png');
+  pkg.relate('', REL.officeDocument, 'ppt/presentation.xml');
+  const P = 'ppt/presentation.xml';
+  const mRel = pkg.relate(P, REL.slideMaster, 'slideMasters/slideMaster1.xml');
+  const sRel = pkg.relate(P, REL.slide, 'slides/slide1.xml');
+  pkg.add(P, `${H}<p:presentation ${X}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="${mRel}"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="${sRel}"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`, ct('presentationml.presentation.main'));
+  const M = 'ppt/slideMasters/slideMaster1.xml';
+  pkg.relate(M, REL.theme, '../theme/theme1.xml');
+  const accents = (more.accents ?? ['4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47']).map((c, i) => `<a:accent${i + 1}><a:srgbClr val="${c}"/></a:accent${i + 1}>`).join('');
+  pkg.add('ppt/theme/theme1.xml', `${H}<a:theme xmlns:a="${NS.a}" name="Office Theme"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:srgbClr val="${more.dk1 ?? '000000'}"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>${accents}</a:clrScheme><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Arial"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/></a:minorFont></a:fontScheme><a:fmtScheme name="Office">${more.fmt ?? ''}</a:fmtScheme></a:themeElements></a:theme>`, ct('theme'));
+  const lRel = pkg.relate(M, REL.slideLayout, '../slideLayouts/slideLayout1.xml');
+  const other = '<a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:lvl1pPr>';
+  pkg.add(M, `${H}<p:sldMaster ${X}><p:cSld><p:spTree>${GRP}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
+    `<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="${lRel}"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle>${other}</p:otherStyle></p:txStyles></p:sldMaster>`, ct('presentationml.slideMaster'));
+  const L = 'ppt/slideLayouts/slideLayout1.xml';
+  pkg.relate(L, REL.slideMaster, '../slideMasters/slideMaster1.xml');
+  pkg.add(L, `${H}<p:sldLayout ${X} type="${more.layout ? 'titleOnly' : 'blank'}" preserve="1"><p:cSld name="Layout"><p:spTree>${GRP}${more.layout ?? ''}</p:spTree></p:cSld></p:sldLayout>`, ct('presentationml.slideLayout'));
+  pkg.relate(S, REL.slideLayout, '../slideLayouts/slideLayout1.xml');
+  const rids = (more.parts ?? []).map((p) => { pkg.add(p.path, p.bytes, p.type); return pkg.relate(S, REL.image, '../' + p.path.slice('ppt/'.length)); });
+  const bg = (more.bg ?? '').replace('RID', rids[0] ?? '');
+  pkg.add(S, `${H}<p:sld ${X}><p:cSld>${bg}<p:spTree>${GRP}${body(rids)}</p:spTree></p:cSld></p:sld>`, ct('presentationml.slide'));
+  return pkg.build();
+}
+
+/** The deck as read, saved again. */
+async function saveAgain(got: PptxRead): Promise<Uint8Array> {
+  const d = new Doc();
+  d.style = { ...got.master.drawing };
+  d.restoreContents(got.slides[0].contents);
+  const s = got.slides[0];
+  return writePptx({ size: got.size, master: got.master, slides: [{ id: 1, layout: s.layout, doc: d, notes: '', ...(s.background ? { background: s.background } : {}) }] } as DeckData, opts);
+}
+const slideOf = (bytes: Uint8Array) => strFromU8(unzipSync(bytes)[S]);
+const withSlide = (bytes: Uint8Array, change: (xml: string) => string): Uint8Array => {
+  const files = unzipSync(bytes);
+  const was = strFromU8(files[S]), now = change(was);
+  expect(now).not.toBe(was);
+  return zipSync(Object.fromEntries(Object.entries({ ...files, [S]: strToU8(now) }).map(([k, v]) => [k, new Uint8Array(v)])));
+};
+const shapes = (got: PptxRead) => got.slides[0].contents.shapes;
+const PNG_PART = { path: 'ppt/media/image1.png', bytes: PNG };
+
+/** A PowerPoint table (21.1.3.13 tbl): each cell its text's XML and what its tcPr holds. */
+const tableXml = (style: string | null, flags: string, rows: { t: string; pr?: string }[][]) => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Table 3"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
+  `<p:xfrm><a:off x="${50 * E}" y="${50 * E}"/><a:ext cx="${200 * E}" cy="${90 * E}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr${flags}>${style ? `<a:tableStyleId>${style}</a:tableStyleId>` : ''}</a:tblPr>` +
+  `<a:tblGrid>${rows[0].map(() => `<a:gridCol w="${100 * E}"/>`).join('')}</a:tblGrid>${rows.map((row) => `<a:tr h="${30 * E}">${row.map((c) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>${c.t}</a:p></a:txBody><a:tcPr>${c.pr ?? ''}</a:tcPr></a:tc>`).join('')}</a:tr>`).join('')}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+const r = (text: string, attrs = '', inner = '') => `<a:r><a:rPr lang="en-US"${attrs}>${inner}</a:rPr><a:t>${text}</a:t></a:r>`;
+const plainRows = (head: { t: string; pr?: string } = { t: r('A') }) => [[head, { t: r('B') }], [{ t: r('1') }, { t: r('2') }], [{ t: r('3') }, { t: r('4') }]];
+const MEDIUM2_1 = '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}';
+const tableOf = (got: PptxRead): TableData => shapes(got).find((s) => s.kind === 'table')!.table!;
+/** A cell's text as shown: its runs with its style's look. */
+const shown = (t: TableData, row: number, col: number) => styledRuns(t.rows[row][col].runs, slideCellLook(t, row, col));
+const fillShown = (t: TableData, row: number, col: number) => (t.rows[row][col].noFill ? undefined : t.rows[row][col].fill ?? slideCellLook(t, row, col)?.fill);
+/** A table saved from here on a slide. */
+async function saveTable(t: TableData): Promise<Uint8Array> {
+  const doc = new Doc();
+  doc.style = { ...defaultMaster().drawing } as Doc['style'];
+  const lay = layoutTable(t, doc.style.captionSize, measure);
+  doc.edit('table', () => { doc.addShape({ kind: 'table', x1: 100, y1: 120, x2: 100 + lay.width, y2: 120 + lay.height, table: t }); });
+  return writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] }, opts);
+}
+
+describe('PowerPoint picture corrections that are worked into the picture already', () => {
+  // [MS-ODRAWXML] 2.3.1.x: a14:imgLayer names the original, and lists the effects worked into the picture the blip shows
+  const picture = (rid: string, layer: string, live = '') => `<p:pic><p:nvPicPr><p:cNvPr id="4" name="Picture 3"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}">${live}<a:extLst><a:ext uri="{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}">` +
+    `<a14:imgProps xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><a14:imgLayer r:embed="${layer}"><a14:imgEffect><a14:brightnessContrast bright="40000" contrast="-20000"/></a14:imgEffect></a14:imgLayer></a14:imgProps></a:ext></a:extLst></a:blip><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xf(100, 100, 80, 60)}${rect}</p:spPr></p:pic>`;
+  const WDP = { path: 'ppt/media/hdphoto1.wdp', bytes: new Uint8Array([0x49, 0x49, 0xbc, 1, 0, 0, 0, 0]), type: 'image/vnd.ms-photo' };
+  const PNG2 = { path: 'ppt/media/image2.png', bytes: new Uint8Array([...PNG, 1, 2, 3]) };
+
+  it('are not applied again when the original is an HD Photo, which isn\'t shown here', async () => {
+    const got = readPptx(deck(([a, b]) => picture(a, b), { parts: [PNG_PART, WDP] }));
+    expect(shapes(got)[0].kind).toBe('picture');
+    expect(shapes(got)[0].fx).toBeUndefined();
+    expect(slideOf(await saveAgain(got))).not.toContain('<a:lum');
+  });
+
+  it('leave the live ones on the picture', () => {
+    const got = readPptx(deck(([a, b]) => picture(a, b, '<a:lum bright="10000"/>'), { parts: [PNG_PART, WDP] }));
+    expect(shapes(got)[0].fx).toEqual({ bright: 0.1 });
+  });
+
+  it('are settings again when the original comes in', () => {
+    const got = readPptx(deck(([a, b]) => picture(a, b), { parts: [PNG_PART, PNG2] }));
+    expect(shapes(got)[0].fx).toEqual({ bright: 0.4, contrast: -0.2 });
+    expect(shapes(got)[0].src!.length).toBeGreaterThan(readPptx(deck(([a]) => picture(a, 'none'), { parts: [PNG_PART] })).slides[0].contents.shapes[0].src!.length);
+  });
+
+  it('stay worked in when the picture has live ones too, which the original would need both of', () => {
+    const got = readPptx(deck(([a, b]) => picture(a, b, '<a:lum bright="10000"/>'), { parts: [PNG_PART, PNG2] }));
+    expect(shapes(got)[0].fx).toEqual({ bright: 0.1 });
+    const plain = readPptx(deck(([a]) => picture(a, 'none'), { parts: [PNG_PART] }));
+    expect(shapes(got)[0].src).toBe(shapes(plain)[0].src);
+  });
+
+  it('are not applied again in a Word document either, and the picture stays', async () => {
+    const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PKG = 'http://schemas.openxmlformats.org/package/2006';
+    const word = (layer: string, live = '') => zipSync(Object.fromEntries(Object.entries({
+      '[Content_Types].xml': strToU8(`${H}<Types xmlns="${PKG}/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="wdp" ContentType="image/vnd.ms-photo"/></Types>`),
+      '_rels/.rels': strToU8(`${H}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`),
+      'word/_rels/document.xml.rels': strToU8(`${H}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rA" Type="${R}/image" Target="media/a.png"/><Relationship Id="rB" Type="http://schemas.microsoft.com/office/2007/relationships/hdphoto" Target="media/${layer}"/></Relationships>`),
+      'word/media/a.png': PNG, 'word/media/b.png': PNG2.bytes, 'word/media/b.wdp': WDP.bytes,
+      'word/document.xml': strToU8(`${H}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ${X} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="${80 * E}" cy="${60 * E}"/><wp:docPr id="1" name="Photo"/>` +
+        `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${picture('rA', 'rB', live).replace(/<(\/?)p:/g, '<$1pic:')}</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>`),
+    }).map(([k, v]) => [k, new Uint8Array(v)])));
+    const read = async (layer: string, live?: string) => { const { doc } = await readDocx(word(layer, live)); return Object.values(doc.objects).find((o) => o.kind === 'picture'); };
+    const hd = await read('b.wdp');
+    expect(hd).toBeDefined();
+    expect(hd).not.toHaveProperty('fx');
+    expect(await read('b.wdp', '<a:lum bright="10000"/>')).toMatchObject({ fx: { bright: 0.1 } });
+    expect(await read('b.png')).toMatchObject({ fx: { bright: 0.4, contrast: -0.2 } });
+  });
+});
