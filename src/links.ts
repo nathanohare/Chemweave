@@ -43,9 +43,35 @@ export function doiOf(link: string): string | null {
 }
 
 /**
+ * File name endings that are never the end of a web address, so handout.pdf typed on its own is a
+ * file. An ending that is also a domain (a top-level domain in IANA's Root Zone Database) is
+ * ambiguous:
+ * - a country's (.md, .pl, .py, .rs, .sh, .ai, .ps) and .xyz are left out, as whole web sites are
+ *   typed bare under them; such a file can be given with ./ before it, or with its folder;
+ * - .zip and .mov are in: far more files are named so than web sites, and one of those can be
+ *   given with https:// before it.
+ */
+const FILE_ENDINGS = new Set((
+  'pdf doc docx docm dotx dotm rtf odt ott pages txt csv tsv xls xlsx xlsm xlsb xltx xltm ods numbers '
+  + 'ppt pptx pptm pps ppsx ppsm potx potm odp key htm html xhtml mht mhtml xml json yaml yml log tex bib ris enl epub '
+  + 'png jpg jpeg gif bmp tif tiff webp svg emf wmf eps heic ico mp4 m4v mov avi wmv webm mkv mpg mpeg mp3 m4a wav wma flac ogg aac '
+  + 'zip 7z rar gz tar tgz bz2 exe msi bat cmd lnk '
+  + 'cdx cdxml cds mol sdf rxn rdf mrv ket cml smi cif pdb jdx dx jcamp mnova fid mzml hkl chemsi ipynb').split(' '));
+
+/** Is this a plain file name (handout.pdf), not a web site's? One with a folder or site before it is not looked at. */
+const plainFileName = (s: string): boolean => {
+  const dot = s.lastIndexOf('.');
+  return dot > 0 && !s.includes('/') && FILE_ENDINGS.has(s.slice(dot + 1).toLowerCase());
+};
+
+/** A web address typed without https:// or www.: example.org, example.org/page. */
+const BARE_SITE = /^[\w-]+(\.[\w-]+)+(\/\S*)?$/;
+
+/**
  * Where a link goes, from what was typed in the link window or found in the text: a DOI in any
  * of its usual forms becomes its https://doi.org/ address, www.… gets https://, an e-mail
- * address gets mailto:, and a Windows or Unix path stays a path. Null for nothing usable.
+ * address gets mailto:, and a Windows or Unix path, or a file's name (handout.pdf), stays a path.
+ * Picked as a web page (`kind`), it is one whatever its ending. Null for nothing usable.
  */
 export function normalizeLink(typed: string, kind?: LinkKind): string | null {
   let s = typed.trim();
@@ -76,8 +102,16 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
   if (/^[a-z][\w+.-]*:\/\//i.test(s) || /^mailto:/i.test(s)) return s;
   // a path: C:\…, \\server\…, /…, ~/…, ./… or ../…
   if (/^([a-z]:[\\/]|\\\\|\/|~\/|\.\.?[\\/])/i.test(s)) return s;
-  if (kind === 'web' || /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(s)) return `https://${s}`;
+  if (kind === 'web' || (BARE_SITE.test(s) && !plainFileName(s))) return `https://${s}`;
   return s;
+}
+
+/**
+ * Where a link goes, from a box for a web page or a file (Action Settings) that showed `was`: left
+ * as it is when the box wasn't changed (a file's link read from PowerPoint), else what was typed.
+ */
+export function retypedLink(typed: string, was: string): string | null {
+  return was && typed.trim() === was.trim() ? was : normalizeLink(typed);
 }
 
 /** A link as people read it: the DOI, the address without mailto:, the file's path. */
@@ -365,7 +399,10 @@ export function linkOfFormula(input: string | undefined, calculate?: (address: N
     if (tree.t !== 'fn' || tree.name !== 'HYPERLINK' || !tree.args.length || tree.args.length > 2) return null;
     const address = tree.args[0];
     const value = address.t === 'str' ? address.v : calculate?.(address);
-    return typeof value === 'string' ? normalizeLink(value) : null;
+    if (typeof value !== 'string') return null;
+    // (as Excel follows it: with no https:// or www., Budget.xlsx or example.org is a file beside the workbook)
+    const s = value.trim();
+    return BARE_SITE.test(s) && !/^www\./i.test(s) && !doiOf(s) ? s : normalizeLink(value);
   } catch {
     return null;
   }
