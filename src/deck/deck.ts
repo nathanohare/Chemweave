@@ -1046,11 +1046,25 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
       ...(k !== 1 && s.radius !== undefined ? { radius: s.radius * k } : {}),
       ...(k !== 1 && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(k !== 1 && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
-      ...(k !== 1 && s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
-      // (an energy diagram's plot and drawn structures, kept to be drawn and found again on the diagram: at the size they now are)
-      ...(k !== 1 && s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
+      ...(k !== 1 ? scaleShapeData(s, k) : {}),
     });
   }
+}
+
+/**
+ * What a shape keeps of its drawing in points, scaled by k with its box, on a slide of a new size and by Scale alike:
+ * a table's columns, rows and drawn structures; the plot, margins and drawn structures of an energy diagram, a plate
+ * or MO diagram and a torsion chart, kept to be found again on the drawing; a diagram's box.
+ */
+export function scaleShapeData(s: Shape, k: number): Partial<Shape> {
+  const mg = s.plate?.margins;
+  return {
+    ...(s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+    ...(s.energy ? { energy: scaleEnergy(s.energy, k) } : {}),
+    ...(s.plate ? { plate: { ...s.plate, w: s.plate.w * k, h: s.plate.h * k, ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}) } } : {}),
+    ...(s.torsion ? { torsion: { ...s.torsion, w: s.torsion.w * k, h: s.torsion.h * k, ...(s.torsion.shifts ? { shifts: Object.fromEntries(Object.entries(s.torsion.shifts).map(([key, v]) => [key, v * k])) } : {}) } } : {}),
+    ...(s.diagram ? { diagram: { ...s.diagram, w: s.diagram.w * k, h: s.diagram.h * k, ...(s.diagram.figs ? { figs: Object.fromEntries(Object.entries(s.diagram.figs).map(([line, f]) => [line, { w: f.w * k, h: f.h * k }])) } : {}) } } : {}),
+  };
 }
 
 /**

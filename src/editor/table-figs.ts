@@ -6,7 +6,7 @@
 
 import type { Doc, Entity, Shape, TableData } from '../model';
 import type { Rect, Vec } from '../geom';
-import { cellMovedTo, forgetShifts, partAt, spanOf, type TableLayout } from '../table';
+import { cellMovedTo, forgetShifts, partAt, rowSpanOf, spanOf, type TableLayout } from '../table';
 import { selectionBox, type Measure, type Selection } from './arrange';
 import { followPins, hasPins } from '../chem/pins';
 import { refitRingFills } from '../chem/ring-fill';
@@ -42,11 +42,25 @@ function inCells(doc: Doc, t: TableData, lay: TableLayout, at: Vec, frags: Set<n
 
 /** The structures sitting in a table's cells now (to move with it). */
 export function tableContents(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): number[] {
-  if (s.kind !== 'table' || !s.table) return [];
-  const lay = layoutOf(s.table);
-  const out: number[] = [];
-  for (const f of inCells(doc, s.table, lay, { x: s.x1, y: s.y1 }, doc.fragments(), () => true).values()) out.push(...f);
-  return out;
+  return [...tableCells(doc, s, layoutOf).values()].flatMap((f) => [...f]);
+}
+
+/** The structures in each of a table's cells now, as `r,c` → atoms. */
+export function tableCells(doc: Doc, s: Shape, layoutOf: (t: TableData) => TableLayout): Map<string, Set<number>> {
+  return s.kind === 'table' && s.table ? inCells(doc, s.table, layoutOf(s.table), { x: s.x1, y: s.y1 }, doc.fragments(), () => true) : new Map();
+}
+
+/** Put structures (`cells`, as tableCells gave them) in the middle of their cells of the table as it is now, resized since. Call inside the edit. */
+export function putInCells(doc: Doc, s: Shape, cells: ReadonlyMap<string, Set<number>>, layoutOf: (t: TableData) => TableLayout): void {
+  const t = s.table;
+  if (!t) return;
+  const lay = layoutOf(t);
+  for (const [k, f] of cells) {
+    const [r, c] = k.split(',').map(Number);
+    const now = atomsMiddle(doc, f);
+    const x = s.x1 + (lay.xs[c] + lay.xs[c + spanOf(t, r, c)]) / 2, y = s.y1 + (lay.ys[r] + lay.ys[r + rowSpanOf(t, r, c)]) / 2;
+    doc.moveAtoms([...f], x - now.x, y - now.y);
+  }
 }
 
 /**

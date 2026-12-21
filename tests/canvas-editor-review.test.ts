@@ -8,6 +8,11 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { Doc, type Attachment } from '../src/model';
 import { Renderer } from '../src/render/renderer';
 import { Editor } from '../src/editor/editor';
+import { emptyTable } from '../src/table';
+import { tableCells } from '../src/editor/table-figs';
+import { shapeBox } from '../src/objects';
+import { ENERGY_DEFAULTS, energyPlotGeometry, plotFromBox, putEnergy } from '../src/design/energy';
+import { newDSplitPlate, plateFromBox, putPlate } from '../src/design/plates';
 
 /** An editor on a page with no canvas (a context that does nothing, text five points a character). */
 function editor(): { doc: Doc; ed: any } {
@@ -180,5 +185,99 @@ describe('a ring dragged from an atom', () => {
     const { doc, at } = drag({ to: { x: 0, y: 40 } });
     expect(doc.degree(at)).toBe(4);
     expect([...doc.bonds.values()].filter((b) => b.display === 'wedge').length).toBe(1);
+  });
+});
+
+describe('Scale takes what is kept in a table or diagram with it', () => {
+  /** A canvas table with a structure in each of three cells of different rows and columns. */
+  function table(): { doc: Doc; ed: any; tid: number; mols: Map<string, number[]>; layoutOf: (t: any) => any; where: () => Record<string, number[]> } {
+    const { doc, ed } = editor();
+    const layoutOf = (t: any) => ed.r.tableLayout(t);
+    const t = emptyTable(5, 3, 10);
+    const lay = layoutOf(t);
+    let tid = 0;
+    doc.edit('Table', () => { tid = doc.addShape({ kind: 'table', x1: 50, y1: 50, x2: 50 + lay.width, y2: 50 + lay.height, table: t }).id; });
+    const mols = new Map<string, number[]>();
+    for (const k of ['1,0', '3,1', '4,2']) {
+      const [r, c] = k.split(',').map(Number);
+      doc.edit('Put', () => {
+        const at = doc.shapes.get(tid)!, now = layoutOf(at.table);
+        mols.set(k, chain(doc, 2, at.x1 + (now.xs[c] + now.xs[c + 1]) / 2 - doc.style.bondLength / 2, at.y1 + (now.ys[r] + now.ys[r + 1]) / 2));
+      });
+    }
+    const where = () => Object.fromEntries([...tableCells(doc, doc.shapes.get(tid)!, layoutOf)].map(([k, f]) => [k, [...f].sort((a, b) => a - b)]));
+    return { doc, ed, tid, mols, layoutOf, where };
+  }
+
+  for (const f of [2, 0.5]) it(`keeps structures in their own cells of a table scaled to ${f * 100}%`, () => {
+    const { doc, ed, tid, mols, layoutOf, where } = table();
+    const own = Object.fromEntries(mols);
+    expect(where()).toEqual(own);
+    const cols = doc.shapes.get(tid)!.table!.cols;
+    sel(ed, { atoms: doc.atoms.keys(), bonds: doc.bonds.keys(), shapes: [tid] });
+    expect(ed.scaleSelection(f)).toBe(true);
+    expect(where()).toEqual(own);
+    const s = doc.shapes.get(tid)!, lay = layoutOf(s.table);
+    if (f > 1) expect(s.table!.cols).toEqual(cols.map((w) => w * f));
+    expect(s.x2 - s.x1).toBeCloseTo(lay.width, 6);
+    expect(s.y2 - s.y1).toBeCloseTo(lay.height, 6);
+    ed.undo();
+    expect(doc.shapes.get(tid)!.table!.cols).toEqual(cols);
+    expect(where()).toEqual(own);
+  });
+
+  it('keeps structures in their cells when they are scaled without their table', () => {
+    const { doc, ed, mols, where } = table();
+    sel(ed, { atoms: doc.atoms.keys(), bonds: doc.bonds.keys() });
+    ed.scaleSelection(2);
+    expect(where()).toEqual(Object.fromEntries(mols));
+  });
+
+  it("finds an energy diagram's levels where they are drawn after scaling", () => {
+    const { doc, ed } = editor();
+    const L = doc.style.bondLength;
+    let id = 0;
+    const data = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 10 }, { label: 'P', g: -5 }] }] };
+    doc.edit('Put', () => { id = putEnergy(doc, ed.measure(), data, { x: 80, y: 80 }); });
+    sel(ed, { shapes: [id] });
+    ed.scaleSelection(2);
+    const s = doc.shapes.get(id)!, p = plotFromBox(shapeBox(s), s.energy!, L);
+    expect(p.w).toBeCloseTo(480, 0);
+    expect(p.h).toBeCloseTo(320, 0);
+    // each level's bar is a flat line, still where the diagram looks for it
+    const flat = s.frame!.arrows.map((x) => doc.arrows.get(x)!).map((r) => ({ y: r.tail.y, x: (r.tail.x + r.head.x) / 2, flat: Math.abs(r.tail.y - r.head.y) < 1e-6 }))
+      .concat(s.frame!.shapes.map((x) => doc.shapes.get(x)!).map((l) => ({ y: l.y1, x: (l.x1 + l.x2) / 2, flat: Math.abs(l.y1 - l.y2) < 1e-6 }))).filter((l) => l.flat);
+    for (const pt of energyPlotGeometry({ ...s.energy!, w: p.w, h: p.h }, p.at, L).points) expect(flat.some((l) => Math.hypot(l.x - pt.x, l.y - pt.y) < 0.5), pt.label).toBe(true);
+  });
+
+  it("scales a plate's size and margins with it", () => {
+    const { doc, ed } = editor();
+    const L = doc.style.bondLength;
+    let id = 0;
+    doc.edit('Put', () => { id = putPlate(doc, ed.measure(), newDSplitPlate(L), { x: 100, y: 100 }); });
+    const w = doc.shapes.get(id)!.plate!.w;
+    sel(ed, { shapes: [id] });
+    const was = { ...shapeBox(doc.shapes.get(id)!) }, at0 = plateFromBox(was, doc.shapes.get(id)!.plate!, L).at;
+    const c = ed.selBox(), mid = { x: (c.x1 + c.x2) / 2, y: (c.y1 + c.y2) / 2 };
+    ed.scaleSelection(2);
+    const s = doc.shapes.get(id)!, p = plateFromBox(shapeBox(s), s.plate!, L);
+    expect(s.plate!.w).toBeCloseTo(2 * w, 6);
+    expect(p.w).toBeCloseTo(2 * w, 0);
+    expect(p.at.x).toBeCloseTo(mid.x + 2 * (at0.x - mid.x), 0);
+    expect(p.at.y).toBeCloseTo(mid.y + 2 * (at0.y - mid.y), 0);
+  });
+
+  it("scales a plate's size and margins with a slide made larger", async () => {
+    const { Deck } = await import('../src/deck/deck');
+    const deck = Deck.blank(new Doc());
+    deck.attach();
+    const doc = deck.docOf(0);
+    let id = 0;
+    const { plainMeasure } = await import('../src/chem/reaction');
+    doc.edit('Put', () => { id = putPlate(doc, plainMeasure(doc), newDSplitPlate(doc.style.bondLength), { x: 100, y: 100 }); });
+    const p = doc.shapes.get(id)!.plate!;
+    deck.setSize({ w: deck.size.w * 2, h: deck.size.h * 2 }, 'fit');
+    const q = deck.docOf(0).shapes.get(id)!.plate!;
+    expect([q.w, q.h, q.margins!.l, q.margins!.b]).toEqual([p.w, p.h, p.margins!.l, p.margins!.b].map((v) => expect.closeTo(2 * v, 6)));
   });
 });
