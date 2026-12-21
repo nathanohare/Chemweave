@@ -10,7 +10,7 @@
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { Workbook, Sheet, Structure, CellStyle, Side, growToMerges, countOn } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName, normRange, inRange, keyOf, rowOf, colOf, cellName, sheetNameProblem } from '../sheet/refs';
-import { formatValue, generalFitting } from '../sheet/numfmt';
+import { formatValue, numberFitting } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
@@ -1526,6 +1526,19 @@ export class SheetView {
     return m.measureText(text).width;
   }
 
+  /** A number in a cell with Wrap Text on: as it is when each of its lines fits (a date can break between its words), else as in any cell. */
+  private wrappedNumber(n: number, text: string, style: CellStyle | undefined, room: number, font: string): string {
+    const widthOf = (t: string) => this.textWidth(t, font);
+    return this.wrapLines(text, font, room).every((l) => widthOf(l) <= room) ? text : numberFitting(n, text, style?.numFmt, room, widthOf);
+  }
+
+  /** What a cell `w` pixels wide shows for a number at full size, for the printed page: the grid's rule and its room at the sides. */
+  numberShown(n: number, text: string, style: CellStyle | undefined, w: number): string {
+    const font = this.font(style, 1);
+    const room = w - 2 * (3 + (style?.align === 'center' ? 0 : 9 * (style?.indent ?? 0)));
+    return style?.wrap ? this.wrappedNumber(n, text, style, room, font) : numberFitting(n, text, style?.numFmt, room, (t) => this.textWidth(t, font));
+  }
+
   /** Text broken into lines that fit a width. */
   private wrapLines(text: string, font: string, width: number): string[] {
     const out: string[] = [];
@@ -2074,6 +2087,7 @@ export class SheetView {
     let last = c;
     if (style?.rotate) { this.drawTurned(text, style, x, y, w, h, pad, align, valign, font); return c; }
     if (style?.wrap) {
+      if (typeof v === 'number') text = this.wrappedNumber(v, text, style, w - 2 * pad, font);
       const lines = this.wrapLines(text, font, w - 2 * pad);
       const total = lines.length * lineH;
       let ty = valign === 'top' ? y + 2 : valign === 'middle' ? y + (h - total) / 2 : y + h - total - 2;
@@ -2097,8 +2111,7 @@ export class SheetView {
     let tw = widthOf(text);
     // a number too wide for its column: fewer decimals (General), else ### as in Excel
     if (typeof v === 'number' && tw > w - 2 * pad) {
-      const general = !style?.numFmt || /^general$/i.test(style.numFmt);
-      text = (general ? generalFitting(v, (t) => widthOf(t) <= w - 2 * pad) : null) ?? '#'.repeat(Math.max(1, Math.floor((w - 2 * pad) / Math.max(1, this.textWidth('#', font)))));
+      text = numberFitting(v, text, style?.numFmt, w - 2 * pad, widthOf);
       looks = wholeLook ? looksOf(text, undefined) : undefined;
       tw = widthOf(text);
     }

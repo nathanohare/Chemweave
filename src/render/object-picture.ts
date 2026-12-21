@@ -4,6 +4,8 @@
 
 import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
+import { pictureMeasure } from './renderer';
+import { numberFitting } from '../sheet/numfmt';
 import type { Workbook } from '../sheet/workbook';
 
 /** A picture for a document: its data URL and its size in points (`px` its pixels, for bitmaps). */
@@ -122,13 +124,17 @@ export function cellsPicture(book: Workbook): ObjectPicture | null {
         const b = st?.borders?.[side];
         if (b) borders.push(`<path d="${d}" stroke="${esc(b.color ?? '#000')}" stroke-width="${b.style === 'thick' ? 3 : b.style === 'medium' ? 2 : 1}"/>`);
       }
-      const text = s.shownText(r, c);
-      if (!text) continue;
+      const full = s.shownText(r, c);
+      if (!full) continue;
       const v = s.value(r, c);
       const align = st?.align ?? (typeof v === 'number' ? 'right' : 'left');
       const x = align === 'right' ? right - 3 : align === 'center' ? (left + right) / 2 : left + 3;
       const size = (st?.size ?? 11) * (96 / 72);
       const y = st?.valign === 'top' ? top + size : st?.valign === 'middle' ? (top + bottom) / 2 + size * 0.35 : bottom - 4;
+      const family = `${cssFamily(st?.font || 'Calibri')}, Carlito, Arial, sans-serif`;
+      const style = `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold' : ''}`.trim();
+      // a number too wide for its cell is rounded or ####, as in the grid
+      const text = typeof v === 'number' ? numberFitting(v, full, st?.numFmt, cw - 6, (t) => pictureMeasure(t, size, family, style)) : full;
       const look = `${st?.bold ? ' font-weight="bold"' : ''}${st?.italic ? ' font-style="italic"' : ''}${st?.underline ? ' text-decoration="underline"' : ''}`;
       // text runs on over empty cells beside it, as in Excel, up to the first filled one (numbers,
       // and the text of a merged block, always stay in their cell)
@@ -139,7 +145,7 @@ export function cellsPicture(book: Workbook): ObjectPicture | null {
       }
       const cut = { x1: xs[from], x2: xs[to + 1] };
       clips.push(`<clipPath id="k${r}_${c}"><rect x="${cut.x1}" y="${top}" width="${cut.x2 - cut.x1}" height="${ch}"/></clipPath>`);
-      texts.push(`<text x="${x}" y="${y}" font-family="${esc(cssFamily(st?.font || 'Calibri'))}, Carlito, Arial, sans-serif" font-size="${size.toFixed(2)}" fill="${esc(st?.color ?? '#000')}" text-anchor="${align === 'right' ? 'end' : align === 'center' ? 'middle' : 'start'}"${look} clip-path="url(#k${r}_${c})">${esc(text)}</text>`);
+      texts.push(`<text x="${x}" y="${y}" font-family="${esc(family)}" font-size="${size.toFixed(2)}" fill="${esc(st?.color ?? '#000')}" text-anchor="${align === 'right' ? 'end' : align === 'center' ? 'middle' : 'start'}"${look} clip-path="url(#k${r}_${c})">${esc(text)}</text>`);
     }
   }
   out.push(clips.length ? `<defs>${clips.join('')}</defs>` : '', ...fills, `<path d="${lines.join('')}" stroke="#d4d4d4" stroke-width="1" fill="none"/>`, ...borders, ...texts, '</svg>');

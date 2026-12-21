@@ -2512,7 +2512,9 @@ export class SheetMode {
     const v = s.values.get(keyOf(r, c));
     const num = typeof v === 'number';
     // Excel reads a number with x:num and keeps its full value
-    const text = fit && look?.hideValue ? '' : this.cellText(s, r, c);
+    // (printed, a number too wide for its cell is rounded or #### as in the grid, never cut off mid-digit)
+    const full = fit && look?.hideValue ? '' : this.cellText(s, r, c);
+    const text = fit && num && full ? this.view.numberShown(v, full, st, fit.w) : full;
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
@@ -2549,7 +2551,9 @@ export class SheetMode {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
       if (st?.wrap) css.push('white-space:pre-wrap'); else css.push('white-space:pre;overflow:hidden');
       if (st?.size) css.push(`font-size:${Number(st.size)}pt`);
-      if (st?.font) css.push(`font-family:${cssFamily(st.font)}, Calibri, Carlito, Arial, sans-serif`);
+      // (a cell with no font of its own is in the theme's body font, as in the grid)
+      const family = st?.font ?? (s.wb.theme ? themeOf(s.wb.theme).minor : undefined);
+      if (family) css.push(`font-family:${cssFamily(family)}, Calibri, Carlito, Arial, sans-serif`);
     } else {
       // copied: the font and size the grid shows (cells with none of their own are in the theme's body font)
       css.push(`font-size:${Number(st?.size ?? CELL_SIZE)}pt`);

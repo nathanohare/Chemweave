@@ -71,6 +71,17 @@ export function generalFitting(n: number, fits: (text: string) => boolean): stri
   return coarse;
 }
 
+/**
+ * What a cell shows for a number whose text may be too wide for `room`, as in Excel: fewer decimals
+ * or a power of ten in the General format, else ####, never part of its digits. The grid, the
+ * printed page and the picture of an embedded workbook all use it.
+ */
+export function numberFitting(n: number, text: string, numFmt: string | undefined, room: number, widthOf: (t: string) => number): string {
+  if (widthOf(text) <= room) return text;
+  const general = !numFmt || /^general$/i.test(numFmt);
+  return (general ? generalFitting(n, (t) => widthOf(t) <= room) : null) ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, widthOf('#')))));
+}
+
 interface Section {
   /** Literal text and placeholders, in order. */
   parts: Part[];
