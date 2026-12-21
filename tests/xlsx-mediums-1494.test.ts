@@ -150,3 +150,36 @@ describe('1494 ▸ color scale, data bar and icon set limits that are a cell or 
     }
   });
 });
+
+describe('1494 ▸ rules on text that point at a cell', () => {
+  const rule = (type: string, op: string, f: string, attrs = '') => `<cfRule type="${type}" dxfId="0" priority="1" operator="${op}"${attrs}><formula>${f}</formula></cfRule>`;
+  /** Which of B1:B3 (alpha, beta, gamma) the rules make bold, with D1 holding "be". */
+  const bold = (wb: Workbook) => [0, 1, 2].map((r) => !!wb.sheets[0].condLook(r, 1)?.bold);
+
+  it.each([
+    ['contains', rule('containsText', 'containsText', 'NOT(ISERROR(SEARCH($D$1,B1)))'), [false, true, false]],
+    ['does not contain', rule('notContainsText', 'notContains', 'ISERROR(SEARCH($D$1,B1))', ' text="$D$1"'), [true, false, true]],
+    ['begins with', rule('beginsWith', 'beginsWith', 'LEFT(B1,LEN($D$1))=$D$1'), [false, true, false]],
+    ['ends with', rule('endsWith', 'endsWith', 'RIGHT(B1,LEN($D$1))=$D$1', ' text=""'), [false, false, false]],
+  ] as const)('%s: test the cell they point at, and are saved so', async (_n, xml, want) => {
+    const { book } = await reopen(await withRules(onCells(xml, 'B1:B3')));
+    expect(bold(book)).toEqual(want);
+    const f = await saved(book);
+    expect(text(f, 'xl/worksheets/sheet1.xml')).toContain('$D$1');
+    expect(bold((await reopen(f)).book)).toEqual(want);
+  });
+
+  it('on typed words stay rules on text, with brackets round each part too', async () => {
+    for (const f of ['NOT(ISERROR(SEARCH("ET",B1)))', 'NOT(ISERROR(SEARCH(("ET"),(B1))))', 'not(iserror(search( "ET", B1 )))']) {
+      const { book } = await reopen(await withRules(onCells(rule('containsText', 'containsText', f, ' text="ET"'), 'B1:B3')));
+      expect(book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'text', op: 'contains', text: 'ET' });
+      expect(bold(book)).toEqual([false, true, false]);
+    }
+    // the words alone, from a program that writes no formula; and neither, which says nothing
+    const words = await reopen(await withRules(onCells('<cfRule type="containsText" dxfId="0" priority="1" operator="containsText" text="ET"/>', 'B1:B3')));
+    expect(words.book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'text', text: 'ET' });
+    const none = await reopen(await withRules(onCells('<cfRule type="containsText" dxfId="0" priority="1" operator="containsText"/>', 'B1:B3')));
+    expect(none.book.sheets[0].condFormats).toEqual([]);
+    expect(none.warnings.join(' ')).toMatch(CF_SAID);
+  });
+});

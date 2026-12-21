@@ -31,6 +31,13 @@ const cfvo = (v: CfValue | undefined, fallback: 'min' | 'max'): string => {
 const formulaValue = (v: number | string): string => (typeof v === 'number' ? String(v) : `"${String(v).replace(/"/g, '""')}"`);
 const quoteText = (t: string) => `"${t.replace(/"/g, '""')}"`;
 
+/** The formula Excel gives a rule on text, for the first cell of its cells (without its =). */
+function textTest(op: (CfRule & { kind: 'text' })['op'], text: string, first: string): string {
+  const t = quoteText(text);
+  return op === 'contains' ? `NOT(ISERROR(SEARCH(${t},${first})))` : op === 'notContains' ? `ISERROR(SEARCH(${t},${first}))`
+    : op === 'begins' ? `LEFT(${first},LEN(${t}))=${t}` : `RIGHT(${first},LEN(${t}))=${t}`;
+}
+
 /** The worksheet extension holding Excel 2010's own copies of conditional formatting rules ([MS-XLSX], the x14 conditionalFormattings extension). */
 const CF_EXT = '{78C0D931-6437-407d-A8EE-F0AAD7539E65}';
 /** The rule extension naming a rule's Excel 2010 copy by its id ([MS-XLSX], the x14:id extension). */
@@ -99,12 +106,9 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
         break;
       }
       case 'text': {
-        const t = quoteText(r.text);
-        const [type, op, f] = r.op === 'contains' ? ['containsText', 'containsText', `NOT(ISERROR(SEARCH(${t},${first})))`]
-          : r.op === 'notContains' ? ['notContainsText', 'notContains', `ISERROR(SEARCH(${t},${first}))`]
-          : r.op === 'begins' ? ['beginsWith', 'beginsWith', `LEFT(${first},LEN(${t}))=${t}`]
-          : ['endsWith', 'endsWith', `RIGHT(${first},LEN(${t}))=${t}`];
-        rule = withLook(`type="${type}" operator="${op}" text="${xmlAttr(r.text)}"`, `<formula>${xml(f)}</formula>`);
+        const [type, op] = r.op === 'contains' ? ['containsText', 'containsText'] : r.op === 'notContains' ? ['notContainsText', 'notContains']
+          : r.op === 'begins' ? ['beginsWith', 'beginsWith'] : ['endsWith', 'endsWith'];
+        rule = withLook(`type="${type}" operator="${op}" text="${xmlAttr(r.text)}"`, `<formula>${xml(textTest(r.op, r.text, first))}</formula>`);
         break;
       }
       case 'top':
@@ -315,7 +319,14 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
         }
         case 'containsText': case 'notContainsText': case 'beginsWith': case 'endsWith': {
           const op = type === 'containsText' ? 'contains' : type === 'notContainsText' ? 'notContains' : type === 'beginsWith' ? 'begins' : 'ends';
-          rule = { kind: 'text', op, text: c.getAttribute('text') ?? '', look };
+          const text = c.getAttribute('text');
+          // The text attribute says the words only of a rule on typed words. "Text that Contains =$D$1" is in the
+          // rule's formula alone, which is the one Excel tests: kept as that formula where it isn't the one the
+          // words would give (18.3.1.10; brackets apart, which some programs put round each part)
+          const bare = (f: string) => sameFormula(f).replace(/[()]/g, '');
+          const top = cellName(minOf(ranges.map((R) => R.r1)), minOf(ranges.map((R) => R.c1)));
+          if (formulas[0] && (text === null || ![cellName(ranges[0].r1, ranges[0].c1), top].some((at) => bare(textTest(op, text, at)) === bare(formulas[0])))) rule = { kind: 'formula', formula: '=' + formulas[0], look };
+          else if (text !== null) rule = { kind: 'text', op, text, look };
           break;
         }
         case 'top10':
