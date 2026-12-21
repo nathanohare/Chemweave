@@ -123,10 +123,22 @@ pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<s
     Ok(serde_json::json!({ "files": walk.out, "complete": walk.complete }))
 }
 
+/// Whether making the folder `path` would make one with a Windows device's name. Only the folders
+/// not there yet are looked at: one above them can have such a name (made through a verbatim path,
+/// by WSL or on a share), and what is in it is reached as in any other.
+fn makes_device_folder(path: &Path) -> bool {
+    if crate::windows_device_path(&path.to_string_lossy()) {
+        return true;
+    }
+    let there = path.ancestors().find(|a| a.is_dir());
+    let new = there.and_then(|a| path.strip_prefix(a).ok()).unwrap_or(path);
+    crate::windows_device_part(&new.to_string_lossy())
+}
+
 /// Make a folder (and those it sits in) if it isn't there.
 #[tauri::command]
 pub fn make_folder(path: String) -> Result<(), String> {
-    if cfg!(windows) && crate::windows_device_part(&path) {
+    if cfg!(windows) && makes_device_folder(Path::new(&path)) {
         return Err(format!("Could not make the folder {path}: a name in it is one Windows keeps for a device (such as CON, NUL or AUX)."));
     }
     not_through_project_link(Path::new(&path))?;
@@ -492,6 +504,22 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_is_made_below_one_named_like_a_device_but_never_one_named_so() {
+        let root = std::env::temp_dir().join(format!("ci-make-device-{}", std::process::id()));
+        // (made as it could be there on Windows: another system makes "aux" as any folder)
+        #[cfg(not(windows))]
+        {
+            std::fs::create_dir_all(root.join("aux").join("Example")).unwrap();
+            assert!(!makes_device_folder(&root.join("aux").join("Example").join("sections").join("s-1")));
+            assert!(makes_device_folder(&root.join("aux").join("Example").join("nul").join("s-1")));
+        }
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(makes_device_folder(&root.join("CON")) && makes_device_folder(&root.join("CON").join("a")));
+        assert!(!makes_device_folder(&root.join("console").join("a")) && !makes_device_folder(&root));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn rename_retrying_unless_stops_before_renaming() {
