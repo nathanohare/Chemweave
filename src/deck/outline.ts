@@ -72,9 +72,14 @@ function withLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): TextRun
   const text = plainText(runs);
   const out: TextRun[] = [];
   let at = 0;
+  // (text typed in the outline's box right after a citation takes its raised look there: it is
+  // ordinary text, not more of the number, so it is not raised)
+  let afterCite = false;
   for (const r of runs) {
     for (let i = 0; i < r.text.length; i++, at++) {
-      const l = looks[at];
+      let l = looks[at];
+      afterCite = !!r.cite || (afterCite && !!l?.sup && !r.sup);
+      if (afterCite && !r.cite) l = { ...l, sup: false };
       const c: TextRun = { ...r, text: text[at] };
       if (l) for (const k of LOOK_KEYS) { if (l[k]) c[k] = true; else delete c[k]; }
       // (a character is lowered or raised, never both)
