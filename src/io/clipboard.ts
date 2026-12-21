@@ -503,7 +503,7 @@ export function setPasteFallback(d: Doc, get: () => Promise<Doc | null>): void {
  * drawing read from our whole-drawing format, the CDXML copied beside it is pasted instead
  * (`prepare` fits it first), with a note. The error when nothing could be pasted.
  */
-export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string } | { error: string }> {
+export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string; listNote: string } | { error: string }> {
   const put = (d: Doc): Selection => {
     doc.begin('Paste');
     try {
@@ -516,14 +516,18 @@ export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (s
       throw err;
     }
   };
+  // (the element lists of the drawing actually pasted, said as opening a file says them: the CDXML
+  // copy's when that is pasted instead; coordinators #1346)
   try {
-    return { sel: put(src) };
+    const listNote = pastedElementListNote(src);
+    return { sel: put(src), listNote };
   } catch (err) {
     const alt = await fallbacks.get(src)?.().catch(() => null);
     if (!alt || isEmpty(alt)) return { error: `Could not paste: ${err instanceof Error ? err.message : String(err)}` };
     prepare?.(alt);
     try {
-      return { sel: put(alt), note: 'Part of the copied drawing couldn\'t be read, so its CDXML copy was pasted instead.' };
+      const listNote = pastedElementListNote(alt);
+      return { sel: put(alt), note: 'Part of the copied drawing couldn\'t be read, so its CDXML copy was pasted instead.', listNote };
     } catch (err2) {
       return { error: `Could not paste: ${err2 instanceof Error ? err2.message : String(err2)}` };
     }

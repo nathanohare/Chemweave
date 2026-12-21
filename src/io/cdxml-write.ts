@@ -9,11 +9,11 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
+import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
+import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
@@ -22,6 +22,7 @@ import { withoutCdxOnly } from './cdx';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
+import { labelMarksGoTo } from '../chem/label-own-marks';
 import { layoutText, SINGLE } from '../text/layout';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
@@ -1284,8 +1285,24 @@ class CdxmlWriter {
       return;
     }
     const donations = headDonations(this.doc, a);
+    // (a bond meeting a later atom of the label, by its BeginAttach or EndAttach, joins that atom, as
+    // the molfile writer joins it: F–CH2CH2–Cl's Cl on the second carbon; and a metal's line to a
+    // later atom full with the label's own bonds, the N of CH2CH2NH2 or the Cl of CH2Cl on Pt, is
+    // that atom's lone pair, a dative bond (labelJoinAt), which takes none of the label's valence;
+    // coordinators #1346)
+    const joins = new Map<number, { k: number; dative: boolean }>();
+    if (!a.group) {
+      const own = (this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+      const all = valenceOfBonds(own.map((b) => b.order));
+      for (const b of own) {
+        const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+        if (!at || donations.has(b.id)) continue;
+        const j = labelJoinAt(label, all, at, joinValence(b), otherIsMetal(this.doc, b, a.id));
+        if (j.k) joins.set(b.id, { k: j.k, dative: j.gives });
+      }
+    }
     const ext = valenceOfBonds((this.doc.adj.get(a.id) ?? []).map((bid) => this.doc.bonds.get(bid)!)
-      .filter((b) => !outsideValence(b) && !donations.has(b.id)).map((b) => b.order));
+      .filter((b) => !outsideValence(b) && !donations.has(b.id) && !joins.get(b.id)?.dative).map((b) => b.order));
     const g = labelGraph(label, ext);
     if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
@@ -1304,7 +1321,7 @@ class CdxmlWriter {
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
     const inner = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
-    n.insertBefore(this.innerFragment(a, inner, donations), n.firstChild);
+    n.insertBefore(this.innerFragment(a, inner, donations, joins), n.firstChild);
   }
 
   /**
@@ -1400,7 +1417,7 @@ class CdxmlWriter {
   }
 
   /** The atoms an abbreviation stands for, joined to the outside through connection points. */
-  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>): Element {
+  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>, joins: ReadonlyMap<number, { k: number; dative: boolean }> = new Map()): Element {
     const doc = this.doc;
     const donors = new Set(g.bonds.filter((b) => b.order === 9).map((b) => b.a));
     const f = this.el('fragment', { id: this.id() });
@@ -1420,8 +1437,11 @@ class CdxmlWriter {
         id, p: pt(p),
         Element: m.dummy || m.z === 6 ? null : m.z,
         Charge: m.charge || null,
-        // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom)
-        Isotope: !m.dummy && m.iso ? m.iso : null,
+        // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom;
+        // and the drawn atom's own, a ¹³C labelled CH2OH, on the label's first atom when that is the
+        // atom's element, as the molfile writer puts it; coordinators #1346)
+        Isotope: !m.dummy && m.iso ? m.iso : i === 0 && !m.dummy && a.isotope && labelMarksGoTo(a.z, m.z) ? a.isotope : null,
+        Radical: i === 0 && !m.dummy && a.radical && labelMarksGoTo(a.z, m.z) ? a.radical[0].toUpperCase() + a.radical.slice(1) : null,
         NumHydrogens: donors.has(i) || (i === 0 && donations.size) ? m.hCount ?? null : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
         GenericNickname: m.dummy ? 'R' : null,
@@ -1435,10 +1455,16 @@ class CdxmlWriter {
       f.appendChild(this.el('n', { id, p: pt(neighbors[k] ?? a), NodeType: 'ExternalConnectionPoint', ExternalConnectionNum: count > 1 ? k + 1 : null }));
     }
     for (const b of kekulize(g)) f.appendChild(this.el('b', { id: this.id(), B: ids[b.a], E: ids[b.b], Order: b.order === 9 ? 'dative' : orderAttr(b.order) }));
+    // (each point's own bond, in the order the points follow: two lines to one metal, a chelate's,
+    // are two bonds)
+    const own = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)).filter((b) => b && doc.atoms.has(b.a1 === a.id ? b.a2 : b.a1));
     ext.forEach((x, i) => {
-      const bond = neighbors[i] && doc.bondBetween(a.id, neighbors[i].id);
+      const bond = own[i];
+      const j = bond ? joins.get(bond.id) : undefined;
+      const to = j && j.k < ids.length ? ids[j.k] : ids[0];
       if (bond && donations.has(bond.id)) f.appendChild(this.el('b', { id: this.id(), B: ids[0], E: x, Order: 'dative' }));
-      else f.appendChild(this.el('b', { id: this.id(), B: x, E: ids[0] }));
+      else if (j?.dative && j.k < ids.length) f.appendChild(this.el('b', { id: this.id(), B: to, E: x, Order: 'dative' }));
+      else f.appendChild(this.el('b', { id: this.id(), B: x, E: to }));
     });
     return f;
   }
@@ -1611,8 +1637,19 @@ class CdxmlWriter {
     // and flip type, carried over from the file's group with the same brackets or the same atoms)
     const objects = (e: Element) => (e.getAttribute('BracketedObjectIDs') ?? '').trim().split(/\s+/).sort().join(' ');
     const sharesGraphic = (o: Element, m: Element) => { const g = new Set(graphics(o).split(' ').filter(Boolean)); return graphics(m).split(' ').some((x) => g.has(x)); };
+    // (a file's group with the same atoms first; one sharing a bracket only while it also shares an
+    // atom, so a bracket moved onto another chain doesn't take its old group's pattern there; each
+    // file group gives its pattern once; coordinators #1346)
+    const overlaps = (o: Element, m: Element) => { const g = new Set(objects(o).split(' ').filter(Boolean)); return objects(m).split(' ').some((x) => g.has(x)); };
+    const taken = new Set<Element>(), match = new Map<Element, Element>();
+    for (const m of made) { const o = old.find((x) => !taken.has(x) && objects(x) === objects(m)); if (o) { taken.add(o); match.set(m, o); } }
     for (const m of made) {
-      const o = old.find((x) => sharesGraphic(x, m)) ?? old.find((x) => objects(x) === objects(m));
+      if (match.has(m)) continue;
+      const o = old.find((x) => !taken.has(x) && sharesGraphic(x, m) && overlaps(x, m));
+      if (o) { taken.add(o); match.set(m, o); }
+    }
+    for (const m of made) {
+      const o = match.get(m);
       if (!o || m.getAttribute('BracketUsage') !== 'SRU') continue;
       for (const k of ['PolymerRepeatPattern', 'PolymerFlipType']) { const v = o.getAttribute(k); if (v !== null) m.setAttribute(k, v); }
     }

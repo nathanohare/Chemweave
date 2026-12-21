@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+// Chemistry file formats, low findings (batch 1184): unlabelled tin in a molfile, a labelled atom's
+// isotope and radical in CDXML, a metal's line to a later donor atom of a label in CDXML, and repeat
+// groups whose bracket was reused. Structures and files are made up here in code.
+// Chemistry: stannane is SnH4 and methylstannane CH3SnH3, tin(IV) with four bonds (Greenwood and
+// Earnshaw, Chemistry of the Elements, 2nd ed., 1997, ch. 10). Hydroxymethyl is CH2OH, its carbon the
+// one bonded to the structure (IUPAC, Nomenclature of Organic Chemistry, 2013, P-29.6). 2-Aminoethyl
+// bonded to Pt at C and by its N's lone pair (an N,C chelate) is H2NCH2CH2–Pt, and an amine's N is a
+// σ-donor that keeps its two H (Miessler, Inorganic Chemistry, 5th ed., ch. 9; Crabtree, The
+// Organometallic Chemistry of the Transition Metals, ch. 2-4). A chlorocarbon's Cl binds a metal as a
+// neutral L ligand (Kulawiec and Crabtree, Coord. Chem. Rev. 1990, 99, 89). cis- and
+// trans-4-methylthiane 1-oxide and trans-1,2-dimethylcyclohexane, their SMILES as OpenSMILES 3.8
+// writes a centre (a sulfoxide's S is one: IUPAC 2013 recommendations, P-93.5.1).
+
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { readScene, sceneToDoc, writeMolFile } from '../src/io/chem-formats';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
+import { bracketsAround } from '../src/objects';
+import { clipboardDrawing, nativeDrawing, nativeDrawingText, OWN_FORMAT, pasteDrawing, setPasteFallback } from '../src/io/clipboard';
+import { formulaFromJson } from '../src/chem/formula';
+import { toMolfile } from '../src/chem/molfile';
+import { addMolfile } from '../src/io/chem-formats';
+import { drawnDepthWedges, stepRing, viewRingOf, type RingStep } from '../src/chem/ring-views';
+import { readCml, writeCml } from '../src/io/cml';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const canonical = (smi: string): string => { const m = RDKit.get_mol(smi); try { return m.get_smiles(); } finally { m.delete(); } };
+function drawn(smi: string): Doc {
+  const m = RDKit.get_mol(smi);
+  m.set_new_coords(true);
+  const doc = new Doc();
+  doc.bulk(() => addMolfile(doc, m.get_molblock(), 200, 200));
+  m.delete();
+  return doc;
+}
+/** The structure's one six-membered ring (found from an atom of this element in it), drawn as `shape`. */
+function shaped(doc: Doc, shape: RingStep, element = 6): void {
+  const at = [...doc.atoms.values()].find((a) => a.z === element && (element !== 6 || (doc.degree(a.id) === 3 && [...doc.adj.get(a.id)!].every((b) => doc.bonds.get(b)!.order === 1))))!.id;
+  const v = viewRingOf(doc, [at]);
+  if (!('ring' in v)) throw new Error(v.why);
+  doc.edit('Ring', () => stepRing(doc, v.ring, shape));
+}
+const SYM: Record<number, string> = { 6: 'C', 8: 'O', 16: 'S' };
+/**
+ * What another program reads: a V2000 molfile of the drawn places, flat (BIOVIA CTfile Formats:
+ * bond stereo 1 up, 6 down, from the first atom), with these wedges, read by RDKit.
+ */
+function outsideSmiles(atoms: { id: number; z: number; x: number; y: number }[], bonds: { a1: number; a2: number; order: number; stereo: number }[]): string {
+  const idx = new Map(atoms.map((a, i) => [a.id, i + 1]));
+  const lines = ['', '  test', '', `${String(atoms.length).padStart(3)}${String(bonds.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`];
+  for (const a of atoms) lines.push(`${a.x.toFixed(4).padStart(10)}${(-a.y).toFixed(4).padStart(10)}${'0.0000'.padStart(10)} ${SYM[a.z].padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
+  for (const b of bonds) lines.push(`${String(idx.get(b.a1)).padStart(3)}${String(idx.get(b.a2)).padStart(3)}${String(b.order).padStart(3)}${String(b.stereo).padStart(3)}`);
+  lines.push('M  END');
+  const m = RDKit.get_mol(lines.join('\n'));
+  try { return m.get_smiles(); } finally { m.delete(); }
+}
+/** The drawing as another program reads it from a saved file: the drawn places and the file's wedges (drawnDepthWedges). */
+function savedSmiles(doc: Doc): string {
+  const w = drawnDepthWedges(doc, new Set(doc.atoms.keys()));
+  return outsideSmiles([...doc.atoms.values()].map((a) => ({ id: a.id, z: a.z, x: a.x / 14.4, y: a.y / 14.4 })), [...doc.bonds.values()].map((b) => {
+    const g = w.get(b.id);
+    return g ? { a1: g.a1, a2: g.a2, order: b.order, stereo: g.display === 'wedge' ? 1 : 6 } : { a1: b.a1, a2: b.a2, order: b.order, stereo: b.display === 'wedge' ? 1 : b.display === 'hashWedge' ? 6 : 0 };
+  }));
+}
+const formulaOf = (doc: Doc): string => {
+  const m = RDKit.get_mol(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+  expect(m).toBeTruthy();
+  try { return formulaFromJson(m.get_json()).formula; } finally { m.delete(); }
+};
+
+const parse = (xml: string) => new DOMParser().parseFromString(xml, 'text/xml');
+/** The inner fragment of the first label written as a fragment, its atoms and bonds. */
+const innerOf = (xml: string) => {
+  const f = [...parse(xml).getElementsByTagName('fragment')].find((e) => e.parentElement?.nodeName === 'n')!;
+  const ns = [...f.getElementsByTagName('n')];
+  const bs = [...f.getElementsByTagName('b')];
+  return { f, ns, bs, byId: new Map(ns.map((n) => [n.getAttribute('id')!, n])) };
+};
+
+describe('an unlabelled tin saved as a molfile', () => {
+  it('opens again as a plain Sn, not a typed SnH4 label', () => {
+    for (const bonded of [false, true]) {
+      const d = new Doc();
+      d.edit('d', () => {
+        const sn = d.addAtom(100, 100, 50);
+        if (bonded) d.addBond(d.addAtom(80, 100, 6).id, sn.id);
+      });
+      const back = sceneToDoc(readScene('mol', writeMolFile(d).text)!, d.style).doc;
+      const sn = [...back.atoms.values()].find((a) => a.z === 50)!;
+      expect(sn.label ?? null).toBeNull();
+      // (and still stannane, H4Sn, or methylstannane, CH6Sn)
+      expect(formulaOf(back)).toBe(bonded ? 'CH6Sn' : 'H4Sn');
+    }
+  });
+});
+
+describe('a labelled atom with an isotope saved to CDXML', () => {
+  it('puts the isotope and radical on the label\'s first inner atom', () => {
+    const d = new Doc();
+    d.edit('d', () => {
+      const c = d.addAtom(100, 100, 6), m = d.addAtom(114.4, 100, 6, { label: 'CH2OH', isotope: 13, radical: 'doublet' });
+      d.addBond(c.id, m.id);
+    });
+    const { ns } = innerOf(writeCdxml(d));
+    const first = ns[0];
+    // (the first inner atom is the CH2OH's carbon: no Element attribute, carbon)
+    expect(first.getAttribute('Element')).toBeNull();
+    expect(first.getAttribute('Isotope')).toBe('13');
+    expect(first.getAttribute('Radical')).toBe('Doublet');
+    // (the O gets neither)
+    const o = ns.find((n) => n.getAttribute('Element') === '8')!;
+    expect([o.getAttribute('Isotope'), o.getAttribute('Radical')]).toEqual([null, null]);
+  });
+});
+
+describe('a metal\'s line to a later atom of a label saved to CDXML', () => {
+  it('writes the N of a CH2CH2NH2 chelate on Pt as a dative bond from the N', () => {
+    const d = new Doc();
+    d.edit('d', () => {
+      const pt = d.addAtom(0, 0, 78), l = d.addAtom(20, 0, 6, { label: 'CH2CH2NH2' });
+      d.addBond(pt.id, l.id, 1, 'solid');
+      // (the second line meets the label's N, its 7th character)
+      d.addBond(pt.id, l.id, 1, 'solid', { endAttach: 6 });
+    });
+    const { ns, bs, byId } = innerOf(writeCdxml(d));
+    const points = ns.filter((n) => n.getAttribute('NodeType') === 'ExternalConnectionPoint').map((n) => n.getAttribute('id'));
+    expect(points).toHaveLength(2);
+    const toPoint = bs.filter((b) => points.includes(b.getAttribute('B')) || points.includes(b.getAttribute('E')));
+    const inner = (b: Element) => byId.get(points.includes(b.getAttribute('B')) ? b.getAttribute('E')! : b.getAttribute('B')!)!;
+    // one line to the first carbon, an ordinary bond; the other a dative bond from the N
+    expect(toPoint.map((b) => [inner(b).getAttribute('Element'), b.getAttribute('Order')])).toEqual([[null, null], ['7', 'dative']]);
+  });
+
+  it('writes a CH2Cl\'s line from Pt at the Cl as a dative bond from the Cl', () => {
+    const d = new Doc();
+    d.edit('d', () => {
+      const c = d.addAtom(-20, 0, 6), l = d.addAtom(0, 0, 6, { label: 'CH2Cl' }), pt = d.addAtom(30, 0, 78);
+      d.addBond(c.id, l.id);
+      d.addBond(l.id, pt.id, 1, 'solid', { beginAttach: 3 });
+    });
+    const { ns, bs, byId } = innerOf(writeCdxml(d));
+    const points = ns.filter((n) => n.getAttribute('NodeType') === 'ExternalConnectionPoint').map((n) => n.getAttribute('id'));
+    const toPoint = bs.filter((b) => points.includes(b.getAttribute('B')) || points.includes(b.getAttribute('E')));
+    const inner = (b: Element) => byId.get(points.includes(b.getAttribute('B')) ? b.getAttribute('E')! : b.getAttribute('B')!)!;
+    expect(toPoint.map((b) => [inner(b).getAttribute('Element'), b.getAttribute('Order')])).toEqual([[null, null], ['17', 'dative']]);
+  });
+
+  it('joins a line drawn to a later atom of a label to that atom (F–CH2CH2–Cl)', () => {
+    const d = new Doc();
+    d.edit('d', () => {
+      const f = d.addAtom(0, 0, 9), l = d.addAtom(20, 0, 6, { label: 'CH2CH2' }), cl = d.addAtom(40, 0, 17);
+      d.addBond(f.id, l.id);
+      d.addBond(l.id, cl.id, 1, 'solid', { beginAttach: 3 });
+    });
+    const { ns, bs } = innerOf(writeCdxml(d));
+    const carbons = ns.filter((n) => !n.getAttribute('NodeType')).map((n) => n.getAttribute('id'));
+    const points = ns.filter((n) => n.getAttribute('NodeType') === 'ExternalConnectionPoint').map((n) => n.getAttribute('id'));
+    const joined = points.map((p) => { const b = bs.find((x) => x.getAttribute('B') === p || x.getAttribute('E') === p)!; return b.getAttribute('B') === p ? b.getAttribute('E') : b.getAttribute('B'); });
+    // (the F's line on the first carbon, the Cl's on the second)
+    expect(joined).toEqual(carbons);
+  });
+});
+
+describe('repeat groups rewritten in a CDXML file', () => {
+  it('does not give a group the pattern of another group whose bracket it took', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      for (const y of [100, 200]) {
+        const a = [0, 1, 2, 3].map((i) => doc.addAtom(312 + i * 12.47, y + (i % 2 ? -7.2 : 0)));
+        for (let i = 0; i < 3; i++) doc.addBond(a[i].id, a[i + 1].id, 1);
+        const [l, r] = bracketsAround({ x1: 318, y1: y - 16, x2: 343, y2: y + 8 }, 'square');
+        doc.addShape(l);
+        doc.addShape({ ...r, repeat: y === 100 ? 'n' : 'm' });
+      }
+    });
+    // (the file's first group, the n chain, is head-to-head)
+    const xml = writeCdxml(doc).replace('<bracketedgroup ', '<bracketedgroup PolymerRepeatPattern="HeadToHead" PolymerFlipType="Flip" ');
+    expect(parse(xml).querySelector('bracketedgroup[SRULabel="n"]')!.getAttribute('PolymerRepeatPattern')).toBe('HeadToHead');
+    const back = readCdxml(xml).doc;
+    // the n chain's brackets moved onto the m chain (its own brackets deleted; the n goes with
+    // them), and the first chain given new ones, labelled p
+    const shapes = [...back.shapes.values()].filter((s) => s.kind === 'bracket');
+    const upper = shapes.filter((s) => Math.min(s.y1, s.y2) < 150), lower = shapes.filter((s) => Math.min(s.y1, s.y2) > 150);
+    back.edit('Move', () => {
+      for (const s of lower) back.removeShape(s.id);
+      for (const s of upper) back.updateShape(s.id, { y1: s.y1 + 100, y2: s.y2 + 100 });
+      const [l, r] = bracketsAround({ x1: 318, y1: 84, x2: 343, y2: 108 }, 'square');
+      back.addShape(l);
+      back.addShape({ ...r, repeat: 'p' });
+    });
+    const groups = [...parse(writeCdxml(back)).getElementsByTagName('bracketedgroup')];
+    expect(groups).toHaveLength(2);
+    // (the first chain keeps its file group's pattern; the second, now in the first's old brackets,
+    // is not head-to-head: its own file group wasn't)
+    const pattern = (label: string) => groups.find((g) => g.getAttribute('SRULabel') === label)!.getAttribute('PolymerRepeatPattern');
+    expect(pattern('p')).toBe('HeadToHead');
+    expect(pattern('n')).toBeNull();
+  });
+});
+
+describe('a paste whose CDXML copy went in instead', () => {
+  it('says the element lists of the CDXML copy pasted, not of the drawing that failed', async () => {
+    // (a copied drawing of our own, ethane, whose paste fails half way; the CDXML copied beside it
+    // has an element list N or O with no label text: ChemDraw CDXML, NodeType ElementList, element
+    // numbers 7 and 8, IUPAC)
+    const ethane = new Doc();
+    ethane.edit('d', () => { ethane.addBond(ethane.addAtom(0, 0).id, ethane.addAtom(14.4, 0).id); });
+    const src = nativeDrawing(nativeDrawingText(ethane))!;
+    const cdxml = '<?xml version="1.0"?><CDXML><page id="1"><fragment id="2">'
+      + '<n id="3" p="10 10"/><n id="4" p="24 10" NodeType="ElementList" ElementList="7 8"/><b id="5" B="3" E="4"/>'
+      + '</fragment></page></CDXML>';
+    setPasteFallback(src, async () => clipboardDrawing(OWN_FORMAT, new TextEncoder().encode(cdxml)));
+    let first = true;
+    const into = new Doc();
+    const got = await pasteDrawing(into, src, () => ({ x: 200, y: 0 }), () => { if (first) { first = false; throw new Error('broken'); } });
+    expect('sel' in got && got.listNote).toMatch(/element list/);
+    // (and a paste that goes in first time says none for a drawing with none)
+    const plain = await pasteDrawing(new Doc(), nativeDrawing(nativeDrawingText(ethane))!, () => ({ x: 0, y: 0 }));
+    expect('sel' in plain && plain.listNote).toBe('');
+  });
+});
+
+describe('a thiane S-oxide drawn as a chair or boat, saved for other programs', () => {
+  for (const smi of ['C[C@H]1CC[S@](=O)CC1', 'C[C@H]1CC[S@@](=O)CC1']) {
+    for (const shape of ['chair', 'boat'] as RingStep[]) {
+      it(`${smi} as a ${shape}: the file's wedges give the sulfur's configuration`, () => {
+        const doc = drawn(smi);
+        shaped(doc, shape, 16);
+        // (as drawn, and with its depths gone, as a file from another program has it)
+        expect(savedSmiles(doc)).toBe(canonical(smi));
+        for (const a of doc.atoms.values()) delete a.depth;
+        expect(savedSmiles(doc)).toBe(canonical(smi));
+      });
+    }
+  }
+  it('a chair with the sulfur\'s wedge taken off by hand: the file still wedges the sulfur', () => {
+    // (4-methylthiane 1-oxide, OpenSMILES 3.8; IUPAC 2013 recommendations, P-93.5.1)
+    const doc = drawn('C[C@H]1CC[S@](=O)CC1');
+    shaped(doc, 'chair', 16);
+    doc.edit('Plain', () => { for (const b of [...doc.bonds.values()]) if (b.display !== 'solid') doc.updateBond(b.id, { display: 'solid' }); });
+    // (the engine reads the sulfur from the shape; cis-4-methylthiane 1-oxide as drawn, OpenSMILES
+    // 3.8, a sulfoxide's S a centre: IUPAC 2013 recommendations, P-93.5.1)
+    expect(canonical(toMolfile(doc, doc.atoms.keys()).molblock)).toBe(canonical('C[C@H]1CC[S@](=O)CC1'));
+    expect(savedSmiles(doc)).toBe(canonical('C[C@H]1CC[S@](=O)CC1'));
+  });
+});
+
+describe('a chair in a Chem4Word structure (Word)', () => {
+  it('is written with the wedges its shape shows, and reads back with plain bonds', () => {
+    const smi = 'C[C@@H]1CCCC[C@H]1C';
+    for (const keepDepth of [true, false]) {
+      const doc = drawn(smi);
+      shaped(doc, 'chair');
+      if (!keepDepth) for (const a of doc.atoms.values()) delete a.depth;
+      const c = { atoms: [...doc.atoms.values()], bonds: [...doc.bonds.values()], captions: [], arrows: [], shapes: [] };
+      // (Chem4Word's x2 and y2 are its page's, y down, as this program's: writeCml)
+      const cml = new DOMParser().parseFromString(writeCml(c, 'guid-1'), 'text/xml');
+      const atoms = [...cml.getElementsByTagName('cml:atom')].map((a, i) => ({ id: i + 1, key: a.getAttribute('id')!, z: 6, x: +a.getAttribute('x2')!, y: +a.getAttribute('y2')! }));
+      const key = new Map(atoms.map((a) => [a.key, a.id]));
+      const bonds = [...cml.getElementsByTagName('cml:bond')].map((b) => {
+        const [p, q] = b.getAttribute('atomRefs2')!.split(' ');
+        const st = b.getElementsByTagName('cml:bondStereo')[0]?.textContent;
+        return { a1: key.get(p)!, a2: key.get(q)!, order: ({ S: 1, D: 2, T: 3 } as Record<string, number>)[b.getAttribute('order')!] ?? +b.getAttribute('order')!, stereo: st === 'W' ? 1 : st === 'H' ? 6 : 0 };
+      });
+      expect(bonds.filter((b) => b.stereo).length).toBeGreaterThan(0);
+      expect(outsideSmiles(atoms, bonds)).toBe(canonical(smi));
+      // (opened here again: the chair's bonds plain, as drawn)
+      const back = readCml(writeCml(c, 'guid-1'))!;
+      expect(back.bonds.every((b) => b.display === 'solid')).toBe(true);
+    }
+  });
+});

@@ -28,6 +28,7 @@
 import type { Atom, Bond, Contents } from '../model';
 import { Doc, isMetalAtom, outsideValence, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
+import { drawnDepthWedges } from '../chem/ring-views';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
@@ -213,6 +214,8 @@ export function readCml(text: string): Contents | null {
     // our own look for it, while its stereo mark is still the one written beside it
     const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
     if (own && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo) display = own as Bond['display'];
+    // (a chair's plain bond written as the wedge its shape shows, writeCml: plain again here)
+    else if (own === 'solid' && (stereo === 'W' || stereo === 'H') && order === 1) display = 'solid';
     bonds.push({ id: next++, a1, a2, order, display, dpos: 'auto' });
   }
   // an element with the hydrogens the file states, where the valence rule gives another number, is labelled with them (OH, CH)
@@ -713,6 +716,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   c = ionicHapto(c);
+  const shapeWedges = chairWedges(c);
   const names = keptNames(old);
   // (signatures are worked out only when some molecule of the old CML has names to give back)
   const anyNames = [...names.values()].some((l) => l.some((e) => e.names.length));
@@ -755,11 +759,16 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     });
     const bondXml = bonds.map((b, i) => {
       const order = orderOut(b.order);
-      const stereo = STEREO_OUT[b.display];
+      // (a plain bond of a chair or boat that a wedge there shows the shape's configuration by, for
+      // Chem4Word, which reads a configuration only from wedges: written as that wedge, its look
+      // still plain here, c4w:display="solid"; coordinators #1151)
+      const w = b.display === 'solid' && b.order === 1 ? shapeWedges.get(b.id) : undefined;
+      const stereo = STEREO_OUT[w ? w.display : b.display];
       // a look the stereo mark (or, for a partial bond, its order) doesn't say
-      const own = b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
+      const own = w || b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
-      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(b.a1)} ${atomId.get(b.a2)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
+      const [p, q] = w ? [w.a1, w.a2] : [b.a1, b.a2];
+      return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(p)} ${atomId.get(q)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
     // (worked out only when the earlier CML kept names to give back: with the hydrogens as written,
     // and, for a file that left some out, without them)
@@ -784,6 +793,30 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   const own = keptFor(mols, names);
   const out = mols.map((w, i) => `<cml:molecule id="m${i + 1}">${own[i].join('')}${w.body}</cml:molecule>`);
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
+}
+
+/**
+ * The wedges a chair, boat or other ring drawn in perspective shows its configuration by, at the
+ * atoms' drawn places (drawnDepthWedges, as the CDXML writer gives them), by bond id: for each
+ * structure of six or more atoms with an atom of three or more bonds. Empty where there is none, or
+ * where reading them fails (the structure is then written as drawn).
+ */
+function chairWedges(c: Contents): Map<number, { display: Bond['display']; a1: number; a2: number }> {
+  const out = new Map<number, { display: Bond['display']; a1: number; a2: number }>();
+  if (c.atoms.length < 6 || !c.bonds.length) return out;
+  try {
+    const d = new Doc();
+    d.restoreContents(c);
+    const seen = new Set<number>();
+    for (const a of d.atoms.values()) {
+      if (seen.has(a.id) || a.multi || d.degree(a.id) < 3) continue;
+      const f = d.fragmentOf(a.id);
+      for (const id of f) seen.add(id);
+      if (f.size < 6) continue;
+      for (const [k, v] of drawnDepthWedges(d, f)) out.set(k, v);
+    }
+  } catch { /* written as drawn */ }
+  return out;
 }
 
 /**
