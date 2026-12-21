@@ -95,7 +95,7 @@ import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, s
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
-import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
+import { captionPlaces, fragmentRuns, fragmentSource, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
 import { flipChangedMolecule, flipMadeOtherMolecule, flipMolfile, flipStructureAtoms } from './chem/flip-mirror';
@@ -18020,13 +18020,14 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const first = doc.bonds.get(bondIds[0])!;
   const frag = doc.fragmentOf(first.a1);
   const bonds = bondIds.map((id) => doc.bonds.get(id)!).filter((b) => frag.has(b.a1));
-  const ex = toMolfile(doc, frag);
-  const index = new Map<number, number>();
-  ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
-  const cuts = bonds.map((b) => [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined])
-    .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
-  // (a line across only hapto bonds, to a ring's or allyl's middle, or a variable attachment's, which aren't broken here, draws nothing)
-  if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) and variable attachments aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
+  // (a group on a variable attachment weighed on one of its ring's atoms: in the ring's piece, wherever it goes)
+  const src = fragmentSource(doc, frag, bonds.map((b) => b.id));
+  if (src.ambiguous) { flash('The line breaks the ring a variable attachment is on, so which piece its group is in isn’t drawn. Use Expand Generic Structure to draw the group in place first.', 8000); return; }
+  const { ex, cuts } = src;
+  // (the drawing's own molfile, to see that it hasn't changed while the engine worked)
+  const drawn = toMolfile(doc, frag).molblock;
+  // (a line across only hapto bonds, to a ring's or allyl's middle, which aren't broken here, draws nothing)
+  if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
   const here = sameDrawing('The fragments');
   // (where the broken bonds' atoms are: the dashed line is drawn where they were)
   const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
@@ -18039,7 +18040,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)
   // (and still the same chemistry: an element or charge changed keeps the ids, so the molfile is compared too;
   // other atoms may have moved, but not a broken bond's, which the line was drawn across)
-  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || JSON.stringify(haptoJoins(doc, ex)) !== JSON.stringify(joins) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
+  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, drawn) || JSON.stringify(haptoJoins(doc, ex)) !== JSON.stringify(joins) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
   const size = doc.style.captionSize;
   const font = doc.style.captionFont;
   const pieces = res.map((r) => {

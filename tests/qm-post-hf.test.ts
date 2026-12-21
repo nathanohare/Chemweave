@@ -59,6 +59,9 @@ describe('Gaussian energies beyond SCF', () => {
   it('says a double hybrid it doesn\'t know was not read, rather than taking the SCF energy', () => {
     const r = readQmOutput(log('#p xdh-dbl/def2tzvp', [' E2(XDHDBL) =    -0.1043765230D+00 E(XDHDBL) =    -0.76402115870D+02']), 'oh.log')!;
     expect(r.missing).toBe('XDH-DBL');
+    // (named without the options written after it)
+    const opts = readQmOutput(log('#p xdh-dbl(maxcyc=100)/def2tzvp', [' E2(XDHDBL) =    -0.1043765230D+00 E(XDHDBL) =    -0.76402115870D+02']), 'oh.log')!;
+    expect(opts.missing).toBe('XDH-DBL');
   });
 
   it('reads the ONIOM extrapolated energy', () => {

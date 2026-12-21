@@ -4,7 +4,8 @@
 // which bonds the line crosses and where the captions go.
 
 import type { Doc, TextRun } from '../model';
-import { toMolfile } from './molfile';
+import { toMolfile, type MolExport } from './molfile';
+import { buildVariant, genericSites, type GenericPick } from './markush';
 import type { Vec, Rect } from '../geom';
 
 /** Whether segments ab and cd cross (touching at an end doesn't count). */
@@ -118,4 +119,64 @@ export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<numb
   const now = doc.fragmentOf(root);
   if (now.size !== frag.size || [...now].some((id) => !frag.has(id))) return false;
   return withoutPlaces(toMolfile(doc, frag).molblock) === withoutPlaces(molblock);
+}
+
+/**
+ * What Mass Fragmentation weighs for a structure `frag` with the bonds `bondIds` broken: its
+ * molfile, with each group on a variable attachment bonded to one of its ring's atoms (the group's
+ * atoms and one hydrogen fewer on the ring are in the ring's piece wherever it goes), and the
+ * broken bonds as pairs of molfile atoms (a broken bond to the group's point is the group's bond
+ * to that ring atom). `ambiguous` when a line through the group's ring leaves its atoms in more
+ * than one piece: which piece the group is in then depends on where it is, which isn't drawn.
+ */
+export function fragmentSource(doc: Doc, frag: ReadonlySet<number>, bondIds: readonly number[]): { ex: MolExport; cuts: [number, number][]; ambiguous?: false } | { ambiguous: true } {
+  const sites = genericSites(doc, frag);
+  const broken = new Set(bondIds);
+  const pick: GenericPick = sites.map(() => '');
+  const ringAtom = new Map<number, number>();
+  if (sites.some((s) => s.kind === 'position')) {
+    // the pieces of the drawing with the broken bonds and the bonds to multicentre points left out
+    const piece = new Map<number, number>();
+    for (const start of frag) {
+      if (piece.has(start) || doc.atoms.get(start)?.multi) continue;
+      piece.set(start, start);
+      const stack = [start];
+      while (stack.length) {
+        const at = stack.pop()!;
+        for (const bid of doc.adj.get(at) ?? []) {
+          if (broken.has(bid)) continue;
+          const b = doc.bonds.get(bid)!;
+          const o = b.a1 === at ? b.a2 : b.a1;
+          if (piece.has(o) || !frag.has(o) || doc.atoms.get(o)?.multi) continue;
+          piece.set(o, start);
+          stack.push(o);
+        }
+      }
+    }
+    // (each group on a ring atom with a hydrogen left for it, two groups on one ring on two atoms where they can be)
+    const left = new Map<number, number>();
+    for (const [i, s] of sites.entries()) {
+      if (s.kind !== 'position') continue;
+      if (new Set(s.ring.map((m) => piece.get(m))).size > 1) return { ambiguous: true };
+      const k = s.ring.findIndex((m, j) => (left.get(m) ?? s.hydrogens[j]) >= s.order);
+      if (k < 0) continue;
+      const m = s.ring[k];
+      left.set(m, (left.get(m) ?? s.hydrogens[k]) - s.order);
+      pick[i] = m;
+      ringAtom.set(s.point, m);
+    }
+  }
+  const src = ringAtom.size ? buildVariant(doc, frag, sites, pick) : doc;
+  const ids = ringAtom.size ? new Set([...frag].filter((id) => src.atoms.has(id))) : frag;
+  const ex = toMolfile(src, ids);
+  const index = new Map<number, number>();
+  ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
+  const cuts: [number, number][] = [];
+  for (const bid of bondIds) {
+    const b = doc.bonds.get(bid);
+    if (!b) continue;
+    const p = index.get(ringAtom.get(b.a1) ?? b.a1), q = index.get(ringAtom.get(b.a2) ?? b.a2);
+    if (p !== undefined && q !== undefined && p !== q) cuts.push([p, q]);
+  }
+  return { ex, cuts };
 }

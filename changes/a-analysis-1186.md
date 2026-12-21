@@ -1,0 +1,7 @@
+Fixed: Canvas: Mass Fragmentation keeps a group drawn on a variable attachment in its ring's piece, so cutting the methyl off a chlorotoluene drawn that way gives C6H4Cl and CH3, not C6H5 and CH3. When the line breaks the ring itself, so the group's piece depends on where it is, it says so instead of drawing wrong formulas.
+Fixed: Analysis: the predicted 1H NMR spectrum of a structure with a broken hydrogen count (a fraction or a huge number, from a damaged file) is worked out with the count rounded and bounded, instead of failing.
+Fixed: Energy Diagram: a quantum chemistry log whose method's energy can't be read names the method without the options written after it in the route (XDH-DBL, not XDH-DBL(MAXCYC=100)).
+Fixed: SI Project: a coupling constant written without an equals sign, such as "J 7.5 Hz" or "J1,2 3.6 Hz", is read as a coupling, as Check NMR Data reads it, and a value after a later "=" in the same peak (", dr = 3") is no longer taken for the J.
+Fixed: Analysis: xTB Refine checks a multiplicity it is given against the molecule's electron count wherever it comes from, so one of the wrong parity is never sent to xtb.
+Fixed: Analysis: Check NMR Data reads a pasted text with a very long run of digits at once rather than taking seconds, and no part of a number longer than any shift is read as one.
+Fixed: Knowledge Base: Import Table names a column with no heading by its place, made unique ("Column 1 (2)") when another column already has that heading, so no two columns share a name.

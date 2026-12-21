@@ -665,7 +665,9 @@ function readGaussianJob(text: string, name: string): QmResult {
       if (found && e !== null && !scfJob) { scf = e; energyFrom = found.name; }
       else if (found && e !== null) note = `The log also has a ${found.name} energy that its route (${method}) doesn't ask for: not used.`;
       else if (other) missing = other[1].toUpperCase();
-      else if (!scfJob && CORR_LINE.test(text)) missing = (method || 'post-SCF').toUpperCase();
+      // (named without its options, as below: XDH-DBL, not XDH-DBL(MAXCYC=100); its whole name
+      // otherwise, as a hyphen in it need not be a dispersion suffix)
+      else if (!scfJob && CORR_LINE.test(text)) missing = (method.replace(/\(.*$/, '') || 'post-SCF').toUpperCase();
       // (a double hybrid this reader doesn't know, named like a DFT method, PBE… or mPW…: its own
       // E2(…) line says so)
       else if (scfJob && bare && hasE2Line(text, bare)) missing = bare.toUpperCase();

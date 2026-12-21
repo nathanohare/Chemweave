@@ -1,0 +1,128 @@
+// Analysis lows (batch 1186): Mass Fragmentation of a structure with a group on a variable
+// attachment, and the readers' and writers' smaller fixes in the same area.
+
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { fragmentSource } from '../src/chem/fragments';
+import { massFragments } from '../src/chem/props';
+import { couplings } from '../src/si/nmr';
+import { parsePeakLists } from '../src/chem/nmr/check';
+import { parseUserTable } from '../src/kb/tables';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => {
+  RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+});
+
+/** Toluene with a Cl on a variable attachment to its ring (a chlorotoluene, C7H7Cl: PubChem, 4-chlorotoluene). */
+function chlorotoluene() {
+  const doc = new Doc();
+  const ids = doc.edit('m', () => {
+    const ring = Array.from({ length: 6 }, (_, k) => doc.addAtom(40 + 14 * Math.cos((k * Math.PI) / 3), 14 * Math.sin((k * Math.PI) / 3)).id);
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], k % 2 ? 1 : 2));
+    const me = doc.addAtom(80, 0);
+    const methyl = doc.addBond(ring[0], me.id, 1).id;
+    const p = doc.addAtom(40, 0, 0, { multi: ring.slice(), variable: true, ringOf: ring.slice() });
+    const cl = doc.addAtom(40, 30, 17);
+    const toCl = doc.addBond(p.id, cl.id, 1).id;
+    return { ring, methyl, toCl };
+  });
+  return { doc, ...ids };
+}
+
+function pieces(doc: Doc, bondIds: number[]) {
+  const frag = doc.fragmentOf(doc.bonds.get(bondIds[0])!.a1);
+  const src = fragmentSource(doc, frag, bondIds);
+  if (src.ambiguous) return 'ambiguous';
+  const f = massFragments(RDKit, src.ex.molblock, src.cuts, []);
+  if ('error' in f) throw new Error(f.error);
+  return f.map((x) => x.formula).sort();
+}
+
+describe('Mass Fragmentation with a variable attachment', () => {
+  it('keeps the group in its ring\'s piece, the ring with one hydrogen fewer', () => {
+    // chlorotoluene C7H7Cl less its methyl, CH3: the chlorophenyl piece is C6H4Cl
+    const { doc, methyl } = chlorotoluene();
+    expect(pieces(doc, [methyl])).toEqual(['C6H4Cl', 'CH3']);
+  });
+
+  it('breaks the group\'s own bond: the tolyl piece and the Cl', () => {
+    // C7H7Cl less Cl: C7H7 (a tolyl)
+    const { doc, toCl } = chlorotoluene();
+    expect(pieces(doc, [toCl])).toEqual(['C7H7', 'Cl']);
+  });
+
+  it('says so when a line through the ring leaves the group\'s piece unknown', () => {
+    const { doc, ring } = chlorotoluene();
+    const b1 = doc.bondBetween(ring[1], ring[2])!.id, b2 = doc.bondBetween(ring[4], ring[5])!.id;
+    expect(pieces(doc, [b1, b2])).toBe('ambiguous');
+  });
+});
+
+describe('SI couplings written without "="', () => {
+  // (no source needed: report text read back, not a chemistry answer)
+  it('reads "J 7.5 Hz" and "J1,2 3.6 Hz" as Check NMR Data does', () => {
+    expect(couplings('7.26 (d, J 7.5 Hz, 1H)').map((c) => [c.value, c.which])).toEqual([[7.5, '']]);
+    expect(couplings('5.21 (d, J1,2 3.6 Hz, 1H)').map((c) => [c.value, c.which])).toEqual([[3.6, '1,2']]);
+    expect(couplings('7.10 (dd, J 8.0, 2.0 Hz, 1H)').map((c) => c.value)).toEqual([8, 2]);
+    expect(couplings('4.50 (dt, JHF 47.6 Hz, 1H)').map((c) => [c.value, c.which])).toEqual([[47.6, 'HF']]);
+  });
+
+  it('takes no "=" further on as the J\'s, and no value without Hz', () => {
+    expect(couplings('7.26 (d, J 7.5 Hz, 1H), dr = 3').map((c) => c.value)).toEqual([7.5]);
+    expect(couplings('J 7.5, 1H')).toEqual([]);
+    // (the written forms read as before)
+    expect(couplings('7.26 (d, J = 7.5 Hz, 1H)').map((c) => c.value)).toEqual([7.5]);
+    expect(couplings('7.26 (d, JH–F: 47.6 Hz, 1H)').map((c) => c.value)).toEqual([47.6]);
+  });
+});
+
+describe('xTB Refine: the multiplicity asked for is checked against the electron count', () => {
+  it('never sends a multiplicity of the wrong parity to xtb', async () => {
+    const { refineWithXtb } = await import('../src/chem/xtb');
+    // methylene, CH2: 8 electrons (atomic numbers C 6, H 1, IUPAC periodic table), so an odd
+    // multiplicity only, 1 or 3; 2 can't be
+    const ch2 = { atoms: [{ z: 6, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }], bonds: [], conformers: [{ xyz: [0, 0, 0, 1.08, 0, 0, -0.3, 1.04, 0], energy: 0 }] };
+    const runs: number[] = [];
+    const run = async (job: { uhf: number }) => { runs.push(job.uhf); return { xyz: '', energy: -2.5 }; };
+    await expect(refineWithXtb(ch2, { exe: 'xtb', solvent: '', opt: false, count: 1, multiplicity: 2 }, run)).rejects.toThrow(/even number of electrons/);
+    // (nor more unpaired electrons than it has: 8 electrons, so no multiplicity of 11)
+    await expect(refineWithXtb(ch2, { exe: 'xtb', solvent: '', opt: false, count: 1, multiplicity: 11 }, run)).rejects.toThrow(/too few/);
+    expect(runs).toEqual([]);
+    await refineWithXtb(ch2, { exe: 'xtb', solvent: '', opt: false, count: 1, multiplicity: 3 }, run);
+    expect(runs).toEqual([2]);
+  });
+});
+
+describe('Check NMR Data: a very long run of digits', () => {
+  // (no source needed: hostile text, timing only)
+  it('is read in time that grows with its length, not its square', () => {
+    for (const t of ['δ ' + '1'.repeat(40000), '1H NMR (400 MHz, CDCl3) δ ' + '7'.repeat(40000), '13C NMR (101 MHz, CDCl3) δ ' + '1'.repeat(40000), '1.' + '1'.repeat(40000)]) {
+      const t0 = performance.now();
+      parsePeakLists(t);
+      expect(performance.now() - t0, t.slice(0, 30)).toBeLessThan(1500);
+    }
+  });
+
+  it('reads no part of a number longer than a shift as one', () => {
+    // 128.4 and 77.2 are carbon shifts of a textbook list; the long numbers are none
+    const c = parsePeakLists('13C NMR (101 MHz, CDCl3) δ 1234567.5, 128.4, 7.123456789, 77.2')[0];
+    expect(c.peaks.map((p) => p.value)).toEqual([128.4, 77.2]);
+    const h = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 12345678 (s, 1H), 7.26 (s, 1H)')[0];
+    expect(h.peaks.map((p) => p.value)).toEqual([7.26]);
+  });
+});
+
+describe('Knowledge Base ▸ Import Table: a column with no heading', () => {
+  // (no source needed: table headings, not chemistry)
+  it('is named by its place, made unique when the file heads another column with that name', () => {
+    const t = parseUserTable('\tColumn 1\tB\nx\t1\t2\ny\t3\t4\n', 'T', 't')!;
+    expect(t.columns.map((c) => c.label)).toEqual(['Column 1 (2)', 'Column 1', 'B']);
+    expect(new Set(t.columns.map((c) => c.key)).size).toBe(3);
+    expect(t.rows[0][t.columns[0].key]).toBe('x');
+    // (with no clash, the plain name by place, as before)
+    expect(parseUserTable('\tA\tB\nx\t1\t2\n', 'T', 't')!.columns.map((c) => c.label)).toEqual(['Column 1', 'A', 'B']);
+  });
+});
