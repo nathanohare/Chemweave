@@ -47,7 +47,7 @@ export function dateSerial(y: number, m: number, d: number): number | null {
  * A date (and time) as ISO 8601 writes it ("2024-01-05T13:30:00"), as Excel files hold one, as a day
  * number counted from 1900 (ECMA-376 Part 1, 18.17.4). Without a time zone it is the date and time as
  * written (a day number has none); with one (Z, +08:00) it is taken as that moment in UTC. NaN for text
- * that isn't a date. A time alone is on 30 December 1899, day 0.
+ * that isn't a date, a time without one (T13:30:00) too: Excel writes that on 30 December 1899, which is day 0.
  */
 export function isoSerial(v: string): number {
   const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?$/.exec(v.trim());
