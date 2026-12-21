@@ -61,6 +61,8 @@ export class RichField {
   /** What Ctrl+Z took back in the field, for Ctrl+Y to put back (emptied by the next change). */
   private redo: Ch[][] = [];
   private composing = false;
+  /** The selection as it last was, for what a script or an input method then puts in its place. */
+  private selWas: [number, number] | null = null;
 
   constructor(parts: TextPart[], private o: RichFieldOptions) {
     const el = document.createElement('div');
@@ -81,7 +83,7 @@ export class RichField {
     el.addEventListener('beforeinput', (e) => this.onInput(e));
     // an input method (Chinese, Japanese, a dead-key accent) is mid-word until compositionend: redrawing
     // the text then would end the composition and leave raw letters
-    el.addEventListener('compositionstart', () => { this.composing = true; });
+    el.addEventListener('compositionstart', () => { this.selWas = this.selection(); this.composing = true; });
     el.addEventListener('compositionend', () => { this.composing = false; this.resync(); });
     // text a script put in the box itself (execCommand, as the window types a copied drawing's SMILES in): a
     // browser tells of it only here, with no beforeinput (what the field takes in there never gets this far)
@@ -175,12 +177,15 @@ export class RichField {
     const [n1, o1] = this.spot(a), [n2, o2] = this.spot(b);
     s.setBaseAndExtent(n1, o1, n2, o2);
     this.caretAt = a === b ? a : -1;
+    this.selWas = this.selection();
   }
 
   focusAll(): void { this.el.focus(); this.select(0, this.chars.length); }
 
   private onSel = (): void => {
     const sel = this.selection();
+    // (an input method moves it as it goes: what its word replaces is what was selected when it began)
+    if (!this.composing) this.selWas = sel;
     // the caret moved somewhere else: what the bar set for the next characters is forgotten
     if (!sel || sel[0] !== sel[1] || sel[0] !== this.caretAt) { this.pending = null; this.pendingLook = null; this.caretAt = sel && sel[0] === sel[1] ? sel[0] : -1; }
     this.o.onState?.(this);
@@ -388,23 +393,27 @@ export class RichField {
   /**
    * The box's text is now `now`: what is new in it goes in as typing does (in one step, where
    * interpretation or the text before it puts it), whatever piece of the page it landed in, and the
-   * rest stays as it was. False when the text is the same (only its formatting was changed).
+   * rest stays as it was. False when the text is the same (only its formatting was changed), or when the
+   * caret has left the field, so there is no telling where the new text ends: the page is read instead.
    */
   private takeTyped(now: string, sel: [number, number] | null): boolean {
     const was = this.text();
-    if (now === was) return false;
+    if (now === was || !sel) return false;
     // the same text at both ends, the end's no further back than the caret: it stands after what was typed
     const most = Math.min(was.length, now.length);
     let tail = 0, head = 0;
-    while (tail < Math.min(most, now.length - (sel?.[1] ?? now.length)) && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
-    while (head < most - tail && was[head] === now[head]) head++;
+    while (tail < Math.min(most, now.length - sel[1]) && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+    // and the start's no further than where the selection it replaced began, so letters it repeats are new ones
+    // too (as `insert` has it; only when that selection ends where the text kept does)
+    const from = this.selWas && this.selWas[1] === was.length - tail ? this.selWas[0] : most;
+    while (head < Math.min(most - tail, from) && was[head] === now[head]) head++;
     const typed = now.slice(head, now.length - tail);
     this.remember();
     const how = this.nextPos(head);
     this.chars.splice(head, was.length - head - tail, ...typed.split('').map((c) => ({ c, ...how })));
     this.settle();
     const at = head + typed.length;
-    this.render(sel && [at, at]);
+    this.render([at, at]);
     return true;
   }
 

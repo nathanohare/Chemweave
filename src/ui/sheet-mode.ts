@@ -1931,6 +1931,26 @@ export class SheetMode {
   }
 
   /**
+   * Is a cell of these rows part of an array that goes on into column `col` from the one before? A column
+   * of structures put in there would block the whole array, the names in it included. Says why when so.
+   */
+  private refusesColumnInSpill(s: Sheet, rows: readonly { r: number }[], col: number): boolean {
+    for (const { r } of rows) {
+      const spill = this.spillAcross(s, r, col);
+      if (!spill) continue;
+      this.host.flash(`The names are part of an array from ${cellName(spill.row, spill.col)} that goes on into column ${colName(col)}, where the structures would go: copy the names, paste their values in another column, and try again there.`, 9000);
+      return true;
+    }
+    return false;
+  }
+
+  /** The array that fills both this cell and the one to its left, if one does: a column put in here would cut it. */
+  private spillAcross(s: Sheet, r: number, col: number): ReturnType<Sheet['spillAt']> {
+    const spill = s.spillAt(r, col);
+    return spill && !spill.blocked && spill.col < col ? spill : null;
+  }
+
+  /**
    * Structure from Name or SMILES: with text cells selected, each name (or SMILES) is drawn in a
    * new column to the right; otherwise a box asks for one, drawn in the active cell.
    */
@@ -1950,6 +1970,7 @@ export class SheetMode {
     if (texts.length) {
       // (the structures go in a column of their own beside the names: not when that pushes cells off the sheet)
       if (R.c1 + 1 >= MAX_COLS || s.insertLosesData('col', R.c1 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+      if (this.refusesColumnInSpill(s, texts, R.c1 + 1)) return;
       // a header (a word over names) is left alone when the column has several names
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
@@ -1974,12 +1995,16 @@ export class SheetMode {
         return !!s.cell(t.r, t.c)?.structure || typeof value !== 'string' || clipboardChemistryText(value) !== t.text;
       });
       if (moved) { this.host.flash('The names changed while they were being read, so no structures were drawn. Select the names and try again.', 8000); return; }
+      // (nor when an array has spilled there meanwhile)
+      if (this.refusesColumnInSpill(s, texts, col)) return;
+      // (an array's row over the names is no header, and a word put into it would block the array)
+      const headed = R.r1 > 0 && !this.spillAcross(s, R.r1 - 1, col);
       // into the sheet the names were read from, even when another tab or sheet shows by now
       const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
         for (const g of got) sh.setStructure(g.r, col, g.contents);
         sh.setColWidth(col, 150);
-        const head = R.r1 > 0 && !texts.some((t) => t.r === R.r1 - 1) ? R.r1 - 1 : -1;
+        const head = headed && !texts.some((t) => t.r === R.r1 - 1) ? R.r1 - 1 : -1;
         const above = head >= 0 ? sh.values.get(keyOf(head, R.c1)) : undefined;
         if (head >= 0 && typeof above === 'string' && !sh.cell(head, col)) sh.setInput(head, col, 'Structure');
       }, R);

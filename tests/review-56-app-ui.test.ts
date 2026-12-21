@@ -122,6 +122,39 @@ describe('a rich field a script types into (a copied drawing\'s SMILES in the Wi
     expect(f.text()).toBe('a');
   });
 
+  it('keeps the subscripts and bold of the rest when an input method finishes after the caret has left the field', () => {
+    for (const chem of [false, true]) {
+      const { f } = field([{ text: 'a' }, { text: 'x', sub: true }, { text: 'b', bold: true }], { looks: true, chem: () => chem });
+      f.el.dispatchEvent(new CompositionEvent('compositionstart'));
+      f.el.firstChild!.textContent = 'Qa';
+      document.getSelection()!.removeAllRanges();
+      f.el.dispatchEvent(new CompositionEvent('compositionend', { data: 'Q' }));
+      expect(f.parts()).toEqual([{ text: 'Qa' }, { text: 'x', sub: true }, { text: 'b', bold: true }]);
+      ctrl(f, 'z');
+      expect(f.text()).toBe('axb');
+    }
+  });
+
+  it('takes the formatting of the text before it when it replaces a selection that starts with the same letters', () => {
+    const parts: TextPart[] = [{ text: 'a' }, { text: 'CCN', bold: true }, { text: 'b' }];
+    const typed = field(parts, { looks: true }).f;
+    typed.select(1, 4);
+    types(typed, SMILES);
+    const { f } = field(parts, { looks: true });
+    f.select(1, 4);
+    scriptTypes(f, SMILES);
+    expect(f.parts()).toEqual(typed.parts());
+    expect(f.parts()).toEqual([{ text: 'aCCOb' }]);
+    expect(f.selection()).toEqual([4, 4]);
+    // (and from an input method, whose word replaces what was selected when it began)
+    const ime = field(parts, { looks: true }).f;
+    ime.select(1, 4);
+    ime.el.dispatchEvent(new CompositionEvent('compositionstart'));
+    scriptTypes(ime, SMILES, { isComposing: true, inputType: 'insertCompositionText' });
+    ime.el.dispatchEvent(new CompositionEvent('compositionend', { data: SMILES }));
+    expect(ime.parts()).toEqual([{ text: 'aCCOb' }]);
+  });
+
   it('waits for an input method to finish, then takes its word as one step', () => {
     const { f, got, other } = field([{ text: 'a' }]);
     f.select(1);
@@ -284,7 +317,12 @@ describe('a bar chart tile saved by an earlier version, its "Average" title on t
     expect(labels.titles()).toEqual([undefined, 'Runs']);
     const values = tile({ group: 'average', x: 'My scores', y: AVERAGE });
     values.sameLabels('sum');
+    // (the automatic one left on the vertical axis goes: it would go on naming the old statistic)
+    expect(values.titles()).toEqual(['My scores', undefined]);
+    values.wb.undo();
     expect(values.titles()).toEqual(['My scores', AVERAGE]);
+    values.sameLabels('');
+    expect(values.titles()).toEqual(['My scores', undefined]);
     // (a change that isn't of the type leaves the titles where they are, one typed now included)
     const old = tile({ group: 'average', y: AVERAGE });
     old.set({ y: { ...old.now().chart.y, title: 'Typed' } });
@@ -339,6 +377,61 @@ describe('a structure put into a cell an array formula spilled into', () => {
         expect(s.cell(row, col)?.structure, `${name} ${row},${col}`).toBeDefined();
       }
       expect(r.flashes.join(' '), name).not.toMatch(/part of an array/);
+    }
+  }, 60_000);
+
+  /** Two columns spilled from A1 (letters, then numbers). */
+  const names = (toStructure?: () => Promise<unknown>) => {
+    const r = rig(['Sheet1'], { toStructure: toStructure ?? (async () => ({ contents: drawing(), notes: [] })) } as never);
+    r.wb.edit('Set up', () => { r.wb.sheet.setInput(0, 0, '={"CC",1;"CCC",2;"CCO",3}'); });
+    return r;
+  };
+  const shown = (r: Rig) => [0, 1, 2].map((i) => [r.wb.sheet.value(i, 0), r.wb.sheet.value(i, 1)]);
+  const ARRAY = [['CC', 1], ['CCC', 2], ['CCO', 3]];
+  const pick = (r: Rig, r1: number, r2: number) => { r.priv.view.select({ r1, c1: 0, r2, c2: 0 }); };
+
+  it('is refused by Structures from Names when its new column would cut a two-column array', async () => {
+    const r = names();
+    expect(shown(r)).toEqual(ARRAY);
+    pick(r, 0, 2);
+    await r.priv.structureFromName();
+    expect(shown(r)).toEqual(ARRAY);
+    expect([0, 1, 2].some((i) => r.wb.sheet.cell(i, 1)?.structure)).toBe(false);
+    expect(r.flashes.join(' ')).toMatch(/part of an array from A1/);
+  });
+
+  it('is refused by it too when the array grows into the next column while the names are read', async () => {
+    const r: Rig = names(async () => { r.wb.edit('formula', () => r.wb.sheet.setInput(0, 0, '={"CC",1;"CCC",2;"CCO",3}')); return { contents: drawing(), notes: [] }; });
+    r.wb.edit('one column', () => r.wb.sheet.setInput(0, 0, '={"CC";"CCC";"CCO"}'));
+    pick(r, 0, 2);
+    await r.priv.structureFromName();
+    expect(shown(r)).toEqual(ARRAY);
+  });
+
+  it('Structures from Names still works on a one-column array, beside another array, and under an array\'s last row', async () => {
+    const one = names();
+    one.wb.edit('one column', () => { one.wb.sheet.setInput(0, 0, '={"CC";"CCC";"CCO"}'); one.wb.sheet.setInput(0, 1, '=SEQUENCE(3)'); });
+    pick(one, 0, 2);
+    await one.priv.structureFromName();
+    expect([0, 1, 2].map((i) => !!one.wb.sheet.cell(i, 1)?.structure)).toEqual([true, true, true]);
+    expect([0, 1, 2].map((i) => [one.wb.sheet.value(i, 0), one.wb.sheet.value(i, 2)])).toEqual([['CC', 1], ['CCC', 2], ['CCO', 3]]);
+    // (the array's last row stands where a header would: no "Structure" is written into it)
+    const under = names();
+    under.wb.edit('names', () => { under.wb.sheet.setInput(3, 0, 'CCCC'); under.wb.sheet.setInput(4, 0, 'CCCO'); });
+    pick(under, 3, 4);
+    await under.priv.structureFromName();
+    expect([3, 4].map((i) => !!under.wb.sheet.cell(i, 1)?.structure)).toEqual([true, true]);
+    expect(shown(under)).toEqual(ARRAY);
+  });
+
+  it('is refused by Structure from Name in a property column, as by Paste SMILES', async () => {
+    for (const name of ['Structure from Name', 'Paste SMILES', 'Insert Structure', 'Paste Structure']) {
+      const r = setUp(), s = r.wb.sheet;
+      r.wb.edit('property', () => s.setColDef(3, { formula: '=MW(C2)', firstRow: 1 } as never));
+      r.priv.view.selectCell(2, 3);
+      await ways[name](r);
+      expect(s.cell(2, 3)?.structure, name).toBeUndefined();
+      expect(r.flashes.join(' '), name).toMatch(/calculates a property/);
     }
   }, 60_000);
 

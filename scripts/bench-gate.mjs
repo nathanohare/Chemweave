@@ -145,18 +145,36 @@ export const FASTER_LIMIT = 0.85;
  *
  * Asked only when the measures that stayed as they were would come near failing (within 15% of their
  * budgets): one that makes everything faster alike only makes the factor smaller, and nothing fails.
+ *
+ * And only for an uneven speed-up: a machine that ran the pull request's side 15 to 25% faster than the
+ * base branch's makes every measure faster alike, with no change in the code. How much faster the machine
+ * ran (evenDrift) is taken off before anything is compared.
  */
 export function staleTypical(base, head, typical = TYPICAL_MS) {
-  const was = machineFactor(base, typical), now = machineFactor(head, typical);
+  const was = machineFactor(base, typical), now = machineFactor(head, typical), drift = evenDrift(base, head, typical);
   // (too few measures on either side to read a factor from: NaN, nothing to compare)
-  if (!(now.raw < was.raw * FASTER_LIMIT)) return [];
+  if (!(now.raw < was.raw * drift * FASTER_LIMIT)) return [];
   // (the factors as measured, not kept inside FACTOR_RANGE: a fast machine's would hide here what a later job on another one meets)
-  const before = budgetsFor(was.raw, typical), after = budgetsFor(now.raw, typical);
+  const before = budgetsFor(was.raw * drift, typical), after = budgetsFor(now.raw, typical);
   const near = (k, budgets) => typical[k] >= INSTANT_MS && head[k] > budgets[k] * FASTER_LIMIT;
   if (!Object.keys(typical).some((k) => near(k, after) && !near(k, before))) return [];
+  const machine = was.factor * drift;
   return Object.keys(typical)
-    .filter((k) => typical[k] >= INSTANT_MS && head[k] > 0 && head[k] < base[k] * FASTER_LIMIT && head[k] / was.factor < typical[k] * FASTER_LIMIT)
-    .map((k) => ({ k, typical: Number((head[k] / was.factor).toPrecision(3)) }));
+    .filter((k) => typical[k] >= INSTANT_MS && head[k] > 0 && head[k] < base[k] * drift * FASTER_LIMIT && head[k] / machine < typical[k] * FASTER_LIMIT)
+    .map((k) => ({ k, typical: Number((head[k] / machine).toPrecision(3)) }));
+}
+
+/**
+ * How much of its time on the base branch a measure the pull request didn't touch took on its side (0.8:
+ * the machine ran 20% faster), 1 at most. Read from the upper quarter of the measures' own changes, not
+ * the middle, so a pull request that makes more than half of them faster isn't taken for a faster machine.
+ */
+function evenDrift(base, head, typical) {
+  const ratios = Object.keys(typical)
+    .filter((k) => typical[k] >= INSTANT_MS && base[k] > 0 && head[k] > 0)
+    .map((k) => head[k] / base[k])
+    .sort((a, b) => a - b);
+  return ratios.length ? Math.min(1, ratios[Math.round((ratios.length - 1) * 0.75)]) : 1;
 }
 
 /** Each measure's budget in ms on a machine `factor` times slower than a typical one. */

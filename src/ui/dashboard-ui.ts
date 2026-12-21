@@ -36,17 +36,17 @@ export const valueAxis = (kind: ChartKind): 'x' | 'y' => (kind === 'bar' ? 'x' :
 /**
  * The axis that holds the title `title` the rows' combining gave, or null when neither does (a title typed
  * by hand stays). A bar chart saved by an earlier version has it on the vertical axis, though its values
- * are on the horizontal one.
+ * are on the horizontal one, where a title may have been typed since.
  */
 const autoTitleAxis = (chart: Chart, title: string): 'x' | 'y' | null => {
   const a = valueAxis(chart.kind);
   if (chart[a].title === title) return a;
-  return a === 'x' && !chart.x.title && chart.y.title === title ? 'y' : null;
+  return a === 'x' && chart.y.title === title ? 'y' : null;
 };
-/** A chart with the title taken off one axis (`from`, if any) and `title` put on another. */
+/** A chart with the title taken off one axis (`from`, if any) and `title` put on another, unless that one has a title typed by hand. */
 const moveTitle = (chart: Chart, from: 'x' | 'y' | null, to: 'x' | 'y', title: string | undefined): Chart => {
   const out = from ? { ...chart, [from]: { ...chart[from], title: undefined } } : chart;
-  return { ...out, [to]: { ...out[to], title } };
+  return from !== to && out[to].title ? out : { ...out, [to]: { ...out[to], title } };
 };
 /**
  * A chart's series' names as its data names its columns, as the axis title was made from them: a

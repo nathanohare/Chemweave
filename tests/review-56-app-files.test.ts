@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { parseUserTable, tableTsv, type KbTable } from '../src/kb/tables';
 import { readXlsx } from '../src/io/xlsx';
+import { readOds } from '../src/io/ods';
 import { writeDrawing, type OutFormat } from '../src/cli/ops';
 import { installDom } from '../src/cli/engine';
 import { Doc } from '../src/model';
@@ -72,6 +73,35 @@ describe('a time stored as an ISO date on 1899-12-30', () => {
   });
 });
 
+describe('a time stored as a date and time on 1899-12-30 in an .ods file', () => {
+  /** An OpenDocument sheet with these cells in row 1. */
+  const ods = (cells: string): Uint8Array => zipSync({
+    mimetype: strToU8('application/vnd.oasis.opendocument.spreadsheet'),
+    'content.xml': strToU8(`<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-row>${cells}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`),
+  });
+  const cell = (date: string, shown: string, formula = '') => `<table:table-cell ${formula} office:value-type="date" office:date-value="${date}"><text:p>${shown}</text:p></table:table-cell>`;
+
+  it('opens as that time, not as text, and shows as one', async () => {
+    installDom();
+    // (the null date, 1899-12-30 unless the file says otherwise, is day 0: OpenDocument 1.2 Part 1, 19.614 and 9.4.2)
+    const s = (await readOds(ods(cell('1899-12-30T06:00:00', '06:00') + cell('1899-12-30T00:00:00', '00:00') + cell('1899-12-30T23:59:59', '23:59')))).book.sheets[0];
+    expect([0, 1, 2].map((c) => s.value(0, c))).toEqual([0.25, 0, expect.closeTo(86399 / 86400, 9)]);
+    expect([0, 1, 2].map((c) => s.shownText(0, c))).toEqual(['6:00:00', '0:00:00', '23:59:59']);
+  });
+
+  it('gives a formula\'s cell a time format too', async () => {
+    installDom();
+    const s = (await readOds(ods(cell('1899-12-30T06:00:00', '06:00', 'table:formula="of:=1/4"')))).book.sheets[0];
+    expect(s.shownText(0, 0)).toBe('6:00:00');
+  });
+
+  it('leaves other dates, and that day with no time, as they were', async () => {
+    installDom();
+    const s = (await readOds(ods(cell('1900-01-01T06:00:00', 'a') + cell('2024-03-01T13:30:00', 'b') + cell('2024-03-01', 'c') + cell('1899-12-30', '1899-12-30') + cell('1899-12-29T06:00:00', 'early')))).book.sheets[0];
+    expect([0, 1, 2, 3, 4].map((c) => s.shownText(0, c))).toEqual(['1900-01-01 6:00', '2024-03-01 13:30', '2024-03-01', '1899-12-30', 'early']);
+  });
+});
+
 // (a 1 × 1 PNG, written by hand to the PNG specification)
 const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBApH3oiYAAAAASUVORK5CYII=';
 const LEFT_OUT = 'left out, as the command line can\'t work that in';
@@ -118,6 +148,17 @@ describe('command line: pictures hidden in the drawing', () => {
       for (const fx of [{ shape: 'ellipse' }, { bright: 0.2 }]) {
         for (const hide of [{ hidden: true }, { ole: { hidden: true } }]) {
           expect(await notes(format, { fx, ...hide } as unknown as Partial<Shape>), `${format} ${JSON.stringify([fx, hide])}`).toEqual([]);
+        }
+      }
+    }
+  }, 60_000);
+
+  it('are not counted in a PowerPoint or Word file either, whichever way they are hidden', async () => {
+    for (const format of ['pptx', 'docx'] as const) {
+      for (const fx of [{ shape: 'ellipse' }, { bright: 0.2 }, { bg: { keep: [], drop: [] } }]) {
+        for (const hide of [{ hidden: true }, { ole: { id: 'o1', hidden: true } }]) {
+          const got = await notes(format, { fx, ...hide } as unknown as Partial<Shape>);
+          expect(got.filter((n) => n.includes('Picture Format settings')), `${format} ${JSON.stringify([fx, hide])}`).toEqual([]);
         }
       }
     }

@@ -76,6 +76,25 @@ describe('what must go on failing', () => {
   });
 });
 
+describe('a real speed-up with the measures spread over their typical times', () => {
+  const spread = Object.fromEntries(Object.entries(TYPICAL).map(([k, t], i) => [k, t * (1 + 0.35 * ((i * 7) % 19) / 18)]));
+  const faster = (drift: number, only: string[]) => Object.fromEntries(Object.entries(spread).map(([k, t]) => [k, t * drift * (only.includes(k) ? 0.5 : 1)]));
+
+  it('is still asked for, also when the machine ran the pull request faster', () => {
+    for (const drift of [1, 0.9, 0.8]) {
+      const got = stale(spread, faster(drift, cdxml));
+      expect(got.map((x) => x.k), String(drift)).toEqual(cdxml);
+      // (the time on the base branch's machine: the drift isn't counted as faster code)
+      for (const { k, typical } of got) expect(typical, k).toBeCloseTo(spread[k] * 0.5 / machineFactor(spread).factor, 0);
+    }
+  });
+
+  it('is asked for when more than half of the measures got faster', () => {
+    const most = big.slice(0, 12);
+    expect(stale(scaled(1), scaled(0.5, most, 1)).map((x) => x.k)).toEqual(most);
+  });
+});
+
 describe('the new typical times are not asked for', () => {
   it('when nothing changed, a few measures got faster, or some jitter', () => {
     expect(stale(scaled(1), scaled(1))).toEqual([]);
@@ -88,6 +107,19 @@ describe('the new typical times are not asked for', () => {
   it('when everything got faster alike, which fails nothing later', () => {
     expect(stale(scaled(1), scaled(0.75))).toEqual([]);
     expect(failing(scaled(0.75), scaled(0.75 * 1.2))).toEqual([]);
+  });
+
+  it('when the machine ran the pull request evenly faster than the base branch, whatever the measures\' spread over their typical times', () => {
+    // (each measure 1.0 to 1.35 times its typical time on the base branch, as they are once the typical times are some weeks old)
+    const spread = Object.fromEntries(Object.entries(TYPICAL).map(([k, t], i) => [k, t * (1 + 0.35 * ((i * 7) % 19) / 18)]));
+    for (const m of [0.67, 1, 1.3]) for (const drift of [0.84, 0.8, 0.75, 0.6]) {
+      const base = Object.fromEntries(Object.entries(spread).map(([k, t]) => [k, t * m]));
+      // (exactly even, and with jitter of up to 5% either way)
+      for (const jitter of [[1], [0.96, 1.05, 1, 0.95, 1.03]]) {
+        const head = Object.fromEntries(Object.entries(base).map(([k, t], i) => [k, t * drift * jitter[i % jitter.length]]));
+        expect(stale(base, head), `${m} ${drift}`).toEqual([]);
+      }
+    }
   });
 
   it('when a side has too few measures to tell', () => {
