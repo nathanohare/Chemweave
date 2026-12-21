@@ -22,6 +22,7 @@ import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
+import { pagesApart, tablesApart } from '../document/split-tables';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
@@ -1922,7 +1923,10 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
-  const w = new OdtWriter(t, deps);
+  // (a table sharing its paragraph with text is split from it: a text:p can't hold a table)
+  const apart = tablesApart(t);
+  t = apart.t;
+  const w = new OdtWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
   const body = await w.body();
   // the headers and footers, on the master page (a later section's own are not written here: said so)
   const master = await w.masterParts();

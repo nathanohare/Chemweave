@@ -1,0 +1,104 @@
+// A table is one character of its paragraph's text here, so text can stand beside it in the same
+// paragraph (Backspace at the start of the line after a table joins them). Word, OpenDocument and
+// RTF have tables only between paragraphs, so their writers work on a copy with such paragraphs
+// split: the text before the table, the table, the text after it, as they are drawn here.
+
+import type { ParaStyle, TextRun } from '../model';
+import { fitParas, splitParagraphs } from '../text/paragraphs';
+import type { DocObject, DocText, HeaderFooter, HfBody } from './document';
+
+type Objects = Record<number, DocObject | undefined>;
+interface Split { runs: TextRun[]; paras: ParaStyle[]; /** Each paragraph's number before the split. */ from: number[] }
+
+/** What a paragraph has once, at its start: it stays with the first part only. */
+const AT_START = ['pageBreak', 'colBreak', 'section', 'clear', 'soft', 'marks', 'spaceBefore'] as const;
+/** And what goes with its first text: the list number or bullet, the first line's indent and the marked entries. */
+const AT_TEXT = ['xe', 'ta', 'wpx', 'startAt', 'restart', 'firstLine'] as const;
+
+const without = (ps: ParaStyle, keys: readonly (keyof ParaStyle)[]): ParaStyle => {
+  const out = { ...ps };
+  for (const k of keys) delete out[k];
+  return out;
+};
+
+/** Text with each table in a paragraph of its own; null when each is already. */
+function splitText(runs: TextRun[], paras: ParaStyle[] | undefined, objects: Objects): Split | null {
+  const isTable = (r: TextRun) => r.obj !== undefined && objects[r.obj]?.kind === 'table';
+  if (!runs.some(isTable)) return null;
+  const lines = splitParagraphs(runs);
+  // (one run can hold a table's character more than once)
+  if (!lines.some((l) => l.some(isTable) && (l.length > 1 || l[0].text.length > 1))) return null;
+  // each paragraph's own break, as it was
+  const breaks: TextRun[] = [];
+  for (const r of runs) for (let i = r.text.indexOf('\n'); i >= 0; i = r.text.indexOf('\n', i + 1)) breaks.push({ ...r, text: '\n' });
+  const styles = fitParas(paras, lines.length);
+  const out: Split = { runs: [], paras: [], from: [] };
+  lines.forEach((line, p) => {
+    const parts: { runs: TextRun[]; table: boolean }[] = [];
+    for (const r of line) {
+      if (isTable(r)) for (const ch of r.text) parts.push({ runs: [{ ...r, text: ch }], table: true });
+      else if (parts.length && !parts[parts.length - 1].table) parts[parts.length - 1].runs.push(r);
+      else parts.push({ runs: [r], table: false });
+    }
+    if (!parts.length) parts.push({ runs: [], table: false });
+    const ps = styles[p];
+    const firstText = parts.findIndex((x) => !x.table);
+    parts.forEach((part, i) => {
+      if (i > 0) {
+        // (inserted or deleted with what is on both sides of it, so accepting or rejecting the change leaves no empty line)
+        const a = parts[i - 1].runs[parts[i - 1].runs.length - 1].rev, b = part.runs[0].rev;
+        out.runs.push({ text: '\n', ...(a && a === b ? { rev: a } : {}) });
+      }
+      out.runs.push(...part.runs);
+      let style = parts.length === 1 ? ps : i === 0 ? { ...ps } : without(ps, AT_START);
+      if (parts.length > 1) {
+        // (in a list the rest carries on the item, a table too, so the items after it count on)
+        if (part.table || i !== firstText) style = { ...without(style, AT_TEXT), ...(ps.list ? { cont: true } : {}) };
+        if (i < parts.length - 1) delete style.spaceAfter;
+      }
+      out.paras.push(style);
+      out.from.push(p);
+    });
+    if (p < lines.length - 1) out.runs.push(breaks[p]);
+  });
+  return out;
+}
+
+/**
+ * The document with every table in a paragraph of its own: in the text, table cells, text boxes,
+ * headers and footers. The document itself when there is nothing to split. `from` gives each
+ * paragraph's number in the document given, for what is known by those (its page).
+ */
+export function tablesApart(t: DocText): { t: DocText; from?: number[] } {
+  let changed = false;
+  const body = <B extends { runs: TextRun[]; paras?: ParaStyle[] }>(b: B): B => {
+    const s = splitText(b.runs, b.paras, t.objects);
+    if (!s) return b;
+    changed = true;
+    return { ...b, runs: s.runs, paras: s.paras };
+  };
+  const hfOf = (hf: HeaderFooter): HeaderFooter => {
+    if (!hf.bodies) return hf;
+    const bodies = Object.entries(hf.bodies).map(([k, b]) => [k, b && body(b)] as [string, HfBody | undefined]);
+    return bodies.some(([k, b]) => b !== hf.bodies![k as keyof typeof hf.bodies]) ? { ...hf, bodies: Object.fromEntries(bodies) } : hf;
+  };
+  const objects: Record<number, DocObject> = {};
+  for (const [k, o] of Object.entries(t.objects)) {
+    if (o?.kind === 'textbox') objects[Number(k)] = body(o);
+    else if (o?.kind === 'table') {
+      const rows = o.table.rows.map((row) => { const cells = row.map(body); return cells.some((c, i) => c !== row[i]) ? cells : row; });
+      objects[Number(k)] = rows.some((r, i) => r !== o.table.rows[i]) ? { ...o, table: { ...o.table, rows } } : o;
+    } else objects[Number(k)] = o;
+  }
+  const hf = hfOf(t.hf);
+  const s = splitText(t.runs, t.paras, t.objects);
+  const paras = (s?.paras ?? t.paras).map((p) => {
+    const own = p.section?.hf && hfOf(p.section.hf);
+    return own && own !== p.section!.hf ? { ...p, section: { ...p.section!, hf: own } } : p;
+  });
+  if (!s && !changed) return { t };
+  return { t: { ...t, runs: s?.runs ?? t.runs, paras, objects, hf }, ...(s ? { from: s.from } : {}) };
+}
+
+/** Each paragraph's page after tablesApart. */
+export const pagesApart = (pages: string[] | undefined, from: number[] | undefined): string[] | undefined => (pages && from ? from.map((p) => pages[p] ?? '') : pages);

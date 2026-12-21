@@ -14,6 +14,7 @@
 
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName } from '../document/bookmarks';
+import { pagesApart, tablesApart } from '../document/split-tables';
 import { allHf, hfFieldText, numbersFor, pageTotalOf, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
@@ -238,7 +239,9 @@ function itemBeforeOf(ps: readonly (ParaStyle | undefined)[]): (i: number) => Pa
 
 export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise<Uint8Array> {
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
-  return new DocxWriter(pruneObjects(t), deps, deps.pages?.(t), deps.pageCount?.(t)).write(title);
+  // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
+  const apart = tablesApart(pruneObjects(t));
+  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t)).write(title);
 }
 
 /**
@@ -1755,14 +1758,27 @@ class DocxWriter {
     const lists = this.ownLists(paras);
     const outer = this.shownN;
     const blockTo = this.blockControls(ps);
+    let lastTable = false;
     for (let p = 0; p < n; p++) {
       this.shownN = lists[p].n;
       const before = ps.length;
-      blockTo(paras[p]?.cc, (runsOf[p] ?? []).map((r) => r.obj));
-      if (p > 0 && ps.length === before && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = joinTo(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
-      else ps.push(await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num));
+      const runs = runsOf[p] ?? [];
+      blockTo(paras[p]?.cc, runs.map((r) => r.obj));
+      // a paragraph holding just a table: Word's own table, two in a row kept apart by an empty paragraph, as in the text
+      const only = runs.length === 1 && runs[0].obj !== undefined ? this.t.objects[runs[0].obj] : undefined;
+      if (only?.kind === 'table') {
+        if (lastTable) ps.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
+        ps.push(this.tableMarkXml(paras[p], only.table) + await this.docTable(main, only.table, paras[p].align ?? 'left'));
+        lastTable = true;
+        continue;
+      }
+      if (p > 0 && !lastTable && ps.length === before && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = joinTo(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
+      else ps.push(await this.paragraph(main, paras[p], runs, lists[p].num));
+      lastTable = false;
     }
     blockTo(undefined);
+    // (Word's text boxes end with a paragraph, after any table in them: ECMA-376 part 1, 17.4.37)
+    if (lastTable) ps.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
     this.shownN = outer;
     const N = styleOf(this.t, {});
     const lines = o.runs.reduce((a, r) => a + (r.text.match(/\n/g)?.length ?? 0), 1);
