@@ -453,12 +453,13 @@ When the show ends, a window lists each slide's time (🎙 marks the ones with n
 
 ## Printing handouts
 
-**File ▸ Print…** (Ctrl+P) asks for a layout:
+**File ▸ Print…** (Ctrl+P) opens the [Print screen](files-and-sharing.md). Its **Layout** list has:
 
-- **Full page slides**, one to a page;
+- **Full Page Slides**, one to a page;
+- **Notes Pages**, and the **Outline** (each slide's title and text);
 - **Handouts** with 2, 3, 4, 6 or 9 slides a page. Three a page leaves lines beside each slide for notes.
 
-For handouts you can also pick the paper and **Frame the slides**. You pick the printer and the number of copies next (in the system's Print window, or in the Windows app its own Print window), which can also save a PDF.
+**Frame Slides** draws a border round the slides. **Print Hidden Slides** shows when the presentation has hidden slides. **Print Comments** adds a page of comments after each slide that has any (with full page slides and notes pages). The layout, color, hidden slides, frame and whether slides are scaled to fit the paper are saved in the PowerPoint file when you print.
 
 **View** tab ▸ **Notes Master…** sets how notes pages are laid out (orientation, the size of the slide's picture, the notes' font, header, footer, date and page number), and **Handout Master…** does the same for handouts (slides per page, orientation, borders round the slides, header, footer, date and page number).
 
