@@ -468,11 +468,12 @@ const NOT_HEADER_ALL = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/gi;
 /** Words just before a bracket that make it a literature comparison: "cf. lit. (300 MHz, acetone)". */
 const QUALIFIED = /(?:^|[^A-Za-z])(?:cf|lit|see|compare|literature)\.?\s{0,3}$/i;
 /** Words just before a bracket that make it a literature comparison for withoutLiteratureBrackets: "cf. (…)", "compare (…)",
- *  "literature (…)", "lit. (…)"; never a pointer, "see (400 MHz, CDCl3)", nor a bare "lit" in a sentence, "spectrum matched
+ *  "literature (…)", "lit. (…)", "cf. lit (…)"; never a pointer, "see (400 MHz, CDCl3)", nor a bare "lit" in a sentence, "spectrum matched
  *  lit (CDCl3)", whose brackets may be the report's own (rule-6 review of batch 1446). */
-const LITERATURE_BEFORE = /(?:^|[^A-Za-z])(?:cf\.?|compare|literature|lit\.)\s{0,3}$/i;
-/** The same words at a bracket's start: "(cf. lit. 300 MHz, acetone)", "(lit. 300 MHz)"; never "(see below, 400 MHz)". */
-const LITERATURE_START = /^[\s([]{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
+const LITERATURE_BEFORE = /(?:^|[^A-Za-z])(?:(?:cf\.?|compare)(?:\s{0,3}lit\.?)?|literature|lit\.)\s{0,3}$/i;
+/** The same words at a bracket's start: "(cf. lit. 300 MHz, acetone)", "(lit. 300 MHz)"; never "(see below, 400 MHz)",
+ *  nor a header that starts with a note in brackets of its own, "((cf. Fig. 2), 400 MHz, CDCl3)". */
+const LITERATURE_START = /^\s{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
 /** The text with each bracket (round or square) that is a literature comparison blanked, its length kept: one with a
  *  literature word before it, "cf. lit. (300 MHz, acetone)", or at its start, "(cf. lit. 300 MHz, acetone)". For the
  *  preamble's readers of the solvent and frequency, as reportHeaders leaves such a bracket out of the header. A bracket
@@ -498,6 +499,14 @@ export function withoutLiteratureBrackets(text: string): string {
   let out = '', from = 0;
   for (const [a, b] of cuts) { out += text.slice(from, a) + ' '.repeat(b - a); from = b; }
   return out + text.slice(from);
+}
+/** The text with the literature brackets of its preamble blanked (withoutLiteratureBrackets), its length kept, when the
+ *  report's own numbers follow: "13C NMR; cf. lit. (δ 171.36, 60.49); δ 171.4, 60.5" has two measured shifts, not four. A
+ *  text whose only numbers are in the bracket is left as it is. */
+export function withoutLiteratureList(text: string): string {
+  const end = preambleEnd(text);
+  if (end >= text.length || !/\d/.test(text.slice(end))) return text;
+  return withoutLiteratureBrackets(text.slice(0, end)) + text.slice(end);
 }
 /** A δ heading with the frequency after it, "δC, 100.6 MHz,": part of the preamble. */
 const DELTA_FREQUENCY = /^[HC]?\s{0,3}[,:]?\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/;
