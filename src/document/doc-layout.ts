@@ -951,18 +951,24 @@ export class DocLayouter {
         const to = secOf[q] ?? 0;
         if (to !== (secOf[q - 1] ?? 0) && !(secs[to].kind === 'continuous' && samePaper(secs[to].page, page))) return 0;
         const ls = laid[q].lines, all = paras[q].keepLines ? sum(ls.map(heightOf)) : 0;
-        return (paras[q].spaceBefore ?? 0) + Math.max(sum(ls.slice(0, 2).map(heightOf)), all <= textH ? all : 0, keptRows(ls, heightOf), floatsBelow(q));
+        return (paras[q].spaceBefore ?? 0) + (bRoom?.above[q] ?? 0) + Math.max(sum(ls.slice(0, 2).map(heightOf)), all <= textH ? all : 0, keptRows(ls, heightOf), floatsBelow(q));
       };
-      if (ps.keepNext && hasContent && p + 1 < n) {
-        const own = before() + sum(hs) + (ps.spaceAfter ?? 0);
+      const canSplit = (q: number): boolean => laid[q].lines.length > 2 && !paras[q].keepLines;
+      // (one below a paragraph kept with it, which can be split, isn't taken from it to the next page:
+      // its last lines go there, with the paragraph after it)
+      const held = p > 0 && !!paras[p - 1].keepNext && canSplit(p);
+      if (ps.keepNext && hasContent && p + 1 < n && !held) {
+        const own = before() + sum(hs) + (ps.spaceAfter ?? 0) + (bRoom?.below[p] ?? 0);
         let need = own + startNeed(p + 1);
         // the paragraphs after it that are kept with their next too (a section's heading, a
         // compound's title under it, then its text) stay together, as in Word, unless all of them
         // are taller than a page (worked out at the first of them: the others follow it)
-        let run = own;
+        let run = own, split = canSplit(p + 1) ? own + startNeed(p + 1) : 0;
         for (let q = p > 0 && paras[p - 1].keepNext && !ps.colBreak ? n : p + 1; q + 1 < n && paras[q].keepNext && startNeed(q + 1) > 0; q++) {
-          run += (paras[q].spaceBefore ?? 0) + sum(laid[q].lines.map(heightOf)) + (paras[q].spaceAfter ?? 0);
-          if (run + startNeed(q + 1) > textH) { need = own + startNeed(p + 1); break; }
+          run += (paras[q].spaceBefore ?? 0) + (bRoom?.above[q] ?? 0) + sum(laid[q].lines.map(heightOf)) + (paras[q].spaceAfter ?? 0) + (bRoom?.below[q] ?? 0);
+          // (then the heading and what follows it down to the first paragraph that can be split)
+          if (run + startNeed(q + 1) > textH) { need = split || own + startNeed(p + 1); break; }
+          if (!split && canSplit(q + 1)) split = run + startNeed(q + 1);
           need = Math.max(need, run + startNeed(q + 1));
         }
         if (startNeed(p + 1) > 0 && cursor + need > room() + 0.01 && need <= textH) nextColumn();

@@ -5,7 +5,8 @@
 import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
 import { pictureMeasure } from './renderer';
-import { numberFitting } from '../sheet/numfmt';
+import { numberFitting, numberWrapping, wrapWords } from '../sheet/numfmt';
+import { themeOf } from '../sheet/themes';
 import type { Workbook } from '../sheet/workbook';
 
 /** A picture for a document: its data URL and its size in points (`px` its pixels, for bitmaps). */
@@ -75,6 +76,7 @@ export function iconPicture(name: string): ObjectPicture {
   return { src: svgUrl(svg), w, h };
 }
 
+const n3 = (n: number) => Number(n.toFixed(3));
 const MAX_ROWS = 40, MAX_COLS = 15;
 const COL_PX = 64, ROW_PX = 20;
 
@@ -131,21 +133,25 @@ export function cellsPicture(book: Workbook): ObjectPicture | null {
       const x = align === 'right' ? right - 3 : align === 'center' ? (left + right) / 2 : left + 3;
       const size = (st?.size ?? 11) * (96 / 72);
       const y = st?.valign === 'top' ? top + size : st?.valign === 'middle' ? (top + bottom) / 2 + size * 0.35 : bottom - 4;
-      const family = `${cssFamily(st?.font || 'Calibri')}, Carlito, Arial, sans-serif`;
+      const family = `${cssFamily(st?.font || (book.theme ? themeOf(book.theme).minor : 'Calibri'))}, Carlito, Arial, sans-serif`;
       const style = `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold' : ''}`.trim();
+      const widthOf = (t: string) => pictureMeasure(t, size, family, style);
       // a number too wide for its cell is rounded or ####, as in the grid
-      const text = typeof v === 'number' ? numberFitting(v, full, st?.numFmt, cw - 6, (t) => pictureMeasure(t, size, family, style)) : full;
+      const text = typeof v === 'number' ? (st?.wrap ? numberWrapping : numberFitting)(v, full, st?.numFmt, cw - 6, widthOf) : full;
+      // with Wrap Text on, on as many lines as it takes
+      const rowsOf = st?.wrap ? wrapWords(text, cw - 6, widthOf) : [text];
+      const step = size * 1.22, up = (rowsOf.length - 1) * step * (st?.valign === 'top' ? 0 : st?.valign === 'middle' ? 0.5 : 1);
       const look = `${st?.bold ? ' font-weight="bold"' : ''}${st?.italic ? ' font-style="italic"' : ''}${st?.underline ? ' text-decoration="underline"' : ''}`;
       // text runs on over empty cells beside it, as in Excel, up to the first filled one (numbers,
       // and the text of a merged block, always stay in their cell)
       let from = c, to = c2;
-      if (typeof v !== 'number' && !block) {
+      if (typeof v !== 'number' && !block && !st?.wrap) {
         if (align !== 'right') while (to + 1 < cols && !filled(r, to + 1)) to++;
         if (align !== 'left') while (from > 0 && !filled(r, from - 1)) from--;
       }
       const cut = { x1: xs[from], x2: xs[to + 1] };
       clips.push(`<clipPath id="k${r}_${c}"><rect x="${cut.x1}" y="${top}" width="${cut.x2 - cut.x1}" height="${ch}"/></clipPath>`);
-      texts.push(`<text x="${x}" y="${y}" font-family="${esc(family)}" font-size="${size.toFixed(2)}" fill="${esc(st?.color ?? '#000')}" text-anchor="${align === 'right' ? 'end' : align === 'center' ? 'middle' : 'start'}"${look} clip-path="url(#k${r}_${c})">${esc(text)}</text>`);
+      rowsOf.forEach((row, i) => texts.push(`<text x="${x}" y="${n3(y - up + i * step)}" font-family="${esc(family)}" font-size="${size.toFixed(2)}" fill="${esc(st?.color ?? '#000')}" text-anchor="${align === 'right' ? 'end' : align === 'center' ? 'middle' : 'start'}"${look} clip-path="url(#k${r}_${c})">${esc(row)}</text>`));
     }
   }
   out.push(clips.length ? `<defs>${clips.join('')}</defs>` : '', ...fills, `<path d="${lines.join('')}" stroke="#d4d4d4" stroke-width="1" fill="none"/>`, ...borders, ...texts, '</svg>');

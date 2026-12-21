@@ -38,6 +38,27 @@ describe('Numbers too wide for their column in the picture of an embedded workbo
     expect(texts[1]).toMatch(/^#+$/);
     expect(texts[2]).toBe('12.50');
   });
+
+  /** The picture's texts and their fonts, for a workbook with one cell. */
+  const shown = (input: string, look: Record<string, unknown>, theme?: string) => {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    wb.edit('t', () => { s.setInput(0, 0, input); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, look); if (theme) wb.setTheme({ ...DEFAULT_THEME, minor: theme }); });
+    const svg = strFromU8(fromDataUrl(cellsPicture(wb)!.src).bytes);
+    return [...svg.matchAll(/<text [^>]*font-family="([^"]*)"[^>]*>([^<]*)<\/text>/g)].map((m) => ({ font: m[1], text: m[2] }));
+  };
+
+  it('are left on their lines with Wrap Text on when each line fits, and text wraps too', () => {
+    // (a date on two lines, each short enough: 1 March 2026 is day 46082 in Excel's calendar)
+    expect(shown('46082', { numFmt: 'd mmmm yyyy', wrap: true }).map((x) => x.text)).toEqual(['1 March', '2026']);
+    expect(shown('melting point', { wrap: true }).map((x) => x.text)).toEqual(['melting', 'point']);
+    expect(shown('melting point', {}).map((x) => x.text)).toEqual(['melting point']);
+  });
+
+  it('are in the theme\'s body font where the cell has none', () => {
+    expect(shown('12.5', {}, 'Georgia')[0].font).toContain('Georgia');
+    expect(shown('12.5', { font: 'Arial' }, 'Georgia')[0].font).not.toContain('Georgia');
+  });
 });
 
 describe('Numbers too wide for their column', () => {
@@ -70,8 +91,17 @@ describe('Numbers too wide for their column', () => {
     expect(printed(['46023'], (s) => s.patchStyle(column(1), { numFmt: 'd mmmm yyyy', wrap: true }))).toEqual(['1 January 2026']);
   });
 
-  it('are printed whole in a merged block wide enough for them', () => {
-    expect(printed(['11111111.02'], (s) => s.merge({ r1: 0, c1: 0, r2: 0, c2: 1 }))).toContain('11111111.02');
+  it('are never broken at the spaces between their digits', () => {
+    expect(printed(['12345678'], (s) => s.patchStyle(column(1), { numFmt: '# ### ##0', wrap: true }))).toEqual(['#########']);
+  });
+
+  it('are printed whole in a merged block wide enough for them, and rounded to the part of one on the page', () => {
+    // (with something in column B, so that the page has both of the block's columns)
+    expect(printed(['11111111.02'], (s) => { s.merge({ r1: 0, c1: 0, r2: 0, c2: 1 }); s.setInput(1, 1, 'x'); })).toContain('11111111.02');
+    // (a manual break between its two columns)
+    const cut = printed(['11111111.02'], (s) => { s.merge({ r1: 0, c1: 0, r2: 0, c2: 1 }); s.setInput(1, 1, 'x'); s.setPageSetup({ colBreaks: [1] }); });
+    expect(cut).toContain('11111111');
+    expect(cut).not.toContain('11111111.02');
   });
 
   it('are measured in the font they print in, the theme\'s body font where the cell has none', () => {
@@ -135,6 +165,13 @@ describe('Keep with next over several paragraphs', () => {
   it('moves a heading with a paragraph whose lines are kept together', () => {
     const got = placed([['Section', { keepNext: true }], [LONG, { keepLines: true }]]);
     for (const [head, text] of got) expect(text).toBe(head);
+    expect(new Set(got.map((g) => g[0]))).toEqual(new Set([0, 1]));
+  });
+
+  it('moves a heading with its title above a long paragraph, itself kept with the next, that has to split', () => {
+    const huge = Array.from({ length: 8 }, () => LONG).join(' ');
+    const got = placed([['Section', { keepNext: true }], ['Compound', { keepNext: true }], [huge, { keepNext: true }], ['end', {}]]);
+    for (const [head, title, text] of got) expect([title, text]).toEqual([head, head]);
     expect(new Set(got.map((g) => g[0]))).toEqual(new Set([0, 1]));
   });
 

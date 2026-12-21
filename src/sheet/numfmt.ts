@@ -82,6 +82,29 @@ export function numberFitting(n: number, text: string, numFmt: string | undefine
   return (general ? generalFitting(n, (t) => widthOf(t) <= room) : null) ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, widthOf('#')))));
 }
 
+/**
+ * The same in a cell with Wrap Text on: a date or time can break between its words, so it stays as it
+ * is when each line of it fits; any other number is never broken (12 345 678 would read as two).
+ */
+export function numberWrapping(n: number, text: string, numFmt: string | undefined, room: number, widthOf: (t: string) => number): string {
+  const lines = dateKind(numFmt) ? wrapWords(text, room, widthOf) : text.split('\n');
+  return lines.every((l) => widthOf(l) <= room) ? text : numberFitting(n, text, numFmt, room, widthOf);
+}
+
+/** Text broken between its words, and at its own line breaks, into lines that fit a width. */
+export function wrapWords(text: string, width: number, widthOf: (t: string) => number): string[] {
+  const out: string[] = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (const word of (para.match(/\S*\s|\S+$/g) ?? [para])) {
+      if (line && widthOf(line + word) > width) { out.push(line.trimEnd()); line = word; }
+      else line += word;
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+
 interface Section {
   /** Literal text and placeholders, in order. */
   parts: Part[];
