@@ -158,16 +158,12 @@ describe('lock files, with the shell working on several threads', () => {
 
   it('a lock asked for before closing, but only reached after it, is not written', async () => {
     const { tab, keeper } = make();
-    // (waiting behind the same lock being taken away; and still finding out who has the file)
-    void keeper.lockFor(tab, '/w/a.cdxml');
-    await letAllGo();
-    void keeper.unlockFor(tab, '/w/a.cdxml');
+    // (still finding out who is using the app as closing begins: once by the SI project's way in, once by an opened file's)
     void keeper.lockFor(tab, '/w/a.cdxml');
     keeper.opened(tab);
-    const end = keeper.end();
-    await letAllGo();
-    await end;
-    await letAllGo();
+    await keeper.end();
+    for (let i = 0; i < 5; i++) await tick();
+    expect(names().filter((n) => n.startsWith('write_lock_file'))).toEqual([]);
     expect(locks.size).toBe(0);
   });
 
