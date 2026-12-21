@@ -66,6 +66,66 @@ describe('naming key presses', () => {
     expect(chordOf(press('}', { code: 'Digit0', ctrlKey: true, altKey: true, getModifierState: altGr }))).toBe('}');
   });
 
+  // The layouts below are the standard Windows ones (Microsoft's keyboard layout charts): what each key types on its own.
+  const ctrl = (key: string, code: string, more: Partial<KeyPress> = {}) => chordOf(press(key, { code, ctrlKey: true, ...more }));
+  it('reads the punctuation a key types on German, French and other keyboards', () => {
+    const does = (chord: string | null, ctx: 'command' | 'sheet' | 'text' = 'command') => DEFAULT_KEYS[ctx][chord ?? '']?.replace(/^(command|text) /, '');
+    // German (and Swiss, Italian, Spanish): - on the US / key, + on the US ] key
+    expect(ctrl('-', 'Slash')).toBe('Ctrl+-');
+    expect(ctrl('+', 'BracketRight')).toBe('Ctrl++');
+    expect(does(ctrl('-', 'Slash'))).toBe('zoom-out');
+    expect(does(ctrl('-', 'Slash'), 'sheet')).toBe('delete-cells');
+    expect(does(ctrl('+', 'BracketRight'))).toBe('zoom-in');
+    expect(does(ctrl('+', 'BracketRight'), 'text')).toBe('sup');
+    expect(ctrl('-', 'Slash', { ctrlKey: false, metaKey: true })).toBe('Ctrl+-');
+    // French: - on the 6 key, a comma on the US M key
+    expect(ctrl('-', 'Digit6')).toBe('Ctrl+-');
+    expect(does(ctrl(',', 'KeyM'))).toBe('preferences');
+    expect(ctrl('=', 'Equal')).toBe('Ctrl+=');
+    // Swedish: + on the US - key; Turkish Q: - on the US = key; Belgian: = on the US / key
+    expect(ctrl('+', 'Minus')).toBe('Ctrl++');
+    expect(ctrl('-', 'Equal')).toBe('Ctrl+-');
+    expect(ctrl('=', 'Slash')).toBe('Ctrl+=');
+    // Dvorak: / [ ] on other keys, and a comma on the US W key (which closed the tab)
+    expect(ctrl('/', 'BracketLeft')).toBe('Ctrl+/');
+    expect(ctrl('[', 'Minus')).toBe('Ctrl+[');
+    expect(ctrl(',', 'KeyW')).toBe('Ctrl+,');
+  });
+
+  it('still reads the physical key where the typed mark would mislead', () => {
+    // French and Czech digit keys type letters and marks: they are the digits' shortcuts
+    expect(ctrl('à', 'Digit0')).toBe('Ctrl+0');
+    expect(ctrl('&', 'Digit1')).toBe('Ctrl+1');
+    expect(ctrl('+', 'Digit1')).toBe('Ctrl+1');
+    // the number pad's decimal key types a comma in German: not Ctrl+, (Settings)
+    expect(ctrl(',', 'NumpadDecimal')).toBe('Ctrl+.');
+    // Option+5 types [ on a German Mac
+    expect(chordOf(press('[', { code: 'Digit5', altKey: true }))).toBe('Alt+5');
+    expect(chordOf(press('–', { code: 'Slash', altKey: true }))).toBe('Alt+/');
+    // with Shift the physical key is read, as before
+    expect(ctrl('*', 'BracketRight', { shiftKey: true })).toBe('Ctrl+Shift+]');
+    expect(ctrl('=', 'Digit0', { shiftKey: true })).toBe('Ctrl+Shift+0');
+    expect(ctrl('_', 'Slash', { shiftKey: true })).toBe('Ctrl+Shift+/');
+    expect(ctrl('+', 'Equal', { shiftKey: true })).toBe('Ctrl+Shift+=');
+  });
+
+  it('names every US punctuation key with Ctrl and Alt as before', () => {
+    const us: [string, string, string][] = [
+      ['Equal', '=', '+'], ['Minus', '-', '_'], ['BracketLeft', '[', '{'], ['BracketRight', ']', '}'], ['Semicolon', ';', ':'], ['Quote', "'", '"'],
+      ['Comma', ',', '<'], ['Period', '.', '>'], ['Slash', '/', '?'], ['Backslash', '\\', '|'], ['Backquote', '`', '~'],
+    ];
+    for (const [code, plain, shifted] of us) {
+      expect(ctrl(plain, code)).toBe(`Ctrl+${plain}`);
+      expect(ctrl(shifted, code, { shiftKey: true })).toBe(`Ctrl+Shift+${plain}`);
+      expect(chordOf(press(plain, { code, altKey: true }))).toBe(`Alt+${plain}`);
+      expect(ctrl(shifted, code, { altKey: true, shiftKey: true })).toBe(`Ctrl+Alt+Shift+${plain}`);
+    }
+    [...')!@#$%^&*('].forEach((c, d) => {
+      expect(ctrl(String(d), `Digit${d}`)).toBe(`Ctrl+${d}`);
+      expect(ctrl(c, `Digit${d}`, { shiftKey: true })).toBe(`Ctrl+Shift+${d}`);
+    });
+  });
+
   it('ignores a modifier pressed on its own', () => {
     expect(chordOf(press('Shift', { shiftKey: true }))).toBeNull();
     expect(chordOf(press('Control', { ctrlKey: true }))).toBeNull();

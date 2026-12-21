@@ -31,12 +31,27 @@ export interface KeyPress {
 
 const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'Symbol', 'OS', 'Dead', 'Unidentified', 'Process', 'Compose']);
 
-/** Physical keys whose character is the same on most layouts, for Ctrl and Alt shortcuts. */
+/** The character a US keyboard has on each physical key, for Ctrl and Alt shortcuts. */
 const CODE_CHARS: Record<string, string> = {
   Equal: '=', Minus: '-', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'",
   Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Backquote: '`',
   NumpadAdd: '+', NumpadSubtract: '-', NumpadMultiply: '*', NumpadDivide: '/', NumpadDecimal: '.',
 };
+
+/**
+ * The punctuation mark a key types on its own, when it is one the key map's Ctrl and Alt shortcuts
+ * use: a German keyboard has - where a US one has /, and + where it has ]; a French one has - on
+ * the 6 key. Null when the physical key is to be read instead:
+ * - with Shift held (Ctrl+Shift+= is the = key, whatever Shift makes of it);
+ * - on the number pad, whose decimal key types a comma in much of Europe;
+ * - for a mark other than - on a digit key, so Ctrl+1 stays Ctrl+1 on a Czech keyboard, whose 1 key types +;
+ * - with Alt, for the brackets, slash and backquote, which Option types from digit keys on a Mac.
+ */
+function typedMark(key: string, code: string, shift: boolean, alt: boolean): string | null {
+  if (shift || key.length !== 1 || code.startsWith('Numpad')) return null;
+  if (code.startsWith('Digit') && key !== '-') return null;
+  return (alt ? '-+=,' : '-+=,/[]`').includes(key) ? key : null;
+}
 
 /**
  * The name of a key press, as stored in the key map:
@@ -61,11 +76,13 @@ export function chordOf(e: KeyPress): string | null {
     // The letter or digit on the key, as the keyboard layout gives it (Ctrl+Z is Z on a German or
     // French keyboard too, wherever the key sits). Ctrl and Alt change the character on some
     // keyboards (Alt+K is ˚ on a Mac), and other alphabets have no A to Z, so then the physical
-    // key is read instead.
+    // key is read instead. A punctuation mark the shortcuts use is the one the key types too.
     const code = e.code ?? '';
     let base: string;
     const m = /^Key([A-Z])$/.exec(code) || /^(?:Digit|Numpad)(\d)$/.exec(code);
+    const mark = typedMark(key, code, shift, alt);
     if (/^[a-z0-9]$/i.test(key)) base = key.toUpperCase();
+    else if (mark) base = mark;
     else if (m) base = m[1];
     else if (CODE_CHARS[code]) base = CODE_CHARS[code];
     else if (printable) base = key.toUpperCase();
