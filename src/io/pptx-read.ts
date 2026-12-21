@@ -1371,6 +1371,7 @@ class Reader {
       const flags = root ? this.slideFlags(root) : {};
       const warn = (w: string) => this.warnings.add(w);
       const transition = root ? tryRead('transition', () => readTransition(root, warn)) : undefined;
+      if (root && targets) tryRead(null, () => this.boxTiming(root, targets));
       // its animations, of the things that were read
       let anims: Anim[] = [];
       if (root && kids(root, 'timing').length) {
@@ -1521,6 +1522,7 @@ class Reader {
     const transition = readTransition(root, warn);
     const targets = this.spidTargets;
     if (targets) {
+      this.boxTiming(root, targets);
       this.findHighlights(doc, targets);
       // how the videos and sounds play
       const how = readMediaTiming(root);
@@ -2916,8 +2918,47 @@ class Reader {
     // (the equations' room is in the text, not in this box)
     const math = this.inlineMath;
     this.inlineMath = null;
+    const mark = doc.idMark;
     this.shape(s, null, alone, kid(own, 'xfrm') ? t : IDENTITY, doc);
     this.inlineMath = math;
+    // (noted beside the text for the shape's animations, which are of both: see boxTiming)
+    const spid = Number(kid(sp, 'nvSpPr', 'cNvPr')?.getAttribute('id'));
+    if (!this.spidTargets || !Number.isFinite(spid)) return;
+    for (let id = mark; id < doc.idMark; id++) if (doc.shapes.has(id)) { this.spidTargets.set(boxSpid(spid), { kind: 'shape', id }); return; }
+  }
+
+  /** The slides whose timing has been through boxTiming (once each: a slide read in part is read again). */
+  private boxTimed = new WeakSet<Element>();
+  /**
+   * The effects in a slide's timing on shapes that came in as a box and what is in front of it (boxBehind), written out for
+   * both: an effect on the whole shape moves the box With the text, one on the shape's background alone (ECMA-376
+   * Part 1, 19.5, p:bg) or its fill or line color moves the box only, and one on its text (p:txEl, or its text's color)
+   * leaves the box where it is.
+   */
+  private boxTiming(root: Element, targets: Map<number, AnimTarget>): void {
+    if (this.boxTimed.has(root)) return;
+    this.boxTimed.add(root);
+    const timing = kid(root, 'timing');
+    for (const tn of timing ? Array.from(timing.getElementsByTagNameNS(NS.p, 'cTn')) : []) {
+      if (!/^(entr|exit|emph|path)$/.test(tn.getAttribute('presetClass') ?? '')) continue;
+      const tgts = Array.from(tn.getElementsByTagNameNS(NS.p, 'spTgt'));
+      const spid = Number(tgts[0]?.getAttribute('spid'));
+      if (!Number.isFinite(spid) || !targets.has(boxSpid(spid))) continue;
+      const toBox = (el: Element) => {
+        el.setAttribute('spid', String(boxSpid(spid)));
+        el.replaceChildren();
+      };
+      const mine = (el: Element) => Number(el.getAttribute('spid')) === spid;
+      const changes = tn.getAttribute('presetClass') === 'emph' ? Array.from(tn.getElementsByTagNameNS(NS.p, 'attrName')).map((a) => a.textContent ?? '') : [];
+      if (kid(tgts[0], 'txEl') || changes.includes('style.color')) continue;
+      if (kid(tgts[0], 'bg') || changes.some((a) => /^(fill|stroke)/.test(a))) { tgts.filter(mine).forEach(toBox); continue; }
+      const eff = tn.parentElement;
+      if (eff?.localName !== 'par' || !eff.parentNode) continue;
+      const copy = eff.cloneNode(true) as Element;
+      kid(copy, 'cTn')?.setAttribute('nodeType', 'withEffect');
+      Array.from(copy.getElementsByTagNameNS(NS.p, 'spTgt')).filter(mine).forEach(toBox);
+      eff.parentNode.insertBefore(copy, eff.nextSibling);
+    }
   }
 
   /** Notes what a shape's animations are of, where that isn't the first thing it became (see element). */
@@ -4334,6 +4375,8 @@ class Reader {
   }
 }
 
+/** The number the box behind a shape's text has among the slide's animation targets: none a file can give (its ids are from 0 up). */
+const boxSpid = (spid: number) => -1 - spid;
 /** PowerPoint's own link colour, for a theme without one. */
 const HLINK = '#0563C1';
 /** Our links PowerPoint keeps as show jumps. */

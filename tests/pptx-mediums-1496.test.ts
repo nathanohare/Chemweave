@@ -81,7 +81,7 @@ async function saveAgain(got: PptxRead): Promise<Uint8Array> {
   d.style = { ...got.master.drawing };
   d.restoreContents(got.slides[0].contents);
   const s = got.slides[0];
-  return writePptx({ size: got.size, master: got.master, slides: [{ id: 1, layout: s.layout, doc: d, notes: '', ...(s.background ? { background: s.background } : {}) }] } as DeckData, opts);
+  return writePptx({ size: got.size, master: got.master, slides: [{ id: 1, layout: s.layout, doc: d, notes: '', ...(s.background ? { background: s.background } : {}), ...(s.anims ? { anims: s.anims } : {}) }] } as DeckData, opts);
 }
 const slideOf = (bytes: Uint8Array) => strFromU8(unzipSync(bytes)[S]);
 const withSlide = (bytes: Uint8Array, change: (xml: string) => string): Uint8Array => {
@@ -330,6 +330,45 @@ describe('a placeholder\'s fill and outline', () => {
 
   it('adds nothing to a plain one', () => {
     expect(shapes(readPptx(deck(() => title(''), { layout: title(xf(40, 20, 400, 60)) })))).toHaveLength(0);
+  });
+});
+
+describe('an animation of a filled title or equation box', () => {
+  // 19.5 timing: effects of the shape 2, with what the target holds beside it (`inner`: a paragraph, or p:bg)
+  const effect = (id: number, node: string, inner = '') => `<p:par><p:cTn id="${id}" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="${node}"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
+    `<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="${id + 1}" dur="700"/><p:tgtEl><p:spTgt spid="2">${inner}</p:spTgt></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>`;
+  const timing = (effects: string, build = '') => `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>` +
+    `<p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>${effects}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>` +
+    `</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst><p:bldLst><p:bldP spid="2" grpId="0"${build}/></p:bldLst></p:timing>`;
+  const title = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>${xf(40, 20, 400, 60)}${solid('1F3864')}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>${r('Results')}</a:p></p:txBody></p:sp>`;
+  const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math', A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
+  const equation = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Rectangle 1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(50, 50, 200, 80)}${rect}${solid('FFE699')}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a14:m xmlns:a14="${A14}"><m:oMathPara xmlns:m="${M}"><m:oMath><m:r><a:rPr lang="en-US" sz="2000"/><m:t>x+y</m:t></m:r></m:oMath></m:oMathPara></a14:m></a:p></p:txBody></p:sp>`;
+  /** Each animation: what it is of (the box, the text or the equation), how it starts and how long it takes. */
+  const played = (got: PptxRead) => (got.slides[0].anims ?? []).map((a) => {
+    const sh = a.target.kind === 'shape' ? shapes(got).find((s) => s.id === a.target.id) : undefined;
+    return [a.target.kind === 'caption' ? 'text' : sh?.math ? 'equation' : sh?.kind, a.start, a.dur, a.effect];
+  });
+
+  it('brings the box in with its text, also when saved again', async () => {
+    const got = readPptx(deck(() => title, { timing: timing(effect(5, 'clickEffect')) }));
+    const both = [['text', 'click', 0.7, 'fade'], ['rect', 'with', 0.7, 'fade']];
+    expect(played(got)).toEqual(both);
+    expect(played(readPptx(await saveAgain(got)))).toEqual(both);
+  });
+
+  it('brings the box in with its equation', () => {
+    expect(played(readPptx(deck(() => equation, { timing: timing(effect(5, 'clickEffect')) })))).toEqual([['equation', 'click', 0.7, 'fade'], ['rect', 'with', 0.7, 'fade']]);
+  });
+
+  it('moves the box where the box itself is animated, and leaves it where only its text is', () => {
+    const para = '<p:txEl><p:pRg st="0" end="0"/></p:txEl>';
+    const bg = readPptx(deck(() => title, { timing: timing(effect(5, 'clickEffect', '<p:bg/>') + effect(7, 'withEffect', para), ' build="p" animBg="1"') }));
+    expect(played(bg).map((a) => a[0])).toEqual(['rect', 'text']);
+    expect(played(readPptx(deck(() => title, { timing: timing(effect(5, 'clickEffect', para), ' build="p"') }))).map((a) => a[0])).toEqual(['text']);
+  });
+
+  it('adds nothing for a title without a box', () => {
+    expect(played(readPptx(deck(() => title.replace(solid('1F3864'), ''), { timing: timing(effect(5, 'clickEffect')) })))).toEqual([['text', 'click', 0.7, 'fade']]);
   });
 });
 
