@@ -46,10 +46,10 @@ function utf8Length(t: string): number {
   return /^[\x00-\x7f]*$/.test(t) ? t.length : encoder.encode(t).length;
 }
 
-/** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
+/** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project (".."). One named from the top of a disk ("/x", "C:x") is kept inside the project, as the Windows app keeps it (maintainer, 2026-12-21): "/x" as x, "C:x" as C_x once its name is made safe. */
 function rawEntryParts(name: string): string[] | null {
   const n = name.replace(/\\/g, '/');
-  if (!n || n.endsWith('/') || n.startsWith('/') || /^[a-z]:/i.test(n)) return null;
+  if (!n || n.endsWith('/')) return null;
   const raw = n.split('/');
   if (raw.some((p) => p === '..')) return null;
   // (empty and "." parts dropped, as the desktop app does: "a//b" and "./project.json" are kept)
@@ -57,7 +57,7 @@ function rawEntryParts(name: string): string[] | null {
   return parts.length ? parts : null;
 }
 
-/** A zip entry's name as a path inside the project, made safe for Windows, or null when it is a folder or would leave it ("..", "/x", "C:x"). */
+/** A zip entry's name as a path inside the project, made safe for Windows, or null when it is a folder or would leave it (".."). */
 export function entryPath(name: string): string | null {
   const parts = rawEntryParts(name);
   if (!parts) return null;
