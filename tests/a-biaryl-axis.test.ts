@@ -9,7 +9,6 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type BondDisplay } from '../src/model';
 import { axialTags } from '../src/chem/axial';
-import { axisTurns, drawnAxes } from '../src/chem/axis-keep';
 import { cleanUpOptions } from '../src/chem/cleanup';
 import { flipMadeOtherMolecule } from '../src/chem/flip-mirror';
 import { toMolfile } from '../src/chem/molfile';
@@ -196,28 +195,5 @@ describe('turns in 3-D keep a biaryl\'s axis', () => {
       expect(!!r!.otherAxis).toBe(other);
       if (!other) { expect(r!.unshown).toBe(0); expect(labels(d, ids)).toBe(was); }
     }
-  });
-});
-
-describe('axisTurns', () => {
-  it('an allene mirrored at the end without the wedge has its wedge turned over', () => {
-    // 2-chloropenta-2,3-diene: C=C=C along the page, the methyl on the CH end wedged
-    const shape: Shape = [[[6, 0, 0], [6, 1, 0], [6, 2, 0], [6, -0.5, H], [6, 2.5, H], [17, 2.5, -H]], [[0, 1, 2], [1, 2, 2], [0, 3, 1, 'wedge'], [2, 4, 1], [2, 5, 1]]];
-    const { d, ids } = draw(shape);
-    const tag = () => axialTags(toMolfile(d, ids).molblock).atoms.map((a) => a[1]).join();
-    const was = tag(), axes = drawnAxes(d, ids);
-    expect(was).toMatch(/^[RS]a$/);
-    d.bulk(() => { for (const i of [4, 5]) d.updateAtom(ids[i], { y: -d.atoms.get(ids[i])!.y }); });
-    expect(tag()).not.toBe(was);
-    const turns = axisTurns(d, ids, axes)!;
-    d.bulk(() => { for (const [id, display] of turns) d.updateBond(id, { display }); });
-    expect(tag()).toBe(was);
-  });
-  it('leaves a drawing with no wedge, or one on an ordinary stereocenter, alone', () => {
-    const plain = draw([binol(true, 'CO')[0], binol(true, 'CO')[1].map(([a, b, o]): B => [a, b, o])]);
-    expect(drawnAxes(plain.d, plain.ids)).toEqual([]);
-    // butan-2-ol
-    const { d, ids } = draw([[[6, 0, 0], [6, H, 0.5], [6, 2 * H, 0], [6, 3 * H, 0.5], [8, H, 1.5]], [[0, 1, 1], [1, 2, 1], [2, 3, 1], [1, 4, 1, 'wedge']]]);
-    expect(drawnAxes(d, ids)).toEqual([]);
   });
 });

@@ -74,7 +74,7 @@ describe('3-D Model, a view a stereocenter can\u2019t be drawn from', () => {
 
   it('show3dModel passes whether the rotation made a step', () => {
     const b = fn('async function show3dModel(');
-    expect(b).toContain('unclearStereoMessage(false, placed !== stepBefore)');
+    expect(b).toContain('unclearStereoMessage(false, placed !== stepBefore, otherAxis)');
     expect(b).not.toContain('Undo the 3-D Rotation');
   });
 });
