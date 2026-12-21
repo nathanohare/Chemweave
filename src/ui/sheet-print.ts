@@ -1,8 +1,8 @@
 // Printing a sheet as Excel does: the print area (or everything in use) cut into pages by the
 // sheet's page setup, each page with its margins, the rows and columns repeated as titles, the
 // gridlines and headings if asked for, the charts, pictures and shapes over the cells, and the
-// header and footer. Pages are HTML at the paper's size, for the system's Print window and for
-// Print Preview.
+// header and footer. Pages are HTML at the paper's size, for the Print screen's preview and the
+// printer (print-screen.ts).
 
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { colName } from '../sheet/refs';
@@ -42,7 +42,7 @@ const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const range = (a: number, b: number) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
 
 /** What to print of a sheet: `selection`, only these cells (in place of the print area); `ignoreArea`, everything in use. */
-export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date }
+export interface SheetPrintOptions { selection?: { r1: number; c1: number; r2: number; c2: number }; ignoreArea?: boolean; file: string; date?: Date; /** The page numbers of a workbook printed whole: this sheet's first, and how many in all. */ numbers?: { from: number; total: number } }
 
 /** The sheet cut into pages as it would be printed, or null when there is nothing to print. */
 function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
@@ -67,9 +67,16 @@ export function printSheet(wb: Workbook, s: Sheet, deps: SheetPrintDeps, opts: S
   if (!L) return null;
   const { sizes, ps, pag, colPos, rowPos } = L;
   const date = opts.date ?? new Date();
-  const first = ps?.firstPage ?? 1;
-  const pages = pag.pages.map((p, i) => pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: first + pag.pages.length - 1, sheet: s.name, file: opts.file, date }, i === 0));
+  // (a first page number set for the sheet is used as it is)
+  const first = ps?.firstPage ?? opts.numbers?.from ?? 1;
+  const last = ps?.firstPage === undefined && opts.numbers ? opts.numbers.total : first + pag.pages.length - 1;
+  const pages = pag.pages.map((p, i) => pageHtml(wb, s, opts.cut?.objects ?? s.objects, ps, pag, p, sizes, colPos, rowPos, deps, { page: first + i, pages: last, sheet: s.name, file: opts.file, date }, i === 0));
   return { pages, w: pag.paper.w, h: pag.paper.h, scale: pag.scale };
+}
+
+/** How many pages a sheet prints on. */
+export function pagesPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): number {
+  return sheetLayout(s, deps, opts)?.pag.pages.length ?? 0;
 }
 
 /** The sheet's objects on any page printed (the print area, the selected cells or the whole sheet), in order. */
@@ -337,47 +344,3 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   };
   return `<div class="sp-page" style="position:relative;width:${pag.paper.w}pt;height:${pag.paper.h}pt;overflow:hidden;background:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact">${content}${band(header, 'top', m.header)}${band(footer, 'bottom', m.footer)}</div>`;
 }
-
-/** The pages in a window to look through before printing (Print Preview). */
-export function previewPages(printed: PrintedSheet, title: string, onPrint: () => void): void {
-  const d = document.createElement('dialog');
-  d.className = 'sheet-preview';
-  d.setAttribute('aria-label', 'Print Preview');
-  const bar = document.createElement('div');
-  bar.className = 'sp-bar';
-  const name = document.createElement('strong');
-  name.textContent = `${title}: ${printed.pages.length} page${printed.pages.length > 1 ? 's' : ''}${printed.scale !== 1 ? `, printed at ${Math.round(printed.scale * 100)}%` : ''}`;
-  const print = document.createElement('button');
-  print.type = 'button';
-  print.textContent = 'Print…';
-  print.addEventListener('click', () => { d.close(); onPrint(); });
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.textContent = 'Close';
-  close.addEventListener('click', () => d.close());
-  bar.append(name, print, close);
-  const list = document.createElement('div');
-  list.className = 'sp-list';
-  // pages drawn at about 60% of their size
-  const k = Math.min(0.75, 560 / printed.w);
-  printed.pages.forEach((html, i) => {
-    const frame = document.createElement('div');
-    frame.className = 'sp-frame';
-    frame.style.width = `${printed.w * k}pt`;
-    frame.style.height = `${printed.h * k}pt`;
-    const inner = document.createElement('div');
-    inner.style.transform = `scale(${k})`;
-    inner.style.transformOrigin = '0 0';
-    inner.innerHTML = html;
-    const label = document.createElement('div');
-    label.className = 'sp-label';
-    label.textContent = `Page ${i + 1}`;
-    frame.append(inner);
-    list.append(frame, label);
-  });
-  d.append(bar, list);
-  document.body.append(d);
-  d.addEventListener('close', () => d.remove());
-  d.showModal();
-}
-
