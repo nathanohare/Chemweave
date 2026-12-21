@@ -197,7 +197,9 @@ export const UNKNOWN_LIBRARY = 'unknown';
 export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLink, now = Date.now(), lastLibrary: string | null = link.library): ZoteroSync {
   const cols = zoteroCollections(got.collections, now, link.library);
   const colIds = new Map(cols.map((c) => [c.id.slice(2), c.id]));
-  const byKey = new Map(lib.references.filter((r) => r.zotero?.key).map((r) => [r.zotero!.key, r]));
+  // (by library and key: an item of another Zotero library is never this one's, though their keys are alike)
+  const at = (library: string, key: string) => `${library} ${key}`;
+  const byKey = new Map(lib.references.filter((r) => r.zotero?.key).map((r) => [at(r.zotero!.library, r.zotero!.key), r]));
   /** Zotero items already counted in this sync (paging can list an item twice when it changes between pages). */
   const counted = new Set<string>();
   let added = 0, updated = 0, version = link.version;
@@ -205,17 +207,19 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   for (const item of got.items) {
     version = Math.max(version, Number(item.version) || 0);
     const key = str(item.key);
-    const known = byKey.get(key);
+    // (one brought in with no library recorded may be this one's)
+    const known = byKey.get(at(link.library, key)) ?? byKey.get(at('', key));
     // the same paper already in the library (by DOI): it becomes the Zotero item's, keeping what it had here
     const doi = known ? '' : fromZotero(item, colIds).doi.toLowerCase();
     const same = doi ? refs.find((x) => !x.zotero && x.doi.toLowerCase() === doi) : undefined;
     const was = known ?? same;
     const r = fromZotero(item, colIds, was);
     r.zotero = { ...r.zotero!, key, version: Number(item.version) || 0, library: link.library };
-    const at = was ? refs.indexOf(was) : -1;
-    if (at >= 0) refs[at] = r;
+    const place = was ? refs.indexOf(was) : -1;
+    if (place >= 0) refs[place] = r;
     else refs.push(r);
-    byKey.set(key, r);
+    byKey.delete(at('', key));
+    byKey.set(at(link.library, key), r);
     if (!counted.has(key)) {
       counted.add(key);
       if (was) updated++; else added++;

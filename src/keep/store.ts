@@ -47,6 +47,15 @@ export function getChecked(store: KeepStore, key: string): Promise<Uint8Array | 
 /** The desktop app's word for a kept copy that isn't there (keep.rs, keep_get). */
 const NOT_KEPT = 'not kept: ';
 
+/**
+ * Why a kept copy couldn't be read, without its key: keep.rs says "Could not read library/place.json:
+ * Access is denied.", and the message it goes into names the setting or list in the app's own words.
+ */
+export function whyUnread(said: string, key: string): string {
+  const pre = `Could not read ${key}: `;
+  return said.startsWith(pre) ? said.slice(pre.length) : said;
+}
+
 export function putText(store: KeepStore, key: string, text: string): Promise<void> {
   return store.put(key, new TextEncoder().encode(text));
 }
@@ -60,7 +69,7 @@ export const desktopStore: KeepStore = {
   async getChecked(key) {
     try { return new Uint8Array(await invoke<ArrayBuffer>('keep_get', { key })); } catch (e) {
       if (String(e).startsWith(NOT_KEPT)) return null;
-      throw e instanceof Error ? e : new Error(String(e));
+      throw new Error(whyUnread(e instanceof Error ? e.message : String(e), key));
     }
   },
   list: (folder) => invoke<KeptEntry[]>('keep_list', { key: folder }),
