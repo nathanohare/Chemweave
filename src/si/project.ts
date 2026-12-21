@@ -204,7 +204,7 @@ const storeSpare = (holder: Json, spare: FieldEntry[] | undefined): void => {
   if (spare.length) holder.spare_fields = cloneJson(spare); else delete holder.spare_fields;
 };
 /** Every compound of a Data section in order (those of its scheme pages too): IDs follow this order. */
-/** An X-ray structure printed right under its compound, so not in the tree of sections. */
+/** An X-ray structure printed right under its compound (SiProject.anchored), so not one of the tree's sections. */
 export const isAnchored = (s: SiSection): boolean => s.type === 'xray' && !!s.data.anchored;
 export const compoundsOf = (s: SiSection): SiCompound[] => s.items.flatMap((i) => (i.kind === 'scheme' ? i.children : [i]));
 
@@ -887,6 +887,19 @@ export class SiProject {
     Object.assign(data, { id: s.id, type: s.type, name: s.name });
     if (s.type === 'data') data.compound_order = this.mergeIds(s.items.map((i) => i.id), data.compound_order);
     await this.writeJson(join(s.folder, SECTION_FILE), data);
+    if (isAnchored(s)) this.followCompound(s);
+  }
+
+  /** An X-ray structure under a compound goes under the one it shows now; with none, it is a section of its own, as when the project is read. */
+  private followCompound(s: SiSection): void {
+    const to = str(s.data.compound);
+    const from = [...this.anchored].find(([, l]) => l.includes(s));
+    if (!from || from[0] === to) return;
+    from[1].splice(from[1].indexOf(s), 1);
+    if (!from[1].length) this.anchored.delete(from[0]);
+    if (this.compounds.some((c) => c.id === to)) { this.anchored.set(to, [...(this.anchored.get(to) ?? []), s]); return; }
+    s.data.anchored = false;
+    this.top.push(s);
   }
 
   private async saveSectionFigures(s: SiSection, figures: Json): Promise<void> {

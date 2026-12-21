@@ -86,10 +86,14 @@ describe('an X-ray structure printed under its compound', () => {
     expect(p.top).not.toContain(s);
     askHook = async (title, fields) => (title === 'Move To' ? { to: fields[0].options!.find((o) => o.value === '')!.value } : null);
     const mode = makeMode();
-    const tab = tabOf(p);
-    tab.sheetState = { pick: { kind: 'section', id: s.id } };
-    show(mode, tab);
+    show(mode, tabOf(p));
     await tick(80);
+    // (its row is under its compound's)
+    const rows = [...document.querySelectorAll<HTMLElement>('.si-row')];
+    const at = rows.findIndex((r) => r.textContent === 'Crystal');
+    expect(rows[at - 1].dataset.sel).toContain(p.compounds[0].id);
+    rows[at].click();
+    await tick(50);
     await mode.run('move-to');
     await mode.saved(p);
     expect(p.top.map((x) => x.id)).toContain(s.id);
@@ -97,6 +101,20 @@ describe('an X-ray structure printed under its compound', () => {
     await p.reload();
     expect(p.top.map((x) => x.id)).toContain(s.id);
     expect(p.section(s.id).data.anchored).toBe(false);
+  });
+
+  it('goes under another compound when it shows that one, and into the tree when it shows none', async () => {
+    const { p, s } = await anchoredProject();
+    const other = p.compounds[1].id;
+    s.data.compound = other;
+    await p.saveSection(s);
+    expect([...p.anchored]).toEqual([[other, [s]]]);
+    s.data.compound = '';
+    await p.saveSection(s);
+    expect(p.anchored.size).toBe(0);
+    expect(p.top).toContain(s);
+    await p.reload();
+    expect(p.top.map((x) => x.id)).toContain(s.id);
   });
 
   it('stays under its compound when the move can’t be saved', async () => {

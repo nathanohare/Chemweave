@@ -2306,7 +2306,7 @@ export class SiMode {
     const p = this.project!;
     const pick = this.pick;
     const there = pick.kind === 'compound' ? p.compounds.some((c) => c.id === pick.id)
-      // (an X-ray structure printed under its compound has a page too, opened from the preview or a warning, though no row in the tree)
+      // (an X-ray structure printed under its compound has a page too)
       : pick.kind === 'section' ? p.sections.some((s) => s.id === pick.id) || [...p.anchored.values()].some((l) => l.some((s) => s.id === pick.id))
       : pick.kind === 'scheme' ? p.schemes.some((k) => k.id === pick.id)
       : pick.kind === 'spectra' ? p.compounds.some((c) => c.id === pick.id)
@@ -2814,6 +2814,7 @@ export class SiMode {
       const icon = flagged ? `<span class="si-st flag" title="Flagged for checking">${svg('flag')}</span>` : active.length ? `<span class="si-st warn" title="${tip}">${svg('warn')}</span>`
         : k.filled === k.total ? `<span class="si-st ok" title="Every required field is filled in">${svg('check')}</span>` : `<span class="si-st" title="Missing: ${k.missing.join(', ').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">${svg('open')}</span>`;
       row(depth, icon, compoundName(c) || 'unnamed compound', { kind: 'compound', id: c.id }, { cid: this.idOf(c) });
+      for (const x of p.anchored.get(c.id) ?? []) row(depth + 1, svg('xray', 15), x.name, { kind: 'section', id: x.id }, { title: 'An X-ray structure printed under this compound. Project ▸ Move To makes it a section of its own.' });
     };
     const walk = (list: SiSection[], depth: number): void => {
       for (const s of list) {
@@ -6738,13 +6739,13 @@ export class SiMode {
     }
     if (pick.kind === 'section') {
       const sec = p.section(pick.id);
-      // (an X-ray structure printed under its compound has no row in the tree: the top level is a move for it too)
+      // (an X-ray structure printed under its compound: the top level is a move for it too)
       const under = isAnchored(sec);
       const inside = new Set(p.subtree(sec).map((x) => x.id));
       const height = (x: SiSection): number => 1 + Math.max(0, ...x.children.map(height));
       const options = [{ value: '', label: 'The top level' }, ...p.sections.filter((x) => x.type === 'text' && !inside.has(x.id) && x.id !== sec.parentId && p.depth(x) + height(sec) <= MAX_SECTION_DEPTH).map((x) => ({ value: x.id, label: `Inside “${x.name}”` }))].filter((o) => o.value || sec.parentId || under);
       if (!options.length) { this.host.flash('There is no Custom section this section can go into (sections go at most 3 levels deep).'); return; }
-      const got = await ask('Move To', [{ name: 'to', label: 'Where', value: options[0].value, options }], { ok: 'Move', note: under ? 'It is printed under its compound now. It goes at the end there, as a section of its own in the tree.' : 'It goes at the end, with its sub-sections.' });
+      const got = await ask('Move To', [{ name: 'to', label: 'Where', value: options[0].value, options }], { ok: 'Move', note: under ? 'It is printed under its compound now. It goes at the end there, as a section of its own.' : 'It goes at the end, with its sub-sections.' });
       if (!got) return;
       const list = got.to ? p.section(got.to).children : p.top;
       await this.act(() => p.moveSection(sec.id, list.length, got.to || null));
@@ -6837,7 +6838,7 @@ export class SiMode {
     if (JSON.stringify(drag) === JSON.stringify(target)) return null;
     if (drag.kind === 'section' && target.kind === 'section') {
       const s = p.section(drag.id), t = p.section(target.id);
-      if (isAnchored(s)) return null;
+      if (isAnchored(s) || isAnchored(t)) return null;
       if (p.subtree(s).includes(t)) return null;
       const height = (x: SiSection): number => 1 + Math.max(0, ...x.children.map(height));
       const canIn = t.type === 'text' && p.depth(t) + height(s) <= MAX_SECTION_DEPTH;
@@ -7268,7 +7269,7 @@ export class SiMode {
         const got = await ask('New Section', fields, { ok: 'Make Section' });
         if (!got || !got.name.trim()) return;
         const inside = canNest && got.where === 'inside';
-        const at = inside ? undefined : top ? p.top.indexOf(top) + 1 : undefined;
+        const at = inside || !top || !p.top.includes(top) ? undefined : p.top.indexOf(top) + 1;
         await this.act(async () => {
           const made = await p.addSection(got.type as 'data' | 'text' | 'file' | 'xray', got.name.trim(), at, inside ? s!.id : null);
           // (an X-ray structure made with a compound picked shows that compound)
