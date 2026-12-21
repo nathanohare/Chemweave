@@ -18,7 +18,7 @@ import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
-import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFor, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
+import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFor, stripBase, type TableCell, type TableData, type Pin, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
@@ -35,11 +35,13 @@ import { orbitalIdSource } from '../chem/orbitals';
 import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
 import type { Embedded } from '../document/document';
-import { fitPasted, typicalBondLength } from './fit-drawing';
+import { scalePasted } from './fit-drawing';
+import { iconPicture } from '../render/object-picture';
+import { mapPin, mapArrowPins } from '../chem/pins';
 import type { DocStyle } from '../style';
 import { drawingInEmf } from '../render/emf';
 import { dataUrl, imageSize, pictureMime, pictureDataUrl } from '../render/images';
-import { PICTURE_EXT, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
+import { PICTURE_EXT, EXT_PICTURE, canonicalPicture, cleanExt, sniffPicture } from './picture-parts';
 import { cropKeeps } from '../render/crop';
 import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, opacityOf, themeColorHex } from './dml-color';
@@ -49,7 +51,7 @@ import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type Kept
 import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { readFill, readOneFill, slideSettingsPrint, type FillContext } from './pptx-background';
-import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
+import { TAG, PPT_NAME, PPT_ASCENT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
 import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
@@ -151,11 +153,6 @@ function gradClear(spPr: Element | null): number {
 
 /** A part's extension, in lower case: what follows the last dot of its file name, "" for a name with none (not the whole path, "media/image1"). */
 const partExt = (path: string): string => /\.([^./\\]+)$/.exec(path)?.[1].toLowerCase() ?? '';
-// (no prototype: the extension comes from a name in the file, and "constructor" or "__proto__" must find nothing)
-const EXT_MIME: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m])));
-EXT_MIME.jpg = 'image/jpeg';
-EXT_MIME.tif = 'image/tiff';
-EXT_MIME.jpe = EXT_MIME.jfif = 'image/jpeg';
 
 /** Picture types a web page can show. */
 export { imageSize };
@@ -536,7 +533,7 @@ class Reader {
    */
   private placed: { from: number; to: number; seq: number }[] = [];
   private tableSeq = new Map<number, number>();
-  private tableParts = new Map<string, { title?: Omit<Caption, 'id'>; notes?: Omit<Caption, 'id'> }>();
+  private tableParts = new Map<string, { title: Omit<Caption, 'id'>[]; notes: Omit<Caption, 'id'>[] }>();
   /** For a slide with animations: the object made from each PowerPoint shape (by its id). */
   private spidTargets: Map<number, AnimTarget> | null = null;
   /** …and the PowerPoint shape each of the slide's tables came from (by the table's place in `tables`). */
@@ -620,7 +617,8 @@ class Reader {
     }
     if (ours) {
       try {
-        const { artIds, print, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
+        const { artIds, print, notesMasterShapes: _notes, handoutMasterShapes: _handout, ...rest } = JSON.parse(ours) as Partial<Master> & { artIds?: ArtIds; print?: MasterPrint };
+        cleanMaster(rest);
         // (a built-in template renamed since the file was saved: its name now; for a deck saved before the file said
         // whether its theme is the person's own, the former name too: a theme of theirs may have it, and the Slide
         // Templates window, which knows their themes, settles it)
@@ -655,6 +653,12 @@ class Reader {
       const nm = this.r.relOfType(main, REL.notesMaster) ?? this.r.relOfType(main, REL.handoutMaster);
       const hf = readMasterHF(nm ? this.r.xml(nm)?.documentElement : null);
       if (hf && (hf.header || hf.footer || hf.date || !hf.pageNumbers)) this.masterOut.notesHF = hf;
+    }
+    // (and what else is drawn on them, a logo or a line, kept as it is)
+    for (const [type, key] of [[REL.notesMaster, 'notesMasterShapes'], [REL.handoutMaster, 'handoutMasterShapes']] as const) {
+      const part = this.part(this.r.relOfType(main, type));
+      const shapes = part ? this.notesArtwork(part) : [];
+      if (shapes.length) this.masterOut[key] = shapes;
     }
     this.slidePaths = slidePaths;
     let slides = slidePaths.map((p, i) => { this.slideAt = i; return this.withSlidesTheme(p, () => this.slideOrWhatWasRead(p)); });
@@ -1169,7 +1173,7 @@ class Reader {
     const kept: { part: Part; el: Element }[] = [];
     for (const sh of shapes) {
       const x = this.keepXml(sh.part.path, sh.el, rels);
-      if (x === null) { this.warnings.add('Some of the template\'s objects (charts, embedded objects) were left off its slide master.'); continue; }
+      if (x === null) { this.warnings.add('Some of the template\'s objects (charts, embedded objects) were left off its slide master or layouts.'); continue; }
       xml.push(x);
       kept.push(sh);
     }
@@ -1396,7 +1400,7 @@ class Reader {
       // picture): its steps are joined up again, and its frame finds what it surrounds
       ['steps', null, () => { if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]); }],
       // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
-      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds); }],
+      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); }],
       // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
       // text at its layout's sizes, as it was read)
       ['frames', null, () => fillFrameMembers(doc, this.slideMeasure(doc))],
@@ -1433,11 +1437,11 @@ class Reader {
     for (const c of Array.from(s.doc.getElementsByTagNameNS(NS.a, 'schemeClr'))) if (c.parentElement) this.color(c.parentElement);
     const tags = this.tagsOf(path, kid(s.doc.documentElement, 'cSld'));
     this.curPath = path;
-    this.partsRead[this.slidePaths.indexOf(path)] = readPart(tags[TAG.canvasPart], tags[TAG.canvasKeep], s.tree, () => slideSettingsPrint(s.doc.documentElement, (x) => readTransition(x, () => undefined), (rid) => {
+    this.partsRead[this.slidePaths.indexOf(path)] = readPart(tags[TAG.canvasPart], tags[TAG.canvasKeep], s.tree, (legacy) => slideSettingsPrint(s.doc.documentElement, (x) => readTransition(x, () => undefined), (rid) => {
       const t = this.r.rels(path).get(rid)?.target;
       const b = t ? this.r.bytes(t) : null;
       return b ? bytesHash(b) : '';
-    }));
+    }, undefined, legacy));
     if (tags[TAG.slideId]) this.slideIds.set(Number(tags[TAG.slideId]), this.slidePaths.indexOf(path));
     doc.style = { ...this.masterOut.drawing };
     // a slide saved here: read with ids of its own, each thing given the id it was saved with
@@ -1705,16 +1709,7 @@ class Reader {
     // the notes page's other things: pictures, text boxes and shapes added in Notes Page view, kept
     // as they are (not its placeholders: the slide's picture, the notes, and the notes master's
     // header, footer, date and number, which it makes again) (coordinators #712)
-    const shapes: { xml: string; rels: KeptRel[] }[] = [];
-    let lost = false;
-    for (const el of kids(n.tree)) {
-      if (el.localName === 'nvGrpSpPr' || el.localName === 'grpSpPr' || el.localName === 'extLst') continue;
-      if (el.localName === 'sp' && phOf(el)) continue;
-      const rels: KeptRel[] = [];
-      const xml = this.keepXml(np, el, rels);
-      if (xml === null) lost = true; else shapes.push({ xml, rels });
-    }
-    if (lost) this.warnings.add('Some things on notes pages (embedded objects, charts) can\'t be kept and are left out when the file is saved.');
+    const shapes = this.notesArtwork(n);
     const more = shapes.length ? { shapes } : {};
     // (a notes page with no notes on it, as PowerPoint makes when its notes pane is clicked, is saved again)
     if (!notes || !tx) return { notes, notesKept: { text: '', xml: '', rels: [], ...more } };
@@ -1726,6 +1721,20 @@ class Reader {
     const xml = plainOnly ? null : this.keepXml(np, tx, rels);
     if (xml === null) return { notes, ...withLook, ...(shapes.length ? { notesKept: { text: notes, xml: '', rels: [], ...more } } : {}) };
     return { notes, notesKept: { text: notes, xml, rels, look: notesLookKey(notes, look), ...more }, ...withLook };
+  }
+
+  /** What a notes page, Notes Master or Handout Master holds besides its placeholders, as the file has it, with its pictures and links. */
+  private notesArtwork(part: Part): KeptXmlPart[] {
+    const shapes: KeptXmlPart[] = [];
+    for (const el of kids(part.tree)) {
+      if (el.localName === 'nvGrpSpPr' || el.localName === 'grpSpPr' || el.localName === 'extLst') continue;
+      if (el.localName === 'sp' && phOf(el)) continue;
+      const rels: KeptRel[] = [];
+      const xml = this.keepXml(part.path, el, rels);
+      if (xml === null) this.warnings.add('Some things on notes pages or the Notes or Handout Master (embedded objects, charts) can\'t be kept and are left out when the file is saved.');
+      else shapes.push({ xml, rels });
+    }
+    return shapes;
   }
 
   /** Notes' text and each character's look: a paragraph with a bullet character starts "• ". */
@@ -1889,7 +1898,7 @@ class Reader {
           if (kb && fromKids.x) { gb.x1 = kb.x1; gb.x2 = kb.x2; }
           if (kb && fromKids.y) { gb.y1 = kb.y1; gb.y2 = kb.y2; }
         }
-        if (gb) poseNew(doc, before, gb, this.slideMeasure(doc));
+        if (gb) this.poseDrawing(doc, before, gb);
         break;
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
@@ -2133,13 +2142,19 @@ class Reader {
     // other object, a Word document holding a ChemDraw drawing too, goes on to its picture)
     if (ole && this.chemdrawObject(s, el, ole, t, doc)) return;
     const pic = find(data);
-    if (!pic) { this.warnings.add('Some objects from other programs had no picture and were left out.'); return; }
     const box = boxOf(kid(el, 'xfrm'), t, () => this.warnings.add(BOX_WARNING));
-    const img = this.image(s.path, pic);
-    if (!img || !box) return;
-    if (/ChemDraw/i.test(ole?.getAttribute('progId') ?? '')) this.warnings.add('Some ChemDraw objects could not be read and came in as pictures.');
-    // the object itself goes with its picture, so saving writes it back (it opens in its program again)
+    // the object itself goes with its picture, so saving writes it back (it opens in its program again); one whose
+    // picture is missing or can't be read is kept under an icon
     const embed = ole ? this.embeddedOf(s.path, ole) : null;
+    let img = pic ? this.image(s.path, pic) : null;
+    if (!img && !embed) { this.warnings.add('Some objects from other programs had no picture and were left out.'); return; }
+    if (!box) return;
+    if (!img) {
+      const icon = iconPicture(embed!.name ?? (embed!.part === 'package' ? `Object.${embed!.ext}` : 'Object'));
+      img = { src: icon.src, px: { w: icon.w, h: icon.h }, crop: null, mime: 'image/svg+xml' };
+      this.warnings.add('Some objects from other programs had no picture that can be read and are shown as icons.');
+    }
+    if (/ChemDraw/i.test(ole?.getAttribute('progId') ?? '')) this.warnings.add('Some ChemDraw objects could not be read and came in as pictures.');
     // (its flips and its link on a click, as a picture's)
     const click = this.hlinkOf(kid(el, 'nvGraphicFramePr', 'cNvPr', 'hlinkClick'));
     doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: img.src, px: img.px, ...(img.crop ? { crop: img.crop } : {}), ...turn(box), ...flips(box), ...(click ? { link: click } : {}), ...(embed ? { embed } : {}) });
@@ -2348,7 +2363,7 @@ class Reader {
    * and is saved back: coordinators #701).
    */
   private mediaMime(target: string, bytes: Uint8Array): string {
-    const byExt = EXT_MIME[partExt(target)];
+    const byExt = EXT_PICTURE[partExt(target)];
     if (byExt) return byExt;
     const declared = this.r.contentType(target)?.toLowerCase().trim();
     if (declared && /^image\/[a-z0-9.+-]+$/.test(declared)) return canonicalPicture(declared);
@@ -2454,7 +2469,7 @@ class Reader {
       if (this.showsOurPicture(s.path, el, tags[TAG.picPrint])) {
         const mark = doc.idMark;
         if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) {
-          poseNew(doc, mark, box, this.slideMeasure(doc));
+          this.poseDrawing(doc, mark, box);
           this.noteMirror(doc, mark, box);
           this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
           if (pictureStyled(el)) this.warnings.add('Cropping, recoloring, borders and effects PowerPoint put on structures were left off: they came in as structures.');
@@ -2468,7 +2483,7 @@ class Reader {
       const inside = svg ? drawingInSvg(svg) : null;
       const mark = doc.idMark;
       if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
-        poseNew(doc, mark, box, this.slideMeasure(doc));
+        this.poseDrawing(doc, mark, box);
         this.noteMirror(doc, mark, box);
         this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
         this.recovered++;
@@ -2481,7 +2496,7 @@ class Reader {
     // turned and flipped as PowerPoint shows it)
     const inside = this.emfDrawing(s.path, el);
     const pasted = doc.idMark;
-    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box, this.slideMeasure(doc)); this.noteMirror(doc, pasted, box); return; }
+    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { this.poseDrawing(doc, pasted, box); this.noteMirror(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
     const look = this.pictureLook(kid(el, 'spPr'));
@@ -2747,11 +2762,10 @@ class Reader {
       map = (p) => ({ x: nx + (p.x - cx) * k, y: ny + (p.y - cy) * k });
       place = map;
       // its labels, lines and text grow or shrink with it, as PowerPoint showed the picture, as a
-      // ChemDraw object's do (placeChemdraw); a drawing with no bonds keeps its sizes (coordinators #230)
-      // (a change of under 0.1 percent, which fitPasted leaves as it is, only moves it: coordinators #230 review)
-      const L = Math.abs(k - 1) >= 1e-3 && Number.isFinite(k) && k > 0 ? typicalBondLength(src) : null;
-      if (L) {
-        fitPasted(src, src.style, L * k);
+      // ChemDraw object's do (placeChemdraw), with bonds or without (coordinators #230)
+      // (a change of under 0.1 percent, which scalePasted leaves as it is, only moves it: coordinators #230 review)
+      if (Math.abs(k - 1) >= 1e-3 && Number.isFinite(k) && k > 0) {
+        scalePasted(src, src.style, k);
         place = (p) => ({ x: nx + p.x - cx * k, y: ny + p.y - cy * k });
       }
     }
@@ -2761,6 +2775,25 @@ class Reader {
     if (source === 'tag') for (const [fid, { kind, id }] of fileIds) { const now = merged[kind].get(id); if (now !== undefined && /^\d+$/.test(fid)) this.saveId(kind, Number(fid), now); }
     this.drawn.push({ box: boxTag ?? '', map, from, to: doc.idMark });
     return true;
+  }
+
+  /** What was made from `mark` on, flipped and turned with its picture or group (poseNew), and where each drawing in it says its points went. */
+  private poseDrawing(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boolean; flipV: boolean }): void {
+    poseNew(doc, mark, box, this.slideMeasure(doc));
+    if (!box.flipH && !box.flipV && Math.abs(normDegrees(box.rot)) <= 1e-6) return;
+    const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
+    const rot = rotation(c, normDegrees(box.rot) * DEG);
+    for (let i = this.drawn.length - 1; i >= 0; i--) {
+      const d = this.drawn[i];
+      if (d.from < mark) break;
+      const before = d.map;
+      d.map = (p) => {
+        let q = before(p);
+        if (box.flipH) q = mirrorX(c.x)(q);
+        if (box.flipV) q = mirrorY(c.y)(q);
+        return rot(q);
+      };
+    }
   }
 
   /** Each highlight picture's highlight: the highlighted atom (or bond) nearest where it was, in its structure. */
@@ -2940,8 +2973,8 @@ class Reader {
       try { return tags[TAG.tablePart] ? JSON.parse(tags[TAG.tablePart]) as { key: string; part: 'title' | 'notes' } : null; } catch { return null; }
     })();
     if (c && part && (part.part === 'title' || part.part === 'notes')) {
-      const got = this.tableParts.get(String(part.key)) ?? {};
-      got[part.part] = c;
+      const got = this.tableParts.get(String(part.key)) ?? { title: [], notes: [] };
+      got[part.part].push(c);
       this.tableParts.set(String(part.key), got);
       return;
     }
@@ -3585,12 +3618,33 @@ class Reader {
     const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
     const runsOf = (c: Omit<Caption, 'id'> | undefined, size: number) =>
       c?.runs.filter((r) => r.text).map((r) => { if (r.size === undefined || !near(r.size, size)) return r; const { size: _, ...rest } = r; return rest; });
-    for (const tb of this.tables) {
+    // each title and footnote goes to the nearest table saved with it (a table duplicated in PowerPoint
+    // has the first one's key, as its title and footnotes do); one with no table left stays as text
+    const mine: { title?: Omit<Caption, 'id'>; notes?: Omit<Caption, 'id'> }[] = this.tables.map(() => ({}));
+    const byKey = new Map<string, number[]>();
+    this.tables.forEach((tb, i) => {
+      if (tb.key === null) return;
+      const same = byKey.get(tb.key);
+      if (same) same.push(i); else byKey.set(tb.key, [i]);
+    });
+    const left: Omit<Caption, 'id'>[] = [];
+    for (const [key, parts] of this.tableParts) {
+      for (const kind of ['title', 'notes'] as const) {
+        for (const c of parts[kind]) {
+          let best = -1, far = Infinity;
+          for (const i of byKey.get(key) ?? []) {
+            const f = this.tables[i].frame;
+            const d = mine[i][kind] ? Infinity : Math.hypot(c.x - f.x1, c.y - (kind === 'title' ? f.y1 : f.y2));
+            if (d < far) { far = d; best = i; }
+          }
+          if (best < 0) left.push(c); else mine[best][kind] = c;
+        }
+      }
+    }
+    for (const [index, tb] of this.tables.entries()) {
       const table = { ...tb.table };
-      const parts = tb.key !== null ? this.tableParts.get(tb.key) : undefined;
-      if (tb.key !== null) this.tableParts.delete(tb.key);
       const size = table.size ?? doc.style.captionSize;
-      const title = runsOf(parts?.title, size), notes = runsOf(parts?.notes, size * NOTE_SCALE);
+      const title = runsOf(mine[index].title, size), notes = runsOf(mine[index].notes, size * NOTE_SCALE);
       if (title?.length) table.title = title;
       if (notes?.length) table.notes = notes;
       const lay = layoutTable(table, doc.style.captionSize, arialMeasure);
@@ -3601,11 +3655,11 @@ class Reader {
       if (tb.hidden) sh.hidden = true;
       const made = doc.addShape(sh);
       if (tb.seq !== undefined) this.tableSeq.set(made.id, tb.seq);
-      const spid = this.tableSpids.get(this.tables.indexOf(tb));
+      const spid = this.tableSpids.get(index);
       if (spid !== undefined) this.spidTargets?.set(spid, { kind: 'shape', id: made.id });
     }
-    // titles and footnotes whose table was deleted in PowerPoint stay as text
-    for (const p of this.tableParts.values()) for (const c of [p.title, p.notes]) if (c) doc.addCaption(c);
+    // titles and footnotes whose table was deleted in PowerPoint, or has another already, stay as text
+    for (const c of left) doc.addCaption(c);
   }
 
   /** Text saved here, when PowerPoint has not changed it, moved to where its box now is. */
@@ -4250,10 +4304,10 @@ export function placeChemdraw(src: Doc, cdxml: string, box: Rect, img: { w: numb
   const w = box.x2 - box.x1, h = box.y2 - box.y1;
   const iw = img.w > 0 ? img.w : was.x2 - was.x1, ih = img.h > 0 ? img.h : was.y2 - was.y1;
   const k = Math.min(w / Math.max(1e-6, iw), h / Math.max(1e-6, ih));
-  const L = typicalBondLength(src);
-  // labels, lines and text grow or shrink with it; a drawing with no bonds keeps its size
-  const ks = L && Number.isFinite(k) && k > 0 ? k : 1;
-  fitPasted(src, style, L ? L * ks : undefined);
+  // labels, lines and text grow or shrink with it, with bonds or without
+  // (a change of under 0.1 percent, which scalePasted leaves as it is, only moves it)
+  const ks = Number.isFinite(k) && k > 0 && Math.abs(k - 1) >= 1e-3 ? k : 1;
+  scalePasted(src, style, ks);
   const cx = ((was.x1 + was.x2) / 2) * ks, cy = ((was.y1 + was.y2) / 2) * ks;
   const nx = (box.x1 + box.x2) / 2, ny = (box.y1 + box.y2) / 2;
   return (p) => ({ x: p.x - cx + nx, y: p.y - cy + ny });
@@ -4310,8 +4364,24 @@ export function readPptx(bytes: Uint8Array, options: PptxReadOptions = {}): Pptx
   return new Reader(bytes, options).read();
 }
 
+/** The slide master's settings from a file's tag, without those of a type they can't have (a damaged file): each is then its usual one. */
+function cleanMaster(given: Record<string, unknown>): void {
+  const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  const contents = (v: unknown) => thing(v) && ['atoms', 'bonds', 'captions', 'arrows', 'shapes'].every((k) => Array.isArray(v[k]));
+  const boxes = (v: unknown) => Array.isArray(v) && v.every((b) => thing(b) && ['x', 'y', 'w', 'h'].every((k) => typeof b[k] === 'number'));
+  const sound: Record<string, (v: unknown) => boolean> = {
+    dateFixed: (v) => typeof v === 'string', template: (v) => typeof v === 'string',
+    items: contents, phBoxes: boxes,
+    layouts: (v) => Array.isArray(v) && v.every((l) => thing(l) && typeof l.id === 'string' && typeof l.name === 'string' && boxes(l.boxes) && (l.items === undefined || contents(l.items))),
+  };
+  for (const [key, usual] of Object.entries(defaultMaster())) {
+    if (['string', 'number', 'boolean'].includes(typeof usual)) sound[key] = (v) => typeof v === typeof usual;
+  }
+  for (const [key, ok] of Object.entries(sound)) if (given[key] !== undefined && !ok(given[key])) delete given[key];
+}
+
 /** A slide's mark as a keyframe's slide (its tags), with the print of what it holds now. */
-function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: () => string): PartRead | null {
+function readPart(tag: string | undefined, keep: string | undefined, tree: Element | null, lookNow: (legacy: boolean) => string): PartRead | null {
   if (!tag) return null;
   try {
     const o = JSON.parse(tag) as Partial<PartRead>;
@@ -4328,7 +4398,7 @@ function readPart(tag: string | undefined, keep: string | undefined, tree: Eleme
         k = { ...rest, canvas, notes, ...(nl && nl.text === notes && Array.isArray(nl.runs) && nl.runs.every((r) => typeof r?.text === 'string') && nl.runs.reduce((n, r) => n + r.text.length, 0) === notes.length ? { notesLook: nl } : {}) };
       }
     }
-    const look = typeof o.look === 'string' ? { look: o.look, lookNow: lookNow() } : {};
+    const look = typeof o.look === 'string' ? { look: o.look, lookNow: lookNow(!o.look.startsWith('v2.')) } : {};
     return { uid: o.uid, index: o.index!, count: o.count!, print: o.print, now: tree ? slidePrint(tree, !o.print.startsWith('v2.')) : '', ...look, ...(k ? { keep: k } : {}) };
   } catch {
     return null;
@@ -4353,7 +4423,9 @@ function joinCanvases(slides: PptxSlide[], parts: (PartRead | null)[], want: 'ca
     while (j < slides.length && parts[j]?.uid === first.uid && !parts[j]?.keep) j++;
     const run = parts.slice(i, j) as PartRead[];
     // (its background, transition or Hide Slide changed counts too, in files that print them: coordinators #710)
-    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow));
+    const changed = run.length !== first.count || run.some((p, k) => p.index !== k || p.print !== p.now || (p.look !== undefined && p.look !== p.lookNow))
+      // (only the first keyframe's slide is saved with notes: any on a later one were put there in PowerPoint)
+      || slides.slice(i + 1, j).some((s) => !!s.notes || !!s.notesKept?.shapes?.length);
     if (changed) edited++;
     if (changed && want === 'slides') {
       for (let k = i; k < j; k++) { place[k] = out.length; out.push(slides[k]); }
@@ -4463,7 +4535,8 @@ function poseNew(doc: Doc, mark: number, box: Rect & { rot: number; flipH: boole
       for (const id of sel.captions) {
         const cap = doc.captions.get(id);
         const q = quarterOf(cap?.dir);
-        if (!cap || !q) continue;
+        // (transform leaves text exactly straight up or down as it was: nothing to put back)
+        if (!cap || !q || Math.abs(Math.abs(cap.rot ?? 0) - 90) < 1e-6) continue;
         const rot = normDegrees((cap.rot ?? 0) + 2 * q);
         const mid = (b: Rect) => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
         const was = mid(m.captionBox(cap)), now = mid(m.captionBox({ ...cap, rot }));
@@ -4835,7 +4908,7 @@ function savedIdsBack(doc: Doc, saved: Record<RefKind, Map<number, number>>): Ma
  * saved thing became. What is no longer on the slide (deleted in PowerPoint) drops out of the
  * reference; a reference naming only things that are gone is left off.
  */
-function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, number>>): void {
+function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, number>>, drawings: { from: number; to: number; map: (p: Vec) => Vec }[]): void {
   let list: unknown;
   try { list = JSON.parse(tag); } catch { return; }
   if (!Array.isArray(list)) return;
@@ -4858,6 +4931,10 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
         // (and one naming only what is gone is taken off, not left naming the ids it was saved with,
         // which something new on the slide can have by now)
         patch[f] = remapField(k, f, v, idOf, true) ?? remapField(k, f, v, idOf, false);
+        // (a pin was saved where its drawing stood then: moved, resized and turned as the drawing was in PowerPoint)
+        const map = f === 'pin' ? drawings.find((d) => id >= d.from && id < d.to)?.map : undefined;
+        if (map && k === 'r') patch[f] = mapArrowPins(patch[f] as Arrow['pin'], map);
+        else if (map && k === 's') patch[f] = mapPin(patch[f] as Pin | undefined, map);
       }
       if (!Object.keys(patch).length) continue;
       if (k === 'a') doc.updateAtom(id, patch); else if (k === 'b') doc.updateBond(id, patch); else if (k === 'c') doc.updateCaption(id, patch); else if (k === 'r') doc.updateArrow(id, patch); else doc.updateShape(id, patch);

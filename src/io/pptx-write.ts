@@ -44,7 +44,7 @@ import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, type KeptPar
 import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type KeptPicture } from './ole-kept';
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { picturePart } from './picture-parts';
+import { picturePart, PICTURE_EXT } from './picture-parts';
 import { patternClear, patternInk, shadowLook } from '../render/fills';
 import { FADE, tint } from '../colours';
 import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type MediaTiming } from '../deck/animation';
@@ -56,7 +56,7 @@ import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import { printPrXml } from '../deck/print-settings';
 import {
-  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, type KeptRel, type KeptXmlPart, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -411,10 +411,7 @@ const CT = {
 /** Picture types a PowerPoint file can hold (EMF and WMF come from Windows programs; kept as they are). */
 // (no prototype: a picture's type comes from the file, and "constructor" or "__proto__" must find nothing)
 export const MIME_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
-  'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
-  'image/tiff': 'tiff', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf', 'video/mp4': 'mp4',
-  // (PowerPoint 365 inserts WebP pictures as .webp parts; a deck that held one keeps it, #795)
-  'image/webp': 'webp',
+  ...PICTURE_EXT, 'video/mp4': 'mp4',
 });
 
 /**
@@ -935,8 +932,8 @@ class Writer {
     const { pkg, deck } = this;
     const n = deck.slides.length;
     // (a notes master too when notes pages have a look of their own, and a handout master for handouts')
-    const hasNotes = deck.slides.some(hasNotesPage) || !!deck.master.notesHF || !!deck.master.notesPage;
-    const hasHandout = !!deck.master.handout || !!deck.master.notesHF;
+    const hasNotes = deck.slides.some(hasNotesPage) || !!deck.master.notesHF || !!deck.master.notesPage || !!deck.master.notesMasterShapes?.length;
+    const hasHandout = !!deck.master.handout || !!deck.master.notesHF || !!deck.master.handoutMasterShapes?.length;
     pkg.add('ppt/presentation.xml', '', CT.presentation); // filled in below, once the ids are known
     pkg.relate('', REL.officeDocument, 'ppt/presentation.xml');
     pkg.relate('', REL.coreProps, 'docProps/core.xml');
@@ -976,14 +973,18 @@ class Writer {
       notesMasterRel = pkg.relate(P, REL.notesMaster, 'notesMasters/notesMaster1.xml');
       pkg.add('ppt/theme/theme2.xml', theme(deck.master, 'Notes'), CT.theme);
       pkg.relate('ppt/notesMasters/notesMaster1.xml', REL.theme, '../theme/theme2.xml');
-      pkg.add('ppt/notesMasters/notesMaster1.xml', notesMasterXml(deck.master, deck.size, HEAD, XMLNS, GROUP, lang), CT.notesMaster);
+      const path = 'ppt/notesMasters/notesMaster1.xml';
+      const art = this.notesShapesXml(path, deck.master.notesMasterShapes, 8);
+      pkg.add(path, notesMasterXml(deck.master, deck.size, HEAD, XMLNS, GROUP, lang).replace('</p:spTree>', () => art + '</p:spTree>'), CT.notesMaster);
     }
     let handoutRel = '';
     if (hasHandout) {
       handoutRel = pkg.relate(P, REL.handoutMaster, 'handoutMasters/handoutMaster1.xml');
       pkg.add('ppt/theme/theme3.xml', theme(deck.master, 'Handout'), CT.theme);
       pkg.relate('ppt/handoutMasters/handoutMaster1.xml', REL.theme, '../theme/theme3.xml');
-      pkg.add('ppt/handoutMasters/handoutMaster1.xml', handoutMasterXml(deck.master, deck.size, HEAD, XMLNS, GROUP, lang), CT.handoutMaster);
+      const path = 'ppt/handoutMasters/handoutMaster1.xml';
+      const art = this.notesShapesXml(path, deck.master.handoutMasterShapes, 6);
+      pkg.add(path, handoutMasterXml(deck.master, deck.size, HEAD, XMLNS, GROUP, lang).replace('</p:spTree>', () => art + '</p:spTree>'), CT.handoutMaster);
     }
     const slideRels: string[] = [];
     const cmts = writeSlideComments(deck.slides.map((s) => s.comments));
@@ -2294,6 +2295,32 @@ class Writer {
 
   // ---------------------------------------------------------------- notes
 
+  /**
+   * What a notes page, Notes Master or Handout Master held besides its placeholders (Reader.notesArtwork),
+   * as PowerPoint had it, with ids from `nextId` on, after the placeholders' (coordinators #712).
+   */
+  private notesShapesXml(path: string, kept: KeptXmlPart[] | undefined, nextId: number): string {
+    // (each old id to its new one, so a connector between two of them still joins them: its stCxn
+    // and endCxn name them by id; one to anything else, such as a placeholder, comes off)
+    const ids = new Map<string, number>();
+    const renumbered = (kept ?? []).map((k) => {
+      // (a shape given in two forms, a Choice and its Fallback, has the one id in both, as PowerPoint writes it;
+      // two shapes a file gave the same id get one each)
+      const forms = /^<(?:[\w.-]+:)?AlternateContent\b/.test(k.xml) ? new Map<string, number>() : null;
+      return fillRels(k.xml, (n) => (k.rels[n] ? this.keptRel(path, k.rels[n]) : ''))
+        .replace(/(<(?:[\w.-]+:)?cNvPr\b[^>]*?\sid=")(\d+)"/g, (_m, head: string, was: string) => {
+          const now = forms?.get(was) ?? nextId++;
+          forms?.set(was, now);
+          if (!ids.has(was)) ids.set(was, now);
+          return `${head}${now}"`;
+        });
+    });
+    return renumbered.map((x) => x.replace(/<((?:[\w.-]+:)?(?:stCxn|endCxn))\b([^>]*?)\sid="(\d+)"([^>]*?)\/>/g, (_m, tag: string, a: string, was: string, b: string) => {
+      const now = ids.get(was);
+      return now === undefined ? '' : `<${tag}${a} id="${now}"${b}/>`;
+    })).join('');
+  }
+
   /** A slide's notes page: its notes as PowerPoint had them while they are unchanged, else as plain paragraphs. */
   private notesSlide(text: string, path: string, kept?: NotesKept, look?: NotesLook): string {
     // (PowerPoint's own, with its formatting, while neither the text nor its bold, italic and
@@ -2307,21 +2334,7 @@ class Writer {
       }).join('');
       return `<a:p>${pPr}${runs || `<a:endParaRPr ${lang} dirty="0"/>`}</a:p>`;
     }).join('');
-    // the notes page's other things, as PowerPoint had them, with ids after the two placeholders' (coordinators #712)
-    // (each old id to its new one, so a connector between two of them still joins them: its stCxn
-    // and endCxn name them by id; one to anything else, such as a placeholder, comes off)
-    let nextId = 4;
-    const ids = new Map<string, number>();
-    const renumbered = (kept?.shapes ?? []).map((k) => fillRels(k.xml, (n) => (k.rels[n] ? this.keptRel(path, k.rels[n]) : ''))
-      .replace(/(<(?:[\w.-]+:)?cNvPr\b[^>]*?\sid=")(\d+)"/g, (_m, head: string, was: string) => {
-        const now = nextId++;
-        if (!ids.has(was)) ids.set(was, now);
-        return `${head}${now}"`;
-      }));
-    const shapes = renumbered.map((x) => x.replace(/<((?:[\w.-]+:)?(?:stCxn|endCxn))\b([^>]*?)\sid="(\d+)"([^>]*?)\/>/g, (_m, tag: string, a: string, was: string, b: string) => {
-      const now = ids.get(was);
-      return now === undefined ? '' : `<${tag}${a} id="${now}"${b}/>`;
-    })).join('');
+    const shapes = this.notesShapesXml(path, kept?.shapes, 4);
     return `${HEAD}<p:notes ${XMLNS}><p:cSld><p:spTree>${GROUP}` +
       `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>` +
       `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>` +
@@ -2909,10 +2922,12 @@ function theme(m: Master, name: string): string {
  */
 export function masterSettings(m: Master, artIds?: ArtIds): Partial<Master> & { artIds?: ArtIds; print?: MasterPrint } {
   // (backgrounds that are more than a colour are PowerPoint's own, in the master and title layout)
-  const { logo: _logo, fill: _fill, art: _art, ...rest } = m;
+  const { logo: _logo, fill: _fill, art: _art, notesMasterShapes: _notes, handoutMasterShapes: _handout, ...rest } = m;
   void _logo;
   void _fill;
   void _art;
+  void _notes;
+  void _handout;
   if (rest.titleSlide?.fill) {
     const { fill: _f, ...ts } = rest.titleSlide;
     void _f;

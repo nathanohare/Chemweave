@@ -48,9 +48,9 @@ function pointsOf(v: string | null | undefined, per: number): number {
 }
 
 /** A date as PowerPoint writes it on a comment (no time zone letter: it is read as UTC here). */
-const pptDate = (iso: string): string => {
+const pptDate = (iso: string): string | null => {
   const d = new Date(iso);
-  return isNaN(d.getTime()) ? new Date(0).toISOString().slice(0, -1) : d.toISOString().slice(0, -1);
+  return isNaN(d.getTime()) ? null : d.toISOString().slice(0, -1);
 };
 
 /**
@@ -84,7 +84,8 @@ export function writeSlideComments(slides: (PinnedComment[] | undefined)[]): { a
         const idx = ++a.last;
         const runs = noteRuns(n);
         const all = ext + (runs ? `<p:ext uri="${LOOKS_EXT}"><ci:looks xmlns:ci="${CI_NS}">${xml(JSON.stringify(runs))}</ci:looks></p:ext>` : '');
-        cms.push(`<p:cm authorId="${a.id}" dt="${pptDate(n.date)}" idx="${idx}">${pos}<p:text>${xml(n.text)}</p:text>${all ? `<p:extLst>${all}</p:extLst>` : ''}</p:cm>`);
+        const date = pptDate(n.date);
+        cms.push(`<p:cm authorId="${a.id}"${date ? ` dt="${date}"` : ''} idx="${idx}">${pos}<p:text>${xml(n.text)}</p:text>${all ? `<p:extLst>${all}</p:extLst>` : ''}</p:cm>`);
         return { authorId: a.id, idx };
       };
       const done = c.done ? `<p:ext uri="${DONE_EXT}"><ci:done xmlns:ci="${CI_NS}"/></p:ext>` : '';

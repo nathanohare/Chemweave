@@ -381,7 +381,10 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(xfrm);
   if (!m) return { xfrm, bodyPr: k.bp, dx, dy };
   const [x, y, cx, cy] = m.slice(1).map(Number);
-  const ins = (n: string, d: number) => Number(new RegExp(` ${n}="(\\d+)"`).exec(k.bp)?.[1] ?? d);
+  const ins = (n: string, d: number) => {
+    const v = emuOf(new RegExp(` ${n}="([^"]+)"`).exec(k.bp)?.[1] ?? d);
+    return Number.isFinite(v) ? v : d;
+  };
   const tIns = ins('tIns', 45720), bIns = ins('bIns', 45720), lr = ins('lIns', 91440) + ins('rIns', 91440);
   // the text's frame: the file's, the other way round for vertical text, about the same middle
   const vertical = !!c.dir, rot = c.rot ?? 0;
