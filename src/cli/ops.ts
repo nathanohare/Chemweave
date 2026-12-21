@@ -8,10 +8,10 @@ import { Doc, type Atom, type Contents } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
-import { readCdxml } from '../io/cdxml';
+import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
-import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
+import { cdxmlToCdx, chemDrawText } from '../io/cdx';
 import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
@@ -27,7 +27,8 @@ import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
-import { picturePng, type PngOptions } from './png';
+import { picturePng, svgPng, type PngOptions } from './png';
+import { dataUrl, fromDataUrl } from '../render/images';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
@@ -332,7 +333,11 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     for (const [i, d] of all.entries()) if (inPage(i)) { if (d) drawings.push({ ...d, index: i }); else empty.push(i); }
   }
   // (a file that is one drawing has only record 0)
-  else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
+  else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) {
+    const { doc, stats } = readCdxml(chemDrawText(bytes, ext));
+    drawings.push({ name: stem, doc, index: 0 });
+    notes.push(...chemDrawNotes(stats).map((n) => `${file}: ${n}`));
+  } }
   else if (ext === 'sdf' || ext === 'sd') {
     const sd = records(() => sdRecords(text()));
     let flatFailed = 0;
@@ -741,8 +746,12 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   };
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
-    case 'cdxml': return { data: writeCdxml(doc), notes: [] };
-    case 'cdx': { const notes: string[] = []; return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true }), notes), notes }; }
+    case 'cdxml': case 'cdx': {
+      const { raster, left } = await pngsForChemDraw(doc);
+      const notes = left ? [`${left} picture${left === 1 ? ' was' : 's were'} left out of the ${format.toUpperCase()} file, which can't hold ${left === 1 ? 'its' : 'their'} kind of picture`] : [];
+      if (format === 'cdxml') return { data: writeCdxml(doc, { raster }), notes };
+      return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true, raster }), notes), notes };
+    }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
     case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));
@@ -976,6 +985,32 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   return out;
 }
 
+/** The kinds of picture a ChemDraw file holds as they are (cdxml-write.ts fillPicture). */
+const CHEMDRAW_PICTURES = /^data:image\/(?:png|jpeg|gif|bmp|x-emf)[;,]/;
+
+/**
+ * PNGs of a drawing's SVG pictures (an equation's too), which a ChemDraw file can't hold, made here as the
+ * app's canvas makes them: on white, for writeCdxml's `raster`. `left`: how many pictures there was no PNG for
+ * (WebP ones, which the rasterizer here doesn't read, and damaged ones).
+ */
+export async function pngsForChemDraw(doc: Doc): Promise<{ raster: (src: string) => string | null; left: number }> {
+  const made = new Map<string, string | null>();
+  let left = 0;
+  for (const s of doc.shapes.values()) {
+    if (s.kind !== 'picture' || !s.src?.startsWith('data:image/') || s.plate?.crystal || CHEMDRAW_PICTURES.test(s.src)) continue;
+    if (!made.has(s.src)) {
+      const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1), k = Math.min(300 / 72, 4000 / Math.max(w, h, 1));
+      let png: string | null = null;
+      if (/^data:image\/svg\+xml[;,]/.test(s.src)) try {
+        png = dataUrl(await svgPng(new TextDecoder().decode(fromDataUrl(s.src).bytes), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), '#ffffff'), 'image/png');
+      } catch { /* left out, and said */ }
+      made.set(s.src, png);
+    }
+    if (!made.get(s.src)) left++;
+  }
+  return { raster: (src) => made.get(src) ?? null, left };
+}
+
 /** A short account of a drawing: what objects it has and each structure's facts. */
 export async function describe(d: Drawing): Promise<{ name: string; counts: Record<string, number>; structures: StructureInfo[] }> {
   const doc = d.doc;
@@ -984,9 +1019,14 @@ export async function describe(d: Drawing): Promise<{ name: string; counts: Reco
   return { name: d.name, counts, structures: await structures(d) };
 }
 
-/** All the text of a drawing's captions, in order (for reading conditions, labels and notes). */
+/** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes and tables (a table's title, each cell and its notes). */
 export function captionTexts(doc: Doc): string[] {
-  return [...doc.captions.values()].map((c) => c.runs.map((r) => r.text).join('')).filter((t) => t.trim());
+  const texts = [...doc.captions.values()].map((c) => c.runs);
+  for (const { text, table } of doc.shapes.values()) {
+    if (text) texts.push(text.runs);
+    if (table) texts.push(table.title ?? [], ...table.rows.flat().map((c) => c.runs), table.notes ?? []);
+  }
+  return texts.map((runs) => runs.map((r) => r.text).join('')).filter((t) => t.trim());
 }
 
 /** A file name stem safe to write: one starting with a dot (a hidden file on Mac and Linux) gets a _ before it. */

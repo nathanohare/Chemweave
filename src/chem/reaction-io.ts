@@ -8,6 +8,21 @@ export interface ReactionParts<T> {
   products: T[];
 }
 
+/** A reaction SMILES at its two arrows: the > of a dative bond, N->[Cu], is a bond's. */
+const splitArrows = (t: string): string[] => t.replace(/->/g, '-\u0001').split('>').map((p) => p.replace(/\u0001/g, '>'));
+
+/**
+ * The names of a CXSMILES's fields other than stereo, each once: the coordinates' (…) and the atom
+ * labels' $…$ are one field each whatever commas they hold, and an item with no name of its own
+ * goes on the field before it (f:0.1,2.3).
+ */
+function fieldName(item: string, before: string | null): string {
+  if (item.startsWith('(')) return 'coordinates';
+  if (item.startsWith('$')) return item.startsWith('$_AV:') ? 'atom values' : 'atom labels';
+  const at = item.indexOf(':');
+  return at > 0 && /^[A-Za-z^&]/.test(item) ? item.slice(0, at) : before ?? item;
+}
+
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
   // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
@@ -20,7 +35,7 @@ export function isReactionSmiles(text: string): boolean {
     t = t.slice(0, sp);
   }
   if (!t) return false;
-  const parts = t.split('>');
+  const parts = splitArrows(t).map((p) => p.replace(/->|<-/g, '-'));
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
 }
 
@@ -125,7 +140,7 @@ export function cxLeftOutNote(text: string): string {
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
   const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
-  const [r, a, p] = (m ? m[1] : text.trim()).split('>');
+  const [r, a, p] = splitArrows(m ? m[1] : text.trim());
   const each = (s: string | undefined) => (s ?? '').split('.').filter(Boolean);
   const parts = { reactants: each(r), agents: each(a), products: each(p) };
   if (!m) return parts;
@@ -146,13 +161,15 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
     f.ids.push(i - starts[k]);
   };
   // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
-  let field: string | null = null;
-  for (const tok of m[2].split(',')) {
+  let field: string | null = null, other: string | null = null;
+  // (a (…) or $…$ block is one item, commas and all; one never closed runs to the next comma)
+  for (const raw of m[2].match(/\([^)]*\)|\$[^$]*\$|[^,]+/g) ?? []) {
+    const tok = raw.trim();
     const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
-    if (f) { field = f[1]; add(field, +f[2]); continue; }
+    if (f) { field = f[1]; other = null; add(field, +f[2]); continue; }
     if (field && /^\d+$/.test(tok)) { add(field, +tok); continue; }
     field = null;
-    if (tok) unmapped.add(/^[^:]*/.exec(tok)![0] || tok);
+    if (tok) unmapped.add(other = fieldName(tok, other));
   }
   let k = 0;
   const back = (xs: string[]) => xs.map((x) => { const fs = own[k++]; return fs.length ? `${x} |${fs.map((f) => `${f.name}:${f.ids.join(',')}`).join(',')}|` : x; });

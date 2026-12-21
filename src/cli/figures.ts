@@ -21,7 +21,7 @@ import { shapeBox } from '../objects';
 import { VectorContext, itemBounds } from '../render/vector';
 import { itemsToSvg } from '../render/svg';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
+import { newPlate, parseMarks, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleBandSizes, spotRows, spotText, spotColorHex, type PlateData, type PlateLane } from '../design/plates';
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, noValueMark, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
@@ -227,9 +227,9 @@ function plateOf(kind: 'tlc' | 'gel', p: Args, L: number): { data: PlateData; no
   d.w = size(p.width, 'width', d.w);
   d.h = size(p.height, 'height', d.h);
   if (kind === 'tlc') {
-    for (const [i, l] of d.lanes.entries()) for (const part of l.marks.split(/[,;]/)) {
-      const rf = parseFloat(part);
-      if (Number.isFinite(rf) && rf > 1) notes.push(`lane ${i + 1}: Rf ${rf} is past the solvent front (Rf runs from 0 to 1)`);
+    // (read as the plate reads them, 0,45 as 0.45)
+    for (const [i, l] of d.lanes.entries()) for (const { at: rf } of parseMarks(l.marks)) {
+      if (rf > 1) notes.push(`lane ${i + 1}: Rf ${rf} is past the solvent front (Rf runs from 0 to 1)`);
     }
   }
   return { data: d, notes };
@@ -596,6 +596,15 @@ async function equationShape(p: Args, at: { x: number; y: number }, notes: strin
   const bad = mathProblems(tex);
   if (bad.braces) throw new Error(`The LaTeX "${tex}" has a { without its } (or a } without its {).`);
   const math: ShapeMath = { tex, size: optNum(p.size, 'size', 18, 4, 200), color, font };
+  // (a width or height asked for: its text made the size that fits it, as an equation is as big as its text)
+  const w0 = size(p.width, 'width', Infinity), h0 = size(p.height, 'height', Infinity);
+  if (Math.min(w0, h0) < Infinity) {
+    const own = shapeMathSize(math, cliMeasure);
+    const k = Math.min(w0 / own.w, h0 / own.h);
+    const want = Math.round(math.size * k * 100) / 100;
+    math.size = Math.min(200, Math.max(4, want));
+    if (math.size !== want) notes.push(`an equation's text can be 4 to 200 points, so it is not as ${want > 200 ? 'big' : 'small'} as asked`);
+  }
   const { w, h } = shapeMathSize(math, cliMeasure);
   const svg = new TextDecoder().decode(fromDataUrl(shapeMathPicture(math, cliMeasure)).bytes);
   const src = dataUrl(await svgPng(svg, Math.max(1, Math.round((w * 300) / 72))), 'image/png');
@@ -686,6 +695,7 @@ export async function addFigure(doc: Doc, type: FigureType, params: Args): Promi
     case 'newman': {
       const got = await newmanOf(doc, params, at);
       notes = got.notes;
+      if (params.width !== undefined || params.height !== undefined) notes.push('"width" and "height" were not used: a Newman or sawhorse projection is drawn at the size of the drawing\'s bonds');
       withHeadlessMeasure(doc, (m) => doc.edit('Newman Projection', () => { id = putNewman(doc, m, got.data, got.centre); }));
       break;
     }

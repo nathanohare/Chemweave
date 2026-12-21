@@ -10,7 +10,7 @@ import { ACS_1996, type DocStyle } from '../style';
 import { recordPicture } from '../render/picture';
 import { bakedPart, hasFx, hidesPart } from '../render/picture-fx';
 import { cliMeasure, cliBundledFaces } from './png-fonts';
-import { readCdxml } from '../io/cdxml';
+import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { cdxToCdxml } from '../io/cdx';
 import { pptxOptionsWith, docxDepsWith, drawingSmilesWith, type OfficePictureDeps } from '../io/office-options';
 import { structureDoc } from '../sheet/structure-doc';
@@ -139,8 +139,9 @@ export async function writeOffice(d: Drawing, format: OfficeFormat, o: OfficeOpt
 const style = (): DocStyle => ({ ...ACS_1996 });
 
 /** A ChemDraw object or CDXML found in an Office file, as a drawing's contents (as the app opens them). */
-const fromCdxml = (text: string, s: DocStyle) => {
-  const d = readCdxml(text).doc;
+const fromCdxml = (text: string, s: DocStyle, warnings: string[]) => {
+  const { doc: d, stats } = readCdxml(text);
+  warnings.push(...chemDrawNotes(stats));
   d.style = { ...s };
   return d.contents();
 };
@@ -176,8 +177,8 @@ export async function readOffice(file: string, bytes: Uint8Array, stem: string, 
   const { readDocx } = await import('../io/docx-read');
   const { doc: t, warnings: read } = await readDocx(bytes, {
     convertChemDraw: true,
-    chemdraw: (cdx, s) => fromCdxml(cdxToCdxml(cdx), s),
-    cdxml: (text, s) => fromCdxml(text, s),
+    chemdraw: (cdx, s) => fromCdxml(cdxToCdxml(cdx), s, warnings),
+    cdxml: (text, s) => fromCdxml(text, s, warnings),
     drawingSize: (contents, s) => {
       const b = recordPicture(structureDoc(contents, s), FIGURE_MARGIN, undefined, cliMeasure)?.box;
       return b ? { w: b.x2 - b.x1, h: b.y2 - b.y1 } : null;

@@ -160,6 +160,12 @@ export function skippedText(skipped: Record<string, number>): string {
   return [...total].map(([key, n]) => `${n} ${n === 1 ? kinds.get(key)![0] : kinds.get(key)![1]}`).join(', ');
 }
 
+/** What the reader of a ChemDraw file could not keep or show, a sentence each, as opening the file says it. */
+export function chemDrawNotes(stats: Pick<ReadStats, 'skipped' | 'notes'>): string[] {
+  const left = skippedText(stats.skipped);
+  return [...(left ? [`Not shown yet: ${left}.`] : []), ...(stats.notes ?? [])];
+}
+
 const num = (el: Element, name: string, def = 0): number => {
   const v = el.getAttribute(name);
   if (v === null) return def;

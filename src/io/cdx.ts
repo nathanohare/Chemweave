@@ -1164,3 +1164,11 @@ export function cdxToCdxml(data: Uint8Array): string {
   toXml(root, out);
   return out.join('');
 }
+
+/** A .cdx or .cdxml file's CDXML text, whichever of the two it holds (a file can be named as the other), as opening it reads it. */
+export function chemDrawText(bytes: Uint8Array, ext: string): string {
+  if (isCdx(bytes)) return cdxToCdxml(bytes);
+  const text = new TextDecoder().decode(bytes);
+  // (CDX without its header, as on the clipboard, only under its own name)
+  return ext !== 'cdx' || /^\s*</.test(text) ? text : cdxToCdxml(bytes);
+}

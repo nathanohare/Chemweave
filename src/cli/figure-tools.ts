@@ -345,7 +345,8 @@ export const FIGURE_TOOLS: FigureTool[] = [
     async run(args) {
       const path = resolve(str(args, 'path'));
       const { d, notes } = await readOne(path, args);
-      return JSON.stringify({ name: d.name, ...(notes.length ? { note: notes.join(' ') } : {}), objects: await drawingObjects(d) }, null, 1);
+      const objects = await drawingObjects(d, notes);
+      return JSON.stringify({ name: d.name, ...(notes.length ? { note: notes.join(' ') } : {}), objects }, null, 1);
     },
   },
   {
@@ -452,6 +453,17 @@ export const FIGURE_OPTIONS = {
   v3000: { type: 'boolean' }, 'chemdraw-objects': { type: 'boolean' },
 } as const;
 
+const SAVES = ['output', 'to', 'index', 'force', 'v3000', 'chemdraw-objects', 'dpi', 'background'];
+/** The options each of these commands takes (--max-nesting goes with every command) and how many files or other words. */
+const TAKES: Record<string, { options: string[]; files: number }> = {
+  figure: { options: [...SAVES, 'input'], files: 2 },
+  stereo: { options: [...SAVES, 'flag', 'groups', 'structure'], files: 1 },
+  save: { options: SAVES, files: 1 },
+  objects: { options: ['index', 'json'], files: 1 },
+  compare: { options: ['original-index', 'copy-index', 'tolerance', 'all', 'json'], files: 2 },
+  sampler: { options: ['out-dir', 'which', 'split', 'cdx', 'force'], files: 0 },
+};
+
 /** The options as parseArgs gives them. */
 export interface FigureOpts {
   output?: string; to?: string; 'out-dir'?: string; force?: boolean; json?: boolean; input?: string; index?: string; flag?: string; groups?: string; structure?: string;
@@ -509,11 +521,14 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
   const needOut = () => { if (!output) throw new Usage('Give the file to write with -o (or -o - and --to for standard output).'); };
   const notFor = (what: string[]) => { for (const w of what) throw new Usage(`${w} is not an option of chemweave ${command}.`); };
   const writeOpts: SaveOptions = { png, v3000: !!v.v3000, chemdrawObjects: !!v['chemdraw-objects'] };
-  const given = (o: Record<string, unknown>) => Object.entries(o).filter(([, x]) => x !== undefined && x !== false).map(([k]) => k);
+  const given = (o: Record<string, unknown>) => Object.entries(o).filter(([k, x]) => k !== 'max-nesting' && x !== undefined && x !== false).map(([k]) => k);
   try {
-    // (an option meant for another command is a mistake, not ignored)
-    if (command !== 'save' && command !== 'figure' && command !== 'stereo') notFor(given({ '--v3000': v.v3000, '--chemdraw-objects': v['chemdraw-objects'], ...(png.dpi !== undefined || png.background ? { '--dpi and --background': true } : {}) }));
-    if (command !== 'compare') notFor(given({ '--original-index': v['original-index'], '--copy-index': v['copy-index'], '--all': v.all, '--tolerance': v.tolerance }));
+    // (an option meant for another command, or a file too many, is a mistake, not ignored)
+    const takes = Object.hasOwn(TAKES, command) ? TAKES[command] : undefined;
+    if (takes) {
+      notFor(given(v as Record<string, unknown>).filter((k) => !takes.options.includes(k)).map((k) => `--${k}`));
+      if (rest.length > takes.files) throw new Usage(`chemweave ${command} takes ${takes.files === 0 ? 'no file' : takes.files === 1 ? 'one file' : command === 'figure' ? 'a figure type and its settings' : 'two files'}: ${rest[takes.files]} is one too many.`);
+    }
     switch (command) {
       case 'figure': {
         const [type, settings] = rest;
@@ -563,8 +578,8 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         if (!file) return usage('Give the drawing to list.');
         const path = resolve(file);
         const { d, notes } = await readOne(path, ix(v.index, 'index'));
+        const objects = await drawingObjects(d, notes);
         for (const n of notes) log(`Note: ${n}`);
-        const objects = await drawingObjects(d);
         if (v.json) { process.stdout.write(JSON.stringify({ name: d.name, objects }, null, 2) + '\n'); return 0; }
         for (const o of objects) {
           const b = o.box;

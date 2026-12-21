@@ -1,0 +1,261 @@
+// @vitest-environment jsdom
+//
+// The command line and MCP server, Batch Convert, the Symbol font, CIF files, reaction SMILES and a
+// kept version of a Ketcher file: what they lost, ignored or read wrongly. Every file is built here.
+//
+// Outside facts used:
+// - The Symbol font's codes: Adobe Symbol Encoding to Unicode, unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt.
+// - A text field in a CIF ends with a semicolon at the start of a line, and other values may follow it after
+//   white space (CIF 1.1 syntax, iucr.org/resources/cif/spec/version1.1/cifsyntax, paragraphs 17 and 21).
+// - Atoms of a negative disorder part (SHELXL's PART -n) bond none of their symmetry equivalents
+//   (SHELXL manual, PART). Toluene, C7H8, has 7 carbons and 7 C-C bonds (6 in the ring, 1 to the methyl).
+// - A message on MCP's stdio transport is one line, ended by a newline (modelcontextprotocol.io, Transports, stdio);
+//   JSON leaves U+2028 and U+2029 as they are in a string (RFC 8259, section 7).
+
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Doc } from '../src/model';
+import { emptyTable } from '../src/table';
+import { ACS_1996 } from '../src/style';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
+import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { readBatchFile } from '../src/io/batch-convert';
+import { fromSymbolFont } from '../src/richtext';
+import { readCif } from '../src/chem/cif';
+import { grow, structureFromCif } from '../src/chem/crystal';
+import { isReactionSmiles, splitReactionSmiles } from '../src/chem/reaction-io';
+import { newDocument } from '../src/document/document';
+import { Workspace, type WorkspaceHooks } from '../src/workspace';
+import { defaultMaster, WIDE } from '../src/deck/deck';
+import { compareDrawings } from '../src/cli/compare';
+import { addFigure } from '../src/cli/figures';
+import { captionTexts, readDrawings, writeDrawing } from '../src/cli/ops';
+import * as mcp from '../src/cli/mcp';
+import { run } from '../src/cli/main';
+
+let dir = '';
+beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'chemweave-1487-')); });
+afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+const enc = (t: string) => new TextEncoder().encode(t);
+const put = (name: string, data: string | Uint8Array) => { const p = join(dir, name); writeFileSync(p, data); return p; };
+const cdxml = (inner: string) => `<?xml version="1.0" encoding="UTF-8" ?><CDXML BondLength="14.4"><page id="1" BoundingBox="0 0 500 500">${inner}</page></CDXML>`;
+const ETHANE = '<fragment id="2"><n id="10" p="100 100"/><n id="11" p="114 100"/><b id="12" B="10" E="11"/></fragment>';
+const call = async (name: string, args: Record<string, unknown>) => {
+  const r = await mcp.answer({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 'test') as any;
+  return { error: !!r.result?.isError || !!r.error, text: r.result?.content?.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n') ?? '' };
+};
+
+/** A command's exit code and what it wrote. */
+async function said(argv: string[]): Promise<{ code: number; out: string; err: string }> {
+  const out: string[] = [], err: string[] = [];
+  const o = process.stdout.write, e = process.stderr.write;
+  (process.stdout as any).write = (s: string | Uint8Array) => { out.push(String(s)); return true; };
+  (process.stderr as any).write = (s: string | Uint8Array) => { err.push(String(s)); return true; };
+  try { return { code: await run(argv), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = o; process.stderr.write = e; }
+}
+
+/** A drawing with one table, its first cell holding `cell`. */
+function tableDoc(cell: string, more: Record<string, unknown> = {}): Doc {
+  const d = new Doc(), t = emptyTable(2, 2, 10);
+  t.rows[0][0] = { ...t.rows[0][0], runs: [{ text: cell }] };
+  t.rows[1][1] = { ...t.rows[1][1], runs: [{ text: 'Pd(OAc)2' }] };
+  d.edit('Table', () => { d.addShape({ kind: 'table', x1: 0, y1: 0, x2: 120, y2: 40, table: { ...t, ...more } } as never); });
+  return d;
+}
+
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#0000ff"/></svg>';
+const pictureDoc = (src: string) => { const d = new Doc(); d.edit('Picture', () => { d.addShape({ kind: 'picture', x1: 10, y1: 10, x2: 50, y2: 30, src } as never); }); return d; };
+
+describe('the command line and MCP server', () => {
+  it('compare tables by what is in their cells, their title and notes', async () => {
+    const same = await compareDrawings({ name: 'a', doc: tableDoc('78') }, { name: 'b', doc: tableDoc('78') });
+    expect(same.rows.every((r) => !r.differences?.length)).toBe(true);
+    for (const other of [tableDoc('87'), tableDoc('78', { title: [{ text: 'Yields' }] }), tableDoc('78', { notes: [{ text: 'Isolated yields.' }] })]) {
+      const r = await compareDrawings({ name: 'a', doc: tableDoc('78') }, { name: 'b', doc: other });
+      expect(JSON.stringify(r.rows)).not.toBe(JSON.stringify(same.rows));
+    }
+  });
+
+  it('write an SVG picture into a CDXML or CDX file as a PNG', async () => {
+    const src = `data:image/svg+xml;base64,${btoa(SVG)}`;
+    for (const format of ['cdxml', 'cdx'] as const) {
+      const w = await writeDrawing({ name: 'x', doc: pictureDoc(src) }, format);
+      const back = readCdxml(format === 'cdx' ? cdxToCdxml(w.data as Uint8Array) : w.data as string).doc;
+      expect([...back.shapes.values()].map((s) => [s.kind, s.src?.slice(0, 14)])).toEqual([['picture', 'data:image/png']]);
+      expect(w.notes).toEqual([]);
+    }
+  });
+  it('write a picture that can\'t go in a ChemDraw file with a note', async () => {
+    // (a WebP file's first bytes, and an SVG that is cut short)
+    for (const src of [`data:image/webp;base64,${btoa('RIFF\x0e\x00\x00\x00WEBPVP8L\x02\x00\x00\x00')}`, `data:image/svg+xml;base64,${btoa('<svg xmlns=')}`]) {
+      const w = await writeDrawing({ name: 'x', doc: pictureDoc(src) }, 'cdxml');
+      expect(w.notes.join(' ')).toMatch(/1 picture was left out/);
+    }
+  });
+
+  it('say what a ChemDraw file has that isn\'t shown', async () => {
+    const text = cdxml(`${ETHANE}<plasmidmap id="50"/>`);
+    for (const p of [put('map.cdxml', text), put('mapx.cdx', text)]) {
+      expect((await readDrawings(p, enc(text))).notes?.join(' ')).toContain('1 plasmid map');
+      expect((await said(['info', p])).err).toContain('1 plasmid map');
+    }
+    expect((await call('read_drawing', { path: put('map2.cdxml', text) })).text).toContain('1 plasmid map');
+  });
+
+  it('refuse an option meant for another figure command, and a file too many', async () => {
+    const a = put('a.cdxml', cdxml(ETHANE)), out = join(dir, 'out.mol');
+    for (const argv of [
+      ['save', a, a, '-o', out], ['objects', a, a], ['objects', a, '--flag', 'abs'], ['save', a, '-o', out, '--groups', '[]'],
+      ['compare', a, a, '--input', a], ['stereo', a, '-o', out, '--which', 'chemistry'], ['compare', a, a, a],
+    ]) expect((await said(argv)).code, argv.join(' ')).toBe(2);
+    // and take what they have
+    expect((await said(['save', a, '-o', out, '--index', '0'])).code).toBe(0);
+    expect((await said(['objects', a, '--json', '--max-nesting', '500'])).code).toBe(0);
+  });
+
+  it('read a TLC plate\'s decimal commas in the note on Rf values', async () => {
+    const plate = (marks: string) => addFigure(new Doc(), 'tlc', { lanes: [{ label: 'SM', marks }] });
+    expect((await plate('0,45')).notes.join(' ')).not.toMatch(/solvent front/);
+    expect((await plate('1.45')).notes.join(' ')).toMatch(/Rf 1\.45 is past the solvent front/);
+  });
+
+  it('make an equation the width or height asked for', async () => {
+    const made = async (p: Record<string, unknown>) => { const d = new Doc(); const r = await addFigure(d, 'equation', { tex: 'E=mc^2', ...p }); const s = [...d.shapes.values()][0]; return { w: s.x2 - s.x1, h: s.y2 - s.y1, notes: r.notes }; };
+    const own = await made({});
+    const wide = await made({ width: 2 * own.w });
+    expect(wide.w / own.w).toBeCloseTo(2, 1);
+    expect(wide.h / own.h).toBeCloseTo(2, 1);
+    expect((await made({ width: 300, height: 30 })).h).toBeLessThan(31);
+    expect((await made({ width: 5000 })).notes.join(' ')).toMatch(/4 to 200 points/);
+    expect((await made({ width: '' })).w).toBeCloseTo(own.w, 3);
+  });
+
+  it('info says which slides are empty', async () => {
+    const { writePptx } = await import('../src/io/pptx-write');
+    const { pptxOptionsWith } = await import('../src/io/office-options');
+    const one = readCdxml(cdxml(ETHANE)).doc, png = async () => new Uint8Array([137, 80, 78, 71]);
+    const data = await writePptx({ size: WIDE, master: defaultMaster(), slides: [one, new Doc()].map((doc) => ({ layout: 'blank', doc, notes: '' })) }, pptxOptionsWith({ png, svgToPng: png, chemdraw: () => false }));
+    expect((await said(['info', put('two.pptx', data)])).err).toContain('slide 2 is empty');
+  });
+
+  it('take a request with a line separator in its text as one message', () => {
+    const got: string[] = [];
+    const s = mcp.lineSplitter((l) => got.push(l));
+    const one = JSON.stringify({ id: 1, text: 'a\u2028b\u2029c µ' }), bytes = enc(`${one}\r\n{"id":2}\n{"id":3}`);
+    // (in pieces that cut a letter of more than one byte)
+    for (let i = 0; i < bytes.length; i += 3) s.add(bytes.subarray(i, i + 3));
+    s.end();
+    expect(got).toEqual([one, '{"id":2}', '{"id":3}']);
+  });
+
+  it('read_drawing takes an offset given as text, and refuses one that is no number', async () => {
+    const p = put('list.smi', 'C methane\nCC ethane\nCCC propane\n');
+    const r = await call('read_drawing', { path: p, offset: '1', limit: '1' });
+    expect(r.text).toContain('ethane');
+    expect(r.text).not.toMatch(/"methane"|propane"/);
+    expect((await call('read_drawing', { path: p, offset: 'next' })).error).toBe(true);
+  }, 60_000);
+
+  it('list the text in shapes and tables with the captions', () => {
+    const d = tableDoc('78', { title: [{ text: 'Yields' }] });
+    d.edit('Box', () => { d.addShape({ kind: 'geo', geo: 'roundRect', x1: 0, y1: 60, x2: 80, y2: 90, text: { runs: [{ text: 'reflux, 2 h' }] } } as never); });
+    expect(captionTexts(d)).toEqual(expect.arrayContaining(['Yields', '78', 'Pd(OAc)2', 'reflux, 2 h']));
+  });
+});
+
+describe('Batch Convert', () => {
+  const deps = { style: ACS_1996, smilesToMol: async () => '', molToSmiles: async () => '' };
+  it('reads a ChemDraw file by what it holds, not its extension', async () => {
+    for (const [name, data] of [['a.cdxml', cdxmlToCdx(cdxml(ETHANE))], ['b.cdx', enc(cdxml(ETHANE))]] as const) {
+      const got = await readBatchFile(name, data, deps);
+      expect(got.items.map((i) => i.doc.atoms.size)).toEqual([2]);
+    }
+  });
+  it('says what a ChemDraw file has that isn\'t shown', async () => {
+    expect((await readBatchFile('a.cdxml', enc(cdxml(`${ETHANE}<plasmidmap id="50"/>`)), deps)).notes?.join(' ')).toContain('1 plasmid map');
+  });
+});
+
+it('Symbol font signs are read as the signs they are', () => {
+  const codes: [number, string][] = [[0xbf, '↵'], [0xc1, 'ℑ'], [0xc2, 'ℜ'], [0xc3, '℘'], [0xc9, '⊃'], [0xca, '⊇'], [0xcb, '⊄'], [0xcc, '⊂'], [0xcd, '⊆'], [0xd2, '®'], [0xd3, '©'], [0xd4, '™'], [0xd9, '∧'], [0xda, '∨'], [0xe1, '⟨'], [0xe2, '®'], [0xe3, '©'], [0xe4, '™'], [0xf1, '⟩']];
+  expect(fromSymbolFont(String.fromCharCode(...codes.map(([c]) => c)))).toBe(codes.map(([, s]) => s).join(''));
+});
+
+it('a kept version of a Ketcher file restored in its tab is still saved as a Ketcher file', async () => {
+  const hooks: WorkspaceHooks = {
+    leave: () => {}, enter: () => {}, changed: () => {}, flash: () => {},
+    pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+    measure: (t: string, s: number) => t.length * s * 0.5,
+    sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
+    documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async () => new Uint8Array() },
+  };
+  const ws = new Workspace(new Doc(), hooks);
+  const copy = enc(writeCdxml(readCdxml(cdxml(ETHANE)).doc));
+  await ws.openBytes(copy, 'x.cdxml', { kind: 'none' });
+  const old = ws.active;
+  Object.assign(old, { name: 'x.json', ketJson: true, v3000: true });
+  const t = await ws.openAs(copy, 'before.cdxml', { name: 'x.json', ref: { kind: 'none' }, dirty: true, stamp: null, replace: old });
+  expect([t!.ketJson, t!.v3000]).toEqual([true, true]);
+});
+
+describe('CIF files', () => {
+  it('values after a text field\'s closing semicolon are read', () => {
+    const [b] = readCif('data_x\nloop_\n_a\n_b\n;\nlong text\n; 1.0\nX 2.0\n_c\n;\nmore\n; _d 5\n');
+    expect(b.rows('_a').map((r) => [r.get('_a'), r.get('_b')])).toEqual([['long text', '1.0'], ['X', '2.0']]);
+    expect([b.get('_c'), b.get('_d')]).toEqual(['more', '5']);
+  });
+
+  it('a toluene disordered about an inversion center is one toluene', () => {
+    const ring = [0, 60, 120, 180, 240, 300].map((a) => [0.35 + 1.39 * Math.cos((a * Math.PI) / 180), 1.39 * Math.sin((a * Math.PI) / 180)]);
+    const cif = (part: string) => `data_toluene
+_cell_length_a 10
+_cell_length_b 10
+_cell_length_c 10
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_space_group_symop_operation_xyz
+'x, y, z'
+'-x, -y, -z'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_U_iso_or_equiv
+_atom_site_occupancy
+_atom_site_disorder_group
+${[...ring, [0.35 + 1.39 + 1.51, 0]].map(([x, y], i) => `C${i + 1} C ${(x / 10).toFixed(5)} ${(y / 10).toFixed(5)} 0 0.04 0.5 ${part}`).join('\n')}
+`;
+    const g = grow(structureFromCif(readCif(cif('-1'))[0]));
+    expect([g.atoms.length, g.bonds.length, g.molecules]).toEqual([7, 7, 1]);
+  });
+
+  it('a molecule completed by symmetry inside a negative part\'s own copy is not cut', () => {
+    // two carbons in the part, away from the center: their bond stays
+    const text = `data_x\n_cell_length_a 10\n_cell_length_b 10\n_cell_length_c 10\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n_space_group_symop_operation_xyz\n'x, y, z'\n'-x, -y, -z'\nloop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_disorder_group\nC1 0.3 0.3 0.3 -1\nC2 0.45 0.3 0.3 -1\nC3 0.6 0.3 0.3 .\n`;
+    const g = grow(structureFromCif(readCif(text)[0]));
+    expect(g.bonds.length).toBe(2);
+  });
+});
+
+describe('reaction SMILES', () => {
+  it('with a dative bond is a reaction, its bond\'s arrow not taken for the reaction\'s', () => {
+    const text = 'CC>N->[Pd]>CO';
+    expect(isReactionSmiles(text)).toBe(true);
+    expect(splitReactionSmiles(text)).toEqual({ reactants: ['CC'], agents: ['N->[Pd]'], products: ['CO'] });
+    expect(isReactionSmiles('N->[Pd]')).toBe(false);
+    expect(splitReactionSmiles('[Pd]<-N>>CO').reactants).toEqual(['[Pd]<-N']);
+  });
+  it('with coordinates names each field it leaves out once', () => {
+    const left: string[] = [];
+    splitReactionSmiles('CCO.[Na+]>>CC=O |f:0.1,2.3,(1.0,2.0,;3.0,4.0,),$a,b;;$,^1:0,1|', left);
+    expect(left).toEqual(['f', 'coordinates', 'atom labels', '^1']);
+  });
+});

@@ -7,7 +7,7 @@
 // text, arrow and shape is one.
 
 import { createHash } from 'node:crypto';
-import type { Doc, Shape, Arrow, TextRun } from '../model';
+import type { Doc, Shape, Arrow, TextRun, TableData } from '../model';
 import { shapeBox } from '../objects';
 import { CHIRAL_FLAGS, enhancedText } from '../model';
 import { flagsByAtom } from '../chem/chiral-flag';
@@ -49,6 +49,16 @@ const join = (bs: Box[]): Box | null => {
 const runsText = (runs: TextRun[] | undefined) => runs?.map((r) => r.text).join('').trim() ?? '';
 const capText = (doc: Doc, id: number) => runsText(doc.captions.get(id)?.runs);
 const shapeText = (s: Shape) => runsText(s.text?.runs);
+
+/** A table's cells as one text: row by row, the cells of a row apart by bars. */
+const tableText = (t: TableData) => t.rows.map((r) => r.map((c) => runsText(c.runs)).join(' | ')).join(' / ');
+
+/** A table's size, joined cells, title and notes (its cells' text is the object's text). */
+function tableDetails(t: TableData): Record<string, unknown> {
+  const merged = t.rows.flatMap((r, i) => r.flatMap((c, k) => ((c.span ?? 1) > 1 || (c.rowSpan ?? 1) > 1 ? [`row ${i + 1}, column ${k + 1}: ${c.rowSpan ?? 1} × ${c.span ?? 1}`] : [])));
+  const title = runsText(t.title), note = runsText(t.notes);
+  return { rows: t.rows.length, columns: t.cols.length, ...(merged.length ? { merged } : {}), ...(title ? { title } : {}), ...(note ? { notes: note } : {}) };
+}
 const col = (c: string | undefined) => (c ? c.trim().toLowerCase() : undefined);
 const turned = (rot: number | undefined) => { const r = ((Math.round((rot ?? 0) * 10) / 10) % 360 + 360) % 360; return r ? { rot: r } : {}; };
 
@@ -118,6 +128,7 @@ function figureDetails(s: Shape): Record<string, unknown> {
     };
   }
   if (s.math) return { tex: s.math.tex };
+  if (s.table) return tableDetails(s.table);
   return {};
 }
 
@@ -190,7 +201,7 @@ export async function drawnObjects(doc: Doc, chemistry = true, notes: string[] =
         for (const x of f.shapes) inFigure.shapes.add(x);
       }
       inFigure.shapes.add(s.id);
-      const texts = f ? f.captions.map((c) => capText(doc, c)).filter(Boolean) : [];
+      const texts = f ? f.captions.map((c) => capText(doc, c)).filter(Boolean) : s.table ? [tableText(s.table)] : [];
       const arrows = !kind && f ? f.arrows.map((id) => doc.arrows.get(id))
         .filter((a): a is Arrow => !!a && (a.headStyle !== 'none' || a.tailStyle !== 'none'))
         .map((a) => turned(arrowDirection(a)).rot ?? 0).sort((x, y) => x - y) : [];
