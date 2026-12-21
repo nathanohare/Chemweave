@@ -20,16 +20,19 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { emptyLibrary, libraryText, libraryTextProblem, parseLibrary, type LibReference } from '../src/library/library';
 import { Library, LIBRARY_FILE, folderPlace, storePlace, type LibraryPlace } from '../src/library/library-store';
-import { finishForUpdate, libraryMayClose } from '../src/library/closing';
 import { getText, memoryStore, putText } from '../src/keep/store';
 import { blankRef } from '../src/document/references';
 import { CITE_PRESETS } from '../src/document/cite-styles';
 import { RefsBox } from '../src/ui/refs-box';
 import { chooseRefsToInsert } from '../src/ui/insert-ref-dialog';
-import { notSavedYet, sayWhenClear } from '../src/ui/message-wait';
 import { importedForCheck } from '../src/chem/nmr/known-peaks';
 import { NmrPanel } from '../src/ui/nmr-panel';
 import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../src/ui/knowledge-base';
+
+// (modules this change added are loaded in the tests that need them, so the others still run on the code before it)
+const at = { closing: '../src/library/closing', messages: '../src/ui/message-wait' };
+const closing = () => import(/* @vite-ignore */ at.closing) as Promise<typeof import('../src/library/closing')>;
+const messages = () => import(/* @vite-ignore */ at.messages) as Promise<typeof import('../src/ui/message-wait')>;
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= function () {};
@@ -152,6 +155,7 @@ it('a library file that starts with a byte order mark is read, and saved over wi
 
 describe('changes that aren\'t saved', () => {
   it('are told from saved ones, and said with the message that something was added', async () => {
+    const { notSavedYet } = await messages();
     const here = place(cut);
     const lib = new Library(here, 1e6, 1e9);
     await lib.load();
@@ -165,6 +169,7 @@ describe('changes that aren\'t saved', () => {
   });
 
   it('closing asks before they are lost, and not when they could be saved', async () => {
+    const { finishForUpdate, libraryMayClose } = await closing();
     const here = place(cut);
     const lib = new Library(here, 1e6, 1e9);
     await lib.load();
@@ -187,6 +192,7 @@ describe('changes that aren\'t saved', () => {
   });
 
   it('a place that never answers: closing says it waits, then asks', async () => {
+    const { libraryMayClose } = await closing();
     const here = place(whole);
     const lib = new Library(here, 1e6, 1e9);
     await lib.load();
@@ -268,6 +274,7 @@ describe('a message nobody asked for waits for the one showing', () => {
   const settle = () => new Promise((r) => setTimeout(r, 0));
   const showing = (text: string) => { const box = document.createElement('div'); box.textContent = text; box.className = 'show'; return box; };
   it('and is said once it has gone, or at once when none shows', async () => {
+    const { sayWhenClear } = await messages();
     const box = showing('Saved Example.cdxml.'), say = vi.fn();
     sayWhenClear(box, PROBLEM, say);
     // (another message takes its place: still waiting)
@@ -284,6 +291,7 @@ describe('a message nobody asked for waits for the one showing', () => {
     expect(say).toHaveBeenCalledTimes(2);
   });
   it('and is left out when a message shown meanwhile said it', async () => {
+    const { sayWhenClear } = await messages();
     const box = showing('Saved Example.cdxml.'), say = vi.fn();
     sayWhenClear(box, PROBLEM, say);
     box.textContent = `Added 1 compound to your library. This is not saved yet. ${PROBLEM}.`;

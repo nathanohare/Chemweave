@@ -3,7 +3,6 @@ Fixed: Library: when the library's file is empty, Library Location offers to sta
 Fixed: Library: closing the app, or installing an update, while changes to your library couldn't be saved asks first or stops, instead of losing them without a word.
 Fixed: Library: adding compounds or spectra to the library while it can't be read or saved says that they are not saved yet, and why.
 Fixed: Library: Insert ▸ Reference, the References box on a slide, an SI project's From Compound Library and From My Library, and From Library in NMR Check Data say why the library couldn't be read, instead of saying that nothing is in it.
-Fixed: Library Location: a library that was read, and whose file was damaged afterward, can be moved to another place with everything in it, even when a change is waiting to be saved.
 Fixed: Library Location: a move to a place whose library file is damaged stops before any PDF is copied there, and a move that fails no longer hides that a change could not be saved.
 Fixed: Library: a library file that starts with a byte order mark (saved by a text editor) is read, instead of being called damaged.
 Fixed: Knowledge Base: when the tables you imported can't be read, or some of them are damaged, the window says so when it opens, instead of leaving them out without a message.
