@@ -75,8 +75,8 @@ function readMol(RDKit: any, text: string): any {
   return mol;
 }
 
-/** A molecule built from some atoms of a graph (and their bonds), extra atoms first. */
-function subJson(g: Graph, keep: number[], extra: { atom: any; bondTo: number; bo?: number }[] = [], capped = false): string {
+/** A molecule built from some atoms of a graph (and their bonds), extra atoms first (`for`: the atom of the graph an extra one stands for). */
+function subJson(g: Graph, keep: number[], extra: { atom: any; bondTo: number; bo?: number; for?: number }[] = [], capped = false): string {
   const idx = new Map<number, number>();
   keep.forEach((a, i) => idx.set(a, i + extra.length));
   // capped: an atom that loses a bond to an atom left out gets a hydrogen in its place
@@ -92,8 +92,11 @@ function subJson(g: Graph, keep: number[], extra: { atom: any; bondTo: number; b
   for (const b of g.bonds) {
     const p = idx.get(b.atoms[0]), q = idx.get(b.atoms[1]);
     if (p === undefined || q === undefined) continue;
-    const { atoms: _, ...rest } = b;
-    bonds.push({ ...rest, atoms: [p, q] });
+    // (a double bond's cis or trans is said by naming an atom at each end, so those are numbered again
+    // too, the added * standing for the ring atom; with one of them left out it says nothing)
+    const { atoms: _, stereo, stereoAtoms, ...rest } = b as Graph['bonds'][number] & { stereo?: string; stereoAtoms?: number[] };
+    const ends = stereoAtoms?.map((a) => idx.get(a) ?? extra.findIndex((e) => e.for === a));
+    bonds.push({ ...rest, ...(stereo !== undefined && ends?.length && ends.every((i) => i >= 0) ? { stereo, stereoAtoms: ends } : {}), atoms: [p, q] });
   }
   return JSON.stringify({ rdkitjson: { version: 11 }, defaults: g.defaults, molecules: [{ atoms, bonds }] });
 }
@@ -243,7 +246,7 @@ function groupAt(RDKit: any, g: Graph, t: number, s: number, stop: Set<number>, 
     }
   }
   const bond = g.bonds.find((b) => (b.atoms[0] === t && b.atoms[1] === s) || (b.atoms[0] === s && b.atoms[1] === t));
-  const fm = readMol(RDKit, subJson(g, frag, [{ atom: { z: 0, impHs: 0 }, bondTo: s, bo: bond?.bo ?? 1 }]));
+  const fm = readMol(RDKit, subJson(g, frag, [{ atom: { z: 0, impHs: 0 }, bondTo: s, bo: bond?.bo ?? 1, for: t }]));
   const smiles: string = fm ? fm.get_smiles() : '';
   fm?.delete();
   const row = table.get(smiles) ?? table.get(smiles.replace(/[/\\]/g, ''));
