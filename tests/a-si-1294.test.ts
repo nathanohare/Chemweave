@@ -1,0 +1,251 @@
+// @vitest-environment jsdom
+//
+// SI Project fixes: what follows a file renamed as a project file is unpacked, table files under a
+// device's name, compound letters past z, roman numerals past 3999, and the readers of mass spectra
+// and diastereomer ratios. Every project here is made up in the test (or is the hand-written
+// fixture, tests/fixtures/si-example). Device names: Microsoft, "Naming Files, Paths, and
+// Namespaces", https://learn.microsoft.com/windows/win32/fileio/naming-a-file.
+import { describe, expect, it } from 'vitest';
+import { strFromU8, strToU8, zipSync } from 'fflate';
+import { unpackToMemory } from '../src/si/unpack-memory';
+import { MemoryFolder } from '../src/si/folder';
+import * as refs from '../src/si/renamed-refs';
+import { newIds, startText } from '../src/chem/compound-numbers';
+import { COMPOUND, newDocument, type DocText } from '../src/document/document';
+import { compileSi } from '../src/si/compile-doc';
+import { nextLetter, type SiView } from '../src/si/manuscript';
+import { sameDr } from '../src/si/ms-check';
+import { parseValues, rowFields } from '../src/si/ms-parse';
+import { parseHrms } from '../src/si/si-import';
+import { openProject } from './review-batch06-helpers';
+
+const CMPD = 'sections/s-1/compounds/c-1/compound.json';
+const IN_C = 'sections/s-1/compounds/c-1';
+
+/** An SI project of these files (JSON values written out), unpacked as it is opened, with its files' names for each other followed. */
+async function opened(files: Record<string, unknown>): Promise<MemoryFolder> {
+  const zip: Record<string, Uint8Array> = { 'Example/project.json': strToU8('{"title":"Example SI"}') };
+  for (const [k, v] of Object.entries(files)) zip[`Example/${k}`] = strToU8(typeof v === 'string' ? v : JSON.stringify(v));
+  const folder = unpackToMemory(zipSync(zip), 'Example.chemsi');
+  await refs.rewriteRenamedRefs(folder, refs.renamedMoves(folder.renamed, folder.renamedRoot));
+  return folder;
+}
+const text = (f: MemoryFolder, p: string): string => strFromU8(f.files.get(p)!);
+const json = (f: MemoryFolder, p: string): unknown => JSON.parse(text(f, p));
+
+describe('files renamed as an SI project file is unpacked', () => {
+  it('follows a spectrum kept under a compound\'s values, in its spectra folder', async () => {
+    const f = await opened({
+      [CMPD]: { id: 'c-1', values: { spectra: [{ type: '1H', file: 'aux.pdf' }] } },
+      [`${IN_C}/spectra/aux.pdf`]: '%PDF',
+    });
+    expect(json(f, CMPD)).toEqual({ id: 'c-1', values: { spectra: [{ type: '1H', file: '_aux.pdf' }] } });
+  });
+
+  it('leaves a caption or note that only reads like the renamed file', async () => {
+    const f = await opened({
+      [CMPD]: { id: 'c-1', values: { spectra: [{ type: '1H', file: 'aux.pdf', caption: 'aux.pdf' }], notes: 'aux.pdf' } },
+      [`${IN_C}/spectra/aux.pdf`]: '%PDF',
+      [`${IN_C}/files/aux.pdf`]: '%PDF',
+    });
+    expect(json(f, CMPD)).toEqual({ id: 'c-1', values: { spectra: [{ type: '1H', file: '_aux.pdf', caption: 'aux.pdf' }], notes: 'aux.pdf' } });
+  });
+
+  it('leaves a table cell\'s words that are the same as its picture\'s old path', async () => {
+    const f = await opened({
+      'sections/s-1/section.json': { id: 's-1', type: 'custom' },
+      'sections/s-1/tables/t-1.json': { id: 't-1', rows: [[{ text: 'images/aux.png', image: 'images/aux.png' }, 'images/aux.png']] },
+      'sections/s-1/images/aux.png': 'x',
+    });
+    expect(json(f, 'sections/s-1/tables/t-1.json')).toEqual({ id: 't-1', rows: [[{ text: 'images/aux.png', image: 'images/_aux.png' }, 'images/aux.png']] });
+  });
+
+  it('follows a name of one letter and a colon, and one with no extension', async () => {
+    const f = await opened({
+      [CMPD]: { id: 'c-1', values: { spectra: [{ file: 'a:1H.pdf' }], files: [{ file: 'NUL' }] } },
+      [`${IN_C}/spectra/a:1H.pdf`]: '%PDF',
+      [`${IN_C}/files/NUL`]: 'x',
+    });
+    const at = (dir: string): string => [...f.files.keys()].find((k) => k.startsWith(`${IN_C}/${dir}/`))!.slice(IN_C.length + dir.length + 2);
+    expect(at('spectra')).not.toBe('a:1H.pdf');
+    expect(at('files')).not.toBe('NUL');
+    expect(json(f, CMPD)).toEqual({ id: 'c-1', values: { spectra: [{ file: at('spectra') }], files: [{ file: at('files') }] } });
+  });
+
+  it('follows a name typed in other letter case, as Windows finds it', async () => {
+    const f = await opened({
+      [CMPD]: { id: 'c-1', values: { hrms: null }, hrms: { reports: [{ file: 'PRN.txt' }] } },
+      [`${IN_C}/hrms/prn.txt`]: 'x',
+    });
+    expect((json(f, CMPD) as { hrms: unknown }).hrms).toEqual({ reports: [{ file: '_prn.txt' }] });
+  });
+
+  it('follows a picture written with a backslash or two slashes', async () => {
+    const f = await opened({
+      'sections/s-1/section.json': { id: 's-1', type: 'custom', figures: { 'f-1': { file: 'images\\aux.png' }, 'f-2': { file: 'images//aux.png' } } },
+      'sections/s-1/images/aux.png': 'x',
+    });
+    expect((json(f, 'sections/s-1/section.json') as { figures: unknown }).figures).toEqual({ 'f-1': { file: 'images/_aux.png' }, 'f-2': { file: 'images/_aux.png' } });
+  });
+
+  it('never changes a JSON file the person attached', async () => {
+    const mine = '{"file":"aux.pdf","path":"spectra/aux.pdf"}';
+    const f = await opened({
+      [CMPD]: { id: 'c-1' },
+      [`${IN_C}/files/data.json`]: mine,
+      [`${IN_C}/files/aux.pdf`]: '%PDF',
+    });
+    expect(f.files.has(`${IN_C}/files/_aux.pdf`)).toBe(true);
+    expect(text(f, `${IN_C}/files/data.json`)).toBe(mine);
+  });
+
+  it('follows a picture placed in a Custom section\'s text', async () => {
+    const f = await opened({
+      'sections/s-1/section.json': { id: 's-1', type: 'custom' },
+      'sections/s-1/content.txt': 'See images/aux.png.\n!align{center} !image{images/aux.png} A picture\n!image{images/b.png} Another',
+      'sections/s-1/images/aux.png': 'x',
+      'sections/s-1/images/b.png': 'x',
+    });
+    expect(text(f, 'sections/s-1/content.txt')).toBe('See images/aux.png.\n!align{center} !image{images/_aux.png} A picture\n!image{images/b.png} Another');
+  });
+
+  it('leaves a name that still finds a file in its own folder, though one at the top was renamed', async () => {
+    const f = await opened({
+      'sections/s-1/section.json': { id: 's-1', type: 'custom', other: { file: 'images/a.png' } },
+      'images/A.png': 'top',
+      'images/a.png': 'top, too',
+      'sections/s-1/images/a.png': 'own',
+    });
+    // (one of the two at the top was given another name; the section's own is still there by its own)
+    expect(f.renamed.length).toBe(1);
+    expect(json(f, 'sections/s-1/section.json')).toEqual({ id: 's-1', type: 'custom', other: { file: 'images/a.png' } });
+  });
+
+  it('follows the names in a file whose numbers are NaN, as an older program wrote it', async () => {
+    const f = await opened({
+      [CMPD]: '{"id": "c-1", "mw": NaN, "files": [{"file": "aux.pdf"}]}',
+      [`${IN_C}/files/aux.pdf`]: '%PDF',
+    });
+    expect(text(f, CMPD)).toBe('{"id": "c-1", "mw": NaN, "files": [{"file": "_aux.pdf"}]}');
+  });
+
+  it('is done for a recovered copy too, whose files still name the old ones', async () => {
+    const f = new MemoryFolder('Example');
+    f.files.set('project.json', strToU8('{}'));
+    f.files.set(CMPD, strToU8('{"id":"c-1","files":[{"file":"aux.pdf"}]}'));
+    f.files.set(`${IN_C}/files/_aux.pdf`, strToU8('%PDF'));
+    const notes = [`Example/${IN_C}/files/aux.pdf → Example/${IN_C}/files/_aux.pdf`];
+    const root = await refs.recoveredRenamedRoot(f, notes);
+    expect(root).toBe('Example');
+    await refs.rewriteRenamedRefs(f, refs.renamedMoves(notes, root));
+    expect(json(f, CMPD)).toEqual({ id: 'c-1', files: [{ file: '_aux.pdf' }] });
+    // (done again, nothing changes; notes from the project folder itself have no root)
+    expect(await refs.rewriteRenamedRefs(f, refs.renamedMoves(notes, root))).toEqual([]);
+    expect(await refs.recoveredRenamedRoot(f, [`${IN_C}/files/aux.pdf → ${IN_C}/files/_aux.pdf`])).toBe('');
+  });
+});
+
+describe('SI Project: a table whose id is a device\'s name', () => {
+  it('is read, printed and checked from the file it is kept in', async () => {
+    const { f, p } = await openProject();
+    const s = p.sections.find((x) => x.folder.includes('s-c1aa3466'))!;
+    await p.writeTable(s, { id: 'con', rows: [['one']] });
+    expect(f.files.has(`${s.folder}/tables/con.json`)).toBe(false);
+    expect(await p.readTable(s, 'con')).toMatchObject({ rows: [['one']] });
+    await p.writeSectionText(s, '!table{con}');
+    const { doc } = await compileSi(p, { contentsOf: () => null, sizeOf: () => null, facts: async (m) => m.map(() => null) });
+    expect(Object.values(doc.objects).some((o) => JSON.stringify(o).includes('"one"'))).toBe(true);
+    // (one an earlier version made under the id itself is still that table's)
+    f.files.set(`${s.folder}/tables/aux.json`, strToU8('{"id":"aux","rows":[["old"]]}'));
+    expect(await p.readTable(s, 'aux')).toMatchObject({ rows: [['old']] });
+  });
+});
+
+describe('SI Project: a text that could not be read', () => {
+  it('a section\'s is not written over by a later save', async () => {
+    const { f, p } = await openProject();
+    const s = p.sections.find((x) => x.folder.includes('s-c1aa3466'))!;
+    const read = f.readText.bind(f);
+    f.readText = async (path: string) => { if (path === `${s.folder}/content.txt`) throw new Error('locked'); return read(path); };
+    const before = strFromU8(f.files.get(`${s.folder}/content.txt`)!);
+    await expect(p.readSectionText(s)).rejects.toThrow('locked');
+    await expect(p.writeSectionText(s, 'typed over')).rejects.toThrow(/cannot be read/);
+    expect(strFromU8(f.files.get(`${s.folder}/content.txt`)!)).toBe(before);
+    f.readText = read;
+    await p.readSectionText(s);
+    await p.writeSectionText(s, 'typed');
+    expect(await p.readSectionText(s)).toBe('typed');
+  });
+
+  it('a general procedure\'s is not written over by a later save', async () => {
+    const { f, p } = await openProject();
+    const s = p.sections.find((x) => x.folder.includes('s-972b3c47'))!;
+    const gp = 'gp-cb78be13';
+    const file = [...f.files.keys()].find((k) => k.startsWith(`${s.folder}/`) && k.endsWith(`/gp-cb78be13.txt`))!;
+    const before = strFromU8(f.files.get(file)!);
+    const read = f.readText.bind(f);
+    f.readText = async (path: string) => { if (path === file) throw new Error('locked'); return read(path); };
+    await expect(p.readGpText(s, gp)).rejects.toThrow('locked');
+    await expect(p.writeGpText(gp, 'typed over')).rejects.toThrow(/cannot be read/);
+    expect(strFromU8(f.files.get(file)!)).toBe(before);
+    f.readText = read;
+    await p.readGpText(s, gp);
+    await p.writeGpText(gp, 'typed');
+    expect(await p.readGpText(s, gp)).toBe('typed');
+  });
+});
+
+describe('compound numbers past the last letter and numeral', () => {
+  it('gives a compound number a free letter after aa', () => {
+    const si = Object.fromEntries([...Array.from({ length: 26 }, (_, i) => String.fromCharCode(97 + i)), 'aa', 'ab'].map((l) => [l, `c-${l}`]));
+    const t = { ...newDocument(), objects: { 1: { kind: 'seq', name: COMPOUND, si } } } as unknown as DocText;
+    expect(nextLetter(t, 1, { title: 'SI', targets: [], pages: new Map(), data: new Map() } as unknown as SiView)).toBe('ac');
+  });
+
+  it('offers roman numerals from i again past 3999, the last one', () => {
+    expect(startText('roman', 4000)).toBe('i');
+    expect(startText('ROMAN', 4000)).toBe('I');
+    expect(startText('roman', 4)).toBe('iv');
+    expect(startText('letters', 7)).toBe('7');
+  });
+
+  it('Add ID Label stops at 3999 in roman numerals, never writing 4000', () => {
+    expect(newIds('ROMAN', 3999, 1, new Set())).toEqual(['MMMCMXCIX']);
+    expect(newIds('ROMAN', 3999, 2, new Set())).toBeNull();
+    expect(newIds('numbers', 2, 2, new Set(['3']))).toEqual(['2', '4']);
+  });
+});
+
+// Written in the form the ACS Style Guide's "calcd for ... found ..." line has; phenacetin, C10H13NO2.
+describe('Import SI: a dash after an ion or a formula', () => {
+  it('is not read as the charge of the formula when it stands apart', () => {
+    const formula = (line: string): string => parseHrms(`HRMS (ESI) m/z calcd for ${line}`)[2];
+    expect(formula('C10H12NO2 − found 178.0861')).toBe('C10H12NO2');
+    expect(formula('C10H12NO2− 178.0874, found 178.0861')).toBe('C10H12NO2−');
+    expect(formula('C10H14NO2 + 180.1019, found 180.1015')).toBe('C10H14NO2+');
+  });
+
+  it('is not read as a second charge of the ion', () => {
+    const adduct = (s: string): unknown => parseHrms(s)[0].adduct;
+    expect(adduct('HRMS (ESI) m/z: [M+H]+– found 180.1019')).toBe('[M+H]+');
+    expect(adduct('HRMS (ESI) m/z: [M+H]+ found 180.1019')).toBe('[M+H]+');
+    expect(adduct('HRMS (ESI) m/z: [M+H] − found 180.1019')).toBe('[M+H]+');
+    expect(adduct('HRMS (ESI) m/z: [M−H]−− found 178.0861')).toBe('[M−H]−');
+    expect(adduct('HRMS (ESI) m/z: [M−H]− found 178.0861')).toBe('[M−H]−');
+    expect(adduct('HRMS (ESI) m/z: [M−2H]−− found 88.5')).toBe('[M−2H]−−');
+  });
+});
+
+describe('Manuscript Check: a dr of three diastereomers', () => {
+  it('agrees only with the same three parts', () => {
+    expect(sameDr('90:10:5', '18:2')).toBe(false);
+    expect(sameDr('90:10:5', '90:10')).toBe(false);
+    expect(sameDr('90:10:5', '18:2:1')).toBe(true);
+    expect(sameDr('90:10', '18:2')).toBe(true);
+  });
+
+  it('is read whole from the text and from a table', () => {
+    expect(String(parseValues('obtained in 85% yield, 90:5:5 dr').dr)).toContain('90:5:5');
+    expect(String(rowFields({ dr: '90:5:5' }).dr)).toContain('90:5:5');
+  });
+});
