@@ -232,3 +232,27 @@ describe('Content with Caption', () => {
     expect([textAt(d, 'left'), textAt(d, 'right')]).toEqual(['The caption', 'The content']);
   });
 });
+
+// ---------------------------------------------------------------- table style, narration
+
+describe('Medium Style 2 - Accent 2', () => {
+  // [MS-OE376], Part 4 Section 5.1.6.10, tableStyleId; LibreOffice's list of the styles has the same id
+  const ACCENT2 = '{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}', OLD = '{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8}';
+  const cell = (text: string) => ({ runs: [{ text }] });
+  const table: TableData = { cols: [100, 100], rows: [[cell('Entry'), cell('Yield')], [cell('1'), cell('82')]], head: 1, lines: 'acs', style: 'pp-medium2-2', look: { header: true, bandRows: true } };
+  const file = () => { const doc = new Doc(); doc.bulk(() => { doc.addShape({ kind: 'table', x1: 40, y1: 40, x2: 240, y2: 90, table } as never); }); return save([{ id: 1, layout: 'blank', doc, notes: '' }]); };
+  const styleOf = (bytes: Uint8Array) => readPptx(bytes).slides[0].contents.shapes[0].table?.style;
+
+  it('is written with PowerPoint\'s own id', async () => {
+    const bytes = await file();
+    expect(slideXml(bytes)).toContain(`<a:tableStyleId>${ACCENT2}</a:tableStyleId>`);
+    expect(styleOf(bytes)).toBe('pp-medium2-2');
+  });
+
+  it('is read from a PowerPoint table, and from the id once saved here', async () => {
+    // (as PowerPoint makes it: nothing of ours with it)
+    const plain = edited(await file(), 'ppt/slides/slide1.xml', (x) => x.replace(/(<p:graphicFrame>.*?)<p:custDataLst>.*?<\/p:custDataLst>/s, '$1'));
+    expect(styleOf(plain)).toBe('pp-medium2-2');
+    expect(styleOf(edited(plain, 'ppt/slides/slide1.xml', (x) => x.replace(ACCENT2, OLD)))).toBe('pp-medium2-2');
+  });
+});
