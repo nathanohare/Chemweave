@@ -271,7 +271,7 @@ import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
-import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
+import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, freeBatchName, readBatchFile, releaseBatchName, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
 import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
@@ -10549,7 +10549,7 @@ async function batchConvert(): Promise<void> {
       const bytes = typeof data === 'string' ? enc.encode(data) : data;
       if (folder) {
         // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
-        try { const name = await freeBatchName(it.name, format, used, taken); await writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE); }
+        try { const name = await freeBatchName(it.name, format, used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE); } finally { releaseBatchName(folder, name); } }
         catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
       } else out.push({ stem: it.name, bytes });
       done++;
@@ -10560,7 +10560,7 @@ async function batchConvert(): Promise<void> {
   try {
     if (format === 'smi') {
       const text = lines.join('\n') + '\n';
-      if (folder) { smiName = await freeBatchName('converted', 'smi', used, taken); await writeFile({ kind: 'path', path: inFolder(smiName) }, smiName, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }); }
+      if (folder) { smiName = await freeBatchName('converted', 'smi', used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(smiName) }, smiName, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }); } finally { releaseBatchName(folder, smiName); } }
       else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
     } else if (!folder) {
       const zip: Record<string, Uint8Array> = {};

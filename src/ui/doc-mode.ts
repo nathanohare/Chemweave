@@ -5282,7 +5282,7 @@ export class DocumentMode {
     const file = await this.host.pickObjectFile();
     this.focus();
     if (!file || this.file !== f) return;
-    const shows = showsContents(file.name);
+    const shows = showsContents(file.name, file.bytes);
     const got = await ask('Insert Object', [{ name: 'icon', label: 'Display as icon', type: 'checkbox', value: String(!shows) }], {
       ok: 'Insert',
       note: `${file.name} is embedded in the document, shown as ${shows ? 'its contents' : 'an icon'}. Double-click it to open it in its associated program (Windows app): changes saved there update here. Word opens it the same way.`,
