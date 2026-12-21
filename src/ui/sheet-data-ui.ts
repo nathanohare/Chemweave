@@ -11,7 +11,7 @@ import type { Sheet } from '../sheet/workbook';
 import { Range, fitsOnSheet, rangeName, colName, cellName, parseRange, parseCellRef, keyOf, MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import {
   cellsToAreas, FindOptions, findCells, findMatcher, replaceCell, searchedText, goToSpecial, SpecialKind, SpecialOptions, fillSeries, SeriesOptions,
-  PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, showAllRows,
+  unmatchedCriterion, PasteSpecialOptions, PasteWhat, PasteOp, splitText, SplitOptions, textToColumns, textToColumnsRange, textToColumnsOverwrites, removeDuplicates, advancedRows, applyAdvancedFilter, showAllRows,
 } from '../sheet/data-tools';
 import { flashFill } from '../sheet/flash-fill';
 import { SHEET_REASONS } from '../sheet/can-run';
@@ -198,7 +198,7 @@ export class SheetData {
     const matchCase = check('Match case', !!o.matchCase);
     const whole = check('Match entire cell contents', !!o.whole);
     const opts = el('details', 'sd-find-opts');
-    opts.append(withInfo(el('summary', undefined, 'Options'), 'Wildcards: ? matches any single character, * matches any sequence of characters; put ~ before either to match it literally.'), row('Within', within), row('Search', order), row('Look in', lookIn), matchCase.row, whole.row);
+    opts.append(withInfo(el('summary', undefined, 'Options'), 'Wildcards: ? matches any single character, * matches any sequence of characters; put ~ before either to match it literally. Find also matches subscript and superscript digits (m2 finds m²); Replace changes only exactly what is typed.'), row('Within', within), row('Search', order), row('Look in', lookIn), matchCase.row, whole.row);
     const status = el('p', 'muted small sd-find-status');
     const list = el('div', 'sd-find-list');
     const buttons = el('p', 'ask-buttons');
@@ -221,7 +221,7 @@ export class SheetData {
     };
     const read = (): FindOptions & { within: 'sheet' | 'workbook'; replace: string } => ({
       text: what.value, replace: by.value, matchCase: matchCase.box.checked, whole: whole.box.checked,
-      lookIn: lookIn.value as FindOptions['lookIn'], byColumns: order.value === 'cols', within: within.value as 'sheet' | 'workbook',
+      lookIn: lookIn.value as FindOptions['lookIn'], scripts: d.dataset.mode !== 'replace', byColumns: order.value === 'cols', within: within.value as 'sheet' | 'workbook',
     });
     const close = () => { this.lastFind = read(); if (d.open) d.close(); d.remove(); if (this.findWindow === d) this.findWindow = null; v.focus(); };
     findTab.addEventListener('click', () => setMode(false));
@@ -233,14 +233,19 @@ export class SheetData {
     });
     // the window stays open beside the sheet: it works on the workbook (and sheet) it was opened for, not another one shown since
     const book = v.wb, home = s;
+    const away = () => {
+      if (v.wb === book && book?.sheets.includes(home)) return false;
+      status.textContent = 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.';
+      return true;
+    };
     const go = (act: () => void) => () => {
-      if (v.wb !== book || !book?.sheets.includes(home)) { status.textContent = 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.'; return; }
+      if (away()) return;
       this.lastFind = read();
       // a pattern with hundreds of * is refused rather than matched (see wildcardSource)
       try { act(); } catch (e) { if (e instanceof WildcardTooLong) status.textContent = `${e.message}. Use fewer * in Find What.`; else throw e; }
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); go(() => this.findNext(status))(); });
-    findAll.addEventListener('click', go(() => this.findAll(list, status)));
+    findAll.addEventListener('click', go(() => this.findAll(list, status, away)));
     replOne.addEventListener('click', go(() => this.replaceOne(status)));
     replAll.addEventListener('click', go(() => this.replaceAll(status)));
     setMode(replace);
@@ -301,7 +306,7 @@ export class SheetData {
   }
 
   /** Find All: a list of every match; click one to go to it, or select them all. */
-  private findAll(list: HTMLElement, status: HTMLElement): void {
+  private findAll(list: HTMLElement, status: HTMLElement, away: () => boolean = () => false): void {
     const hits = this.matches();
     list.replaceChildren();
     status.textContent = hits.length ? `${hits.length} cell${hits.length === 1 ? '' : 's'} found.` : `Nothing found for "${this.lastFind.text}".`;
@@ -316,13 +321,14 @@ export class SheetData {
       const input = h.s.cell(h.r, h.c)?.input ?? '';
       tr.append(el('td', undefined, h.s.name), el('td', undefined, absName({ r1: h.r, c1: h.c, r2: h.r, c2: h.c })),
         el('td', undefined, this.lastFind.lookIn === 'notes' ? searchedText(h.s, h.r, h.c, 'notes') ?? '' : h.s.shownText(h.r, h.c)), el('td', undefined, input.startsWith('=') ? input : ''));
-      const go = () => { for (const x of table.querySelectorAll('tr.on')) x.classList.remove('on'); tr.classList.add('on'); this.show(h.s, h.r, h.c); };
+      const go = () => { if (away()) return; for (const x of table.querySelectorAll('tr.on')) x.classList.remove('on'); tr.classList.add('on'); this.show(h.s, h.r, h.c); };
       tr.addEventListener('click', go);
       tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
       table.append(tr);
     }
     const pickAll = button('Select All Found', '', 'Select every cell found on this sheet (then format them, or type and press Ctrl+Enter to fill them all)');
     pickAll.addEventListener('click', () => {
+      if (away()) return;
       const v = this.view;
       const mine = hits.filter((h) => h.s === v.sheet);
       if (!mine.length) { status.textContent = 'None of the matches are on this sheet.'; return; }
@@ -896,6 +902,8 @@ export class SheetData {
       const dest = copy ? readCell(to.value.replace(/:.*$/, '')) : null;
       if (copy && !dest) return 'Enter a cell to copy the rows to (such as $K$1).';
       if (dest && copyMeetsList(dest, L)) return 'Copy the rows somewhere clear of the list.';
+      const odd = unmatchedCriterion(s, { list: L, criteria: C });
+      if (odd) return `The criteria heading ${odd.heading ? `“${odd.heading}” ` : ''}in ${cellName(odd.row, odd.col)} ${odd.heading ? 'does not match a column of the list' : 'is empty'}. Use a heading from the list’s first row.`;
       let got = { shown: 0, total: 0 };
       try {
         if (dest) {

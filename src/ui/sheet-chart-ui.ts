@@ -8,8 +8,9 @@ import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Sheet } from '../sheet/workbook';
-import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, rangesOverlap, type Range } from '../sheet/refs';
+import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, keyOf, parseCellRef, rangeName, type Range } from '../sheet/refs';
 import { cellHoldsContent } from '../sheet/cell-holds';
+import { inTheWay, inTheWayText } from '../sheet/placement';
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
@@ -416,13 +417,8 @@ export class SheetCharts {
       return;
     }
     // (looked at again after the question: the sheet may change while it is open)
-    const blocked = (): string | null =>
-      sheet.merges.some((m) => rangesOverlap(m, range)) ? 'The fitted line cells would overlap merged cells: choose an empty location.'
-        : sheet.tables.some((t) => rangesOverlap(t.range, range)) ? 'The fitted line cells would overlap a table: choose an empty location.'
-          : sheet.pivots.some((p) => p.last && rangesOverlap(p.last, range)) ? 'The fitted line cells would overlap a PivotTable: choose an empty location.'
-            // (a What-If data table's results are worked out by it, not typed: writing over them would stop them)
-            : sheet.dataTables.some((d) => rangesOverlap(d.ref, range)) ? 'The fitted line cells would overlap a data table: choose an empty location.'
-              : null;
+    // (a What-If data table's results are worked out by it, not typed: writing over them would stop them)
+    const blocked = (): string | null => { const way = inTheWay(sheet, range); return way && inTheWayText(way, 'The fitted line cells'); };
     const no = blocked();
     if (no) { this.host.flash(no, 6000); return; }
     // which cells hold something, so a question answered while more cells filled (as by a background refresh) is asked again

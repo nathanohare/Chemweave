@@ -1,7 +1,7 @@
 // Sheet mode's pictures, shapes and text boxes: Insert > Pictures, Shapes and Text Box, typing
 // in a shape, the right-click menu, Format Shape, and the panel shown while one is picked.
 
-import { dismissPopupMenu } from './popup-menu';
+import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { askAltText } from './accessibility-pane';
@@ -108,14 +108,7 @@ export class SheetObjects {
     const r = m.getBoundingClientRect();
     m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
     m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-      if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
-      m.remove();
-      document.removeEventListener('pointerdown', close, true);
-      document.removeEventListener('keydown', close, true);
-    };
-    setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+    closeOutside(m);
     m.querySelector<HTMLButtonElement>('button')?.focus();
   }
 

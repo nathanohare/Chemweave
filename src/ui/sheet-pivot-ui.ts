@@ -16,7 +16,7 @@ import { readRef, newChartId, type Chart } from '../sheet/chart';
 import type { Value } from '../sheet/values';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource,
-  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
+  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, valueNames, fieldItems, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
 import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange } from '../sheet/pivot-sheet';
 
@@ -210,7 +210,7 @@ export class SheetPivots {
     const series = typeof rep === 'string' ? [] : pivotChartSeries(rep, kept.at, s.name, kept);
     const R = kept.last ?? { r1: kept.at.row, c1: kept.at.col, r2: kept.at.row, c2: kept.at.col + 2 };
     const chart: Chart = {
-      id: newChartId(), kind: 'column', title: kept.values.length === 1 ? valueCaption(kept.values[0]) : '', series,
+      id: newChartId(), kind: 'column', title: kept.values.length === 1 ? (typeof rep === 'string' ? undefined : rep.valueNames?.[0]) ?? valueCaption(kept.values[0]) : '', series,
       x: { grid: false }, y: { grid: true }, legend: 'right', pivot: kept.id,
       at: { row: R.r1, col: R.c2 + 2, dx: 0, dy: 0 }, w: 460, h: 280,
     };
@@ -377,7 +377,7 @@ export class SheetPivots {
     const legend = document.createElement('legend');
     legend.textContent = area === 'cols' ? 'Columns' : AREA_NAMES[area];
     box.append(legend);
-    const names = area === 'values' ? pt.values.map(valueCaption) : pt[area];
+    const names = area === 'values' ? valueNames(pt.values, src.fields) : pt[area];
     const drop = (e: DragEvent, at: number) => {
       const raw = e.dataTransfer?.getData('text/x-pivot-field');
       if (!raw) return;
@@ -463,20 +463,29 @@ export class SheetPivots {
     const c = this.current();
     const vf = c?.pt.values[i];
     if (!c || !vf) return;
+    // the names as the report writes them, made different where two would be the same ("Sum of Yield2")
+    const src = readSource(this.wb, c.pt, c.sheet);
+    const fields = typeof src === 'string' ? [] : src.fields;
+    const shown = valueNames(c.pt.values, fields)[i];
     const got = await ask('Value Field Settings', [
-      { name: 'name', label: 'Custom Name', value: valueCaption(vf) },
+      { name: 'name', label: 'Custom Name', value: shown },
       { name: 'fn', label: 'Summarize value field by', value: vf.fn, options: (Object.keys(PIVOT_FN_LABELS) as PivotFn[]).map((k) => ({ value: k, label: PIVOT_FN_LABELS[k] })) },
       { name: 'show', label: 'Show values as', value: vf.showAs ?? 'normal', options: (Object.keys(SHOW_AS_LABELS) as ShowAs[]).map((k) => ({ value: k, label: SHOW_AS_LABELS[k] })) },
       { name: 'fmt', label: 'Number Format', value: vf.numFmt ?? '', placeholder: 'General', suggestions: ['0', '0.0', '0.00', '#,##0', '0%', '0.0%', '0.00E+00'] },
     ], { note: `Source Name: ${vf.field}` });
     if (!got) return;
     const fn = got.fn as PivotFn;
-    const auto = valueCaption({ ...vf, name: undefined });
     const next: PivotValueField = { field: vf.field, fn, ...(got.show !== 'normal' ? { showAs: got.show as ShowAs } : {}), ...(got.fmt.trim() ? { numFmt: got.fmt.trim() } : {}) };
     // a caption left as it was follows the new summary ("Sum of" becomes "Average of")
     const name = got.name.trim();
-    if (name && name !== auto && name !== valueCaption({ ...next })) next.name = name;
-    if (c.sheet.pivots.find((p) => p.id === c.pt.id)?.values.some((v, k) => k !== i && valueCaption(v) === valueCaption(next))) { this.host.flash('That name is already used by another value field.'); return; }
+    if (name === shown) { if (vf.name) next.name = vf.name; } else if (name) {
+      // (a name typed must be its own, case aside: the report would put a number after it otherwise)
+      const others = valueNames(c.sheet.pivots.find((p) => p.id === c.pt.id)?.values ?? c.pt.values, fields).filter((_, k) => k !== i);
+      const same = (x: string) => x.toLowerCase() === name.toLowerCase();
+      if (others.some(same)) { this.host.flash('That name is already used by another value field.'); return; }
+      if (fields.some(same)) { this.host.flash('That name is already used by a field of the source data.'); return; }
+      if (name !== valueCaption(vf.name ? { ...vf, name: undefined } : vf) && name !== valueCaption(next)) next.name = name;
+    }
     this.change('Value Field Settings', (p) => ({ ...p, values: p.values.map((v, k) => (k === i ? next : v)) }));
   }
 

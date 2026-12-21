@@ -18,6 +18,7 @@ import {
   type ToolOutput, type Group, type RandomDistribution, groupsOf, descriptive, histogram, regression, anovaSingle, anovaTwoNoRep, anovaTwoRep,
   tTest, fTest, zTest, matrix, movingAverage, expSmoothing, rankPercentile, sample, randomNumbers, seededRandom, fourier,
 } from '../sheet/analysis-tools';
+import { inTheWay, inTheWayText } from '../sheet/placement';
 import { goalSeek, dataTableRef, newDataTableId } from '../sheet/what-if';
 import { type SolverModel, type SolverRel, type SolverEngine, defaultModel, modelNames, modelFromNames, isSolverName } from '../sheet/solver';
 import { runSolver, keepAnswer, answerReport, constraintText } from '../sheet/solver-sheet';
@@ -65,7 +66,8 @@ export class SheetAnalysis {
   selectionChanged(): void {
     const w = ToolWindow.open;
     const s = this.view.sheet;
-    if (!w || !s) return;
+    // (another workbook showing now: its cells are not the window's)
+    if (!w || !s || w.guard?.()) return;
     w.picked(this.view.sel.range, s.name !== w.home ? s.name : null);
   }
 
@@ -89,6 +91,9 @@ export class SheetAnalysis {
 
   /** A range box's cells (on the window's sheet unless it names another). */
   private cells(text: string, what: string): { sheet: Sheet; range: Range } | string {
+    // (another tab or workbook showing now has no cells for the window to read)
+    const away = ToolWindow.open?.guard?.();
+    if (away) return away;
     const home = this.view.wb?.sheetNamed(ToolWindow.open?.home ?? '') ?? this.view.sheet!;
     if (!text.trim()) return `Enter the ${what}.`;
     const got = readRef(this.wb, text.trim().startsWith('=') ? text.trim() : `=${text.trim()}`, home);
@@ -555,6 +560,8 @@ export class SheetAnalysis {
     if (!fitsOnSheet(R)) return 'sheet' in target ? 'The output does not fit on the sheet: choose a cell further up or to the left.' : 'The output is larger than a sheet.';
     const go = () => this.place(r, target, label, chart);
     if ('sheet' in target) {
+      const way = inTheWay(target.sheet, R);
+      if (way) return inTheWayText(way, 'The output');
       const busy = calculatedIn(target.sheet, R) || target.sheet.keysIn(R).some((k) => cellHoldsContent(target.sheet.cells.get(k)));
       if (busy) {
         return ask('Overwrite?', [], { ok: 'Overwrite', note: `Output range ${rangeName(R)} will overwrite existing data. Click Overwrite to replace it.` })
@@ -674,14 +681,16 @@ export class SheetAnalysis {
       // as in Excel, the sheet shows the answer while the status shows; Cancel takes it back, leaving
       // nothing to undo (OK keeps this one step)
       const was = sh.cell(b.range.r1, b.range.c1);
-      const preview = this.wb.preview('Goal Seek', () => sh.setCell(b.range.r1, b.range.c1, { ...was, input: String(+res.x.toPrecision(15)) }), { sheet: sh, sel: b.range });
+      // (the window may be closed with another tab or workbook showing: the cell is put back in its own)
+      const wb = this.wb;
+      const preview = wb.preview('Goal Seek', () => sh.setCell(b.range.r1, b.range.c1, { ...was, input: String(+res.x.toPrecision(15)) }), { sheet: sh, sel: b.range });
       this.view.refresh();
       let kept = false;
       st.onClose = () => {
         if (kept) return;
         // (when something else was done since, the cell is put back as a step of its own)
         // (and only while the cell still holds the answer: a value typed since is the person's)
-        if (!preview.retract() && sh.cell(b.range.r1, b.range.c1)?.input === String(+res.x.toPrecision(15))) this.wb.edit('Goal Seek (canceled)', () => sh.setCell(b.range.r1, b.range.c1, { ...was }), { sheet: sh, sel: b.range });
+        if (!preview.retract() && sh.cell(b.range.r1, b.range.c1)?.input === String(+res.x.toPrecision(15))) wb.edit('Goal Seek (canceled)', () => sh.setCell(b.range.r1, b.range.c1, { ...was }), { sheet: sh, sel: b.range });
         this.view.refresh();
       };
       st.actions('Keep Solution', () => { kept = true; });
@@ -704,19 +713,23 @@ export class SheetAnalysis {
     const row = w.ref('Row input cell:', '', undefined, ONE_CELL);
     const col = w.ref('Column input cell:', '', undefined, ONE_CELL);
     w.actions('Apply', () => {
+      let inBlock = '';
       const read = (inp: HTMLInputElement, what: string) => {
         if (!inp.value.trim()) return null;
         const c = this.cells(inp.value, what);
         if (typeof c === 'string') return c;
         if (c.sheet !== s) return 'Input cell reference is not valid: it must be on this sheet.';
         if (c.range.r1 !== c.range.r2 || c.range.c1 !== c.range.c2) return 'Input cell reference is not valid: enter one cell.';
-        if (s.formulas.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value, not a formula.';
+        if (rangesOverlap(c.range, ref)) inBlock ||= cellName(c.range.r1, c.range.c1);
+        else if (s.formulas.has(keyOf(c.range.r1, c.range.c1))) return 'The input cell must hold a value, not a formula.';
         return `=${absText(c.range, null)}`;
       };
       const ri = read(row, 'row input cell'), ci = read(col, 'column input cell');
       if (ri && !ri.startsWith('=')) return ri;
       if (ci && !ci.startsWith('=')) return ci;
       if (!ri && !ci) return 'Enter a row input cell, a column input cell, or both.';
+      // (the results replace what is in the block, the input cell with it)
+      if (inBlock) return `Input cell reference is not valid: ${inBlock} is one of the table's result cells (${rangeName(ref)}).`;
       if (s.dataTables.some((t) => rangesOverlap(t.ref, ref))) return 'This block overlaps another data table.';
       if (!this.wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
       // on the sheet the window was opened on, whichever sheet is showing now
@@ -856,7 +869,7 @@ export class SheetAnalysis {
   /** Keep the model on its own (Close, a failed run, Cancel in Solver Results), as one step. */
   private saveSolverModel(s: Sheet, mm: SolverModel): void {
     // (the model belongs to the sheet it was set up on; not kept when that sheet or workbook is no longer the one showing)
-    if (!this.wb.sheets.includes(s)) return;
+    if (!this.view.wb?.sheets.includes(s)) return;
     const next = this.solverNames(s, mm);
     if (next) this.wb.edit('Solver Model', () => this.wb.setNames(next), this.view.place());
   }
@@ -874,6 +887,8 @@ export class SheetAnalysis {
     // or Cancel takes it back and leaves nothing to undo, and OK makes the one step of the run (the
     // model, the answer and the Answer Report together)
     const wb = this.wb, v = this.view;
+    // (where Undo goes back to: the window may be answered with another tab or workbook showing)
+    const place = v.place();
     const was = run.built.vars.map((k) => ({ k, cell: s.cells.get(k) }));
     // (a cell is put back only while it still holds the answer: a value typed since is the person's)
     const restore = () => { run.built.vars.forEach((k, i) => { if (s.cells.get(k)?.input === String(+run.result.x[i].toPrecision(15))) s.setCell(rowOf(k), colOf(k), { ...was[i].cell }); }); };
@@ -889,11 +904,11 @@ export class SheetAnalysis {
     const show = (answer: boolean) => {
       if (answer === showing) return;
       if (answer) {
-        preview = wb.preview('Solver', () => keepAnswer(s, run), v.place());
+        preview = wb.preview('Solver', () => keepAnswer(s, run), place);
         showing = true;
       } else if (!takeBack()) {
         // (something else was done meanwhile: the values go back as a step of their own)
-        wb.edit('Restore Original Values', restore, v.place());
+        wb.edit('Restore Original Values', restore, place);
       }
       v.refresh();
     };

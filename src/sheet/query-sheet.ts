@@ -10,6 +10,7 @@ import { type Range, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, rangeName, same
 import { isError, type Value } from './values';
 import { mapRefs, shiftFormula } from './formula';
 import { cellHoldsContent } from './cell-holds';
+import { inTheWay } from './placement';
 import { newTable, DEFAULT_TABLE_STYLE, type TableDef } from './table-styles';
 import { tableNameFor, type QTable, type Query } from './query';
 
@@ -99,12 +100,11 @@ export function sizeProblem(R: Range): string | null {
 export function loadProblem(s: Sheet, R: Range, own: TableDef | null): string | null {
   const size = sizeProblem(R);
   if (size) return size;
-  if (s.dashboard) return 'Results can\'t go on a dashboard sheet.';
-  const other = s.tables.find((t) => t.id !== own?.id && rangesOverlap(t.range, R));
-  if (other) return `The results (${rangeName(R)}) would overlap table ${other.name}. Move the table or load the query elsewhere.`;
-  if (s.pivots.some((p) => p.last && rangesOverlap(p.last, R))) return `The results (${rangeName(R)}) would overlap a PivotTable.`;
-  if (s.merges.some((m) => rangesOverlap(m, R))) return `The results (${rangeName(R)}) would overlap merged cells.`;
-  return null;
+  const way = inTheWay(s, R, { table: own?.id });
+  if (!way) return null;
+  if (way.what === 'dashboard') return 'Results can\'t go on a dashboard sheet.';
+  const what = way.what === 'pivot' ? 'a PivotTable' : way.what === 'merge' ? 'merged cells' : 'a data table';
+  return `The results (${rangeName(R)}) would overlap ${way.what === 'table' ? `table ${way.name}. Move the table or load the query elsewhere` : what}.`;
 }
 
 /** Do the results cover cells in use outside the table they replace? */

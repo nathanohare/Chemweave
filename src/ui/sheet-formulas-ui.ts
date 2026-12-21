@@ -96,6 +96,8 @@ export function slotLabel(s: Pick<ArgSlot, 'arg' | 'n'>): string {
  * (CHOOSE(3, "a", , "c")).
  */
 export function slotsText(name: string, slots: readonly ArgSlot[]): string {
+  // (a LAMBDA's parameters may all be left out, and an empty one is no name: only those filled in are written)
+  if (name.toUpperCase() === 'LAMBDA') return callText(name, slots.filter((s) => !s.arg.repeats || s.value.trim()).map((s) => s.value));
   const filled = (n: number) => slots.some((o) => o.arg.repeats && o.n === n && o.value.trim());
   const lastFilled = Math.max(1, ...slots.filter((o) => o.arg.repeats && filled(o.n)).map((o) => o.n));
   return callText(name, slots.filter((s) => !(s.arg.repeats && s.n > lastFilled)).map((s) => s.value));

@@ -66,6 +66,15 @@ export class ToolWindow {
     this.guard = () => (shown() === book && (!home || book?.sheets.includes(home)) ? null : 'This window was opened for another workbook or sheet. Close it and open it again from the one you want.');
   }
 
+  /** A button's action, run only while what the window was opened for is in front (otherwise the window says so). */
+  guarded(fn: () => void): () => void {
+    return () => {
+      const away = this.guard?.() ?? null;
+      this.error(away);
+      if (!away) fn();
+    };
+  }
+
   constructor(title: string, cls = '') {
     current?.close();
     current = this;
@@ -213,7 +222,7 @@ export class ToolWindow {
     for (const [t, f] of extra) {
       const b = el('button', undefined, t);
       b.type = 'button';
-      b.addEventListener('click', f);
+      b.addEventListener('click', this.guarded(f));
       this.buttons.append(b);
     }
     const c = el('button', undefined, cancel);

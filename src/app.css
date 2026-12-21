@@ -1038,6 +1038,7 @@ button.link { border: 0; background: none; padding: 0 2px; color: var(--accent);
 
 /* small question windows (Rotate…, Scale…) */
 dialog.ask { min-width: min(92vw, 340px); }
+dialog.ask:has(.ask-group) { width: min(92vw, 600px); }
 dialog.library-location { width: min(92vw, 560px); box-sizing: border-box; }
 dialog.library-location .ask-form { grid-template-columns: minmax(0, 1fr); }
 dialog.library-location .ask-form > p { margin: 4px 0; }
@@ -1062,6 +1063,12 @@ dialog.si-progress { width: min(92vw, 400px); }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) { display: contents; }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) > .ask-name { grid-column: 1; max-width: 16em; }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) > :is(input, select, textarea) { grid-column: 2; }
+/* fields side by side under one name (a header's left, center and right) */
+.ask-form > .ask-group { display: contents; }
+.ask-group > .ask-name { grid-column: 1; align-self: end; padding-bottom: 4px; }
+.ask-group-boxes { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
+.ask-group-boxes > .ask-row { grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; }
+.ask-group-boxes .ask-name { font-size: var(--fs-xs); color: var(--muted); }
 dialog.ask-compact { width: min(92vw, 340px); }
 dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr); }
 .ask-form > .ask-row.ask-check, .ask-form > .ask-row.ask-wide { margin: 0; max-width: none; }

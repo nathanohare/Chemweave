@@ -2,7 +2,7 @@
 // ready-made rules and looks, a window for any rule, a list to reorder and change the rules,
 // and the Table Design settings (header row, totals row, bands, first and last column).
 
-import { dismissPopupMenu } from './popup-menu';
+import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
@@ -537,17 +537,9 @@ export class SheetFormatting {
     const r = m.getBoundingClientRect();
     m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
     m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-      if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
-      m.remove();
-      document.removeEventListener('pointerdown', close, true);
-      document.removeEventListener('keydown', close, true);
-      // (Esc closes the gallery only: it doesn't go on to the cells, where it would also clear the
-      // copied cells' moving border or let go of a picked chart)
-      if (e instanceof KeyboardEvent) { e.preventDefault(); e.stopPropagation(); }
-    };
-    setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+    // (Esc closes the gallery only: it doesn't go on to the cells, where it would also clear the
+    // copied cells' moving border or let go of a picked chart)
+    closeOutside(m);
   }
 
   /** Format the selection (or the table around the cell) as a table; a cell already in one changes its look. */

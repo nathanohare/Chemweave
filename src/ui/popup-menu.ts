@@ -11,6 +11,34 @@ export function dismissPopupMenu(): void {
   document.querySelector('.popup-menu')?.remove();
 }
 
+/**
+ * A pop-up of the caller's own (a color gallery, a filter's list) goes away at a click outside it or Escape, which goes no
+ * further: it doesn't also reach the cells or page underneath, and the keys go back where they were. Called before
+ * the pop-up takes the focus. Returns what stops listening, for a pop-up taken away another way.
+ */
+export function closeOutside(m: HTMLElement): () => void {
+  const back = document.activeElement;
+  const off = () => {
+    document.removeEventListener('pointerdown', close, true);
+    document.removeEventListener('keydown', close, true);
+  };
+  const close = (e: Event) => {
+    // (one of its buttons took it away already: this Escape or click is for something else)
+    if (!m.isConnected) { off(); return; }
+    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+    if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
+    const inside = m.contains(document.activeElement);
+    off();
+    m.remove();
+    if (!(e instanceof KeyboardEvent)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (inside && back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
+  };
+  setTimeout(() => { if (!m.isConnected) return; document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+  return off;
+}
+
 /** A small menu at a point: [label, action, enabled?] items, null for a line. */
 export function popupMenu(x: number, y: number, items: ([string, () => void, boolean?, string?] | null)[]): HTMLDivElement {
   dismissPopupMenu();

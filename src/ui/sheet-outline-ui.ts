@@ -123,20 +123,25 @@ export class SheetOutline {
   }
 
   settings(): void {
-    const s = this.view.sheet;
-    if (!s) return;
+    const s = this.view.sheet, wb = this.view.wb;
+    if (!s || !wb) return;
+    const sel = { ...this.view.sel.range };
     const w = new ToolWindow('Outline Settings');
+    w.bind(() => this.view.wb, wb, s);
     w.info('Where the summary rows and columns (the totals) are, beside their details.');
     const below = w.check('Summary rows below detail', !s.outline?.summaryAbove);
     const right = w.check('Summary columns to right of detail', !s.outline?.summaryLeft);
     const symbols = w.check('Show outline symbols', s.viewOpts?.outlineSymbols !== false);
     w.actions('Apply', () => {
-      this.host.edit('Outline Settings', (sh) => {
+      this.view.commitEdit();
+      // on the sheet the window was opened on, whichever sheet is showing now
+      wb.edit('Outline Settings', () => {
         const o = { summaryAbove: below.checked ? undefined : true, summaryLeft: right.checked ? undefined : true };
-        setSummaryPlaces(sh, o.summaryAbove || o.summaryLeft ? o : null);
-        const v = { ...sh.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
-        sh.setViewOpts(v);
-      });
+        setSummaryPlaces(s, o.summaryAbove || o.summaryLeft ? o : null);
+        const v = { ...s.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
+        s.setViewOpts(v);
+      }, { sheet: s, sel });
+      this.view.refresh();
     });
     w.show();
   }

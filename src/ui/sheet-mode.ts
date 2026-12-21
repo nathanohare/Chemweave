@@ -6,7 +6,7 @@
 
 import { cssEscape, tickMenuItems } from './escape';
 import { clipboardChemistryText } from '../chem/text-molfile';
-import { dismissPopupMenu } from './popup-menu';
+import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
@@ -1325,14 +1325,7 @@ export class SheetMode {
     document.body.append(m);
     m.style.left = `${Math.min(x, innerWidth - m.offsetWidth - 4)}px`;
     m.style.top = `${y}px`;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-      if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
-      m.remove();
-      document.removeEventListener('pointerdown', close, true);
-      document.removeEventListener('keydown', close, true);
-    };
-    setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+    closeOutside(m);
   }
 
   private bordersMenu(x: number, y: number): void {
@@ -1778,7 +1771,7 @@ export class SheetMode {
     );
     const structures = this.columnHasStructures(s, col, { r1: rows.r1, c1: col, r2: rows.r2, c2: col });
     if (structures) {
-      m.append(btn(cond?.kind === 'substructure' ? 'Change the part searched for…' : 'Rows whose structure contains…', () => this.filterByStructure(col)));
+      m.append(btn(cond?.kind === 'substructure' ? 'Change the Part Searched For…' : 'Rows Whose Structure Contains…', () => this.filterByStructure(col)));
     }
     // a test on the value: MW < 500
     const test = document.createElement('div');
@@ -1863,19 +1856,12 @@ export class SheetMode {
       }, 'primary');
       m.append(list, ok);
     }
-    if (cond) m.append(document.createElement('hr'), btn(`Clear the filter from column ${colName(col)}`, () => void this.setCondition(col, null)));
+    if (cond) m.append(document.createElement('hr'), btn(`Clear Filter from Column ${colName(col)}`, () => void this.setCondition(col, null)));
     m.addEventListener('keydown', (e) => e.stopPropagation());
     document.body.append(m);
     m.style.left = `${Math.max(4, Math.min(at.x, innerWidth - m.offsetWidth - 4))}px`;
     m.style.top = `${Math.max(4, Math.min(at.y, innerHeight - m.offsetHeight - 4))}px`;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-      if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
-      m.remove();
-      document.removeEventListener('pointerdown', close, true);
-      document.removeEventListener('keydown', close, true);
-    };
-    setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+    closeOutside(m);
     val.focus();
   }
 
@@ -1998,11 +1984,9 @@ export class SheetMode {
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) return;
     const res = await this.host.toStructure(text, wb.drawingStyle, !inColumn);
     // still the same text in the same cell (nothing typed over it meanwhile)
-    if ('error' in res || this.book !== wb || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
-    // not through edit(): that would end typing begun in the next cell meanwhile
-    wb.edit('Structure from Typing', () => s.setStructure(r, c, res.contents), this.view.place());
-    this.view.refresh();
-    this.host.changed();
+    if ('error' in res || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
+    // (on the sheet it was typed in, which may no longer be the one showing, or be there; typing begun in the next cell goes on)
+    if (!this.editSheet(s, 'Structure from Typing', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
     // (what the drawing leaves out of a CXSMILES, or what a name reader noted)
     if (res.notes.length) this.host.flash('Note: ' + res.notes.join(' '), 9000);
   }

@@ -12,6 +12,7 @@ import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
 import { safeColor } from '../render/css-string';
+import { cardWidth, textSize } from '../sheet/tile-sizes';
 import { dragPress } from './drag-press';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
@@ -362,7 +363,7 @@ export class DashboardView {
     const sc = res ? columnOf(res, t.structure) : null;
     if (!res || sc === null) { this.missing(body, `No column ${t.structure} in ${sourceName(t.source)}.`); return; }
     const z = this.host.zoom;
-    const size = (t.size ?? 120) * z;
+    const size = cardWidth(t.size) * z;
     const box = document.createElement('div');
     box.className = 'dash-gallery';
     box.style.gridTemplateColumns = `repeat(auto-fill, minmax(${size}px, 1fr))`;
@@ -393,7 +394,7 @@ export class DashboardView {
     const p = document.createElement('div');
     p.className = 'dash-text';
     p.textContent = t.text;
-    p.style.fontSize = `${(t.size ?? 16) * this.host.zoom}px`;
+    p.style.fontSize = `${textSize(t.size) * this.host.zoom}px`;
     p.style.fontWeight = t.bold ? '700' : '400';
     p.style.textAlign = t.align ?? 'left';
     const color = safeColor(t.color);

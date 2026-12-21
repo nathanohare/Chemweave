@@ -271,7 +271,7 @@ export class SheetPage {
     const words = (h: HeaderFooter | undefined, k: keyof HeaderFooter) => codesToWords(h?.[k] ?? '');
     const SUGGEST = ['&[Page]', 'Page &[Page]', 'Page &[Page] of &[Pages]', '&[Tab]', '&[File]', '&[Date]', '&[Time]', '&[Date] &[Time]', 'Confidential', 'Prepared by '];
     const part = (prefix: string, label: string, h: HeaderFooter | undefined, first = false): Field[] => (['left', 'center', 'right'] as const).map((k) => ({
-      name: `${prefix}-${k}`, label: `${label}: ${k}`, value: words(h, k), suggestions: SUGGEST,
+      name: `${prefix}-${k}`, group: label, label: k === 'left' ? 'Left' : k === 'center' ? 'Center' : 'Right', value: words(h, k), suggestions: SUGGEST,
       disabledWhen: first ? (values) => values.first !== 'true' : undefined,
     }));
     const got = await ask('Header and Footer', [

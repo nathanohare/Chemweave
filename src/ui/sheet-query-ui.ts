@@ -277,6 +277,8 @@ export async function runQuery(q: Query, wb: Workbook): Promise<QTable> {
 
 const TYPE_BADGE: Record<ColType, string> = { any: 'ABC 123', text: 'ABC', number: '1.2', whole: '123', percent: '%', date: 'Date', datetime: 'Date/Time', logical: 'T/F' };
 
+/** 1 row, 2 rows. */
+const rowCount = (n: number): string => `${n} row${n === 1 ? '' : 's'}`;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -372,7 +374,7 @@ export class SheetQueries {
     }
     const tables = htmlTables(text);
     if (!tables.length) { this.host.flash('The page has no tables to read.', 6000); return; }
-    const pick = tables.length === 1 ? 0 : await this.navigator('Navigator', tables.map((t, i) => ({ id: String(i), label: `${t.name} (${t.table.rows.length} rows)`, table: () => t.table })));
+    const pick = tables.length === 1 ? 0 : await this.navigator('Navigator', tables.map((t, i) => ({ id: String(i), label: `${t.name} (${rowCount(t.table.rows.length)})`, table: () => t.table })));
     if (pick === null) return;
     const i = Number(pick);
     this.start({ kind: 'web', url, table: i }, { bytes }, tables[i].name.startsWith('Table ') ? name : tables[i].name, wb);
@@ -619,7 +621,7 @@ export class SheetQueries {
         if (paths.length > 1) select('Records', paths.map((p) => [p, p || '(top level)']), src.path ?? '', (v) => { q.source = { ...src, path: v }; reparse(); render(); });
       } else if (src.kind === 'web' && fetched) {
         const tables = htmlTables(decodeText(fetched.bytes));
-        if (tables.length > 1) select('Table', tables.map((x, i) => [String(i), `${x.name} (${x.table.rows.length} rows)`]), String(src.table), (v) => { q.source = { ...src, table: Number(v) }; reparse(); render(); });
+        if (tables.length > 1) select('Table', tables.map((x, i) => [String(i), `${x.name} (${rowCount(x.table.rows.length)})`]), String(src.table), (v) => { q.source = { ...src, table: Number(v) }; reparse(); render(); });
       } else if (src.kind === 'workbook' && fetched?.book) {
         const was = fetched;
         select('Item', (everyItem.get(was.book!) ?? bookItems(was.book!)).map((x) => [x.item, x.label]), src.item, (v) => {
@@ -866,7 +868,7 @@ export class SheetQueries {
     }
     v.refresh();
     // a connection only writes nothing to the workbook, so no rows were loaded
-    this.host.flash(connectionOnly ? `${q.name} is a connection only.` : `${q.name}: ${t.rows.length} row${t.rows.length === 1 ? '' : 's'} loaded${errors ? `, ${errors} error${errors > 1 ? 's' : ''} (left blank)` : ''}.`, errors ? 8000 : 3000);
+    this.host.flash(connectionOnly ? `${q.name} is a connection only.` : `${q.name}: ${rowCount(t.rows.length)} loaded${errors ? `, ${errors} error${errors > 1 ? 's' : ''} (left blank)` : ''}.`, errors ? 8000 : 3000);
     if (this.paneWin && ToolWindow.open === this.paneWin) this.queriesPane();
     return null;
   }
@@ -1041,12 +1043,12 @@ export class SheetQueries {
       const place = queryTable(this.wb, q);
       item.append(el('strong', undefined, q.name));
       item.append(el('div', 'muted', sourceText(q.source)));
-      item.append(el('div', 'muted', `${q.steps.length} step${q.steps.length === 1 ? '' : 's'}; ${place ? `loaded to ${place.table.name} on ${place.sheet.name} (${place.table.range.r2 - place.table.range.r1} rows)` : 'Connection only'}${q.refreshed ? `; refreshed ${new Date(q.refreshed).toLocaleString()}` : ''}`));
+      item.append(el('div', 'muted', `${q.steps.length} step${q.steps.length === 1 ? '' : 's'}; ${place ? `loaded to ${place.table.name} on ${place.sheet.name} (${rowCount(place.table.range.r2 - place.table.range.r1 - (place.table.totals ? 1 : 0))})` : 'Connection only'}${q.refreshed ? `; refreshed ${new Date(q.refreshed).toLocaleString()}` : ''}`));
       const row = el('div', 'cp-buttons');
       const btn = (label: string, fn: () => void, title = '') => { const b = el('button', undefined, label); b.type = 'button'; if (title) b.title = title; b.addEventListener('click', () => { const away = w.guard?.(); if (away) this.host.flash(away, 6000); else fn(); }); row.append(b); };
       btn('Edit', () => this.editor(q, null, false), 'Open the Query Editor on it');
       btn('Refresh', () => void this.refresh(q).then((p) => { this.host.flash(p ?? `Refreshed ${q.name}.`, p ? 8000 : 2500); if (ToolWindow.open === w) this.queriesPane(); }), 'Read the source again and run the steps');
-      if (place) btn('Go to', () => { const i = this.wb.sheets.indexOf(place.sheet); this.host.view.goSheet(i); this.host.view.select(place.table.range); }, 'Select its table');
+      if (place) btn('Go To', () => { const i = this.wb.sheets.indexOf(place.sheet); this.host.view.goSheet(i); this.host.view.select(place.table.range); }, 'Select its table');
       btn('Delete', async () => {
         // (query numbers repeat from file to file: the one in the workbook showing after the question may not be this one)
         const wb = this.wb;
@@ -1060,7 +1062,7 @@ export class SheetQueries {
       list.append(item);
     }
     w.body.append(list);
-    w.button('Get Data ▾', () => { const b = w.d.querySelector<HTMLElement>('.ask-buttons button')!.getBoundingClientRect(); this.getDataMenu(b.left, b.bottom + 2); });
+    w.button('Get Data ▾', w.guarded(() => { const b = w.d.querySelector<HTMLElement>('.ask-buttons button')!.getBoundingClientRect(); this.getDataMenu(b.left, b.bottom + 2); }));
     w.button('Close', () => w.close(), 'primary');
     w.show();
   }

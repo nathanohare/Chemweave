@@ -14,6 +14,7 @@ import { structurePrint } from './structure-doc';
 import { elementNumber } from '../chem/elements';
 import { wildcardFinder, wildcardSource } from './fn-criteria';
 import { newValidation } from './validation';
+import { plainScripts } from '../text/plain-scripts';
 
 // ---------------------------------------------------------------- areas
 
@@ -75,6 +76,8 @@ export interface FindOptions {
   lookIn?: 'formulas' | 'values' | 'notes';
   /** Search down each column in turn, rather than along each row. */
   byColumns?: boolean;
+  /** Subscript and superscript digits and signs match plain ones (m2 finds m²). For finding only: Replace changes just what was typed. */
+  scripts?: boolean;
 }
 
 /**
@@ -96,6 +99,15 @@ export interface FindMatcher {
 
 /** The words looked for as a FindMatcher, its patterns built once. */
 export function findMatcher(o: FindOptions): FindMatcher {
+  if (o.scripts) {
+    const plain = findMatcher({ ...o, text: plainScripts(o.text), scripts: false }), exact = findMatcher({ ...o, scripts: false });
+    // (a superscript looked for is found as itself or plain, never as the subscript, and the other way round, as in
+    // Document's Find: O²⁻ is not O₂⁻)
+    const up = /[⁰¹²³⁴-⁹⁺⁻]/.test(o.text), down = /[₀-₉₊₋]/.test(o.text);
+    const other = up && !down ? /[₀-₉₊₋]/ : down && !up ? /[⁰¹²³⁴-⁹⁺⁻]/ : null;
+    const fold = (text: string) => (other?.test(text) ? [...text].map((c) => (other.test(c) ? c : plainScripts(c))).join('') : plainScripts(text));
+    return { test: (text) => plain.test(fold(text)), replace: exact.replace };
+  }
   if (o.whole) {
     const re = findPattern(o);
     return { test: (text) => re.test(text), replace: (text, by) => (re.test(text) ? by : text) };
@@ -1165,6 +1177,26 @@ export interface AdvancedFilter {
   unique?: boolean;
   /** Copy the rows that pass to here (null: filter the list in place, hiding the rest). */
   copyTo?: { row: number; col: number } | null;
+}
+
+/**
+ * The first test of the criteria under a heading that is no column of the list (a misspelled one, or none), or null.
+ * It would test nothing, and every row would pass; only a formula may stand under a heading of its own.
+ */
+export function unmatchedCriterion(s: Sheet, f: Pick<AdvancedFilter, 'list' | 'criteria'>): { row: number; col: number; heading: string } | null {
+  const L = f.list, C = f.criteria;
+  if (!C) return null;
+  const heads = new Set<string>();
+  for (let c = L.c1; c <= L.c2; c++) heads.add(s.shownText(L.r1, c).trim().toLowerCase());
+  for (let cc = C.c1; cc <= C.c2; cc++) {
+    const heading = s.shownText(C.r1, cc).trim();
+    if (heads.has(heading.toLowerCase())) continue;
+    for (let cr = C.r1 + 1; cr <= Math.min(C.r2, Math.max(s.lastRow, s.lastDataRow)); cr++) {
+      const input = s.effectiveInput(cr, cc);
+      if (input ? !input.startsWith('=') : input === undefined && s.spillOwner.has(keyOf(cr, cc))) return { row: C.r1, col: cc, heading };
+    }
+  }
+  return null;
 }
 
 /** Which rows of the list pass the criteria (and, with Unique, aren't a repeat). */

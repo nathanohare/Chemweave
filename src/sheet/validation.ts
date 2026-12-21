@@ -12,6 +12,7 @@ import { Value, isError, readTyped, sigFigs15, toText } from './values';
 import { extent, type Arg } from './args';
 import { formatValue } from './numfmt';
 import { shiftFormula } from './formula';
+import { dateSerial, daysInMonth } from './dates';
 
 export type ValidationKind = 'any' | 'whole' | 'decimal' | 'list' | 'date' | 'time' | 'length' | 'custom';
 export type ValidationOp = 'between' | 'notBetween' | 'equal' | 'notEqual' | 'greaterThan' | 'lessThan' | 'greaterThanOrEqual' | 'lessThanOrEqual';
@@ -164,12 +165,10 @@ export function readDate(text: string): number | null {
     const dt = new Date(t);
     [y, m, d] = [dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate()];
   }
-  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-  const t = Date.UTC(y, m - 1, d);
+  // (Excel's dates start in 1900: an earlier year, 0050 say, is not a date)
   // a day the month doesn't have (2/31/2026) is not a date, rather than rolling into the next month
-  const dt = new Date(t);
-  if (dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
-  return (t - Date.UTC(1899, 11, 30)) / 86400000;
+  if (y < 1900 || m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m)) return null;
+  return dateSerial(y, m, d);
 }
 
 /** 13:30 or 1:30 PM as a fraction of a day; null when it isn't a time. */
