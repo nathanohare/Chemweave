@@ -566,6 +566,13 @@ describe('1494 ▸ a dashboard\'s tiles after Excel moves or renames their data'
     expect(refs((await reopen(f)).book.sheets[1].dashboard)).toEqual(['=Data!A1:C5', '=Data!$A$1:$C$5', '=SUM(Data!C2:C5)', '=Data!$C$2:$C$5', 'Data!C2']);
   });
 
+  it('follow a column put in before the data', async () => {
+    const f = await file();
+    // what Excel does to the hidden name when a column is put in before A
+    edit(f, 'xl/workbook.xml', (t) => t.replace(/(Data!)\$([A-Y]):\$([A-Y])/g, (_, name: string, a: string, b: string) => `${name}$${String.fromCharCode(a.charCodeAt(0) + 1)}:$${String.fromCharCode(b.charCodeAt(0) + 1)}`));
+    expect(refs((await reopen(f)).book.sheets[1].dashboard)).toEqual(['=Data!B1:D6', '=Data!$B$1:$D$6', '=SUM(Data!D2:D6)', '=Data!$D$2:$D$6', 'Data!C2']);
+  });
+
   it('follow their sheet\'s new name, with rows put in as well', async () => {
     const f = await file();
     excelRename(f, 'Data', 'Runs');
