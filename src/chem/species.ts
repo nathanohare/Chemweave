@@ -11,9 +11,9 @@ import { figureHeld } from '../editor/frames';
 import { atomCharge } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, maxValence } from './elements';
 import { graphSmilesOf } from './group-smiles';
-import { groupFormula } from './label-tip';
+import { groupFormula } from './group-formula';
 import { givenPairs } from './given-pairs';
 import { ALKENE_LIGANDS, ligandBonding } from './ligand-bonding';
 import { atomLabelGraph, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
@@ -184,12 +184,7 @@ const NOT_FORMULAS = /^(?:S[NE][12]'?|E[12]|TS\d*|IC\d+|EC\d+|LD\d+|ED\d+|CC\d+|
 
 /** An atom with its hydrogens written that still has a bond free (the N of NHBoc on its own). */
 function openValence(g: MiniGraph): boolean {
-  const bonds = kekulize(g);
-  return g.atoms.some((a, i) => {
-    if (a.dummy || a.hCount === undefined || !hasImplicitH(a.z)) return false;
-    const used = bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
-    return implicitHydrogens(a.z, used, a.charge) > a.hCount;
-  });
+  return freeValence(g).some((n) => n > 0);
 }
 
 /** How many H a Hill formula has. */
@@ -340,8 +335,12 @@ const copyGraph = (g: MiniGraph): MiniGraph => ({ atoms: g.atoms.map((a) => ({ .
 function freeValence(g: MiniGraph): number[] {
   const bonds = kekulize(g);
   return g.atoms.map((a, i) => {
-    if (a.dummy || a.hCount === undefined || !hasImplicitH(a.z)) return 0;
+    if (a.dummy || a.hCount === undefined) return 0;
     const used = bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
+    // Written hydrogens can leave a bond to pair even on an element with no implicit H.
+    if ((a.z === 13 || a.z === 82) && used)
+      return Math.max(0, (maxValence(a.z, a.charge) ?? 0) - used - a.hCount);
+    if (!hasImplicitH(a.z)) return 0;
     return Math.max(0, implicitHydrogens(a.z, used, a.charge) - a.hCount);
   });
 }
@@ -708,6 +707,28 @@ export function ionCharge(a: Atom): number {
   return (a.charge ?? 0) + (atomLabelGraph({ group: a.group })?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
 }
 
+/** A salt may already contain both signs. Test the charge of each connected component
+ * separately so a neutral molecule with internal charges doesn't acquire counterions. */
+export function chargedGroups(doc: Doc, atoms: Iterable<number>): Set<number> {
+  const ids = new Set(atoms);
+  const seen = new Set<number>();
+  const groups = new Set<number>();
+  for (const id of ids) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const members = new Set<number>();
+    let q = 0;
+    for (const x of doc.fragmentOf(id)) {
+      seen.add(x);
+      const a = doc.atoms.get(x);
+      if (!a) continue;
+      q += ionCharge(a);
+      if (ids.has(x) && a.grp !== undefined) members.add(a.grp);
+    }
+    if (q) for (const g of members) groups.add(g);
+  }
+  return groups;
+}
+
 /**
  * Charged structures grouped (Format > Group) with this charged structure: drawn counterions,
  * such as a Br⁻ atom grouped with a pyridinium, counted with it as one salt (as groupedIons does
@@ -716,10 +737,7 @@ export function ionCharge(a: Atom): number {
  */
 export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] {
   // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
-  const charge = (f: Iterable<number>) => { let q = 0; for (const id of f) { const a = doc.atoms.get(id); if (a) q += ionCharge(a); } return q; };
-  if (!charge(frag)) return [];
-  const groups = new Set<number>();
-  for (const id of frag) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }
+  const groups = chargedGroups(doc, frag);
   if (!groups.size) return [];
   const seen = new Set(frag);
   const out: Set<number>[] = [];
@@ -727,7 +745,7 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
     if (seen.has(a.id) || a.grp === undefined || !groups.has(a.grp)) continue;
     const f = doc.fragmentOf(a.id);
     for (const id of f) seen.add(id);
-    if (charge(f)) out.push(f);
+    if ([...f].reduce((q, x) => q + ionCharge(doc.atoms.get(x)!), 0)) out.push(f);
   }
   return out;
 }
@@ -737,8 +755,7 @@ export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] 
  * counted with the structure as one salt.
  */
 export function groupedIons(doc: Doc, atoms: Iterable<number>, m?: Measure): Caption[] {
-  const groups = new Set<number>();
-  for (const id of atoms) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }
+  const groups = chargedGroups(doc, atoms);
   if (!groups.size) return [];
   const out: Caption[] = [];
   for (const c of doc.captions.values()) {

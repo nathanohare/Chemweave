@@ -80,7 +80,10 @@ export const L_LIGAND_NAMES = L_LIGANDS;
  */
 export function labelDonates(label: string, others = 0, graph?: MiniGraph | null): boolean {
   // (`graph`: what the label stands for when that isn't read from its text, a contracted label's own group)
-  if (!graph && L_LIGANDS.has(label)) return true;
+  if (L_LIGANDS.has(label)) {
+    const named = graph && labelGraph(label);
+    if (!graph || (named && sameGroup(named, graph))) return true;
+  }
   // (an isocyanide however it is written, MeNC, H3CNC, Me3SiNC, CNPh, as tBuNC and CyNC from the
   // Ligand Library: its terminal C gives the metal its lone pair, an L ligand)
   if (!graph && isocyanideLabel(label)) return true;
@@ -2521,7 +2524,10 @@ function joinStereoRefs(g: MiniGraph): void {
  */
 export function readAsWritten(written: MiniGraph | null, g: MiniGraph): boolean {
   return !!written && written.atoms.length === g.atoms.length && written.bonds.length === g.bonds.length
-    && written.atoms.every((wa, k) => wa.z === g.atoms[k].z && (g.atoms[k].hCount === undefined || (wa.hCount ?? 0) === g.atoms[k].hCount) && !!wa.dummy === !!g.atoms[k].dummy)
+    && written.atoms.every((wa, k) => wa.z === g.atoms[k].z
+      && wa.charge === g.atoms[k].charge && (wa.iso ?? 0) === (g.atoms[k].iso ?? 0)
+      && (g.atoms[k].hCount === undefined || (wa.hCount ?? 0) === g.atoms[k].hCount)
+      && !!wa.dummy === !!g.atoms[k].dummy)
     && written.bonds.every((wb, k) => wb.a === g.bonds[k].a && wb.b === g.bonds[k].b && wb.order === g.bonds[k].order);
 }
 

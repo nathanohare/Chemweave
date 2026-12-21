@@ -296,6 +296,15 @@ export function isMetalAtom(a: Atom | undefined): boolean {
   return a.label ? !NICKNAMES[a.label] && metalLabel(a.label) : isMetal(a.z);
 }
 
+/** The charge on the ring carbon itself. A charge on another atom of a label belongs there. */
+export function ringCarbonCharge(a: Pick<Atom, 'z' | 'charge' | 'label' | 'group'>): number {
+  if (a.z !== 6 || a.group) return 0;
+  if (!a.label) return a.charge;
+  if (!/^C(?![a-z])/.test(a.label)) return 0;
+  const head = atomLabelGraph(a, 1)?.atoms[0];
+  return head?.z === 6 && !head.dummy ? a.charge || head.charge : 0;
+}
+
 /**
  * Whether a ring atom's label graph is a ring carbon that can take one of the ring's double bonds:
  * an uncharged carbon first, with single bonds in the label and room for one more bond after
@@ -3143,8 +3152,8 @@ export class Doc {
     // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
     // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
     // 2-thienyl anion's (its S brings the lone pair), keeps a double bond. A single 1.5 bond still counts in full.
-    if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
-      || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
+    if (a && (aromatic >= 2 && aromaticCarbonIon(a.z, ringCarbonCharge(a), aromatic) && this.inOddAromaticRing(atomId)
+      || !a.label && aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
     // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;

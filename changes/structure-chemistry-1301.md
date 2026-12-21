@@ -1,0 +1,1 @@
+Fixed: Structure drawing and chemical text handle bond attachments, aromatic rings, metal ligands, formula digits and grouped counterions more consistently. Newman and sawhorse projections keep isotope labels, and Expand Generic Structure recognizes R groups inside longer labels. Fixes #1301.

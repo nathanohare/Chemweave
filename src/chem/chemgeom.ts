@@ -365,7 +365,7 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
     for (const bid of doc.adj.get(id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
     const k = ids.indexOf(id);
     for (const j of [k - 1 + n, k + 1]) if (!between(id, ids[j % n])) used++;
-    return !takesBonds(a, Math.ceil(used - 1e-6) + radicalElectrons(a) + 1);
+    return !takesBonds(a, Math.ceil(used - 1e-6) + radicalElectrons(a) + 1, doc);
   };
   const hasDouble = (id: number | undefined, skip: Bond | undefined) =>
     id !== undefined && ((doc.adj.get(id) ?? []).some((bid) => { const bb = doc.bonds.get(bid)!; return bb !== skip && bb.order >= 1.5; }) || full(id));

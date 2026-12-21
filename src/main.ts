@@ -5332,7 +5332,7 @@ async function expandLabel(full = false): Promise<void> {
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length) flash(`Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}`, 6000);
+  if (failed.length) flash(chem.ready ? `Couldn’t expand ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}.` : engineDownText(''), 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
 }
 
@@ -5373,7 +5373,7 @@ async function expandText(caps: Caption[], full = false): Promise<number[]> {
     editor.selectThese({ atoms: new Set(made), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
     editor.changed();
   }
-  if (failed.length) flash(chem.ready ? `Not expanded (not read as chemistry): ${failed.map((f) => `“${f}”`).join(', ')}` : engineDownText(''), 6000);
+  if (failed.length) flash(chem.ready ? `Couldn’t expand ${failed.map((f) => `“${f}”`).join(', ')}.` : engineDownText(''), 6000);
   return made;
 }
 
@@ -11049,7 +11049,8 @@ function selectionContents(): Contents | string {
   if (!frags.length) return 'Select a structure in the drawing before opening Draw.';
   const atoms = new Set(frags.flatMap((f) => [...f]));
   const bonds = new Set([...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
-  return extractDrawing(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }).contents();
+  const captions = new Set(groupedIons(doc, atoms, editor.measure()).map((c) => c.id));
+  return extractDrawing(doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
 }
 
 /** Done: a figure first checks its structures still fit it (or the user goes back to drawing). */
@@ -17934,6 +17935,7 @@ function chosenStructures(): Set<number>[] {
   for (const r of roots) {
     if (seen.has(r)) continue;
     const f = doc.fragmentOf(r);
+    for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
     for (const x of f) seen.add(x);
     out.push(f);
   }

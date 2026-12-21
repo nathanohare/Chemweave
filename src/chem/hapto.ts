@@ -8,6 +8,18 @@ import { isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment } from '../geom';
 import { ringsThroughBond } from './aromatic';
 
+/** Three carbons joined by two consecutive double bonds, coordinated through their middle. */
+export function hapticAllene(doc: Doc, ids: readonly number[]): boolean {
+  if (ids.length !== 3 || ids.some((id) => doc.atoms.get(id)?.z !== 6)) return false;
+  const edges = [doc.bondBetween(ids[0], ids[1]), doc.bondBetween(ids[1], ids[2]), doc.bondBetween(ids[2], ids[0])];
+  let doubles = 0;
+  for (const b of edges) if (b && !outsideValence(b)) {
+    if (b.order !== 2) return false;
+    doubles++;
+  }
+  return doubles === 2;
+}
+
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 
 /** ηⁿ, as written before a ligand's name or formula. */

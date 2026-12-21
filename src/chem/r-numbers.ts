@@ -13,9 +13,37 @@ const AFTER_ACYL = /(?:C[OS]|C\(=?[OS]\)|S(?:O[2₂]|\(=?O\)[2₂]))$/;
 /** Groups written as letters before an atom that carries R groups (ArNHR2, PhPR2): each is one group on it. */
 // (and the protecting and other groups written as names (labels.ts NICKNAMES): BocNHR2 is Boc, H and R² on N)
 const NAMED = ['Piv', 'Pv', 'Boc', 'Cbz', 'Fmoc', 'Troc', 'Alloc', 'Allyl', 'Tos', 'MTPA', 'Ns', 'TMS', 'TES', 'TBS', 'TBDMS', 'TIPS', 'TBDPS', 'PMB', 'MPM', 'MOM', 'MEM', 'SEM', 'THP', 'Tr', 'Trt', 'Mes', 'Tol', 'Np', 'Ad', 'PMP'];
-const GROUPS = new Set(['Ar', 'Het', 'Ph', 'Me', 'Et', 'Pr', 'iPr', 'nPr', 'Bu', 'nBu', 'iBu', 'sBu', 'tBu', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', ...NAMED]);
-// (each of NAMED, a name before any shorter one it starts with: Trt before Tr, Allyl before Al)
-const GROUP_OR_ATOM = /TBDMS|TBDPS|Alloc|Allyl|Fmoc|MTPA|TIPS|Troc|Boc|Cbz|Tos|TMS|TES|TBS|PMB|MPM|MOM|MEM|SEM|THP|Trt|Mes|Tol|PMP|Piv|Pv|Ns|Np|Tr|Ad|Het|[nist]?(?:Pr|Bu)|[A-Z][a-z]?/g;
+export const FORMULA_GROUP_NAMES = ['Ar', 'Het', 'Ph', 'Me', 'Et', 'Pr', 'iPr', 'nPr', 'Bu', 'nBu', 'iBu', 'sBu', 'tBu', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', ...NAMED];
+const GROUPS = new Set(FORMULA_GROUP_NAMES);
+const names = [...GROUPS].sort((a, b) => b.length - a.length);
+
+/** The named groups a formula matcher needs besides its elements and marked alkyl prefixes.
+ * A second spelling of a run of units would make repeated runs expensive to match. */
+export function formulaGroupNames(elements: readonly string[]): string[] {
+  const units = new Set(elements);
+  const out: string[] = [];
+  for (const name of [...names].reverse()) {
+    if (/^[nist](?:Pr|Bu)$/.test(name)) continue;
+    const ends = new Set([0]);
+    for (let i = 0; i < name.length; i++) if (ends.has(i)) {
+      for (let j = i + 1; j <= name.length; j++) if (units.has(name.slice(i, j))) ends.add(j);
+    }
+    if (!ends.has(name.length)) { units.add(name); out.push(name); }
+  }
+  return out;
+}
+
+/** The groups and element symbols written in a formula, longest group first. */
+export function formulaSymbols(text: string): string[] | null {
+  const out: string[] = [];
+  for (let i = 0; i < text.length;) {
+    if (/[0-9()[\]]/.test(text[i])) { i++; continue; }
+    const s = names.find((n) => text.startsWith(n, i)) ?? /^[A-Z][a-z]?/.exec(text.slice(i))?.[0];
+    if (!s) return null;
+    out.push(s); i += s.length;
+  }
+  return out;
+}
 
 export const rNumberPrefs = {
   /** Raise R numbers in atom labels and in text in formula style. */
@@ -39,7 +67,7 @@ export function rNumberDigits(text: string): number[] {
     if (letters) {
       // (a group written before the atom, ArNHR2, PhNHR2, HetNHR2, is a group, not argon: Ar, Het,
       // Ph, Me and the like take one of that atom's places)
-      const toks = letters.match(GROUP_OR_ATOM);
+      const toks = formulaSymbols(letters);
       if (!toks || toks.join('') !== letters) continue;
       let lead = 0;
       while (lead < toks.length && GROUPS.has(toks[lead])) lead++;
@@ -75,8 +103,10 @@ export function rNumberDigits(text: string): number[] {
       const full = heavy === 'N' || heavy === 'P' || heavy === 'As';
       // (an onium, PhNHR2+ or PhPR3+, has the fourth bond the group took: R2 and R3 count again;
       // not a + joining another formula, PhNHR2+HCl; a salt's anion after it, PhPR3+Br-, is still one)
-      const onium = full && /^[+⁺](?:$|[^A-Za-z(]|[A-Z][a-z]?[-−⁻])/.test(text.slice(at + 1 + m[1].length));
-      const free = room - hs - groupsAfter - (full && before.every((a) => a === 'H') ? lead : 0) + (onium ? 1 : 0);
+      const positive = /^[+⁺](?:$|[^A-Za-z(]|[A-Z][a-z]?[-−⁻])/.test(text.slice(at + 1 + m[1].length));
+      const three = positive && (heavy === 'O' || heavy === 'S' || heavy === 'Se' || heavy === 'Al');
+      const capacity = three ? 3 : room + (positive && full ? 1 : 0);
+      const free = capacity - hs - groupsAfter - ((full || three) && before.every((a) => a === 'H') ? lead : 0);
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;

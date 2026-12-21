@@ -611,10 +611,14 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     // (a lone pair given, drawn as the dative arrow from the donor it is, so the drawn N or O keeps
     // the hydrogens the label gave it: a plain line from a drawn N to a metal is the N's own bond)
     if (gives) {
-      // (the label's characters are gone with it: no attach character on the new bond)
-      const { beginAttach: _b, endAttach: _e, ...plain } = rest;
-      void _b; void _e;
-      doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...plain, display: 'dative' });
+      // The arrow starts at the donor. Only the metal's attachment character survives.
+      const { beginAttach, endAttach, ...plain } = rest;
+      const theirs = a1 === a.id ? endAttach : beginAttach;
+      delete plain.fileOrder;
+      delete plain.line2;
+      delete plain.circle;
+      delete plain.plain;
+      doc.addBond(ids[f], nb.id, 1, 'dative', { ...plain, order: 1, display: 'dative', ...(theirs !== undefined ? { endAttach: theirs } : {}) });
     }
     else {
       // (the label's attach character goes with its characters; the other end's, the neighbor's own label's, stays)
@@ -720,7 +724,7 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
     return !outsideValence(b) && !(o && isMetalAtom(o));
   }).map((b) => b.order);
   const inside = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
-  return VALENCE[head.z] !== undefined && valenceOfBonds([...inside, ...outside], head.z) <= VALENCE[head.z] ? smi : null;
+  return VALENCE[head.z] !== undefined && valenceOfBonds([...inside, ...outside], head.z) + (head.hCount ?? 0) <= VALENCE[head.z] ? smi : null;
 }
 
 /**
@@ -849,6 +853,8 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
     if (h <= 0 || h > 8) return;
     const at = doc.atoms.get(ids[i])!;
     const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
+    const bondedIds = new Set([at.id, ...doc.neighbors(at.id).map((n) => n.id)]);
+    for (const o of doc.atomsNear(at, L * 1.2)) if (!bondedIds.has(o.id) && dist(o, at) > 1e-6) dirs.push(angleOf({ x: o.x - at.x, y: o.y - at.y }));
     for (const ang of freeAngles(dirs, h)) {
       const hAtom = doc.addAtom(at.x + L * Math.cos(ang), at.y + L * Math.sin(ang), 1, { ...extra, ...colour });
       doc.addBond(at.id, hAtom.id, 1, 'solid', extra);

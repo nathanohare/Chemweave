@@ -27,6 +27,8 @@
 
 import type { FixEdit } from './chemtext';
 import { elementNumber } from '../chem/elements';
+import { FORMULA_GROUP_NAMES, formulaSymbols } from '../chem/r-numbers';
+const GROUPS = new Set([...FORMULA_GROUP_NAMES, 'Py']);
 
 /** The non-metals (and metalloids that form anions), whose lone-digit ions are ambiguous. */
 const NON_METALS = new Set(['H', 'D', 'T', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn']);
@@ -57,9 +59,8 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       let s = at;
       while (s > 0 && /[A-Za-z0-9()[\]]/.test(text[s - 1])) s--;
       const formula = text.slice(s, at);
-      if (!/^(?:[A-Z][a-z]?|\d|[()[\]])+$/.test(formula)) continue;
-      const symbols = formula.match(/[A-Z][a-z]?/g) ?? [];
-      if (!symbols.length || symbols.some((x) => elementNumber(x) === undefined && !/^(Me|Et|Pr|Bu|Ph|Ac|Bn|Bz|Ts|Ms|Tf|Cp|Py)$/.test(x))) continue;
+      const symbols = formulaSymbols(formula);
+      if (!symbols?.length || symbols.some((x) => elementNumber(x) === undefined && !GROUPS.has(x))) continue;
       if (digits.length >= 2) {
         // carbon clusters/fullerenes (C78+, C84+) and C/H/D/T organic ions (C12H25+, C6H13+)
         // commonly have multi-digit counts; only acetylide C22- is raised automatically

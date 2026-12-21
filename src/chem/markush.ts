@@ -4,7 +4,7 @@
 // (reshiki.com/developer/generic-structures); no code from it.
 
 import { Doc, outsideValence, type Atom, type Bond } from '../model';
-import { rGroupsOf } from './rgroup';
+import { labelWithGroups, rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
@@ -58,7 +58,7 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
 /** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */
 export function genericSites(doc: Doc, atomIds: Iterable<number>): GenericSite[] {
   const ids = [...atomIds].filter((id) => doc.atoms.has(id));
-  const out: GenericSite[] = rGroupsOf(doc, ids).map((g) => ({ kind: 'rgroup', label: g.label, atoms: g.atoms }));
+  const out: GenericSite[] = rGroupsOf(doc, ids, true).map((g) => ({ kind: 'rgroup', label: g.label, atoms: g.atoms }));
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (a.label && !a.multi && isElementList(a.label)) {
@@ -415,6 +415,10 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     // the points are gone once all their groups are placed (one still holding a group left as drawn,
     // its choice empty, stays with it)
     for (const p of points) if (tmp.atoms.has(p) && !tmp.degree(p)) tmp.removeAtom(p);
+    const values: Record<string, string> = Object.create(null);
+    sites.forEach((s, i) => {
+      if (s.kind === 'rgroup' && pick[i] !== undefined) values[s.label] = String(pick[i]).trim();
+    });
     sites.forEach((s, i) => {
       const v = pick[i];
       if (v === undefined || v === '' || s.kind === 'position') return;
@@ -422,6 +426,12 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         const t = String(v).trim();
         for (const id of s.atoms) {
           if (!tmp.atoms.has(id)) continue;
+          const original = src.atoms.get(id)?.label;
+          if (original && original !== s.label) {
+            const label = labelWithGroups(original, values);
+            if (label) tmp.updateAtom(id, { ...fresh, label });
+            continue;
+          }
           if (t !== 'H') { relabel(id, t); continue; }
           const bonds = [...(tmp.adj.get(id) ?? [])].map((bid) => tmp.bonds.get(bid)!);
           // left out only at the end of a plain bond; otherwise a drawn H keeps the stereo and the chain

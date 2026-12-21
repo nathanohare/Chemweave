@@ -15,7 +15,7 @@ import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneTo
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
-import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
@@ -854,17 +854,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // to none: a drawn cation and anion grouped with typed K+ and Cl- still take them. A neutral
     // structure in the group takes none, a methane or nitromethane drawn CH3-N+(=O)-O-, whose
     // charges are in one fragment)
-    const charged = (() => {
-      const seen = new Set<number>();
-      for (const id of ids) {
-        if (seen.has(id)) continue;
-        let q = 0;
-        for (const x of doc.fragmentOf(id)) { seen.add(x); const a = doc.atoms.get(x); if (a && ids.has(x)) q += ionCharge(a); }
-        if (q) return true;
-      }
-      return false;
-    })();
-    const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
+    const ions = groupedIons(doc, ids).filter((c) => !usedIons.has(c.id));
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
     const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);

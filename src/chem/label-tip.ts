@@ -7,6 +7,8 @@ import { givenPairs } from './given-pairs';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
+import { headBonds } from './later-joins';
+import { hapticReading } from './molfile';
 
 import { ligandByAbbr } from './ligands';
 
@@ -112,9 +114,11 @@ export function starAtoms(smiles: string): number[] {
  * A label with none is a group on one bond.
  */
 export function labelTipBonds(doc: Doc, a: Atom): number[] {
-  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
+  const hapto = hapticReading(doc, a.id);
+  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b))
+    .map((b) => hapto?.orders.has(b.id) ? { ...b, order: hapto.orders.get(b.id)! } : b);
   const toMetal = (b: Bond) => { const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1); return !!o && isMetalAtom(o); };
-  const others = bonds.filter((b) => !toMetal(b)).length;
+  const others = headBonds(doc, a, bonds).filter((b) => !toMetal(b)).reduce((n, b) => n + joinValence(b), 0);
   const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
   // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2: none of its valence, as the writer and the electron count read it)
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);

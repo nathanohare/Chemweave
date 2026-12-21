@@ -8,7 +8,7 @@ import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
+import { chargedGroups, groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
 import { extensionOf, SLIDES_OPEN_ONLY } from '../io/files';
@@ -95,7 +95,7 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
     if (p.atoms.some((a) => taken.has(a))) continue;
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
-    if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
+    if (chargedGroups(doc, atoms).size) {
       // (a shown structure takes no hidden ion grouped with it: Find Structure would go to atoms no
       // one can see; rule 6 review of the follow-up to PR #1202)
       const shown = !p.atoms.some((id) => { const a = doc.atoms.get(id); return !!a && isHidden(a); });

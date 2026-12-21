@@ -22,6 +22,7 @@ import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph } from './labels';
+import { headBonds } from './later-joins';
 import { stereoSense } from './stereo';
 import { layerByDepth } from './crossing';
 
@@ -503,13 +504,18 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     const bonds = (doc.adj.get(id) ?? []).filter((bid) => aromaticBondInRing(doc, bid));
     if (!bonds.length) continue;
     // (a σ bond to a metal counts; a dative, ionic or hydrogen bond doesn't)
-    const attached = (drawing: Doc) => (drawing.adj.get(id) ?? []).filter((bid) => !outsideValence(drawing.bonds.get(bid)!)).length;
-    const graph = a.label ? atomLabelGraph(a, doc.bondOrderSum(id)) : null;
+    const attached = (drawing: Doc) => {
+      const atom = drawing.atoms.get(id);
+      const bs = (drawing.adj.get(id) ?? []).map((bid) => drawing.bonds.get(bid)!).filter((b) => !outsideValence(b));
+      return atom ? headBonds(drawing, atom, bs) : [];
+    };
+    const before = attached(doc);
+    const graph = a.label ? atomLabelGraph(a, valenceOfBonds(before.map((b) => b.order))) : null;
     const fromLabel = (graph?.atoms[0]?.hCount ?? 0)
       + (graph?.bonds.filter((b) => b.a === 0 || b.b === 0).length ?? 0);
     // (the hydrogens drawn on the starting atom; a dative or ionic bond or a metal neighbor doesn't hide them)
     const fixed = a.label ? fromLabel : hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
-    if (attached(doc) + fixed >= 4 || attached(out) + fixed < 4) continue;
+    if (before.length + fixed >= 4 || attached(out).length + fixed < 4) continue;
     blockedRing = true;
     // (an atom already said to go past its octet has its one message: the ring is part of that
     // problem; another error about the atom, such as an arrow starting where it has no pair, is not)

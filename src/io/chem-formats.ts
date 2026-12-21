@@ -1971,6 +1971,16 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
     for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.sp); q += x.q; } if (!q) break; }
     if (!q) ions.push(...took);
   }
+  // An exact set of written ions wins. Otherwise a single counterion formula may stand
+  // for several identical ions, as in aluminum chloride. Keep the written box unchanged.
+  if (!ions.length) {
+    const repeated = near.find(({ q }) => left % q === 0 && -left / q <= 24);
+    if (repeated) {
+      const { sp, q } = repeated;
+      const step = doc.style.bondLength || 14.4;
+      for (let i = 0; i < -left / q; i++) ions.push({ ...sp, y: sp.y + i * step });
+    }
+  }
   if (ions.length) {
     const ionMols: MolNoteSource[] = [];
     const out = molfileToKeep(doc, ids, ions, undefined, notes ? ionMols : undefined);

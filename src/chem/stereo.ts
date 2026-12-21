@@ -7,7 +7,7 @@
 // that can't be read rank above every real atom.
 
 import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
-import { implicitHydrogens } from './elements';
+import { implicitHydrogens, valenceOfBonds } from './elements';
 import { axialTags } from './axial';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
@@ -82,7 +82,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H; a
     // damaged file's fractional or huge charge rounded and bounded, not a RangeError on save, #321 on #1148)
     if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: Array<number>(Math.min(8, Math.max(0, Math.round(implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0)) || 0))).fill(0), label: '' };
-    const g = atomLabelGraph(a, nb[i].length);
+    const g = atomLabelGraph(a, valenceOfBonds(nb[i].map(([, order]) => order)));
     const head = g?.atoms[0];
     const hydrogens = g ? g.atoms.slice(1) : [];
     // (one atom and the hydrogens bonded to it, nothing else: CHD, not CH2OH)

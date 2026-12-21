@@ -53,7 +53,7 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
  * nBu doesn't read as tin (S(nBu)), nor SR with iPr as silicon; a bare element other than H is
  * bracketed too, so CR with N is C(N), not cyano.
  */
-function labelWithGroups(label: string, values: Record<string, string>): string | undefined {
+export function labelWithGroups(label: string, values: Record<string, string>): string | undefined {
   let out = '', at = 0, changed = false;
   for (const g of groupTokens(label)) {
     const v = Object.prototype.hasOwnProperty.call(values, g.name) ? values[g.name]?.trim() : undefined;
