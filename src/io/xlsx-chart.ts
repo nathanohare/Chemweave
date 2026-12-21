@@ -209,8 +209,12 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, color) : '';
   const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [];
-  // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache)
-  const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || Number.isFinite(xs[j])) : false;
+  // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
+  // and only where the label is that number: rows of the same label combined (groupSeries) are
+  // plotted at 1, 2, ... under labels such as Pd and Ni; outside review of PR #1300)
+  // (labels give a number to 10 figures, cellLabel)
+  const isNumber = (t: string, x: number) => Number.isFinite(x) && t.trim() !== '' && Math.abs(Number(t) - x) <= 1e-9 * Math.max(1, Math.abs(x));
+  const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || isNumber(t, xs[j])) : false;
   // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
   const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, d.cats, d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs) : strRef(s.x, d?.cats ?? [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
@@ -848,7 +852,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
  * `text`, with null for an empty cell, or null when it can't be read). The part is returned as it
  * was when its caches already hold those.
  */
-export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: { cells: number }) => (number | string | null)[] | null, stale?: () => void): string {
+export function refreshChartCaches(text: string, valuesOf: (ref: string, text: boolean, work?: { cells: number; over?: boolean }) => (number | string | null)[] | null, stale?: () => void): string {
   let doc: Document;
   try { doc = parseNoDoctype(text); } catch { return text; }
   if (doc.getElementsByTagName('parsererror').length) return text;
@@ -857,12 +861,20 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   // a cache over it is left as it was, and `stale` says so once)
   let chars = 0, left = false;
   const leave = () => { if (!left) { left = true; stale?.(); } };
+  // (the cells read for the part's numbers and labels, all its references together: many references
+  // each just within what one may read don't add up to billions; one over it, or over what one may
+  // read, is left as it was, and said: outside review of PR #1300)
+  let cellsRead = 0;
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
       const f = kid(el, 'f')?.textContent?.trim();
       const cache = kid(el, tag === 'numRef' ? 'numCache' : 'strCache');
-      const values = f && cache ? valuesOf(f, tag === 'strRef') : null;
-      if (!cache || !values) continue;
+      if (!f || !cache) continue;
+      if (cellsRead >= 2 * MAX_LEVEL_LABELS) { leave(); continue; }
+      const work: { cells: number; over?: boolean } = { cells: -1 };
+      const values = valuesOf(f, tag === 'strRef', work);
+      cellsRead += values ? values.length : Math.max(0, work.cells);
+      if (!values) { if (work.over) leave(); continue; }
       const pts = values.map((x) => (tag === 'numRef' ? (typeof x === 'number' && Number.isFinite(x) ? String(x) : null) : x === null || x === '' ? null : String(x)));
       // (Excel writes numbers to 15 figures, and may give an empty label a point of its own)
       const had = new Map(kids(cache, 'pt').map((pt): [number, string] => [Number(pt.getAttribute('idx')), kid(pt, 'v')?.textContent ?? '']).filter(([, t]) => t !== ''));

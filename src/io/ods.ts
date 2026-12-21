@@ -402,7 +402,12 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed);
           const own = tAttr(cell, 'style-name');
           // (a repeated cell with no style of its own takes each column's look: split where that changes)
-          const starts = [from, ...(own === null && all > 1 ? colStyleBreaks(from, all) : [])];
+          // (but only where a piece could make something: an empty cell wider than 256 columns makes
+          // no look alone, and once the repeat budget is spent a value's pieces after its first make
+          // nothing either; a small file of such rows would make billions of pieces: outside review
+          // of PR #1300)
+          const split = own === null && all > 1 && (got === undefined ? all <= 256 : repeatBudget > 0);
+          const starts = [from, ...(split ? colStyleBreaks(from, all) : [])];
           return starts.map((at, j) => {
             const cn = (starts[j + 1] ?? from + all) - at;
             const style = styles.cells.get(own ?? colStyleAt(at) ?? '');

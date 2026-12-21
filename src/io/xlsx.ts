@@ -45,7 +45,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
@@ -202,7 +202,7 @@ const XLWS = new Set(['FILTER', 'SORT']);
 const EXCEL_FUNCTIONS: ReadonlySet<string> = new Set([...XLFN, ...XLWS]);
 
 /** Said when a chart's labels were not brought up to date on saving: past what a very large chart is given, or unreadable (refreshChartCaches). */
-const CHART_STALE_NOTE = 'Some chart labels were not brought up to date (the chart is very large, or a label cell holds an error), so they may still show their earlier text.';
+const CHART_STALE_NOTE = 'Some chart values or labels were not brought up to date (the chart is very large, or a label cell holds an error), so they may still show what they showed before.';
 
 /**
  * The errors a cell's value can be in the file. Excel keeps the newer ones (#SPILL!, #CALC!,
@@ -2654,7 +2654,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const r1 = mover.row(x.r1), c1 = mover.col(x.c1), r2 = mover.row(x.r2), c2 = mover.col(x.c2);
           return r1 === null || c1 === null || r2 === null || c2 === null ? x : { r1, c1, r2, c2 };
         };
-        const match = ms?.tables?.find((t) => { const at = moved(t.range); return t.name === got.table.name && sameRange(at, got.table.range) && at.r2 === got.table.range.r2; });
+        // (where it was or where it moved, either: rows put in elsewhere on the sheet are guessed to
+        // move a table that isn't listed in the grid; and the name first, the cheap test; outside
+        // review of PR #1300)
+        const at = (x: Range) => sameRange(x, got.table.range) && x.r2 === got.table.range.r2;
+        const match = ms?.tables?.find((t) => t.name === got.table.name && (at(t.range) || at(moved(t.range))));
         // (a second table saved with an id already taken, on another sheet say, keeps what our copy
         // says of it but is given a new id, as a table of Excel's is)
         const dup = !!match && ourTableIds.has(match.id);
@@ -3087,9 +3091,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   if (oleSaid) warnings.push(oleSaid);
   // (said apart: one the cell's own edit kept over it, and one that can't be read here)
   const typedOver = keptOverTyped.size;
-  if (typedOver) warnings.push(`${typedOver} structure${typedOver > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in ${typedOver > 1 ? 'cells' : 'a cell'} also edited in Excel: ${typedOver > 1 ? 'they are' : 'it is'} kept as ChemDraw object${typedOver > 1 ? 's' : ''} for Excel, over ${typedOver > 1 ? 'their cells' : 'its cell'}, with what was typed there, and the cell's own picture isn't saved under ${typedOver > 1 ? 'them' : 'it'}.`);
+  if (typedOver) warnings.push(`${typedOver} structure${typedOver > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in ${typedOver > 1 ? 'cells' : 'a cell'} also edited in Excel: ${typedOver > 1 ? 'they are' : 'it is'} kept as ChemDraw object${typedOver > 1 ? 's' : ''} for Excel, over ${typedOver > 1 ? 'their cells' : 'its cell'}, with what was typed there, and ${typedOver > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
   const keptOverStructures = keptOver.size - typedOver;
-  if (keptOverStructures) warnings.push(`${keptOverStructures} structure${keptOverStructures > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in a way that can't be read here: ${keptOverStructures > 1 ? 'they are' : 'it is'} kept as ChemDraw object${keptOverStructures > 1 ? 's' : ''} for Excel, over ${keptOverStructures > 1 ? 'their cells' : 'its cell'}, and the cell's own picture isn't saved under ${keptOverStructures > 1 ? 'them' : 'it'}.`);
+  if (keptOverStructures) warnings.push(`${keptOverStructures} structure${keptOverStructures > 1 ? 's were' : ' was'} changed in ChemDraw from Excel in a way that can't be read here: ${keptOverStructures > 1 ? 'they are' : 'it is'} kept as ChemDraw object${keptOverStructures > 1 ? 's' : ''} for Excel, over ${keptOverStructures > 1 ? 'their cells' : 'its cell'}, and ${keptOverStructures > 1 ? "the cells' own pictures aren't saved under them" : "the cell's own picture isn't saved under it"}.`);
   if (ownCopies) notKept.add(`${ownCopies} cop${ownCopies > 1 ? 'ies' : 'y'} made in Excel of structures' ChemDraw objects (each structure is saved once, at its cell)`);
   if (lostOle.length) notKept.add(`${lostOle.length} embedded object${lostOle.length > 1 ? 's' : ''} whose data isn't in the file (linked objects)`);
   if (notKept.size) warnings.push(`Not shown here, and left out if you save over this file: ${[...notKept].join(', ')}.`);
@@ -3118,7 +3122,7 @@ function keptChartPrint(c: Chart): string {
  * errors. Null when it can't be read here (more than one block of cells, another workbook's, a
  * name) or holds an error: the file's cache is the better guess.
  */
-function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, saved: (s: Sheet, k: number) => Value | undefined, work?: { cells: number }): (number | string | null)[] | null {
+function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, saved: (s: Sheet, k: number) => Value | undefined, work?: { cells: number; over?: boolean }): (number | string | null)[] | null {
   // (a comma or bracket in a quoted sheet name, 'Runs (2)'!A1, is part of the name)
   if (/[,(]/.test(ref.replace(/'(?:[^']|'')*'/g, "''"))) return null;
   const got = readRef(book, `=${ref}`, home);
@@ -3126,6 +3130,10 @@ function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, sa
   const { sheet, range: R } = got;
   // (a whole column, down to the sheet's last row)
   const r2 = R.r2 - R.r1 > 100000 ? Math.max(R.r1, sheet.lastRow) : R.r2;
+  // (a block of more cells than a chart here reads, as a crafted file could have, is not read cell
+  // by cell: $A$1:$XFD$100000 is over a billion; its cache is left as it was, and said: outside
+  // review of PR #1300)
+  if ((r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > MAX_LEVEL_LABELS) { if (work) work.over = true; return null; }
   const out: (number | string | null)[] = [];
   for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= R.c2; c++) {
     const k = keyOf(r, c);
@@ -3142,7 +3150,7 @@ function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, sa
  * leads to: its style and colours beside it numbered as it is (style2.xml for chart2.xml), any
  * other part under a name of its own, and its caches brought up to date.
  */
-function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: string, n: number, valuesOf: (ref: string, text: boolean, work?: { cells: number }) => (number | string | null)[] | null, stale?: () => void): void {
+function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: string, n: number, valuesOf: (ref: string, text: boolean, work?: { cells: number; over?: boolean }) => (number | string | null)[] | null, stale?: () => void): void {
   const dir = path.slice(0, path.lastIndexOf('/') + 1);
   const at = new Map<string, string>([[file.path, path]]);
   const byKey = new Map(file.parts.map((p) => [partKey(p.path), p.path]));

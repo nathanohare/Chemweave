@@ -16,7 +16,7 @@ import { readObjects } from '../src/io/xlsx-print';
 import { readDxfs } from '../src/io/xlsx-format';
 import { shownNotes } from '../src/io/xlsx-notes';
 import { readOds, excelFromOpenFormula, REPEATED_CELLS, REPEATED_MERGES } from '../src/io/ods';
-import { sourceKey, sourceName } from '../src/sheet/dashboard';
+import { sourceKey, sourceName, groupSeries } from '../src/sheet/dashboard';
 import { newTable } from '../src/sheet/table-styles';
 import { SPARK_DEFAULTS } from '../src/sheet/sparklines';
 import { captureView } from '../src/sheet/views';
@@ -393,5 +393,134 @@ describe('a structure changed in ChemDraw whose cell was also edited in Excel', 
     const said = warnings.join(' ');
     expect(said).toMatch(/1 structure was changed in ChemDraw from Excel in a cell also edited in Excel/);
     expect(said).not.toMatch(/in a way that can't be read here/);
+  });
+  // (outside review of PR #1300: the message for several says "cells" and "pictures" throughout)
+  it('is said in the plural for several', async () => {
+    const wb = new Workbook();
+    wb.sheets[0].setCell(1, 1, { structure: makeStructure(mol('CCO')) });
+    wb.sheets[0].setCell(1, 2, { structure: makeStructure(mol('CC')) });
+    const out = unzipSync(await writeXlsx(wb, { ...pictures, chemdrawObjects: true, chemdraw: () => ({ cdx: cdxOf(1), emf: EMF, w: 30, h: 20 }) }));
+    const bins = Object.keys(out).filter((n) => /^xl\/embeddings\/oleObject\d+\.bin$/.test(n));
+    expect(bins).toHaveLength(2);
+    for (const b of bins) out[b] = chemdrawObject(cdxOf(2));
+    // text typed into B2 and C2 in Excel
+    const typed = (r: string) => `<c r="${r}" t="inlineStr"><is><t>typed in Excel</t></is></c>`;
+    const sheet = strFromU8(out['xl/worksheets/sheet1.xml']).replace(/<c r="[BC]2"[^>]*?(\/>|>[\s\S]*?<\/c>)/g, '');
+    out['xl/worksheets/sheet1.xml'] = strToU8(/<row r="2"/.test(sheet)
+      ? sheet.replace(/<row r="2"([^>]*?)(\/>|>)/, (_, a: string, end: string) => `<row r="2"${a}>${typed('B2')}${typed('C2')}${end === '/>' ? '</row>' : ''}`)
+      : sheet.replace('<sheetData/>', `<sheetData><row r="2">${typed('B2')}${typed('C2')}</row></sheetData>`));
+    const { warnings } = await readXlsx(zipSync(out), { readChemdraw: () => mol('CCC') });
+    const said = warnings.join(' ');
+    expect(said).toMatch(/2 structures were changed in ChemDraw from Excel in cells also edited in Excel/);
+    expect(said).toMatch(/the cells' own pictures aren't saved under them/);
+    expect(said).not.toMatch(/the cell's own picture/);
+  });
+});
+
+// ---------------------------------------------------------------- outside review of PR #1300
+
+describe('a wide empty repeated OpenDocument cell under columns of alternating looks', () => {
+  const auto = '<style:style style:name="red" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>' +
+    '<style:style style:name="blue" style:family="table-cell"><style:table-cell-properties fo:background-color="#0000ff"/></style:style>';
+  const alternating = '<table:table-column table:default-cell-style-name="red"/><table:table-column table:default-cell-style-name="blue"/>';
+  /** How many times a cell style is looked up by name while `run` reads (each piece of a split cell looks its style up once). */
+  const lookups = (run: () => void): number => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const get = Map.prototype.get;
+    let n = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, k: unknown) { if (k === 'red' || k === 'blue') n++; return get.call(this, k); };
+    try { run(); } finally { Map.prototype.get = get; }
+    return n;
+  };
+  it('is not cut into a piece per column when it can make nothing', () => {
+    // 300 rows each one empty cell across all 16,384 columns: nothing to make, so no pieces either
+    const row = '<table:table-row><table:table-cell table:number-columns-repeated="16384"/></table:table-row>';
+    let s: ReturnType<typeof readOds>['book']['sheets'][number] | undefined;
+    const n = lookups(() => { s = readOds(ods(alternating.repeat(8192), '<table:table-row><table:table-cell office:value-type="float" office:value="1"/></table:table-row>' + row.repeat(300), auto)).book.sheets[0]; });
+    expect(s!.cell(0, 0)?.input).toBe('1');
+    expect(s!.lastRow).toBe(0);
+    // (before: a piece per column of every row, 300 x 16,384 lookups)
+    expect(n).toBeLessThan(100_000);
+  }, 120000);
+  it('is not cut into pieces once the repeat budget is spent', () => {
+    // 250 rows of a number across 16,384 columns: the budget is spent after about 122 rows
+    const row = '<table:table-row><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/></table:table-row>';
+    const n = lookups(() => { readOds(ods(alternating.repeat(8192), row.repeat(250), auto)); });
+    // (before: 250 x 16,384 = 4,096,000 lookups; the budget's own cells need about 2,000,000)
+    expect(n).toBeLessThan(REPEATED_CELLS + 200_000);
+  }, 180000);
+});
+
+describe("a kept chart whose reference covers a huge block", () => {
+  it('keeps its cache as it was rather than reading every cell of the block', async () => {
+    const wb = new Workbook(['Runs']);
+    const s = wb.sheets[0];
+    wb.edit('t', () => {
+      s.setInput(0, 0, 'x'); s.setInput(0, 1, 'y');
+      s.setInput(1, 0, '1'); s.setInput(1, 1, '10');
+      s.setInput(2, 0, '2'); s.setInput(2, 1, '20');
+      s.setCharts([{ ...chartFromRange(s, { r1: 0, c1: 0, r2: 2, c2: 1 }, 'scatter'), at: { row: 1, col: 3, dx: 0, dy: 0 } }]);
+    });
+    // (as a crafted file could have it: the values over 26 columns of 100,000 rows, 2,600,000 cells)
+    const huge = edit(await writeXlsx(wb, pictures), {
+      'xl/charts/chart1.xml': (x) => x.replace(/(<c:yVal><c:numRef><c:f>)[^<]*(<\/c:f>)/, (_, a: string, b: string) => `${a}Runs!$A$1:$Z$100000${b}`),
+    });
+    expect(part(huge, 'xl/charts/chart1.xml')).toContain('Runs!$A$1:$Z$100000');
+    const back = (await readXlsx(huge)).book;
+    expect(back.sheets[0].charts[0].file).toBeDefined();
+    back.edit('t', () => back.sheets[0].setInput(2, 1, '99'));
+    const notes: string[] = [];
+    const chart = part(await writeXlsx(back, pictures, { notes }), 'xl/charts/chart1.xml');
+    const yVal = /<c:yVal>([\s\S]*?)<\/c:yVal>/.exec(chart)![1];
+    expect(yVal).not.toContain('<c:ptCount val="2600000"/>');
+    expect(notes.length).toBeGreaterThan(0);
+  }, 120000);
+});
+
+describe('a dashboard chart with rows of the same label combined', () => {
+  it('saves its labels as text, not the numbers 1, 2, ... it plots them at', () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    wb.edit('t', () => {
+      s.setInput(0, 0, 'Catalyst'); s.setInput(0, 1, 'Yield');
+      s.setInput(1, 0, 'Pd'); s.setInput(1, 1, '80');
+      s.setInput(2, 0, 'Ni'); s.setInput(2, 1, '60');
+      s.setInput(3, 0, 'Pd'); s.setInput(3, 1, '90');
+    });
+    const c = chartFromRange(s, { r1: 0, c1: 0, r2: 3, c2: 1 }, 'column');
+    const x = chartXml(c, groupSeries(chartData(wb, s, c), 'column', 'average'));
+    const cat = /<c:cat>([\s\S]*?)<\/c:cat>/.exec(x)![1];
+    // (a category axis of text is a string reference with its labels, ECMA-376 Part 1, 21.2.2.24 and 21.2.2.196)
+    expect(cat).toContain('<c:strRef>');
+    expect(cat).toContain('<c:v>Pd</c:v>');
+    expect(cat).toContain('<c:v>Ni</c:v>');
+  });
+});
+
+describe("a table's own colors when Excel inserts a row below it", () => {
+  it('are kept: the table did not move, though the filter below it did', async () => {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    wb.edit('t', () => {
+      s.setInput(0, 0, 'Name'); s.setInput(0, 1, 'Value');
+      s.setInput(1, 0, 'a'); s.setInput(1, 1, '1');
+      s.setTables([{ ...newTable({ r1: 0, c1: 0, r2: 1, c2: 1 }, []), name: 'Runs', custom: { header: '#336699' } }]);
+      for (let r = 9; r <= 11; r++) { s.setInput(r, 0, r === 9 ? 'Lot' : `L${r}`); s.setInput(r, 1, String(r)); }
+      s.setFilter({ range: { r1: 9, c1: 0, r2: 11, c2: 1 }, conditions: {} });
+    });
+    const saved = await writeXlsx(wb, pictures);
+    const wbXml = part(saved, 'xl/workbook.xml');
+    expect(wbXml).toMatch(/Data!\$10:\$10/);
+    expect(wbXml).toMatch(/Data!\$12:\$12/);
+    // Excel's Insert Sheet Rows at row 5: the filter's rows (and the hidden grid name's) one on, the table where it was
+    const down = (x: string) => x.replace(/([A-Z]+)(1[0-2])\b/g, (_, c: string, r: string) => `${c}${Number(r) + 1}`);
+    const moved = edit(saved, {
+      'xl/workbook.xml': (x) => x.replace(/Data!\$12:\$12/g, 'Data!$13:$13').replace(/Data!\$11:\$11/g, 'Data!$12:$12').replace(/Data!\$10:\$10/g, 'Data!$11:$11').replace(/\$A\$10:\$B\$12/g, '$A$11:$B$13'),
+      'xl/worksheets/sheet1.xml': (x) => down(x.replace(/<row r="(1[0-2])"/g, (_, r: string) => `<row r="${Number(r) + 1}"`)),
+    });
+    const back = (await readXlsx(moved)).book.sheets[0];
+    expect(back.filter?.range).toEqual({ r1: 10, c1: 0, r2: 12, c2: 1 });
+    expect(back.tables[0].range).toEqual({ r1: 0, c1: 0, r2: 1, c2: 1 });
+    expect(back.tables[0].custom).toEqual({ header: '#336699' });
   });
 });
