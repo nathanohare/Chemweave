@@ -47,6 +47,16 @@ npm run desktop:build    # makes the installers in src-tauri/target/release/bund
 
 Some things show only on a real desktop (a window manager, a graphics driver, macOS 12's web engine, a drag from the file manager). [release-checks.md](release-checks.md) lists what to try by hand before the pull request from `staging` into `main` when it changes the desktop app, and what is already checked automatically: on that pull request, and on pull requests into `staging` that change the Linux window code, the **Linux desktop** workflow builds the Linux app and starts it in a headless KWin (`node scripts/kwin-smoke.mjs <the built app>`, which also runs on a Linux desktop of your own without touching it).
 
+**A test copy of the Windows app** can be driven by scripts in the background, while you use the computer and your own Chemweave: it has its own settings, stays behind the other windows, and refuses the clipboard, printers, file types and Word. On Windows, with a Chemweave `.exe` built since the switch it needs (`src-tauri/src/test_copy.rs`):
+```
+node scripts/test-copy.mjs start <the .exe> [a file to open]
+node scripts/test-copy.mjs run scripts/test-copy/print-screen.mjs      # File > Print, a picture of each step
+node scripts/test-copy.mjs run scripts/test-copy/background-check.mjs  # the same, checking that it stays in the background
+node scripts/test-copy.mjs shot <picture.png>
+node scripts/test-copy.mjs stop
+```
+Write a test as a script like those two. Don't let one open Windows' own Open or Save window: it would come up on your screen. The scripts reach the copy through WebView2's debugging connection, on this computer only; any program on the computer could use it while the copy runs, so stop the copy when done. The app never turns that connection on itself.
+
 ## Rules for changes
 
 Every change follows these, whoever writes it:
