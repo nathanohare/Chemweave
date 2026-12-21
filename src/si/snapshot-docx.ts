@@ -298,7 +298,7 @@ export class SnapshotKeeper {
   /**
    * Where projects closed without their changes left a snapshot that may be behind what was saved
    * (saved changes were waiting for the timer): their snapshot is made again once they are next
-   * opened, from what was saved, as the project then reads it.
+   * opened, from what was saved, as the project then reads it. By folder and snapshot name: project files can share a folder.
    */
   private dueOnOpen = new Set<string>();
 
@@ -345,7 +345,7 @@ export class SnapshotKeeper {
     const s = this.state(p);
     if (p.readOnly) return;
     const where = snapshotFolder(p).where;
-    const due = this.dueOnOpen.delete(where);
+    const due = this.dueOnOpen.delete(`${where}\n${snapshotNameOf(p)}`);
     const there = await snapshotFolder(p).exists(snapshotNameOf(p)).catch(() => true);
     if ((!there || due) && s.gen === s.done) { s.gen++; this.arm(p, s); }
   }
@@ -490,7 +490,7 @@ export class SnapshotKeeper {
       if (!keep) {
         s.discard = true;
         if (s.running) await s.running.catch(() => {});
-        if (s.gen !== s.done && !p.readOnly) this.dueOnOpen.add(snapshotFolder(p).where);
+        if (s.gen !== s.done && !p.readOnly) this.dueOnOpen.add(`${snapshotFolder(p).where}\n${snapshotNameOf(p)}`);
         return 'up-to-date';
       }
       let out: SnapshotOutcome = s.gen !== s.done || s.waiting || s.running ? await this.snapshot(p, 'close') : 'up-to-date';

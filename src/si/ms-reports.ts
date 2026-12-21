@@ -879,7 +879,8 @@ export function readNetcdf(content: Uint8Array): ReportData {
 
 // ---------------------------------------------------------------- text reports
 
-const MZ_TEXT = notAfter(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, /[\w.,:/+-]/);
+// (nor after a comma or colon, but one right after a word: "Found m/z,137.0599", "Found m/z:137.0599")
+const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index === 0 || (/[,:]/.test(s[m.index - 1]) ? /[A-Za-z)\]"]/.test(s[m.index - 2] ?? '') : !/[\w./+-]/.test(s[m.index - 1])));
 const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|\.)?|theo\.?|expected|exact\s+mass|required|requires|target)(?![A-Za-z])`;
 const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|detected|accurate\s+mass)(?![A-Za-z])`;
 // (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
@@ -1068,13 +1069,40 @@ function cellNumber(text: string, comma: boolean): number | null {
 
 const decimals = (text: string): number => { const m = /[.,](\d+)\s*$/.exec(String(text).trim()); return m ? m[1].length : 0; };
 
+/** A line's cells: a cell in quotes, with its delimiters ("benzoic acid, methyl ester") and doubled quotes, is one. */
+function splitCells(line: string, d: string): string[] {
+  if (!line.includes('"')) return line.split(d);
+  const out: string[] = [];
+  let i = 0;
+  for (;;) {   // bounded: each round goes on past the next delimiter
+    const lead = i + (/^ */.exec(line.slice(i, i + 20))?.[0].length ?? 0);
+    let cell = '', end = -1;
+    if (line[lead] === '"') {
+      let k = lead + 1;
+      for (; k < line.length; k++) {
+        if (line[k] !== '"') { cell += line[k]; continue; }
+        if (line[k + 1] === '"') { cell += '"'; k++; continue; }
+        break;
+      }
+      // (only a quote that closes at the cell's end makes it a quoted cell: 5" is inches)
+      const after = line.slice(k + 1).search(/\S/);
+      const next = k < line.length ? (d === '\t' ? k + 1 : after < 0 ? line.length : k + 1 + after) : -1;
+      if (next >= 0 && (next >= line.length || line[next] === d)) end = next;
+    }
+    if (end < 0) { const at = line.indexOf(d, i); end = at < 0 ? line.length : at; cell = line.slice(i, end); }
+    out.push(cell);
+    if (end >= line.length) return out;
+    i = end + 1;
+  }
+}
+
 /** Rows of a delimited text, whether it uses decimal commas, and whether it has a delimiter (tab, semicolon, comma) rather than spaces. */
 export function splitRows(text: string): [string[][], boolean, boolean] {
   const lines = text.split(/\r\n?|\n/).filter((l) => l.trim());
   const sample = lines.slice(0, 200);
   let best: string | null = null, bestScore = 0;
   for (const d of ['\t', ';', ',']) {
-    const counts = sample.map((l) => l.split(d).length - 1);
+    const counts = sample.map((l) => splitCells(l, d).length - 1);
     const tally = new Map<number, number>();
     for (const c of counts) tally.set(c, (tally.get(c) ?? 0) + 1);
     let common = 0, most = -1;
@@ -1084,7 +1112,7 @@ export function splitRows(text: string): [string[][], boolean, boolean] {
   }
   let rows: string[][];
   if (best === null || bestScore < Math.max(2, Math.floor(sample.length / 3))) { rows = lines.map((l) => l.trim().split(/\s+/)); best = null; }
-  else rows = lines.map((l) => l.split(best!).map((c) => c.trim()));
+  else rows = lines.map((l) => splitCells(l, best!).map((c) => c.trim()));
   const head = rows.slice(0, 200).flat();
   const comma = (best === '\t' || best === ';' || best === null) && head.filter((c) => /^\s*[+-]?\d+,\d+\s*$/.test(c)).length > head.filter((c) => /^\s*[+-]?\d+\.\d+\s*$/.test(c)).length;
   return [rows, comma, best !== null];
@@ -1185,7 +1213,10 @@ export function readTableText(text: string): ReportData {
       if (d && !d.mz.length && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
     }
   }
-  return parseReportText(text, 'text report');
+  const asText = parseReportText(text, 'text report');
+  // (a list of "name,value" lines, no table: its cells set apart, as readXlsx reads a sheet)
+  if (delimited && !asText.mz.length && !asText.calculated.length) return parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'text report');
+  return asText;
 }
 
 /** Reports read as running text (one an Excel sheet), taken together as one. */

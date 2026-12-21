@@ -637,7 +637,7 @@ const RIBBON = `
   </div>
   <div class="rb-panel" data-si-panel="ms" hidden>
     <div class="rb-group"><div class="rb-row">
-      <button class="rb-big" data-si-ms="ms-add" data-ic="file-open" title="Add the manuscript (PDF or Word .docx) and its ChemDraw files (.cdxml) to the project’s manuscript folder; they are never printed"><span class="rb-icon">＋</span>Add Files…</button>
+      <button class="rb-big" data-si-ms="ms-add" data-ic="file-open" title="Add the manuscript (PDF or Word .docx) and its ChemDraw files (.cdxml or .cdx) to the project’s manuscript folder; they are never printed"><span class="rb-icon">＋</span>Add Files…</button>
       <div class="rb-col">
         <button data-si-ms="ms-add-doc" title="Add a document open in Chemweave, saved into the manuscript folder as a Word file as it is now">Add Open Document…</button>
         <button data-si-ms="ms-remove" data-ic="delete" title="Move the selected file to the project Trash (restore from Project ▸ Trash or Undo)">Remove File</button>
