@@ -2,6 +2,7 @@
 // File ▸ Print's screen: what it previews is what it prints; the pages of comments and the outline;
 // and the print settings a presentation keeps (p:prnPr in presProps.xml).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { strFromU8, unzipSync } from 'fflate';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
@@ -30,6 +31,15 @@ function source(more: Partial<PrintSource> = {}): PrintSource {
 
 describe('the Print screen', () => {
   beforeEach(() => localStorage.clear());
+
+  // (jsdom lays nothing out: without a set row, the screen grew as tall as the page at Fit Width, so
+  // the page was cut off with no way to scroll to the rest, and Fit Page then fitted that height)
+  it('keeps the preview to the height of the window, so a taller page scrolls', () => {
+    const css = readFileSync('src/app.css', 'utf8');
+    const open = [...css.matchAll(/dialog\.print-screen\[open\] \{([^}]*)\}/g)].map((m) => m[1]);
+    expect(open.length).toBeGreaterThan(0);
+    for (const decls of open) expect(decls).toMatch(/grid-template-rows: minmax\(0, 1fr\)/);
+  });
 
   it('opens on the current page and prints just what it previews', async () => {
     const print = vi.fn(), src = source();

@@ -7493,7 +7493,7 @@ input.combo[type='number']::-webkit-inner-spin-button, input.combo[type='number'
 
 /* File > Print: the choices down the left, the pages as they will print on the right */
 dialog.print-screen, dialog.print-screen.is-modal { box-sizing: border-box; inset: var(--dlg-top, 0px) var(--dlg-right, 0px) var(--dlg-bottom, 0px) var(--dlg-left, 0px); width: auto; height: auto; max-width: none !important; max-height: none !important; margin: 0; border: 0; border-radius: 0; padding: 0; background: var(--panel); color: inherit; }
-dialog.print-screen[open] { display: grid; grid-template-columns: minmax(270px, 320px) minmax(0, 1fr); }
+dialog.print-screen[open] { display: grid; grid-template-columns: minmax(270px, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .print-screen .ps-side { overflow: auto; padding: 8px 12px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
 .print-screen .ps-top { display: flex; align-items: center; gap: 6px; }
 .print-screen .ps-top h2 { margin: 0; font-size: 1.15em; }
