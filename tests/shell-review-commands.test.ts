@@ -60,29 +60,22 @@ describe('Ctrl+F6 round the parts of the window', () => {
 
 describe('menu commands by the kind of tab', () => {
   const FAVORITES = ['save-format-favorite', 'format-favorites', 'format-favorite-0', 'format-favorite-19'];
-  /** The names a record of commands in main.ts has, spreads of the favorites' included. */
-  const names = (record: string): Set<string> => {
-    const text = part(`const ${record}: Record<string, () => unknown> = {`, '\n};\n');
-    const out = new Set([...text.matchAll(/^ {2}'?([\w-]+)'?(?::|\()/gm)].map((m) => m[1]));
-    if (text.includes('  ...FAVORITE_COMMANDS,')) for (const n of Object.keys(favorites().commands)) out.add(n);
-    return out;
-  };
-  const favorites = () => {
-    const calls: string[] = [];
-    const src = part('const FAVORITE_COMMANDS:', '\n};\n') + part('for (let i = 0; i < 20; i++) FAVORITE_COMMANDS', '\n');
-    const commands = runnable<Record<string, () => unknown>>(src, 'FAVORITE_COMMANDS', {
-      saveFavorite: async () => { calls.push('save'); }, favoritesMenu: () => { calls.push('menu'); },
-      favorites: [{ name: 'Key box' }], applyFavorite: (f: { name: string }) => { calls.push(`apply ${f.name}`); },
-    });
-    return { calls, commands };
-  };
 
   it('Format Favorites run in a document and in a spreadsheet', () => {
-    for (const record of ['DOC_COMMANDS', 'SHEET_COMMANDS', 'COMMANDS']) for (const c of FAVORITES) expect(names(record).has(c), `${c} in ${record}`).toBe(true);
-    const { calls, commands } = favorites();
-    for (const c of FAVORITES) commands[c]();
-    // (the twentieth favorite, when there is only one, does nothing)
-    expect(calls).toEqual(['save', 'menu', 'apply Key box']);
+    const loop = /^for \(let i = 0; i < 20; i\+\+\)[^\n]*`format-favorite-\$\{i\}`[^\n]*\n/m.exec(main)?.[0] ?? '';
+    for (const record of ['DOC_COMMANDS', 'SHEET_COMMANDS', 'COMMANDS']) {
+      const text = part(`const ${record}: Record<string, () => unknown> = {`, '\n};\n');
+      // its own two lines, and the numbered ones the loop after the records adds to it
+      const two = text.split('\n').filter((l) => /^ {2}'(save-format-favorite|format-favorites)':/.test(l)).join('\n');
+      const calls: string[] = [];
+      const commands = runnable<Record<string, () => unknown>>(`const RECORDS = { COMMANDS: {}, SHEET_COMMANDS: {}, DOC_COMMANDS: {}, ${record}: {\n${two}\n} } as Record<string, Record<string, () => unknown>>;\nconst { COMMANDS, SHEET_COMMANDS, DOC_COMMANDS } = RECORDS;\n${loop}`, `RECORDS.${record}`, {
+        saveFavorite: async () => { calls.push('save'); }, favoritesMenu: () => { calls.push('menu'); },
+        favorites: [{ name: 'Key box' }], applyFavorite: (f: { name: string }) => { calls.push(`apply ${f.name}`); },
+      });
+      for (const c of FAVORITES) { expect(typeof commands[c], `${c} in ${record}`).toBe('function'); commands[c](); }
+      // (the twentieth favorite, when there is only one, does nothing)
+      expect(calls).toEqual(['save', 'menu', 'apply Key box']);
+    }
   });
 
   const page = () => new DOMParser().parseFromString(html, 'text/html');

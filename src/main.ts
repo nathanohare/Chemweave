@@ -11753,16 +11753,10 @@ window.addEventListener('keydown', (e) => {
   if (!t || t === document.body) sheetMode.focus();
 });
 
-/** Format ▸ Favorites, and the right-click menu's first twenty by number: the same in every kind of tab with formatting to keep. */
-const FAVORITE_COMMANDS: Record<string, () => unknown> = {
-  'save-format-favorite': () => void saveFavorite(),
-  'format-favorites': () => favoritesMenu(),
-};
-for (let i = 0; i < 20; i++) FAVORITE_COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
-
 /** Menu commands that work differently while a sheet shows. */
 const SHEET_COMMANDS: Record<string, () => unknown> = {
-  ...FAVORITE_COMMANDS,
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
   // (through the sheet's own command, which copies a selected chart rather than the cells under it)
   cut: () => sheetMode.run('cut'),
@@ -13687,7 +13681,8 @@ function pickedPictureSvg(): Promise<{ svg: string; missed: number } | null> {
 
 /** Menu commands that work differently while a document shows. */
 const DOC_COMMANDS: Record<string, () => unknown> = {
-  ...FAVORITE_COMMANDS,
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
   'insert-shapes': () => {
     shapeMenu.show(dropAnchor('insert-shapes', '[data-doc="insert-shapes"]'), 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
@@ -14456,7 +14451,8 @@ const COMMANDS: Record<string, () => unknown> = {
   'picture-format': () => { void formatPicture(); },
   'text-box': () => { editor.setTool('text'); flash('Click to type, or drag across to make a text box that wraps.'); },
   'format-painter': () => formatPainter(),
-  ...FAVORITE_COMMANDS,
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
   'insert-symbol': () => symbolWindow.open(),
   'new-slide': () => newSlide(),
   'new-canvas-slide': () => { const d = deckNow(); if (!d) { newSlide(); return; } finishTyping(); d.addCanvasSlide(); },
@@ -15065,6 +15061,8 @@ const COMMANDS: Record<string, () => unknown> = {
     flash(names.length ? 'On the clipboard: ' + names.join(', ') : 'The clipboard is empty.', 15000);
   },
 };
+// Format ▸ Favorites on the right-click menu: the first twenty by number, in every kind of tab with formatting to keep
+for (let i = 0; i < 20; i++) for (const c of [COMMANDS, SHEET_COMMANDS, DOC_COMMANDS]) c[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPictureStyle(p.look);
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
