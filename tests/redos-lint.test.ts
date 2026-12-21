@@ -306,7 +306,8 @@ export function backtracks(alts: Item[][]): string | null {
 /**
  * Whether a pattern used on every match (the g flag) begins with a group that may take a long run and
  * something after it can still fail: (\\*)x tries the run again from each of its characters, a time
- * that grows with the square of its length. Find the x and look back from it instead.
+ * that grows with the square of its length. Find the x and look back from it instead. Only this form
+ * is found: \\*x, (\\+)x and (\s*,)x, or a pattern without g searched for in a long text, can take as long.
  */
 export function rescansRun(alts: Item[][], flags: string): boolean {
   if (!flags.includes('g')) return false;

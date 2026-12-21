@@ -2,8 +2,8 @@
 // (src/si/markup.ts), which knows an alignment may come before the marker and that an escaped one is
 // text. Code that looked for "!figure{" at the start of the line on its own missed every aligned one:
 // deleting such a figure left its line in the text, to print as a missing picture. This fails when a
-// file under src/ looks for a marker by hand: startsWith('!figure{') and the like, or a regular
-// expression with one in it. ALLOWED says where that is right, and why.
+// file under src/ looks for a marker by hand: startsWith('!figure{') and the like, a comparison with
+// a string that starts with one, or a regular expression with one in it. ALLOWED says where that is right, and why.
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -15,13 +15,15 @@ const ALLOWED: Record<string, number> = {
   'src/si/markup.ts': 1,
   // PLACEHOLDER: the lines Import SI has just written for itself, before they are a section's text
   'src/si/si-import-apply.ts': 1,
-  // the same lines, as the review window shows them
-  'src/ui/si-import-dialog.ts': 1,
   // every ID named anywhere in the texts, in text that only looks like a marker too, so a restored figure's new ID is none of them
   'src/si/trash.ts': 1,
 };
 
 const LOOKS = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'split', 'search', 'match']);
+
+const EQUALS = new Set([ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken]);
+/** A string's or template's source that starts with an object's marker. */
+const MARKER = /^.!(?:image|figure|table)\{/;
 
 /** The lines of `code` that look for an object's marker by hand. */
 export function markerLooks(path: string, code: string): number[] {
@@ -33,7 +35,8 @@ export function markerLooks(path: string, code: string): number[] {
     if (n.kind === ts.SyntaxKind.RegularExpressionLiteral && /!(?:\((?:\?:|\?<\w+>)?)?(?:image|figure|table)[^{]*\\?\{/.test(n.getText(sf))) at(n);
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && LOOKS.has(n.expression.name.text)
       && n.arguments[0] && (ts.isStringLiteral(n.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(n.arguments[0]) || ts.isTemplateExpression(n.arguments[0]))
-      && /^.!(?:image|figure|table)\{/.test(n.arguments[0].getText(sf))) at(n);
+      && MARKER.test(n.arguments[0].getText(sf))) at(n);
+    if (ts.isBinaryExpression(n) && EQUALS.has(n.operatorToken.kind) && [n.left, n.right].some((x) => (ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x) || ts.isTemplateExpression(x)) && MARKER.test(x.getText(sf)))) at(n);
     ts.forEachChild(n, visit);
   };
   visit(sf);
@@ -65,6 +68,7 @@ describe('the figures and tables of an SI text', () => {
 
   it('the check finds the ways to look for one by hand', () => {
     expect(markerLooks('a.ts', "const a = line.startsWith('!figure{');\nconst b = t.includes(`!table{${id}}`);\nconst c = /^!(?:figure|table)\\{([^}]*)\\}/;\nconst d = /!image\\{/;")).toEqual([1, 2, 3, 4]);
+    expect(markerLooks('a.ts', "const a = line.slice(0, 8) === '!figure{';\nconst b = `!table{${id}}` !== line;\nconst c = line == '!image{x}';\nconst d = kind === 'figure';")).toEqual([1, 2, 3]);
     expect(markerLooks('a.ts', "const a = `!figure{${id}}`;\nconst b = parseMarkup(line)[0].figure;\nif (!figure) { x(); }")).toEqual([]);
   });
 });
